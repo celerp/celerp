@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Verbleibende Nummern",
   "compliance.turn_off_obligation": "Die Verpflichtung gegenüber der Steuerbehörde für {country} ab {start} (beenden Sie sie zu einem Datum unter Einstellungen > Steuerrechtliche Compliance)",
   "compliance.err_branch_in_use": "Unter dieser Niederlassung wurden bereits Dokumente ausgestellt, deshalb bleibt sie gespeichert. Beenden Sie stattdessen ihre Genehmigung.",
-  "compliance.err_obligation_in_use": "Unter dieser Verpflichtung wurden bereits Vorgänge an die Steuerbehörde gesendet, deshalb bleibt sie gespeichert. Beenden Sie sie stattdessen zu einem bestimmten Datum."
+  "compliance.err_obligation_in_use": "Unter dieser Verpflichtung wurden bereits Vorgänge an die Steuerbehörde gesendet, deshalb bleibt sie gespeichert. Beenden Sie sie stattdessen zu einem bestimmten Datum.",
+  "tax_return.err_rate_missing": "{ref} ist in {currency} und hat keinen Wechselkurs zu {base}, daher kann die Steuer nicht in diese Erklärung. Öffnen Sie {ref}, geben Sie den Wechselkurs ein und bereiten Sie die Erklärung erneut vor."
 }

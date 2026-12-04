@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Numéros restants",
   "compliance.turn_off_obligation": "L'obligation auprès de l'administration fiscale pour {country} à partir du {start} (indiquez une date de fin dans Paramètres > Conformité fiscale)",
   "compliance.err_branch_in_use": "Des documents ont déjà été émis pour cet établissement ; il reste donc enregistré. Mettez plutôt fin à son autorisation.",
-  "compliance.err_obligation_in_use": "Des opérations ont déjà été transmises à l'administration fiscale dans le cadre de cette obligation ; elle reste donc enregistrée. Fixez plutôt une date de fin."
+  "compliance.err_obligation_in_use": "Des opérations ont déjà été transmises à l'administration fiscale dans le cadre de cette obligation ; elle reste donc enregistrée. Fixez plutôt une date de fin.",
+  "tax_return.err_rate_missing": "{ref} est en {currency} et n'a pas de taux de change vers {base} : sa taxe ne peut pas figurer dans cette déclaration. Ouvrez {ref}, saisissez son taux de change, puis préparez à nouveau la déclaration."
 }

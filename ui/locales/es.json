@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Números restantes",
   "compliance.turn_off_obligation": "La obligación ante la autoridad tributaria de {country} desde {start} (establezca una fecha de finalización en Configuración > Cumplimiento tributario)",
   "compliance.err_branch_in_use": "Ya se emitieron documentos bajo esta sucursal, por lo que debe permanecer registrada. Finalice su permiso en su lugar.",
-  "compliance.err_obligation_in_use": "Ya se enviaron operaciones a la autoridad tributaria bajo esta obligación, por lo que debe permanecer registrada. Establezca una fecha de finalización en su lugar."
+  "compliance.err_obligation_in_use": "Ya se enviaron operaciones a la autoridad tributaria bajo esta obligación, por lo que debe permanecer registrada. Establezca una fecha de finalización en su lugar.",
+  "tax_return.err_rate_missing": "{ref} está en {currency} y no tiene tipo de cambio a {base}, así que su impuesto no puede ir en esta declaración. Abra {ref}, introduzca su tipo de cambio y prepare la declaración de nuevo."
 }

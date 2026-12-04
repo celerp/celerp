@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Số còn lại",
   "compliance.turn_off_obligation": "Nghĩa vụ với cơ quan thuế cho {country} từ {start} (chọn ngày kết thúc trong Cài đặt > Tuân thủ thuế)",
   "compliance.err_branch_in_use": "Đã có tài liệu phát hành theo chi nhánh này nên phải giữ hồ sơ chi nhánh. Hãy kết thúc hiệu lực giấy phép thay vì xóa.",
-  "compliance.err_obligation_in_use": "Đã có nghiệp vụ gửi đến cơ quan thuế theo nghĩa vụ này nên phải giữ hồ sơ nghĩa vụ. Hãy đặt ngày kết thúc thay vì xóa."
+  "compliance.err_obligation_in_use": "Đã có nghiệp vụ gửi đến cơ quan thuế theo nghĩa vụ này nên phải giữ hồ sơ nghĩa vụ. Hãy đặt ngày kết thúc thay vì xóa.",
+  "tax_return.err_rate_missing": "{ref} bằng {currency} và chưa có tỷ giá sang {base}, nên thuế của chứng từ này không thể đưa vào tờ khai. Mở {ref}, nhập tỷ giá, rồi lập lại tờ khai."
 }

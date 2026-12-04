@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "残り番号数",
   "compliance.turn_off_obligation": "{start} からの {country} における税務当局への義務（「設定 > 税務コンプライアンス」で終了日を指定してください）",
   "compliance.err_branch_in_use": "この支店では書類がすでに発行されているため、記録は残ります。支店を削除せず、許可の終了日を設定してください。",
-  "compliance.err_obligation_in_use": "この義務に基づく処理はすでに税務当局へ送信されているため、記録は残ります。削除せず終了日を設定してください。"
+  "compliance.err_obligation_in_use": "この義務に基づく処理はすでに税務当局へ送信されているため、記録は残ります。削除せず終了日を設定してください。",
+  "tax_return.err_rate_missing": "{ref} は {currency} 建てで {base} への為替レートがないため、その税額をこの申告に含められません。{ref} を開いて為替レートを入力し、申告をもう一度作成してください。"
 }

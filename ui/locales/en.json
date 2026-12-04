@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Numbers left",
   "compliance.turn_off_obligation": "the tax authority obligation for {country} from {start} (end it on a date under Settings > Tax compliance)",
   "compliance.err_branch_in_use": "Documents were issued under this branch, so it stays on record. End its permit instead.",
-  "compliance.err_obligation_in_use": "Operations were sent to the tax authority under this obligation, so it stays on record. End it on a date instead."
+  "compliance.err_obligation_in_use": "Operations were sent to the tax authority under this obligation, so it stays on record. End it on a date instead.",
+  "tax_return.err_rate_missing": "{ref} is in {currency} and has no exchange rate to {base}, so its tax can't go on this return. Open {ref}, enter its exchange rate, then prepare the return again."
 }

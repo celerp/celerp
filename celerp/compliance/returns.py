@@ -35,7 +35,7 @@ from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import doc_rate, round_money, split_to_base, to_decimal, to_stored_float
 from celerp.tax_regimes import charged, doc_side, line_tax, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
@@ -162,6 +162,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
     placed, unclassified, excluded, certificates = [], [], [], []
     for doc_id, doc in await _docs(session, company_id):
         side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
+        dcur = str(doc.get("currency") or cur).upper()
+        mine, loose_rows = len(placed), len(unclassified)
         in_period = ret.start <= tax_day(doc, tz).isoformat() <= ret.end
         share = None
         for index, line in enumerate(doc.get("line_items") or []):
@@ -171,8 +173,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
             loose = [t for t in taxes if _unclassified(t)]
             if loose and in_period and mark is None:
                 unclassified.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                                     "base": _money(sign * line_base, cur),
-                                     "tax": _money(sign * sum(to_decimal(t.get("amount") or 0) for t in loose), cur)})
+                                     "base": _money(sign * line_base, dcur),
+                                     "tax": _money(sign * sum(to_decimal(t.get("amount") or 0) for t in loose), dcur)})
             if loose and in_period and mark and mark["kind"] == "exclude":
                 excluded.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
                                  "reason": mark["reason"]})
@@ -193,10 +195,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
                 base = line_base if tax.get("base") is None else to_decimal(tax["base"])
                 placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "side": side,
                                "tags": sorted(tags), "charged": charged(tax),
-                               "base": _money(sign * base * factor, cur),
-                               "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, cur)})
+                               "base": _money(sign * base * factor, dcur),
+                               "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
+        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:])
         if side == "sales":
-            certificates.extend(_certificates_missing(doc_id, doc, ret))
+            missing = _certificates_missing(doc_id, doc, ret)
+            _to_books(doc_id, doc, cur, missing, ("amount",))
+            certificates.extend(missing)
     boxes, in_box = [], set()
     for box in ret.boxes:
         lines: dict[tuple, dict] = {}
@@ -217,6 +222,21 @@ async def _compute(session, company_id, ret: Return) -> dict:
         sort_keys=True, default=str).encode()).hexdigest()
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded,
             "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
+
+
+def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], fields=("base", "tax")) -> None:
+    """Convert in place one document's return rows from its currency into the company's at its
+    own rate (doc_rate), each figure split so the parts add up to the converted whole as the
+    posting converts it. A document with no known rate is refused naming it: an unknown rate
+    never becomes money."""
+    if not rows:
+        return
+    rate = doc_rate(doc, cur)
+    if rate is None:
+        refuse(409, "err_rate_missing", ref=doc.get("ref_id") or doc_id, currency=doc.get("currency"), base=cur)
+    for field in fields:
+        for row, value in zip(rows, split_to_base([row[field] for row in rows], rate, cur)):
+            row[field] = to_stored_float(value)
 
 
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:

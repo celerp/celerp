@@ -281,6 +281,28 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "ledger": 6.0}
 
 
+async def test_return_in_company_currency_at_each_document_rate(client, session, zz_modules):
+    """A return is in the company's currency: a foreign-currency document's base and tax convert at
+    its own rate, as its posting does, so the boxes reconcile to the tax accounts."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(0.05, c["vat"])], day(),
+                  currency="EUR", conversion_rate=2.5)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "ledger": 42.03}
+    assert _box(ret, "31A") == (350.13, 42.03)
+
+
+async def test_return_refuses_a_document_with_no_rate(client, session, zz_modules):
+    """An issued foreign-currency document with no rate to the company's currency never becomes
+    money on the return: the return names it and the way out."""
+    auth, _c = await _ph(client, session)
+    await _old_invoice(session, auth, day(), "OLD-EUR", currency="EUR")
+    r = await post(client, auth, _path("2550Q", period("zzPH"), "prepare"))
+    assert r.status_code == 409, r.text
+    assert "OLD-EUR" in r.text and "EUR" in r.text and "exchange rate" in r.text, r.text
+
+
 async def test_return_amend_never_edits_filed(client, session, zz_modules):
     auth, c = await _ph(client, session)
     per = period("zzPH")

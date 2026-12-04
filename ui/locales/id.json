@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Sisa nomor",
   "compliance.turn_off_obligation": "Kewajiban otoritas pajak untuk {country} sejak {start} (akhiri pada tanggal tertentu di Pengaturan > Kepatuhan pajak)",
   "compliance.err_branch_in_use": "Dokumen sudah diterbitkan melalui cabang ini, sehingga catatannya harus dipertahankan. Akhiri izin cabang sebagai gantinya.",
-  "compliance.err_obligation_in_use": "Operasi sudah dikirim ke otoritas pajak berdasarkan kewajiban ini, sehingga catatannya harus dipertahankan. Akhiri kewajibannya pada tanggal tertentu sebagai gantinya."
+  "compliance.err_obligation_in_use": "Operasi sudah dikirim ke otoritas pajak berdasarkan kewajiban ini, sehingga catatannya harus dipertahankan. Akhiri kewajibannya pada tanggal tertentu sebagai gantinya.",
+  "tax_return.err_rate_missing": "{ref} dalam {currency} dan tidak memiliki kurs ke {base}, sehingga pajaknya tidak dapat masuk ke SPT ini. Buka {ref}, masukkan kursnya, lalu siapkan SPT lagi."
 }

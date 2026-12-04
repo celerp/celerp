@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "የቀሩ ቁጥሮች",
   "compliance.turn_off_obligation": "ለ {country} ከ {start} ጀምሮ ያለው የግብር ባለስልጣን ግዴታ (በቅንብሮች > የግብር ተገዢነት ውስጥ የማብቂያ ቀን ይመዝግቡ)",
   "compliance.err_branch_in_use": "በዚህ ቅርንጫፍ ሥር ሰነዶች ተሰጥተዋል፤ ስለዚህ የቅርንጫፉ መዝገብ ይቀራል። በምትኩ ፈቃዱን ያቁሙ።",
-  "compliance.err_obligation_in_use": "በዚህ ግዴታ ሥር ክዋኔዎች ወደ ግብር ባለስልጣን ተልከዋል፤ ስለዚህ መዝገቡ ይቀራል። በምትኩ የማብቂያ ቀን ይወስኑ።"
+  "compliance.err_obligation_in_use": "በዚህ ግዴታ ሥር ክዋኔዎች ወደ ግብር ባለስልጣን ተልከዋል፤ ስለዚህ መዝገቡ ይቀራል። በምትኩ የማብቂያ ቀን ይወስኑ።",
+  "tax_return.err_rate_missing": "{ref} በ{currency} ነው እና ወደ {base} የምንዛሪ ተመን የለውም፣ ስለዚህ ግብሩ በዚህ ማስታወቂያ ላይ መግባት አይችልም። {ref}ን ይክፈቱ፣ የምንዛሪ ተመኑን ያስገቡ፣ ከዚያ ማስታወቂያውን እንደገና ያዘጋጁ።"
 }

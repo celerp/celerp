@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Números restantes",
   "compliance.turn_off_obligation": "A obrigação perante a autoridade tributária de {country} a partir de {start} (defina uma data de término em Configurações > Conformidade tributária)",
   "compliance.err_branch_in_use": "Documentos já foram emitidos por esta filial, portanto ela deve permanecer registrada. Encerre sua autorização em vez disso.",
-  "compliance.err_obligation_in_use": "Operações já foram enviadas à autoridade tributária sob esta obrigação, portanto ela deve permanecer registrada. Encerre-a em uma data definida em vez disso."
+  "compliance.err_obligation_in_use": "Operações já foram enviadas à autoridade tributária sob esta obrigação, portanto ela deve permanecer registrada. Encerre-a em uma data definida em vez disso.",
+  "tax_return.err_rate_missing": "{ref} está em {currency} e não tem taxa de câmbio para {base}, por isso o seu imposto não pode entrar nesta declaração. Abra {ref}, informe a taxa de câmbio e prepare a declaração novamente."
 }

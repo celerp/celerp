@@ -9848,5 +9848,6 @@
   "compliance.th_numbers_left": "Numeri rimanenti",
   "compliance.turn_off_obligation": "L'obbligo verso l'autorità fiscale per {country} dal {start} (imposta la data di fine in Impostazioni > Conformità fiscale)",
   "compliance.err_branch_in_use": "Sono già stati emessi documenti da questa filiale, che quindi deve restare registrata. Termina invece il suo permesso.",
-  "compliance.err_obligation_in_use": "Sono già state inviate operazioni all'autorità fiscale nell'ambito di questo obbligo, che quindi deve restare registrato. Imposta invece una data di cessazione."
+  "compliance.err_obligation_in_use": "Sono già state inviate operazioni all'autorità fiscale nell'ambito di questo obbligo, che quindi deve restare registrato. Imposta invece una data di cessazione.",
+  "tax_return.err_rate_missing": "{ref} è in {currency} e non ha un tasso di cambio verso {base}, quindi la sua imposta non può entrare in questa dichiarazione. Apri {ref}, inserisci il tasso di cambio, poi prepara di nuovo la dichiarazione."
 }
