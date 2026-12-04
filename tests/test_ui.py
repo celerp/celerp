@@ -1774,6 +1774,25 @@ class TestContactTaxNumbers:
             r = await ui_client.get("/contacts/ct:8/tax-ids/_section")
         assert r.text.count("--") >= 4 and "Add tax number" in r.text
 
+    def test_contact_cells_without_a_session_answer_signed_out_in_place(self):
+        """Mounted where no sign-in guard runs first, the address form and tax number cells answer
+        signed out in the fragment and never call the API."""
+        from fasthtml.common import FastHTML
+        from starlette.testclient import TestClient
+
+        from ui.routes.contacts import setup_routes
+
+        app = FastHTML()
+        setup_routes(app)
+        with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+            for method, path in (("GET", "/contacts/ct:1/addresses/new"), ("GET", "/contacts/ct:1/tax-ids/_section"),
+                                 ("GET", "/contacts/ct:1/tax-ids/0/number/edit"),
+                                 ("GET", "/contacts/ct:1/tax-ids/0/number/display"),
+                                 ("PATCH", "/contacts/ct:1/tax-ids/0/number")):
+                r = c.request(method, path, data={"value": "123"})
+                assert r.status_code == 200 and t("error.session_expired") in r.text and "cell-error" in r.text, (
+                    method, path, r.text)
+
 
 class TestDocsPage:
     @pytest.mark.asyncio
