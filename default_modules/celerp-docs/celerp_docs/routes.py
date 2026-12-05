@@ -50,7 +50,7 @@ from celerp_docs.taxes import TaxApplication
 from celerp.services.field_schema import reject_system_item_fields
 from celerp.services.locations import require_company_location, require_ship_from
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, VALUED_FROM_KEY, AccountRole, Refused, catalog_refusal, refusal, refusal_detail
-from celerp.error_body import validation_refusal
+from celerp.error_body import money_refusal, validation_refusal
 from celerp.services.account_roles import current_settings, is_consigned, lineage, lot_account, new_lot_account, role_map
 from celerp.services.background import spawn_background
 from celerp.services.company_lock import lock_company, lock_projections, locked_company, locked_state
@@ -373,7 +373,10 @@ def refuse_malformed_input(values: dict) -> None:
                 continue
             try:
                 _LINE_FIELD_TYPES[key].validate_python(value)
-            except ValidationError:
+            except ValidationError as exc:
+                # A figure past what the books store reads as money's own refusal, as at every door.
+                if (money := money_refusal(exc.errors())) is not None:
+                    raise money from None
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "line.invalid_field", line=number, sku=_line_label(line), field=key)) from None
     refuse_malformed_taxes(values)

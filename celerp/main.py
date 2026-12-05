@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from celerp import __version__, runtime as _runtime
 _runtime.watch_supervisor_pipe()
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
-from celerp.error_body import error_response
+from celerp.error_body import error_response, money_refusal
 from celerp.db import create_tables, engine, lifecycle_engine, mask_db_credentials, sqlstate
 from celerp.modules.boundary import LOCK_TIMEOUT, CompanyBusy
 from celerp.openapi_parameters import describe_parameters
@@ -850,7 +850,11 @@ def _finite_or_text(value: float) -> float | str:
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
-    # A rejected NaN or Infinity is echoed back as text, since JSON cannot carry it as a number.
+    # A figure past what the books store reads as money's own refusal, as at every other money
+    # door; any other field error is the field list (error_body.keyed), a rejected NaN or
+    # Infinity echoed back as text, since JSON cannot carry it as a number.
+    if (money := money_refusal(exc.errors())) is not None:
+        return error_response(request, 422, money.detail)
     return error_response(request, 422, jsonable_encoder(exc.errors(), custom_encoder={float: _finite_or_text}))
 
 

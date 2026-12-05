@@ -117,7 +117,7 @@ async def test_generated_decisions_post_or_refuse_by_key(client, session, seed):
     if not (_money_ok(first) and _money_ok(second)):
         assert r.status_code == 422, r.text
         if max(abs(Decimal(str(first))), abs(Decimal(str(second)))) >= MAX_AMOUNT:   # past the request bound
-            assert any(e["loc"][-1] == "amount" for e in r.json()["detail"]), r.text
+            assert r.json()["detail"]["message_key"] == "money.err_amount_too_large", r.text
         else:
             assert r.json()["detail"]["message_key"].startswith("acct.err_amount_")
         return

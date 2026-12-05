@@ -94,19 +94,30 @@ def as_refusal(detail: Any) -> Any:
     return catalog_refusal(detail.key, **{name: _param(value) for name, value in detail.params.items()})
 
 
-def validation_refusal(errors: list) -> dict:
-    """Field errors from a schema (pydantic's, from a request body or a record's payload) as
-    the one refusal a reader sees: a figure past what the books store as money's own refusal
-    naming the figure entered, else the fields that are not valid."""
-    from celerp.accounting_roles import catalog_refusal
+def money_refusal(errors: list):
+    """Money's own refusal (money.unstorable_refusal) naming the figure entered, when schema field
+    errors hold a figure past what the books store (or one a float would not keep); else None."""
     from celerp.schemas.numbers import UNKEPT
     from celerp.services.money import MAX_AMOUNT, unstorable_refusal
 
-    errors = [e for e in errors if isinstance(e, dict)]
     for e in errors:
+        if not isinstance(e, dict):
+            continue
         bounds = (e.get("ctx") or {}).values() if e.get("type") in ("less_than", "greater_than") else ()
         if e.get("type") == UNKEPT or any(isinstance(b, (int, float)) and abs(b) == MAX_AMOUNT for b in bounds):
-            return unstorable_refusal(e.get("input")).detail
+            return unstorable_refusal(e.get("input"))
+    return None
+
+
+def validation_refusal(errors: list) -> dict:
+    """Field errors from a schema (pydantic's, from a request body or a record's payload) as
+    the one refusal a reader sees: a figure past what the books store as money's own refusal
+    (money_refusal), else the fields that are not valid."""
+    from celerp.accounting_roles import catalog_refusal
+
+    if (money := money_refusal(errors)) is not None:
+        return money.detail
+    errors = [e for e in errors if isinstance(e, dict)]
     fields = ", ".join(dict.fromkeys(str(e["loc"][-1]) for e in errors if e.get("loc")))
     return catalog_refusal("error.invalid_input_fields", fields=fields) if fields else catalog_refusal("error.invalid_input")
 

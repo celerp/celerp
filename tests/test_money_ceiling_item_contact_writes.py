@@ -133,3 +133,52 @@ async def test_a_contact_credit_limit_past_the_ceiling_is_refused_and_nothing_st
     r = await client.patch(f"/crm/contacts/{cid}", headers=headers,
                            json={"fields_changed": {"credit_limit": {"old": None, "new": UNDER}}})
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", [{"quantity": 1, "unit_cost": 1e15}, {"quantity": 1, "unit_cost": "5000000000000000"},
+                                  {"quantity": 1e20, "unit_cost": 1}])
+async def test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words(client, line):
+    """A body whose schema types the figure (a return received into stock) refuses a figure past
+    the bound as every other money door does, naming the figure, not as the validator's field list."""
+    headers = await _headers(client)
+    r = await client.post("/docs/doc:none/receive-return", headers=headers,
+                          json={"items": [{"sku": "S", **line}], "idempotency_key": uuid.uuid4().hex})
+    _past_ceiling(r)
+
+
+@pytest.mark.asyncio
+async def test_a_typed_request_body_with_unreadable_text_keeps_its_field_errors(client):
+    headers = await _headers(client)
+    r = await client.post("/docs/doc:none/receive-return", headers=headers,
+                          json={"items": [{"sku": "S", "quantity": 1, "unit_cost": "1,5"}], "idempotency_key": "k"})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"][-1] == "unit_cost", r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", PAST)
+async def test_a_document_line_price_past_the_ceiling_is_refused_in_moneys_words(client, value):
+    """A line's typed field checked before a document is saved (refuse_malformed_input) refuses a
+    price past the bound as money does, naming the figure, not as a field of the wrong type."""
+    headers = await _headers(client)
+    r = await client.post("/docs", headers=headers, json={"doc_type": "invoice", "line_items": [
+        {"name": "A", "quantity": 1, "unit_price": value}]})
+    _past_ceiling(r)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", PAST)
+async def test_a_document_edit_of_a_line_price_past_the_ceiling_is_refused_and_nothing_stored(client, session, value):
+    from test_helpers import doc_version
+
+    headers = await _headers(client)
+    r = await client.post("/docs", headers=headers, json={"doc_type": "invoice", "line_items": [
+        {"name": "A", "quantity": 1, "unit_price": 10}]})
+    assert r.status_code == 200, r.text
+    d = r.json()["id"]
+    before = await _state(session, d)
+    lines = [{**before["line_items"][0], "unit_price": value}]
+    r = await client.patch(f"/docs/{d}", headers=headers, json={
+        "expected_version": await doc_version(client, headers, d), "fields_changed": {"line_items": {"new": lines}}})
+    _past_ceiling(r)
+    assert await _state(session, d) == before
