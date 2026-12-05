@@ -105,5 +105,6 @@ async def test_a_change_of_who_bills_is_checked_against_the_period_lock_before_s
         assert [r["entity_id"] for r in held] == [eid] and _names_lock(held[0]["refusal"]), held
     await _lock(co, None)
     assert [r for r in await _summary(co) if r["kind"] == "owner_change_held"] == []
-    await drive(co, eid, direction)
+    again = await drive(co, eid, direction)
+    assert _refusal(again) is None
     assert (_owner_of(await agreement_of(co, "sub_1")), _held(co)) == (target, target == "celerp")
