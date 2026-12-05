@@ -120,26 +120,28 @@ def test_a_single_table_larger_than_the_budget_refuses_before_it_is_held_whole(t
 
 
 def test_the_item_list_reads_in_time_linear_in_its_items():
-    """Each item finds its row by id in one map: four times the items take about four times as long
-    (a lookup over the whole list per item takes about sixteen)."""
-    import time
-
+    """Each item finds its row by id in one map: four times the items read each row's id about
+    four times as often in all (a lookup over the whole list per item, about sixteen). Counted, not
+    timed, so a busy machine cannot change the answer."""
     from celerp.importers import tabular
     from celerp.importers.adapters.qbd import book
 
-    def took(n: int) -> float:
-        items = [{"item_id": i, "name": f"Item {i}", "description": None, "sales_price_amt": 1.5,
-                  "parent_id": None, "is_deleted_bool": False} for i in range(n)]
-        best = float("inf")
-        for _ in range(3):
-            reader = book._Reader(RowsBook({book.ITEMS: items}), tabular.Holding(0, AssertionError()), "Co", "USD")
-            started = time.perf_counter()
-            reader.read_lists()
-            best = min(best, time.perf_counter() - started)
-            assert len(reader.book.items) == n
-        return best
+    def id_reads(n: int) -> int:
+        reads = [0]
 
-    assert took(8000) / took(2000) < 6
+        class Row(dict):
+            def __getitem__(self, key):
+                reads[0] += key == "item_id"
+                return super().__getitem__(key)
+
+        items = [Row(item_id=i, name=f"Item {i}", description=None, sales_price_amt=1.5, parent_id=None,
+                     is_deleted_bool=False) for i in range(n)]
+        reader = book._Reader(RowsBook({book.ITEMS: items}), tabular.Holding(0, AssertionError()), "Co", "USD")
+        reader.read_lists()
+        assert len(reader.book.items) == n
+        return reads[0]
+
+    assert id_reads(8000) / id_reads(2000) < 6
 
 
 def test_a_company_file_larger_than_the_budget_refuses_before_it_is_opened(tmp_path, monkeypatch):
