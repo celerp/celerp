@@ -225,7 +225,7 @@ async def _read(request: Request, owner: str, session: AsyncSession, mode: str |
     """Stage the request's uploaded backup privately and return its preview with the upload
     token. The form is read only here, after the route checked its caller (uploaded_form);
     ``mode=None`` takes the restore mode the form names."""
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         fields = form_fields(form, ReadForm if mode is not None else OwnerReadForm)
         return await _stage_read(form["file"], owner, session, mode or fields.mode, user_id, current_company_id,
                                  fields.handoff_copy_id, fields.handoff_proof)

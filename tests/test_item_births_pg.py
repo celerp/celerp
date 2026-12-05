@@ -19,6 +19,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
+from celerp.services.company_lock import holds_work
+
 from migration_support import auth, maker
 from test_helpers import UPLOAD_DELETE_RACE_WARNINGS
 from test_posting_roles_race_pg_draft import _company, _draft, _race, race  # noqa: F401  (race is a fixture)
@@ -245,6 +247,8 @@ async def test_an_attachment_whose_commit_fails_after_landing_keeps_its_file(com
             commit = s.commit
 
             async def committed_then_lost():
+                if not holds_work(s):
+                    return await commit()
                 await commit()
                 raise ConnectionResetError("connection lost after commit")
 

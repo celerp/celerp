@@ -160,7 +160,7 @@ async def list_files(asset_id: str, company_id=Depends(get_current_company_id), 
 async def upload_file(asset_id: str, request: Request,
                       company_id=Depends(get_current_company_id), user=Depends(get_current_user),
                       session: AsyncSession = Depends(get_session)) -> dict:
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         tag = checked_tag(form_fields(form, AssetFileForm).document_tag)
         return await store_file(session, company_id, user.id, asset_id, form["file"], tag)
 
@@ -203,7 +203,7 @@ async def attach_valuer_report(class_id: str, request: Request, company_id=Depen
     asset_ids = [a for a, _ in await class_assets(session, company_id, class_id)]
     if not asset_ids:
         raise setup.refuse("fixed_assets.err_no_assets_use_name_keep_report", name=cls['name'])
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         file = form["file"]
         stored = await store_on_assets(session, company_id, user.id, asset_ids, file, "valuations")
         return {"filename": file.filename, "files": stored}

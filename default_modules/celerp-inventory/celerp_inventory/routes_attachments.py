@@ -132,10 +132,9 @@ async def upload_attachment(
 
     await get_item_projection(session, company_id, entity_id)
 
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            async with uploaded_form(request) as form:
-                att = await store.upload(form["file"], attachment_type=attachment_type)  # type: ignore[arg-type]
+            att = await store.upload(form["file"], attachment_type=attachment_type)  # type: ignore[arg-type]
         except Refused as exc:
             raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
 
@@ -260,7 +259,7 @@ async def bulk_attach_files(
     Returns:
       {matched, unmatched, errors, report: [{sku, file, status, url, tag, is_hero}]}
     """
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         return await _attach_archive(form["file"], override_hero, company_id, user, session)
 
 
@@ -406,10 +405,9 @@ async def upload_item_file(
     hero when the item has none yet, or when ``as_hero`` asks for it to replace the current one."""
     row = await get_item_projection(session, company_id, entity_id)
 
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            async with uploaded_form(request) as form:
-                meta = await store.upload(form["file"])
+            meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc)) from exc
 

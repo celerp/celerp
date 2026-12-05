@@ -128,7 +128,7 @@ async def report_problem(asset_id: str, request: Request,
     # Only the custodian sends a body: custody is checked before the form is read, and again
     # under the asset's lock before anything is committed.
     await held(session, company_id, user.id, asset_id)
-    async with uploaded_form(request, "photo", required=False) as form:
+    async with uploaded_form(request, session, "photo", required=False) as form:
         text, photo = form_fields(form, ProblemForm).text.strip(), form.get("photo")
         if not text:
             raise setup.refuse("fixed_assets.err_describe_problem")

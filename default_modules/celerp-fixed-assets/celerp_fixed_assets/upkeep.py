@@ -528,5 +528,5 @@ async def entry_restore(maint_id: str, company_id=Depends(get_current_company_id
 @router.post("/maintenance/{maint_id}/files", dependencies=_MANAGE, openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets"}, summary="Attach a file to a maintenance record of a fixed asset.")
 async def entry_file(maint_id: str, request: Request, company_id=Depends(get_current_company_id),
                      user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         return await attach_to_entry(session, company_id, user.id, maint_id, form["file"])

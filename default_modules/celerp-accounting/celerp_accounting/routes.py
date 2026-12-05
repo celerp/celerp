@@ -3892,7 +3892,7 @@ async def attach_to_line(
     lines is two files that are removed independently."""
     from celerp_accounting.statement_lines import attach_file
 
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, db) as form:
         file = form["file"]
         content = await file.read()
     async with storing(db, company_id) as store:

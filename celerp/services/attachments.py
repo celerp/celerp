@@ -47,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.config_store import fsync_dir
 from celerp.events.engine import emit_event
-from celerp.services.company_lock import hold_company
+from celerp.services.company_lock import end_before_waiting, hold_company
 from ui.i18n import t
 from celerp.accounting_roles import Refused
 
@@ -135,17 +135,20 @@ def check_file_size(size: int) -> None:
 
 
 @asynccontextmanager
-async def uploaded_form(request, field: str = "file", required: bool = True):
+async def uploaded_form(request, session, field: str = "file", required: bool = True):
     """The request's form, read only now, with an uploaded file in *field* (when *required*);
     closed on exit.
 
     A route the body cap lifts or raises (celerp.middleware.body_limit) takes the Request
     instead of File/Form parameters and enters this after its caller checks, because
     FastAPI reads a form parameter's whole body before any dependency runs; upload_body
-    documents its form and form_fields checks its text parts."""
+    documents its form and form_fields checks its text parts. The checks' reads through the
+    request *session* end before the body is read (end_before_waiting), so nothing is held
+    while the client sends; the route writes, and holds the company (storing), only after."""
     from fastapi import HTTPException
     from starlette.datastructures import UploadFile
 
+    await end_before_waiting(session, "an upload is read")
     form = await request.form()
     try:
         if required and not isinstance(form.get(field), UploadFile):

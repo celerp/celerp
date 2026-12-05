@@ -289,7 +289,7 @@ async def import_backup(
     """Import a .celerp-backup file."""
     from celerp.services.backup_import import run_recovery, validate_archive
 
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         tmp_path = await _spool_upload(form["file"])
     try:
         try:
@@ -344,7 +344,7 @@ async def import_backup_bootstrap(
         )
 
     setup_code_configured = bootstrap.verify_setup_code(x_setup_code)
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         tmp_path = await _spool_upload(form["file"])
     try:
         try:

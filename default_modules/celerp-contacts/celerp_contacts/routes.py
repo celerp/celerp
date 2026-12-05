@@ -287,10 +287,9 @@ async def upload_contact_file(
     _: None = require_permission("edit_contacts"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            async with uploaded_form(request) as form:
-                meta = await store.upload(form["file"])
+            meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc))
         # Read after the upload so a contact deleted meanwhile, or an uploader who has

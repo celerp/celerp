@@ -13868,7 +13868,7 @@ async def upload_doc_file(
     """Attach a file to a document or a list, with its tag and description. A connected
     company's key names the document and the file by its own ids, with the file's checksum
     (peer_import.receive_file); a signed-in user may not send those ids."""
-    async with uploaded_form(request) as form:
+    async with uploaded_form(request, session) as form:
         return await _attach_doc_file(form["file"], form_fields(form, DocFileForm), entity_id, company_id,
                                       user, entity_type, session, auth)
 
