@@ -97,6 +97,17 @@ def test_module_pack_needs_met_by_a_loaded_pack(monkeypatch):
     assert unmet_needs({**needs, "min_pack_version": "2.2"}) == "zz-e, 2.2"
 
 
+def test_a_module_that_needs_no_pack_is_admitted_with_no_pack_loaded(monkeypatch):
+    """A module that declares neither pack tags nor a minimum pack version needs nothing, also on
+    an install with no country pack loaded."""
+    from celerp import localization
+    from celerp.modules.pack_admission import refusal, unmet_needs
+
+    monkeypatch.setattr(localization, "packs", lambda: {})
+    assert unmet_needs({}) is None and refusal({}) is None
+    assert unmet_needs({"pack_tags": ["zz-e"]}) == "zz-e"
+
+
 async def test_module_pack_tag_mismatch_disables_slots(client, session, module_dir, monkeypatch):
     """[X8] At start a mismatched module's entries are unread: the slot answers none of its keys,
     the modules page shows the notice and a governed issue is refused naming the module."""

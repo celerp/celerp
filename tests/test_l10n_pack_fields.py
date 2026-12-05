@@ -172,6 +172,13 @@ async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
     assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0002"
 
 
+def test_pack_fields_card_is_nothing_without_pack_fields():
+    """A company whose country pack declares no fields for the entity shows no pack field card."""
+    from ui.components.pack_fields import pack_fields_card
+
+    assert pack_fields_card("/contacts/c1", "contact", {}, {"ph_rdo": "1"}, None) == ""
+
+
 @pytest.mark.parametrize("token, refusal", [(None, None), ("tok", "Contact not found")])
 def test_pack_field_cells_without_a_session_or_with_a_refused_read(token, refusal):
     """Each pack field cell route answers in the cell: signed out with no session, and the API's

@@ -174,7 +174,11 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
     from alembic_support import alembic_run
     from celerp_docs.sequences import convert_counters
 
-    downgrade_refusal = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance").downgrade_refusal
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance")
+    downgrade_refusal = revision.downgrade_refusal
     with throwaway_db("l10ncdown") as (_async_url, sync_url):
         upgrade_to(sync_url, "v3q7c9s1o2p4")
         (cid,) = _seed(sync_url, 1)
@@ -187,6 +191,15 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
                     "ciphertext, nonce) VALUES (gen_random_uuid(), CAST(:c AS uuid), 'm', 'h1', 'l', 'f', "
                     "'\\x00', '\\x00')"), {"c": cid})
                 assert downgrade_refusal(conn) == "Cannot downgrade while tax compliance records exist"
+            with pytest.raises(RuntimeError, match="tax compliance records"):
+                alembic_run(sync_url, "downgrade", B_HEAD)
+            # A record written after the run's first check: the revision asks again under its lock.
+            with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+                with pytest.raises(RuntimeError, match="tax compliance records"):
+                    revision.downgrade()
+            assert set(TABLES) <= _tables(sync_url)
+            with engine.begin() as conn:
+                assert conn.execute(text("SELECT count(*) FROM compliance_credentials")).scalar() == 1
                 conn.execute(text("DELETE FROM compliance_credentials"))
             with engine.begin() as conn:
                 sequences = {**OLD, "invoice": {**OLD["invoice"], "pattern": "{PREFIX}-{FY}-{####}"}}

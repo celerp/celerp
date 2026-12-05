@@ -226,3 +226,15 @@ async def test_address_added_and_changed_on_the_contact_page(client, session):
     assert r.status_code == 200 and 'id="addresses-section"' in r.text and "3 Rambla" in r.text, r.text
     assert {a["line1"]: a["is_default"] for a in (await contact_state(client, auth, cid))["addresses"]} == {
         "1 Calle Mayor": False, "3 Rambla": True}
+
+
+async def test_a_pack_without_subdivision_rules_reads_no_address():
+    """A company whose pack has no subdivision rules gives new lines no component and reads no
+    location or contact address to decide it."""
+    from celerp.localization.subdivision import line_tax_component
+
+    class NoReads:
+        def __getattr__(self, name):
+            raise AssertionError(f"read {name} with no subdivision rules")
+
+    assert await line_tax_component(NoReads(), uuid.uuid4(), {}, "contact:c1", "invoice") is None

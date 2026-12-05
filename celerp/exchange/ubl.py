@@ -22,10 +22,9 @@ def _kind(type_code: str) -> str:
 
 # --- writing -------------------------------------------------------------------------------
 
-def _cbc(parent: Element, tag: str, text, **attrs) -> Element:
+def _cbc(parent: Element, tag: str, text, **attrs) -> None:
     el = SubElement(parent, f"{{{_CBC}}}{tag}", attrs)
     el.text = number(text) if isinstance(text, Decimal) else str(text)
-    return el
 
 
 def _cac(parent: Element, tag: str) -> Element:

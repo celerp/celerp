@@ -87,7 +87,7 @@ async def record_outcome(session, operation_id: str, company_id, state: str, *, 
 async def _settle(operation_id: str, company_id, sent_seq: int, state: str, answer: dict | None,
                   now: datetime) -> None:
     """Record ``state`` under the company lock when the operation still stands at the ``sent``
-    row ``sent_seq``."""
+    row ``sent_seq``; an outcome a lifecycle slot refuses is rolled back."""
     async with get_session_ctx() as session:
         await locked_company(session, company_id)
         newest = await operations.newest(session, operation_id)
@@ -98,8 +98,8 @@ async def _settle(operation_id: str, company_id, sent_seq: int, state: str, answ
         if await record_outcome(session, operation_id, company_id, state, authority_ids=answer.get("authority_ids"),
                                 message=answer.get("message"), at=now):
             await session.rollback()
-            return
-        await session.commit()
+        else:
+            await session.commit()
 
 
 async def _attempt(operation_id: str, now: datetime) -> int:
