@@ -86,7 +86,8 @@ from celerp.services.account_roles import (
 )
 from celerp.services.business_time import business_date_at, business_date_of
 from celerp.services.money import (
-    books_currency, money_text, money_net, money_total, round_basis, round_money, to_decimal, to_float, to_stored_float)
+    books_currency, holding, money_text, money_net, money_total, round_basis, round_money, to_decimal, to_float,
+    to_stored_float)
 
 logger = logging.getLogger(__name__)
 
@@ -689,10 +690,12 @@ def _classify(moved: bool, gap: Decimal, provisional: Decimal, uncertain: bool) 
     return "transfer" if moved else "exact"
 
 
+@holding
 async def _place(session: AsyncSession, company_id) -> bool:
     """Place every older lot of the company's own stock that records no inventory account
     (``_legacy``) on one default account, under the caller's lock on the company, its
-    chart and its lots, everything in the caller's transaction.
+    chart and its lots, everything in the caller's transaction. It works only from the
+    figures the books hold, no amount coming in (money.holding).
 
     The lots' value V is compared with what the inventory accounts hold together beyond
     the stock recorded on them (``_room``, which counts what invoices recognized and have
@@ -1883,6 +1886,7 @@ _CORRECTION_KINDS = {("recognize", False): "recognize", ("unresolve", False): "u
                      ("recognize", True): "write_off", ("unresolve", True): "write_off_undone"}
 
 
+@holding
 async def correct_placements(session: AsyncSession, company_id, pids: list[str], kind: str, actor_id) -> int:
     """Correct how placements ``pids`` treated their difference, all of them or none:
     ``recognize`` books what each left unresolved against retained earnings, the way
@@ -1903,7 +1907,7 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
     and each account named, a lot of a placement sold,
     shipped, used up or moved since it was placed or held by an unshipped invoice, a
     locked today, or an account out of line with its stock afterwards. Returns how many
-    placements were corrected."""
+    placements were corrected. It works only from the placements as stored (money.holding)."""
     from celerp.events.engine import emit_event
     from celerp.services.auto_je import unshipped_claims
     from celerp.services.company_lock import locked_company

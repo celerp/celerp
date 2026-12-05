@@ -419,6 +419,38 @@ async def _undo_production_receipt(client, session, h, cid, small, big):
     return await undo_receipt(client, auth, order, r.json()["lot_item_id"], key="u")
 
 
+async def _older_stock(session, client, h, cid, small, big) -> dict:
+    """Two older lots an upgraded release never placed, each worth ``small``, with 1130-OB
+    holding one of them: placing moves it, and recognizes the other as opening stock."""
+    from test_older_stock_placement import _older_company
+
+    auth = {"headers": h, "company_id": cid, "user_id": None}
+    await _older_company(session, client, auth, [small, small], short=small)
+    return auth
+
+
+async def _place_older_stock(client, session, h, cid, small, big):
+    """Older stock an older release stored past the bound, placed on its account after upgrade."""
+    await _older_stock(session, client, h, cid, small, big)
+    await _carried(session, cid, small, big)
+    return await client.post("/accounting/older-stock/retry", headers=h)
+
+
+async def _correct_older_stock(client, session, h, cid, small, big):
+    """A placement an older release recognized past the bound, left unresolved and recognized again."""
+    from test_posting_roles_rollout import _startup
+
+    await _older_stock(session, client, h, cid, small, big)
+    await _startup(session)
+    await _carried(session, cid, small, big)
+    pid = (await client.get("/accounting/older-stock", headers=h)).json()["placements"][0]["pid"]
+    for kind in ("unresolve", "recognize"):
+        r = await client.post("/accounting/older-stock/corrections", headers=h,
+                              json={"placements": [pid], "kind": kind})
+        assert r.status_code == 200, r.text
+    return r
+
+
 CARRIED_REVERSALS = {
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
@@ -436,6 +468,8 @@ CARRIED_REVERSALS = {
     "list.totals_restored": _restore_list,
     "list.updated": _edit_list,
     "mfg.order.receipt_undone": _undo_production_receipt,
+    "sys.older_stock.corrected": _correct_older_stock,
+    "sys.older_stock.placed": _place_older_stock,
 }
 
 

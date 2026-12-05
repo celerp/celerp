@@ -1487,17 +1487,18 @@ class SysOlderStockPlaced(BaseModel):
     # on, what each inventory account held beyond its stock before (rooms), the value
     # moved onto the account, recognized as opening stock or left unresolved, the cost
     # invoices recognized on the lots before with no entry naming its account
-    # (provisional), and the journal entries that booked it.
+    # (provisional), and the journal entries that booked it. Every figure is worked out from
+    # the lots and accounts an older release stored, so each is a LineFigure.
     placement: str
     day: str
     count: int
-    value: FiniteFloat
+    value: LineFigure
     account: str
-    rooms: dict[str, FiniteFloat]
-    transferred: FiniteFloat
-    recognized: FiniteFloat
-    unresolved: FiniteFloat
-    provisional: FiniteFloat
+    rooms: dict[str, LineFigure]
+    transferred: LineFigure
+    recognized: LineFigure
+    unresolved: LineFigure
+    provisional: LineFigure
     classification: str
     journal: list[str]
 
@@ -1505,13 +1506,14 @@ class SysOlderStockPlaced(BaseModel):
 class SysOlderStockCorrected(BaseModel):
     # A correction of how a placement treated its difference (lot_origin.correct_placements):
     # ``amount`` booked onto the books (off them when negative), and what the placement
-    # has recognized and left unresolved after it.
+    # has recognized and left unresolved after it: worked out from the placement as stored,
+    # so each is a LineFigure.
     placement: str
     kind: str
     day: str
-    amount: FiniteFloat
-    recognized: FiniteFloat
-    unresolved: FiniteFloat
+    amount: LineFigure
+    recognized: LineFigure
+    unresolved: LineFigure
     journal: str
 
 
