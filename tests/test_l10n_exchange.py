@@ -762,6 +762,30 @@ async def test_shipping_at_0_percent_exports_its_own_group_and_reimports(client,
     assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
 
 
+async def test_untaxed_shipping_on_an_out_of_scope_invoice_exports_out_of_scope_only(client, session, zz_modules):
+    """Every line out of scope (O) and shipping with no tax: EN 16931 lets an invoice with an O
+    group carry no other group (BR-O-11), so the shipping joins the O group instead of a Z 0%
+    group of its own, the export passes the importer's rules, and another company books the file
+    back to the same tax and total."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("O0", 0, category="out_of_scope")])
+    issued = await finalized(client, auth, await doc(client, auth, "invoice", [line(100, rows["O0"]["id"])], contact_id=cid,
+                                                     shipping=10, shipping_taxes=[]))
+    assert (issued["tax"], issued["total"]) == (0.0, 110.0) and not issued["shipping_taxes"]
+    model = await _exported_matches_document(client, auth, issued)
+    assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        ("O", Decimal(0), Decimal("110.00"), Decimal("0.00"))}
+    assert {(a.category, a.rate) for a in model.allowances if a.charge} == {("O", Decimal(0))}
+
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    booked = await _book(client, buyer, await _imported(client, buyer, (await _download(
+        client, auth, issued["id"], "ubl")).content))
+    assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+
+
 def test_a_group_whose_tax_another_group_carries_is_refused_at_its_rate():
     """check_recomputed compares each rate's tax as well as its taxable amount: a file whose 21%
     group states 5 cents of the 10% group's tax has the right taxable amounts and the right total

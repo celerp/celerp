@@ -106,17 +106,18 @@ class Invoice:
     customization: str = CUSTOMIZATION  # BT-24
 
 
-def _vat(taxes) -> tuple[str, Decimal, Decimal, Decimal]:
+def _vat(taxes, untaxed: str = "Z") -> tuple[str, Decimal, Decimal, Decimal]:
     """A line's VAT category, rate, charged amount and the share of its amount the rate applies to
     (tax_share) from its tax snapshots: the first one that is not withheld; a
-    self-assessed tax is not charged, so it has rate and amount 0."""
+    self-assessed tax is not charged, so it has rate and amount 0. With no tax at all the
+    category is ``untaxed`` at 0%."""
     from celerp.localization.taxcodes import tax_share
     from celerp.services.money import to_decimal
     from celerp.tax_regimes import charged, tax_entries
 
     tax = next((tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")), None)
     if tax is None:
-        return "Z", ZERO, ZERO, Decimal(1)
+        return untaxed, ZERO, ZERO, Decimal(1)
     category = _CATEGORY_CODES.get(tax.get("category") or "standard", "S")
     if not charged(tax):
         return category, ZERO, ZERO, Decimal(1)
@@ -188,7 +189,10 @@ def from_document(doc: dict) -> Invoice:
     allowances = [AllowanceCharge(False, amount, *key) for key, amount in allowed.items() if amount > 0]
     shipping = money(doc.get("shipping"))
     if shipping:
-        category, rate, tax, fraction = _vat(doc.get("shipping_taxes"))
+        # Untaxed shipping is a Z 0% group, or joins the O group when every line is out of
+        # scope, as an invoice with an O group has no other (BR-O-11).
+        out_of_scope = bool(groups) and all(c == "O" for c, _ in groups)
+        category, rate, tax, fraction = _vat(doc.get("shipping_taxes"), "O" if out_of_scope else "Z")
         key = (category, rate)
         taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
