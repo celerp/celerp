@@ -352,7 +352,19 @@ async def _transform_kept_cost(client, session, h, cid, small, big):
     await _carried(session, cid, small, big)
     return await client.post(f"/items/{r.json()['id']}/transform", headers=h,
                              json={"child_sku": f"CUT-{uuid.uuid4().hex[:6]}", "child_category": "Cut",
-                                   "child_sell_by": "carat", "child_quantity": 8.0})
+                                   "child_sell_by": "carat", "child_quantity": 8.0, "child_weight": 1.0})
+
+
+async def _split_weighed(client, session, h, cid, small, big):
+    """An older release's lot weighed past the bound, split with the rest re-weighed: the weight
+    lost in the split is worked out from the weight the lot holds."""
+    r = await client.post("/items", headers=h, json={"sku": f"SP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 10,
+                                                     "sell_by": "piece", "status": "available", "weight": small,
+                                                     "allow_splitting": True})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return await client.post(f"/items/{r.json()['id']}/split", headers=h,
+                             json={"children": [{"quantity": 3, "weight": 3.0}], "mother_weight": 6.0})
 
 
 async def _carried_list(client, session, h, cid, small, big, lines=1, line=None, **header) -> str:
@@ -415,6 +427,7 @@ CARRIED_REVERSALS = {
     "doc.supplier_return_undone": _undo_supplier_return,
     "item.fulfillment_reversed": _revert_fulfilled,
     "item.pricing.set": _reprice,
+    "item.split": _split_weighed,
     "item.quantity.adjusted": _undo_audit,
     "item.transform": _transform_kept_cost,
     "item.written_off": _write_off_part,
