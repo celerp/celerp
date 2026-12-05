@@ -52,6 +52,14 @@ def compute_tax_amounts(
     return result
 
 
+def net_of_included(gross, entries: list[dict], currency: str) -> Decimal:
+    """The net a tax-inclusive *gross* holds under the stored tax *entries*, as
+    compute_tax_amounts takes it from a price (unrounded fractions, then rounded once)."""
+    ordered = sorted((LineTaxSnapshot.model_validate({**entry, "amount": 0.0}) for entry in entries),
+                     key=lambda t: t.order)
+    return round_money(round_money(to_decimal(gross), currency) / (1 + _combined_fraction(ordered)), currency)
+
+
 def _combined_fraction(ordered: list[LineTaxSnapshot]) -> Decimal:
     """What the charged taxes add to a net of 1, unrounded, compounding as compute_tax_amounts does."""
     running = Decimal(0)

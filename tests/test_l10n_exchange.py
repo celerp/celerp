@@ -504,3 +504,60 @@ def test_ubl_missing_a_required_group_or_term_is_refused_naming_it():
     for term in ("BT_1", "BT_27", "BT_44"):
         with pytest.raises(Unreadable, match=f"{term.replace('_', '-')} is missing"):
             ubl_io.read(ubl(**{term: " "}))
+
+
+async def _exported_matches_document(client, auth, issued: dict) -> object:
+    """The issued document's UBL export read back: it passes the V7 rules our importer applies,
+    its BT totals are the document's stored ones, and our importer accepts it."""
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import check
+
+    r = await _download(client, auth, issued["id"], "ubl")
+    assert r.status_code == 200, r.text
+    model = ubl_io.read(r.content)
+    check(model)
+    assert model.tax_total == Decimal(str(issued["tax"])) and model.total == Decimal(str(issued["total"]))
+    assert model.tax_exclusive == model.total - model.tax_total
+    assert sum((t.tax for t in model.tax_subtotals), Decimal(0)) == model.tax_total
+    assert (await _import(client, auth, r.content)).status_code == 302
+    return model
+
+
+async def test_header_discount_spreads_over_every_vat_group_as_the_tax_does(client, session, zz_modules):
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("R10", 10), code("R20", 20)])
+    issued = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(100, rows["R10"]["id"]), line(100, rows["R20"]["id"])], contact_id=cid,
+        discount=10, discount_type="percentage"))
+    assert (issued["tax"], issued["total"]) == (27.0, 207.0)
+    model = await _exported_matches_document(client, auth, issued)
+    assert {(t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        (Decimal(10), Decimal("90.00"), Decimal("9.00")), (Decimal(20), Decimal("90.00"), Decimal("18.00"))}
+    assert sorted((a.rate, a.amount) for a in model.allowances) == [
+        (Decimal(10), Decimal("10.00")), (Decimal(20), Decimal("10.00"))]
+    assert model.allowance_total == Decimal("20.00")
+
+
+async def test_tax_inclusive_lines_export_net_of_their_tax(client, session, zz_modules):
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("R10", 10), code("R20", 20)])
+    issued = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(110, rows["R10"]["id"])], contact_id=cid, prices_include_tax=True))
+    assert (issued["tax"], issued["total"]) == (10.0, 110.0)
+    model = await _exported_matches_document(client, auth, issued)
+    assert model.lines[0].net == Decimal("100.00") and model.line_total == Decimal("100.00")
+    assert [(t.taxable, t.tax) for t in model.tax_subtotals] == [(Decimal("100.00"), Decimal("10.00"))]
+
+    # Inclusive prices with a header discount: each group's allowance is net of its tax.
+    issued = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(110, rows["R10"]["id"]), line(120, rows["R20"]["id"])], contact_id=cid,
+        prices_include_tax=True, discount=10, discount_type="percentage"))
+    model = await _exported_matches_document(client, auth, issued)
+    assert {(t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        (Decimal(10), Decimal("90.00"), Decimal("9.00")), (Decimal(20), Decimal("90.00"), Decimal("18.00"))}

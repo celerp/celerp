@@ -17,6 +17,8 @@ TYPE_CODES = {"invoice": INVOICE, "credit_note": CREDIT_NOTE}
 # A received file larger than this is refused before it is parsed.
 MAX_BYTES = 5 * 1024 * 1024
 ZERO = Decimal(0)
+# A tax-inclusive line's net price (BT-146) is carried to this many places.
+_PRICE_PLACES = Decimal("0.000001")
 
 # A tax snapshot's category as its VAT category code (UNCL 5305, BT-151).
 _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", "out_of_scope": "O",
@@ -105,33 +107,46 @@ def _vat(taxes) -> tuple[str, Decimal, Decimal]:
 def from_document(doc: dict) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
-    shipping as document allowance and charge, the tax per category and rate, and the stored
-    totals."""
+    shipping as document allowances and charge, the tax per category and rate, and the stored
+    totals. The amounts follow the document's own tax (document_money): the header discount is
+    spread over the lines pro rata, so each VAT group takes its share as its own allowance, and a
+    tax-inclusive line is exported net of the taxes its price holds (BT-131 and BT-146 are net,
+    BG-20 net of the tax the discount takes off)."""
     from celerp.services.doc_balance import doc_tax, doc_value
-    from celerp.services.money import document_line_amount, round_money, to_decimal
+    from celerp.services.money import allocate_pro_rata, document_line_amount, round_money, to_decimal
+    from celerp.tax_regimes import charged, tax_entries
+    from celerp_docs.taxes import net_of_included
 
     currency = doc.get("currency") or "USD"
 
     def money(value) -> Decimal:
         return round_money(to_decimal(value or 0), currency)
 
-    lines, groups = [], {}
-    for n, li in enumerate(doc.get("line_items") or [], 1):
+    items = [li for li in doc.get("line_items") or [] if isinstance(li, dict)]
+    gross = [money(document_line_amount(li, currency) or 0) for li in items]
+    discount = money(doc.get("discount_amount"))
+    shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
+    lines, groups, allowed = [], {}, {}
+    for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
         category, rate, tax = _vat(li.get("taxes"))
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
-        net = money(document_line_amount(li, currency) or 0)
+        net, taxable = amount, amount - share
+        included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]
+        if included:
+            # The price holds its charged taxes: the line's net is its gross less what they would
+            # charge on it, and its taxable share is the discounted gross less what they did charge.
+            net = net_of_included(amount, included, currency)
+            taxable -= sum((to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)), ZERO)
+            price = (price * net / amount).quantize(_PRICE_PLACES) if amount else price
         allowance = money(quantity * price) - net
         lines.append(Line(str(n), quantity, net, str(li.get("description") or li.get("name") or ""), category, rate,
                           price, allowance=allowance if allowance > 0 else None))
         group = groups.setdefault((category, rate), [ZERO, ZERO])
-        group[0] += net
+        group[0] += taxable
         group[1] += tax
+        allowed[(category, rate)] = allowed.get((category, rate), ZERO) + net - taxable
+    allowances = [AllowanceCharge(False, amount, *key) for key, amount in allowed.items() if amount > 0]
     first = (lines[0].category, lines[0].rate) if lines else ("Z", ZERO)
-    allowances = []
-    discount = money(doc.get("discount_amount"))
-    if discount > 0:
-        allowances.append(AllowanceCharge(False, discount, *first))
-        groups.setdefault(first, [ZERO, ZERO])[0] -= discount
     shipping = money(doc.get("shipping"))
     if shipping:
         category, rate, tax = _vat(doc.get("shipping_taxes"))
@@ -140,6 +155,7 @@ def from_document(doc: dict) -> Invoice:
         group = groups.setdefault(key, [ZERO, ZERO])
         group[0] += shipping
         group[1] += tax
+    discount = sum((a.amount for a in allowances if not a.charge), ZERO)
     line_total = sum((line.net for line in lines), ZERO)
     tax_exclusive = line_total - discount + shipping
     tax_total = money(doc_tax(doc))
