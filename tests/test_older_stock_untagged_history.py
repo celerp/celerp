@@ -81,12 +81,12 @@ async def test_uncertain_stock_is_shown_for_review_never_as_a_difference_or_a_bo
     view = await _view(client, auth)
     (placement,) = view["placements"]
     assert (placement["classification"], placement["recognized"], placement["unresolved"]) == ("uncertain", 0.0, 0.0)
-    assert placement["uncertain"] == [{"account": "1130-OB", "amount": 30.0, "entries": sources}]
+    assert placement["uncertain"] == [{"account": "1130-OB", "amount": "30.00", "entries": sources}]
     assert view["reconciliation"]["state"] == "review"
     assert view["reconciliation"]["open"] == [{"placement": placement["pid"], "account": "1130-OB",
-                                               "kind": "uncertain", "amount": 30.0, "entries": sources}]
+                                               "kind": "uncertain", "amount": "30.00", "entries": sources}]
     assert await _off_books(session, auth) == [
-        {"kind": "uncertain_evidence", "account": "1130-OB", "amount": 30.0, "entries": sources}]
+        {"kind": "uncertain_evidence", "account": "1130-OB", "amount": "30.00", "entries": sources}]
     await assert_books_carry_stock(session, auth["company_id"])
 
     r = await client.post("/accounting/older-stock/corrections", headers=auth["headers"],
@@ -121,7 +121,7 @@ async def test_uncertain_value_beside_matched_stock_stays_open(session, client, 
     assert (placement["recognized"], placement["unresolved"]) == (0.0, 0.0)
     assert view["reconciliation"]["state"] == "review"
     assert view["reconciliation"]["open"] == [{
-        "placement": placement["pid"], "account": "1130-X", "kind": "uncertain", "amount": 50.0,
+        "placement": placement["pid"], "account": "1130-X", "kind": "uncertain", "amount": "50.00",
         "entries": await _sources(session, auth, "1130-X")}]
     await assert_books_carry_stock(session, auth["company_id"])
 
@@ -142,7 +142,7 @@ async def test_a_surplus_beyond_uncertain_value_stays_open_and_can_be_written_of
     (placement,) = view["placements"]
     assert (placement["recognized"], placement["unresolved"]) == (0.0, 10.0)
     assert {(o["account"], o["kind"], o["amount"]) for o in view["reconciliation"]["open"]} == {
-        ("1130-OB", "unresolved", 10.0), ("1130-X", "uncertain", 50.0)}
+        ("1130-OB", "unresolved", "10.00"), ("1130-X", "uncertain", "50.00")}
     r = await client.post("/accounting/older-stock/corrections", headers=auth["headers"],
                           json={"placements": [placement["pid"]], "kind": "recognize"})
     assert r.status_code == 200, r.text
@@ -204,8 +204,8 @@ async def test_uncertain_evidence_follows_the_ledger_when_its_entry_is_voided_an
     view = await _view(client, auth)
     assert view["reconciliation"]["state"] == "review"
     assert [(o["account"], o["kind"], o["amount"], o["entries"]) for o in view["reconciliation"]["open"]] == [
-        ("1130-X", "uncertain", 50.0, [je])]
-    assert view["placements"][0]["uncertain"] == [{"account": "1130-X", "amount": 50.0, "entries": [je]}]
+        ("1130-X", "uncertain", "50.00", [je])]
+    assert view["placements"][0]["uncertain"] == [{"account": "1130-X", "amount": "50.00", "entries": [je]}]
 
 
 async def _cash_sale_in_stock_history(session, client, auth, trigger: str) -> list[str]:
@@ -254,9 +254,9 @@ async def test_an_untagged_entry_on_a_bank_account_with_stock_history_is_reviewe
     view = await _view(client, auth)
     assert view["reconciliation"]["state"] == "review", view["reconciliation"]
     assert [(o["account"], o["kind"], o["amount"], o["entries"]) for o in view["reconciliation"]["open"]] == [
-        ("1111", "uncertain", 5000.0, sources)]
+        ("1111", "uncertain", "5000.00", sources)]
     assert await _off_books(session, auth) == [
-        {"kind": "uncertain_evidence", "account": "1111", "amount": 5000.0, "entries": sources}]
+        {"kind": "uncertain_evidence", "account": "1111", "amount": "5000.00", "entries": sources}]
     assert await _placements(session, auth) == []
     assert (await _net(session, auth, "1111"))[0] == 5000.0
     await assert_books_carry_stock(session, auth["company_id"])
@@ -312,12 +312,12 @@ async def test_the_tab_shows_uncertain_evidence_with_no_booking_and_confirms_eve
     action; booking a shortfall against retained earnings asks first, naming the account."""
     uncertain = {"pid": "pl-u", "day": "2026-10-15", "count": 1, "account": "1130-OB", "classification": "uncertain",
                  "transferred": 0.0, "recognized": 0.0, "unresolved": 0.0, "provisional": 0.0, "journal": [],
-                 "corrections": [], "uncertain": [{"account": "1130-OB", "amount": 30.0, "entries": ["je:old-1"]}]}
+                 "corrections": [], "uncertain": [{"account": "1130-OB", "amount": "30.00", "entries": ["je:old-1"]}]}
     short = {**uncertain, "pid": "pl-s", "classification": "opening_stock", "unresolved": -20.0, "uncertain": []}
     body, _ = await _tab(ui_client, {
         **_VIEW, "placements": [uncertain, short], "retained": {"code": "3200", "name": "Retained earnings"},
         "reconciliation": {"state": "review", "waiting": 0, "reasons": [], "open": [
-            {"placement": "pl-u", "account": "1130-OB", "kind": "uncertain", "amount": 30.0,
+            {"placement": "pl-u", "account": "1130-OB", "kind": "uncertain", "amount": "30.00",
              "entries": ["je:old-1"]}]}})
     banner = body.split('id="older-stock-reconciliation"')[1].split("</div>")[0]
     assert "1130-OB" in banner and "$30.00" in banner and "je:old-1" in banner
@@ -358,12 +358,12 @@ async def test_voiding_the_only_possible_evidence_leaves_a_gap_to_review_never_r
     (je,) = await _sources(session, auth, "1130-X")
     r = await client.post(f"/accounting/journal-entries/{je}/void", headers=auth["headers"], json={"reason": "review"})
     assert r.status_code == 200, r.text
-    gap = {"kind": "stock_gap", "account": "1130-P", "books": 0.0, "stock": 30.0}
+    gap = {"kind": "stock_gap", "account": "1130-P", "books": "0.00", "stock": "30.00"}
     assert await _off_books(session, auth) == [gap]
     view = await _view(client, auth)
     assert view["reconciliation"]["state"] == "review", view["reconciliation"]
-    assert view["reconciliation"]["open"] == [{"account": "1130-P", "kind": "stock_gap", "amount": -30.0,
-                                               "books": 0.0, "stock": 30.0}]
+    assert view["reconciliation"]["open"] == [{"account": "1130-P", "kind": "stock_gap", "amount": "-30.00",
+                                               "books": "0.00", "stock": "30.00"}]
     assert view["placements"][0]["uncertain"] == []
 
     placed = await _je_ids(session, auth, "je:auto:older-stock-placed:")
@@ -401,7 +401,7 @@ async def test_unvoiding_an_older_sale_restores_its_lines_as_they_were_recorded(
     await _older_books(session, client, auth, {"inventory_opening": ["1130-OB"], "tax_input": ["1130-OB"]}, 40.0)
     await _startup(session)
     before = await _off_books(session, auth)
-    assert [(f["kind"], f["account"], f["amount"]) for f in before] == [("uncertain_evidence", "1130-OB", 40.0)]
+    assert [(f["kind"], f["account"], f["amount"]) for f in before] == [("uncertain_evidence", "1130-OB", "40.00")]
     assert (await client.post(f"/docs/{doc}/void", headers=auth["headers"], json={"reason": "x"})).status_code == 200
     assert (await client.post(f"/docs/{doc}/unvoid", headers=auth["headers"], json={})).status_code == 200
     await _startup(session)
@@ -409,10 +409,10 @@ async def test_unvoiding_an_older_sale_restores_its_lines_as_they_were_recorded(
     row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": restored})
     assert [e.get("account_roles") for e in row.state["entries"]] == [None] * 4
     after = await _off_books(session, auth)
-    assert [(f["kind"], f["account"], f["amount"]) for f in after] == [("uncertain_evidence", "1130-OB", 40.0)]
+    assert [(f["kind"], f["account"], f["amount"]) for f in after] == [("uncertain_evidence", "1130-OB", "40.00")]
     view = await _view(client, auth)
     assert view["reconciliation"]["state"] == "review"
-    assert [(o["kind"], o["amount"]) for o in view["reconciliation"]["open"]] == [("uncertain", 40.0)]
+    assert [(o["kind"], o["amount"]) for o in view["reconciliation"]["open"]] == [("uncertain", "40.00")]
     assert await _net(session, auth, "1130-OB") == (40.0,)
 
 
@@ -435,11 +435,11 @@ async def test_an_inventory_role_pointed_at_an_account_later_reviews_its_history
     await _startup(session)
     sources = await _sources(session, auth, "1130-T")
     assert await _off_books(session, auth) == [
-        {"kind": "uncertain_evidence", "account": "1130-T", "amount": 50.0, "entries": sources}]
+        {"kind": "uncertain_evidence", "account": "1130-T", "amount": "50.00", "entries": sources}]
     view = await _view(client, auth)
     assert view["reconciliation"]["state"] == "review"
     assert view["reconciliation"]["open"] == [
-        {"kind": "uncertain", "account": "1130-T", "amount": 50.0, "entries": sources}]
+        {"kind": "uncertain", "account": "1130-T", "amount": "50.00", "entries": sources}]
     assert all(p["uncertain"] == [] for p in view["placements"])
 
 
@@ -466,10 +466,10 @@ async def test_an_account_made_a_bank_account_later_still_holds_its_possible_sto
     view = await _view(client, auth)
     (placement,) = view["placements"]
     assert (placement["classification"], placement["recognized"]) == ("uncertain", 0.0)
-    assert placement["uncertain"] == [{"account": "1130-OB", "amount": 30.0, "entries": sources}]
+    assert placement["uncertain"] == [{"account": "1130-OB", "amount": "30.00", "entries": sources}]
     assert view["reconciliation"]["state"] == "review"
     assert await _off_books(session, auth) == [
-        {"kind": "uncertain_evidence", "account": "1130-OB", "amount": 30.0, "entries": sources}]
+        {"kind": "uncertain_evidence", "account": "1130-OB", "amount": "30.00", "entries": sources}]
 
 
 async def _more_placements(session, auth, n: int, start: int, evidence: list[str]) -> None:
@@ -534,17 +534,17 @@ async def test_the_older_stock_view_reads_the_same_number_of_times_however_many_
     assert len(view["placements"]) == len(more["placements"]) == 50
     for shown in (view, more):
         newest, *rest = shown["placements"]
-        assert newest["uncertain"] == [{"account": "1130-OB", "amount": 30.0, "entries": sources}]
+        assert newest["uncertain"] == [{"account": "1130-OB", "amount": "30.00", "entries": sources}]
         assert all(p["uncertain"] == [] for p in rest)
         assert shown["reconciliation"]["state"] == "review"
         assert [(o["kind"], o["account"], o["amount"]) for o in shown["reconciliation"]["open"]] == [
-            ("uncertain", "1130-OB", 30.0)]
+            ("uncertain", "1130-OB", "30.00")]
     assert many == few, (few, many)
 
 
 async def test_the_tab_shows_a_stock_gap_with_what_the_books_and_the_stock_hold(ui_client):
     body, _ = await _tab(ui_client, {**_VIEW, "reconciliation": {"state": "review", "waiting": 0, "reasons": [], "open": [
-        {"account": "1130-P", "kind": "stock_gap", "amount": -30.0, "books": 0.0, "stock": 30.0}]}})
+        {"account": "1130-P", "kind": "stock_gap", "amount": "-30.00", "books": "0.00", "stock": "30.00"}]}})
     banner = body.split('id="older-stock-reconciliation"')[1].split("</div>")[0]
     assert "1130-P: the books hold $0.00 as stock on this account, but the stock recorded on it is worth $30.00" in banner
 
@@ -585,6 +585,6 @@ async def test_the_older_stock_view_reads_the_lots_still_held_never_every_lot_ev
     sold_queries, sold_rows, sold = await _read()
     assert (held["totals"]["lots"], sold["totals"]["lots"]) == (200, 10)
     assert {lot["item_id"] for lot in sold["lots"]} == set(lots[190:])
-    assert sold["matching"]["count"] == 10 and sold["matching"]["value"] == 100.0
+    assert sold["matching"]["count"] == 10 and sold["matching"]["value"] == "100.00"
     assert sold_queries <= held_queries
     assert sold_rows < held_rows / 2, (held_rows, sold_rows)

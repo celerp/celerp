@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
+from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -21,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from celerp.db import get_session_ctx
 from celerp.error_body import error_response
 from celerp.held_back import HeldBack, held_back
+from celerp.services.money import typed_float
 from celerp.services.runtime_state import is_draining
 from ui.i18n import t
 
@@ -229,7 +231,6 @@ async def _refresh_bearer_validated(token: str) -> str | None:
     """
     from celerp.credentials import issue_token_pair
     from celerp.services.auth import validate_access_token
-    from fastapi import HTTPException
 
     try:
         async with get_session_ctx() as s:
@@ -334,8 +335,30 @@ class DrainMiddleware:
         await self.app(scope, receive, send)
 
 
+class _Token(str):
+    """A NaN or Infinity token of a JSON body, kept as written until its field is known."""
+
+
+def _non_finite(value, where: str = "") -> tuple[str, str] | None:
+    """The field and token of the first NaN or Infinity token in a parsed JSON body, or None."""
+    if isinstance(value, _Token):
+        return where, value
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, item in items:
+        if found := _non_finite(item, f"{where}.{key}" if where else str(key)):
+            return found
+    return None
+
+
 class OlderStockMiddleware:
-    """Run a write request once more after placing older stock it was refused for.
+    """Read a write request's body once: refuse a number in it that a float would change, then
+    run the request, once more after placing older stock it was refused for.
+
+    A JSON body's numbers are read from their text (money.typed_float) before any route reads
+    them as floats, so a figure no float keeps exactly (99999999999999.99) is refused naming it
+    as typed, never stored as a neighbouring figure, and a NaN or Infinity token is refused
+    naming its field. A body that is not JSON is the route's to
+    answer.
 
     A request refused only because a lot it needs records no inventory account yet
     (lot_origin.PLACEABLE_REFUSALS) has ended, rolled back, holding nothing. Its
@@ -366,6 +389,15 @@ class OlderStockMiddleware:
             body.append(message.get("body", b""))
             more = message.get("more_body", False)
         body = b"".join(body)
+        try:
+            if found := _non_finite(json.loads(body, parse_float=typed_float, parse_constant=_Token)):
+                from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+                raise refused(422, "acct.err_not_a_number", where=found[0] or "body", value=found[1])
+        except HTTPException as refusal:
+            await error_response(Request(scope), refusal.status_code, refusal.detail)(scope, receive, send)
+            return
+        except Exception:  # noqa: BLE001 - not JSON: the route answers it as it would
+            pass
         token = _WRITES.set(writes := _Writes())
         try:
             held = await self._run(scope, body, receive, send)

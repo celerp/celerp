@@ -20,6 +20,7 @@ from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
+from celerp.services.money import books_currency, money_text, money_total
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -43,8 +44,10 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     def _owed(doc_type: str) -> list[Projection]:
         return [d for d in docs if d.state.get("doc_type") == doc_type and is_awaiting_payment(doc_type, d.state.get("status"))]
 
-    def _balance(rows: list[Projection]) -> float:
-        return float(sum(outstanding_balance(d.state) or 0 for d in rows))
+    books = books_currency(settings)
+
+    def _balance(rows: list[Projection]) -> str:
+        return money_text(money_total(outstanding_balance(d.state) for d in rows), books)
 
     ar_docs = _owed("invoice")
     overdue_docs = [d for d in ar_docs if is_overdue_document(d.state, now)]
@@ -59,8 +62,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     valuation = await _get_valuation(filters=ItemListFilters(), attr_filters=[], company_id=company_id,
                                      role=role, settings=settings, session=session)
     held = [(i, held_value(i)) for i in items]
-    total_value_cost = (round(float(sum(v for _, v in held if v is not None)), 2)
-                        if "cost_total" in valuation else 0.0)
+    total_value_cost = money_text(money_total(v for _, v in held if v is not None) if "cost_total" in valuation else 0, books)
     total_value_retail = valuation.get("retail_total", 0.0)
     active_item_count_inv = valuation.get("active_item_count", 0)
 
@@ -71,7 +73,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     # (holdings.memo_holdings, the same figure the inventory list totals for one customer).
     issued_memos = [(d.entity_id, d.state) for d in docs
                     if d.state.get("doc_type") == "memo" and str(d.state.get("status") or "").lower() not in ("draft", "void")]
-    on_memo = memo_holdings([(i.entity_id, i.state) for i in items], issued_memos, settings.get("currency") or "USD")
+    on_memo = memo_holdings([(i.entity_id, i.state) for i in items], issued_memos, books)
 
     # Revenue: filter to current month / year using issue_date or finalized_at
     def _doc_month(d: "Projection") -> str:
@@ -80,8 +82,8 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
 
     _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
     revenue_docs = [d for d in docs if d.state.get("doc_type") == "invoice" and d.state.get("status") in _REVENUE_STATUSES]
-    revenue_mtd = sum(float(d.state.get("total", 0) or 0) for d in revenue_docs if _doc_month(d) == month_prefix)
-    revenue_ytd = sum(float(d.state.get("total", 0) or 0) for d in revenue_docs if _doc_month(d).startswith(year_prefix))
+    revenue_mtd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix)), books)
+    revenue_ytd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix))), books)
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
     # for the dashboard line chart. Months with no invoices show as 0 so the axis stays continuous.
@@ -93,11 +95,11 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         return f"{y:04d}-{m:02d}"
 
     trend_months = [_month_minus(n) for n in range(5, -1, -1)]
-    rev_by_month: dict[str, float] = {}
+    rev_by_month: dict[str, list] = {}
     for d in revenue_docs:
         mk = _doc_month(d)
-        rev_by_month[mk] = rev_by_month.get(mk, 0.0) + float(d.state.get("total", 0) or 0)
-    revenue_trend = [{"month": mk, "total": round(rev_by_month.get(mk, 0.0), 2)} for mk in trend_months]
+        rev_by_month.setdefault(mk, []).append(d.state.get("total"))
+    revenue_trend = [{"month": mk, "total": money_text(money_total(rev_by_month.get(mk, ())), books)} for mk in trend_months]
 
     return {
         "inventory": {
@@ -106,7 +108,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_value_retail": total_value_retail,
             "items_expiring_30d": 0,
             "items_on_memo": sum(1 for i in items if str(i.state.get("status") or "").lower() == "memo_out"),
-            "memo_out_value": round(float(sum(v for v in on_memo.values() if v is not None)), 2),
+            "memo_out_value": money_text(money_total(v for v in on_memo.values() if v is not None), books),
             "items_reserved": sum(1 for i in active_items if float(i.state.get("reserved_quantity", 0) or 0) > 0),
             "items_in_production": sum(1 for i in active_items if i.state.get("is_in_production")),
             "low_stock_items": sum(1 for i in active_items if is_below_reorder(i.state)),
@@ -121,7 +123,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "ar_overdue": _balance(overdue_docs),
         },
         "purchasing": {
-            "spend_mtd": sum(float(d.state.get("total", 0) or 0) for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix),
+            "spend_mtd": money_text(money_total((d.state.get("total") for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix)), books),
             "pending_pos": sum(1 for d in docs if d.state.get("doc_type") == "purchase_order" and d.state.get("status") not in {"received", "void"}),
             "ap_outstanding": ap_outstanding,
         },
@@ -134,7 +136,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_contacts": len(contacts),
             "active_deals": sum(1 for d in deals if d.state.get("status") not in {"won", "lost"}),
             "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won"),
-            "deal_value_pipeline": sum(float(d.state.get("value", 0) or 0) for d in deals if d.state.get("status") not in {"won", "lost"}),
+            "deal_value_pipeline": money_text(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"})), books),
         },
         "subscriptions": {
             "active_count": sum(1 for s in subscriptions if s.state.get("status") == "active"),

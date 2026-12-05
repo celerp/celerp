@@ -1522,7 +1522,8 @@ async def test_move_another_company_starts_clean_wizard(ui, router, fake_api):
     assert r.headers["location"] == f"{base}/mapping"
     posted = fake_api.decisions_posted[-1]
     assert posted["scan_token"] == new_token
-    assert posted["mappings"] == {"account:fx-gain": _ACCOUNT_OPTIONS[0]}
+    # The coverage step answers no question: a suggestion is only preselected on the mapping page.
+    assert posted["mappings"] == {}
     assert posted["prepared_by"] == "Example Bookkeeping"
     assert fake_api.runs[previous] == before
 

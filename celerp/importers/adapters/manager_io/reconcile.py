@@ -24,7 +24,7 @@ from celerp.importers.schema import (
     ReconciliationExpectations,
     ReconciliationMeasure as M,
 )
-from celerp.services.money import round_money
+from celerp.services.money import money_total, round_money
 
 ZERO = Decimal(0)
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
@@ -44,8 +44,8 @@ def _at_unit_cost(book: Book, movement: Movement) -> list[tuple[str, Decimal, De
     made = lines.pop() if movement.source_type == "ProductionOrder" else None
     out = [(item, quantity, -round_money(-quantity * cost(item), code)) for item, quantity in lines]
     if made:
-        added = sum((amount for _, amount in movement.expenses), ZERO)
-        out.append((*made, -sum((value for _, _, value in out), ZERO) + added))
+        added = money_total(amount for _, amount in movement.expenses)
+        out.append((*made, -money_total(value for _, _, value in out) + added))
     return out
 
 
@@ -103,13 +103,13 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     base = book.base_code
     rows: list[ReconciliationExpectation] = []
 
-    def add(measure: M, key: str, currency: str | None, expected: Decimal, label: str = "",
+    def add(measure: M, key: str, currency: str | None, expected: Decimal | None, label: str = "",
             credit_normal: bool = False) -> None:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
     balances = ledger.balances()
-    add(M.DEBITS_EQUAL_CREDITS, "", base, sum(balances.values(), ZERO))
+    add(M.DEBITS_EQUAL_CREDITS, "", base, money_total(balances.values()))
     party: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for p in ledger.postings:
         if p.account in (AR, AP) and p.contact:
@@ -123,6 +123,10 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             add(CONTROL_MEASURES[account.control], key, base, balance, label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, key, base, balance, label, credit)
+            # A posting's native amount is in the currency of the account it posts to.
+            native = money_total(p.native for p in ledger.postings if p.account == key)
+            add(M.BANK_NATIVE, key, book.currency_code(account.currency),
+                native if book.is_foreign(account.currency) else balance, label)
     # The portion of a control balance not represented by currently open documents
     # is a legitimate source opening/journal amount. Verify that residual as well as
     # the control itself: together they prove open-document totals reconcile without
@@ -140,10 +144,10 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             open_ap += outstanding
         elif doc.doc_type == "debit_note":
             open_ap -= outstanding
-    ar_control = sum((balances.get(a.key, ZERO) for a in book.accounts.values()
-                      if a.control == "receivable"), ZERO)
-    ap_control = sum((balances.get(a.key, ZERO) for a in book.accounts.values()
-                      if a.control == "payable"), ZERO)
+    ar_control = money_total(balances.get(a.key, ZERO) for a in book.accounts.values()
+                      if a.control == "receivable")
+    ap_control = money_total(balances.get(a.key, ZERO) for a in book.accounts.values()
+                      if a.control == "payable")
     add(M.AR_DOCUMENT_RESIDUAL, "", base, ar_control - open_ar)
     add(M.AP_DOCUMENT_RESIDUAL, "", base, ap_control + open_ap)
     for key, contact in sorted(book.contacts.items()):
@@ -178,7 +182,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     allocated: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
     for key, lines in ledger.allocations.items():
         s = book.settlements[key]
-        allocated[(s.kind, book.currency_code(s.currency))] += sum((amount for _, amount in lines), ZERO)
+        allocated[(s.kind, book.currency_code(s.currency))] = money_total((allocated[(s.kind, book.currency_code(s.currency))], money_total(amount for _, amount in lines)))
     for (kind, currency), amount in sorted(allocated.items()):
         add(M.SETTLEMENT_ALLOCATION, kind, currency, amount)
     return ReconciliationExpectations(expectations=rows)

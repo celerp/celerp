@@ -211,11 +211,11 @@ def setup_routes(app):
             return _tags_tab(tags)
         try:
             tags = await api.get_contact_tags_vocabulary(token)
-        except Exception:
-            tags = []
-        if not any(tag.get("name") == name for tag in tags):
-            tags.append({"name": name, "color": color, "category": category})
-            await api.patch_contact_tags_vocabulary(token, tags)
+            if not any(tag.get("name") == name for tag in tags):
+                tags.append({"name": name, "color": color, "category": category})
+                await api.patch_contact_tags_vocabulary(token, tags)
+        except APIError as e:
+            return api.refusal_response(e)
         return _tags_tab(tags)
 
     @app.get("/settings/contacts/tags/{tag_name}/edit")
@@ -258,14 +258,11 @@ def setup_routes(app):
         color = str(form.get("color", "")).strip() or None
         category = str(form.get("category", "")).strip() or None
         try:
-            tags = await api.get_contact_tags_vocabulary(token)
-        except Exception:
-            tags = []
-        tags = [
-            {"name": new_name, "color": color, "category": category} if t.get("name") == tag_name else t
-            for tag in tags
-        ]
-        await api.patch_contact_tags_vocabulary(token, tags)
+            tags = [{"name": new_name, "color": color, "category": category} if tag.get("name") == tag_name else tag
+                    for tag in await api.get_contact_tags_vocabulary(token)]
+            await api.patch_contact_tags_vocabulary(token, tags)
+        except APIError as e:
+            return api.refusal_response(e)
         return _tags_tab(tags)
 
     @app.delete("/settings/contacts/tags/{tag_name}")
@@ -274,11 +271,10 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         try:
-            tags = await api.get_contact_tags_vocabulary(token)
-        except Exception:
-            tags = []
-        tags = [tag for tag in tags if tag.get("name") != tag_name]
-        await api.patch_contact_tags_vocabulary(token, tags)
+            tags = [tag for tag in await api.get_contact_tags_vocabulary(token) if tag.get("name") != tag_name]
+            await api.patch_contact_tags_vocabulary(token, tags)
+        except APIError as e:
+            return api.refusal_response(e)
         return _tags_tab(tags)
 
     @app.patch("/settings/contacts/defaults")
@@ -287,12 +283,19 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
-        defaults = {
-            "default_price_list": form.get("default_price_list") or None,
-            "default_payment_terms": form.get("default_payment_terms") or None,
-            "default_credit_limit": float(form.get("default_credit_limit") or 0) or None,
-        }
-        await api.patch_contact_defaults(token, defaults)
+        try:
+            defaults = {
+                "default_price_list": form.get("default_price_list") or None,
+                "default_payment_terms": form.get("default_payment_terms") or None,
+                "default_credit_limit": api.typed_amount(form.get("default_credit_limit") or 0) or None,
+            }
+            await api.patch_contact_defaults(token, defaults)
+        except APIError as e:
+            return api.refusal_response(e)
+        except ValueError:  # a credit limit typed as text that is no number
+            return api.refusal_response(APIError(422, t(
+                "acct.err_not_a_number", where=t("label.default_credit_limit"),
+                value=form.get("default_credit_limit", ""))))
         try:
             price_lists = await api.get_price_lists(token)
             terms = await api.get_payment_terms(token)

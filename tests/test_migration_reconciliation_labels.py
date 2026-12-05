@@ -21,7 +21,7 @@ from test_migration_inventory_provenance import INVENTORY, MODES, _migrated
 from test_migration_manager_cogs import _decisions
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-RECORD_MEASURES = {M.TRIAL_BALANCE, M.AR_CONTROL, M.AP_CONTROL, M.TAX_CONTROL, M.BANK_CASH,
+RECORD_MEASURES = {M.TRIAL_BALANCE, M.AR_CONTROL, M.AP_CONTROL, M.TAX_CONTROL, M.BANK_CASH, M.BANK_NATIVE,
                    M.AR_BY_CUSTOMER, M.AP_BY_SUPPLIER, M.INVENTORY_QUANTITY, M.INVENTORY_VALUE}
 AP = ref("@BalanceSheetAccountsPayableAccount")
 AR = ref("@BalanceSheetAccountsReceivableAccount")

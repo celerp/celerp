@@ -46,14 +46,17 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import checked_exchange_rate, require_doc_rate, round_money, to_stored_float
+from celerp.services.money import to_decimal, require_doc_rate, round_money, to_stored_float, money_total
 from celerp.services.ledger_rows import journal_rows
 from celerp_accounting import import_service
 from celerp_accounting.import_service import JOURNAL_CREATED, AccImportRecord
 from celerp_accounting.models import Account, BankAccount
 from celerp_accounting.routes import (
+    _bank_lines,
     _base_currency,
     _build_balances,
+    bank_balance,
+    bank_peers,
     _je_doc_refs,
     _line_amounts,
     _line_party,
@@ -117,7 +120,8 @@ class AccountingMigrationSink:
         wanted = [e for e in expectations.expectations if e.measure in (
             _ACCOUNT_MEASURES | _CONTROL_MEASURES.keys() | _PARTY_MEASURES.keys()
             | _DOCUMENT_RESIDUALS.keys()
-            | {ReconciliationMeasure.DEBITS_EQUAL_CREDITS, ReconciliationMeasure.TRIAL_BALANCE_AT}
+            | {ReconciliationMeasure.DEBITS_EQUAL_CREDITS, ReconciliationMeasure.TRIAL_BALANCE_AT,
+               ReconciliationMeasure.BANK_NATIVE}
         )]
         if not wanted:
             return []
@@ -125,6 +129,15 @@ class AccountingMigrationSink:
         balances = _build_balances(posted, None, None)
         codes = await mapped_targets(context, ACCOUNT, [_account_key(e) for e in wanted])
         dated: dict[str, dict[str, Decimal]] = {}
+        native: dict[str, tuple[str, Decimal | None]] = {}
+        if any(e.measure == ReconciliationMeasure.BANK_NATIVE for e in wanted):
+            # Each migrated bank as the bank screen reads it: its currency and its balance in it.
+            books = await _base_currency(context.session, context.company_id)
+            peers = await bank_peers(context.session, context.company_id)
+            for bank in (await context.session.execute(
+                    select(BankAccount).where(BankAccount.company_id == context.company_id))).scalars():
+                native[bank.chart_account_code] = (bank.currency, bank_balance(
+                    bank, books, _bank_lines(posted, bank, books, peers)))
         settings = await current_settings(context.session, context.company_id)
         contacts = await mapped_targets(context, CONTACT, [e.key for e in wanted if e.measure in _PARTY_MEASURES])
         party_totals: dict[tuple[str, str], Decimal] = {}
@@ -164,19 +177,26 @@ class AccountingMigrationSink:
                         continue
                     balance = round_money(balance * require_doc_rate(state, base), base)
                     if doc_type == "invoice":
-                        open_ar += balance
+                        open_ar = money_total((open_ar, balance))
                     elif doc_type == "credit_note":
-                        open_ar -= balance
+                        open_ar = money_total((open_ar, to_decimal(balance).copy_negate()))
                     elif doc_type == "bill":
-                        open_ap += balance
+                        open_ap = money_total((open_ap, balance))
                     elif doc_type == "debit_note":
-                        open_ap -= balance
+                        open_ap = money_total((open_ap, to_decimal(balance).copy_negate()))
             if len(found) != len(set(doc_ids)):
                 raise ValueError("An imported document could not be measured for reconciliation")
         out: list[DestinationMeasurement] = []
         for e in wanted:
             if e.measure == ReconciliationMeasure.DEBITS_EQUAL_CREDITS:
-                actual = sum(balances.values(), Decimal(0))
+                actual = money_total(balances.values())
+            elif e.measure == ReconciliationMeasure.BANK_NATIVE:
+                if e.key not in codes:
+                    continue
+                # Held in another currency, or with a line stating no amount in its own: not measurable.
+                currency, actual = native.get(codes[e.key], (None, None))
+                if currency != e.currency:
+                    actual = None
             elif e.measure in _ACCOUNT_MEASURES:
                 if e.key not in codes:
                     continue
@@ -190,17 +210,16 @@ class AccountingMigrationSink:
                 actual = dated[on].get(codes[account], Decimal(0))
             elif e.measure in _DOCUMENT_RESIDUALS:
                 role = _DOCUMENT_RESIDUALS[e.measure]
-                control = sum((balances.get(code, Decimal(0)) for code in source_controls(settings, role)),
-                              Decimal(0))
+                control = money_total(balances.get(code, Decimal(0)) for code in source_controls(settings, role))
                 actual = (control - open_ar if role == AccountRole.RECEIVABLE else control + open_ap)
             elif e.measure in _CONTROL_MEASURES:
                 controls = [codes[e.key]] if e.key in codes else source_controls(settings, _CONTROL_MEASURES[e.measure])
-                actual = sum((balances.get(code, Decimal(0)) for code in controls), Decimal(0))
+                actual = money_total(balances.get(code, Decimal(0)) for code in controls)
             else:
                 if e.key not in contacts:
                     continue
-                actual = sum((party_totals.get((code, contacts[e.key]), Decimal(0))
-                              for code in source_controls(settings, _PARTY_MEASURES[e.measure])), Decimal(0))
+                actual = money_total(party_totals.get((code, contacts[e.key]), Decimal(0))
+                              for code in source_controls(settings, _PARTY_MEASURES[e.measure]))
             out.append(DestinationMeasurement(e.measure, e.key, e.currency, actual))
         return out
 
@@ -383,7 +402,7 @@ def _journal_record(
                     "fx_debit": to_stored_float(line.fx_debit) if line.fx_debit else None,
                     "fx_credit": to_stored_float(line.fx_credit) if line.fx_credit else None,
                     "fx_currency": line.fx_currency.upper(),
-                    "fx_rate": to_stored_float(line.fx_rate),
+                    "fx_rate": float(line.fx_rate),
                 }
             if line.contact_external_id:
                 if line.contact_external_id not in contacts:
@@ -408,8 +427,9 @@ def _journal_record(
             leg = {"account": codes[ext], "debit": amount if side == "debit" else 0.0,
                    "credit": amount if side == "credit" else 0.0}
             if currency != base:
-                leg |= {f"fx_{side}": to_stored_float(round_money(native, currency)), "fx_currency": currency,
-                        "fx_rate": to_stored_float(checked_exchange_rate(moved / native))}
+                # No rate of its own: the journal's posting step reads the one both amounts imply,
+                # or refuses this record when they imply no usable rate.
+                leg |= {f"fx_{side}": to_stored_float(round_money(native, currency)), "fx_currency": currency}
             legs.append(leg)
         data = {
             "memo": f"Transfer {record.source_ref or record.source_external_id}",

@@ -252,6 +252,14 @@ async def test_preview_and_commit_reject_nonfinite_numbers_identically(client, s
         client, session, perm, monkeypatch, perm["admin_h"], rows, [(field, "not_finite")])
 
 
+@pytest.mark.parametrize("value", ["\uff15", "\u0661\u0662", "\uff11\uff12 THB"])
+async def test_a_price_in_non_ascii_digits_is_refused_never_read_as_its_ascii_figure(client, session, perm, monkeypatch, value):
+    # money_number reads ASCII digits only; the import price reader agrees with every other reader.
+    rows = [{"name": "Widget", "sell_by": "piece", "quantity": "1", "retail_price": value}]
+    await _assert_preview_and_commits_reject(
+        client, session, perm, monkeypatch, perm["admin_h"], rows, [("retail_price", "invalid_value")])
+
+
 async def test_preview_and_commit_reject_invalid_sku_identically(client, session, perm, monkeypatch):
     rows = [{"name": "Widget", "sku": "A,B", "sell_by": "piece", "quantity": "1"}]
     await _assert_preview_and_commits_reject(

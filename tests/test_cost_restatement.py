@@ -22,9 +22,10 @@ from test_helpers import TZ, invoices_booking_one_lot_twice, merge_items
 from ui.i18n import refusal_text
 
 
-async def _item(client, auth, cost_total: float | None, qty: float = 1, sku: str | None = None) -> str:
+async def _item(client, auth, cost_total: float | None, qty: float = 1, sku: str | None = None,
+                sell_by: str = "piece") -> str:
     data = {"sku": sku or f"CR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": qty,
-            "sell_by": "piece", "status": "available"}
+            "sell_by": sell_by, "status": "available"}
     if cost_total is not None:
         data["cost_total"] = cost_total
     r = await client.post("/items", headers=auth["headers"], json=data)
@@ -152,6 +153,21 @@ async def test_source_correction_moves_merge_result_by_the_same_delta(client, se
 
 
 @pytest.mark.asyncio
+async def test_a_merge_result_is_never_restated_to_a_figure_the_books_cannot_hold(client, session, auth):
+    """A part at 0.50 merged with one at 300,000,000,000,000.00 makes 300,000,000,000,000.50. Correcting the part
+    to 0.45 would put the result at 300,000,000,000,000.45, a figure no stored float reads back as (it would
+    store .4375 and read as .44): the correction is refused naming the figure and neither cost moves."""
+    a, b = await _item(client, auth, 0.5), await _item(client, auth, 300000000000000.0)
+    c = await _merge(client, auth, [a, b])
+    assert await _cost(session, auth, c) == 300000000000000.5
+    r = await _set_cost(client, auth, a, 0.45)
+    assert r.status_code == 422, r.text
+    assert (r.json()["detail"]["message_key"], r.json()["detail"]["params"]["amount"]) == (
+        "money.err_total_unstorable", "300000000000000.45")
+    assert (await _cost(session, auth, a), await _cost(session, auth, c)) == (0.5, 300000000000000.5)
+
+
+@pytest.mark.asyncio
 async def test_correction_flows_through_two_generations_exactly_once(client, session, auth):
     a, b, d = (await _item(client, auth, 100.0), await _item(client, auth, 50.0),
                await _item(client, auth, 30.0))
@@ -262,6 +278,35 @@ async def test_reshipping_after_a_reversal_recognizes_the_corrected_cost(client,
     assert await _doc_cogs(session, auth, doc) == 170.0
 
 
+@pytest.mark.asyncio
+async def test_a_correction_reaches_a_line_holding_part_of_what_it_took_back(client, session, auth):
+    """A line spanning two lots ships both and takes both back; one is sold elsewhere, so the
+    line is reserved again with the other and a third lot. It ships nothing and holds half its
+    allocation, so a correction of the lot it still allocates reaches that half: (150 + 20) / 2."""
+    h = auth["headers"]
+    sku = f"CR-{uuid.uuid4().hex[:6]}"
+    a, b = await _item(client, auth, 100.0, sku=sku), await _item(client, auth, 50.0, sku=sku)
+    r = await client.post("/docs", headers=h, json={
+        "doc_type": "invoice", "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "total": 1000.0,
+        "line_items": [{"sku": sku, "name": "Lot", "quantity": 2, "unit_price": 500.0, "entity_id": a}]})
+    assert r.status_code == 200, r.text
+    doc = r.json()["id"]
+    assert (await client.post(f"/docs/{doc}/finalize", headers=h)).status_code == 200
+    assert await _doc_cogs(session, auth, doc) == 150.0
+    line = [(await _state(session, auth, doc))["line_items"][0]["line_id"]]
+    for action, body in (("fulfill-lines", {}), ("revert-lines", {})):
+        r = await client.post(f"/docs/{doc}/{action}", headers=h, json={"line_ids": line, **body})
+        assert r.status_code == 200, r.text
+    await _sell(client, session, auth, b)
+    c = await _item(client, auth, 70.0, sku=sku)
+    r = await client.post(f"/docs/{doc}/reserve-lines", headers=h, json={"line_ids": line, "new_status": "reserved"})
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["reserved"]) == sorted([a, c])
+
+    assert (await _set_cost(client, auth, a, 120.0)).status_code == 200
+    assert await _doc_cogs(session, auth, doc) == 85.0
+
+
 # -- COGS: a correction before fulfilment reaches the finalized invoice ------
 
 @pytest.mark.asyncio
@@ -327,6 +372,22 @@ async def test_small_corrections_on_two_lines_round_once_for_the_invoice(client,
     assert (await _set_cost(client, auth, b, 1.004)).status_code == 200
     # 2.008 recognized in total rounds to 2.01, not 2.00 + 0.00 + 0.00.
     assert await _doc_cogs(session, auth, doc) == 2.01
+
+
+# Two stored costs near the largest amount the books take sit 0.125 apart as binary floats,
+# so a difference worked out in floats adjusts by 0.13 where the true difference is 0.10.
+BIG, BIGGER = 900000000000000.10, 900000000000000.20
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ship, qty, expected", [(True, 1, 0.10), (False, 1, 0.10), (False, 3, 0.10)])
+async def test_a_correction_adjusts_cogs_by_the_exact_difference_of_the_stored_costs(
+        client, session, auth, ship, qty, expected):
+    item = await _item(client, auth, BIG, qty=qty)
+    doc = await (_sell if ship else _invoice)(client, session, auth, item)
+    assert (await _set_cost(client, auth, item, BIGGER)).status_code == 200
+    adjustments = await _cogs_adjustments(session, auth, doc)
+    assert round(sum(_cogs(je) for je in adjustments.values()), 2) == expected
 
 
 # -- Fail closed: nothing changes when the consequence is not exact ---------

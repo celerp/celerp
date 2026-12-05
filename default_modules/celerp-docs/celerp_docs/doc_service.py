@@ -1,15 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
-
-def _f(v, default: float = 0.0) -> float:
-    """Null-safe float. Missing/null/empty -> default; a real 0 stays 0.0."""
-    if v is None or v == "":
-        return default
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return default
+from celerp.services.money import money_text, money_total, to_decimal, to_float
 
 
 def _amt(v, currency: str | None) -> float:
@@ -25,7 +17,6 @@ def _amt(v, currency: str | None) -> float:
 
 def _line_total(li_total, qty: float, unit_price: float, currency: str | None) -> float:
     """Line total from the platform value, else qty*unit_price computed in Decimal."""
-    from celerp.services.money import to_decimal
     base = li_total if li_total not in (None, "") else to_decimal(qty) * to_decimal(unit_price)
     return _amt(base, currency)
 
@@ -39,7 +30,7 @@ def _source_rate(value, *, invert: bool = False):
         rate = checked_exchange_rate(to_decimal(1) / raw) if invert else raw
     except (ArithmeticError, TypeError, ValueError):
         return None
-    return to_stored_float(rate)
+    return float(rate)
 
 
 # WooCommerce order statuses whose import issues the invoice, posting revenue and
@@ -73,8 +64,8 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 
         line_items = []
         for li in order.get("line_items", []):
-            qty = _f(li.get("quantity"), 1)
-            price = _f(li.get("price"))
+            qty = (q if (q := to_float(li.get("quantity"), tolerant=True)) is not None else 1)
+            price = (to_float(li.get("price"), tolerant=True) or 0.0)
             line_items.append({
                 "name": li.get("title", ""),
                 "quantity": qty,
@@ -244,24 +235,25 @@ def _woocommerce_commercial_fingerprint(order: dict) -> str:
             str(li.get("variation_id") or ""),
             str(li.get("sku") or "").strip().casefold(),
         )
-        entry = lines.setdefault(key, {"quantity": 0.0, "total": 0.0, "total_tax": 0.0})
-        entry["quantity"] += _f(li.get("quantity"), 0)
-        entry["total"] += _f(li.get("total"), 0)
-        entry["total_tax"] += _f(li.get("total_tax"), 0)
+        entry = lines.setdefault(key, {"quantity": [], "total": [], "total_tax": []})
+        for field, parts in entry.items():
+            parts.append(to_decimal(li.get(field), tolerant=True) or 0)
     payload = {
         "currency": order.get("currency"),
-        "lines": sorted(((*k, v["quantity"], v["total"], v["total_tax"]) for k, v in lines.items())),
+        "lines": sorted(((*k, *(to_float(fingerprint_part) for fingerprint_part in
+                                (money_total(v[f]) for f in ("quantity", "total", "total_tax"))))
+                         for k, v in lines.items())),
         "shipping": sorted(
             (str(x.get("method_id") or ""), str(x.get("method_title") or ""),
-             _f(x.get("total"), 0), _f(x.get("total_tax"), 0))
+             (to_float(x.get("total"), tolerant=True) or 0.0), (to_float(x.get("total_tax"), tolerant=True) or 0.0))
             for x in order.get("shipping_lines", [])
         ),
         "fees": sorted(
-            (str(x.get("name") or ""), _f(x.get("total"), 0), _f(x.get("total_tax"), 0))
+            (str(x.get("name") or ""), (to_float(x.get("total"), tolerant=True) or 0.0), (to_float(x.get("total_tax"), tolerant=True) or 0.0))
             for x in order.get("fee_lines", [])
         ),
-        "total_tax": _f(order.get("total_tax"), 0),
-        "total": _f(order.get("total"), 0),
+        "total_tax": (to_float(order.get("total_tax"), tolerant=True) or 0.0),
+        "total": (to_float(order.get("total"), tolerant=True) or 0.0),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
@@ -278,7 +270,7 @@ def woocommerce_reconciliation_signature(order: dict) -> str:
         "fingerprint": _woocommerce_commercial_fingerprint(order),
         "status": str(order.get("status") or "").lower(),
         "refunds": sorted(
-            (str(r.get("id") or ""), _f(r.get("total"), 0))
+            (str(r.get("id") or ""), (to_float(r.get("total"), tolerant=True) or 0.0))
             for r in order.get("refunds") or []
         ),
     }
@@ -600,7 +592,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     from celerp.models.company import Company
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
-    from celerp.services.money import to_decimal
+    from celerp.services.money import books_currency, to_decimal
     from celerp.services.pick import consolidate_sales_lots, plan_lot_draws, resolve_pick_method
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
@@ -627,6 +619,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         _reserve_lines_impl,
         _get_doc,
         apply_doc_payment,
+        require_payment_bank_currency,
     )
     from celerp.services.doc_balance import outstanding_balance
 
@@ -790,14 +783,14 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     "variation_id": li.get("variation_id"),
                     "sku": str(li.get("sku") or "").strip(),
                     "name": li.get("name") or "",
-                    "quantity": 0.0,
-                    "total": 0.0,
+                    "quantity": [],
+                    "total": [],
                 })
-                entry["quantity"] += _f(li.get("quantity"), 0)
-                entry["total"] += _f(li.get("total"), 0)
+                for field in ("quantity", "total"):
+                    entry[field].append(to_decimal(li.get(field), tolerant=True) or 0)
 
             line_items: list[dict] = []
-            product_subtotal = 0.0
+            product_totals: list[float] = []
             resolved_skus: set[str] = set()
             for source_line in grouped.values():
                 product_id = str(source_line.get("product_id") or "")
@@ -808,14 +801,14 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 # identity nor SKU. They are valid non-stock revenue lines. Any line
                 # that does claim product/SKU identity must resolve or fail closed.
                 if not product_id and not source_sku:
-                    qty = float(source_line["quantity"])
+                    qty = to_float(money_total(source_line["quantity"]))
                     if qty <= 0:
                         raise ValueError(
                             f"WooCommerce order line {source_line.get('name')!r} "
                             f"has non-positive quantity {qty}"
                         )
-                    line_total = _amt(source_line["total"], currency)
-                    product_subtotal += line_total
+                    line_total = _amt(money_total(source_line["total"]), currency)
+                    product_totals.append(line_total)
                     line_items.append({
                         "name": source_line.get("name") or "WooCommerce item",
                         "quantity": qty,
@@ -867,11 +860,11 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         "manual reconciliation is required"
                     )
                 resolved_skus.add(sku_key)
-                qty = float(source_line["quantity"])
+                qty = to_float(money_total(source_line["quantity"]))
                 if qty <= 0:
                     raise ValueError(f"WooCommerce order line {sku} has non-positive quantity {qty}")
-                line_total = _amt(source_line["total"], currency)
-                product_subtotal += line_total
+                line_total = _amt(money_total(source_line["total"]), currency)
+                product_totals.append(line_total)
 
                 unit_price = line_total / qty
                 line_name = source_line.get("name") or anchor_state.get("name") or sku
@@ -978,10 +971,10 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "sell_by": lot.get("sell_by") or anchor_state.get("sell_by"),
                         })
 
-            fee_total = 0.0
+            fee_totals: list[float] = []
             for fee in order.get("fee_lines", []):
                 amount = _amt(fee.get("total"), currency)
-                fee_total += amount
+                fee_totals.append(amount)
                 line_items.append({
                     "name": fee.get("name") or "WooCommerce fee",
                     "quantity": 1,
@@ -990,16 +983,13 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 })
 
             shipping_total = _amt(
-                sum(to_decimal(x.get("total") or 0) for x in order.get("shipping_lines", [])),
+                money_total(x.get("total") for x in order.get("shipping_lines", [])),
                 currency,
             )
             tax_total = _amt(order.get("total_tax"), currency)
-            subtotal = _amt(product_subtotal + fee_total, currency)
+            subtotal = _amt(money_total([*product_totals, *fee_totals]), currency)
             total = _amt(order.get("total"), currency)
-            mapped_total = _amt(
-                to_decimal(subtotal) + to_decimal(shipping_total) + to_decimal(tax_total),
-                currency,
-            )
+            mapped_total = _amt(money_total((subtotal, shipping_total, tax_total)), currency)
             if mapped_total != total:
                 raise ValueError(
                     f"WooCommerce order {order.get('number') or order_id} total {total:g} "
@@ -1167,7 +1157,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             needs_manual = bool(
                 doc.state.get("finalized")
                 or sold_items
-                or float(doc.state.get("amount_paid") or 0) > 0
+                or to_float(doc.state.get("amount_paid") or 0) > 0
             )
             reason = (
                 f"WooCommerce order {order.get('number') or order_id} is {wc_status}; "
@@ -1190,7 +1180,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         if (
             wc_status in WOOCOMMERCE_ISSUED_STATUSES
             and order.get("date_paid")
-            and float(outstanding_balance(doc.state) or 0) > 0
+            and (outstanding_balance(doc.state) or 0) > 0
         ):
             if await find_event_by_idempotency(session, cid, f"{idem_key}:payment") is not None:
                 # WooCommerce's payment was already recorded once; a balance
@@ -1202,20 +1192,25 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     "financial reconciliation is required"
                 )
             # The payment goes to the deposit account only while it can take online
-            # payments; otherwise the order stays unpaid and waits for a person.
+            # payments in the order's currency; otherwise the order stays unpaid and
+            # waits for a person.
             bank_code = await deposit_account(session, cid, override_key=WOOCOMMERCE_DEPOSIT_ACCOUNT_KEY)
             try:
                 await require_online_deposit_account(session, cid, bank_code)
+                company = await session.get(Company, cid)
+                await require_payment_bank_currency(
+                    session, cid, bank_code, doc.state.get("currency"),
+                    books_currency(company.settings or {}))
             except HTTPException as refused:
                 await hold_for_reconciliation(
                     f"WooCommerce order {order.get('number') or order_id} is paid but its "
-                    f"payment cannot be recorded. {refused.detail}"
+                    f"payment cannot be recorded to account {bank_code}. {refused.detail}"
                 )
             payment_date = str(order.get("date_paid"))[:10]
             await apply_doc_payment(
                 session, cid, entity_id,
                 {
-                    "amount": float(outstanding_balance(doc.state)),
+                    "amount": money_text(outstanding_balance(doc.state), doc.state.get("currency")),
                     "payment_date": payment_date,
                     "currency": doc.state.get("currency"),
                     "method": order.get("payment_method") or "woocommerce",
@@ -1282,8 +1277,8 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             if line.get("DetailType") != "SalesItemLineDetail":
                 continue  # skip subtotal/discount/other detail rows
             detail = line.get("SalesItemLineDetail") or {}
-            qty = _f(detail.get("Qty"), 1)
-            unit_price = _f(detail.get("UnitPrice"))
+            qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
+            unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
             line_total = _line_total(line.get("Amount"), qty, unit_price, currency)
             line_items.append({
                 "name": line.get("Description", ""),
@@ -1337,8 +1332,8 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
         line_items = []
         for li in invoice.get("LineItems", []):
-            qty = _f(li.get("Quantity"), 1)
-            unit_price = _f(li.get("UnitAmount"))
+            qty = (q if (q := to_float(li.get("Quantity"), tolerant=True)) is not None else 1)
+            unit_price = (to_float(li.get("UnitAmount"), tolerant=True) or 0.0)
             line_total = _line_total(li.get("LineAmount"), qty, unit_price, currency)
             line_items.append({
                 "name": li.get("Description", ""),
@@ -1347,7 +1342,8 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
                 "line_total": line_total,
             })
         total = _amt(invoice.get("Total"), currency)
-        amount_due = _amt(_f(invoice.get("AmountDue"), total if status == "open" else 0.0), currency)
+        due = to_decimal(invoice.get("AmountDue"), tolerant=True)
+        amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
 
         data = {
             "doc_type": "invoice",

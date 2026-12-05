@@ -7,6 +7,7 @@ import asyncio
 import types
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -165,6 +166,26 @@ async def _seed_item(factory, company_id, item_id: str, *, qty: float, cost_tota
         await s.commit()
 
 
+async def _item_event(factory, company_id, item_id: str, event_type: str, data: dict,
+                      metadata: dict | None = None) -> None:
+    async with factory() as s:
+        await emit_event(
+            s, company_id=company_id, entity_id=item_id, entity_type="item",
+            event_type=event_type, data=data, actor_id=None, location_id=None, source="test",
+            idempotency_key=str(uuid.uuid4()), metadata_=metadata or {},
+        )
+        await s.commit()
+
+
+async def _seed_count_moved(factory, company_id, list_id: str, item_id: str, *,
+                            prior_qty: float, new_qty: float) -> None:
+    """The adjustment a stock count's own step records on the lot it moves (adjust_audit):
+    the undo acts on this event, never on the count's line marks."""
+    await _item_event(factory, company_id, item_id, "item.quantity.adjusted",
+                      {"new_qty": new_qty, "prior_qty": prior_qty, "reason": "audit",
+                       "source_list_id": list_id}, {"audit_id": list_id})
+
+
 async def _seed_audit(factory, company_id, list_id: str, item_id: str, *,
                       status: str, counted_qty: float, prior_qty=None, adjusted=False,
                       adjustment_unit_cost=None) -> None:
@@ -216,7 +237,7 @@ async def test_audit_adjust_uses_fresh_locked_item_state(_db_engine):
         await stock.commit()
 
         result = await asyncio.wait_for(task, timeout=10)
-        assert result["shrinkage_value"] == 30.0
+        assert result["shrinkage_value"] == "30.00"
         async with factory() as s:
             item = await s.get(Projection, {"company_id": company_id, "entity_id": item_id})
             je = await s.get(
@@ -240,7 +261,10 @@ async def test_audit_undo_refuses_to_overwrite_later_stock_activity(_db_engine):
     company_id = await _seed_company(factory)
     user_id = await _seed_user(factory)
     item_id, list_id = "item:AUD-UNDO", "list:AUD-UNDO"
-    await _seed_item(factory, company_id, item_id, qty=4, cost_total=40)
+    await _seed_item(factory, company_id, item_id, qty=10, cost_total=100)
+    await _seed_count_moved(factory, company_id, list_id, item_id, prior_qty=10, new_qty=5)
+    await _item_event(factory, company_id, item_id, "item.quantity.adjusted",
+                      {"new_qty": 4, "reason": "later stock activity"})
     await _seed_audit(
         factory, company_id, list_id, item_id, status="closed",
         counted_qty=5, prior_qty=10, adjusted=True)
@@ -250,6 +274,7 @@ async def test_audit_undo_refuses_to_overwrite_later_stock_activity(_db_engine):
             with pytest.raises(HTTPException) as exc:
                 await undo_audit_adjust(list_id, company_id=company_id, _=None, user=user, session=s)
             assert exc.value.status_code == 409
+            assert exc.value.detail == t("documents.err_audit_undo_stock", "en", sku=item_id.split(":")[-1])
             await s.rollback()
         async with factory() as s:
             item = await s.get(Projection, {"company_id": company_id, "entity_id": item_id})
@@ -269,7 +294,9 @@ async def test_audit_undo_refuses_after_later_cost_change(_db_engine):
     company_id = await _seed_company(factory)
     user_id = await _seed_user(factory)
     item_id, list_id = "item:AUD-COST", "list:AUD-COST"
-    await _seed_item(factory, company_id, item_id, qty=5, cost_total=60)
+    await _seed_item(factory, company_id, item_id, qty=10, cost_total=100)
+    await _seed_count_moved(factory, company_id, list_id, item_id, prior_qty=10, new_qty=5)
+    await _item_event(factory, company_id, item_id, "item.cost_adjusted", {"cost_total": 60})
     await _seed_audit(
         factory, company_id, list_id, item_id, status="closed",
         counted_qty=5, prior_qty=10, adjusted=True, adjustment_unit_cost=10)
@@ -436,7 +463,8 @@ async def test_legacy_audit_undo_without_cost_identity_fails_closed(_db_engine):
     company_id = await _seed_company(factory)
     user_id = await _seed_user(factory)
     item_id, list_id = "item:AUD-LEGACY", "list:AUD-LEGACY"
-    await _seed_item(factory, company_id, item_id, qty=5, cost_total=50)
+    await _seed_item(factory, company_id, item_id, qty=10, cost_total=100)
+    await _seed_count_moved(factory, company_id, list_id, item_id, prior_qty=10, new_qty=5)
     await _seed_audit(
         factory, company_id, list_id, item_id, status="closed",
         counted_qty=5, prior_qty=10, adjusted=True)
@@ -496,7 +524,7 @@ async def test_kwd_credit_refund_rejects_sub_minor_unit_amount(client, session):
         json={"amount": 0.0004, "date": "2026-09-29", "bank_account": "1111"},
     )
     assert r.status_code == 422, r.text
-    assert refusal_text(r.json()["detail"]) == t("documents.err_refund_amount_positive", "en")
+    assert r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
 
 
 async def _account_net(session, company_id, account: str) -> float:
@@ -505,9 +533,10 @@ async def _account_net(session, company_id, account: str) -> float:
         select(Projection).where(Projection.company_id == company_id,
                                  Projection.entity_type == "journal_entry")
     )).scalars().all()
-    return round(sum(float(e.get("debit") or 0) - float(e.get("credit") or 0)
-                     for p in rows if p.state.get("status") == "posted"
-                     for e in p.state.get("entries", []) if e.get("account") == account), 3)
+    # Summed as Decimals: a float sum of figures near 1e14 is off by a few thousandths.
+    return float(sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+                      for p in rows if p.state.get("status") == "posted"
+                      for e in p.state.get("entries", []) if e.get("account") == account), Decimal(0)))
 
 
 @pytest.mark.asyncio

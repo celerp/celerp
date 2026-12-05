@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -127,8 +128,8 @@ def test_allocate_landed_cost_is_largest_remainder():
 
     goods = [{"key": i, "value": 1.0, "qty": 1.0} for i in range(7)]
     out = allocate_landed_cost(goods, [{"kind": "freight", "amount": 0.05}], "USD")
-    shares = sorted(out[i].get("freight", 0.0) for i in range(7))
-    assert shares == [0.0, 0.0, 0.01, 0.01, 0.01, 0.01, 0.01], shares
+    shares = sorted(out[i].get("freight", Decimal(0)) for i in range(7))
+    assert shares == [0, 0, *[Decimal("0.01")] * 5], shares
 
 
 async def test_bill_lines_never_take_a_negative_freight_pool(client, session, auth):
@@ -155,10 +156,16 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
+    ("celerp/services/fulfill.py", "sale_share"): "a sale's cost over the returns that bring it back, as received and as read back",
+    ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over the lots it took back",
+    ("celerp/services/fulfill.py", "sale_relieved"): "what a sale line posted over the parts of each lot it shipped",
+    ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
+    ("default_modules/celerp-docs/celerp_docs/routes.py", "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",
+    (_AJE, "moved_costs"): "a cost claim's amount over the units it moves to another lot",
     (_AJE, "_shares"): "a cost of sales over its lots and accounts, and a cost claim over its lots",
     (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, discounts included",
     (_AJE, "_line_allocations"): "a sale's net and revenue over its lines",
@@ -166,10 +173,11 @@ _SPREADERS = {
     (_FA_DISPOSAL, "_split"): "an asset's balances over the part disposed of and the rest",
     (_FA_OPS, "register"): "a bill line's cost over the separate assets it registers",
     (_FA_OPS, "plan"): "register's split of that cost, worked out before anything is written",
-    (_MFG, "_close"): "a production run's cost over its outputs",
+    (_MFG, "_output_shares"): "a production run's cost over its outputs by cost share, then over each output's lots by quantity",
     (_MFG, "reconcile"): "a production run's variance over its outputs",
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
-    (_DOCS, "_received_landed"): "a line's landed cost over its receipts",
+    (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
+    ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
     (_DOCS, "_freight_since_receipt"): "freight over a receipt's lineage",
     (_DOCS, "share"): "a lot's freight over the units that stay and the units that left it",
     (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back over its lineage",
@@ -183,8 +191,7 @@ _SPREADERS = {
     (_AJE, "taken"): "payment_return_entries' fund shares of what has been given back so far",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",
     (_JA, "fund_open_shares"): "a settlement over each fund's open part of a document's balance",
-    (_JA, "split_lines_by_fund"): "an entry's line amounts over the funds of its shares",
-    (_JA, "fund_legs"): "a document entry's lines over the funds of the document lines behind them",
+    (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
 }
 
@@ -197,6 +204,7 @@ _RESIDUALS = {
     (_FA_ENGINE, "_merged"): "an asset's residual value, not a rounding unit",
     (_FA_ENGINE, "_restated"): "an asset's residual value, not a rounding unit",
     (_FA_SETUP, "check_policy"): "a class's residual percent, not a rounding unit",
+    (_JA, "_fund_parts"): "the sub-cent part of a figure finer than its currency's cents, kept on one part so the parts sum to the figure posted",
 }
 
 
@@ -335,9 +343,11 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
     if currency:
         extra.update(currency=currency, conversion_rate=rate)
     rate = rate or 1.0
+    # Prices in the bill's own smallest unit: yen have no decimal places.
+    unit = 100 if currency == "JPY" else 1
     docs, lots = [], []
-    for i, (q, p, s) in enumerate([(13, 0.37, 1.01), (7, 3.33, 11.11), (11, 1.07, 0.97), (9, 2.21, 0.13),
-                                   (17, 0.19, 3.07)]):
+    for i, (q, p, s) in enumerate([(13, 37, 101), (7, 333, 1111), (11, 107, 97), (9, 221, 13), (17, 19, 307)]):
+        p, s = p * unit / 100, s * unit / 100
         doc, [lot] = await _received(client, session, auth, [_goods(p, q)], from_order=bool(i % 2),
                                      shipping=s, **extra)
         docs.append(doc)
@@ -378,8 +388,9 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
 @pytest.mark.parametrize("currency, rate", [("EUR", 36.123457), ("JPY", 0.0067)], ids=["EUR", "JPY"])
 async def test_returning_a_bill_one_unit_at_a_time_ends_exactly(client, session, auth, currency, rate):
     await _seed(session, auth)
-    doc, [lot] = await _received(client, session, auth, [_goods(0.37, 13)], from_order=False, shipping=1.01,
-                                 currency=currency, conversion_rate=rate, **_VAT)
+    unit = 100 if currency == "JPY" else 1  # yen have no decimal places
+    doc, [lot] = await _received(client, session, auth, [_goods(0.37 * unit, 13)], from_order=False,
+                                 shipping=1.01 * unit, currency=currency, conversion_rate=rate, **_VAT)
     for i in range(13):
         r = await _return(client, auth, doc, lot, 1)
         assert r.status_code == 200, r.text

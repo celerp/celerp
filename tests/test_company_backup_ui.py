@@ -5,6 +5,7 @@ download from Settings, restore from Settings, from the add-company chooser and 
 fresh installation, the first-run chooser and the migration completion page."""
 
 from __future__ import annotations
+from celerp.services.money import money_total
 
 import base64
 import html as _html
@@ -1325,8 +1326,8 @@ async def _key_totals(real_client, tok: str) -> tuple[str, str, str]:
     tb = (await real_client.get("/accounting/trial-balance", headers=headers)).json()
     ar = (await real_client.get("/reports/ar-aging", headers=headers)).json()
     ap = (await real_client.get("/reports/ap-aging", headers=headers)).json()
-    return (fmt_money(tb["total_debit"], currency), fmt_money(sum(ar["buckets"].values()), currency),
-            fmt_money(sum(ap["buckets"].values()), currency))
+    return (fmt_money(tb["total_debit"], currency), fmt_money(money_total(ar["buckets"].values()), currency),
+            fmt_money(money_total(ap["buckets"].values()), currency))
 
 
 async def test_restore_success_shows_reconciled_totals(ui, real_engine, real_client, monkeypatch, tmp_path):

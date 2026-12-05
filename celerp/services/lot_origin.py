@@ -85,7 +85,9 @@ from celerp.services.account_roles import (
     uncertain_stock_line,
 )
 from celerp.services.business_time import business_date_at, business_date_of
-from celerp.services.money import round_money
+from celerp.services.money import (
+    books_currency, holding, money_text, money_net, money_total, round_basis, round_money, to_decimal, to_float,
+    to_stored_float)
 
 logger = logging.getLogger(__name__)
 
@@ -175,10 +177,10 @@ def recorded_value(state: dict) -> Decimal:
     """The value a lot's state records: its cost total, else its unit cost times its
     quantity, else nothing (0)."""
     s = state or {}
-    if float(s.get("cost_total") or 0):
-        return Decimal(str(s["cost_total"]))
+    if to_float(s.get("cost_total") or 0):
+        return to_decimal(s["cost_total"])
     cost = s.get("cost_price") or s.get("cost price")
-    return Decimal(str(cost)) * Decimal(str(s.get("quantity") or 0)) if cost is not None else Decimal("0")
+    return to_decimal(cost) * Decimal(str(s.get("quantity") or 0)) if cost is not None else Decimal("0")
 
 
 def value_moved(before: dict, after: dict | None, currency: str) -> Decimal:
@@ -224,8 +226,8 @@ async def _posted_entries(session: AsyncSession, company_id, ids=None) -> list[t
 
 
 def _balance(entries: list[tuple[str, dict]], code: str) -> Decimal:
-    return sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
-                for _, e in entries if e.get("account") == code), Decimal("0"))
+    return money_total(money_net(e.get("debit"), e.get("credit"))
+                for _, e in entries if e.get("account") == code)
 
 
 async def account_balances(session: AsyncSession, company_id, codes) -> dict[str, Decimal]:
@@ -255,13 +257,13 @@ def uncertain_evidence(settings: dict, entries: list[tuple[str, dict]], codes, c
     for code in codes:
         lines = _uncertain_lines(settings, entries, {code})
         if lines:
-            found.append({"account": code, "amount": float(round_money(_balance(lines, code), currency)),
+            found.append({"account": code, "amount": money_text(_balance(lines, code), currency),
                           "entries": sorted({je for je, _ in lines})})
     return found
 
 
-# The postings that record a payment, by the trigger kept on the entry when it was
-# posted: their lines moved cash, whatever roles their accounts served.
+# The event type of every payment step on a document, kept as the trigger on the postings
+# that record it: their lines moved cash, whatever roles their accounts served.
 PAYMENT_TRIGGER = "doc.payment."
 
 
@@ -289,10 +291,10 @@ def unexplained(settings: dict, entries: list[tuple[str, dict]], codes, gap: Dec
     from ``gap`` plus every credit among them to ``gap`` plus every debit: a range reaching
     zero leaves no difference, and otherwise only the end nearest zero is one. The one rule
     placing (_place) and the books check (stock_off_books) both read a difference by."""
-    moves = [Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+    moves = [money_net(e.get("debit"), e.get("credit"))
              for _, e in _uncertain_lines(settings, entries, set(codes))]
-    low = gap + sum((m for m in moves if m < 0), Decimal("0"))
-    high = gap + sum((m for m in moves if m > 0), Decimal("0"))
+    low = gap + money_total(m for m in moves if m < 0)
+    high = gap + money_total(m for m in moves if m > 0)
     return high if high < 0 else low if low > 0 else Decimal("0")
 
 
@@ -319,14 +321,13 @@ async def stock_holders(session: AsyncSession, company_id, settings: dict, codes
 
 
 def _room(settings: dict, entries: list[tuple[str, dict]], items: list[Projection], code: str, currency: str,
-          sold: dict[str, float], unresolved: dict[str, Decimal]) -> Decimal:
+          sold: dict[str, Decimal], unresolved: dict[str, Decimal]) -> Decimal:
     """What ``code`` holds as stock (_stock_balance) beyond the value of the lots on hand
     that record it, less what finalized invoices already recognized for the ones they
     have not shipped (``sold``, from auto_je.recognized_unshipped) and the difference a
     placement left on it for the accountant (``unresolved``, from unresolved_differences)."""
     balance = _stock_balance(settings, entries, code)
-    recorded = sum((booked_value(r, currency) for r in items if (r.state or {}).get(LOT_ACCOUNT_FIELD) == code),
-                   Decimal("0"))
+    recorded = money_total(booked_value(r, currency) for r in items if (r.state or {}).get(LOT_ACCOUNT_FIELD) == code)
     return (balance - recorded + round_money(sold.get(code, 0), currency)
             - unresolved.get(code, Decimal("0")))
 
@@ -385,11 +386,11 @@ async def stock_off_books(session: AsyncSession, company_id, items: list[Project
         room = round_money(_room(settings, entries, items, code, currency, sold, unresolved), currency)
         if unexplained(settings, evidence, {code}, room):
             books = round_money(_stock_balance(settings, entries, code), currency)
-            findings.append({"kind": "stock_gap", "account": code, "books": float(books),
-                             "stock": float(books - room - unresolved.get(code, Decimal("0")))})
+            findings.append({"kind": "stock_gap", "account": code, "books": money_text(books, currency),
+                             "stock": money_text(books - room - unresolved.get(code, Decimal("0")), currency)})
     findings += [{"kind": "uncertain_evidence", **found}
                  for found in uncertain_evidence(settings, evidence, codes, currency)]
-    findings += [{"kind": "unresolved_difference", "account": code, "amount": float(amount)}
+    findings += [{"kind": "unresolved_difference", "account": code, "amount": money_text(amount, currency)}
                  for code, amount in sorted(unresolved.items())]
     return findings
 
@@ -399,7 +400,8 @@ async def stock_off_books(session: AsyncSession, company_id, items: list[Project
 DELETED = "deleted"
 
 
-def _draft(state: dict) -> bool:
+def is_draft(state: dict) -> bool:
+    """A record still in draft: its status says so in any case."""
     return str(state.get("status") or "").lower() == "draft"
 
 
@@ -421,7 +423,7 @@ def refuse_draft(state: dict, ref: str = "") -> None:
     available. Names the lot by its SKU, or by ``ref`` (its id) when it has none. A
     deleted lot is refused as deleted (refuse_deleted)."""
     refuse_deleted(state, ref)
-    if _draft(state):
+    if is_draft(state):
         sku = state.get("sku") or ref or state.get("entity_id") or ""
         raise HTTPException(status_code=409, detail=refusal(
             "item.draft", f"{sku} is a draft, not stock yet: make it available first.", sku=sku))
@@ -474,7 +476,7 @@ def assert_draft_not_circulated(event_type: str, transition: Transition) -> None
         if event_type == "item.status.set" and after == "draft":
             return
         refuse_deleted(before)
-    if not _draft(before):
+    if not is_draft(before):
         return
     if is_authoring_event(event_type) and after in ("draft", "available", DELETED):
         return
@@ -487,7 +489,7 @@ def _legacy(items: list[Projection]) -> list[Projection]:
     must then know its account. A draft has never held stock and records its account
     when it is made available (draft_boundary)."""
     return [r for r in items
-            if not (r.state or {}).get(LOT_ACCOUNT_FIELD) and _owned_stock(r) and not _draft(r.state or {})]
+            if not (r.state or {}).get(LOT_ACCOUNT_FIELD) and _owned_stock(r) and not is_draft(r.state or {})]
 
 
 def _record_key(item_id: str) -> str:
@@ -688,10 +690,12 @@ def _classify(moved: bool, gap: Decimal, provisional: Decimal, uncertain: bool) 
     return "transfer" if moved else "exact"
 
 
+@holding
 async def _place(session: AsyncSession, company_id) -> bool:
     """Place every older lot of the company's own stock that records no inventory account
     (``_legacy``) on one default account, under the caller's lock on the company, its
-    chart and its lots, everything in the caller's transaction.
+    chart and its lots, everything in the caller's transaction. It works only from the
+    figures the books hold, no amount coming in (money.holding).
 
     The lots' value V is compared with what the inventory accounts hold together beyond
     the stock recorded on them (``_room``, which counts what invoices recognized and have
@@ -773,15 +777,15 @@ async def _place(session: AsyncSession, company_id) -> bool:
             for c in candidates + counted}
     readable = await evidence_entries(session, company_id, settings, entries)
     evidence = uncertain_evidence(settings, readable, list(room), currency)
-    uncertain = {found["account"]: Decimal(str(found["amount"])) for found in evidence}
+    uncertain = {found["account"]: to_decimal(found["amount"]) for found in evidence}
     provisional = round_money(sold.get(UNPLACED, 0), currency)
-    value = round_money(sum((booked_value(r, currency) for r in pending), Decimal("0")), currency)
+    value = round_money(money_total(booked_value(r, currency) for r in pending), currency)
     owed = value - provisional  # cost already taken off the books by invoices whose entries name no one account
     most = max(candidates, key=lambda c: room[c] + uncertain.get(c, 0))
     target = (next((c for c in candidates if room[c] == owed), None)
               or (most if room[most] + uncertain.get(most, 0) > 0 else usable[0]))
     moved = {c: room[c] for c in room if c != target and room[c]}
-    gap = round_money(unexplained(settings, readable, list(room), sum(room.values(), Decimal("0")) - owed), currency)
+    gap = round_money(unexplained(settings, readable, list(room), money_total(room.values()) - owed), currency)
     stuck = [problems[r] for r in (purchased, opening) if r in problems and current.get(r) in moved]
     if stuck:
         await _notify_unmapped(session, company_id, "body_held", stuck)
@@ -798,11 +802,11 @@ async def _place(session: AsyncSession, company_id) -> bool:
         await _record(session, company_id, item_id, target, PLACED_BY, None, {"placement": pid})
     journal = []
     if moved:
-        transferred = sum(moved.values(), Decimal("0"))
-        lines = ([_lot_line(settings, target, debit=float(transferred))] if transferred > 0 else [])
-        lines += [_lot_line(settings, c, debit=float(-v)) for c, v in moved.items() if v < 0]
-        lines += [_lot_line(settings, c, credit=float(v)) for c, v in moved.items() if v > 0]
-        lines += [_lot_line(settings, target, credit=float(-transferred))] if transferred < 0 else []
+        transferred = money_total(moved.values())
+        lines = ([_lot_line(settings, target, debit=transferred)] if transferred > 0 else [])
+        lines += [_lot_line(settings, c, debit=-v) for c, v in moved.items() if v < 0]
+        lines += [_lot_line(settings, c, credit=v) for c, v in moved.items() if v > 0]
+        lines += [_lot_line(settings, target, credit=-transferred)] if transferred < 0 else []
         journal.append(_placement_entry(pid, "transfer"))
         await _emit_auto_posted_je(
             session, company_id=company_id, user_id=None, je_id=journal[-1], record_id=None,
@@ -822,10 +826,10 @@ async def _place(session: AsyncSession, company_id) -> bool:
         session, company_id=company_id, entity_id=_placement_entity(pid), entity_type=PLACEMENT,
         event_type=PLACED, actor_id=None, location_id=None, source="system",
         idempotency_key=_placement_entity(pid), metadata_={},
-        data={"placement": pid, "day": day, "count": len(ids), "value": float(value), "account": target,
-              "rooms": {c: float(v) for c, v in room.items()}, "transferred": float(transferred),
-              "recognized": float(max(-gap, Decimal("0"))), "unresolved": float(max(gap, Decimal("0"))),
-              "provisional": float(provisional),
+        data={"placement": pid, "day": day, "count": len(ids), "value": to_stored_float(value), "account": target,
+              "rooms": {c: to_stored_float(v) for c, v in room.items()}, "transferred": to_stored_float(transferred),
+              "recognized": to_stored_float(max(-gap, Decimal("0"))), "unresolved": to_stored_float(max(gap, Decimal("0"))),
+              "provisional": to_stored_float(provisional),
               "classification": _classify(bool(moved), gap, provisional, bool(evidence)),
               "journal": journal})
     company = await locked_company(session, company_id)
@@ -1031,10 +1035,8 @@ async def in_production(session: AsyncSession, company_id) -> Decimal:
     run completed, so the books still carry it (each module's inventory_in_production slot)."""
     from celerp.modules.slots import get, resolve_handler
 
-    total = Decimal("0")
-    for handler in sorted({c["handler"] for c in get("inventory_in_production")}):  # each module counted once
-        total += await resolve_handler(handler)(session=session, company_id=company_id)
-    return total
+    return money_total([await resolve_handler(handler)(session=session, company_id=company_id)
+                        for handler in sorted({c["handler"] for c in get("inventory_in_production")})])  # each module once
 
 
 async def consumed_facts(session: AsyncSession, company_id, marker: str,
@@ -1150,7 +1152,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
         await _mark(session, company_id)
         return True
     production = await in_production(session, company_id)
-    value = round_money(sum((v for _, v in held), Decimal("0")) + production, currency)
+    value = money_total([*(v for _, v in held), production], currency)
     balance = await stock_balances(session, company_id, settings, (p, ob))
     if round_money(balance[p] + balance[ob], currency) < value:
         # an older release brought its opening inventory entry current only when the
@@ -1169,11 +1171,11 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
     kept: list[Projection] = []
     if books != value:
         retired = await _older_retired_stock(session, company_id, pending)
-        if not retired or books != round_money(value + sum((round_money(v, currency) for _, v in retired), Decimal("0")), currency):
+        if not retired or books != round_money(value + money_total(round_money(v, currency) for _, v in retired), currency):
             await _mark(session, company_id)
             return True
         kept = [r for r, _ in retired]
-    on_opening = sum((v for r, v in held if (r.state or {}).get(LOT_ACCOUNT_FIELD) == ob), Decimal("0"))
+    on_opening = money_total(v for r, v in held if (r.state or {}).get(LOT_ACCOUNT_FIELD) == ob)
     moved = round_money(balance[ob] - on_opening, currency)
     je_id = f"je:auto:inventory-origin:{company_id}"
     if moved and await session.get(Projection, {"company_id": company_id, "entity_id": je_id}) is not None:
@@ -1191,7 +1193,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
             session, company_id=company_id, user_id=None, je_id=je_id, record_id=None,
             idem_create=f"inventory-origin:{company_id}:c", idem_posted=f"inventory-origin:{company_id}:p",
             memo="Opening inventory moved into purchased inventory, where older releases booked its sales",
-            entries=[_line(debit[0], debit[1], debit=float(amount)), _line(credit[0], credit[1], credit=float(amount))],
+            entries=[_line(debit[0], debit[1], debit=amount), _line(credit[0], credit[1], credit=amount)],
             metadata_={"trigger": "inventory_origin.normalized"}, ts=day)
     for row in sorted(pending, key=lambda r: r.entity_id):
         await _record(session, company_id, row.entity_id, p, "normalized", None)
@@ -1298,12 +1300,12 @@ async def draft_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     from celerp.services.auto_je import entry_day
 
     before, after = transition.before, transition.after
-    if before is None or _draft(before) == _draft(after) or is_deleted(before) or is_deleted(after):
+    if before is None or is_draft(before) == is_draft(after) or is_deleted(before) or is_deleted(after):
         return None
     settings = await current_settings(session, entry.company_id)
     if SCHEMA_KEY not in settings:
         return None
-    made_available = _draft(before)
+    made_available = is_draft(before)
     state = after if made_available else before
     value = held_value(SimpleNamespace(state=state, consignment_flag=state.get("consignment_flag")))
     if value is None:
@@ -1350,14 +1352,14 @@ async def post_opening_stock_delta(session: AsyncSession, company_id, values: di
     if not values:
         return
     retained = AccountRole.RETAINED_EARNINGS.value
-    total = float(sum(values.values()))
+    total = money_total(values.values())
     re_code = (await resolve_many(session, company_id, [retained]))[retained]
     if onto_books:
-        lines = [*(_lot_line(settings, code, debit=float(v)) for code, v in values.items()),
+        lines = [*(_lot_line(settings, code, debit=v) for code, v in values.items()),
                  _line(re_code, retained, credit=total)]
     else:
         lines = [_line(re_code, retained, debit=total),
-                 *(_lot_line(settings, code, credit=float(v)) for code, v in values.items())]
+                 *(_lot_line(settings, code, credit=v) for code, v in values.items())]
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=actor_id, je_id=je_id, record_id=None,
         idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines, metadata_=metadata, ts=day)
@@ -1398,6 +1400,20 @@ class ValueChange:
     record: bool = False  # an older lot records ``code`` as its value first changes
 
 
+def _refuse_unkept_value(before: dict | None, after: dict | None) -> None:
+    """The value a live write leaves on a lot, its goods cost and landed pools as the
+    projection added them, must be a figure the books keep to the minor unit (round_basis):
+    otherwise the stored stock would differ from the journal its writer books beside it. Such
+    a write is refused by name and nothing of it is kept. A write that leaves those parts as
+    they were is not judged, so a lot written short by an earlier release is still served."""
+    def parts(state: dict | None):
+        state = state or {}
+        return state.get("cost_base"), sorted((state.get("landed_costs") or {}).items())
+
+    if after is not None and after.get("cost_base") is not None and parts(before) != parts(after):
+        round_basis(money_total([after["cost_base"], *(after.get("landed_costs") or {}).values()]))
+
+
 async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: Transition) -> ValueChange | None:
     """Whether an applied item event changed the value a lot on hand holds on the
     inventory account it recorded, read from the transition its row lock applied
@@ -1413,6 +1429,7 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     from celerp.services.auto_je import entry_day
 
     before, after = transition.before, transition.after
+    _refuse_unkept_value(before, after)
     code = (before or {}).get(LOT_ACCOUNT_FIELD)
     if before is None or not in_stock(before) or not in_stock(after):
         return None
@@ -1450,15 +1467,16 @@ async def book_value_change(session: AsyncSession, entry: LedgerEntry, change: V
     if change.record:
         await _record(session, entry.company_id, entry.entity_id, change.code, "value changed", entry.actor_id)
     await book_lot_value(
-        session, entry.company_id, entry.actor_id, change.code, change.delta,
+        session, entry.company_id, entry.actor_id, change.code, change.delta, lot_id=entry.entity_id,
         je_id=f"je:auto:{entry.entity_id}:value-changed:{entry.id}", idem=f"lot-value:{entry.id}",
         day=change.day, metadata={"trigger": "item.value-changed", "event": entry.event_type})
 
 
 async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str, delta: Decimal, *,
-                         je_id: str, idem: str, day: str | None, metadata: dict) -> None:
-    """Book ``delta`` of value on inventory account ``code``: an increase against stock
-    gains, a decrease against stock shrinkage. The account the other side posts to is
+                         lot_id: str, je_id: str, idem: str, day: str | None, metadata: dict) -> None:
+    """Book ``delta`` of value of lot ``lot_id`` on inventory account ``code``: an increase against
+    stock gains, a decrease against stock shrinkage. The entry names the lot in its metadata
+    (lot_id), so what posted on a lot is read from it (ledger_sources.lot_entry_ids). The account the other side posts to is
     checked as any new entry's is (account_roles.resolve_many); a refusal rolls the
     caller back. With Accounting off, or a delta that rounds to nothing, nothing is booked."""
     from celerp.services.auto_je import _emit_auto_posted_je, _line, _lot_line
@@ -1469,7 +1487,7 @@ async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str,
     delta = round_money(delta, settings.get("currency", "USD"))
     if not delta:
         return
-    amount = float(abs(delta))
+    amount = abs(delta)
     if delta > 0:
         role = AccountRole.STOCK_GAIN.value
         other = (await resolve_many(session, company_id, [role]))[role]
@@ -1482,7 +1500,26 @@ async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str,
         memo = "Stock value decreased"
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=actor_id, je_id=je_id, record_id=None,
-        idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines, metadata_=metadata, ts=day)
+        idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines,
+        metadata_={**metadata, "lot_id": lot_id}, ts=day)
+
+
+async def book_resulting_value(session: AsyncSession, company_id, actor_id, code: str, carried: Decimal,
+                               result_id: str, *, je_id: str, idem: str, day: str | None,
+                               metadata: dict) -> None:
+    """The conservation step of a physical change that replaces lots with others (a merge, a
+    transform): ``carried`` is what inventory account ``code`` carried for the lots the change
+    took, and the lot it left (``result_id``), read back as persisted, records what it carries now (each to the
+    cent, booked_value). The difference (a restated cost, or the cents each lot is booked to
+    not adding up) is booked on ``code`` by book_lot_value, so the account carries exactly
+    the stock recorded on it."""
+    rows = (await session.execute(
+        select(Projection).where(Projection.company_id == company_id, Projection.entity_id == result_id)
+        .execution_options(populate_existing=True))).scalars().all()
+    currency = books_currency(await current_settings(session, company_id))
+    await book_lot_value(session, company_id, actor_id, code,
+                         money_total(booked_value(r, currency) for r in rows) - carried, lot_id=result_id,
+                         je_id=je_id, idem=idem, day=day, metadata=metadata)
 
 
 async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, actor_id, operation_id: str,
@@ -1513,7 +1550,7 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     lots = [r for r in rows if held_value(r) is not None and not (r.state or {}).get(LOT_ACCOUNT_FIELD)]
     if not lots:
         return
-    value = sum((booked_value(r, settings.get("currency", "USD")) for r in lots), Decimal("0"))
+    value = money_total(booked_value(r, settings.get("currency", "USD")) for r in lots)
     code = await opening_lot_account(session, company_id)
     await resolve_many(session, company_id, [AccountRole.RETAINED_EARNINGS.value])
     day = await entry_day(session, company_id, at)
@@ -1545,15 +1582,17 @@ async def remove_opening_lots(session: AsyncSession, company_id, item_ids, actor
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
         .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars()
-    values: dict[str, Decimal] = {}
+    currency = books_currency(company.settings or {})
+    values: dict[str, list[Decimal]] = {}
     for row in rows:
-        value, code = held_value(row), (row.state or {}).get(LOT_ACCOUNT_FIELD)
-        if value is not None and code:
-            values[code] = values.get(code, Decimal("0")) + value
+        code = (row.state or {}).get(LOT_ACCOUNT_FIELD)
+        if held_value(row) is not None and code:
+            values.setdefault(code, []).append(booked_value(row, currency))
     digest = _hash("\n".join(ids))
     key = f"opening-stock-removed:{operation_id}:{digest}"
     await post_opening_stock_delta(
-        session, company_id, values, onto_books=False, je_id=f"je:auto:{key}", idem=key,
+        session, company_id, {code: money_total(v) for code, v in values.items()}, onto_books=False,
+        je_id=f"je:auto:{key}", idem=key,
         memo="Opening stock removed", metadata={"trigger": "item.opening-stock-removed", "operation": operation_id},
         actor_id=actor_id, day=await entry_day(session, company_id))
 
@@ -1602,8 +1641,8 @@ def _posted(state: dict | None) -> dict | None:
     return state if (state or {}).get("status") == "posted" else None
 
 
-def _debits(state: dict | None) -> float:
-    return round(sum(float(e.get("debit") or 0) for e in (state or {}).get("entries") or []), 2)
+def _debits(state: dict | None, currency: str) -> str:
+    return money_text(money_total(e.get("debit") for e in (state or {}).get("entries") or []), currency)
 
 
 async def _locked_lots(session: AsyncSession, company_id, item_ids) -> list[Projection]:
@@ -1660,16 +1699,16 @@ async def _open_day(session: AsyncSession, company_id) -> str:
 
 
 async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection, str, str]], move_id: str,
-                actor_id, day: str, undo_of: str | None = None, request: str | None = None) -> Decimal:
+                actor_id, day: str, undo_of: str | None = None, request: str | None = None) -> str:
     """Move each lot (row, from account, to account) and its value: one event per lot
     and one entry, dated ``day``, debiting each account by what arrives and crediting
     each by what leaves. ``request`` (_request_id) is kept on each event. Returns the
-    value moved."""
+    value moved as an answer sends it (money_text in the books currency)."""
     from celerp.events.engine import emit_event
     from celerp.services.auto_je import _emit_auto_posted_je, _lot_line
 
     settings = await current_settings(session, company_id)
-    currency = settings.get("currency", "USD")
+    currency = books_currency(settings)
     net: dict[str, Decimal] = {}
     total = Decimal("0")
     for row, old, new in moves:
@@ -1680,16 +1719,16 @@ async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection,
                          metadata_={"move": move_id, **({"undo_of": undo_of} if undo_of else {}),
                                     **({"request": request} if request else {})})
         net[new], net[old] = net.get(new, Decimal("0")) + value, net.get(old, Decimal("0")) - value
-        total += value
-    lines = ([_lot_line(settings, c, debit=float(v)) for c, v in sorted(net.items()) if v > 0]
-             + [_lot_line(settings, c, credit=float(-v)) for c, v in sorted(net.items()) if v < 0])
+        total = money_total((total, value))
+    lines = ([_lot_line(settings, c, debit=v) for c, v in sorted(net.items()) if v > 0]
+             + [_lot_line(settings, c, credit=-v) for c, v in sorted(net.items()) if v < 0])
     if lines:
         await _emit_auto_posted_je(
             session, company_id=company_id, user_id=actor_id, je_id=_move_je(move_id), record_id=None,
             idem_create=f"older-stock-moved:{move_id}:c", idem_posted=f"older-stock-moved:{move_id}:p",
             memo="Older stock moved to another inventory account", entries=lines,
             metadata_={"trigger": "older_stock.moved", "move": move_id}, ts=day)
-    return total
+    return money_text(total, currency)
 
 
 async def move_lot_accounts(session: AsyncSession, company_id, item_ids: list[str], code: str, key: str | None,
@@ -1706,12 +1745,12 @@ async def move_lot_accounts(session: AsyncSession, company_id, item_ids: list[st
     return await _move_lots(session, company_id, chosen, _request_id(item_ids, code), code, key, actor_id)
 
 
-def _matching_summary(lots: list[dict]) -> dict:
-    """How many lots match, their value, and the selection: a fingerprint of each lot and
-    its version with the total value, which changes when any lot leaves, joins or changes."""
-    value = round(sum(lot["value"] for lot in lots), 2)
-    selection = _hash("\n".join([*sorted(f"{lot['item_id']}:{lot['version']}" for lot in lots), f"{value:.2f}"]))
-    return {"count": len(lots), "value": value, "selection": selection}
+def _matching_summary(lots: list[dict], currency: str) -> dict:
+    """How many lots match, their value in ``currency``, and the selection: a fingerprint of each
+    lot and its version with the total value, which changes when any lot leaves, joins or changes."""
+    value = money_total((lot["value"] for lot in lots), currency)
+    selection = _hash("\n".join([*sorted(f"{lot['item_id']}:{lot['version']}" for lot in lots), str(value)]))
+    return {"count": len(lots), "value": money_text(value, currency), "selection": selection}
 
 
 async def move_matching_lots(session: AsyncSession, company_id, account: str | None, q: str | None,
@@ -1728,11 +1767,12 @@ async def move_matching_lots(session: AsyncSession, company_id, account: str | N
 
     async def matching() -> list[str]:
         settings = await current_settings(session, company_id)
-        lots = await older_stock_lots(session, company_id, settings.get("currency", "USD"), account, q)
+        currency = settings.get("currency", "USD")
+        lots = await older_stock_lots(session, company_id, currency, account, q)
         if len(lots) > MAX_MOVE:
             raise _refused(422, "older_stock.move.too_many", f"Move at most {MAX_MOVE} lots at a time.",
                            limit=MAX_MOVE)
-        now = _matching_summary(lots)
+        now = _matching_summary(lots, currency)
         if now["selection"] != selection:
             raise _refused(409, "older_stock.move.changed",
                            f"The matching lots changed since the list was shown, so nothing was moved. "
@@ -1769,7 +1809,8 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
             raise _refused(409, "older_stock.move.key_reused",
                            "This operation key was already used for a different move, so nothing was moved. "
                            "Select Try again.")
-        return {"moved": len(done), "value": _debits(await _je_state(session, company_id, _move_je(move_id))),
+        return {"moved": len(done), "value": _debits(await _je_state(session, company_id, _move_je(move_id)),
+                                           books_currency(await current_settings(session, company_id))),
                 "code": done[0].data[LOT_ACCOUNT_FIELD], "move_id": move_id}
     rows = await _locked_lots(session, company_id, await lots())
     if await lock_accounts(session, company_id, {code}) is None:
@@ -1788,7 +1829,7 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
     day = await _open_day(session, company_id)
     moves = [(r, r.state[LOT_ACCOUNT_FIELD], code) for r in rows if r.state.get(LOT_ACCOUNT_FIELD) != code]
     value = await _move(session, company_id, moves, move_id, actor_id, day, request=request)
-    return {"moved": len(moves), "value": float(value), "code": code, "move_id": move_id}
+    return {"moved": len(moves), "value": value, "code": code, "move_id": move_id}
 
 
 async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_id) -> dict:
@@ -1815,7 +1856,7 @@ async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_i
     day = await _open_day(session, company_id)
     moves = [(rows[e.entity_id], e.data[LOT_ACCOUNT_FIELD], e.data["from_account"]) for e in events]
     value = await _move(session, company_id, moves, undo_id, actor_id, day, undo_of=move_id)
-    return {"moved": len(moves), "value": float(value), "code": None, "move_id": undo_id}
+    return {"moved": len(moves), "value": value, "code": None, "move_id": undo_id}
 
 
 # How the accountant can correct what a placement did with its difference (_place):
@@ -1845,6 +1886,7 @@ _CORRECTION_KINDS = {("recognize", False): "recognize", ("unresolve", False): "u
                      ("recognize", True): "write_off", ("unresolve", True): "write_off_undone"}
 
 
+@holding
 async def correct_placements(session: AsyncSession, company_id, pids: list[str], kind: str, actor_id) -> int:
     """Correct how placements ``pids`` treated their difference, all of them or none:
     ``recognize`` books what each left unresolved against retained earnings, the way
@@ -1865,7 +1907,7 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
     and each account named, a lot of a placement sold,
     shipped, used up or moved since it was placed or held by an unshipped invoice, a
     locked today, or an account out of line with its stock afterwards. Returns how many
-    placements were corrected."""
+    placements were corrected. It works only from the placements as stored (money.holding)."""
     from celerp.events.engine import emit_event
     from celerp.services.auto_je import unshipped_claims
     from celerp.services.company_lock import locked_company
@@ -1896,7 +1938,7 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
              if f["kind"] == "uncertain_evidence" and f["account"] in weighed]
     if found:
         accounts = [refusal("older_stock.correct.uncertain_account",
-                            f"{f['account']} holds {f['amount']:.2f} on lines that may or may not have been "
+                            f"{f['account']} holds {f['amount']} on lines that may or may not have been "
                             f"stock ({', '.join(f['entries'])}).",
                             account=f["account"], amount=f["amount"], entries=", ".join(f["entries"]))
                     for f in found]
@@ -1925,8 +1967,8 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
     async with session.begin_nested():
         before = await account_rooms(session, company_id, codes)
         for pid, state in records.items():
-            recognized = Decimal(str(state.get("recognized") or 0))
-            unresolved = Decimal(str(state.get("unresolved") or 0))
+            recognized = to_decimal(state.get("recognized") or 0)
+            unresolved = to_decimal(state.get("unresolved") or 0)
             # What is booked onto the books (taken off them when negative). Recognized and
             # unresolved both move by it, so what the account holds beyond its stock stays.
             delta = round_money(-(unresolved if kind == "recognize" else recognized), currency)
@@ -1945,8 +1987,8 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
                 session, company_id=company_id, entity_id=_placement_entity(pid), entity_type=PLACEMENT,
                 event_type=CORRECTED, actor_id=actor_id, location_id=None, source="system",
                 idempotency_key=f"{_placement_entity(pid)}:correction:{n}", metadata_={},
-                data={"placement": pid, "kind": _CORRECTION_KINDS[kind, surplus], "day": day, "amount": float(delta),
-                      "recognized": float(recognized + delta), "unresolved": float(unresolved + delta),
+                data={"placement": pid, "kind": _CORRECTION_KINDS[kind, surplus], "day": day, "amount": to_stored_float(delta),
+                      "recognized": to_stored_float(recognized + delta), "unresolved": to_stored_float(unresolved + delta),
                       "journal": je_id})
             corrected += 1
         await session.flush()
@@ -1962,7 +2004,7 @@ WAITING_NOTICES = (UNMAPPED_NOTICE, LOCKED_NOTICE, FAILED_NOTICE)
 
 
 async def _reconciliation(session: AsyncSession, company_id, off_books: list[dict],
-                          shown_on: dict[str, str]) -> dict:
+                          shown_on: dict[str, str], currency: str) -> dict:
     """Where the older stock stands with the books, one of three states:
 
     - ``action``: older stock waits for its inventory account (``waiting`` lots), each
@@ -1983,7 +2025,7 @@ async def _reconciliation(session: AsyncSession, company_id, off_books: list[dic
     waiting = len(await _unplaced(session, company_id))
     reasons = [i18n for base in WAITING_NOTICES if (i18n := await _standing_notice(session, company_id, base))]
     records, held = await _open_records(session, company_id)
-    open_ = [{"placement": r["placement"], "account": r["account"], "kind": kind, "amount": float(amount)}
+    open_ = [{"placement": r["placement"], "account": r["account"], "kind": kind, "amount": money_text(amount, currency)}
              for r in records
              for kind, amount in (("unresolved", r.get("unresolved") or 0),
                                   ("provisional", (r.get("provisional") or 0) if r["placement"] in held else 0))
@@ -1992,7 +2034,7 @@ async def _reconciliation(session: AsyncSession, company_id, off_books: list[dic
                "account": f["account"], "amount": f["amount"], "entries": f["entries"]}
               for f in off_books if f["kind"] == "uncertain_evidence"]
     if not waiting:  # stock waiting for its account is the gap until placed
-        open_ += [{"account": f["account"], "kind": "stock_gap", "amount": round(f["books"] - f["stock"], 2),
+        open_ += [{"account": f["account"], "kind": "stock_gap", "amount": money_text(money_net(f["books"], f["stock"]), currency),
                    "books": f["books"], "stock": f["stock"]}
                   for f in off_books if f["kind"] == "stock_gap"]
     state = "action" if waiting or reasons else "review" if open_ else "reconciled"
@@ -2078,7 +2120,7 @@ async def older_stock_lots(session: AsyncSession, company_id, currency: str, acc
     return _matching([{"item_id": item_id, "sku": rows[item_id].state.get("sku") or "",
                        "name": rows[item_id].state.get("name") or "",
                        "account": rows[item_id].state.get(LOT_ACCOUNT_FIELD),
-                       "value": float(booked_value(rows[item_id], currency)), "placement": pid,
+                       "value": money_text(booked_value(rows[item_id], currency), currency), "placement": pid,
                        "version": rows[item_id].version}
                       for item_id, pid in recorded if item_id in rows and in_stock(rows[item_id].state)],
                      account, q)
@@ -2101,15 +2143,15 @@ async def _placements_page(session: AsyncSession, company_id, offset: int, limit
     how many there are."""
     query = _placement_records(company_id)
     return [{"pid": r["placement"], "day": r["day"], "count": r["count"], "account": r["account"],
-             "classification": r.get("classification"), "transferred": float(r.get("transferred") or 0),
-             "recognized": float(r.get("recognized") or 0), "unresolved": float(r.get("unresolved") or 0),
-             "provisional": float(r.get("provisional") or 0), "uncertain": _uncertain_on(off_books, shown_on, r["placement"]),
+             "classification": r.get("classification"), "transferred": to_float(r.get("transferred") or 0),
+             "recognized": to_float(r.get("recognized") or 0), "unresolved": to_float(r.get("unresolved") or 0),
+             "provisional": to_float(r.get("provisional") or 0), "uncertain": _uncertain_on(off_books, shown_on, r["placement"]),
              "journal": r.get("journal") or [], "corrections": r.get("corrections") or []}
             for r in (await session.execute(query.offset(offset).limit(limit))).scalars()], \
         await _count(session, query)
 
 
-async def _moves_page(session: AsyncSession, company_id, tz: str | None, offset: int,
+async def _moves_page(session: AsyncSession, company_id, tz: str | None, currency: str, offset: int,
                       limit: int) -> tuple[list[dict], int]:
     """A page of the moves, newest first, each with its day, account, how many lots it
     moved, the value its entry moved, whether it was undone and what it undid, and how
@@ -2131,7 +2173,7 @@ async def _moves_page(session: AsyncSession, company_id, tz: str | None, offset:
         move.in_([f"{m}:undo" for m in ids])).distinct())).scalars())
     return [{"move_id": row.move_id, "day": business_date_at(last[row.last].ts, tz),
              "code": last[row.last].data[LOT_ACCOUNT_FIELD], "count": row.count,
-             "value": _debits(_posted(journals.get(_move_je(row.move_id)))),
+             "value": _debits(_posted(journals.get(_move_je(row.move_id))), currency),
              "undone": f"{row.move_id}:undo" in undone, "undo_of": (last[row.last].metadata_ or {}).get("undo_of")}
             for row in page], await _count(session, query)
 
@@ -2178,34 +2220,34 @@ async def older_stock_view(session: AsyncSession, company_id, account: str | Non
     summary: dict[str, dict] = {}
 
     def _account(code: str) -> dict:
-        return summary.setdefault(code, {"account": code, "lots": 0, "value": 0.0, "transferred": 0.0,
-                                         "recognized": 0.0, "unresolved": 0.0})
+        return summary.setdefault(code, {"account": code, "lots": 0, "value": Decimal(0), "transferred": Decimal(0),
+                                         "recognized": Decimal(0), "unresolved": Decimal(0)})
     for lot in held:
         if lot["account"]:
             _account(lot["account"])["lots"] += 1
-            _account(lot["account"])["value"] += lot["value"]
+            _account(lot["account"])["value"] = money_total((_account(lot["account"])["value"], to_decimal(lot["value"])))
     code = Projection.state["account"].as_string().label("code")
-    totals = select(code, *(func.coalesce(func.sum(Projection.state[f].as_float()), 0) for f in _PLACED_AMOUNTS)).where(
+    totals = select(code, *(func.coalesce(func.sum(Projection.state[f].as_numeric(28, 10)), 0) for f in _PLACED_AMOUNTS)).where(
         Projection.company_id == company_id, Projection.entity_type == PLACEMENT).group_by(code)
     for code, *amounts in (await session.execute(totals)).all():
         for f, amount in zip(_PLACED_AMOUNTS, amounts):
-            _account(code)[f] += float(amount)
+            _account(code)[f] = money_total((_account(code)[f], to_decimal(amount)))
     for row in summary.values():
         for f in ("value", *_PLACED_AMOUNTS):
-            row[f] = round(row[f], 2)
+            row[f] = money_text(row[f], currency)
     lots = _matching(held, account, q)
     off_books = await stock_off_books(session, company_id, items)
     shown_on = await _shown_on(session, company_id, off_books)
     lists = {"lots": (lots[offsets.get("lots", 0):offsets.get("lots", 0) + limit], len(lots)),
              "placements": await _placements_page(session, company_id, offsets.get("placements", 0), limit,
                                                   off_books, shown_on),
-             "moves": await _moves_page(session, company_id, tz, offsets.get("moves", 0), limit),
+             "moves": await _moves_page(session, company_id, tz, currency, offsets.get("moves", 0), limit),
              "corrections": await _corrections_page(session, company_id, offsets.get("corrections", 0), limit)}
     return {**{name: page for name, (page, _) in lists.items()},
             "totals": {name: total for name, (_, total) in lists.items()}, "limit": limit,
-            "matching": _matching_summary(lots),
+            "matching": _matching_summary(lots, currency),
             "summary": sorted(summary.values(), key=lambda r: r["account"]),
             "accounts": sorted({lot["account"] for lot in held if lot["account"]}),
             "failed": await failed_placement(session, company_id),
-            "reconciliation": await _reconciliation(session, company_id, off_books, shown_on),
+            "reconciliation": await _reconciliation(session, company_id, off_books, shown_on, currency),
             **await older_stock_targets(session, company_id)}

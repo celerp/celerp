@@ -30,6 +30,7 @@ from celerp.services.line_measures import splitting_allowed
 from ui.i18n import t
 from celerp.services.lot_origin import DELETED
 from celerp.services.record_quantities import FULFILLABLE_STATUSES
+from celerp.services.money import to_float
 
 # The uniqueness invariant is an OUTBOUND customer-stock rule: a customer-facing
 # invoice or memo must not list the same non-splittable physical lot twice.
@@ -104,7 +105,7 @@ def _drawn_refusal(key: str, line: dict) -> HTTPException:
 
 def _measure(line: dict, key: str):
     value = line.get(key)
-    return None if value is None else float(value)
+    return None if value is None else to_float(value)
 
 
 def _stored_drawn_lines(stored: dict) -> dict[str, dict]:

@@ -26,7 +26,7 @@ Sage 50 differs from the other export sets in four ways, each read here:
   an amount over parts) only when they share one tax type; otherwise it stays one tax line
   on the invoice, listed in the coverage. The invoice keeps its total tax either way.
 - The exports state no currency. The user chooses it from the currencies Celerp keeps books
-  in (CURRENCY_QUESTION); the one a sign the reports print names, such as $ or Br, is suggested.
+  in (steps.CURRENCY_QUESTION); the one a sign the reports print names, such as $ or Br, is suggested.
 
 A transaction's own fields decide what it is, never a guess, so a template that leaves one
 out is refused, and the rows of one transaction must agree on them: a quote posts nothing and is
@@ -54,9 +54,9 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
-from celerp.importers.adapters.base import ArtifactSet, MappingQuestion, MigrationDecisions, ScanError
+from celerp.importers.adapters.base import ArtifactSet, ScanError
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     PARTY_SIGN, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, LineTax, TaxCode,
@@ -67,13 +67,12 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata
+from celerp.services.money import allocate_pro_rata, figure_text, money_display, money_number, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
 WARNING_KEY = "migration.export_warning_sage50"
-CURRENCY_QUESTION = "currency"
 EMPLOYEE = "Employee"
 STOCK = "Stock item quantity on hand"
 UNASSIGNED_TAX = "Invoice with its sales tax on one line"
@@ -296,13 +295,8 @@ def _tax_type(tb: Table, row: dict[str, str], where: str) -> int:
 
 def _ordinary(value: str) -> bool:
     """Whether a field holds nothing a transaction is told apart by: blank, FALSE or zero."""
-    text = normalize(value).replace(",", "")
-    if text in ("", "false", "no"):
-        return True
-    try:
-        return Decimal(text) == 0
-    except InvalidOperation:
-        return False
+    text = normalize(value)
+    return text in ("", "false", "no") or money_number(text) == 0  # money's one reader
 
 
 def _row_type(tb: Table, row: dict[str, str], where: str) -> str:
@@ -374,14 +368,14 @@ def _transactions(tb: Table, keys: tuple[str, ...]) -> Iterator[tuple[str, list[
         i += int(count)
 
 
-def _unbalanced(where: str, label: str, difference: Decimal) -> ScanError:
-    return ScanError(t("migration.err_sage50_unbalanced", where=where, difference=f"{abs(difference):,.2f}",
+def _unbalanced(where: str, label: str, difference: Decimal, currency: str | None) -> ScanError:
+    return ScanError(t("migration.err_sage50_unbalanced", where=where, difference=money_display(abs(difference), currency),
                        label=label))
 
 
 def _balanced(where: str, label: str, lines: list[GLLine]) -> None:
-    if difference := sum((ln.amount for ln in lines), ZERO):
-        raise _unbalanced(where, label, difference)
+    if difference := money_total(ln.amount for ln in lines):
+        raise _unbalanced(where, label, difference, lines[0].currency)
 
 
 def _merged(lines: list[GLLine]) -> list[GLLine]:
@@ -393,7 +387,7 @@ def _merged(lines: list[GLLine]) -> list[GLLine]:
         if key in out:
             out[key].amount += ln.amount
         else:
-            out[key] = GLLine(ln.account, ln.amount, None, ln.description, contact=ln.contact)
+            out[key] = GLLine(ln.account, ln.amount, None, ln.description, contact=ln.contact, currency=ln.currency)
     return [ln for ln in out.values() if ln.amount]
 
 
@@ -409,19 +403,6 @@ def suggested_currency(tables: list[Table]) -> str | None:
                     found |= {code for sign, code in SIGN_CURRENCIES.items()
                               if text.startswith(sign) or text.endswith(sign)}
     return found.pop() if len(found) == 1 and found <= currencies.CURRENCY_CODES else None
-
-
-def chosen_currency(decisions: MigrationDecisions) -> str:
-    """The currency the user chose for the books: an import is built only in a chosen one."""
-    currency = decisions.mappings.get(CURRENCY_QUESTION)
-    if not currency:
-        raise ScanError(t("migration.err_sage50_currency"))
-    return currency
-
-
-def question(suggested: str | None) -> MappingQuestion:
-    return MappingQuestion(CURRENCY_QUESTION, t("migration.sage50_currency_source"), "",
-                           t("migration.sage50_currency_question"), currencies.CURRENCIES, suggested)
 
 
 class _Reader:
@@ -563,19 +544,19 @@ class _Reader:
                 on = self.read_date(tb.value(first, "date"), where)
                 party_account = self.account(tb.value(first, f"accounts {side} account"))
                 distributions = [GLLine(self.account(tb.value(row, "g/l account")), money(tb.value(row, "amount"), where),
-                                        None, tb.value(row, "description")) for row in rows]
+                                        None, tb.value(row, "description"), currency=self.book.base) for row in rows]
                 # The customer or vendor line balances the distributions. Its stated amount, where the
                 # template has it, is checked by size: the distributions carry the sign.
-                party_line = -sum((ln.amount for ln in distributions), ZERO)
+                party_line = -money_total(ln.amount for ln in distributions)
                 stated = tb.value(first, f"accounts {side} amount")
                 if stated and abs(money(stated, where)) != abs(party_line):
-                    raise _unbalanced(where, layout.label, abs(money(stated, where)) - abs(party_line))
+                    raise _unbalanced(where, layout.label, abs(money(stated, where)) - abs(party_line), self.book.base)
                 if _flag(tb, first, "beginning balance transaction", where):
                     # Kept outside the general ledger: the trial balance's beginning balances carry it.
                     self.book.skipped[BEGINNING] += 1
                     self.carried[(sales, number, contact)] = party_account
                     continue
-                posted = [GLLine(party_account, party_line, None, number, contact=contact), *distributions]
+                posted = [GLLine(party_account, party_line, None, number, contact=contact, currency=self.book.base), *distributions]
                 unsupported = self.unsupported(tb, rows, where)
                 if unsupported:
                     self.carried[(sales, number, contact)] = party_account
@@ -617,7 +598,7 @@ class _Reader:
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
                     reference=tb.value(first, "apply to invoice number") if credit else "", date=on,
                     due=self.read_date(due, where) if due else None, currency=self.book.base, status="posted",
-                    lines=lines, total=total, tax_total=sum((ln.tax for ln in lines), ZERO), paid=total,
+                    lines=lines, total=total, tax_total=money_total(ln.tax for ln in lines), paid=total,
                     amount_due=ZERO, file=tb.name)
                 self.party_accounts[key] = party_account
                 self.journal(letter, on, source, f"{side} {'credit note' if credit else 'invoice'}",
@@ -714,7 +695,7 @@ class _Reader:
                 ident = (tb.value(first, other) or tb.value(first, party)) if refund else tb.value(first, party)
                 contact = self.contact(ident, side, layout.label)
                 lines = [GLLine(self.account(tb.value(first, "cash account")), money(tb.value(first, "cash amount"), where),
-                                None, "")]
+                                None, "", currency=self.book.base)]
                 settles: dict[str, Decimal | None] = defaultdict(lambda: ZERO)
                 applied = discounts = ZERO               # what the lines apply to invoices, and the discounts taken
                 unmatched = False
@@ -725,28 +706,28 @@ class _Reader:
                     carried = self.carried.get((side, paid, contact), "")
                     unmatched |= bool(paid) and doc is None and not carried
                     if paid:
-                        applied += abs(posted)
-                        discounts += money(tb.value(row, "discount amount"), where)
+                        applied = money_total((applied, abs(posted)))
+                        discounts = money_total((discounts, money(tb.value(row, "discount amount"), where)))
                     account = tb.value(row, "g/l account") or (self.party_accounts[doc.key] if doc is not None else carried)
                     if paid and not account:
                         # Applied to a record the export does not hold, with its G/L Account empty: the account
                         # it posts to is that record's, which nothing here states, so none is guessed.
                         raise ScanError(t("migration.err_sage50_unmatched_account", where=where, paid=paid,
                                           label=layout.label))
-                    lines.append(GLLine(self.account(account), posted, None, tb.value(row, "description")))
+                    lines.append(GLLine(self.account(account), posted, None, tb.value(row, "description"), currency=self.book.base))
                     discount = money(tb.value(row, "discount amount"), where)
                     if discount:
                         lines.append(GLLine(self.account(tb.value(first, "discount account")), discount_sign * discount,
-                                            None, tb.value(row, "description")))
+                                            None, tb.value(row, "description"), currency=self.book.base))
                     if doc is not None:
-                        settles[doc.key] += -discount_sign * posted
+                        settles[doc.key] = money_total((settles[doc.key], -discount_sign * posted))
                 _balanced(where, layout.label, lines)
                 # The total paid on invoices, where the template exports it, is what the lines apply to them,
                 # with or without the discounts taken: any other figure says the lines are not the whole payment.
                 total = abs(money(tb.value(first, TOTAL_PAID), where))
                 if TOTAL_PAID in tb.header and total not in (applied, applied - discounts):
-                    raise ScanError(t("migration.err_sage50_total_paid", where=where, total=f"{total:,f}",
-                                      applied=f"{applied:,f}", label=layout.label))
+                    raise ScanError(t("migration.err_sage50_total_paid", where=where, total=figure_text(total),
+                                      applied=figure_text(applied), label=layout.label))
                 # Carried as the journal it posted, settling nothing: a refund applied to a credit memo (Celerp
                 # settles a document only from its own side's receipt or payment); a prepayment, an advance
                 # Celerp keeps as credit on the contact with nothing to apply it to later; a receipt or payment
@@ -770,7 +751,7 @@ class _Reader:
             for where, rows in _transactions(tb, ("date", "reference")):
                 first = rows[0]
                 lines = [GLLine(self.account(tb.value(r, "g/l account")), money(tb.value(r, "amount"), where), None,
-                                tb.value(r, "description")) for r in rows]
+                                tb.value(r, "description"), currency=self.book.base) for r in rows]
                 _balanced(where, GENERAL.label, lines)
                 self.unsupported(tb, rows, where)       # already the journal it posted: only listed
                 lines = [ln for ln in lines if ln.amount]
@@ -816,7 +797,7 @@ class _Reader:
         first = journals[0].date if journals else date.max
         opening = max((on for on in seen if on < first), default=None)
         if opening is not None:
-            lines = [GLLine(code, value, None, "") for code, value in self.book.trial_balances[opening].items() if value]
+            lines = [GLLine(code, value, None, "", currency=self.book.base) for code, value in self.book.trial_balances[opening].items() if value]
             if lines:
                 journals.insert(0, GLJournal("J:opening", "0", opening, "Beginning balances", "beginning balances",
                                              "", "", "", self.book.base, lines))
@@ -838,7 +819,7 @@ class _Reader:
                         continue
                     contact = self.contact(current, sales, layout.label)
                     due = money(tb.value(row, "amount due"), tb.name)
-                    owed[contact] += due if sales else -due
+                    owed[contact] = money_total((owed[contact], due if sales else -due))
                     doc = find_document(self.book, sales, number, contact)
                     if doc is not None:
                         doc.amount_due = abs(due)
