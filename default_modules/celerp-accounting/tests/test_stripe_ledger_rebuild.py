@@ -25,7 +25,7 @@ sys.path.insert(0, str(_TESTS / "celerp-subscriptions" / "tests"))
 from agreement_kit import generate_due  # noqa: E402
 
 from migration_support import real_client, real_engine  # noqa: E402,F401
-from test_company_backup_lifecycle import _data_dir  # noqa: E402,F401
+from company_backup_support import _data_dir, released_backup, restore_as_new, work_in  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
     agreement_of, balance_txn, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
 )
@@ -162,13 +162,12 @@ async def test_a_copy_restored_as_a_new_company_syncs_every_stripe_stream_withou
     hold (the payout's transfer among it) and posts nothing again, and the copy rebuilds to what
     it stores. The copy reads from the import-from day with no cursor, so the one record it adds
     is the March invoice the source's cursor had passed (it ran past the unmatched payment)."""
-    from test_held_allocation_lifecycle import _backup, _restore_as_new, _work_in
     from stripe_connector_support import turned_on
 
     co = stripe_company
     await _every_stripe_flow(co, monkeypatch)
-    copy = await _restore_as_new(co, await _backup(co))
-    await _work_in(co, copy)
+    copy = await restore_as_new(co, await released_backup(co))
+    await work_in(co, copy)
     co.relay.company_id = copy
     await turned_on(co)
     held = await _stored(co)

@@ -7,9 +7,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from company_backup_support import confirm, download, read, token
+from company_backup_support import _data_dir, read, released_backup, restore_as_new, work_in  # noqa: F401
 from migration_support import maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
 from stripe_connector_support import doc_of, stripe_company, stripe_relay  # noqa: F401
 from test_split_payment_import import _apply, _refund, _reset, _second_company, _split, _two_open_invoices
 
@@ -48,27 +47,6 @@ def _linked_to(cid) -> tuple:
     return (str(cid), IN_B), (str(cid), IN_A, 1)
 
 
-async def _backup(co) -> bytes:
-    from celerp.connectors.ownership import release_connector_ownership
-    async with maker(co.engine)() as s:
-        await release_connector_ownership(s, co.cid, "stripe")
-        await s.commit()
-    return await download(co.api, co.tok)
-
-
-async def _work_in(co, cid) -> None:
-    co.cid, co.tok = str(cid), await token(co.engine, co.user, cid)
-    co.headers = {"Authorization": f"Bearer {co.tok}"}
-
-
-async def _restore_as_new(co, data: bytes) -> str:
-    preview = await read(co.api, co.tok, data, mode="new_company")
-    assert preview.status_code == 200, preview.text
-    r = await co.api.post("/company-backups/restore", json=confirm(preview, "new_company"), headers=co.headers)
-    assert r.status_code == 201, r.text
-    return r.json()["company_id"]
-
-
 async def _held_twice_is_once(co) -> None:
     """Applying the refund and recording the payment again where they are held changes nothing."""
     assert (await _apply(co, "re_open", IN_A)).status_code == 200
@@ -103,8 +81,8 @@ async def test_a_replace_links_what_a_person_allocated_to_the_restored_invoices_
         stripe_company, _data_dir, then):
     co = stripe_company
     await _held_by_a_person(co)
-    restored = await _replace(co, await _backup(co))
-    await _work_in(co, restored)
+    restored = await _replace(co, await released_backup(co))
+    await work_in(co, restored)
 
     assert await _links(co) == _linked_to(restored)
     await (_held_twice_is_once if then == "again" else _reversal_takes_it_back)(co)
@@ -115,11 +93,11 @@ async def test_a_copy_restored_as_a_new_company_takes_over_what_a_person_allocat
     co = stripe_company
     await _held_by_a_person(co)
     original = co.cid
-    copy = await _restore_as_new(co, await _backup(co))
+    copy = await restore_as_new(co, await released_backup(co))
     assert await _links(co) == _linked_to(original)  # the original still holds it
 
     await _reset(co, monkeypatch)
-    await _work_in(co, copy)
+    await work_in(co, copy)
 
     assert await _links(co) == _linked_to(copy)
     await _held_twice_is_once(co)
@@ -130,13 +108,13 @@ async def test_a_backup_restored_after_its_company_is_reset_takes_back_what_a_pe
         stripe_company, _data_dir, monkeypatch):
     co = stripe_company
     await _held_by_a_person(co)
-    data, other = await _backup(co), await _second_company(co)
+    data, other = await released_backup(co), await _second_company(co)
     await _reset(co, monkeypatch)
     assert await _links(co) == ((None, None), (None, None, 1))  # nothing holds it now
 
-    await _work_in(co, other.cid)
-    restored = await _restore_as_new(co, data)
-    await _work_in(co, restored)
+    await work_in(co, other.cid)
+    restored = await restore_as_new(co, data)
+    await work_in(co, restored)
 
     assert await _links(co) == _linked_to(restored)
     await _held_twice_is_once(co)
@@ -150,14 +128,14 @@ async def test_a_copy_restored_after_a_reset_names_the_application_its_own_books
     reversal takes back what the copy holds."""
     co = stripe_company
     await _held_by_a_person(co)
-    data, other = await _backup(co), await _second_company(co)
+    data, other = await released_backup(co), await _second_company(co)
     assert (await _apply(co, "re_open", None)).status_code == 200
     assert (await _apply(co, "re_open", IN_A)).status_code == 200
     assert (await _links(co))[1] == (co.cid, IN_A, 2)
     await _reset(co, monkeypatch)
-    await _work_in(co, other.cid)
-    restored = await _restore_as_new(co, data)
-    await _work_in(co, restored)
+    await work_in(co, other.cid)
+    restored = await restore_as_new(co, data)
+    await work_in(co, restored)
 
     assert await _links(co) == _linked_to(restored)
     await _held_twice_is_once(co)
@@ -172,13 +150,13 @@ async def test_a_copy_restored_while_the_original_stands_leaves_a_payment_put_ba
     from celerp.services.payments import allocation_of
     co = stripe_company
     await _held_by_a_person(co)
-    data = await _backup(co)
+    data = await released_backup(co)
     index = next(p["index"] for p in (await doc_of(co, "in_b"))["payments"]
                  if allocation_of(p) == "pi_split:balance")
     r = await co.api.delete(f"/docs/{IN_B}/payments/{index}", headers=co.headers)
     assert r.status_code < 300, r.text
     assert (await _links(co))[0] == (None, None)
 
-    await _restore_as_new(co, data)
+    await restore_as_new(co, data)
 
     assert (await _links(co))[0] == (None, None)
