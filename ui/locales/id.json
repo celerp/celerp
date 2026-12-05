@@ -9879,5 +9879,15 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
-  "exchange.unreadable.what.document": "the document recomputes to"
+  "exchange.unreadable.what.document": "the document recomputes to",
+  "tool.add_branch_compliance_branches_post": "Tambah cabang atau titik penjualan di salah satu lokasi perusahaan, dengan izin yang diberikan otoritas pajak.",
+  "tool.change_branch_compliance_branches__branch_id__patch": "Ubah titik penjualan atau izin cabang, misalnya mengakhiri izin pada suatu tanggal.",
+  "tool.delete_credential_compliance_credentials__handle__delete": "Hapus kredensial otoritas pajak yang tersimpan; ditolak selama operasi yang memakainya masih terbuka.",
+  "tool.put_obligation_compliance_obligation_put": "Simpan seluruh kewajiban kepada otoritas pajak beserta cabang dan izinnya; ditolak jika pengaturan berubah sejak dibaca.",
+  "field.branch_id": "Cabang",
+  "field.handle": "Kredensial",
+  "field.authority_range": "Rentang nomor otoritas",
+  "field.branch_series": "Penomoran per cabang",
+  "field.digest": "Versi pengaturan",
+  "field.tax_compliance": "Kewajiban kepada otoritas pajak"
 }

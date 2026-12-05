@@ -9879,5 +9879,15 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
-  "exchange.unreadable.what.document": "the document recomputes to"
+  "exchange.unreadable.what.document": "the document recomputes to",
+  "tool.add_branch_compliance_branches_post": "Adicionar uma filial ou ponto de venda em um local da empresa, com a autorização dada pela autoridade fiscal.",
+  "tool.change_branch_compliance_branches__branch_id__patch": "Alterar o ponto de venda ou a autorização de uma filial, por exemplo encerrar a autorização em uma data.",
+  "tool.delete_credential_compliance_credentials__handle__delete": "Excluir uma credencial salva da autoridade fiscal; recusado enquanto uma operação que a usa estiver aberta.",
+  "tool.put_obligation_compliance_obligation_put": "Salvar toda a obrigação com a autoridade fiscal, com filiais e autorizações; recusado se as configurações mudaram desde que foram lidas.",
+  "field.branch_id": "Filial",
+  "field.handle": "Credencial",
+  "field.authority_range": "Faixas da autoridade",
+  "field.branch_series": "Numeração por filial",
+  "field.digest": "Versão das configurações",
+  "field.tax_compliance": "Obrigação com a autoridade fiscal"
 }

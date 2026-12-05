@@ -9879,5 +9879,15 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
-  "exchange.unreadable.what.document": "the document recomputes to"
+  "exchange.unreadable.what.document": "the document recomputes to",
+  "tool.add_branch_compliance_branches_post": "Eine Niederlassung oder Verkaufsstelle an einem Standort des Unternehmens hinzufügen, mit der Genehmigung der Steuerbehörde.",
+  "tool.change_branch_compliance_branches__branch_id__patch": "Verkaufsstelle oder Genehmigung einer Niederlassung ändern, zum Beispiel die Genehmigung zu einem Datum beenden.",
+  "tool.delete_credential_compliance_credentials__handle__delete": "Einen gespeicherten Berechtigungsnachweis der Steuerbehörde löschen; abgelehnt, solange ein Vorgang, der ihn nutzt, offen ist.",
+  "tool.put_obligation_compliance_obligation_put": "Die gesamte Verpflichtung gegenüber der Steuerbehörde mit Niederlassungen und Genehmigungen speichern; abgelehnt, wenn sich die Einstellungen seit dem Lesen geändert haben.",
+  "field.branch_id": "Niederlassung",
+  "field.handle": "Berechtigungsnachweis",
+  "field.authority_range": "Nummernbereiche der Behörde",
+  "field.branch_series": "Nummerierung nach Niederlassung",
+  "field.digest": "Version der Einstellungen",
+  "field.tax_compliance": "Verpflichtung gegenüber der Steuerbehörde"
 }

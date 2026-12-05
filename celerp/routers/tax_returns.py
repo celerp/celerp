@@ -58,14 +58,14 @@ async def _company(session: AsyncSession, company_id, *, lock: bool = False):
 @router.get("", openapi_extra=_READ, summary="List the tax return types the company's compliance module gives and the returns prepared or filed, newest period first.")
 async def list_returns(type: str | None = None, status: str | None = None, period: str | None = None,
                        company_id=Depends(get_current_company_id),
-                       _: None = require_permission("manage_accounting"),
+                       _: None = require_permission("view_financial_reports"),
                        session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.listing(session, await _company(session, company_id), type, status, period)
 
 
 @router.get("/{rtype}/periods", openapi_extra=_READ, summary="List the periods of a tax return type, newest first, as the compliance module's calendar gives them.")
 async def list_periods(rtype: str, company_id=Depends(get_current_company_id),
-                       _: None = require_permission("manage_accounting"),
+                       _: None = require_permission("view_financial_reports"),
                        session: AsyncSession = Depends(get_session)) -> dict:
     settings = dict((await _company(session, company_id)).settings or {})
     return {"periods": returns.periods(settings, rtype, business_today(settings.get("timezone")))}
@@ -73,7 +73,7 @@ async def list_periods(rtype: str, company_id=Depends(get_current_company_id),
 
 @router.get(_RETURN, openapi_extra=_READ, summary="Show a tax return's boxes, unclassified and excluded lines, missing certificates and reconciliation, or one box's lines.")
 async def get_return(rtype: str, period: str, box: str | None = None, company_id=Depends(get_current_company_id),
-                     _: None = require_permission("manage_accounting"),
+                     _: None = require_permission("view_financial_reports"),
                      session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.read(session, await _company(session, company_id), rtype, period, box)
 

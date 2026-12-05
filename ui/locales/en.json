@@ -9879,5 +9879,15 @@
   "compliance.turn_off_obligation": "the tax authority obligation for {country} from {start} (end it on a date under Settings > Tax compliance)",
   "compliance.err_branch_in_use": "Documents were issued under this branch, so it stays on record. End its permit instead.",
   "compliance.err_obligation_in_use": "Operations were sent to the tax authority under this obligation, so it stays on record. End it on a date instead.",
-  "tax_return.err_rate_missing": "{ref} is in {currency} and has no exchange rate to {base}, so its tax can't go on this return. Open {ref}, enter its exchange rate, then prepare the return again."
+  "tax_return.err_rate_missing": "{ref} is in {currency} and has no exchange rate to {base}, so its tax can't go on this return. Open {ref}, enter its exchange rate, then prepare the return again.",
+  "tool.add_branch_compliance_branches_post": "Add a branch or point of sale on one of the company's locations, with the permit the tax authority gave it.",
+  "tool.change_branch_compliance_branches__branch_id__patch": "Change a branch's point of sale or permit, such as ending the permit on a date.",
+  "tool.delete_credential_compliance_credentials__handle__delete": "Delete a stored tax authority credential; refused while an operation that uses it is open.",
+  "tool.put_obligation_compliance_obligation_put": "Save the company's whole tax authority obligation with its branches and permits; refused if the settings changed since they were read.",
+  "field.branch_id": "Branch",
+  "field.handle": "Credential",
+  "field.authority_range": "Authority ranges",
+  "field.branch_series": "Numbering by branch",
+  "field.digest": "Settings version",
+  "field.tax_compliance": "Tax authority obligation"
 }

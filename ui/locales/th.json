@@ -9879,5 +9879,15 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
-  "exchange.unreadable.what.document": "the document recomputes to"
+  "exchange.unreadable.what.document": "the document recomputes to",
+  "tool.add_branch_compliance_branches_post": "เพิ่มสาขาหรือจุดขายในสถานที่หนึ่งของบริษัท พร้อมใบอนุญาตที่หน่วยงานภาษีออกให้",
+  "tool.change_branch_compliance_branches__branch_id__patch": "เปลี่ยนจุดขายหรือใบอนุญาตของสาขา เช่น สิ้นสุดใบอนุญาตในวันที่กำหนด",
+  "tool.delete_credential_compliance_credentials__handle__delete": "ลบข้อมูลรับรองของหน่วยงานภาษีที่บันทึกไว้ จะถูกปฏิเสธขณะที่ยังมีรายการที่ใช้ข้อมูลนี้เปิดอยู่",
+  "tool.put_obligation_compliance_obligation_put": "บันทึกภาระผูกพันต่อหน่วยงานภาษีทั้งหมดพร้อมสาขาและใบอนุญาต จะถูกปฏิเสธหากการตั้งค่าเปลี่ยนไปหลังจากที่อ่าน",
+  "field.branch_id": "สาขา",
+  "field.handle": "ข้อมูลรับรอง",
+  "field.authority_range": "ช่วงเลขที่ของหน่วยงาน",
+  "field.branch_series": "เลขที่แยกตามสาขา",
+  "field.digest": "เวอร์ชันการตั้งค่า",
+  "field.tax_compliance": "ภาระผูกพันต่อหน่วยงานภาษี"
 }

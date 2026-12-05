@@ -9879,5 +9879,15 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
-  "exchange.unreadable.what.document": "the document recomputes to"
+  "exchange.unreadable.what.document": "the document recomputes to",
+  "tool.add_branch_compliance_branches_post": "Añadir una sucursal o punto de venta en una ubicación de la empresa, con el permiso que le dio la autoridad tributaria.",
+  "tool.change_branch_compliance_branches__branch_id__patch": "Cambiar el punto de venta o el permiso de una sucursal, por ejemplo terminar el permiso en una fecha.",
+  "tool.delete_credential_compliance_credentials__handle__delete": "Eliminar una credencial guardada de la autoridad tributaria; se rechaza mientras haya abierta una operación que la use.",
+  "tool.put_obligation_compliance_obligation_put": "Guardar toda la obligación con la autoridad tributaria, con sus sucursales y permisos; se rechaza si la configuración cambió desde que se leyó.",
+  "field.branch_id": "Sucursal",
+  "field.handle": "Credencial",
+  "field.authority_range": "Rangos de la autoridad",
+  "field.branch_series": "Numeración por sucursal",
+  "field.digest": "Versión de la configuración",
+  "field.tax_compliance": "Obligación con la autoridad tributaria"
 }
