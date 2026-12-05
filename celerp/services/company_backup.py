@@ -2065,6 +2065,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             raise
         try:
             await _settle_replaced(session, closure, task_id)
+            # Its own transaction, which takes the payment rows in every writer's order.
+            await payments.relink_restored(session, new_id)
             # The restore has committed: rewriting the load set's mirror never undoes it.
             await commit_with_load_set(session, activated=[])
             if stored:

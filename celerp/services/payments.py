@@ -1606,12 +1606,19 @@ def unmatched_amount(payment: UnmatchedPayment) -> Decimal:
     return from_stripe_amount(payment.amount_minor, payment.currency)
 
 
+async def _made_to_other(session, former_company: str | None, company_id, gone=None) -> bool:
+    """Whether the payment was made to a company other than *company_id* that still exists
+    (*gone*, a company being deleted, no longer counts): its people record and apply it."""
+    from celerp.models.company import Company
+    owner = _company(former_company)
+    return (owner is not None and owner not in (_company(str(company_id)), _company(str(gone)))
+            and await session.get(Company, owner) is not None)
+
+
 async def refuse_other_company(session, payment: UnmatchedPayment, company_id: uuid.UUID) -> None:
     """UnmatchedRefused when *payment* was made to a company other than *company_id*
     that still exists: it is recorded there, by someone working in that company."""
-    from celerp.models.company import Company
-    owner = _company(payment.former_company)
-    if owner is not None and owner != company_id and await session.get(Company, owner) is not None:
+    if await _made_to_other(session, payment.former_company, company_id):
         raise UnmatchedRefused("other_company")
 
 
@@ -1839,7 +1846,6 @@ async def _kept_refund(session, company_id: uuid.UUID, refund_id: str, cycle: in
 async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> UnmatchedRefund:
     """The kept refund (*refund_id*, *cycle*) a person of *company_id* can apply, read
     without a lock, or UnmatchedRefused as ``_kept_refund`` names it."""
-    from celerp.models.company import Company
     kept = await session.scalar(select(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
         UnmatchedRefund.transition == "applied", REFUND_OPEN))
@@ -1847,8 +1853,7 @@ async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle
         raise UnmatchedRefused("gone")
     if kept.applied_company is not None and kept.applied_company != str(company_id):
         raise UnmatchedRefused("other_company")  # applied in another company, which still exists
-    owner = _company(kept.former_company)
-    if owner is not None and owner != company_id and await session.get(Company, owner) is not None:
+    if await _made_to_other(session, kept.former_company, company_id):
         raise UnmatchedRefused("other_company")
     return kept
 
@@ -1997,14 +2002,136 @@ async def return_unmatched(session, company_id, entity_id: str, reference: str |
 
 
 async def unrecord_company(session, company_id) -> None:
-    """Put back on the unmatched list every payment a person recorded on an invoice of
-    the company being reset, and back to waiting every kept refund a person applied to
-    one, in the reset's transaction: the invoice is gone, so each follows its payment."""
-    from sqlalchemy import update
-    await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.recorded_company == str(company_id))
-                          .values(recorded_company=None, recorded_document=None))
-    await session.execute(update(UnmatchedRefund).where(UnmatchedRefund.applied_company == str(company_id))
-                          .values(applied_company=None, applied_document=None))
+    """The company is being reset: every payment a person recorded on one of its invoices,
+    and every kept refund a person applied to one, follows the posting to the live
+    invoice of another company whose books hold it (a copy restored from a backup,
+    _relink_held), else goes back on the unmatched list, waiting, in the reset's
+    transaction, which locked them first (``lock_recorded_unmatched``)."""
+    recorded = (await session.scalars(select(UnmatchedPayment).where(
+        UnmatchedPayment.recorded_company == str(company_id)).order_by(UnmatchedPayment.reference)
+        .with_for_update())).all()
+    applied = (await session.scalars(select(UnmatchedRefund).where(
+        UnmatchedRefund.applied_company == str(company_id)).order_by(
+        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())).all()
+    for payment in recorded:
+        payment.recorded_company = payment.recorded_document = None
+    for kept in applied:
+        kept.applied_company = kept.applied_document = None
+    await _relink_held(session, recorded, applied,
+                       await _recorded_holders(session, {p.reference for p in recorded}, exclude=company_id),
+                       await _applied_holders(session, {k.refund_id for k in applied}, exclude=company_id),
+                       gone=company_id)
+
+
+async def relink_restored(session, company_id) -> None:
+    """The company was just restored from a backup: each waiting payment a person
+    recorded, and each waiting kept refund a person applied, that one of its invoices
+    holds is named recorded or applied there (_relink_held), so recording or applying it
+    again never posts it twice and a later delivery or reversal follows it. Its own
+    transaction, committed here, locked in every payment writer's order (the company,
+    unmatched payments, kept refunds) before anything is read."""
+    if not await _lock_company_of(session, company_id):
+        return
+    recorded = await _recorded_holders(session, None, among=company_id)
+    applied = await _applied_holders(session, None, among=company_id)
+    payments = (await session.scalars(select(UnmatchedPayment).where(
+        UnmatchedPayment.reference.in_(sorted(recorded)), UnmatchedPayment.recorded_company.is_(None))
+        .order_by(UnmatchedPayment.reference).with_for_update())).all() if recorded else []
+    kept = (await session.scalars(select(UnmatchedRefund).where(
+        func.row(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).in_(sorted(applied)),
+        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN)
+        .order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).with_for_update())).all() if applied else []
+    await _relink_held(session, payments, kept, recorded, applied)
+    await session.commit()
+
+
+async def _relink_held(session, payments, kept, recorded: dict, applied: dict, gone=None) -> None:
+    """Name each of the locked waiting *payments* recorded, and each of the *kept* refunds
+    applied, on the invoice that holds it (*recorded*, *applied*: _recorded_holders,
+    _applied_holders), when the company holding it is one whose people may record or
+    apply it (_made_to_other). A refund names the application that invoice holds, so a
+    person's undo and Stripe's reversal take back that posting."""
+    for payment in payments:
+        home = recorded.get(payment.reference)
+        if home is not None and not await _made_to_other(session, payment.former_company, home[0], gone):
+            payment.recorded_company, payment.recorded_document = str(home[0]), home[1]
+    for refund in kept:
+        home = applied.get((refund.refund_id, refund.cycle))
+        if home is not None and not await _made_to_other(session, refund.former_company, home[0], gone):
+            refund.applied_company, refund.applied_document, refund.applications = str(home[0]), home[1], home[2]
+    await session.flush()
+
+
+def _holders(query, company, among, exclude):
+    """*query* over the live companies (*among* one, *exclude* one being deleted), oldest
+    company first: the copy a holding is read from when several companies hold it."""
+    from celerp.models.company import Company
+    query = query.join(Company, Company.id == company)
+    if among is not None:
+        query = query.where(company == among)
+    if exclude is not None:
+        query = query.where(company != exclude)
+    return query.order_by(Company.created_at, Company.id)
+
+
+async def _recorded_holders(session, references: set[str] | None, *, among=None,
+                            exclude=None) -> dict[str, tuple[uuid.UUID, str]]:
+    """The invoice holding each part of an online payment (allocation_of) among
+    *references* (None: every part the company *among* holds): its company and
+    document, the oldest live company first."""
+    from sqlalchemy import cast, or_
+    from sqlalchemy.dialects.postgresql import JSONB
+    from celerp.models.projections import Projection
+    from celerp_docs.routes import ONLINE_METHOD, holds_allocation
+    if references is not None and not references:
+        return {}
+    payments = cast(Projection.state["payments"], JSONB)
+    held = (payments.contains([{"method": ONLINE_METHOD}]) if references is None else
+            or_(*(payments.contains([{"reference": r}]) for r in sorted({receipt_of(r) for r in references}))))
+    rows = (await session.execute(_holders(
+        select(Projection.company_id, Projection.entity_id, Projection.state).where(
+            Projection.entity_type == "doc", held), Projection.company_id, among, exclude)
+        .order_by(Projection.entity_id))).all()
+    found: dict[str, tuple[uuid.UUID, str]] = {}
+    for company_id, entity_id, state in rows:
+        for part in {allocation_of(p) for p in (state or {}).get("payments", [])} - found.keys():
+            if (references is None or part in references) and holds_allocation(state, part):
+                found[part] = (company_id, entity_id)
+    return found
+
+
+async def _applied_holders(session, refund_ids: set[str] | None, *, among=None,
+                           exclude=None) -> dict[tuple[str, int], tuple[uuid.UUID, str, int]]:
+    """The invoice holding a person's standing application (_person_refund_id) of each
+    kept refund (refund id, cycle) among *refund_ids* (None: every one the company
+    *among* holds): its company, document and application, the oldest live company
+    first. Read from the invoices' refund events (stripe_refund_key): an application
+    stands until its undo."""
+    from sqlalchemy import or_
+    from celerp.models.ledger import LedgerEntry
+    if refund_ids is not None and not refund_ids:
+        return {}
+    key, prefix = LedgerEntry.idempotency_key, "stripe-refund:"
+    held = (key.startswith(prefix, autoescape=True) & key.contains(":person:", autoescape=True)
+            if refund_ids is None else
+            or_(*(key.startswith(f"{prefix}{r}:person:", autoescape=True) for r in sorted(refund_ids))))
+    rows = (await session.execute(_holders(
+        select(LedgerEntry.company_id, LedgerEntry.entity_id, key).where(LedgerEntry.entity_type == "doc", held),
+        LedgerEntry.company_id, among, exclude).order_by(LedgerEntry.id))).all()
+    standing: dict[tuple, str] = {}
+    for company_id, entity_id, name in rows:
+        refund_id, rest = name[len(prefix):].split(":person:", 1)
+        application, rest = rest.split(":", 1)
+        *_, cycle, transition = rest.rsplit(":", 2)
+        mark = (company_id, refund_id, int(cycle), int(application))
+        if transition == "applied":
+            standing.setdefault(mark, entity_id)
+        else:
+            standing.pop(mark, None)
+    found: dict[tuple[str, int], tuple[uuid.UUID, str, int]] = {}
+    for (company_id, refund_id, cycle, application), entity_id in standing.items():
+        found.setdefault((refund_id, cycle), (company_id, entity_id, application))
+    return found
 
 
 async def report_recoveries(session) -> int | None:
