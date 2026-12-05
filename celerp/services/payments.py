@@ -1192,10 +1192,16 @@ async def _lock_company_of(session, company_id) -> bool:
     """Lock the company a payment is delivered to or recorded on, before its unmatched
     payment and its documents: the order every writer of a payment takes (the company,
     then unmatched_payments, then Projection rows), so a payment deleted from an invoice
-    under the company lock never waits on a delivery that waits on it. A reset waits for
-    the lock; False once a reset has deleted the company."""
+    under the company lock never waits on a delivery that waits on it. With funds on, its
+    fund lock is held (shared) right after the company lock, before any of those rows, as
+    every posting holds it (lock_fund_ledger's order). A reset waits for the lock; False
+    once a reset has deleted the company."""
     from celerp.services.company_lock import locked_company
-    return await locked_company(session, company_id) is not None
+    from celerp.services.journal_accounts import held_fund_ledger
+    if await locked_company(session, company_id) is None:
+        return False
+    await held_fund_ledger(session, company_id)
+    return True
 
 
 async def _lock_kept_refunds(session, key: str) -> None:

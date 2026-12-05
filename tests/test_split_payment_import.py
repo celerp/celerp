@@ -1077,3 +1077,38 @@ async def test_a_refusal_naming_its_way_out_reaches_the_person_through_the_unmat
         monkeypatch.setattr(rp, inner, real)
     r = await request(co)
     assert r.status_code == 200, r.text
+
+
+async def test_every_stripe_delivery_in_a_company_with_funds_takes_the_fund_lock_after_the_company(
+        stripe_company):
+    """With funds on, every posting holds the company's fund lock (lock_fund_ledger): a Stripe
+    payment, its refunds (named and kept), a person's apply and undo of a kept refund, its
+    fee, every dispute step and its release each take it right after the company lock, before
+    any unmatched payment or refund row, so the repo's lock-order guard (tests/lock_rank.py,
+    judged at teardown) finds no row lock before it."""
+    import sqlalchemy as sa
+    import uuid
+    from celerp.models.company import Company
+    from migration_support import maker
+    from celerp.services.payments import (receive_dispute, receive_fees, receive_payment, receive_refund,
+                                          receive_release)
+    co = stripe_company
+    await _two_open_invoices(co)
+    async with maker(co.engine)() as s:
+        settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
+        await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid))
+                        .values(settings={**(settings or {}), "funds_enabled": True}))
+        await s.commit()
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_b", "in_b")) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    assert (await _apply(co, "re_open", None)).status_code == 200
+    from test_receipt_lifecycle_oracle import FEE
+    assert await receive_fees({"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a",
+                               "reference": "pi_split", "occurred_at": PAID, "fees": FEE}) is True
+    for state, outcome in (("created", None), ("funds_withdrawn", None), ("funds_reinstated", None),
+                           ("closed", "won")):
+        assert await receive_dispute(_dispute(co, state, outcome=outcome)) is True
+    assert await receive_release({**_split(co), "released_at": "2026-03-07T10:00:00+00:00"}) is True
+    assert await receive_payment(_split(co)) is True
