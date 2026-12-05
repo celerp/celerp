@@ -576,7 +576,8 @@ async def test_a_new_price_past_the_bound_on_a_new_item_is_refused_where_it_come
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"NP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece", "vip_price": 2e15})
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text
+    # an entered figure is named as entered (money.unstorable_refusal)
+    assert r.json()["detail"]["message_key"] == "money.err_amount_too_large", r.text
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.lot_origin import recognize_opening_lots
+from celerp.services.lot_origin import recognize_opening_lots, stock_off_books
 from stock_books import book_older_opening, older_release_lot
 from test_helpers import make_authed_token, perm_setup, provision_company_books, remove_company
 from ui.i18n import t, refusal_text
@@ -540,7 +540,7 @@ async def _account_net(session, company_id, account: str) -> float:
 
 
 @pytest.mark.asyncio
-async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session):
+async def test_true_ups_on_two_lines_move_what_each_lot_is_booked_at(client, session):
     auth = await _auth_company(session, "USD")
     lines, first_lots = [], []
     for n in range(2):
@@ -566,9 +566,10 @@ async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session)
                           json={"line_entity_ids": [ln["entity_id"] for ln in lines]})
     assert r.status_code == 200, r.text
 
-    # Each line's lot B left on another invoice, which took its 1.00 over, so each line
-    # leaves at 2.004 against the 1.00 it still holds: 2.008 for the invoice rounds once to
-    # 2.01 (each line rounded alone would give 2.00).
+    # Each line's lot B left on another invoice, which took its 1.00 over, so each line now
+    # draws lot C, costed at 1.004 but booked at 1.00 (cents per lot). The true-up moves what
+    # the lots are booked at, 1.00 per line, 2.00 for the invoice: rounding the raw 2.008 once
+    # (2.01) would take a cent the stock account never held.
     session.expire_all()
     rows = (await session.execute(
         select(Projection).where(Projection.company_id == auth["company_id"],
@@ -576,7 +577,9 @@ async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session)
     )).scalars().all()
     amounts = [sum(float(e["debit"]) - float(e["credit"]) for e in p.state["entries"] if e["account"] == "5100")
                for p in rows if p.state.get("status") == "posted"]
-    assert amounts == [2.01]
+    assert amounts == [2.0]
+    session.expire_all()
+    assert [f for f in await stock_off_books(session, auth["company_id"]) if f["kind"] == "stock_gap"] == []
 
 
 @pytest.mark.asyncio
