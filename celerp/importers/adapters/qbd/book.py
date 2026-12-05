@@ -283,9 +283,9 @@ class _Reader:
             names.update(_named(self.rows(table), key))
             for name in names.values():
                 book.contacts.setdefault(name, Contact(name)).roles.add(role)
-        items = self.rows(ITEMS)
-        for item_id, code in _named(items, "item_id").items():
-            r = next(i for i in items if i["item_id"] == item_id)
+        items = {r["item_id"]: r for r in self.rows(ITEMS)}
+        for item_id, code in _named(items.values(), "item_id").items():
+            r = items[item_id]
             price = r.get("sales_price_amt")
             book.items[code] = Item(code, r["name"], r.get("description") or None,
                                     None if price is None else money(str(price), code))

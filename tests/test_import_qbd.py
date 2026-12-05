@@ -119,6 +119,29 @@ def test_a_single_table_larger_than_the_budget_refuses_before_it_is_held_whole(t
     assert served.read["abmc_account_user"].served <= 101
 
 
+def test_the_item_list_reads_in_time_linear_in_its_items():
+    """Each item finds its row by id in one map: four times the items take about four times as long
+    (a lookup over the whole list per item takes about sixteen)."""
+    import time
+
+    from celerp.importers import tabular
+    from celerp.importers.adapters.qbd import book
+
+    def took(n: int) -> float:
+        items = [{"item_id": i, "name": f"Item {i}", "description": None, "sales_price_amt": 1.5,
+                  "parent_id": None, "is_deleted_bool": False} for i in range(n)]
+        best = float("inf")
+        for _ in range(3):
+            reader = book._Reader(RowsBook({book.ITEMS: items}), tabular.Holding(0, AssertionError()), "Co", "USD")
+            started = time.perf_counter()
+            reader.read_lists()
+            best = min(best, time.perf_counter() - started)
+            assert len(reader.book.items) == n
+        return best
+
+    assert took(8000) / took(2000) < 6
+
+
 def test_a_company_file_larger_than_the_budget_refuses_before_it_is_opened(tmp_path, monkeypatch):
     """openqbw holds the company file's decoded pages for the read: a file larger than the budget is
     refused before openqbw opens it."""
