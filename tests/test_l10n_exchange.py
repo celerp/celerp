@@ -245,8 +245,8 @@ def test_cii_missing_a_required_group_is_refused_naming_it():
 def test_self_assessed_tax_exports_with_no_rate_or_amount():
     from celerp.exchange.en16931 import _vat
 
-    assert _vat([{"category": "reverse_charge", "rate": 21, "amount": "21.00"}]) == ("AE", 0, 0)
-    assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"))
+    assert _vat([{"category": "reverse_charge", "rate": 21, "amount": "21.00"}]) == ("AE", 0, 0, 1)
+    assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"), 1)
 
 
 def test_discount_and_shipping_export_as_allowance_and_charge():
@@ -579,3 +579,41 @@ async def test_tax_inclusive_lines_export_net_of_their_tax(client, session, zz_m
     model = await _exported_matches_document(client, auth, issued)
     assert {(t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
         (Decimal(10), Decimal("90.00"), Decimal("9.00")), (Decimal(20), Decimal("90.00"), Decimal("18.00"))}
+
+
+async def test_a_code_that_taxes_part_of_the_amount_exports_its_taxed_share_and_reimports(client, session, zz_modules):
+    """A code whose rate applies to half the amount (base_fraction 0.5): the export states the
+    code's rate on the taxed share only and the rest as its own group with no tax, so every VAT
+    group's tax is its rate of its taxable amount (BR-S-08), and the file our importer books
+    comes back with the stored tax and total."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("Half10", 10, versions=[{"rate": 10, "base_fraction": 0.5}]),
+                                      code("R10", 10)])
+    issued = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(100, rows["Half10"]["id"]), line(100, rows["R10"]["id"])], contact_id=cid,
+        discount=10, discount_type="percentage"))
+    assert (issued["tax"], issued["total"]) == (13.5, 193.5)
+    model = await _exported_matches_document(client, auth, issued)
+    assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        ("S", Decimal(10), Decimal("135.00"), Decimal("13.50")), ("Z", Decimal(0), Decimal("45.00"), Decimal("0.00"))}
+    assert model.line_total == Decimal("200.00") and model.allowance_total == Decimal("20.00")
+
+    booked = await _book(client, auth, await _imported(client, auth, (await _download(
+        client, auth, issued["id"], "ubl")).content))
+    assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+
+    # Shipping taxed by the same code: its taxed share is the charge at the code's rate.
+    shipped = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(100, rows["Half10"]["id"])], contact_id=cid, shipping=20))
+    assert (shipped["tax"], shipped["total"]) == (6.0, 126.0)
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import check
+
+    model = ubl_io.read((await _download(client, auth, shipped["id"], "ubl")).content)
+    check(model)
+    assert (model.tax_total, model.total) == (Decimal("6.00"), Decimal("126.00"))
+    assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        ("S", Decimal(10), Decimal("60.00"), Decimal("6.00")), ("Z", Decimal(0), Decimal("60.00"), Decimal("0.00"))}

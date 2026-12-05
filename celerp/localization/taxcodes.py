@@ -14,13 +14,15 @@ import datetime as dt
 import hashlib
 import json
 import uuid
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator, model_validator
 
 from celerp.accounting_roles import Refused
 from celerp.schemas.numbers import FiniteFloat
-from celerp.tax_regimes import TAX_TYPES, tax_name_key
+from celerp.services.money import round_money, to_decimal
+from celerp.tax_regimes import TAX_TYPES, charged, tax_name_key
 
 TaxCategory = Literal["standard", "reduced", "zero", "exempt", "out_of_scope", "reverse_charge",
                       "self_assessed_import", "withholding", "perception"]
@@ -177,6 +179,29 @@ class LineTaxSnapshot(BaseModel):
     def _iso_day(self, day: dt.date | None) -> str | None:
         """The version start as its ISO day in every dump, so a stored line holds JSON."""
         return day.isoformat() if day else None
+
+
+def tax_share(base_fraction) -> Decimal:
+    """The part of its base a tax's rate applies to: its ``base_fraction``, all of it when None."""
+    return Decimal(1) if base_fraction is None else to_decimal(base_fraction)
+
+
+def combined_fraction(ordered: list[LineTaxSnapshot]) -> Decimal:
+    """What the charged taxes add to a net of 1, unrounded, each on its share of its base and
+    compounding in ``order``."""
+    running = Decimal(0)
+    for item in ordered:
+        if charged(item):
+            running += (1 + running if item.is_compound else Decimal(1)) * tax_share(item.base_fraction) * to_decimal(item.rate) / 100
+    return running
+
+
+def net_of_included(gross, entries: list[dict], currency: str) -> Decimal:
+    """The net a tax-inclusive *gross* holds under the stored tax *entries*: the gross over one
+    plus their combined fraction, rounded once."""
+    ordered = sorted((LineTaxSnapshot.model_validate({**entry, "amount": 0.0}) for entry in entries),
+                     key=lambda t: t.order)
+    return round_money(round_money(to_decimal(gross), currency) / (1 + combined_fraction(ordered)), currency)
 
 
 class LineTaxEntry(LineTaxSnapshot):

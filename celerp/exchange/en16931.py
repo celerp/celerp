@@ -104,19 +104,21 @@ class Invoice:
     customization: str = CUSTOMIZATION  # BT-24
 
 
-def _vat(taxes) -> tuple[str, Decimal, Decimal]:
-    """A line's VAT category, rate and charged amount from its tax snapshots: the first one that
-    is not withheld; a self-assessed tax is not charged, so it has rate and amount 0."""
+def _vat(taxes) -> tuple[str, Decimal, Decimal, Decimal]:
+    """A line's VAT category, rate, charged amount and the share of its amount the rate applies to
+    (tax_share) from its tax snapshots: the first one that is not withheld; a
+    self-assessed tax is not charged, so it has rate and amount 0."""
+    from celerp.localization.taxcodes import tax_share
     from celerp.services.money import to_decimal
     from celerp.tax_regimes import charged, tax_entries
 
     tax = next((tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")), None)
     if tax is None:
-        return "Z", ZERO, ZERO
+        return "Z", ZERO, ZERO, Decimal(1)
     category = _CATEGORY_CODES.get(tax.get("category") or "standard", "S")
     if not charged(tax):
-        return category, ZERO, ZERO
-    return category, to_decimal(tax.get("rate") or 0), to_decimal(tax.get("amount") or 0)
+        return category, ZERO, ZERO, Decimal(1)
+    return category, to_decimal(tax.get("rate") or 0), to_decimal(tax.get("amount") or 0), tax_share(tax.get("base_fraction"))
 
 
 def from_document(doc: dict) -> Invoice:
@@ -126,11 +128,13 @@ def from_document(doc: dict) -> Invoice:
     totals. The amounts follow the document's own tax (document_money): the header discount is
     spread over the lines pro rata, so each VAT group takes its share as its own allowance, and a
     tax-inclusive line is exported net of the taxes its price holds (BT-131 and BT-146 are net,
-    BG-20 net of the tax the discount takes off)."""
+    BG-20 net of the tax the discount takes off). A tax whose rate applies to a share of the
+    amount (base_fraction) splits its line: that share at the tax's rate, the rest a line of its
+    own with no tax, so each group's tax is its rate of its taxable amount (BR-S-08)."""
+    from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import allocate_pro_rata, document_line_amount, round_money, to_decimal
     from celerp.tax_regimes import charged, tax_entries
-    from celerp_docs.taxes import net_of_included
 
     currency = doc.get("currency") or "USD"
 
@@ -143,7 +147,7 @@ def from_document(doc: dict) -> Invoice:
     shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
-        category, rate, tax = _vat(li.get("taxes"))
+        category, rate, tax, fraction = _vat(li.get("taxes"))
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
         net, taxable = amount, amount - share
         included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]
@@ -152,24 +156,33 @@ def from_document(doc: dict) -> Invoice:
             # charge on it, and its taxable share is the discounted gross less what they did charge.
             net = net_of_included(amount, included, currency)
             taxable -= sum((to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)), ZERO)
-            price = (price * net / amount).quantize(_PRICE_PLACES) if amount else price
-        allowance = money(quantity * price) - net
-        lines.append(Line(str(n), quantity, net, str(li.get("description") or li.get("name") or ""), category, rate,
-                          price, allowance=allowance if allowance > 0 else None))
-        group = groups.setdefault((category, rate), [ZERO, ZERO])
-        group[0] += taxable
-        group[1] += tax
-        allowed[(category, rate)] = allowed.get((category, rate), ZERO) + net - taxable
+        parts = [(category, rate, tax, net, taxable)]
+        if fraction != 1:
+            taxed_net, taxed = money(net * fraction), money(taxable * fraction)
+            parts = [(category, rate, tax, taxed_net, taxed), ("Z", ZERO, ZERO, net - taxed_net, taxable - taxed)]
+        name = str(li.get("description") or li.get("name") or "")
+        for k, (part_category, part_rate, part_tax, part_net, part_taxable) in enumerate(parts):
+            part_price = (price * part_net / amount).quantize(_PRICE_PLACES) if amount and part_net != amount else price
+            allowance = money(quantity * part_price) - part_net
+            lines.append(Line(f"{n}.{k}" if k else str(n), quantity, part_net, name, part_category, part_rate,
+                              part_price, allowance=allowance if allowance > 0 else None))
+            group = groups.setdefault((part_category, part_rate), [ZERO, ZERO])
+            group[0] += part_taxable
+            group[1] += part_tax
+            allowed[(part_category, part_rate)] = allowed.get((part_category, part_rate), ZERO) + part_net - part_taxable
     allowances = [AllowanceCharge(False, amount, *key) for key, amount in allowed.items() if amount > 0]
     first = (lines[0].category, lines[0].rate) if lines else ("Z", ZERO)
     shipping = money(doc.get("shipping"))
     if shipping:
-        category, rate, tax = _vat(doc.get("shipping_taxes"))
+        category, rate, tax, fraction = _vat(doc.get("shipping_taxes"))
         key = (category, rate) if doc.get("shipping_taxes") else first
-        allowances.append(AllowanceCharge(True, shipping, *key))
-        group = groups.setdefault(key, [ZERO, ZERO])
-        group[0] += shipping
-        group[1] += tax
+        taxed = money(shipping * fraction)
+        for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
+            if part:
+                allowances.append(AllowanceCharge(True, part, *part_key))
+                group = groups.setdefault(part_key, [ZERO, ZERO])
+                group[0] += part
+                group[1] += part_tax
     discount = sum((a.amount for a in allowances if not a.charge), ZERO)
     line_total = sum((line.net for line in lines), ZERO)
     tax_exclusive = line_total - discount + shipping

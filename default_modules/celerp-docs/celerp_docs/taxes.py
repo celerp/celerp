@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from celerp.localization.taxcodes import LineTaxSnapshot
+from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction, tax_share
 from celerp.services.money import round_money, to_decimal, to_stored_float
 from celerp.tax_regimes import charged
 
@@ -32,12 +32,12 @@ def compute_tax_amounts(
     ordered = sorted(taxes, key=lambda t: t.order)
     base_d = round_money(to_decimal(base), currency)
     if inclusive and ordered:
-        base_d = round_money(base_d / (1 + _combined_fraction(ordered)), currency)
+        base_d = round_money(base_d / (1 + combined_fraction(ordered)), currency)
     result: list[LineTaxSnapshot] = []
     running = Decimal(0)
     last_charged = None
     for item in ordered:
-        tax_base = (base_d + running if item.is_compound else base_d) * _share(item)
+        tax_base = (base_d + running if item.is_compound else base_d) * tax_share(item.base_fraction)
         amount = round_money(tax_base * to_decimal(item.rate) / 100, currency)
         result.append(item.model_copy(update={"amount": to_stored_float(amount),
                                               "base": to_stored_float(round_money(tax_base, currency)),
@@ -50,25 +50,3 @@ def compute_tax_amounts(
         last = result[last_charged]
         result[last_charged] = last.model_copy(update={"amount": to_stored_float(to_decimal(last.amount) + remainder)})
     return result
-
-
-def net_of_included(gross, entries: list[dict], currency: str) -> Decimal:
-    """The net a tax-inclusive *gross* holds under the stored tax *entries*, as
-    compute_tax_amounts takes it from a price (unrounded fractions, then rounded once)."""
-    ordered = sorted((LineTaxSnapshot.model_validate({**entry, "amount": 0.0}) for entry in entries),
-                     key=lambda t: t.order)
-    return round_money(round_money(to_decimal(gross), currency) / (1 + _combined_fraction(ordered)), currency)
-
-
-def _combined_fraction(ordered: list[LineTaxSnapshot]) -> Decimal:
-    """What the charged taxes add to a net of 1, unrounded, compounding as compute_tax_amounts does."""
-    running = Decimal(0)
-    for item in ordered:
-        if charged(item):
-            running += (1 + running if item.is_compound else Decimal(1)) * _share(item) * to_decimal(item.rate) / 100
-    return running
-
-
-def _share(item: LineTaxSnapshot) -> Decimal:
-    """The part of its base a tax's rate applies to: its ``base_fraction``, all of it when None."""
-    return Decimal(1) if item.base_fraction is None else to_decimal(item.base_fraction)
