@@ -227,6 +227,42 @@ async def test_self_contact_an_earlier_release_filled_still_receives_its_tax_ids
     assert (await contact_state(client, auth, cid))["tax_ids"] == rows
 
 
+async def test_a_field_the_backfill_filled_and_the_user_cleared_stays_cleared(client, session):
+    """The backfill runs at every startup. Phone, email and tax number rows it filled once and the
+    user then cleared on the company's own contact stay cleared at the next startup, whichever of
+    them were cleared."""
+    from celerp.services.company_lock import locked_company
+    from celerp_contacts.migrations import backfill_self_contact_identity
+
+    auth = await zz_company(client, session)
+    cid = await contact(client, auth, "Self Co", "both")
+    company = await locked_company(session, auth["company_id"])
+    company.settings = {**(company.settings or {}), "self_contact_id": cid, "phone": "+1 555 0100",
+                        "email": "office@example.test"}
+    await session.commit()
+    assert (await company_tax_ids(client, auth, [_row("123456789")])).status_code == 200
+    session.expire_all()
+    assert await backfill_self_contact_identity(session, auth["company_id"]) is True
+    await session.commit()
+    state = await contact_state(client, auth, cid)
+    assert (state["phone"], state["email"], state["tax_ids"]) == ("+1 555 0100", "office@example.test",
+                                                                  [_row("123456789")])
+
+    for cleared in ({"phone": {"new": ""}}, {"email": {"new": ""}}):
+        assert (await patch_contact(client, auth, cid, cleared)).status_code == 200
+        session.expire_all()
+        await backfill_self_contact_identity(session, auth["company_id"])
+        await session.commit()
+        state = await contact_state(client, auth, cid)
+        assert not any(state.get(f) for f in cleared), state
+    assert (await _contact_tax_ids(client, auth, cid, [])).status_code == 200
+    session.expire_all()
+    await backfill_self_contact_identity(session, auth["company_id"])
+    await session.commit()
+    state = await contact_state(client, auth, cid)
+    assert not state.get("phone") and not state.get("email") and not state.get("tax_ids"), state
+
+
 async def test_migration_sink_writes_tax_ids(session):
     from celerp.importers.schema import CIFContact
     from celerp.models.projections import Projection

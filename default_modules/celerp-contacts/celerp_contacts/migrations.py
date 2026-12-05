@@ -19,7 +19,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.events.engine import emit_event
+from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -51,21 +51,25 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
     changed = False
 
     # 1. Identity (phone, email, tax number rows): copy from settings where the self-contact is
-    # blank. The key names the fields it fills, so a self-contact an earlier release filled
-    # phone and email for still receives the tax number rows.
-    fields = {f: settings.get(f) for f in ("phone", "email")
-              if _blank_str(state.get(f)) and not _blank_str(settings.get(f))}
-    if _blank(state.get("tax_ids")) and not _blank(settings.get("tax_ids")):
-        fields["tax_ids"] = settings["tax_ids"]
-    if fields:
-        await emit_event(
-            session, company_id=company_id, entity_id=sid, entity_type="contact",
-            event_type="crm.contact.updated",
-            data={"fields_changed": {k: {"new": v} for k, v in fields.items()}},
-            actor_id=None, location_id=None, source="migration",
-            idempotency_key=f"self-migrate:identity:{sid}:{','.join(sorted(fields))}", metadata_={},
-        )
-        changed = True
+    # blank, each group once ever under its own key, so a field the user cleared afterwards is
+    # never refilled. Phone and email keep the key an earlier release filled them under; the tax
+    # number rows have their own, so a self-contact that release filled still receives them.
+    groups = {
+        f"self-migrate:identity:{sid}": {f: settings.get(f) for f in ("phone", "email")
+                                         if _blank_str(state.get(f)) and not _blank_str(settings.get(f))},
+        f"self-migrate:tax_ids:{sid}": ({"tax_ids": settings["tax_ids"]}
+                                        if _blank(state.get("tax_ids")) and not _blank(settings.get("tax_ids"))
+                                        else {}),
+    }
+    for key, fields in groups.items():
+        if fields and await find_event_by_idempotency(session, company_id, key) is None:
+            await emit_event(
+                session, company_id=company_id, entity_id=sid, entity_type="contact",
+                event_type="crm.contact.updated",
+                data={"fields_changed": {k: {"new": v} for k, v in fields.items()}},
+                actor_id=None, location_id=None, source="migration", idempotency_key=key, metadata_={},
+            )
+            changed = True
 
     # 2. Billing address from the default Location, if the self-contact has none.
     if not (state.get("addresses") or []):
