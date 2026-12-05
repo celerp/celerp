@@ -8450,6 +8450,7 @@
   "company_reset.unplaced": "Perusahaan ini tidak dapat diatur ulang dengan aman: {tables} tidak dapat diidentifikasi sebagai data perusahaan. Tidak ada yang dihapus.",
   "company_reset.crossing": "Perusahaan ini tidak dapat diatur ulang dengan aman: {tables} menyimpan data instalasi dan data perusahaan. Tidak ada yang dihapus.",
   "company_reset.connected": "Putuskan sambungan {connectors} sebelum mengatur ulang perusahaan ini. Tidak ada yang dihapus.",
+  "company_reset.sent_to_authority": "Perusahaan ini telah mengirim {documents} ke otoritas pajak, dan catatan itu harus disimpan, jadi perusahaan ini tidak dapat diatur ulang atau diganti. Untuk bekerja dari cadangan, pulihkan cadangan itu sebagai perusahaan baru. Tidak ada yang dihapus.",
   "migration.err_company_name_empty": "Masukkan nama perusahaan.",
   "migration.err_company_name_too_long": "Nama perusahaan harus memiliki panjang maksimal {max} karakter.",
   "migration.err_company_name_bad_character": "Nama perusahaan mengandung karakter yang tidak dapat disimpan.",

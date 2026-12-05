@@ -35,6 +35,7 @@ PLUGIN_MANIFEST = {
         ],
         "background_loop": {"handler": "celerp_docs.periodic:loop"},
         "statutory_outcome": [{"handler": "celerp_docs.statutory:apply_outcome"}],
+        "on_company_restored": [{"handler": "celerp_docs.statutory:end_unsent"}],
         "doc_detail_badges": [{"render": "celerp_docs.statutory:badge"},
                               {"render": "celerp_docs.statutory:delivery_badge"}],
         "projection_handler": [

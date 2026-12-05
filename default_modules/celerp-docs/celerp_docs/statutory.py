@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
@@ -262,6 +263,26 @@ async def apply_outcome(operation_id: str, session: AsyncSession | None = None, 
         result = await _apply(own, operation_id)
         await own.commit()
         return result
+
+
+async def end_unsent(*, session: AsyncSession, company_id) -> None:
+    """on_company_restored: a restored company has sent nothing (its backup carries no
+    statutory operation), so a document caught mid-send comes back as the tax authority never
+    saw it. An issue in flight is undone as a rejection undoes it (legal facts cleared, the
+    frozen number void, the document a draft again); a cancellation in flight leaves the
+    document issued, as it was before the cancellation was sent."""
+    rows = (await session.scalars(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        sql("(projections.state::jsonb -> 'legal_facts') ?| array['issuing', 'cancelling']"))
+        .order_by(Projection.entity_id))).all()
+    for row in rows:
+        facts = row.state["legal_facts"]
+        if facts.get("issuing"):
+            await _record(session, company_id, row.entity_id, None, None, void_number=facts.get("number"))
+        else:
+            await _record(session, company_id, row.entity_id,
+                          {k: v for k, v in facts.items() if k not in ("cancelling", "cancel_reason", "outcome_unknown")},
+                          None)
 
 
 def badge(doc: dict):

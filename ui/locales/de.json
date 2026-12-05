@@ -8450,6 +8450,7 @@
   "company_reset.unplaced": "Dieses Unternehmen konnte nicht sicher zurückgesetzt werden: {tables} konnte nicht als Unternehmensdaten identifiziert werden. Es wurden keine Daten gelöscht.",
   "company_reset.crossing": "Dieses Unternehmen kann nicht sicher zurückgesetzt werden: {tables} enthält sowohl Installations- als auch Unternehmensdaten. Es wurden keine Daten gelöscht.",
   "company_reset.connected": "Trennen Sie {connectors}, bevor Sie dieses Unternehmen zurücksetzen. Es wurden keine Daten gelöscht.",
+  "company_reset.sent_to_authority": "Dieses Unternehmen hat {documents} an die Steuerbehörde gesendet, und dieser Nachweis muss erhalten bleiben. Daher kann es nicht zurückgesetzt oder ersetzt werden. Um mit einer Sicherung zu arbeiten, stellen Sie sie stattdessen als neues Unternehmen wieder her. Es wurden keine Daten gelöscht.",
   "migration.err_company_name_empty": "Geben Sie einen Unternehmensnamen ein.",
   "migration.err_company_name_too_long": "Der Unternehmensname darf höchstens {max} Zeichen lang sein.",
   "migration.err_company_name_bad_character": "Der Unternehmensname enthält ein Zeichen, das nicht gespeichert werden kann.",

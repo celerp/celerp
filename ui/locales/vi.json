@@ -8450,6 +8450,7 @@
   "company_reset.unplaced": "Không thể cài lại công ty này một cách an toàn: {tables} không thể được xác định là dữ liệu của công ty. Không có dữ liệu nào bị xóa.",
   "company_reset.crossing": "Không thể cài lại công ty này một cách an toàn: {tables} chứa cả dữ liệu cài đặt và dữ liệu công ty. Không có dữ liệu nào bị xóa.",
   "company_reset.connected": "Hãy ngắt kết nối {connectors} trước khi cài lại công ty này. Không có gì bị xóa.",
+  "company_reset.sent_to_authority": "Công ty này đã gửi {documents} đến cơ quan thuế và hồ sơ đó phải được lưu giữ, nên không thể đặt lại hoặc thay thế công ty. Để làm việc từ bản sao lưu, hãy khôi phục nó thành một công ty mới. Không có gì bị xóa.",
   "migration.err_company_name_empty": "Nhập tên công ty.",
   "migration.err_company_name_too_long": "Tên công ty phải có tối đa {max} ký tự.",
   "migration.err_company_name_bad_character": "Tên công ty chứa một ký tự không thể lưu được.",

@@ -8450,6 +8450,7 @@
   "company_reset.unplaced": "This company cannot be reset safely: {tables} could not be identified as company data. Nothing was deleted.",
   "company_reset.crossing": "This company cannot be reset safely: {tables} hold both installation and company data. Nothing was deleted.",
   "company_reset.connected": "Disconnect {connectors} before resetting this company. Nothing was deleted.",
+  "company_reset.sent_to_authority": "This company has sent {documents} to the tax authority, and that record must be kept, so it cannot be reset or replaced. To work from a backup, restore it as a new company instead. Nothing was deleted.",
   "migration.err_company_name_empty": "Enter a company name.",
   "migration.err_company_name_too_long": "The company name must be at most {max} characters.",
   "migration.err_company_name_bad_character": "The company name contains a character that cannot be saved.",

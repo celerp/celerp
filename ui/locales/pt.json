@@ -8450,6 +8450,7 @@
   "company_reset.unplaced": "Esta empresa não pode ser redefinida com segurança: {tables} não pôde ser identificado como dados da empresa. Nada foi excluído.",
   "company_reset.crossing": "Esta empresa não pode ser redefinida com segurança: {tables} contém dados de instalação e da empresa. Nada foi excluído.",
   "company_reset.connected": "Desconecte {connectors} antes de redefinir esta empresa. Nada foi excluído.",
+  "company_reset.sent_to_authority": "Esta empresa enviou {documents} à autoridade fiscal e esse registro deve ser mantido, por isso ela não pode ser redefinida nem substituída. Para trabalhar a partir de um backup, restaure-o como uma nova empresa. Nada foi excluído.",
   "migration.err_company_name_empty": "Digite o nome da empresa.",
   "migration.err_company_name_too_long": "O nome da empresa deve ter no máximo {max} caracteres.",
   "migration.err_company_name_bad_character": "O nome da empresa contém um caractere que não pode ser salvo.",
