@@ -153,7 +153,7 @@ class ItemPricingSet(BaseModel):
     new_price: FiniteFloat
     # The value this change replaced, in the unit of new_price; None when the item had none.
     # Absent on changes recorded before it was kept.
-    old_price: FiniteFloat | None = None
+    old_price: LineFigure | None = None
     # As ItemUpdated.goods_cost_unknown, for a goods-cost price_type.
     goods_cost_unknown: bool | None = None
 
@@ -178,12 +178,12 @@ class ItemTransferred(BaseModel):
 
 
 class ItemQuantityAdjusted(BaseModel):
-    new_qty: FiniteFloat
+    new_qty: LineFigure
     # Optional provenance for audit-driven adjustments (Q6): why and from which audit list, plus the
     # pre-adjustment quantity so the audit's "Adjust stock" action can be undone.
     reason: str | None = None
     source_list_id: str | None = None
-    prior_qty: FiniteFloat | None = None
+    prior_qty: LineFigure | None = None
     # The value the audit booked for the change, in the books' currency: what the lot recorded
     # before less what it records after (lot_origin.value_moved), negative for stock counted up.
     value: FiniteFloat | None = None
@@ -195,12 +195,12 @@ class ItemQuantityAdjusted(BaseModel):
     # a return to a supplier rescales it to the quantity still on hand, and a migrated
     # stock position carries the source's value. Omitted by ordinary stock adjustments,
     # which leave the lot's cost alone.
-    cost_base: FiniteFloat | None = None
+    cost_base: LineFigure | None = None
     # The lot's landed cost pools ("<source_bill_id>::<kind>" -> amount) after the adjustment,
     # set only when part of the lot leaves as a lot of its own (a split, a return to the
     # supplier) and keeps what carve_cost left it. Omitted, the pools stay put beside an
     # explicit cost_base and otherwise follow the quantity.
-    landed_costs: dict[str, FiniteFloat] | None = None
+    landed_costs: dict[str, LineFigure] | None = None
     # Set only when stock consumed earlier is given back (materials returned from production):
     # the quantity no longer counts as used.
     quantity_returned: FiniteFloat | None = None
@@ -225,7 +225,7 @@ class ItemFulfilled(BaseModel):
 
 class ItemFulfillmentReversed(BaseModel):
     source_doc_id: str
-    quantity_restored: FiniteFloat
+    quantity_restored: LineFigure
     reversed_by: str
     reason: str
 
@@ -242,7 +242,7 @@ class ItemWrittenOff(BaseModel):
     # only records that it is off the books and points back to that list via source_list_id.
     account: str
     qty: FiniteFloat
-    unit_cost: FiniteFloat
+    unit_cost: LineFigure
     cost_total: FiniteFloat
     reason: str | None = None
     source_list_id: str | None = None
@@ -294,15 +294,15 @@ class ItemTransform(BaseModel):
     child_id: str
     child_sku: str
     child_category: str
-    parent_cost_total: FiniteFloat
-    child_cost_total: FiniteFloat
+    parent_cost_total: LineFigure
+    child_cost_total: LineFigure
     parent_sku: str | None = None
     child_origin_event_id: int | None = None
-    qty_before: FiniteFloat | None = None
+    qty_before: LineFigure | None = None
     qty_after: FiniteFloat | None = None
-    pieces_before: FiniteFloat | None = None
+    pieces_before: LineFigure | None = None
     pieces_after: FiniteFloat | None = None
-    weight_before: FiniteFloat | None = None
+    weight_before: LineFigure | None = None
     weight_after: FiniteFloat | None = None
     # Processing/trim loss: mother weight in minus child weight out, recorded only
     # when both weights exist. None otherwise (no fabricated loss).
@@ -842,7 +842,7 @@ class DocPaymentRefundReversed(BaseModel):
     came back to the payment."""
     payment_index: int
     refund_number: int
-    amount: FiniteFloat
+    amount: LineFigure
     refund_id: str | None = None
     reversal_date: str | None = None
 
@@ -882,7 +882,7 @@ class DocPaymentVoided(BaseModel):
 class DocPaymentDeleted(BaseModel):
     payment_index: int
     delete_reason: str | None = None
-    amount: FiniteFloat | None = None     # deleted payment amount, for the history detail
+    amount: LineFigure | None = None     # the payment's stored amount, for the history detail
     method: str | None = None
     # True on events written since deletion started tombstoning the payment in
     # place; absent on the compaction-era events, whose replay must keep
@@ -1059,8 +1059,8 @@ class DocSupplierReturnUndone(BaseModel):
     document holds the goods again and owes what the return took off it."""
     return_key: str
     supplier_credit_doc_id: str
-    payable_credit: FiniteFloat = 0.0
-    supplier_credit: FiniteFloat = 0.0
+    payable_credit: LineFigure = 0.0
+    supplier_credit: LineFigure = 0.0
 
 
 class DocReturnUndone(BaseModel):
@@ -1556,10 +1556,10 @@ class SubExpired(BaseModel):
 
 class ListTotals(BaseModel):
     """The totals a list event gives the list, written with it (emit_event stamps it: doc_projections.with_list_totals)."""
-    subtotal: FiniteFloat
-    discount_amount: FiniteFloat
-    tax_amount: FiniteFloat
-    total: FiniteFloat
+    subtotal: LineFigure
+    discount_amount: LineFigure
+    tax_amount: LineFigure
+    total: LineFigure
 
 
 class ListCreated(BaseModel):

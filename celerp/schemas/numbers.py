@@ -65,7 +65,11 @@ ExactAmount = Annotated[Decimal, Field(gt=-MAX_AMOUNT, lt=MAX_AMOUNT, allow_inf_
 # money.checked_exchange_rate, after any rate is derived; a line copying a posted entry is kept
 # as it was posted (posted_copies). So an entry the boundary accepted, or stored under an older
 # rule, can always be reversed, voided and posted again, here and in a connected company's books
-# (peer_journals._Line carries a line between companies as LineFigure).
+# (peer_journals._Line carries a line between companies as LineFigure). An event field that
+# copies a figure out of stored history (a reversal, deletion, undo, a figure kept as it was, a
+# value before a change) is LineFigure too: what it copies stands whatever bound held when it
+# came in, so it can always be undone. A field carrying a new figure stays FiniteFloat, and a
+# figure worked out for one is judged by money.to_stored_float.
 LineFigure = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_as_typed)]
 
 # A quantity that must be more than nothing, such as how much of a component a run uses.

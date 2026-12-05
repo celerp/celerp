@@ -121,65 +121,112 @@ def to_decimal_or_none(text: str):
         return None
 
 
-@pytest.mark.asyncio
-async def test_an_upgrade_carries_amounts_an_older_release_stored_past_the_bound(client, session, auth):
-    """An older release took amounts up to its own bound: an invoice of 2e15, paid in full. The
-    upgrade start rebuilds it as stored, its payment still voids, and a rebuild equals what is
-    stored; only a new amount is judged by the bound, where it comes in."""
+async def _carried(session, cid, small: float, big: float) -> None:
+    """The company's ledger and records as an older release with no ceiling stored them: every
+    figure equal to ``small`` made ``big``. Then the upgrade start, which rebuilds them."""
     from sqlalchemy import select
     from sqlalchemy.orm.attributes import flag_modified
 
     from celerp.migrations._data_reconcile import PROJECTION_VERSION_KEY, set_meta
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
-    from celerp.projections.engine import ProjectionEngine
-    from celerp.services.company_lock import lock_company
     from celerp.services.dev_release_guard import PROJECTION_SEMANTICS_KEY, run_upgrade_guard
 
-    small, big = 4321.0, 2e15
-    h = auth["headers"]
-    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "contact_id": "customer:1",
-                                                    "line_items": [{"name": "S", "quantity": 1, "unit_price": small}]})
-    assert r.status_code == 200, r.text
-    doc = r.json()["id"]
-    assert (await client.post(f"/docs/{doc}/finalize", headers=h, json={})).status_code == 200
-    r = await client.post(f"/docs/{doc}/payment", headers=h,
-                          json={"amount": small, "payment_date": "2026-01-15", "bank_account": "1111"})
-    assert r.status_code == 200, r.text
-
-    cid = auth["company_id"]
-    for row in (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars():
-        row.state = _scaled(row.state, small, big)
-        flag_modified(row, "state")
-    for row in (await session.execute(select(LedgerEntry).where(LedgerEntry.company_id == cid))).scalars():
-        row.data = _scaled(row.data, small, big)
-        flag_modified(row, "data")
+    for model, field in ((Projection, "state"), (LedgerEntry, "data")):
+        for row in (await session.execute(select(model).where(model.company_id == cid))).scalars():
+            setattr(row, field, _scaled(getattr(row, field), small, big))
+            flag_modified(row, field)
     conn = await session.connection()
     await conn.run_sync(lambda c: set_meta(c, PROJECTION_SEMANTICS_KEY, "2"))
     await conn.run_sync(lambda c: set_meta(c, PROJECTION_VERSION_KEY, "0.0.1"))
     await session.commit()
-
     summary = await run_upgrade_guard(session)
     await session.commit()
     assert summary["rebuilt"] is True, summary
     session.expire_all()
-    state = (await session.execute(select(Projection).where(Projection.entity_id == doc))).scalar_one().state
+
+
+async def _stored(session, cid) -> dict:
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars()
+    return {p.entity_id: dict(p.state) for p in rows}
+
+
+async def _rebuilt_equals_stored(session, cid) -> None:
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    stored = await _stored(session, cid)
+    session.expunge_all()
+    await lock_company(session, cid)
+    await ProjectionEngine.rebuild(session, cid)
+    await session.commit()
+    assert await _stored(session, cid) == stored
+
+
+def _journals_net(stored: dict) -> Decimal:
+    """Debits less credits over every standing journal entry: zero when the books balance."""
+    return sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+                for s in stored.values() if s.get("entries") is not None and s.get("status") not in ("void", "voided")
+                for e in s["entries"]), Decimal(0))
+
+
+async def _paid_invoice(client, h, amount: float) -> str:
+    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "contact_id": "customer:1",
+                                                    "line_items": [{"name": "S", "quantity": 1, "unit_price": amount}]})
+    assert r.status_code == 200, r.text
+    doc = r.json()["id"]
+    assert (await client.post(f"/docs/{doc}/finalize", headers=h, json={})).status_code == 200
+    r = await client.post(f"/docs/{doc}/payment", headers=h,
+                          json={"amount": amount, "payment_date": "2026-01-15", "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+    return doc
+
+
+@pytest.mark.asyncio
+async def test_an_upgrade_carries_amounts_an_older_release_stored_past_the_bound(client, session, auth):
+    """An older release took amounts up to its own bound: an invoice of 2e15, paid in full. The
+    upgrade start rebuilds it as stored, its payment still voids, and a rebuild equals what is
+    stored; only a new amount is judged by the bound, where it comes in."""
+    small, big, h, cid = 4321.0, 2e15, auth["headers"], auth["company_id"]
+    doc = await _paid_invoice(client, h, small)
+    await _carried(session, cid, small, big)
+    state = (await _stored(session, cid))[doc]
     assert (state["total"], state["amount_paid"], state["amount_outstanding"]) == (big, big, 0.0)
 
     r = await client.post(f"/docs/{doc}/void-payment", headers=h, json={"payment_index": 0})
     assert r.status_code == 200, r.text
-    session.expire_all()
-    stored = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars()
-    stored = {p.entity_id: dict(p.state) for p in stored}
+    stored = await _stored(session, cid)
     assert (stored[doc]["amount_paid"], stored[doc]["amount_outstanding"]) == (0.0, big)
-    session.expunge_all()
+    await _rebuilt_equals_stored(session, cid)
 
-    await lock_company(session, cid)
-    await ProjectionEngine.rebuild(session, cid)
-    await session.commit()
-    session.expire_all()
-    rebuilt = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars()
-    assert {p.entity_id: dict(p.state) for p in rebuilt} == stored
+
+# Undoing what an older release stored past today's bound: each operation copies a stored figure
+# into its event, so it goes through (2xx), the books still balance and a rebuild equals what is
+# stored. Keyed by the event that carries the copied figure.
+async def _delete_payment(client, session, h, cid, small, big):
+    doc = await _paid_invoice(client, h, small)
+    await _carried(session, cid, small, big)
+    return await client.request("DELETE", f"/docs/{doc}/payments/0", headers=h, json={})
+
+
+CARRIED_REVERSALS = {
+    "doc.payment.deleted": _delete_payment,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_type", sorted(CARRIED_REVERSALS))
+async def test_what_an_older_release_stored_past_the_bound_can_still_be_undone(event_type, client, session, auth):
+    h, cid = auth["headers"], auth["company_id"]
+    r = await CARRIED_REVERSALS[event_type](client, session, h, cid, 4321.0, 1.1e15)
+    assert r.status_code < 300, r.text
+    assert _journals_net(await _stored(session, cid)) == 0
+    await _rebuilt_equals_stored(session, cid)
 
 
 @pytest.mark.asyncio
