@@ -2513,6 +2513,9 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
         price_fields.pop("cost_price", None)  # discard cost_price if cost_total provided
     elif "cost_total" in data:
         data.pop("cost_total")
+    # A price sent here is a new figure: judged by the one storage check (a list of the company's
+    # own rides in untyped), as merge judges the prices it gives its item.
+    price_fields = {k: to_stored_float(v, what="field.new_price") for k, v in price_fields.items()}
 
     entry = await emit_event(
         session,

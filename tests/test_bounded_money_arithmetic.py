@@ -316,6 +316,17 @@ async def _write_off_part(client, session, h, cid, small, big):
     return await client.post(f"/lists/{wo}/write-off", headers=h)
 
 
+async def _transform_kept_cost(client, session, h, cid, small, big):
+    """An older release's lot cut into a new item that keeps the lot's cost."""
+    r = await client.post("/items", headers=h, json={"sku": f"TF-{uuid.uuid4().hex[:6]}", "name": "Rough", "quantity": 10,
+                                                     "sell_by": "piece", "status": "available", "cost_total": small})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return await client.post(f"/items/{r.json()['id']}/transform", headers=h,
+                             json={"child_sku": f"CUT-{uuid.uuid4().hex[:6]}", "child_category": "Cut",
+                                   "child_sell_by": "carat", "child_quantity": 8.0})
+
+
 CARRIED_REVERSALS = {
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
@@ -325,6 +336,7 @@ CARRIED_REVERSALS = {
     "item.fulfillment_reversed": _revert_fulfilled,
     "item.pricing.set": _reprice,
     "item.quantity.adjusted": _undo_audit,
+    "item.transform": _transform_kept_cost,
     "item.written_off": _write_off_part,
 }
 
@@ -382,5 +394,15 @@ async def test_a_new_document_totalling_past_the_bound_is_refused_where_it_comes
     half = float(M)
     r = await client.post("/docs", headers=auth["headers"], json={"doc_type": "invoice", "line_items": [
         {"name": "A", "quantity": 1, "unit_price": half}, {"name": "B", "quantity": 1, "unit_price": half}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text
+
+
+@pytest.mark.asyncio
+async def test_a_new_price_past_the_bound_on_a_new_item_is_refused_where_it_comes_in(client, auth):
+    """A price on a list of the company's own, sent with a new item: a new figure, judged where it
+    comes in (a copied price, as a cut lot's, is kept as stored)."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"NP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece", "vip_price": 2e15})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text

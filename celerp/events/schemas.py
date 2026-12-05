@@ -150,7 +150,9 @@ class ItemUpdated(BaseModel):
 
 class ItemPricingSet(BaseModel):
     price_type: str
-    new_price: FiniteFloat
+    # A price typed (bounded where it comes in) or copied from stored history: a split, carved
+    # or cut lot takes its parent's prices, a kept cost its parent's cost (numbers.LineFigure).
+    new_price: LineFigure
     # The value this change replaced, in the unit of new_price; None when the item had none.
     # Absent on changes recorded before it was kept.
     old_price: LineFigure | None = None
