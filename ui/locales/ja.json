@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "この種類の書類は参照用として「受信」に保管されるだけで、記帳できません。記録として残すか、削除してください。",
   "documents.err_booked_not_draft": "ここから記帳した書類は確定済みのため、新しい版で更新できませんでした。新しい版はここに保管されています。比較して、必要なら記帳済みの書類を手作業で更新してください。",
   "documents.err_fields_not_patchable": "次の項目は直接編集できません: {fields}。書類の操作ボタン (ファイナライズ、無効化、ドラフトに戻す など) で変更してください。",
+  "documents.err_server_only_fields": "次の項目は Celerp が自動で設定するため、リクエストに含めることはできません: {fields}。削除してからもう一度お試しください。",
   "documents.err_contact_changed_copy": "コピー中に誰かがこの書類の連絡先を変更しました。「再試行」を選んでから、もう一度コピーしてください。",
   "documents.err_contact_and_lines": "連絡先と明細行は 1 回の保存で同時に変更できません。先に連絡先の変更を保存してから、行を編集してください。",
   "documents.err_customer_and_lines": "顧客と明細行は 1 回の保存で同時に変更できません。先に顧客の変更を保存してから、行を編集してください。",

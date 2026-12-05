@@ -858,3 +858,37 @@ async def test_a_stated_tax_is_set_only_by_the_import_and_an_edit_of_its_base_re
     assert r.status_code == 200, r.text
     edited = await get(client, auth, bill["id"])
     assert (edited["tax"], edited["total"]) == (13.11, 200.39)
+
+
+@pytest.mark.parametrize("door", ["import", "batch", "upsert"])
+async def test_no_document_import_can_set_a_stated_tax(client, session, zz_modules, door):
+    """The stated tax is the e-invoice import's alone: a document import, single, batch or an upsert
+    of an imported draft, that carries stated_taxes is refused naming the field and stores nothing
+    of it, so the bill keeps the tax its lines give (7.00 on 100.00), not the 50.00 the record states."""
+    from tax_money_support import ISSUE, SUPPLIER, code, codes
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    v7 = (await codes(client, auth, [code("V7", 7)], side="purchase"))["V7"]
+    tax = {"code_id": v7["id"], "code": "V7", "name": "V7", "rate": 7, "category": "standard", "tax_type": "purchase"}
+    data = {"doc_type": "bill", "status": "draft", "issue_date": ISSUE, "contact_id": SUPPLIER, "currency": "EUR",
+            "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100, "taxes": [tax]}]}
+    forged = {**data, "stated_taxes": [{"rate": 7, "base": 100, "tax": 50}]}
+    rec = {"entity_id": "doc:IMP-STATED", "event_type": "doc.created", "source": "csv", "idempotency_key": "imp-stated"}
+
+    async def batch(body, upsert=False):
+        return await client.post("/docs/import/batch", headers=auth["headers"],
+                                 json={"records": [{**rec, "data": body}], "upsert": upsert})
+
+    if door == "upsert":
+        assert (await batch(data)).json().get("created") == 1
+        r = await batch(forged, upsert=True)
+    elif door == "batch":
+        r = await batch(forged)
+    else:
+        r = await client.post("/docs/import", headers=auth["headers"], json={**rec, "data": forged})
+    assert r.status_code == 422 and "stated_taxes" in r.text, r.text
+    if door != "upsert":
+        assert (await client.get(f"/docs/{rec['entity_id']}", headers=auth["headers"])).status_code == 404
+        assert (await batch(data)).json().get("created") == 1
+    stored = await get(client, auth, rec["entity_id"])
+    assert not stored.get("stated_taxes") and (stored["tax"], stored["total"]) == (7.0, 107.0), stored

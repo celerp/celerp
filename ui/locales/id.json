@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Jenis dokumen ini disimpan di Diterima hanya sebagai referensi dan tidak bisa dibukukan. Anda bisa menyimpannya sebagai arsip atau menghapusnya.",
   "documents.err_booked_not_draft": "Dokumen yang Anda bukukan dari sini sudah difinalisasi, jadi revisi baru tidak dapat memperbaruinya. Revisi baru disimpan di sini; bandingkan lalu perbarui dokumen yang dibukukan secara manual bila perlu.",
   "documents.err_fields_not_patchable": "Kolom ini tidak bisa diedit langsung: {fields}. Gunakan tombol tindakan dokumen (seperti Menyelesaikan, Batalkan, atau Kembalikan ke Draf) untuk mengubahnya.",
+  "documents.err_server_only_fields": "Celerp mengisi kolom ini sendiri, jadi permintaan tidak bisa menyertakannya: {fields}. Hapus kolom tersebut lalu coba lagi.",
   "documents.err_contact_changed_copy": "Seseorang mengubah kontak dokumen ini saat Anda menyalinnya. Pilih Coba lagi, lalu salin lagi.",
   "documents.err_contact_and_lines": "Kontak dan baris barang tidak bisa diubah dalam satu kali simpan. Simpan dulu perubahan kontak, lalu edit barisnya.",
   "documents.err_customer_and_lines": "Pelanggan dan baris barang tidak bisa diubah dalam satu kali simpan. Simpan dulu perubahan pelanggan, lalu edit barisnya.",

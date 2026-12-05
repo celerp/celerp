@@ -270,8 +270,23 @@ def _require_iso_dates(values, new=lambda v: v):
     return values
 
 
+# Fields only Celerp writes, from a source no request can supply: the tax a received e-invoice
+# states is set by booking or updating from that file. Every external writer refuses them by name:
+# create and import through _doc_state_payload, an edit through _refuse_protected_fields.
+SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD})
+
+
+def _server_only_refusal(data) -> dict | None:
+    """The refusal naming the server-only fields ``data`` sends, None when it sends none."""
+    sent = sorted(SERVER_ONLY_FIELDS & data.keys()) if isinstance(data, dict) else []
+    return catalog_refusal("documents.err_server_only_fields", fields=", ".join(sent)) if sent else None
+
+
 def _doc_state_payload(data):
-    """A create or import payload's state fields: the counterparty named canonically, dates checked."""
+    """A create or import payload's state fields: none server-only, the counterparty named
+    canonically, dates checked."""
+    if (refused := _server_only_refusal(data)) is not None:
+        raise Refused.of(refused)
     return _require_iso_dates(_canonical_contact_payload(data))
 
 
@@ -338,13 +353,12 @@ async def _earlier_run(session: AsyncSession, company_id, key: str, *, event_typ
 
 
 _PROTECTED_FIELDS = frozenset({"status", "entity_type", "company_id", "source_memo_id", "invoiced_on",
-                              "received_items", "received_item_ids", "credited", SCAN_RUNS_FIELD,
-                              STATED_TAXES_FIELD}
+                              "received_items", "received_item_ids", "credited", SCAN_RUNS_FIELD}
                              ) | SCHEDULE_OWNED_FIELDS | SCHEDULE_REMOVED_FIELDS | SCHEDULE_TERM_FIELDS
 
 
 def _refuse_protected_fields(fields_changed: dict) -> None:
-    if (refused := schedule_fields_refusal(fields_changed)) is not None:
+    if (refused := _server_only_refusal(fields_changed) or schedule_fields_refusal(fields_changed)) is not None:
         raise HTTPException(status_code=422, detail=refused)
     attempted = _PROTECTED_FIELDS & set(fields_changed)
     if attempted:
@@ -2245,7 +2259,6 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     _assert_date_order(payload.model_dump(exclude_none=True))
 
     _reject_line_attributes(payload.line_items)
-    _refuse_protected_fields({k: v for k, v in (payload.model_extra or {}).items() if k == STATED_TAXES_FIELD})
     # Validate line item quantities against sell_by unit precision
     if payload.line_items:
         unit_map = await _get_unit_map(session, company_id)

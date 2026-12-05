@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Ce type de document est conservé dans Reçus à titre de référence uniquement et ne peut pas être comptabilisé. Vous pouvez le garder pour vos archives ou le supprimer.",
   "documents.err_booked_not_draft": "Le document comptabilisé à partir de celui-ci a été finalisé, la nouvelle révision n'a donc pas pu le mettre à jour. La nouvelle révision est conservée ici ; comparez-la et mettez à jour le document comptabilisé à la main si nécessaire.",
   "documents.err_fields_not_patchable": "Ces champs ne peuvent pas être modifiés directement : {fields}. Utilisez les boutons d'action du document (comme Finaliser, Extourner ou Revenir au brouillon) pour les changer.",
+  "documents.err_server_only_fields": "Celerp renseigne lui-même ces champs, une requête ne peut donc pas les inclure : {fields}. Retirez-les et réessayez.",
   "documents.err_contact_changed_copy": "Quelqu'un a modifié le contact de ce document pendant que vous le copiiez. Sélectionnez « Réessayer », puis refaites la copie.",
   "documents.err_contact_and_lines": "Le contact et les lignes ne peuvent pas être modifiés en un seul enregistrement. Enregistrez d'abord le changement de contact, puis modifiez les lignes.",
   "documents.err_customer_and_lines": "Le client et les lignes ne peuvent pas être modifiés en un seul enregistrement. Enregistrez d'abord le changement de client, puis modifiez les lignes.",

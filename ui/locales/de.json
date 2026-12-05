@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Diese Art von Dokument wird in Empfangen nur zur Ansicht aufbewahrt und kann nicht gebucht werden. Sie können es für Ihre Unterlagen behalten oder löschen.",
   "documents.err_booked_not_draft": "Das hieraus gebuchte Dokument wurde abgeschlossen, daher konnte die neue Revision es nicht aktualisieren. Die neue Revision bleibt hier; vergleichen Sie sie und passen Sie das gebuchte Dokument bei Bedarf von Hand an.",
   "documents.err_fields_not_patchable": "Diese Felder können nicht direkt bearbeitet werden: {fields}. Ändern Sie sie über die Aktionsschaltflächen des Dokuments (etwa Abschließen, Stornieren oder In Entwurf zurücksetzen).",
+  "documents.err_server_only_fields": "Celerp setzt diese Felder selbst, daher darf eine Anfrage sie nicht enthalten: {fields}. Entfernen Sie sie und versuchen Sie es erneut.",
   "documents.err_contact_changed_copy": "Jemand hat den Kontakt dieses Dokuments geändert, während Sie es kopiert haben. Wählen Sie „Erneut versuchen“ und kopieren Sie es dann erneut.",
   "documents.err_contact_and_lines": "Kontakt und Positionen können nicht in einem Speichervorgang geändert werden. Speichern Sie zuerst die Kontaktänderung und bearbeiten Sie dann die Zeilen.",
   "documents.err_customer_and_lines": "Kunde und Positionen können nicht in einem Speichervorgang geändert werden. Speichern Sie zuerst die Kundenänderung und bearbeiten Sie dann die Zeilen.",

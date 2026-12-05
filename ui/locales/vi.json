@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Loại chứng từ này chỉ được giữ trong Đã nhận để tham khảo và không thể ghi sổ. Bạn có thể giữ lại làm hồ sơ hoặc xóa nó.",
   "documents.err_booked_not_draft": "Chứng từ bạn ghi sổ từ đây đã được hoàn tất nên bản sửa đổi mới không thể cập nhật nó. Bản sửa đổi mới được giữ ở đây; hãy so sánh và tự cập nhật chứng từ đã ghi sổ nếu cần.",
   "documents.err_fields_not_patchable": "Không thể sửa trực tiếp các trường này: {fields}. Hãy dùng các nút thao tác của chứng từ (như Hoàn thiện, Vô hiệu hoặc Hoàn nguyên về bản nháp) để thay đổi.",
+  "documents.err_server_only_fields": "Celerp tự đặt các trường này, vì vậy yêu cầu không được chứa chúng: {fields}. Hãy xóa chúng và thử lại.",
   "documents.err_contact_changed_copy": "Ai đó đã đổi liên hệ của chứng từ này khi bạn đang sao chép. Hãy chọn Thử lại, rồi sao chép lại.",
   "documents.err_contact_and_lines": "Không thể đổi liên hệ và các dòng hàng trong cùng một lần lưu. Hãy lưu thay đổi liên hệ trước, sau đó sửa các dòng.",
   "documents.err_customer_and_lines": "Không thể đổi khách hàng và các dòng hàng trong cùng một lần lưu. Hãy lưu thay đổi khách hàng trước, sau đó sửa các dòng.",

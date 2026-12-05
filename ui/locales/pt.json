@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Este tipo de documento fica em Recebidos apenas para consulta e não pode ser lançado. Você pode mantê-lo nos seus registros ou excluí-lo.",
   "documents.err_booked_not_draft": "O documento lançado a partir deste foi finalizado, então a nova revisão não pôde atualizá-lo. A nova revisão fica aqui; compare e atualize o documento lançado à mão, se precisar.",
   "documents.err_fields_not_patchable": "Estes campos não podem ser editados diretamente: {fields}. Use os botões de ação do documento (como Finalizar, Anular ou Reverter para rascunho) para alterá-los.",
+  "documents.err_server_only_fields": "O Celerp define estes campos sozinho, por isso uma solicitação não pode incluí-los: {fields}. Remova-os e tente novamente.",
   "documents.err_contact_changed_copy": "Alguém alterou o contato deste documento enquanto você o copiava. Selecione Tentar novamente e depois faça a cópia de novo.",
   "documents.err_contact_and_lines": "O contato e as linhas não podem ser alterados em um único salvamento. Salve primeiro a mudança de contato e depois edite as linhas.",
   "documents.err_customer_and_lines": "O cliente e as linhas não podem ser alterados em um único salvamento. Salve primeiro a mudança de cliente e depois edite as linhas.",

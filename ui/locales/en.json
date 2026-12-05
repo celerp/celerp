@@ -4621,6 +4621,7 @@
   "documents.err_received_not_bookable": "This kind of document is kept in Received for reference only and can't be booked. You can keep it for your records or delete it.",
   "documents.err_booked_not_draft": "The document you booked from this has been finalized, so the new revision couldn't update it. The new revision is kept here; compare it and update the booked document by hand if needed.",
   "documents.err_fields_not_patchable": "These fields can't be edited directly: {fields}. Use the document's action buttons (such as Finalize, Void or Revert to Draft) to change them.",
+  "documents.err_server_only_fields": "Celerp sets these fields itself, so a request can't include them: {fields}. Remove them and try again.",
   "documents.err_contact_changed_copy": "Someone changed this document's contact while you were copying it. Select Try again, then copy it again.",
   "documents.err_contact_and_lines": "The contact and the line items can't be changed in one save. Save the contact change first, then edit the lines.",
   "documents.err_customer_and_lines": "The customer and the line items can't be changed in one save. Save the customer change first, then edit the lines.",

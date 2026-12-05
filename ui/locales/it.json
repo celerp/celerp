@@ -4554,6 +4554,7 @@
   "documents.err_received_not_bookable": "Questo tipo di documento è conservato in Ricevuti solo come riferimento e non può essere registrato. Puoi tenerlo per i tuoi archivi o eliminarlo.",
   "documents.err_booked_not_draft": "Il documento registrato da questo è stato finalizzato, quindi la nuova revisione non ha potuto aggiornarlo. La nuova revisione resta qui; confrontala e aggiorna a mano il documento registrato se serve.",
   "documents.err_fields_not_patchable": "Questi campi non possono essere modificati direttamente: {fields}. Usa i pulsanti di azione del documento (come Finalizza, Storna o Ripristina a bozza) per cambiarli.",
+  "documents.err_server_only_fields": "Celerp imposta questi campi da sé, quindi una richiesta non può includerli: {fields}. Rimuovili e riprova.",
   "documents.err_contact_changed_copy": "Qualcuno ha cambiato il contatto di questo documento mentre lo copiavi. Seleziona Riprova, poi rifai la copia.",
   "documents.err_contact_and_lines": "Il contatto e le righe non possono essere modificati in un unico salvataggio. Salva prima la modifica del contatto, poi modifica le righe.",
   "documents.err_customer_and_lines": "Il cliente e le righe non possono essere modificati in un unico salvataggio. Salva prima la modifica del cliente, poi modifica le righe.",
