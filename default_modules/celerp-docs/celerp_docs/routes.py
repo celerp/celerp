@@ -3125,7 +3125,6 @@ async def finalize_document(
     _user_id = user.id  # Capture before flushes may expire session objects
     doc_type = _initial_doc_state.get("doc_type", "")
     finalize_data: dict = {}
-    event_type = "doc.finalized"
 
     _base_currency = (_company.settings.get("currency", "USD") if _company else "USD")
     # Locked, so the invoice's currency is checked as its last writer left it.
@@ -3182,7 +3181,6 @@ async def finalize_document(
         finalize_data["ref_id"] = bill_ref
         finalize_data["source_po_ref"] = _initial_doc_state.get("ref_id") or _initial_doc_state.get("doc_number") or ""
         finalize_data["doc_type"] = "bill"
-        event_type = "doc.converted_to_bill"
         await session.flush()
 
     # Bills with only non-stock line items skip receiving and go straight to awaiting_payment.
@@ -3207,14 +3205,13 @@ async def finalize_document(
             if commit:
                 await session.commit()
             return {"issuing": operation}
-    result = await complete_finalize(session, company_id, entity_id, _user_id, finalize_data, event_type)
+    result = await complete_finalize(session, company_id, entity_id, _user_id, finalize_data)
     if commit:
         await session.commit()
     return result
 
 
-async def complete_finalize(session: AsyncSession, company_id, entity_id: str, actor_id, finalize_data: dict,
-                            event_type: str) -> dict:
+async def complete_finalize(session: AsyncSession, company_id, entity_id: str, actor_id, finalize_data: dict) -> dict:
     """The posting of an issue under the caller's company lock: the finalize event, the modules'
     finalize hooks and what the document books (journal entries, memo lots sold, credit
     settled). finalize_document runs it at once; a governed issue sent to the tax authority runs
@@ -3225,6 +3222,9 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
     _initial_doc_state = dict(row.state)
     _user_id = actor_id
     doc_type = _initial_doc_state.get("doc_type", "")
+    # The stored document names its own finalize event, so no caller can write another event
+    # through here: a purchase order becomes a bill, every other document is finalized.
+    event_type = "doc.converted_to_bill" if doc_type == "purchase_order" else "doc.finalized"
     _company = await session.get(Company, uuid.UUID(str(company_id)))
     _base_currency = ((_company.settings or {}).get("currency", "USD") if _company else "USD")
     shared_lots = (await _shared_lots(session, company_id, entity_id, _initial_doc_state)

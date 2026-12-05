@@ -161,3 +161,18 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
     monkeypatch.setattr(zzes, "_answer", _record)
     await _run()
     assert sent == [{**filed["filed"], "type": "303", "period": per}]
+
+
+@pytest.mark.parametrize("refusal", [{"void_refused": "The period is locked"}, {"cancel_refused": "Refused"}])
+def test_a_voided_document_keeps_no_refusal_to_resolve(refusal):
+    """Once the document is voided its badge says it was cancelled, never that a void or a
+    cancellation was refused: the void clears the refusal, so the badge reads no status."""
+    from celerp_docs.doc_projections import apply_documents_event
+    from celerp_docs.statutory import badge
+
+    issued = {"doc_type": "invoice", "status": "final", "finalized": True,
+              "legal_facts": {"operation": "op-1", "cancelled": "op-2", **refusal}}
+    voided = apply_documents_event(issued, "doc.voided", {"reason": "Cancelled"})
+    assert not set(refusal) & set(voided["legal_facts"])
+    assert str(badge(voided)) == str(badge({"legal_facts": {"operation": "op-1", "cancelled": "op-2"}}))
+    assert "Cancelled by the tax authority" in str(badge(voided))

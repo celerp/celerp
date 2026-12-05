@@ -165,7 +165,7 @@ async def post_accepted(session: AsyncSession, operation_id: str, actor=None) ->
     with posting_accepted():
         return await doc_routes.complete_finalize(
             session, first.company_id, first.document_id, _actor(actor or first.actor),
-            {**(state.get("statutory_issue") or {}), "legal_facts": facts}, "doc.finalized")
+            {**(state.get("statutory_issue") or {}), "legal_facts": facts})
 
 
 async def _apply_void(session: AsyncSession, first: Row, newest: Row, facts: dict) -> dict | None:
@@ -297,11 +297,11 @@ def badge(doc: dict):
         text, cls = t("compliance.issue_sending"), "badge badge--amber"
     elif facts.get("cancelling"):
         text, cls = t("compliance.doc_cancelling"), "badge badge--amber"
-    elif facts.get("void_refused") and doc.get("status") != "void":
+    elif facts.get("void_refused"):
         text, cls = t("compliance.doc_void_refused", detail=facts["void_refused"]), "badge badge--amber"
-    elif facts.get("cancel_refused") is not None and doc.get("status") != "void":
+    elif facts.get("cancel_refused") is not None:
         text, cls = t("compliance.doc_cancel_refused", message=facts["cancel_refused"]), "badge badge--amber"
-    elif facts.get("cancelled") and doc.get("status") == "void":
+    elif facts.get("cancelled"):
         text, cls = t("compliance.doc_cancelled"), "badge badge--active"
     elif facts.get("posting_refused"):
         text, cls = t("compliance.doc_not_posted", detail=facts["posting_refused"]), "badge badge--amber"

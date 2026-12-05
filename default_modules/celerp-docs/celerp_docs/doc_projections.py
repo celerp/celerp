@@ -321,6 +321,9 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
                 current["pre_void_fulfillment"] = data["pre_void_fulfillment"]
             if data.get("reversed_on"):
                 current["reversed_on"] = data["reversed_on"]
+            # A voided document has no refused void or cancellation left to resolve.
+            if facts := current.get("legal_facts"):
+                current["legal_facts"] = {k: v for k, v in facts.items() if k not in ("void_refused", "cancel_refused")}
     elif event_type == "doc.reverted_to_draft":
         current["status"] = "draft"
         current["finalized"] = False  # back to an editable, un-issued draft
