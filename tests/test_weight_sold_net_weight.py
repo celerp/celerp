@@ -356,6 +356,27 @@ async def test_a_restored_company_is_kept_as_recorded(client, auth, session):
     assert await _repair_notices(session, auth) == []
 
 
+async def test_a_kept_stale_weight_reads_as_the_quantity(client, auth, session):
+    """A weight-sold lot still holding the stale weight an earlier release left (kept as recorded by
+    a restore) reads as its quantity in its sell unit wherever the item is read: the item, the item
+    list and the return-lot row of a bill (units.item_net_weight)."""
+    from celerp_docs.routes import _return_lot
+    from celerp.services.units import build_unit_map, read_company_units
+
+    stale = await _create(client, auth, "KEPT-STALE", 1000, "carat")
+    await _as_an_earlier_release_left_it(session, auth, stale)
+    session.expire_all()
+    assert await _weight(session, auth, stale) != (1000, "carat")
+    item = (await client.get(f"/items/{stale}", headers=auth["headers"])).json()
+    assert (item["weight"], item["weight_unit"]) == (1000, "carat")
+    listed = (await client.get("/items", headers=auth["headers"], params={"q": "KEPT-STALE"})).json()["items"]
+    assert [(i["weight"], i["weight_unit"]) for i in listed if i["id"] == stale] == [(1000, "carat")]
+    state = (await session.get(Projection, {"company_id": auth["company_id"], "entity_id": stale})).state
+    unit_map = build_unit_map(await read_company_units(session, auth["company_id"]))
+    lot = _return_lot(stale, 5.0, state, {}, unit_map)
+    assert (lot["weight"], lot["weight_unit"]) == (1000, "carat")
+
+
 async def test_split_refuses_a_child_weight_that_contradicts_its_quantity(client, auth, session):
     """A weight-sold child stores its quantity as its weight: a different typed weight is
     refused naming the field, never dropped; an agreeing one splits."""

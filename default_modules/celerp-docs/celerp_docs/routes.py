@@ -1976,8 +1976,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
             # The note degrades to nothing, as the memo labels do; the stored totals stand.
             doc.pop("memo_fixed_taken", None)
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
-    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
-                                                await read_company_units(session, company_id))).reasons
+    units = await read_company_units(session, company_id)
+    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state, units)).reasons
+    unit_map = build_unit_map(units)
     returnable = doc.get("status") in SUPPLIER_RETURN_STATUSES.get(doc.get("doc_type"), ())
     if doc.get("doc_type") in ("bill", "consignment_in", "purchase_order") and (
             returnable or doc.get("returned_items")):
@@ -2000,7 +2001,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                 line = {**lines[i]}
                 if returnable:
                     line["returnable_quantity"] = sum(q for _, q in lots)
-                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only)
+                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only, unit_map)
                                            for lot, q in lots if q > 1e-9]
                     if held.get(i):
                         line["return_held"] = held[i]
@@ -7480,12 +7481,13 @@ def _lot_label(state: dict) -> str:
     return str(state.get("barcode") or state.get("sku") or state.get("name") or "--")
 
 
-def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float]) -> dict:
+def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float], unit_map: dict[str, dict]) -> dict:
     """One lot a line can send goods back from, as its Return Goods row shows it: the units
-    on hand and free to go back, the lot's own measures, and whether it goes back only whole."""
+    on hand and free to go back, the lot's own measures (its net weight as the item shows it),
+    and whether it goes back only whole."""
     from celerp_inventory.routes import flatten_item
 
-    flat = flatten_item(state, lot)
+    flat = flatten_item(state, lot, unit_map=unit_map)
     return {"item_id": lot, "label": _lot_label(flat), "quantity": free, "weight": flat.get("weight"),
             "weight_unit": flat.get("weight_unit"), "pieces": flat.get("pieces"), "whole_only": lot in whole_only}
 

@@ -284,7 +284,7 @@ def flatten_item(state: dict, entity_id: str, location_id: str | None = None, lo
     # value is 0 for an empty lot (guarded, no divide-by-zero). For a weight/carat lot
     # the per-piece measure is quantity spread over the stones (a 6 ct box of 4 is 1.5
     # ct each); a 1-piece or pieces-missing lot falls back to the full quantity. unit_map
-    # is only supplied by the callers that surface qty_each to the client.
+    # is only supplied by the callers that surface qty_each and the net weight to the client.
     if unit_map is not None and is_pieces_unit(flat.get("sell_by"), unit_map):
         flat["qty_each"] = 1 if qty else 0
     else:
@@ -297,6 +297,11 @@ def flatten_item(state: dict, entity_id: str, location_id: str | None = None, lo
         flat.pop("cost_price", None)
     else:
         flat["cost_price"] = unit
+    # The net weight every reader shows (units.item_net_weight): sold by a weight unit, it is the
+    # quantity in that unit, whatever an older release left in the stored weight fields. A weight
+    # held in another weight unit is a measurement of its own and is shown as stored.
+    if unit_map is not None and is_weight_unit(flat.get("sell_by"), unit_map) and not net_weight_in_other_unit(flat, unit_map):
+        flat["weight"], flat["weight_unit"] = item_net_weight(flat, unit_map)
     if price_config is not None:
         inject_derived_prices(flat, *price_config)
     return flat
