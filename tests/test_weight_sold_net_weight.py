@@ -335,34 +335,25 @@ async def test_a_transient_failure_is_retried_and_never_named(client, auth, sess
     assert await _marker(session) == "done"
 
 
-async def test_a_restored_company_is_repaired_as_it_is_restored(client, auth, session):
-    """A backup from an earlier release is repaired as it is restored, though the install's
-    marker says every company was: a stale number is corrected after the history the backup
-    holds, an item that stores its weight in another weight unit is named for a person to
-    check, and the marker is left as it is."""
+async def test_a_restored_company_is_kept_as_recorded(client, auth, session):
+    """A restore keeps the backup's history and weights as recorded: the restore hooks write
+    no repair and tell nothing, so a stale weight stays as the backup holds it."""
     from celerp.modules.slots import fire_lifecycle
 
     await _reset_marker(session)
     await _start(session)
     assert await _marker(session) == "done"
     stale = await _create(client, auth, "BACKED-UP", 1000, "carat")
-    other = await _create(client, auth, "BACKED-UP-GRAM", 30, "carat")
     await _as_an_earlier_release_left_it(session, auth, stale)
     session.expire_all()
-    row = await session.get(Projection, (auth["company_id"], other))
-    row.state = {**row.state, "weight": 6, "weight_unit": "gram"}
-    await session.commit()
+    before = await _weight(session, auth, stale)
 
     assert not await fire_lifecycle("on_company_restored", session=session, company_id=auth["company_id"])
     await session.commit()
-    assert await _repairs(session, auth) == 1
-    assert await _weight(session, auth, stale) == (1000, "carat")
-    assert await _weight(session, auth, other) == (6, "gram")
-    assert await _marker(session) == "done"
-    told = await _repair_notices(session, auth)
-    assert [[p["message_key"] for p in n.i18n["params"]["parts"]] for n in told] == [
-        ["notice.weight_unit_repair.corrected_one", "notice.weight_unit_repair.check_one"]]
-    assert told[0].i18n["params"]["parts"][1]["params"]["items"] == "BACKED-UP-GRAM (6 gram)"
+    session.expire_all()
+    assert await _repairs(session, auth) == 0
+    assert await _weight(session, auth, stale) == before != (1000, "carat")
+    assert await _repair_notices(session, auth) == []
 
 
 async def test_split_refuses_a_child_weight_that_contradicts_its_quantity(client, auth, session):

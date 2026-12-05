@@ -23,12 +23,9 @@ repaired. Each item is repaired in its own savepoint, so one that fails is rolle
 alone. A refused item is named in the notice (notify_once: a repeated start with the same
 item refused tells nothing new); a failed write is logged, never named, and retried. An
 item to check holds no marker: no start can correct it, only a person, and it is told once. A
-restored company (on_company_restored, in either restore mode) is repaired as it is restored,
-whatever the install's marker says: the history its backup holds is kept and the correction
-follows it as an item.updated, so a backup from an earlier release shows each item's weight
-as its quantity from the start. The idempotency key carries the item's version, so a later repair
-of the same item is a new write. The hooks never raise, so neither a start nor a restore is
-held back by them.
+restore never runs this pass: it keeps the backup's history and weights as recorded. The
+idempotency key carries the item's version, so a later repair of the same item is a new write.
+The hook never raises, so a start is never held back by it.
 """
 
 from __future__ import annotations
@@ -191,14 +188,3 @@ async def weight_unit_repair_hook(*, session: AsyncSession) -> None:
     except Exception:
         log.exception("Repairing stored weight units failed; the next start retries")
 
-
-async def repair_restored_company(*, session: AsyncSession, company_id) -> None:
-    """on_company_restored: repair the restored company's stale items and name its items to
-    check, as a start does for every company (a failure is rolled back alone and logged)."""
-    from celerp.models.company import Company
-
-    try:
-        async with session.begin_nested():
-            await _repair_company(session, await session.get(Company, company_id))
-    except Exception:
-        log.exception("Repairing the stored weight units of restored company %s failed", company_id)
