@@ -26,7 +26,22 @@ _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", 
 
 
 class Unreadable(ValueError):
-    """A file that is not a readable EN 16931 invoice; the message names the term or the reason."""
+    """A file that is not a readable EN 16931 invoice. ``refusal`` is the reason as a catalog
+    message (exchange.unreadable.<key>), read in each reader's language; the exception's text is
+    its English, naming the term or the reason."""
+
+    def __init__(self, key: str, /, **params):
+        from celerp.accounting_roles import catalog_refusal
+
+        self.refusal = catalog_refusal(f"exchange.unreadable.{key}", **params)
+        super().__init__(self.refusal["message"])
+
+
+def _what(key: str, **params) -> dict:
+    """The computed side of a total that does not add up, as a nested catalog message."""
+    from celerp.accounting_roles import catalog_refusal
+
+    return catalog_refusal(f"exchange.unreadable.what.{key}", **params)
 
 
 @dataclass(frozen=True)
@@ -182,13 +197,13 @@ def parse(data: bytes) -> Element:
     from defusedxml.ElementTree import fromstring
 
     if len(data) > MAX_BYTES:
-        raise Unreadable(f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB.")
+        raise Unreadable("too_large", mb=MAX_BYTES // (1024 * 1024))
     try:
         return fromstring(data, forbid_dtd=True, forbid_entities=True, forbid_external=True)
     except DefusedXmlException:
-        raise Unreadable("The file declares a DTD, entities or external references, which are refused.") from None
+        raise Unreadable("dtd") from None
     except ParseError:
-        raise Unreadable("The file is not well-formed XML.") from None
+        raise Unreadable("not_xml") from None
 
 
 def amount(text: str | None, term: str) -> Decimal:
@@ -197,9 +212,9 @@ def amount(text: str | None, term: str) -> Decimal:
     try:
         value = Decimal((text or "").strip())
     except InvalidOperation:
-        raise Unreadable(f"{term} is not a number.") from None
+        raise Unreadable("not_number", term=term) from None
     if not value.is_finite():
-        raise Unreadable(f"{term} is not a number.")
+        raise Unreadable("not_number", term=term)
     return value
 
 
@@ -220,14 +235,14 @@ def _iso_date(value: str | None, term: str) -> None:
     try:
         date.fromisoformat(value or "")
     except ValueError:
-        raise Unreadable(f"{term} is not a date (YYYY-MM-DD).") from None
+        raise Unreadable("not_date", term=term) from None
     if len(value or "") != 10:
-        raise Unreadable(f"{term} is not a date (YYYY-MM-DD).")
+        raise Unreadable("not_date", term=term)
 
 
-def _close(term: str, stated: Decimal, computed: Decimal, tolerance: Decimal, what: str) -> None:
+def _close(term: str, stated: Decimal, computed: Decimal, tolerance: Decimal, what: dict) -> None:
     if abs(stated - computed) > tolerance:
-        raise Unreadable(f"{term} is {number(stated)} but {what} {number(computed)}.")
+        raise Unreadable("mismatch", term=term, stated=number(stated), what=what, computed=number(computed))
 
 
 def check(invoice: Invoice) -> None:
@@ -239,35 +254,34 @@ def check(invoice: Invoice) -> None:
     from celerp.services.money import currency_dp
 
     if len(invoice.number) > _MAX_NUMBER:
-        raise Unreadable(f"BT-1 is longer than {_MAX_NUMBER} characters.")
+        raise Unreadable("too_long", term="BT-1", max=_MAX_NUMBER)
     _iso_date(invoice.issue_date, "BT-2")
     if invoice.due_date is not None:
         _iso_date(invoice.due_date, "BT-9")
     if invoice.type_code not in (INVOICE, CREDIT_NOTE):
-        raise Unreadable(f"BT-3 is {invoice.type_code}: only an invoice (380) or a credit note (381) is imported.")
+        raise Unreadable("type_code", code=invoice.type_code)
     if invoice.currency not in CURRENCY_CODES:
-        raise Unreadable(f"BT-5 {invoice.currency} is not a currency code this app knows.")
+        raise Unreadable("currency", currency=invoice.currency)
     for term, party in (("BT-27", invoice.seller), ("BT-44", invoice.buyer)):
         if len(party.name) > _MAX_PARTY:
-            raise Unreadable(f"{term} is longer than {_MAX_PARTY} characters.")
+            raise Unreadable("too_long", term=term, max=_MAX_PARTY)
     seller_id = invoice.seller.tax_id
     if seller_id is not None and (len(seller_id) > _MAX_SELLER_ID or any(ord(c) < 32 for c in seller_id)):
-        raise Unreadable(f"BT-31 must be 1 to {_MAX_SELLER_ID} characters with no control characters.")
+        raise Unreadable("seller_id", max=_MAX_SELLER_ID)
 
     unit = Decimal(1).scaleb(-currency_dp(invoice.currency))
     taxable: dict[tuple[str, Decimal], Decimal] = {}
     for line in invoice.lines:
         if len(line.name) > _MAX_LINE_NAME:
-            raise Unreadable(f"BT-153 of line {line.id} is longer than {_MAX_LINE_NAME} characters.")
+            raise Unreadable("line_too_long", term="BT-153", line=line.id, max=_MAX_LINE_NAME)
         if not ZERO <= line.rate <= _HUNDRED:
-            raise Unreadable(f"BT-152 of line {line.id} is {number(line.rate)}: a rate is 0 to 100.")
+            raise Unreadable("line_rate", line=line.id, rate=number(line.rate))
         if line.charge:
-            raise Unreadable(f"BG-28 on line {line.id}: a line charge cannot be booked. Ask the sender to "
-                             "include it in the line price.")
+            raise Unreadable("line_charge", line=line.id)
         if line.base_quantity <= 0:
-            raise Unreadable(f"BT-149 of line {line.id} must be more than 0.")
+            raise Unreadable("line_base_quantity", line=line.id)
         _close("BT-131", line.net, line.quantity * line.price / line.base_quantity - (line.allowance or ZERO),
-               unit, f"line {line.id} quantity times price is")
+               unit, _what("line_price", line=line.id))
         key = (line.category, line.rate)
         taxable[key] = taxable.get(key, ZERO) + line.net
     tolerance = unit * len(invoice.lines)
@@ -277,20 +291,20 @@ def check(invoice: Invoice) -> None:
         key = (a.category, a.rate)
         taxable[key] = taxable.get(key, ZERO) + (a.amount if a.charge else -a.amount)
     _close("BT-106", invoice.line_total, sum((line.net for line in invoice.lines), ZERO), tolerance,
-           "the lines add up to")
-    _close("BT-107", invoice.allowance_total, allowances, tolerance, "the allowances (BG-20) add up to")
-    _close("BT-108", invoice.charge_total, charges, tolerance, "the charges (BG-21) add up to")
+           _what("lines"))
+    _close("BT-107", invoice.allowance_total, allowances, tolerance, _what("allowances"))
+    _close("BT-108", invoice.charge_total, charges, tolerance, _what("charges"))
     _close("BT-109", invoice.tax_exclusive, invoice.line_total - invoice.allowance_total + invoice.charge_total,
-           tolerance, "BT-106 - BT-107 + BT-108 is")
+           tolerance, _what("formula", formula="BT-106 - BT-107 + BT-108"))
     for sub in invoice.tax_subtotals:
         _close("BT-116", sub.taxable, taxable.get((sub.category, sub.rate), ZERO), tolerance,
-               f"the lines in category {sub.category} at {number(sub.rate)}% add up to")
-        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED, unit, f"{number(sub.rate)}% of BT-116 is")
+               _what("category", category=sub.category, rate=number(sub.rate)))
+        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED, unit, _what("rate_of_taxable", rate=number(sub.rate)))
     _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), tolerance,
-           "the tax breakdown (BT-117) adds up to")
-    _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, "BT-109 + BT-110 is")
+           _what("breakdown"))
+    _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, _what("formula", formula="BT-109 + BT-110"))
     _close("BT-115", invoice.payable, invoice.total - invoice.prepaid + invoice.rounding, tolerance,
-           "BT-112 - BT-113 + BT-114 is")
+           _what("formula", formula="BT-112 - BT-113 + BT-114"))
 
 
 def check_recomputed(invoice: Invoice, tax, total) -> None:
@@ -299,8 +313,8 @@ def check_recomputed(invoice: Invoice, tax, total) -> None:
     from celerp.services.money import currency_dp, to_decimal
 
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
-    _close("BT-110", invoice.tax_total, to_decimal(tax), tolerance, "the lines' VAT recomputes to")
-    _close("BT-112", invoice.total, to_decimal(total), tolerance, "the document recomputes to")
+    _close("BT-110", invoice.tax_total, to_decimal(tax), tolerance, _what("lines_vat"))
+    _close("BT-112", invoice.total, to_decimal(total), tolerance, _what("document"))
 
 
 def _tax(category: str, rate: Decimal) -> list[dict]:

@@ -899,7 +899,7 @@ async def import_einvoice(
         document = _sanitize_bundle_doc(en16931.to_document(invoice))
         en16931.check_recomputed(invoice, document.get("tax"), document.get("total"))
     except en16931.Unreadable as exc:
-        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=str(exc)))
+        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
     _purchase_codes(document, company_settings)
     seller = invoice.seller
     bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,

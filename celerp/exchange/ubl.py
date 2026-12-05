@@ -126,7 +126,7 @@ def _text(el: Element | None, path: str) -> str | None:
 def _required(el: Element | None, path: str, term: str) -> str:
     value = _text(el, path)
     if not value:
-        raise Unreadable(f"{term} is missing.")
+        raise Unreadable("missing", term=term)
     return value
 
 
@@ -142,7 +142,7 @@ def _read_party(root: Element, tag: str, name_term: str) -> Party:
     tax_id = _text(party, "cac:PartyTaxScheme/cbc:CompanyID") or _text(party, "cac:PartyIdentification/cbc:ID")
     name = _text(party, "cac:PartyLegalEntity/cbc:RegistrationName") or _text(party, "cac:PartyName/cbc:Name")
     if not name:
-        raise Unreadable(f"{name_term} is missing.")
+        raise Unreadable("missing", term=name_term)
     return Party(name, tax_id or None)
 
 
@@ -161,7 +161,7 @@ def from_root(root: Element) -> Invoice:
     """``read`` of a file already parsed (en16931.parse)."""
     kind = next((k for k in ("Invoice", "CreditNote") if root.tag == f"{{{_ROOT.format(kind=k)}}}{k}"), None)
     if kind is None:
-        raise Unreadable("The file is not a UBL Invoice or CreditNote.")
+        raise Unreadable("not_ubl")
     lines = []
     for el in _findall(root, f"cac:{kind}Line"):
         quantity_tag = "CreditedQuantity" if kind == "CreditNote" else "InvoicedQuantity"
@@ -176,7 +176,7 @@ def from_root(root: Element) -> Invoice:
             allowance=next((a[1] for a in line_ac if not a[0]), None),
             charge=next((a[1] for a in line_ac if a[0]), None)))
     if not lines:
-        raise Unreadable("BG-25 is missing: the invoice has no lines.")
+        raise Unreadable("no_lines")
     allowances = tuple(AllowanceCharge(*_read_allowance(ac, ("BT-92", "BT-95", "BT-96")))
                        for ac in _findall(root, "cac:AllowanceCharge"))
     tax_total = _find(root, "cac:TaxTotal")
@@ -187,7 +187,7 @@ def from_root(root: Element) -> Invoice:
         for sub in (_findall(tax_total, "cac:TaxSubtotal") if tax_total is not None else []))
     sums = _find(root, "cac:LegalMonetaryTotal")
     if sums is None:
-        raise Unreadable("BG-22 is missing.")
+        raise Unreadable("missing", term="BG-22")
     due = _text(root, "cbc:DueDate") or _text(root, "cac:PaymentMeans/cbc:PaymentDueDate")
     return Invoice(
         number=_required(root, "cbc:ID", "BT-1"), issue_date=_required(root, "cbc:IssueDate", "BT-2"),

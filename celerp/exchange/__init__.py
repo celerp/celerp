@@ -17,4 +17,4 @@ def read(data: bytes) -> Invoice:
         return cii.from_root(root)
     if root.tag.endswith(("}Invoice", "}CreditNote")):
         return ubl.from_root(root)
-    raise Unreadable("The file is not a UBL Invoice, UBL CreditNote or CII CrossIndustryInvoice.")
+    raise Unreadable("not_einvoice")

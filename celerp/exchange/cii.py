@@ -121,7 +121,7 @@ def _text(el: Element | None, path: str) -> str | None:
 def _required(el: Element | None, path: str, term: str) -> str:
     value = _text(el, path)
     if not value:
-        raise Unreadable(f"{term} is missing.")
+        raise Unreadable("missing", term=term)
     return value
 
 
@@ -147,7 +147,7 @@ def _read_allowance(el: Element) -> tuple[bool, Decimal, str, Decimal]:
 def _read_party(el: Element | None, name_term: str) -> Party:
     name = _text(el, "ram:Name")
     if not name:
-        raise Unreadable(f"{name_term} is missing.")
+        raise Unreadable("missing", term=name_term)
     return Party(name, _text(el, "ram:SpecifiedTaxRegistration/ram:ID") or None)
 
 
@@ -159,11 +159,11 @@ def read(data: bytes) -> Invoice:
 def from_root(root: Element) -> Invoice:
     """``read`` of a file already parsed (en16931.parse)."""
     if root.tag != _q("rsm:CrossIndustryInvoice"):
-        raise Unreadable("The file is not a CII CrossIndustryInvoice.")
+        raise Unreadable("not_cii")
     head = root.find(_q("rsm:ExchangedDocument"))
     trade = root.find(_q("rsm:SupplyChainTradeTransaction"))
     if head is None or trade is None:
-        raise Unreadable("BT-1 is missing.")
+        raise Unreadable("missing", term="BT-1")
     lines = []
     for item in trade.findall(_q("ram:IncludedSupplyChainTradeLineItem")):
         settlement = item.find(_q("ram:SpecifiedLineTradeSettlement"))
@@ -183,12 +183,12 @@ def from_root(root: Element) -> Invoice:
             allowance=next((a[1] for a in line_ac if not a[0]), None),
             charge=next((a[1] for a in line_ac if a[0]), None)))
     if not lines:
-        raise Unreadable("BG-25 is missing: the invoice has no lines.")
+        raise Unreadable("no_lines")
     agreement = trade.find(_q("ram:ApplicableHeaderTradeAgreement"))
     settlement = trade.find(_q("ram:ApplicableHeaderTradeSettlement"))
     sums = settlement.find(_q("ram:SpecifiedTradeSettlementHeaderMonetarySummation")) if settlement is not None else None
     if sums is None:
-        raise Unreadable("BG-22 is missing.")
+        raise Unreadable("missing", term="BG-22")
     return Invoice(
         number=_required(head, "ram:ID", "BT-1"),
         issue_date=_iso(_required(head, "ram:IssueDateTime/udt:DateTimeString", "BT-2")),

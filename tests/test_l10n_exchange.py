@@ -110,6 +110,22 @@ async def _import(client, auth, data: bytes, name: str = "invoice.xml"):
                              files={"file": (name, data, "application/xml")})
 
 
+def _refused_with_keyed_reason(r) -> str:
+    """A 422 import refusal whose reason is a catalog message (with any nested message in it),
+    so every part of it reads in the reader's language; returns the reason's key."""
+    from ui.i18n import t
+
+    assert r.status_code == 422, r.text
+    reason = r.json()["detail"]["params"]["reason"]
+    stack = [reason]
+    while stack:
+        part = stack.pop()
+        assert isinstance(part, dict) and part["message_key"].startswith("exchange.unreadable."), r.text
+        assert t(part["message_key"], "en") != part["message_key"], part["message_key"]
+        stack.extend(v for v in part.get("params", {}).values() if isinstance(v, dict))
+    return reason["message_key"]
+
+
 async def _imported(client, auth, data: bytes) -> str:
     r = await _import(client, auth, data)
     assert r.status_code == 302, r.text
@@ -383,6 +399,7 @@ async def test_einvoice_terms_validated(client, session):
     for term, change in cases:
         r = await _import(client, auth, ubl(**change))
         assert r.status_code == 422 and term in r.text, (term, change, r.text)
+        _refused_with_keyed_reason(r)
     assert await _received(client, auth) == []
 
     # Folded terms: a line allowance is the line discount, document allowances and charges become
@@ -431,6 +448,7 @@ async def test_malformed_xml_refused_and_entities_blocked(client, session):
         r = await _import(client, auth, data)
         assert r.status_code == 422, (name, r.status_code, r.text[:300])
         assert "root:" not in r.text and "boom" not in r.text, name
+        _refused_with_keyed_reason(r)
     assert await _received(client, auth) == []
     docs = ok(await client.get("/docs", headers=auth["headers"]))
     assert not (docs.get("items") if isinstance(docs, dict) else docs)
