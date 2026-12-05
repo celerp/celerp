@@ -278,8 +278,9 @@ SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD})
 
 def _server_only_refusal(data) -> dict | None:
     """The refusal naming the server-only fields ``data`` sends, None when it sends none."""
-    sent = sorted(SERVER_ONLY_FIELDS & data.keys()) if isinstance(data, dict) else []
-    return catalog_refusal("documents.err_server_only_fields", fields=", ".join(sent)) if sent else None
+    if sent := sorted(SERVER_ONLY_FIELDS & data.keys()) if isinstance(data, dict) else []:
+        return catalog_refusal("documents.err_server_only_fields", fields=", ".join(sent))
+    return None
 
 
 def _doc_state_payload(data):
