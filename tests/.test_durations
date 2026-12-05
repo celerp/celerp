@@ -32807,5 +32807,10 @@
     "tests/test_ui.py::TestInventoryItemDetailFixes::test_a_quantity_with_a_picked_sell_unit_refused_reopens_with_the_unit[notanumber-None]": 0.011221680790185928,
     "tests/test_ui.py::TestInventoryItemDetailFixes::test_a_sell_unit_change_redraws_the_weight_and_pieces_cells[data0]": 0.01004251791164279,
     "tests/test_ui.py::TestInventoryItemDetailFixes::test_a_sell_unit_change_redraws_the_weight_and_pieces_cells[data1]": 0.008913233876228333,
-    "tests/test_weight_sold_net_weight.py::test_a_weight_recorded_on_a_custom_unit_survives_every_change_and_a_replay": 0.17330005718395114
+    "tests/test_weight_sold_net_weight.py::test_a_weight_recorded_on_a_custom_unit_survives_every_change_and_a_replay": 0.17330005718395114,
+    "tests/test_weight_unresolved_seal.py::test_a_merge_of_a_lot_keeping_grams_with_one_weighed_in_carats_is_refused": 0.8152038329280913,
+    "tests/test_weight_unresolved_seal.py::test_a_merge_sums_a_weight_its_sources_keep_in_another_unit": 0.4240795692894608,
+    "tests/test_weight_unresolved_seal.py::test_a_merge_sums_weights_recorded_in_one_unit": 0.2617635219357908,
+    "tests/test_weight_unresolved_seal.py::test_a_part_carved_off_a_lot_keeps_its_weight_held_in_another_unit": 0.20934757799841464,
+    "tests/test_weight_unresolved_seal.py::test_stock_added_to_a_lot_keeps_its_weight_held_in_another_unit": 0.12790880422107875
 }
