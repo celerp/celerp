@@ -469,6 +469,15 @@ def refusal_detail(exc: Exception):
     return exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Text) else str(exc)
 
 
+def named_refusal(exc: Exception) -> dict | None:
+    """The keyed refusal with a way out (``fix``) that ``exc`` carries, else None: a condition
+    the person can clear (a period lock over the date, an account to set up). A place that
+    answers refusals with its own code passes this one through, so the person reads the real
+    reason and its way out; only an unnamed refusal falls back to that place's own code."""
+    detail = refusal_detail(exc)
+    return detail if isinstance(detail, dict) and detail.get("message_key") and detail.get("fix") else None
+
+
 @contextmanager
 def refusals_as(listed: type[KeyedRefusal]):
     """A refusal raised inside becomes ``listed`` with its key (an unkeyed one under the

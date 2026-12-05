@@ -999,3 +999,81 @@ async def test_a_refund_applied_while_stripe_reverses_it_is_taken_back_where_it_
     assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0.0, 0.0]
     assert (await _unmatched(co))["refunds"] == []
 
+
+
+_NAMED = {"message": "Set up the deposit account first.", "message_key": "pay.err_no_deposit_account", "params": {},
+          "fix": {"href": "/settings/accounting", "label_key": "nav.settings"}}
+
+
+async def _kept_refund_waiting(co) -> None:
+    from celerp.services.payments import receive_payment, receive_refund
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+
+async def _kept_refund_applied(co) -> None:
+    await _kept_refund_waiting(co)
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+
+
+# door -> (state before, the request, the inner write the door's refusals come from, the door's own reason)
+_REMAP_DOORS = {
+    "refund_apply": (_kept_refund_waiting, lambda co: _apply(co, "re_open", "doc:stripe:invoice:in_a"),
+                     "record_stripe_refund", "pay.unmatched_refund_refused"),
+    "refund_unapply": (_kept_refund_applied, lambda co: _apply(co, "re_open", None),
+                       "record_stripe_refund", "pay.unmatched_refund_refused"),
+    "record_share": (_recorded_share_on_a_sharing_invoice, lambda co: co.api.post(
+        "/payments/unmatched/record", headers=co.headers,
+        json={"reference": "pi_split:in_a", "entity_id": "doc:stripe:invoice:in_c"}),
+        "record_stripe_payment", "pay.unmatched_refused_refused"),
+}
+
+
+async def _remap_state(co) -> tuple:
+    docs = [await doc_of(co, i) for i in ("in_a", "in_b", "in_c")]
+    return (await _unmatched(co))["items"], [d and (d["amount_outstanding"], d.get("payments")) for d in docs]
+
+
+@pytest.mark.parametrize("condition", ["period_lock", "named_4xx", "unnamed_4xx"])
+@pytest.mark.parametrize("door", sorted(_REMAP_DOORS))
+async def test_a_refusal_naming_its_way_out_reaches_the_person_through_the_unmatched_payment_doors(
+        stripe_company, monkeypatch, door, condition):
+    """An invoice that refuses a kept refund or an unmatched payment for a reason the person can
+    clear (a period lock over the date, another refusal naming its way out) answers with that
+    reason and its way out, nothing changed; only a refusal naming no way out reads as the
+    door's own. Once the condition is cleared the same request lands."""
+    import celerp_docs.routes_payments as rp
+    from fastapi import HTTPException
+    from test_helpers import mark_running
+    co = stripe_company
+    setup, request, inner, own = _REMAP_DOORS[door]
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    await setup(co)
+    if condition == "period_lock":
+        r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": "2099-12-31"})
+        assert r.status_code == 200, r.text
+        key, way = "error.period_locked", "period-lock"
+    else:
+        named = condition == "named_4xx"
+        detail = _NAMED if named else {k: v for k, v in _NAMED.items() if k != "fix"}
+
+        def refuse(*a, **k):
+            raise HTTPException(status_code=422, detail=detail)
+        real = getattr(rp, inner)
+        monkeypatch.setattr(rp, inner, refuse)
+        key, way = (_NAMED["message_key"], _NAMED["fix"]["href"]) if named else (own, None)
+    before = await _remap_state(co)
+    r = await request(co)
+    assert r.status_code == 409, r.text
+    body = r.json()["detail"]
+    assert body["message_key"] == key, body
+    assert (way is None and "fix" not in body) or way in str(body.get("fix")), body
+    assert await _remap_state(co) == before
+    if condition == "period_lock":
+        r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": None})
+        assert r.status_code == 200, r.text
+    else:
+        monkeypatch.setattr(rp, inner, real)
+    r = await request(co)
+    assert r.status_code == 200, r.text

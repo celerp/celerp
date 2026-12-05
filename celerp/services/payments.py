@@ -28,7 +28,7 @@ from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, 
 from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
 from celerp.services.money import round_money, to_decimal
 from ui.i18n import t
-from celerp.accounting_roles import Refused
+from celerp.accounting_roles import Refused, named_refusal
 
 log = logging.getLogger(__name__)
 
@@ -1601,11 +1601,13 @@ async def unmatched_payments(session) -> list[UnmatchedPayment]:
 
 class UnmatchedRefused(Exception):
     """Why an unmatched payment cannot be recorded on the chosen invoice: the *reason*
-    names the message ``pay.unmatched_refused_<reason>``."""
+    names the message ``pay.unmatched_refused_<reason>``; *named* is the refusal the invoice
+    answered with when it names its own way out (named_refusal), which the person reads
+    instead."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, named: dict | None = None):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.named = reason, named
 
 
 async def unmatched_payment(session, reference: str) -> UnmatchedPayment | None:
@@ -1695,7 +1697,7 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
                   getattr(exc, "detail", exc))
         detail = getattr(exc, "detail", None)
         raise UnmatchedRefused(detail.get("reason") or "refused" if isinstance(detail, dict)
-                               else "refused") from None
+                               else "refused", named_refusal(exc)) from None
     kept.recorded_company, kept.recorded_document = str(company_id), entity_id
     await session.flush()
     origin = (kept.former_company, kept.document)
@@ -1904,7 +1906,8 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     invoice *entity_id* under the person's current application, from each part of its
     payment the invoice holds in turn (_person_refund_pieces), on the books each part was
     recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
-    "refund_refused" with nothing changed when the invoice is gone or cannot take it."""
+    "refund_refused" with nothing changed when the invoice is gone or cannot take it (with the
+    invoice's own refusal when it names a way out, a period lock over the date)."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
@@ -1929,7 +1932,7 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
         if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
             raise
         log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
-        raise UnmatchedRefused("refund_refused") from None
+        raise UnmatchedRefused("refund_refused", named_refusal(exc)) from None
 
 
 async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int,

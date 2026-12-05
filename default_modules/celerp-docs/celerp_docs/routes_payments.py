@@ -196,7 +196,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     try:
         await pay.refuse_in_opening(session, company_id, paid_at)
     except pay.UnmatchedRefused as exc:
-        raise _unmatched_refused(exc.reason) from None
+        raise _unmatched_refused(exc) from None
     try:
         amount = pay.from_stripe_amount(amount_minor, currency)
     except Refused as exc:
@@ -618,8 +618,11 @@ class UnmatchedRecordBody(BaseModel):
 _UNMATCHED_RECORDERS = [Depends(require_install_owner), require_permission("record_payments")]
 
 
-def _unmatched_refused(reason: str) -> HTTPException:
-    return HTTPException(status_code=409, detail={**catalog_refusal(UNMATCHED_REFUSALS[reason]), "reason": reason})
+def _unmatched_refused(refused: pay.UnmatchedRefused) -> HTTPException:
+    """The answer to ``refused``: the invoice's own refusal when it names a way out, else the
+    unmatched list's message for its reason."""
+    named = refused.named or catalog_refusal(UNMATCHED_REFUSALS[refused.reason])
+    return HTTPException(status_code=409, detail={**named, "reason": refused.reason})
 
 
 @router.get("/payments/unmatched/invoices", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True}, summary="List the invoices an unmatched online payment can be recorded on.")
@@ -630,11 +633,11 @@ async def payments_unmatched_invoices(reference: str, company_id=Depends(get_cur
     (``unmatched_refusal``), by reference."""
     kept = await pay.unmatched_payment(session, reference)
     if kept is None:
-        raise _unmatched_refused("gone")
+        raise _unmatched_refused(pay.UnmatchedRefused("gone"))
     try:
         await pay.refuse_other_company(session, kept, company_id)
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     amount = pay.unmatched_amount(kept)
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
@@ -655,7 +658,7 @@ async def payments_unmatched_record(body: UnmatchedRecordBody, company_id=Depend
     try:
         await pay.record_unmatched_payment(session, company_id, body.reference, body.entity_id)
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     await session.commit()
     return {"reference": body.reference, "entity_id": body.entity_id}
 
@@ -675,7 +678,7 @@ async def payments_unmatched_paid_date(body: UnmatchedPaidDateBody, company_id=D
     try:
         await pay.set_unmatched_paid_date(session, company_id, body.reference, body.paid_on, str(user.id))
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     await session.commit()
     return {"reference": body.reference, "paid_on": body.paid_on.isoformat() if body.paid_on else None}
 
@@ -701,7 +704,7 @@ async def payments_unmatched_refund_invoices(refund_id: str, cycle: Count, compa
     try:
         kept = await pay.unmatched_refund(session, company_id, refund_id, cycle)
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_PAYABLE_TYPES)))).all()
@@ -720,7 +723,7 @@ async def payments_unmatched_refund_apply(body: UnmatchedRefundApplyBody, compan
     try:
         await pay.apply_unmatched_refund(session, company_id, body.refund_id, body.cycle, body.entity_id)
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     await session.commit()
     return {"refund_id": body.refund_id, "cycle": body.cycle, "entity_id": body.entity_id}
 
@@ -734,7 +737,7 @@ async def payments_unmatched_refund_unapply(body: UnmatchedRefundBody, company_i
     try:
         await pay.unapply_unmatched_refund(session, company_id, body.refund_id, body.cycle)
     except pay.UnmatchedRefused as refused:
-        raise _unmatched_refused(refused.reason) from None
+        raise _unmatched_refused(refused) from None
     await session.commit()
     return {"refund_id": body.refund_id, "cycle": body.cycle}
 
