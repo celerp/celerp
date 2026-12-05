@@ -23,6 +23,8 @@ _PRICE_PLACES = Decimal("0.000001")
 # A tax snapshot's category as its VAT category code (UNCL 5305, BT-151).
 _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", "out_of_scope": "O",
                    "reverse_charge": "AE", "self_assessed_import": "K"}
+# A VAT category code as the tax snapshot's category a received document keeps (S as standard).
+_CATEGORY_NAMES = {code: name for name, code in reversed(_CATEGORY_CODES.items())}
 
 
 class Unreadable(ValueError):
@@ -184,11 +186,10 @@ def from_document(doc: dict) -> Invoice:
             group[1] += part_tax
             allowed[(part_category, part_rate)] = allowed.get((part_category, part_rate), ZERO) + part_net - part_taxable
     allowances = [AllowanceCharge(False, amount, *key) for key, amount in allowed.items() if amount > 0]
-    first = (lines[0].category, lines[0].rate) if lines else ("Z", ZERO)
     shipping = money(doc.get("shipping"))
     if shipping:
         category, rate, tax, fraction = _vat(doc.get("shipping_taxes"))
-        key = (category, rate) if doc.get("shipping_taxes") else first
+        key = (category, rate)
         taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
             if part:
@@ -360,8 +361,11 @@ def check_recomputed(invoice: Invoice, document: dict) -> None:
 
 
 def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> list[dict]:
+    """The tax snapshot of a received VAT group: its rate and its category, a 0% group too, so
+    the document books each group as stated (from_document reads the same group back)."""
     share = {} if base_fraction is None else {"base_fraction": float(base_fraction)}
-    return [{"code": category, "rate": float(rate), **share}] if rate else []
+    named = {"category": _CATEGORY_NAMES[category]} if category in _CATEGORY_NAMES else {}
+    return [{"code": category, "rate": float(rate), **named, **share}]
 
 
 def to_document(invoice: Invoice) -> dict:
@@ -369,9 +373,10 @@ def to_document(invoice: Invoice) -> dict:
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
     price per one unit (BT-146 over BT-149) with its allowance (BG-27) as the line discount, the
     document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
-    amount the seller states as paid (BT-113) as ``stated_paid``. The shipping takes the rate of its
-    charges; charges with no rate beside them are its untaxed share (base_fraction), as from_document
-    splits a shipping taxed on a share. Amounts are recomputed from this by whoever stores it, and
+    amount the seller states as paid (BT-113) as ``stated_paid``. Each line and the shipping keep
+    their VAT group, a 0% group with its category too. The shipping takes the group of its
+    charges; charges with no rate beside a rated one are its untaxed share (base_fraction), as
+    from_document splits a shipping taxed on a share. Amounts are recomputed from this by whoever stores it, and
     check_recomputed refuses a file whose groups the document cannot carry (charges at two rates,
     allowances not spread over the lines)."""
     lines = []
@@ -387,9 +392,10 @@ def to_document(invoice: Invoice) -> dict:
     for a in invoice.allowances:
         if a.charge:
             charges[(a.category, a.rate)] = charges.get((a.category, a.rate), ZERO) + a.amount
-    rated = next(((key, amount) for key, amount in charges.items() if key[1]), None)
+    key = next((key for key in charges if key[1]), next(iter(charges), None))
     total = invoice.charge_total
-    shipping_taxes = _tax(*rated[0], rated[1] / total if 0 < rated[1] < total else None) if rated else []
+    taxed = charges.get(key, ZERO)
+    shipping_taxes = _tax(*key, taxed / total if key[1] and 0 < taxed < total else None) if key else []
     return {
         "doc_type": "credit_note" if invoice.type_code == CREDIT_NOTE else "invoice",
         "ref_id": invoice.number, "issue_date": invoice.issue_date, "due_date": invoice.due_date,

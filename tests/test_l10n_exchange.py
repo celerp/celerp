@@ -268,11 +268,11 @@ def test_discount_and_shipping_export_as_allowance_and_charge():
     plain = from_document(base)
     assert plain.allowances == () and taxable(plain) == {("S", 21): 100}
 
-    # Without its own tax the shipping takes the first line's category and rate.
+    # Without its own tax the shipping is its own untaxed group, never inside a line's group.
     both = from_document({**base, "discount_amount": 10, "shipping": 5})
     assert both.allowances == (AllowanceCharge(False, Decimal(10), "S", Decimal(21)),
-                               AllowanceCharge(True, Decimal(5), "S", Decimal(21)))
-    assert taxable(both) == {("S", 21): 95}
+                               AllowanceCharge(True, Decimal(5), "Z", Decimal(0)))
+    assert taxable(both) == {("S", 21): 90, ("Z", 0): 5}
 
     zero = [{"category": "zero", "rate": 0, "amount": "0"}]
     taxed = from_document({**base, "shipping": 5, "shipping_taxes": zero})
@@ -702,3 +702,61 @@ async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the
     assert _refused_with_keyed_reason(r) == "exchange.unreadable.mismatch"
     assert r.json()["detail"]["params"]["reason"]["params"]["term"] == "BT-116"
     assert await _received(client, auth) == []
+
+
+def _zero_codes() -> list[str]:
+    """Every VAT category code the writer emits other than S, read from the writer itself."""
+    from celerp.exchange.en16931 import _CATEGORY_CODES
+
+    return sorted(set(_CATEGORY_CODES.values()) - {"S"})
+
+
+@pytest.mark.parametrize("vat", _zero_codes())
+async def test_a_charge_at_0_percent_books_in_its_own_group_with_its_category(client, session, vat):
+    """A supplier's file with a 21% line and a document charge at 0% (zero-rated, exempt, out of
+    scope, reverse charge or import postage) is valid: it imports and books as stated, the charge
+    as shipping in its own 0% group that keeps its category, never in the line's group."""
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, Party, TaxSubtotal, check, to_document
+
+    d = Decimal
+    invoice = Invoice("SUP-0", "2026-10-05", "380", "EUR", Party("Proveedor SL", "ESB12345678"), Party("Buyer", None),
+                      (Line("1", d(1), d("100.00"), "A", "S", d(21), d("100.00")),),
+                      (TaxSubtotal("S", d(21), d("100.00"), d("21.00")), TaxSubtotal(vat, d(0), d("10.00"), d("0.00"))),
+                      d("100.00"), d("110.00"), d("21.00"), d("131.00"), d("131.00"), due_date="2026-11-04",
+                      allowance_total=d(0), charge_total=d("10.00"), allowances=(AllowanceCharge(True, d("10.00"), vat, d(0)),))
+    check(invoice)
+    [read] = to_document(ubl_io.read(ubl_io.write(invoice)))["shipping_taxes"]
+    assert (read["rate"], read["category"]) == (0, _CATEGORY_NAMES[vat])
+    auth = await company(session)
+    booked = await _book(client, auth, await _imported(client, auth, ubl_io.write(invoice)))
+    assert (booked["tax"], booked["total"]) == (21.0, 131.0)
+    assert [tx["rate"] for tx in booked["shipping_taxes"]] == [0]
+
+
+_CATEGORY_NAMES = {"Z": "zero", "E": "exempt", "O": "out_of_scope", "AE": "reverse_charge", "K": "self_assessed_import"}
+
+
+@pytest.mark.parametrize("category", [None, "zero", "exempt", "out_of_scope", "reverse_charge", "self_assessed_import"])
+async def test_shipping_at_0_percent_exports_its_own_group_and_reimports(client, session, zz_modules, category):
+    """Shipping with a 0% code, or with no tax at all, beside a line at 12%: the export states the
+    shipping in its own 0% group (its category kept; Z with no tax), never inside the line's group,
+    and another company books the file back to the same tax and total."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("V12", 12)] + ([code("N0", 0, category=category)] if category else []))
+    shipping_taxes = [{"code_id": rows["N0"]["id"]}] if category else []
+    issued = await finalized(client, auth, await doc(client, auth, "invoice", [line(100, rows["V12"]["id"])], contact_id=cid,
+                                                     shipping=10, shipping_taxes=shipping_taxes))
+    assert (issued["tax"], issued["total"]) == (12.0, 122.0)
+    model = await _exported_matches_document(client, auth, issued)
+    vat = {None: "Z", **{v: k for k, v in _CATEGORY_NAMES.items()}}[category]
+    assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
+        ("S", Decimal(12), Decimal("100.00"), Decimal("12.00")), (vat, Decimal(0), Decimal("10.00"), Decimal("0.00"))}
+
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    booked = await _book(client, buyer, await _imported(client, buyer, (await _download(
+        client, auth, issued["id"], "ubl")).content))
+    assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
