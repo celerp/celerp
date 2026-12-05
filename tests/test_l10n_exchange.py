@@ -779,6 +779,7 @@ async def test_out_of_scope_shipping_beside_a_taxed_line_is_not_exported(client,
     r = await _download(client, auth, issued["id"], fmt)
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["message_key"] == "exchange.err_out_of_scope_mixed"
+    assert r.json()["detail"]["fix"]["href"] == f"/docs/{issued['id']}"
 
 
 async def test_untaxed_shipping_on_an_out_of_scope_invoice_exports_out_of_scope_only(client, session, zz_modules):

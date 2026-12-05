@@ -738,6 +738,23 @@ async def test_not_checked_refuses_governed_issue(client, session, monkeypatch, 
         assert (await post(client, plain, f"/docs/{plain_doc}/finalize")).status_code == 200
 
 
+async def test_governed_issue_of_an_out_of_scope_group_beside_another_is_refused(client, session, monkeypatch, data_dir):
+    """A governed issue whose module serializes an EN 16931 file is refused when the invoice states
+    an out-of-scope (O) group beside another group, which EN 16931 does not allow (BR-O-11): the
+    refusal names the way out and links the document, and the draft stays unnumbered."""
+    for _ in admit(monkeypatch, "celerp_l10n_zzph"):
+        auth, g, loc = await _setup(client, session)
+        rows = await codes(client, auth, [code("V12", 12), code("O0", 0, category="out_of_scope")])
+        doc_id = await _draft(client, auth, loc, [line(100.0, rows["V12"]["id"]), line(50.0, rows["O0"]["id"])])
+        detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "out_of_scope_mixed")
+        assert detail["message_key"] == "exchange.err_out_of_scope_mixed"
+        assert detail["params"]["next_step"] == f"/docs/{doc_id}"
+        assert await _ops(session, doc_id) == [] and (await get(client, auth, doc_id))["status"] == "draft"
+
+        only_o = await _draft(client, auth, loc, [line(50.0, rows["O0"]["id"])])
+        await _issue(client, auth, only_o)
+
+
 _CHECKED: list[tuple[str, dict]] = []
 
 

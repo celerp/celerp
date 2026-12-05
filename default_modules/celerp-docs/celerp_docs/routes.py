@@ -2165,7 +2165,7 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
         raise HTTPException(status_code=409, detail=catalog_refusal("exchange.err_issue_first"))
     invoice = from_document(doc)
     if mixes_out_of_scope(invoice):
-        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_out_of_scope_mixed"))
+        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_out_of_scope_mixed", doc_id=entity_id))
     xml = writer(invoice)
     if profile:
         xml = ask("invoice_serializer", profile, company.get("settings"), None, {"xml": xml, "format": suffix})
