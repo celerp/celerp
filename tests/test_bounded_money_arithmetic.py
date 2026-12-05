@@ -306,13 +306,27 @@ async def _undo_audit(client, session, h, cid, small, big):
     return await client.post(f"/lists/{await count({free: 1})}/adjust", headers=h)
 
 
-async def _revert_fulfilled(client, session, h, cid, small, big):
+async def _memo_of_lot(client, h, cid, small, cost_price=1.0) -> tuple[str, str]:
+    """A memo whose one line is a whole lot of ``small`` units."""
     from test_fulfillment import _create_item, _create_memo
 
     auth = {"headers": h, "company_id": cid}
     sku = f"RF-{uuid.uuid4().hex[:6]}"
-    item = await _create_item(client, auth, sku, small, cost_price=1.0)
-    doc = await _create_memo(client, auth, [{"sku": sku, "name": sku, "quantity": small, "unit_price": 1.0, "entity_id": item}])
+    item = await _create_item(client, auth, sku, small, cost_price=cost_price)
+    return await _create_memo(client, auth, [{"sku": sku, "name": sku, "quantity": small, "unit_price": 1.0,
+                                              "entity_id": item}]), item
+
+
+async def _fulfil_whole(client, session, h, cid, small, big):
+    """A memo an older release stored for a whole lot counted past the bound (costed under it),
+    shipped: the quantity shipped is the line's."""
+    doc, item = await _memo_of_lot(client, h, cid, small, cost_price=0.5)
+    await _carried(session, cid, small, big)
+    return await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
+
+
+async def _revert_fulfilled(client, session, h, cid, small, big):
+    doc, item = await _memo_of_lot(client, h, cid, small)
     r = await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
     assert r.status_code == 200, r.text
     await _carried(session, cid, small, big)
@@ -457,6 +471,7 @@ CARRIED_REVERSALS = {
     "doc.payment.deleted": _delete_payment,
     "doc.payment.refund_reversed": _reverse_refund,
     "doc.supplier_return_undone": _undo_supplier_return,
+    "item.fulfilled": _fulfil_whole,
     "item.fulfillment_reversed": _revert_fulfilled,
     "item.pricing.set": _reprice,
     "item.split": _split_weighed,

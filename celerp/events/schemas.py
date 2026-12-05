@@ -221,7 +221,7 @@ class ItemLandedCostAllocated(BaseModel):
 
 class ItemFulfilled(BaseModel):
     source_doc_id: str
-    quantity_fulfilled: FiniteFloat
+    quantity_fulfilled: LineFigure
     fulfilled_by: str
 
 
