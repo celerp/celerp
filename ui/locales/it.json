@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Nulla è stato sincronizzato con {service}: {reason}",
   "firm_view.err_invalid_sync": "Seleziona uno stato di sincronizzazione: Attivato, Disattivato, Con errori o Chiave in scadenza.",
   "migration.err_scan_expired": "Questa scansione è scaduta. Carica nuovamente il file.",
+  "migration.err_scan_not_read": "Celerp non è riuscito a leggere questa scansione dal disco in questo momento. È conservata; riprova tra un momento.",
   "migration.err_scan_busy": "La scansione è in fase di aggiornamento. Riprova tra un attimo.",
   "migration.err_source_file_missing": "Il file caricato per questa migrazione non è presente. Scartalo e caricalo di nuovo.",
   "inventory.err_merge_stale": "L'unione o i suoi articoli sono cambiati dall'ultima revisione. Rivedi nuovamente l'unione.",

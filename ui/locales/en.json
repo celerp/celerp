@@ -8281,6 +8281,7 @@
   "connectors.err_sync_refused": "Nothing was synced with {service}: {reason}",
   "firm_view.err_invalid_sync": "Choose a sync status: On, Off, Failing or Key expiring.",
   "migration.err_scan_expired": "This scan has expired. Upload the file again.",
+  "migration.err_scan_not_read": "Celerp couldn't read this scan from disk just now. It is kept; try again in a moment.",
   "migration.err_scan_busy": "This scan is being updated. Try again in a moment.",
   "migration.err_source_file_missing": "The uploaded file for this migration is missing. Discard it and upload the file again.",
   "inventory.err_merge_stale": "The merge or its items changed since it was reviewed. Review the merge again.",

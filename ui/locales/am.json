@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "ከ{service} ጋር ምንም አልተመሳሰለም፦ {reason}",
   "firm_view.err_invalid_sync": "የማመሳሰል ሁኔታ ይምረጡ፦ በርቷል፣ ጠፍቷል፣ እየተሳካ አይደለም ወይም ቁልፉ ሊያበቃ ነው።",
   "migration.err_scan_expired": "ይህ ቅኝት ጊዜው አልፎበታል። ፋይሉን እንደገና ይስቀሉ።",
+  "migration.err_scan_not_read": "Celerp ይህን ቅኝት አሁን ከዲስክ ማንበብ አልቻለም። ቅኝቱ ተቀምጧል፤ ከጥቂት ጊዜ በኋላ እንደገና ይሞክሩ።",
   "migration.err_scan_busy": "ይህ ቅኝት እየተዘመነ ነው። ከጥቂት ጊዜ በኋላ እንደገና ይሞክሩ።",
   "migration.err_source_file_missing": "ለዚህ ፍልሰት የተሰቀለው ፋይል ጠፍቷል። ይጣሉት እና ፋይሉን እንደገና ይስቀሉት።",
   "inventory.err_merge_stale": "ውህደቱ ወይም እቃዎቹ ከተገመገሙ በኋላ ተለውጠዋል። ውህደቱን እንደገና ይገምግሙ።",

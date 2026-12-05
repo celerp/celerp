@@ -64,6 +64,7 @@ MAX_SEVERAL_FILES = 50                # a Move several companies upload: one fil
 MAX_AGGREGATE_BYTES = 2 * 1024**3
 
 EXPIRED = "migration.err_scan_expired"
+NOT_READ = "migration.err_scan_not_read"
 BUSY = "migration.err_scan_busy"
 STORE_FAILED = "migration.err_store_failed"
 CHOOSE_FILE = "migration.choose_file"
@@ -84,6 +85,9 @@ def is_fetched(key: str) -> bool:
 # A Xero fetch runs for up to 30 days before it closes itself, and the read it finishes is
 # kept as long, from the moment it is recorded, unless it is moved in or discarded first.
 RESERVED_TTL_SECONDS = 30 * 24 * 3600
+# The longest any scan is kept: a scan whose record cannot be read is kept this long from its
+# last write, and the browser keeps the scan's token as long.
+LONGEST_TTL_SECONDS = max(SCAN_TTL_SECONDS, SEVERAL_TTL_SECONDS, RESERVED_TTL_SECONDS)
 _RESERVED = "reserved.json"
 _PARTS = "parts"
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -713,7 +717,12 @@ def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
     try:
         data = json.loads((directory / "scan.json").read_text())
         session = _session_from_json(token, directory, data)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except FileNotFoundError as exc:
+        _discard(directory)
+        raise ScanStoreError(410, t(EXPIRED)) from exc
+    except OSError as exc:  # the disk did not answer: the scan is kept for a later try
+        raise ScanStoreError(503, t(NOT_READ)) from exc
+    except (ValueError, KeyError, TypeError) as exc:
         _discard(directory)
         raise ScanStoreError(410, t(EXPIRED)) from exc
     if data["owner"] != owner_json(owner):
@@ -730,11 +739,14 @@ def load_scan(token: str, *, owner: ScanOwner) -> ScanSession:
 
 def kept_until(token: str | None) -> datetime | None:
     """When the recorded scan under *token* expires, while it is still kept (not moved in,
-    discarded or expired); None once it is not."""
+    discarded or expired); None once it is not. A record the disk does not answer for is
+    refused as not read, never taken for one that is gone."""
     try:
         expires_at = float(json.loads((_directory(token) / "scan.json").read_text())["expires_at"])
-    except (ScanStoreError, OSError, ValueError, KeyError, TypeError):
+    except (ScanStoreError, FileNotFoundError, ValueError, KeyError, TypeError):
         return None
+    except OSError as exc:
+        raise ScanStoreError(503, t(NOT_READ)) from exc
     return datetime.fromtimestamp(expires_at, timezone.utc) if expires_at > _now() else None
 
 
@@ -853,8 +865,19 @@ def delete_scan(token: str) -> None:
         _discard(_scans_root() / token)
 
 
+def _older_than(directory: Path, seconds: int, now: float) -> bool:
+    """Whether *directory* was last written more than *seconds* ago; one that cannot be
+    looked at is not."""
+    try:
+        return directory.stat().st_mtime + seconds <= now
+    except OSError:
+        return False
+
+
 def purge_expired() -> int:
-    """Delete expired or unreadable scans; an upload still being written is left alone."""
+    """Delete expired scans. A scan whose record cannot be read, or an upload still being
+    written, is let go only once its directory is older than any scan is kept
+    (``LONGEST_TTL_SECONDS``), so no kept scan is deleted for a record read that failed."""
     root = _scans_root()
     if not root.exists():
         return 0
@@ -862,16 +885,14 @@ def purge_expired() -> int:
     now = _now()
     for directory in root.iterdir():
         try:
-            expired = float(json.loads((directory / "scan.json").read_text())["expires_at"]) <= now
-        except FileNotFoundError:
             try:
-                expired = float(json.loads((directory / _RESERVED).read_text())["expires_at"]) <= now
+                expired = float(json.loads((directory / "scan.json").read_text())["expires_at"]) <= now
             except FileNotFoundError:
-                expired = directory.stat().st_mtime + SCAN_TTL_SECONDS <= now
-            except (OSError, ValueError, KeyError, TypeError):
-                expired = True
+                expired = float(json.loads((directory / _RESERVED).read_text())["expires_at"]) <= now
+        except FileNotFoundError:
+            expired = _older_than(directory, SCAN_TTL_SECONDS, now)
         except (OSError, ValueError, KeyError, TypeError):
-            expired = True
+            expired = _older_than(directory, LONGEST_TTL_SECONDS, now)
         if expired:
             _discard(directory)
             purged += 1

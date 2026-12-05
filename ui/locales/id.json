@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Tidak ada yang disinkronkan dengan {service}: {reason}",
   "firm_view.err_invalid_sync": "Pilih status sinkronisasi: Aktif, Nonaktif, Gagal, atau Kunci akan kedaluwarsa.",
   "migration.err_scan_expired": "Pemindaian ini telah kedaluwarsa. Unggah berkas lagi.",
+  "migration.err_scan_not_read": "Celerp tidak dapat membaca pemindaian ini dari disk saat ini. Pemindaian tetap disimpan; coba lagi sebentar lagi.",
   "migration.err_scan_busy": "Pemindaian ini sedang diperbarui. Coba lagi sebentar lagi.",
   "migration.err_source_file_missing": "Berkas yang diunggah untuk migrasi ini hilang. Buang berkas tersebut dan unggah kembali.",
   "inventory.err_merge_stale": "Penggabungan atau barang-barang di dalamnya telah berubah sejak terakhir kali ditinjau. Tinjau kembali penggabungan tersebut.",

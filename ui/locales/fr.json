@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Aucune synchronisation n'a été effectuée avec {service}: {reason}",
   "firm_view.err_invalid_sync": "Choisissez un statut de synchronisation : Activée, Désactivée, En échec ou Clé bientôt expirée.",
   "migration.err_scan_expired": "Cette analyse a expiré. Veuillez importer à nouveau le fichier.",
+  "migration.err_scan_not_read": "Celerp n'a pas pu lire cette analyse sur le disque pour le moment. Elle est conservée ; réessayez dans un instant.",
   "migration.err_scan_busy": "Cette analyse est en cours de mise à jour. Veuillez réessayer dans quelques instants.",
   "migration.err_source_file_missing": "Le fichier importé pour cette migration est manquant. Veuillez l'écarter et importer à nouveau le fichier.",
   "inventory.err_merge_stale": "La fusion ou ses articles ont été modifiés depuis sa dernière vérification. Veuillez vérifier à nouveau la fusion.",

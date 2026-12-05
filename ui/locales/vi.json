@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Không có gì được đồng bộ hóa với {service}: {reason}",
   "firm_view.err_invalid_sync": "Chọn trạng thái đồng bộ: Bật, Tắt, Đang lỗi hoặc Khóa sắp hết hạn.",
   "migration.err_scan_expired": "Quá trình quét này đã hết hạn. Vui lòng tải lại tệp.",
+  "migration.err_scan_not_read": "Celerp chưa thể đọc bản quét này từ ổ đĩa lúc này. Bản quét vẫn được giữ lại; vui lòng thử lại sau giây lát.",
   "migration.err_scan_busy": "Quá trình quét đang được cập nhật. Vui lòng thử lại sau một lát.",
   "migration.err_source_file_missing": "Tệp đã tải lên cho quá trình di chuyển này bị thiếu. Hãy xóa tệp đó và tải lại lên.",
   "inventory.err_merge_stale": "Việc hợp nhất hoặc các mục trong đó đã thay đổi kể từ lần xem xét trước. Hãy xem xét lại việc hợp nhất.",

@@ -743,6 +743,8 @@ async def test_source_selection_offers_source_request_link(ui, router, fake_api,
     assert token in fake_api.scans
     assert "HttpOnly" in header and re.search(r"SameSite=strict", header, re.I)
     assert "Path=/setup/migrate" in header
+    from celerp.services.migration_scan_store import LONGEST_TTL_SECONDS
+    assert f"Max-Age={LONGEST_TTL_SECONDS}" in header  # the cookie outlives every scan the store keeps
     assert token not in r.headers["location"]
     ui.cookies.set(SCAN_COOKIE, token)
 

@@ -2450,8 +2450,7 @@ async def test_xero_snapshot_finished_read_outlives_every_expiry_on_its_path(
         return httpx.Response(404, json={"detail": "not found"})
     monkeypatch.setattr(cloud_entitlement, "authenticated_request", relay_forgot)
     finished = time.time()
-    longest = max(store.SCAN_TTL_SECONDS, store.SEVERAL_TTL_SECONDS, store.RESERVED_TTL_SECONDS)
-    for aged in sorted({store.SCAN_TTL_SECONDS + 1, store.SEVERAL_TTL_SECONDS + 1, longest - 60}):
+    for aged in sorted({store.SCAN_TTL_SECONDS + 1, store.SEVERAL_TTL_SECONDS + 1, store.LONGEST_TTL_SECONDS - 60}):
         monkeypatch.setattr(store, "_now", lambda aged=aged: finished + aged)
         store.purge_expired()
         await fetching.advance(uuid.UUID(fetch_id), now=datetime.now(timezone.utc) + timedelta(seconds=aged))
@@ -2509,6 +2508,35 @@ async def test_xero_snapshot_start_on_a_finished_read_returns_it_until_moved_in_
     store.claim_for_run(second["scan_token"], run_id=uuid.uuid4(), stored_names=["artifact-1"])
     assert (await _view(real_client, fetch_id, headers))["scan_token"] is None
     assert (await real_client.post(BASE, headers=headers)).json()["status"] == "signing_in"
+
+
+async def test_xero_snapshot_start_while_a_finished_read_cannot_be_read_for_a_moment_keeps_it(
+        real_engine, real_client, relay, data_dir, monkeypatch):
+    """A start while the finished read's record cannot be read from disk for a moment is refused
+    as not read: no new sign-in replaces the read, and once the disk answers the start returns it."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and done["scan_token"], done
+    record = store._scans_root() / done["scan_token"] / "scan.json"
+    real_read_text = pathlib.Path.read_text
+
+    def record_unreadable(path, *args, **kwargs):
+        if path == record:
+            raise OSError(5, "Input/output error")
+        return real_read_text(path, *args, **kwargs)
+    creates = relay.creates()
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", record_unreadable)
+        refused = await real_client.post(BASE, headers=headers)
+    assert refused.status_code == 503 and refused.json()["detail"]["message_key"] == store.NOT_READ, refused.text
+    assert relay.creates() == creates
+    again = await real_client.post(BASE, headers=headers)
+    assert again.status_code == 200 and again.json() == done, again.text
+    assert store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).adapter_key == "xero"
 
 
 async def test_xero_snapshot_background_finish_keeps_a_file_the_owner_uploaded(

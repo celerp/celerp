@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "{service} と同期された項目はありません: {reason}",
   "firm_view.err_invalid_sync": "同期状態を選択してください: オン、オフ、失敗中、キーの期限切れ間近。",
   "migration.err_scan_expired": "このスキャンは期限切れです。ファイルを再度アップロードしてください。",
+  "migration.err_scan_not_read": "Celerp は今このスキャンをディスクから読み取れませんでした。スキャンは保持されています。しばらくしてからもう一度お試しください。",
   "migration.err_scan_busy": "スキャンを更新中です。しばらくしてからもう一度お試しください。",
   "migration.err_source_file_missing": "今回の移行のためにアップロードされたファイルが見つかりません。ファイルを破棄して、再度アップロードしてください。",
   "inventory.err_merge_stale": "マージの内容またはその構成要素が、前回のレビュー以降に変更されています。再度マージ内容を確認してください。",

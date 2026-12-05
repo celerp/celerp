@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Nada se sincronizó con {service}: {reason}",
   "firm_view.err_invalid_sync": "Seleccione un estado de sincronización: Activado, Desactivado, Fallido o Clave por vencer.",
   "migration.err_scan_expired": "Este escaneo ha caducado. Vuelva a subir el archivo.",
+  "migration.err_scan_not_read": "Celerp no pudo leer este escaneo del disco en este momento. Se conserva; vuelva a intentarlo en un momento.",
   "migration.err_scan_busy": "Este escaneo se está actualizando. Inténtelo de nuevo en un momento.",
   "migration.err_source_file_missing": "El archivo subido para esta migración no se encuentra disponible. Descártelo y vuelva a subirlo.",
   "inventory.err_merge_stale": "La fusión o sus artículos han cambiado desde su revisión. Revise la fusión de nuevo.",

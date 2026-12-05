@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Nada foi sincronizado com {service}: {reason}",
   "firm_view.err_invalid_sync": "Escolha um estado de sincronização: Ligado, Desligado, Com falhas ou Chave a expirar.",
   "migration.err_scan_expired": "Esta verificação expirou. Envie o arquivo novamente.",
+  "migration.err_scan_not_read": "O Celerp não conseguiu ler esta verificação do disco agora. Ela foi mantida; tente novamente em instantes.",
   "migration.err_scan_busy": "Esta verificação está sendo atualizada. Tente novamente em instantes.",
   "migration.err_source_file_missing": "O arquivo enviado para esta migração está faltando. Descarte-o e envie o arquivo novamente.",
   "inventory.err_merge_stale": "A mesclagem ou seus itens foram alterados desde a última revisão. Revise a mesclagem novamente.",

@@ -8255,6 +8255,7 @@
   "connectors.err_sync_refused": "Es wurde nichts mit {service} synchronisiert: {reason}",
   "firm_view.err_invalid_sync": "Wählen Sie einen Synchronisierungsstatus: Ein, Aus, Fehlerhaft oder Schlüssel läuft ab.",
   "migration.err_scan_expired": "Dieser Scan ist abgelaufen. Laden Sie die Datei erneut hoch.",
+  "migration.err_scan_not_read": "Celerp konnte diesen Scan gerade nicht von der Festplatte lesen. Er bleibt erhalten; versuchen Sie es gleich noch einmal.",
   "migration.err_scan_busy": "Dieser Scan wird aktualisiert. Bitte versuchen Sie es in einem Moment erneut.",
   "migration.err_source_file_missing": "Die für diese Migration hochgeladene Datei fehlt. Bitte verwerfen Sie sie und laden Sie die Datei erneut hoch.",
   "inventory.err_merge_stale": "Die Zusammenführung oder ihre Artikel haben sich seit der letzten Überprüfung geändert. Überprüfen Sie die Zusammenführung erneut.",

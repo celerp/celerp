@@ -371,6 +371,40 @@ async def test_reserved_scan_part_refused_past_the_cap_by_its_own_chunks(migrati
     assert sorted(p.name for p in (store._scans_root() / token / store._PARTS).iterdir()) == ["a.json"]
 
 
+async def test_a_scan_whose_record_cannot_be_read_for_a_moment_is_kept(migration_env, monkeypatch):
+    """A recorded scan whose record cannot be read from disk for a moment is kept: opening it is
+    refused as not read (never as expired), the startup purge leaves it, and once the disk answers
+    it opens again. It is purged only once no scan could still be kept by its record."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
+    token = (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
+    directory = store._scans_root() / token
+    real_read_text = pathlib.Path.read_text
+
+    def record_unreadable(path, *args, **kwargs):
+        if path == directory / "scan.json":
+            raise OSError(5, "Input/output error")
+        return real_read_text(path, *args, **kwargs)
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", record_unreadable)
+        with pytest.raises(store.ScanStoreError) as exc:
+            store.load_scan(token, owner=owner)
+        assert (exc.value.status_code, exc.value.detail) == (503, t(store.NOT_READ))
+        assert store.purge_expired() == 0
+        assert directory.is_dir()
+    assert store.load_scan(token, owner=owner).token == token
+    now = time.time()
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", record_unreadable)
+        mp.setattr(store, "_now", lambda: now + store.LONGEST_TTL_SECONDS - 60)
+        assert store.purge_expired() == 0 and directory.is_dir()
+        mp.setattr(store, "_now", lambda: now + store.LONGEST_TTL_SECONDS + 60)
+        assert store.purge_expired() == 1 and not directory.exists()
+
+
 async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
     """One login, two companies: a scan recorded in one company, a Xero read finishing or a
     file uploaded, never reads, replaces or deletes the other company's scan, while in one
@@ -413,7 +447,8 @@ async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
 async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_purged(migration_env, monkeypatch):
     """A part that cannot be written, parts that cannot be read back and a part that cannot
     be moved in to be scanned are each refused as a storage failure, leaving no half-written
-    part; a reservation whose record cannot be read is purged, a sound one kept."""
+    part; a reservation whose record cannot be read is purged once no scan could still be kept
+    by it, a sound one kept."""
     import pathlib
 
     from celerp.services import migration_scan_store as store
@@ -456,9 +491,13 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
 
     damaged, sound = store.reserve(owner), store.reserve(owner)
     (store._scans_root() / damaged / "reserved.json").write_text("not a reservation")
+    assert store.purge_expired() == 0  # no scan is let go before its record could have kept it
+    assert (store._scans_root() / damaged).is_dir()
+    assert store.read_part(sound, "Invoices.json", owner=owner) is None
+    now = time.time()
+    monkeypatch.setattr(store, "_now", lambda: now + store.LONGEST_TTL_SECONDS + 60)
     store.purge_expired()
     assert not (store._scans_root() / damaged).exists()
-    assert store.read_part(sound, "Invoices.json", owner=owner) is None
 
 
 @pytest.mark.asyncio

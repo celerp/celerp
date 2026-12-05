@@ -38,6 +38,7 @@ from starlette.responses import RedirectResponse, Response
 from celerp.accounting_roles import account_label
 from celerp.importers.adapters.base import COMPANY_QUESTION
 from celerp.importers.schema import HISTORY_CHECK, shown_count
+from celerp.services.migration_scan_store import LONGEST_TTL_SECONDS
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
@@ -63,7 +64,6 @@ from ui.streaming import ClosingStreamingResponse
 from ui.components.encode import html_response, safe_url
 
 SCAN_COOKIE = "celerp_migration_scan"
-SCAN_TTL_SECONDS = 3600
 SOURCE_REQUEST_URL = "https://celerp.com/migrate/request"
 _SEARCHABLE_OVER = 10
 _ACTIVE_STATUSES = ("preparing", "running", "cancel_requested", "reconciling")
@@ -128,7 +128,7 @@ EMAIL_COOKIE = "celerp_migration_email"
 
 
 def _set_cookie(resp, name: str, value: str, mode: WizardMode, request: Request) -> None:
-    resp.set_cookie(name, value, max_age=SCAN_TTL_SECONDS, path=mode.base, httponly=True,
+    resp.set_cookie(name, value, max_age=LONGEST_TTL_SECONDS, path=mode.base, httponly=True,
                     samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
 
 
