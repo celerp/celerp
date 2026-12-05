@@ -327,6 +327,39 @@ async def _transform_kept_cost(client, session, h, cid, small, big):
                                    "child_sell_by": "carat", "child_quantity": 8.0})
 
 
+async def _carried_list(client, session, h, cid, small, big, lines=1) -> str:
+    """A quotation list an older release totalled at ``big``: ``lines`` equal lines adding up to it."""
+    r = await client.post("/lists", headers=h, json={"list_type": "quotation", "line_items": [
+        {"name": "S", "quantity": 1, "unit_price": small / lines}] * lines})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return r.json()["id"]
+
+
+async def _edit_list(client, session, h, cid, small, big):
+    """A change to none of its money keeps the totals the list holds."""
+    lst = await _carried_list(client, session, h, cid, small, big)
+    return await client.patch(f"/lists/{lst}", headers=h, json={"fields_changed": {"notes": {"old": None, "new": "Kept"}}})
+
+
+async def _duplicate_list(client, session, h, cid, small, big):
+    lst = await _carried_list(client, session, h, cid, small, big)
+    return await client.post(f"/lists/{lst}/duplicate", headers=h)
+
+
+async def _recalculate_list(client, session, h, cid, small, big):
+    """Two lines the older release stored under the bound and a total past it: the document rule
+    gives another total, the one held is kept to restore."""
+    lst = await _carried_list(client, session, h, cid, small, big, lines=2)
+    return await client.post(f"/lists/{lst}/recalculate-total", headers=h)
+
+
+async def _restore_list(client, session, h, cid, small, big):
+    lst = await _carried_list(client, session, h, cid, small, big, lines=2)
+    assert (r := await client.post(f"/lists/{lst}/recalculate-total", headers=h)).status_code == 200, r.text
+    return await client.post(f"/lists/{lst}/restore-total", headers=h)
+
+
 CARRIED_REVERSALS = {
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
@@ -338,6 +371,10 @@ CARRIED_REVERSALS = {
     "item.quantity.adjusted": _undo_audit,
     "item.transform": _transform_kept_cost,
     "item.written_off": _write_off_part,
+    "list.created": _duplicate_list,
+    "list.totals_recalculated": _recalculate_list,
+    "list.totals_restored": _restore_list,
+    "list.updated": _edit_list,
 }
 
 

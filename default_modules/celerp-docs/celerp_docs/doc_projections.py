@@ -7,7 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from celerp.services.document_lines import received_line_index
-from celerp.services.money import discount_from_inputs, document_line_amount, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
 from celerp_docs.doc_money import LIST_TOTAL_FIELDS, list_money, list_totals
 
@@ -88,11 +88,16 @@ def with_list_totals(before: dict | None, event_type: str, data: dict) -> dict:
     """The data a list.created or list.updated is written with: its own, plus the ``totals`` it
     gives the list by the document rule (doc_money.list_money), with its lines' amounts and taxes
     as that rule gives them. A write to a saved list that changes none of its money keeps the
-    totals the list holds, so saving one an earlier version totalled never re-totals it."""
+    totals the list holds, so saving one an earlier version totalled never re-totals it. Whether
+    the money changed is read from the stored figures (held): only new totals are judged."""
     after = _list_fields(deepcopy(before) if before is not None else {}, event_type, data)
+    if before is not None:
+        with held():
+            held_totals = list_totals(before)
+            kept = held_totals == list_totals(after)
+        if kept:
+            return {**data, "totals": {k: before.get(k, held_totals[k]) for k in LIST_TOTAL_FIELDS}}
     lines, money = list_lines_and_totals(after)
-    if before is not None and list_totals(before) == list_totals(after):
-        return {**data, "totals": {k: before.get(k, money[k]) for k in LIST_TOTAL_FIELDS}}
     data = {**data, "totals": money}
     if event_type == "list.created":
         data["line_items"] = lines

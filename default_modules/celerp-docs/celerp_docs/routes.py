@@ -10629,6 +10629,7 @@ async def convert_list(
 
 
 @lists_router.post("/{entity_id}/duplicate", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Make a copy of a list as a new draft.")
+@holding
 async def duplicate_list(
     entity_id: str,
     company_id: str = Depends(get_current_company_id),
