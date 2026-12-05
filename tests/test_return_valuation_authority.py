@@ -284,3 +284,21 @@ async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_
     shown = await _surfaces(ctx["manager_h"])
     assert _costs_in(shown["detail"]) and _costs_in(shown["list"]) and _costs_in(shown["ai read"]), shown["detail"]
     assert _costs_in(shown["ledger"]) and _costs_in(shown["activity"]), shown["ledger"]
+
+
+async def test_an_invoice_entry_in_the_event_log_keeps_its_per_lot_cost_snapshot_from_roles_that_cannot_see_costs():
+    """The cost of goods sold snapshot an invoice's journal entry records per line and lot is a
+    lot cost: the event log answers it to a role that sees costs and drops it, amount and all,
+    for one that does not, keeping the entry's other details."""
+    from types import SimpleNamespace
+
+    from celerp.services.activity_redaction import serialize_event
+
+    snapshot = {"0": {"lots": [{"lot_entity_id": "item:lot-1", "qty": 2, "unit_cost": 0.005, "account": "1300"}],
+                      "provisional_qty": 0, "amount": 0.01}}
+    entry = SimpleNamespace(id=1, entity_id="je:auto:doc:inv-1:fin", entity_type="journal_entry",
+                            event_type="acc.journal_entry.created", ts=None, data={"memo": "Invoice"},
+                            metadata_={"trigger": "doc.finalized", "cogs_allocations": snapshot})
+    hidden = serialize_event(entry, {}, "operator")["metadata"]
+    assert "cogs_allocations" not in hidden and hidden["trigger"] == "doc.finalized", hidden
+    assert serialize_event(entry, {}, "manager")["metadata"]["cogs_allocations"] == snapshot
