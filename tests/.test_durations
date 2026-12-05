@@ -33152,6 +33152,14 @@
     "tests/test_held_allocation_lifecycle.py::test_a_replace_links_what_a_person_allocated_to_the_restored_invoices_holding_it[again]": 3.213753268122673,
     "tests/test_held_allocation_lifecycle.py::test_a_replace_links_what_a_person_allocated_to_the_restored_invoices_holding_it[reversal]": 3.1287332123611122,
     "tests/test_notification_lock_order.py::test_a_notice_committed_under_the_notices_table_lock_never_waits_on_a_queued_writer": 0.41139580379240215,
-    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_it_and_syncs": 1.1016964232549071,
-    "tests/test_stripe_connector_sync.py::test_a_sync_after_the_stripe_account_was_swapped_refuses_naming_the_account_it_came_from": 0.7805083771236241
+    "tests/test_stripe_connector_sync.py::test_a_sync_after_the_stripe_account_was_swapped_refuses_naming_the_account_it_came_from": 0.7805083771236241,
+    "default_modules/celerp-accounting/tests/test_stripe_ledger_rebuild.py::test_a_copy_restored_as_a_new_company_syncs_every_stripe_stream_without_posting_anything_twice": 15.538927306886762,
+    "default_modules/celerp-accounting/tests/test_stripe_ledger_rebuild.py::test_a_refund_a_released_build_recorded_on_its_invoice_is_not_listed_again": 1.7737233070656657,
+    "tests/test_held_allocation_lifecycle.py::test_a_copy_restored_while_the_original_stands_leaves_a_payment_put_back_waiting_for_its_people": 2.5526853252667934,
+    "tests/test_migrations/test_alembic_graph.py::test_a_downgrade_with_a_kept_payment_naming_no_invoice_is_refused_before_anything_changes": 0.7808447908610106,
+    "tests/test_provider_object_keys.py::test_a_provider_objects_key_never_holds_the_company_id": 4.057955818949267,
+    "tests/test_provider_object_keys.py::test_the_census_reads_a_payout_key_through_its_names_and_its_transfer_request": 0.004862792091444135,
+    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[credit_note]": 1.4167571528814733,
+    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[invoice]": 1.2402842820156366,
+    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[subscription]": 1.6569683097768575
 }
