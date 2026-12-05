@@ -60,7 +60,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
-from celerp.services.payments import allocation_of, refundable
+from celerp.services.payments import ONLINE_METHOD, allocation_of, holds_allocation, refundable
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
 from celerp.services.payments import lock_recorded_unmatched, return_unmatched, returnable_payments
@@ -4461,9 +4461,6 @@ def _fund_allocation(given: dict | None, amount: Decimal, currency: str) -> list
     return [(fund, to_stored_float(share)) for fund, share in shares]
 
 
-ONLINE_METHOD = "stripe"
-
-
 def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
     """Whether the document holds the online payment *reference*: a payment's identity is
     its provider's charge id, never the free text a manual payment carries. A deleted
@@ -4471,15 +4468,6 @@ def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
     again."""
     return bool(reference) and any(
         p.get("method") == ONLINE_METHOD and p.get("reference") == reference and p.get("status") != "deleted"
-        for p in doc_state.get("payments", []))
-
-
-def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
-    """Whether the document holds the part *allocation* of an online payment
-    (``allocation_of``): the same part is recorded once, while one payment's other
-    shares may sit on the same document. A deleted payment does not hold it."""
-    return bool(allocation) and any(
-        p.get("method") == ONLINE_METHOD and allocation_of(p) == allocation and p.get("status") != "deleted"
         for p in doc_state.get("payments", []))
 
 

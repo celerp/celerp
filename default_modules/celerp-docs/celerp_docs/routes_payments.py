@@ -180,7 +180,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     Stripe reported before the payment could be recorded apply with it."""
     if not reference:
         return None
-    from celerp_docs.routes import ONLINE_METHOD, holds_allocation
+    from celerp.services.payments import ONLINE_METHOD, holds_allocation
     allocation = allocation or reference
     if holds_allocation(doc_state, allocation):
         return None  # already recorded - a repeated delivery

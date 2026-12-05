@@ -377,7 +377,7 @@ async def _detached_shares(session, home: uuid.UUID, reference: str, shares: dic
     for doc_id, p in await _receipt_entries(session, home, reference):
         key = allocation_of(p)
         invoice = key.removeprefix(reference + ":")
-        if (p.get("method") == "stripe" and p.get("status") == "active" and key not in keep
+        if (p.get("method") == ONLINE_METHOD and p.get("status") == "active" and key not in keep
                 and invoice != key and invoice != "balance"
                 and to_stripe_amount(p["amount"], p.get("currency") or "USD") != shares.get(invoice)):
             out[key] = doc_id
@@ -437,6 +437,18 @@ def allocation_of(payment: dict) -> str | None:
     a split payment, or an unmatched payment a person recorded, under its key
     (``allocation``), otherwise the whole payment, its reference."""
     return payment.get("allocation") or payment.get("reference")
+
+
+ONLINE_METHOD = "stripe"
+
+
+def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
+    """Whether the document holds the part *allocation* of an online payment
+    (``allocation_of``): the same part is recorded once, while one payment's other
+    shares may sit on the same document. A deleted payment does not hold it."""
+    return bool(allocation) and any(
+        p.get("method") == ONLINE_METHOD and allocation_of(p) == allocation and p.get("status") != "deleted"
+        for p in doc_state.get("payments", []))
 
 
 async def _lock_receipt(session, receipt: str) -> dict:
@@ -511,7 +523,7 @@ async def receipt_holdings(session, receipt: str, home: uuid.UUID | None) -> dic
                             if r.recorded_company is not None else Holding(r.reference, None, None, None))
     for doc_id, p in await _receipt_entries(session, home, receipt):
         key = allocation_of(p)
-        if key not in out and p.get("method") == "stripe" and p.get("status") == "active":
+        if key not in out and p.get("method") == ONLINE_METHOD and p.get("status") == "active":
             out[key] = Holding(key, home, doc_id, None)
     return out
 
@@ -771,7 +783,7 @@ async def receive_fees(payload: dict) -> bool:
         ).with_for_update())).scalar_one_or_none()
         state = (row.state or {}) if row is not None else {}
         entries = [p for p in state.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == "stripe"]
+                   if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
         payment = next((p for p in entries if p.get("status") != "deleted"), None)
         # No invoice named (adopted without one) reads like an invoice not holding it yet.
         named_unheld = (row is not None or not target_doc) and not entries
@@ -1012,7 +1024,7 @@ async def receive_dispute(payload: dict) -> bool:
                 Projection.company_id == cid, Projection.entity_id == target_doc,
                 Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
-                       if p.get("reference") == reference and p.get("method") == "stripe"]
+                       if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
             payment = next((p for p in entries if p.get("status") == "active"), None)
             # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
             # a part of it is kept unmatched (whether or not the invoice it was delivered for is
@@ -1096,7 +1108,7 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
         if row is None or row.entity_type != "doc":
             continue
         payment = next((p for p in (row.state or {}).get("payments", []) if allocation_of(p) == ref
-                        and p.get("method") == "stripe" and p.get("status") == "active"), None)
+                        and p.get("method") == ONLINE_METHOD and p.get("status") == "active"), None)
         if payment is not None:
             return document, row, payment
     return None
@@ -1808,7 +1820,7 @@ async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
     in amounts Stripe can hold, or nothing was recorded to take back."""
     from celerp.events.engine import find_event_by_idempotency
     held = [p for p in (row.state or {}).get("payments", [])
-            if p.get("reference") == kept.reference and p.get("method") == "stripe" and p.get("status") != "deleted"]
+            if p.get("reference") == kept.reference and p.get("method") == ONLINE_METHOD and p.get("status") != "deleted"]
     allocations = list(dict.fromkeys(allocation_of(p) for p in held))
     if transition == "reversed":
         pieces = []
@@ -2082,7 +2094,6 @@ async def _recorded_holders(session, references: set[str] | None, *, among=None,
     from sqlalchemy import cast, or_
     from sqlalchemy.dialects.postgresql import JSONB
     from celerp.models.projections import Projection
-    from celerp_docs.routes import ONLINE_METHOD, holds_allocation
     if references is not None and not references:
         return {}
     payments = cast(Projection.state["payments"], JSONB)
