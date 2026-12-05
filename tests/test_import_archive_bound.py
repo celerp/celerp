@@ -494,6 +494,7 @@ def repeated_reads(tmp_path_factory) -> dict[str, list[int]]:
     return json.loads(done.stdout.splitlines()[-1])
 
 
+@pytest.mark.timeout(150)  # the repeated_reads fixture waits up to 120 s on its subprocess
 @pytest.mark.parametrize("reader", READERS)
 def test_a_read_charges_the_same_however_often_it_is_made(repeated_reads, reader):
     """The bound is a fact of the upload: every read of the same files charges its Holding the
