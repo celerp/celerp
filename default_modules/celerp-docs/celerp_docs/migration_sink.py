@@ -9,9 +9,8 @@ in place of Celerp's default posting. An issued document arrives unpaid; its pai
 state comes from the settlements imported after it, from the credit and debit notes
 applied to it, and from the amount its source books record as paid before they
 started, which settles it on its own control account since the starting balances
-already carry that money. A debit note has no Celerp document: its entry posts on the
-bill it notes as a journal fallback, applied to the bill as a payment. A sold line
-that carries its cost of sales posts it too, from inventory.
+already carry that money. A sold line that carries its cost of sales posts it too,
+from inventory.
 
 A migration's stock arrives as inventory positions and adjustments, never through a
 document. A bill records each receipt of its goods as a receipt onto the item's lot, and

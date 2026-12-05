@@ -893,9 +893,9 @@ async def _run_locked(run_id: uuid.UUID) -> None:
 
 async def _record_mappings(session: AsyncSession, run_id: uuid.UUID, group: str, mappings, records) -> None:
     """Persist every mapping a batch returned, created or skipped; a replay adds nothing.
-    A journal written for a record Celerp does not store as a journal, such as a debit note
-    posted on its bill, or for a journal that says it carries lines of such a record, is a
-    journal fallback; every other mapping is native."""
+    A journal written for a record Celerp does not store as a journal, such as the lines of a
+    receipt that its payment cannot carry, or for a journal that says it carries lines of such a
+    record, is a journal fallback; every other mapping is native."""
     if not mappings:
         return
     native = {(r.source_type, r.source_external_id) for r in records

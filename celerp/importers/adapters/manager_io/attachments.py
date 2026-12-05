@@ -9,7 +9,7 @@ stored in the business file within the size cap, the stored hash matches the
 content, and the content's signature matches the extension. Anything else is
 rejected with a reason and reported; a rejected attachment never blocks the
 ledger. A file on a record that cannot hold files (a receipt, payment,
-transfer, journal entry or debit note) is reported as not moved.
+transfer or journal entry) is reported as not moved.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def screen(book: Book, reader: ManagerReader) -> Screened:
         if book.names.get(ref.target or "") in NOT_ATTACHABLE:
             screened.rejected[key] = "Its record is a payment, transfer or journal entry, which cannot hold files."
             book.accept("Attachment", key, label=NOT_MOVED, klass=CoverageClass.UNSUPPORTED_NONFINANCIAL,
-                        note=("Files attached to receipts, payments, transfers, journal entries and debit notes "
+                        note=("Files attached to receipts, payments, transfers and journal entries "
                               "are not moved to Celerp. Keep a copy of them from the source."))
             continue
         try:
