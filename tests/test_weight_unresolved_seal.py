@@ -307,3 +307,27 @@ async def test_stock_added_to_a_lot_keeps_its_weight_held_in_another_unit(client
                            metadata={})
     await session.commit()
     assert _measures(await _state(session, auth, lot)) == (10, 2, "gram")
+
+
+async def test_the_event_writer_refuses_a_sell_unit_change_without_its_quantity(client, auth, session):
+    """Any writer, not only the item routes: an event that moves an item onto another weight
+    sell unit without its quantity in that unit is refused by the event writer itself, and
+    the item keeps its measures. A weight a writer passes that contradicts the quantity is
+    not refused there: it is replaced by the sealed one."""
+    from fastapi import HTTPException
+
+    from celerp.events.engine import emit_event
+
+    item = await _create(client, auth, "SEAL-UNIT", 10)
+    before = _measures(await _state(session, auth, item))
+    with pytest.raises(HTTPException) as refused:
+        await emit_event(session, company_id=auth["company_id"], entity_id=item, entity_type="item",
+                         event_type="item.updated", data={"fields_changed": {"sell_by": {"old": "carat", "new": "gram"}}},
+                         actor_id=None, location_id=None, source="test", idempotency_key=f"t:{uuid.uuid4()}")
+    await session.rollback()
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message_key"] == "inventory.err_sell_unit_needs_quantity", refused.value.detail
+    assert _measures(await _state(session, auth, item)) == before
+
+    assert await _emit(session, auth, item, "item.updated", {"fields_changed": {"weight": {"old": 10, "new": 3}}})
+    assert _measures(await _state(session, auth, item)) == (10, 10, "carat")
