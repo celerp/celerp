@@ -33123,10 +33123,20 @@
     "tests/test_l10n_exchange.py::test_a_suppliers_stated_tax_books_within_a_cent_and_is_refused_beyond_it": 0.2570819060783833,
     "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[None]": 0.5126732871867716,
     "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[exempt]": 0.47534947795793414,
-    "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[out_of_scope]": 0.5183743780944496,
     "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[reverse_charge]": 0.5076522510498762,
     "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[self_assessed_import]": 0.48202866688370705,
     "tests/test_l10n_exchange.py::test_shipping_at_0_percent_exports_its_own_group_and_reimports[zero]": 0.5626928249839693,
     "tests/test_tax_settings_cells_ui.py::test_confirm_numbering_is_refused_to_a_role_that_may_not_change_module_settings": 0.006920909974724054,
-    "tests/test_tax_settings_cells_ui.py::test_confirm_numbering_shows_why_the_series_could_not_be_read_or_the_number_is_not_one": 0.00931903114542365
+    "tests/test_tax_settings_cells_ui.py::test_confirm_numbering_shows_why_the_series_could_not_be_read_or_the_number_is_not_one": 0.00931903114542365,
+    "tests/test_l10n_c_issuance.py::test_governed_issue_of_an_out_of_scope_group_beside_another_is_refused": 2.0107035180553794,
+    "tests/test_l10n_exchange.py::test_no_document_import_can_set_a_stated_tax[batch]": 0.39677800983190536,
+    "tests/test_l10n_exchange.py::test_no_document_import_can_set_a_stated_tax[import]": 0.43035349482670426,
+    "tests/test_l10n_exchange.py::test_no_document_import_can_set_a_stated_tax[upsert]": 0.4056212760042399,
+    "tests/test_l10n_exchange.py::test_out_of_scope_shipping_beside_a_taxed_line_is_not_exported[cii]": 0.44202754087746143,
+    "tests/test_l10n_exchange.py::test_out_of_scope_shipping_beside_a_taxed_line_is_not_exported[ubl]": 0.5759527441114187,
+    "tests/test_l10n_exchange.py::test_untaxed_shipping_on_an_out_of_scope_invoice_exports_out_of_scope_only": 0.7214759108610451,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_out_of_scope_mixed-None]": 0.0057200060691684484,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_out_of_scope_mixed-settings1]": 0.005523692816495895,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_out_of_scope_mixed-settings2]": 0.006174504291266203,
+    "tests/test_request_transaction_scope.py::test_a_job_task_cancelled_mid_statement_leaves_the_test_connection_usable": 0.3292152078356594
 }
