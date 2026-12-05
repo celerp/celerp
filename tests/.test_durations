@@ -33083,5 +33083,14 @@
     "tests/test_tax_legacy_upgrade.py::test_upgrade_banner_close_on_the_dashboard_dismisses_it_for_the_company": 0.16639588796533644,
     "tests/test_tax_legacy_upgrade.py::test_withholding_corrections_page_posts_and_undoes_the_ticked_bills": 0.3062741691246629,
     "tests/test_tax_upgrade_banner.py::test_taxes_settings_list_what_the_upgrade_left_to_check_after_the_banner_is_closed": 0.00655338098295033,
-    "tests/test_browser/test_base_fraction_preview.py::test_preview_tax_is_the_rate_on_the_share_of_the_amount[chromium]": 11.11770417704247
+    "tests/test_browser/test_base_fraction_preview.py::test_preview_tax_is_the_rate_on_the_share_of_the_amount[chromium]": 11.11770417704247,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_branch_series_is_confirmed_by_setting_its_own_next_number": 0.05137933720834553,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_copy_issues_no_governed_number_until_its_next_number_is_confirmed": 4.4644430472981185,
+    "tests/test_l10n_exchange.py::test_a_code_that_taxes_part_of_the_amount_exports_its_taxed_share_and_reimports": 0.5764151541516185,
+    "tests/test_l10n_tax_identities.py::test_self_contact_an_earlier_release_filled_still_receives_its_tax_ids": 0.21095019718632102,
+    "tests/test_share.py::test_a_shared_tax_on_part_of_the_amount_arrives_on_that_part[doc_taxes]": 0.229680014308542,
+    "tests/test_share.py::test_a_shared_tax_on_part_of_the_amount_arrives_on_that_part[taxes]": 0.1751085550058633,
+    "tests/test_share.py::test_a_shared_tax_whose_share_is_not_part_of_the_amount_is_refused_by_name[-0.5]": 0.15428289002738893,
+    "tests/test_share.py::test_a_shared_tax_whose_share_is_not_part_of_the_amount_is_refused_by_name[0]": 0.12969594704918563,
+    "tests/test_share.py::test_a_shared_tax_whose_share_is_not_part_of_the_amount_is_refused_by_name[1.5]": 0.15982544305734336
 }
