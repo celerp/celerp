@@ -229,16 +229,20 @@ def placed_elsewhere(*names: str):
 
 PLACED_SALE = [make("a", 300.0), make("b", 100.0), legacy_invoice("a", "b"), legacy_fulfil("a", "b"),
                placed_elsewhere("a", "b")]
+PLACED_BACKFILLED = [make("a", 300.0), make("b", 100.0), legacy_invoice("a", "b"), fulfil("a", "b"), cogs_backfill(),
+                     placed_elsewhere("a", "b")]
 
 
+@pytest.mark.parametrize("sale", [PLACED_SALE, PLACED_BACKFILLED], ids=["fulfilment_booked", "backfilled"])
 @pytest.mark.parametrize("taken_back, cogs", [(("a", "b"), 0.0), (("b",), 300.0)])
 async def test_goods_placed_on_another_account_since_their_sale_can_be_taken_back(
-        client, session, taken_back, cogs):
-    """Lots a (300.00) and b (100.00) shipped on an older invoice whose fulfilment relieved
-    account A; the placement then recorded both on account B. Taking goods back gives back
-    only their share of the cost, onto B, where they now sit; A keeps what the sale
-    relieved, so each inventory account holds the goods recorded on it."""
-    auth, ctx, gl = await _play(client, session, [*PLACED_SALE, set_available(*taken_back)])
+        client, session, sale, taken_back, cogs):
+    """Lots a (300.00) and b (100.00) shipped on an older invoice whose cost of sales (booked at
+    fulfilment, or by the one-time backfill) relieved account A; the placement then recorded
+    both on account B. Taking goods back gives back only their share of the cost, onto B,
+    where they now sit; A keeps what the sale relieved, so each inventory account holds the
+    goods recorded on it."""
+    auth, ctx, gl = await _play(client, session, [*sale, set_available(*taken_back)])
     returned = 400.0 - cogs
     assert round(gl.get(COGS, 0.0), 2) == cogs, gl
     assert gl.get(ctx["placed"], 0.0) == returned, gl

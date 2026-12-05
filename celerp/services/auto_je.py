@@ -4844,7 +4844,8 @@ async def _legacy_cogs_truth(
     recognizes the ones still out. Either way the basis must
     reproduce what was posted, per account to the cent, or the share of a lot taken back
     is unknown and CogsShareUnknown is raised. A lot an older-stock placement recorded
-    since (lot_origin.placed_automatically) had no account when the entry relieved it:
+    since (lot_origin.placed_automatically), on either root, had no account when the entry relieved it
+    (_placed_relief):
     the entry's relief beyond the other lots, on whichever accounts it fell, must equal
     those lots' cost to the cent, stays recognized there, and a placed lot taken back
     gives its cost back to the account the placement put it on, which the placement's
@@ -4888,16 +4889,8 @@ async def _legacy_cogs_truth(
         return None
     if backfilled and fulfilment:
         raise CogsShareUnknown()
-    if backfilled and not standing:
-        return None
     currency = await company_currency(session, company_id)
-
-    def _money(by_account: dict[str, float]) -> dict[str, _Dec]:
-        rounded = {code: round_money(v, currency) for code, v in by_account.items()}
-        return {code: v for code, v in rounded.items() if v != 0}
-
-    basis = _money(_inventory_relief(settings, [row for s, row in posted.items() if s not in takebacks]))
-    bookings = [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks]
+    basis = _inventory_relief(settings, [row for s, row in posted.items() if s not in takebacks])
     if backfilled:
         # Each lot as the backfill and its corrections booked it, never as it stands now (a
         # lot taken back and repriced since); a part split off a lot since carries the lot's
@@ -4910,53 +4903,77 @@ async def _legacy_cogs_truth(
             while chain and (row := await session.get(Projection, {"company_id": company_id, "entity_id": chain[-1]})) \
                     and (parent := (row.state or {}).get("split_from")) and parent not in chain:
                 chain.append(str(parent))
-        booked = await _states_when_booked(
+        booked, placed = await _states_when_booked(
             session, company_id, doc_id, sorted({a for chain in chains.values() for a in chain}),
             [f"je:auto:{doc_id}:{roots[s]}" for s in posted
              if roots[s] == "cogs-backfill" or roots[s].startswith("cogs-adj:restate-")])
-        cogs = await compute_doc_cogs(session, company_id, doc_state, booked={
-            lot: state for lot, chain in chains.items() if (state := next((booked[a] for a in chain if booked.get(a)), None))})
-        if _money(cogs.by_account) != basis:
-            raise CogsShareUnknown()
+        source = {lot: a for lot, chain in chains.items() if (a := next((a for a in chain if booked.get(a)), None))}
+        if not standing and not any(a in placed for a in source.values()):
+            return None
+        cogs = await compute_doc_cogs(session, company_id, doc_state,
+                                      booked={lot: booked[a] for lot, a in source.items()})
+        # The backfill prices each line at its bound lot alone, so a line's amount is its lot's.
+        on_placed: dict[str, float] = {}
+        for alloc in cogs.allocations.values():
+            for lot in alloc["lots"]:
+                if source.get(lot["lot_entity_id"]) in placed:
+                    on_placed[lot["account"]] = on_placed.get(lot["account"], 0.0) + alloc["amount"]
+        kept = {code: v - on_placed.get(code, 0.0) for code, v in cogs.by_account.items()}
+        moved = _placed_relief(basis, kept, on_placed, currency)
+        if not standing:
+            return moved
         allocations = _less_credited(cogs.allocations, credited)
         books = _Books(recognized={doc_id: RecognizedCogs(cycle="", allocations=allocations)},
                        shipments=shipments, repriced={},
                        payable_codes=frozenset(scope_codes(settings, R.CONSIGNOR_PAYABLE)))
-        return await _recognized_total(session, company_id, doc_id, doc_state, books)
-    covered = await _lots_booked_at_fulfilment(
-        session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
-    placed = await placed_automatically(session, company_id, [lot.entity_id for lot in covered])
-    if not placed and not standing:
-        return None
-    booked = await _states_when_booked(session, company_id, doc_id, [lot.entity_id for lot in covered], bookings)
-    booked_lots: dict[str, float] = {}
-    placed_cost = 0.0
-    truth: dict[str, float] = {}
-    out_ids = {lot.entity_id for lot in out}
-    for lot in covered:
-        state = booked.get(lot.entity_id, {})
-        cost = lot_cost_of_sale(state)
-        if lot.entity_id in placed:
-            # Its share stays on the account the entry relieved; taken back, it returns to
-            # the account the placement put it on, where its value now sits.
-            code = placed[lot.entity_id]
-            placed_cost += cost
-            if lot.entity_id not in out_ids:
-                truth[code] = truth.get(code, 0.0) - cost
-            continue
-        code = lot_account(state)
-        booked_lots[code] = booked_lots.get(code, 0.0) + cost
-        if lot.entity_id in out_ids:
-            truth[code] = truth.get(code, 0.0) + cost
-    kept = _money(booked_lots)
-    relieved = {code: basis.get(code, _Dec(0)) - kept.get(code, _Dec(0)) for code in basis.keys() | kept.keys()}
-    if (any(v < 0 for v in relieved.values())
-            or sum(relieved.values(), _Dec(0)) != round_money(placed_cost, currency)):
-        raise CogsShareUnknown()
-    for code, amount in relieved.items():
-        if amount:
-            truth[code] = truth.get(code, 0.0) + float(amount)
+        truth = await _recognized_total(session, company_id, doc_id, doc_state, books)
+    else:
+        covered = await _lots_booked_at_fulfilment(
+            session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
+        booked, placed = await _states_when_booked(
+            session, company_id, doc_id, [lot.entity_id for lot in covered],
+            [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks])
+        if not placed and not standing:
+            return None
+        kept, on_placed, truth = {}, {}, {}
+        out_ids = {lot.entity_id for lot in out}
+        for lot in covered:
+            state = booked.get(lot.entity_id, {})
+            cost = lot_cost_of_sale(state)
+            code = lot_account(state)
+            into = on_placed if lot.entity_id in placed else kept
+            into[code] = into.get(code, 0.0) + cost
+            if lot.entity_id in out_ids:
+                truth[code] = truth.get(code, 0.0) + cost
+        moved = _placed_relief(basis, kept, on_placed, currency)
+    for code, amount in moved.items():
+        truth[code] = truth.get(code, 0.0) + amount
     return truth
+
+
+def _placed_relief(relief: dict[str, float], kept: dict[str, float], placed: dict[str, float],
+                   currency: str) -> dict[str, float]:
+    """What a legacy invoice's entries relieved for lots an older-stock placement recorded
+    since, moved to where those lots' cost now returns. ``relief`` is what the entries
+    relieved per inventory account, ``kept`` the booked cost of the other lots on the
+    account each is recorded on, ``placed`` the placed lots' booked cost on the account the
+    placement put them on. The placed lots had no account when the entries relieved them,
+    so the relief beyond the other lots, on whichever accounts it fell, must be their cost
+    to the cent (none when no lot is placed), or the share of a lot is unknown and
+    CogsShareUnknown is raised. That relief stays recognized where it fell, and the
+    placement's account gives the placed cost back: a placed lot still out nets to its
+    relief, one back in stock returns its cost to the account its value now sits on."""
+    def _money(by_account: dict[str, float]) -> dict[str, _Dec]:
+        return {code: round_money(v, currency) for code, v in by_account.items()}
+
+    booked, kept_money = _money(relief), _money(kept)
+    beyond = {code: booked.get(code, _Dec(0)) - kept_money.get(code, _Dec(0)) for code in booked.keys() | kept_money.keys()}
+    if any(v < 0 for v in beyond.values()) or sum(beyond.values(), _Dec(0)) != round_money(sum(placed.values()), currency):
+        raise CogsShareUnknown()
+    moved = {code: float(v) for code, v in beyond.items() if v}
+    for code, amount in placed.items():
+        moved[code] = moved.get(code, 0.0) - amount
+    return moved
 
 
 async def _lots_booked_at_fulfilment(
@@ -4982,7 +4999,7 @@ async def _lots_booked_at_fulfilment(
 
 
 async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[str],
-                              je_ids: list[str]) -> dict[str, dict]:
+                              je_ids: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
     """Each of ``lot_ids`` at the cost and account the doc's entries ``je_ids`` (recognition
     roots, whose restores repost them as they were, so each counts from its first booking)
     booked for it, replayed from the lot's own events through the last entry that booked THAT
@@ -4990,7 +5007,13 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
     correction naming it (its ``item_id``, or a lot its restatement re-costed). Never a later
     event no entry booked for the lot (a cost edit or a move once taken back), even when
     another lot's correction was booked after it. A lot no entry booked after it shipped (the
-    backfill costed goods still on hand) counts from the first entry."""
+    backfill costed goods still on hand) counts from the first entry.
+
+    Each state names the account the lot's cost returns to: the one it recorded, or for a
+    lot from a release that stored none, the one recorded since. Returned with them are the
+    lots an older-stock placement recorded since (placed_automatically), each with the
+    placement's account: they had no account when the entry relieved them, so what it
+    relieved for them is read from the entry (_placed_relief)."""
     from celerp.models.ledger import LedgerEntry
     from celerp.projections.engine import ProjectionEngine
 
@@ -5025,11 +5048,14 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
         if e.id < through[e.entity_id]:
             states[e.entity_id] = ProjectionEngine.replay(states.get(e.entity_id, {}), e)
     # A release that stored no account on its lots relieved the one the lot was recorded on
-    # later (an upgrade's normalization); a placement's account is read apart (placed_automatically).
+    # later (an upgrade's normalization); a placed lot's cost returns to the placement's account.
+    placed = await placed_automatically(session, company_id, list(states))
     for lot_id, code in (await recorded_not_placed(session, company_id, list(states))).items():
         if not states[lot_id].get(LOT_ACCOUNT_FIELD):
             states[lot_id] = {**states[lot_id], LOT_ACCOUNT_FIELD: code}
-    return states
+    for lot_id, code in placed.items():
+        states[lot_id] = {**states[lot_id], LOT_ACCOUNT_FIELD: code}
+    return states, placed
 
 
 async def _allocation_by_account(session, company_id, alloc: dict, amount: float, books: _Books,
