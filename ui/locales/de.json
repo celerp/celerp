@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Ein Dokument des Typs {type} wird nicht als E-Rechnung versendet. Dies gilt nur für Rechnungen und Gutschriften.",
   "exchange.err_profile": "Kein installiertes Modul unterstützt das E-Rechnungsprofil {profile}.",
   "exchange.err_profile_failed": "Das Compliance-Modul {module} konnte das E-Rechnungsprofil {profile} nicht erstellen. Laden Sie die einfache E-Rechnung herunter oder bitten Sie den Modulentwickler um eine aktualisierte Version.",
+  "exchange.err_out_of_scope_mixed": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie enthält eine nicht steuerbare USt-Gruppe neben einer anderen USt-Gruppe, und EN 16931 (Regel BR-O-11) erlaubt eine nicht steuerbare Gruppe nur allein. Geben Sie allen Positionen, dem Versand und jeder Gebühr die nicht steuerbare Steuer oder keiner davon, oder teilen Sie sie in zwei Rechnungen auf.",
   "doc.download_ubl": "UBL-E-Rechnung",
   "doc.download_ubl_tip": "Dieses Dokument als UBL-E-Rechnungsdatei herunterladen",
   "doc.download_cii": "CII-E-Rechnung",

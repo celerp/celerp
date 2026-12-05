@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Dokumen jenis {type} tidak dikirim sebagai faktur elektronik. Hanya faktur dan nota kredit yang dapat dikirim.",
   "exchange.err_profile": "Tidak ada modul terpasang yang menyediakan profil faktur elektronik {profile}.",
   "exchange.err_profile_failed": "Modul kepatuhan {module} tidak dapat menghasilkan profil faktur elektronik {profile}. Unduh faktur elektronik biasa atau minta versi terbaru kepada pengembang modul.",
+  "exchange.err_out_of_scope_mixed": "Faktur ini tidak dapat dikirim sebagai faktur elektronik: faktur memiliki kelompok PPN di luar cakupan di samping kelompok PPN lain, dan EN 16931 (aturan BR-O-11) hanya mengizinkan kelompok di luar cakupan berdiri sendiri. Berikan pajak di luar cakupan pada setiap baris, pengiriman, dan biaya lain, atau tidak sama sekali, atau pisahkan menjadi dua faktur.",
   "doc.download_ubl": "Faktur elektronik UBL",
   "doc.download_ubl_tip": "Unduh dokumen ini sebagai berkas faktur elektronik UBL",
   "doc.download_cii": "Faktur elektronik CII",

@@ -9595,6 +9595,7 @@
   "exchange.err_type": "A {type} is not sent as an e-invoice. Only invoices and credit memos are.",
   "exchange.err_profile": "No installed module provides the e-invoice profile {profile}.",
   "exchange.err_profile_failed": "The compliance module {module} could not write the e-invoice profile {profile}. Download the plain e-invoice, or ask the module's developer for an updated version.",
+  "exchange.err_out_of_scope_mixed": "This invoice cannot be sent as an e-invoice: it has an out-of-scope VAT group beside another VAT group, and EN 16931 (rule BR-O-11) allows an out-of-scope group only on its own. Give every line, the shipping and any charge out-of-scope tax, or none of them, or split it into two invoices.",
   "doc.download_ubl": "UBL e-invoice",
   "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",
   "doc.download_cii": "CII e-invoice",

@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Tài liệu loại {type} không được gửi dưới dạng hóa đơn điện tử. Chỉ hóa đơn và phiếu ghi có mới được gửi.",
   "exchange.err_profile": "Không có mô-đun đã cài đặt nào hỗ trợ cấu hình hóa đơn điện tử {profile}.",
   "exchange.err_profile_failed": "Mô-đun tuân thủ {module} không thể tạo hóa đơn điện tử theo cấu hình {profile}. Hãy tải hóa đơn điện tử chuẩn hoặc yêu cầu nhà phát triển mô-đun cung cấp bản cập nhật.",
+  "exchange.err_out_of_scope_mixed": "Không thể gửi hóa đơn này dưới dạng hóa đơn điện tử: hóa đơn có một nhóm VAT không thuộc phạm vi chịu thuế bên cạnh một nhóm VAT khác, và EN 16931 (quy tắc BR-O-11) chỉ cho phép nhóm không thuộc phạm vi chịu thuế đứng riêng. Hãy áp thuế không thuộc phạm vi cho mọi dòng, phí vận chuyển và mọi khoản phí, hoặc không áp cho dòng nào, hoặc tách thành hai hóa đơn.",
   "doc.download_ubl": "Hóa đơn điện tử UBL",
   "doc.download_ubl_tip": "Tải tài liệu này dưới dạng tệp hóa đơn điện tử UBL",
   "doc.download_cii": "Hóa đơn điện tử CII",

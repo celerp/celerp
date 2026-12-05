@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Un documento di tipo {type} non viene inviato come fattura elettronica. Sono ammesse soltanto fatture e note di credito.",
   "exchange.err_profile": "Nessun modulo installato fornisce il profilo di fatturazione elettronica {profile}.",
   "exchange.err_profile_failed": "Il modulo di conformità {module} non è riuscito a generare il profilo di fattura elettronica {profile}. Scarica la fattura elettronica standard oppure richiedi una versione aggiornata allo sviluppatore del modulo.",
+  "exchange.err_out_of_scope_mixed": "Questa fattura non può essere inviata come fattura elettronica: ha un gruppo IVA fuori campo accanto a un altro gruppo IVA, e la EN 16931 (regola BR-O-11) ammette un gruppo fuori campo solo da solo. Applica l'imposta fuori campo a tutte le righe, alla spedizione e a ogni addebito, oppure a nessuno, o dividila in due fatture.",
   "doc.download_ubl": "Fattura elettronica UBL",
   "doc.download_ubl_tip": "Scarica il documento come file di fattura elettronica UBL",
   "doc.download_cii": "Fattura elettronica CII",

@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Un document de type {type} n'est pas envoyé comme facture électronique. Seules les factures et les avoirs le sont.",
   "exchange.err_profile": "Aucun module installé ne fournit le profil de facturation électronique {profile}.",
   "exchange.err_profile_failed": "Le module de conformité {module} n'a pas pu générer le profil de facture électronique {profile}. Téléchargez la facture électronique standard ou demandez une mise à jour au développeur du module.",
+  "exchange.err_out_of_scope_mixed": "Cette facture ne peut pas être envoyée en facture électronique : elle comporte un groupe de TVA hors champ à côté d'un autre groupe de TVA, et la norme EN 16931 (règle BR-O-11) n'admet un groupe hors champ que seul. Appliquez la taxe hors champ à toutes les lignes, à la livraison et à tout frais, ou à aucun, ou scindez-la en deux factures.",
   "doc.download_ubl": "Facture électronique UBL",
   "doc.download_ubl_tip": "Télécharger ce document au format de facture électronique UBL",
   "doc.download_cii": "Facture électronique CII",

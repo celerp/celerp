@@ -737,7 +737,7 @@ async def test_a_charge_at_0_percent_books_in_its_own_group_with_its_category(cl
 _CATEGORY_NAMES = {"Z": "zero", "E": "exempt", "O": "out_of_scope", "AE": "reverse_charge", "K": "self_assessed_import"}
 
 
-@pytest.mark.parametrize("category", [None, "zero", "exempt", "out_of_scope", "reverse_charge", "self_assessed_import"])
+@pytest.mark.parametrize("category", [None, "zero", "exempt", "reverse_charge", "self_assessed_import"])
 async def test_shipping_at_0_percent_exports_its_own_group_and_reimports(client, session, zz_modules, category):
     """Shipping with a 0% code, or with no tax at all, beside a line at 12%: the export states the
     shipping in its own 0% group (its category kept; Z with no tax), never inside the line's group,
@@ -760,6 +760,25 @@ async def test_shipping_at_0_percent_exports_its_own_group_and_reimports(client,
     booked = await _book(client, buyer, await _imported(client, buyer, (await _download(
         client, auth, issued["id"], "ubl")).content))
     assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+async def test_out_of_scope_shipping_beside_a_taxed_line_is_not_exported(client, session, zz_modules, fmt):
+    """Shipping out of scope (O) beside a line at 12%: EN 16931 lets an invoice with an O group
+    carry no other group (BR-O-11), so the export is refused naming the way out (one category for
+    every line and charge, or split the invoice) instead of handing the customer a file their
+    validator rejects. The invoice itself stays issued at its tax and total."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("V12", 12), code("O0", 0, category="out_of_scope")])
+    issued = await finalized(client, auth, await doc(client, auth, "invoice", [line(100, rows["V12"]["id"])], contact_id=cid,
+                                                     shipping=10, shipping_taxes=[{"code_id": rows["O0"]["id"]}]))
+    assert (issued["tax"], issued["total"]) == (12.0, 122.0)
+    r = await _download(client, auth, issued["id"], fmt)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "exchange.err_out_of_scope_mixed"
 
 
 async def test_untaxed_shipping_on_an_out_of_scope_invoice_exports_out_of_scope_only(client, session, zz_modules):

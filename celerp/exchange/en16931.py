@@ -134,6 +134,14 @@ def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -
     return fitted if ZERO <= fitted <= base else taxed
 
 
+def mixes_out_of_scope(invoice: Invoice) -> bool:
+    """Whether ``invoice`` states an out-of-scope (O) VAT group beside another group, which
+    EN 16931 does not allow (BR-O-11). Export refuses such an invoice; a received one is still
+    read and booked group by group, since the receiver cannot correct the sender's file."""
+    categories = {s.category for s in invoice.tax_subtotals}
+    return "O" in categories and len(categories) > 1
+
+
 def from_document(doc: dict) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the

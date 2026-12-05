@@ -9595,6 +9595,7 @@
   "exchange.err_type": "Um documento do tipo {type} não é enviado como fatura eletrônica. Somente faturas e notas de crédito são enviadas.",
   "exchange.err_profile": "Nenhum módulo instalado fornece o perfil de fatura eletrônica {profile}.",
   "exchange.err_profile_failed": "O módulo de conformidade {module} não conseguiu gerar o perfil de fatura eletrônica {profile}. Baixe a fatura eletrônica simples ou solicite uma versão atualizada ao desenvolvedor do módulo.",
+  "exchange.err_out_of_scope_mixed": "Esta fatura não pode ser enviada como fatura eletrónica: tem um grupo de IVA fora do âmbito ao lado de outro grupo de IVA, e a EN 16931 (regra BR-O-11) só permite um grupo fora do âmbito sozinho. Aplique o imposto fora do âmbito a todas as linhas, ao envio e a qualquer encargo, ou a nenhum, ou divida-a em duas faturas.",
   "doc.download_ubl": "Fatura eletrônica UBL",
   "doc.download_ubl_tip": "Baixar este documento como arquivo de fatura eletrônica UBL",
   "doc.download_cii": "Fatura eletrônica CII",
