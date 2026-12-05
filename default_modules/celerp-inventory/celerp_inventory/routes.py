@@ -36,6 +36,8 @@ from celerp.inventory_codes import (
 )
 from celerp.models.projections import Projection
 from .services import (
+    LEFT_THE_BOOKS,
+    RESTORE_ONLY,
     HIDDEN_STATUSES,
     exported_cost_text,
     shown_cost,
@@ -484,23 +486,6 @@ _ACTION_OWNED_STATUSES: dict[str, dict] = {
     DELETED: refusal("inventory.err_deleted_via_delete",
                      "An item is deleted through the Delete action, not a direct status edit."),
 }
-# The only way out of Deleted.
-_RESTORE_ONLY = refusal("inventory.err_restore_only", "A deleted item comes back only through Restore, as a draft.")
-
-# Why stock that has left the books cannot come back through a status edit, by the
-# status it left them in; each names the action that undoes it.
-_SOLD_LEFT_THE_BOOKS = refusal("inventory.err_left_books_sold",
-                               "This item was sold; reverse its fulfilment to bring it back.")
-_LEFT_THE_BOOKS: dict[str, dict] = {
-    "disposed": refusal("inventory.err_left_books_disposed",
-                        "This stock was written off; use Undo write-off to bring it back."),
-    "merged": refusal("inventory.err_left_books_merged",
-                      "This item was merged into another; use Undo merge to bring it back."),
-    "sold": _SOLD_LEFT_THE_BOOKS,
-    "fulfilled": _SOLD_LEFT_THE_BOOKS,
-    "void": refusal("inventory.err_left_books_void", "This item was deleted."),
-    DELETED: _RESTORE_ONLY,
-}
 _GAVE_UP_ITS_STOCK = refusal(
     "inventory.err_gave_up_stock",
     "This item holds no stock on the books: it was sold, or its stock went into other items "
@@ -575,7 +560,7 @@ async def assert_status_change_allowed(
         if ns == "archived" and current in _ARCHIVABLE_AFTER_SALE:
             return
         if current not in ("", "draft", ns) and not in_stock(state):
-            raise HTTPException(status_code=422, detail=_LEFT_THE_BOOKS.get(current, _GAVE_UP_ITS_STOCK))
+            raise HTTPException(status_code=422, detail=LEFT_THE_BOOKS.get(current, _GAVE_UP_ITS_STOCK))
         if ns == "available" and await _orphaned_hold(session, company_id, state):
             return
         _reject_document_held(state, ns)
@@ -674,7 +659,7 @@ async def reject_draft_status_change_via_generic_path(
             "inventory.err_revert_via_action", "Use the item's 'Revert to Draft' action, not a direct status edit."))
     current = _status_of(await lock_item(session, company_id, entity_id))
     if current == DELETED:
-        raise HTTPException(status_code=422, detail=_RESTORE_ONLY)
+        raise HTTPException(status_code=422, detail=RESTORE_ONLY)
     if current == "draft":
         raise HTTPException(status_code=422, detail=refusal(
             "inventory.err_draft_via_make_available",
@@ -688,7 +673,7 @@ async def assert_make_available_allowed(session: AsyncSession, company_id, entit
     if current in ("draft", "available"):
         return
     if current == DELETED:
-        raise HTTPException(status_code=409, detail=_RESTORE_ONLY)
+        raise HTTPException(status_code=409, detail=RESTORE_ONLY)
     raise HTTPException(
         status_code=409,
         detail=t("inventory.err_make_available_not_draft", status=item_status_label(current)),

@@ -260,6 +260,29 @@ async def test_a_write_off_undo_puts_back_only_what_its_own_run_disposed(client,
                    for k in ("adjusted", "disposed_entity_id", "disposed_qty"))
 
 
+async def test_a_written_off_lot_takes_no_later_activity_so_its_undo_overwrites_none(client, session, auth):
+    """Write-off and vendor credit memo void undos put a lot back with no check of what happened
+    to it since, because a lot off the books ("disposed") takes no activity until that undo:
+    a status edit or a quantity adjustment is refused with the way back."""
+    from test_posting_roles_kept_stock import _available, _ok, _patch_status, _single_status
+    from ui.i18n import refusal_text
+    lot = await _available(client, auth, 10.0)
+    wo = (await _ok(client, auth, "POST", "/lists/writeoff", {"entity_ids": [lot]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{wo}/writeoff-line", {"item_id": lot, "qty_out": 1, "account": "6950"})
+    await _ok(client, auth, "POST", f"/lists/{wo}/write-off")
+    before = await _state(session, auth, lot)
+    assert before["status"] == "disposed"
+    for r in (await _single_status(client, auth, lot, "available"), await _patch_status(client, auth, lot, "available"),
+              await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 3})):
+        assert r.status_code in (409, 422), r.text
+        assert "Undo write-off" in refusal_text(r.json()["detail"]), r.text
+    assert await _state(session, auth, lot) == before
+
+    await _ok(client, auth, "POST", f"/lists/{wo}/undo-write-off")
+    after = await _state(session, auth, lot)
+    assert (after["status"], after["quantity"]) == ("available", before["quantity"])
+
+
 async def test_a_count_undo_resets_only_what_its_own_count_moved(client, session, auth):
     """A stock count's undo sets back the lots its own adjustment events moved, to the quantity
     each event records: a line edited to carry an adjustment mark for a lot the count never moved

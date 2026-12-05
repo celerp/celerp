@@ -4279,6 +4279,26 @@ async def _merge_category_schemas(session: AsyncSession, company_id, incoming: d
     return added
 
 
+# The only way out of Deleted.
+RESTORE_ONLY = refusal("inventory.err_restore_only", "A deleted item comes back only through Restore, as a draft.")
+
+# Why stock that has left the books cannot come back through a status edit or take a quantity
+# adjustment, by the status it left them in; each names the action that undoes it, so that
+# undo finds the lot as it left it.
+_SOLD_LEFT_THE_BOOKS = refusal("inventory.err_left_books_sold",
+                               "This item was sold; reverse its fulfilment to bring it back.")
+LEFT_THE_BOOKS: dict[str, dict] = {
+    "disposed": refusal("inventory.err_left_books_disposed",
+                        "This stock was written off; use Undo write-off to bring it back."),
+    "merged": refusal("inventory.err_left_books_merged",
+                      "This item was merged into another; use Undo merge to bring it back."),
+    "sold": _SOLD_LEFT_THE_BOOKS,
+    "fulfilled": _SOLD_LEFT_THE_BOOKS,
+    "void": refusal("inventory.err_left_books_void", "This item was deleted."),
+    DELETED: RESTORE_ONLY,
+}
+
+
 async def adjust_item_quantity(
     session: AsyncSession,
     company_id,
@@ -4291,9 +4311,12 @@ async def adjust_item_quantity(
 ):
     """Set an item's quantity on hand, checked against its selling unit's decimals and
     against what finalized invoices hold of it, read under the lock. Units that leave take
-    their cost to the cent (cost_kept). The caller commits."""
+    their cost to the cent (cost_kept). Stock that has left the books takes none until the
+    action that took it off undoes it (LEFT_THE_BOOKS, 422). The caller commits."""
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row:
+        if left := LEFT_THE_BOOKS.get(str(row.state.get("status") or "").lower()):
+            raise HTTPException(status_code=422, detail=left)
         current_sell_by = row.state.get("sell_by")
         unit_map = {u["name"]: u for u in await get_company_units(session, company_id)}
         if current_sell_by and current_sell_by in unit_map:
