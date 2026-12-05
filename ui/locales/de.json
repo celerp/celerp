@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "Einer dieser Artikel ist mit einem Produkt verknüpft, das nicht mehr existiert, und kann daher nicht zusammengeführt werden. Öffnen Sie den Artikel, prüfen Sie sein Produkt und versuchen Sie es erneut.",
   "inventory.err_merge_categories": "Die ausgewählten Artikel gehören zu verschiedenen Kategorien ({categories}). Wählen Sie nur Artikel aus einer Kategorie aus.",
   "inventory.err_merge_units": "Die ausgewählten Artikel verwenden verschiedene Einheiten ({units}). Wählen Sie Artikel mit derselben Einheit aus.",
-  "inventory.err_merge_weight_units": "Die ausgewählten Artikel verwenden verschiedene Gewichtseinheiten ({units}). Wählen Sie Artikel mit derselben Gewichtseinheit aus, oder öffnen Sie einen Artikel und geben Sie sein Gewicht in der Einheit der anderen an.",
+  "inventory.err_merge_weight_units": "Die ausgewählten Artikel verwenden verschiedene Gewichtseinheiten ({units}). Wählen Sie Artikel mit derselben Gewichtseinheit aus, oder öffnen Sie jeden Artikel, der mit einer anderen Einheit aufgeführt ist, und geben Sie sein Gewicht in {unit} an.",
   "inventory.err_merge_qty_negative": "Die zusammengeführte Menge darf nicht unter null liegen. Prüfen Sie die Mengen und versuchen Sie es erneut.",
   "inventory.err_merge_keep_sku": "Der zusammengeführte Artikel muss die SKU seines Produkts behalten. Wählen Sie die SKU des Produkts für den zusammengeführten Artikel.",
   "inventory.err_import_not_found": "Celerp konnte diesen Import nicht finden. Er wurde möglicherweise bereits entfernt. Wählen Sie „Erneut versuchen“.",

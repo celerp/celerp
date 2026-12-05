@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "Uno di questi articoli è collegato a un prodotto che non esiste più, quindi non può essere unito. Apri l'articolo, controlla il prodotto e riprova.",
   "inventory.err_merge_categories": "Gli articoli selezionati sono in categorie diverse ({categories}). Seleziona articoli di una sola categoria.",
   "inventory.err_merge_units": "Gli articoli selezionati usano unità diverse ({units}). Seleziona articoli che usano la stessa unità.",
-  "inventory.err_merge_weight_units": "Gli articoli selezionati usano unità di peso diverse ({units}). Seleziona articoli che usano la stessa unità di peso, oppure apri un articolo e imposta il suo peso nell'unità usata dagli altri.",
+  "inventory.err_merge_weight_units": "Gli articoli selezionati usano unità di peso diverse ({units}). Seleziona articoli che usano la stessa unità di peso, oppure apri ogni articolo elencato in un'altra unità e imposta il suo peso in {unit}.",
   "inventory.err_merge_qty_negative": "La quantità unita non può essere inferiore a zero. Controlla le quantità e riprova.",
   "inventory.err_merge_keep_sku": "L'articolo unito deve mantenere lo SKU del suo prodotto. Scegli lo SKU del prodotto per l'articolo unito.",
   "inventory.err_import_not_found": "Celerp non ha trovato questa importazione. Potrebbe essere già stata rimossa. Seleziona Riprova.",

@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "これらの品目の 1 つが存在しない商品に連携しているため統合できません。品目を開いて商品を確認し、もう一度お試しください。",
   "inventory.err_merge_categories": "選択した品目のカテゴリが異なります ({categories})。1 つのカテゴリの品目だけを選んでください。",
   "inventory.err_merge_units": "選択した品目の単位が異なります ({units})。同じ単位の品目を選んでください。",
-  "inventory.err_merge_weight_units": "選択した品目の重量単位が異なります ({units})。同じ重量単位の品目を選ぶか、品目を開いてその重量を他の品目と同じ単位で設定してください。",
+  "inventory.err_merge_weight_units": "選択した品目の重量単位が異なります ({units})。同じ重量単位の品目を選ぶか、別の単位で表示された各品目を開いて、その重量を {unit} で設定してください。",
   "inventory.err_merge_qty_negative": "統合後の数量は 0 未満にできません。数量を確認して、もう一度お試しください。",
   "inventory.err_merge_keep_sku": "統合後の品目は商品の SKU を維持する必要があります。統合後の品目には商品の SKU を選んでください。",
   "inventory.err_import_not_found": "このインポートが見つかりませんでした。すでに削除された可能性があります。「再試行」を選んでください。",

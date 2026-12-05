@@ -4970,7 +4970,7 @@
   "inventory.err_merge_product_link": "One of these items is linked to a product that no longer exists, so it can't be merged. Open the item and check its product, then try again.",
   "inventory.err_merge_categories": "The selected items are in different categories ({categories}). Select items from one category only.",
   "inventory.err_merge_units": "The selected items use different units ({units}). Select items that use the same unit.",
-  "inventory.err_merge_weight_units": "The selected items use different weight units ({units}). Select items that use the same weight unit, or open an item and set its weight in the unit the others use.",
+  "inventory.err_merge_weight_units": "The selected items use different weight units ({units}). Select items that use the same weight unit, or open each item listed in another unit and set its weight in {unit}.",
   "inventory.err_merge_qty_negative": "The merged quantity can't be below zero. Check the quantities and try again.",
   "inventory.err_merge_keep_sku": "The merged item must keep its product's SKU. Choose the product's SKU for the merged item.",
   "inventory.err_import_not_found": "Celerp couldn't find this import. It may already have been removed. Select Try again.",

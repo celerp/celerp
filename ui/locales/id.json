@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "Salah satu barang ini terhubung ke produk yang sudah tidak ada, jadi tidak dapat digabungkan. Buka barangnya, periksa produknya, lalu coba lagi.",
   "inventory.err_merge_categories": "Barang yang dipilih ada di kategori berbeda ({categories}). Pilih barang dari satu kategori saja.",
   "inventory.err_merge_units": "Barang yang dipilih memakai satuan berbeda ({units}). Pilih barang dengan satuan yang sama.",
-  "inventory.err_merge_weight_units": "Barang yang dipilih memakai satuan berat berbeda ({units}). Pilih barang dengan satuan berat yang sama, atau buka sebuah barang dan atur beratnya dalam satuan yang dipakai barang lainnya.",
+  "inventory.err_merge_weight_units": "Barang yang dipilih memakai satuan berat berbeda ({units}). Pilih barang dengan satuan berat yang sama, atau buka setiap barang yang tercantum dengan satuan lain dan atur beratnya dalam {unit}.",
   "inventory.err_merge_qty_negative": "Jumlah hasil gabungan tidak boleh di bawah nol. Periksa jumlahnya lalu coba lagi.",
   "inventory.err_merge_keep_sku": "Barang hasil gabungan harus tetap memakai SKU produknya. Pilih SKU produk untuk barang hasil gabungan.",
   "inventory.err_import_not_found": "Celerp tidak menemukan impor ini. Impor mungkin sudah dihapus. Pilih Coba lagi.",

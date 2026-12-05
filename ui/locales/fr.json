@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "L'un de ces articles est lié à un produit qui n'existe plus ; il ne peut donc pas être fusionné. Ouvrez l'article, vérifiez son produit, puis réessayez.",
   "inventory.err_merge_categories": "Les articles sélectionnés sont dans des catégories différentes ({categories}). Sélectionnez des articles d'une seule catégorie.",
   "inventory.err_merge_units": "Les articles sélectionnés utilisent des unités différentes ({units}). Sélectionnez des articles qui utilisent la même unité.",
-  "inventory.err_merge_weight_units": "Les articles sélectionnés utilisent des unités de poids différentes ({units}). Sélectionnez des articles qui utilisent la même unité de poids, ou ouvrez un article et saisissez son poids dans l'unité des autres.",
+  "inventory.err_merge_weight_units": "Les articles sélectionnés utilisent des unités de poids différentes ({units}). Sélectionnez des articles qui utilisent la même unité de poids, ou ouvrez chaque article indiqué dans une autre unité et saisissez son poids en {unit}.",
   "inventory.err_merge_qty_negative": "La quantité fusionnée ne peut pas être inférieure à zéro. Vérifiez les quantités et réessayez.",
   "inventory.err_merge_keep_sku": "L'article fusionné doit garder le SKU de son produit. Choisissez le SKU du produit pour l'article fusionné.",
   "inventory.err_import_not_found": "Celerp n'a pas trouvé cette importation. Elle a peut-être déjà été supprimée. Sélectionnez « Réessayer ».",

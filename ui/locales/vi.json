@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "Một trong các mặt hàng này liên kết với sản phẩm không còn tồn tại, nên không thể gộp. Hãy mở mặt hàng, kiểm tra sản phẩm của nó rồi thử lại.",
   "inventory.err_merge_categories": "Các mặt hàng đã chọn thuộc những danh mục khác nhau ({categories}). Hãy chỉ chọn mặt hàng trong một danh mục.",
   "inventory.err_merge_units": "Các mặt hàng đã chọn dùng những đơn vị khác nhau ({units}). Hãy chọn các mặt hàng dùng cùng một đơn vị.",
-  "inventory.err_merge_weight_units": "Các mặt hàng đã chọn dùng những đơn vị trọng lượng khác nhau ({units}). Hãy chọn các mặt hàng dùng cùng một đơn vị trọng lượng, hoặc mở một mặt hàng và đặt trọng lượng của nó theo đơn vị mà các mặt hàng khác dùng.",
+  "inventory.err_merge_weight_units": "Các mặt hàng đã chọn dùng những đơn vị trọng lượng khác nhau ({units}). Hãy chọn các mặt hàng dùng cùng một đơn vị trọng lượng, hoặc mở từng mặt hàng được liệt kê với đơn vị khác và đặt trọng lượng của nó theo {unit}.",
   "inventory.err_merge_qty_negative": "Số lượng sau khi gộp không được nhỏ hơn 0. Hãy kiểm tra số lượng rồi thử lại.",
   "inventory.err_merge_keep_sku": "Mặt hàng sau khi gộp phải giữ SKU của sản phẩm. Hãy chọn SKU của sản phẩm cho mặt hàng đã gộp.",
   "inventory.err_import_not_found": "Celerp không tìm thấy lần nhập này. Có thể nó đã bị gỡ bỏ. Hãy chọn Thử lại.",

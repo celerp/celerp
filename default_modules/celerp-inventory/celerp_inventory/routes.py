@@ -4561,9 +4561,13 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     held_units = [str(unit or "").strip() if weight not in (None, "") else "" for weight, unit in net_weights]
     weight_units = set(held_units) - {""}
     if len(weight_units) > 1:
+        # The way out names the one unit every listed item can take: sold by a weight unit, an
+        # item's weight is set only in that unit; otherwise any unit does, so the one most hold.
+        sell_unit = next(iter(sell_units), "")
+        way_out = sell_unit if is_weight_unit(sell_unit, unit_map) else max(sorted(weight_units), key=held_units.count)
         raise HTTPException(
             status_code=422,
-            detail=t("inventory.err_merge_weight_units", units=", ".join(
+            detail=t("inventory.err_merge_weight_units", unit=display_unit(way_out), units=", ".join(
                 f"{p.state.get('sku') or p.entity_id} ({display_unit(u)})"
                 for p, u in zip(source_projections, held_units) if u)),
         )

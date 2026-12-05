@@ -375,7 +375,7 @@ PINNED = {
     "default_modules/celerp-inventory/celerp_inventory/migration_sink.py": "a32760ef3195237a",
     "default_modules/celerp-inventory/celerp_inventory/models_import_batch.py": "bcbf7a92a4a33878",
     "default_modules/celerp-inventory/celerp_inventory/projections.py": "f367ed23ddafd4c8",
-    "default_modules/celerp-inventory/celerp_inventory/routes.py": "b8d450effdd1b07d",
+    "default_modules/celerp-inventory/celerp_inventory/routes.py": "fee2693e7b4b7678",
     "default_modules/celerp-inventory/celerp_inventory/routes_attachments.py": "6ed41c8c3d57bbe6",
     "default_modules/celerp-inventory/celerp_inventory/search.py": "7a4c4f7f0c6151d8",
     "default_modules/celerp-inventory/celerp_inventory/services.py": "b897e31af1b635fa",

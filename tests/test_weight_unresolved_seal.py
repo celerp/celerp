@@ -237,16 +237,34 @@ async def test_a_merge_sums_a_weight_its_sources_keep_in_another_unit(client, au
     assert _measures(await _state(session, auth, b)) == (6, 2, "gram")
 
 
-async def test_a_merge_of_a_lot_keeping_grams_with_one_weighed_in_carats_is_refused(client, auth, session):
+@pytest.mark.parametrize("sell_by, held, way_out", [
+    ("carat", [(2, "gram"), (3, "gram"), None], "carat"),   # most keep grams: only the sell unit is accepted
+    ("piece", [(2, "gram"), (3, "gram"), (1, "carat")], "gram"),   # weight apart from the quantity: the unit most hold
+])
+async def test_a_merge_of_weights_in_two_units_is_refused_with_a_way_out_that_works(client, auth, session, sell_by, held, way_out):
     """Grams cannot be added to carats: the merge is refused, naming each item and its weight unit,
-    and nothing is merged."""
-    a = await _legacy(client, auth, session, "UNR-MIX-A", qty=4)
-    b = await _create(client, auth, "UNR-MIX-B", 6)
-    r = await _merge(client, auth, [a, b])
+    and nothing is merged. The refusal names the one unit to set each other item's weight in,
+    and doing so lets the merge through."""
+    ids = []
+    for n, pair in enumerate(held):
+        ids.append(await _create(client, auth, f"UNR-MIX-{sell_by}-{n}", 4, sell_by=sell_by))
+        if pair:
+            await _left_as(session, auth, ids[-1], *pair)
+    r = await _merge(client, auth, ids)
     assert r.status_code == 422, r.text
-    detail = str(r.json()["detail"])
-    assert all(s in detail.lower() for s in ("unr-mix-a (gram)", "unr-mix-b (carat)", "set its weight"))
-    assert (await _state(session, auth, a)).get("status") != "merged"
+    detail = r.json()["detail"]
+    assert f"unr-mix-{sell_by}-0 (gram)" in detail["message"].lower()
+    assert detail["message"].endswith(f"set its weight in {way_out}.")
+    assert (await _state(session, auth, ids[0])).get("status") != "merged"
+    for item in ids:
+        state = await _state(session, auth, item)
+        if (state.get("weight_unit") or state.get("sell_by")) != way_out:
+            r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+                "weight": {"old": state.get("weight"), "new": state["quantity"]},
+                "weight_unit": {"old": state.get("weight_unit"), "new": way_out}}})
+            assert r.status_code == 200, r.text
+    r = await _merge(client, auth, ids)
+    assert r.status_code == 200, r.text
 
 
 async def test_a_merge_sums_weights_recorded_in_one_unit(client, auth, session):
