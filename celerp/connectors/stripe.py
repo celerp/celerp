@@ -32,6 +32,7 @@ from celerp.connectors.base import (
     RemoteOrder,
     SyncEntity,
     SyncResult,
+    store_holds_records,
 )
 from celerp.connectors.http import RateLimitedClient
 from celerp.modules.boundary import ModuleOff, needs_modules
@@ -485,7 +486,6 @@ def _next_query(query: dict[str, Any], page: dict[str, Any]) -> dict[str, Any] |
 class StripeConnector(ConnectorBase):
     name = "stripe"
     display_name = "Stripe"
-    store_scoped_ids = False  # Stripe ids are unique across all accounts
     imported_doc_marker = "stripe_invoice_id"
     reviewed_first_sync = True
     entity_flows = {
@@ -499,6 +499,15 @@ class StripeConnector(ConnectorBase):
         SyncEntity.ORDERS: "platform",
         SyncEntity.JOURNALS: "platform",
     }
+
+    async def same_store(self, ctx: ConnectorContext, records: list[dict]) -> bool:
+        """Stripe ids are unique across all accounts, so a sampled invoice counts when the
+        account still has it."""
+        async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
+            matches = [bool(r.get(self.imported_doc_marker))
+                       and await self._get(client, "invoices", r[self.imported_doc_marker]) is not None
+                       for r in records]
+        return store_holds_records(matches)
 
     # -- Internal helpers ------------------------------------------------------
 

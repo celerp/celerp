@@ -1458,18 +1458,6 @@ async def test_stripe_invoice_not_offered_to_an_accounting_push(stripe_company):
     assert (await invoice_for_push(co.cid, doc["entity_id"], "xero"))["imported"] is True
 
 
-async def test_stripe_account_change_is_not_refused_as_another_store(stripe_company):
-    """Stripe ids are unique across accounts, so imported records are not tied to the account
-    they came from: a sync after the connected account changes runs."""
-    co = stripe_company
-    await turned_on(co)
-    co.relay.add(invoice())
-    assert (await sync(co)).ok
-    co.relay.context = {**co.relay.context, "store_handle": "acct_2OtherAccount"}
-    co.relay.gone("in_1")
-    assert (await sync(co)).ok
-
-
 # Every refusal the relay can answer a payment record with (RELAY_REFUSED), one it words itself
 # and one it does not word: each is asked for again on the next sync.
 _ADOPT_REFUSALS = {
@@ -1714,3 +1702,52 @@ async def test_stripe_effective_date_is_the_date_of_issue(stripe_company):
     assert reasons(await sync(co)) == []
     notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
     assert [n["issue_date"] for n in notes] == ["2026-03-10"]
+
+
+async def _swap_relay_account(co) -> None:
+    """The relay now holds another Stripe account, with an invoice paid in March and no events."""
+    co.relay.objects.clear()
+    co.relay.events.clear()
+    co.relay.context = {"platform": "stripe", "store_handle": "acct_1OtherAccount", "display_name": "Other"}
+    co.relay.add(invoice("in_B1", number="B-0001", created="2026-03-01T09:00:00"))
+
+
+async def test_a_sync_after_the_stripe_account_was_swapped_refuses_naming_the_account_it_came_from(stripe_company):
+    """Sync state belongs to the Stripe account it was read from: with the relay connected to
+    another account while sync stays on, the next sync imports nothing from it and refuses,
+    naming the account the company's records came from and the way out."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_A1", created="2026-02-01T09:00:00"))
+    assert (first := await sync(co)).ok, first.errors
+    await runs_earlier(co, timedelta(hours=1))
+    await _swap_relay_account(co)
+    from celerp.connectors.execution import ExecutionRefused
+
+    with pytest.raises(ExecutionRefused) as refused:
+        await sync(co)
+    assert refused.value.reason == "store_changed" and await doc_of(co, "in_B1") is None
+    assert ACCOUNT in refused.value.detail["message"] and "acct_1OtherAccount" in refused.value.detail["message"]
+
+
+async def test_a_stripe_connection_bound_again_to_the_same_account_proves_it_and_syncs(stripe_company):
+    """A connection that lost its binding (made again for the same account) proves the account
+    by the invoices the company imported from it and syncs on."""
+    import sqlalchemy as sa
+
+    from celerp.models.connector_source import ConnectorSource
+    from migration_support import maker
+
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_A1", created="2026-02-01T09:00:00"))
+    assert (first := await sync(co)).ok, first.errors
+    async with maker(co.engine)() as s:
+        assert (await s.scalar(sa.select(ConnectorSource.store_handle).where(
+            ConnectorSource.company_id == co.cid, ConnectorSource.connector == "stripe"))) == ACCOUNT
+        await s.execute(sa.delete(ConnectorSource).where(ConnectorSource.company_id == co.cid))
+        await s.commit()
+    await runs_earlier(co, timedelta(hours=1))
+    co.relay.change("invoice.finalized", invoice("in_A2", number="EX-0002", created="2026-03-01T09:00:00"))
+    assert (again := await sync(co)).ok, again.errors
+    assert await doc_of(co, "in_A2") is not None
