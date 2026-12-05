@@ -96,7 +96,8 @@ async def woo_contact(company_id: str, customer: dict) -> str:
     """A WooCommerce order's customer, imported with the order."""
     from celerp_contacts.services import upsert_contact_from_woocommerce
 
-    return await upsert_contact_from_woocommerce(company_id, customer)
+    outcome, _ = await upsert_contact_from_woocommerce(company_id, customer)
+    return outcome
 
 
 # ── Orders / invoices ─────────────────────────────────────────────────────────
@@ -120,6 +121,50 @@ async def test_woocommerce_order_creates_doc(use_test_session):
     assert st["total"] == 10.0
     assert st["line_items"][0]["unit_price"] == 5.0
     assert st["woocommerce_order_id"] == "55"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["live", "merged", "deleted"])
+async def test_a_woocommerce_order_names_the_live_contact_of_its_customer(use_test_session, state):
+    """A registered customer's order names the contact the person kept after a merge, keeps the
+    customer's snapshot alone when they deleted it, and never writes onto either."""
+    from celerp.events.engine import emit_event
+
+    session = use_test_session
+    cid = await _seed_company(session, f"WooContact{state}")
+    src = "contact:woocommerce:customer:7"
+    customer = {"id": 7, "first_name": "Buyer", "last_name": "Co", "email": "buyer@example.com", "billing": {}}
+    assert await woo_contact(str(cid), customer) == "created"
+    kept = "contact:kept-7"
+
+    async def emit(entity_id, event_type, data):
+        await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="contact", event_type=event_type,
+                         data=data, actor_id=None, location_id=None, source="api",
+                         idempotency_key=str(uuid.uuid4()), metadata_={})
+
+    if state == "merged":
+        await emit(kept, "crm.contact.created", {"name": "Buyer Company Ltd", "contact_type": "customer"})
+        await emit(src, "crm.contact.updated", {"fields_changed": {"merged_into": {"new": kept}}})
+    elif state == "deleted":
+        await emit(src, "crm.contact.updated", {"fields_changed": {"deleted": {"new": True}}})
+    await session.commit()
+    before = await _ledger_rows_of(session, cid, src)
+    order = {
+        "id": 56, "number": "1002", "status": "completed", "date_paid": "2024-06-01T10:00:00", "customer_id": 7,
+        "billing": {"first_name": "Buyer", "last_name": "Co", "email": "new@example.com"},
+        "line_items": [{"name": "Widget", "quantity": 1, "price": "5.00", "total": "5.00"}], "total": "5.00",
+    }
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    st = await _state(session, cid, "woocommerce:order:56")
+    assert st["contact_id"] == {"live": src, "merged": kept, "deleted": None}[state]
+    assert st["contact_name"] == "Buyer Co"
+    if state != "live":
+        assert await _ledger_rows_of(session, cid, src) == before, "wrote onto the merged or deleted contact"
+
+
+async def _ledger_rows_of(session, cid, entity_id) -> int:
+    return (await session.execute(text(
+        "SELECT count(*) FROM ledger WHERE company_id = :c AND entity_id = :e"), {"c": cid, "e": entity_id})).scalar_one()
 
 
 @pytest.mark.asyncio

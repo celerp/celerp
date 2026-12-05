@@ -664,13 +664,16 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     )
 
     # Registered customers are independent CRM records. Import them first so the
-    # document can carry a stable contact link; guest orders still keep snapshots.
+    # document can carry a stable contact link (the contact kept after a merge); guest
+    # orders, and a customer whose contact the person deleted, keep snapshots.
     contact_id = None
     customer = _woocommerce_order_customer(order)
     if customer is not None:
-        from celerp_contacts.services import upsert_contact_from_woocommerce
-        await upsert_contact_from_woocommerce(company_id, customer)
-        contact_id = f"contact:woocommerce:customer:{customer['id']}"
+        from celerp_contacts.services import ContactGone, upsert_contact_from_woocommerce
+        try:
+            _, contact_id = await upsert_contact_from_woocommerce(company_id, customer)
+        except ContactGone:
+            contact_id = None
 
     billing = order.get("billing") or {}
     shipping = order.get("shipping") or {}

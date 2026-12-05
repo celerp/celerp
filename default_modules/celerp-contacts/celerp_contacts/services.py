@@ -11,7 +11,7 @@ from sqlalchemy import select
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import ImportOutcome, failure_reason, record_refused, row_refusal
 from celerp.models.projections import Projection
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.services.currencies import require_currency_code, require_email, require_phone
 from celerp.services.peer_import import SourceRevision
 
@@ -241,6 +241,10 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
     return outcome
 
 
+class ContactGone(Refused):
+    """A platform's record names a contact the person deleted: nothing was written."""
+
+
 async def _contact_states(session, company_id, idem_key: str) -> dict:
     """The company's contacts by entity id, the one imported under ``idem_key`` first; empty
     when none was. The rest are read only when that one is not live, for live_successor."""
@@ -262,7 +266,6 @@ async def _emit_contact(company_id: str, idem_key: str, data: dict) -> tuple[str
     outcome "created", "updated" or "noop". A contact a person merged into another is followed
     (live_successor): the change lands on the contact they kept, its attributes kept beside the
     platform's, through the contact import's own writer. One they deleted refuses the record."""
-    from celerp.accounting_roles import Refused
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
 
@@ -284,7 +287,7 @@ async def _emit_contact(company_id: str, idem_key: str, data: dict) -> tuple[str
             return outcome, keyed or f"contact:{idem_key}"
         target = live_successor(states, keyed)
         if target is None:
-            raise Refused("import.record.contact_gone", contact_id=keyed)
+            raise ContactGone("import.record.contact_gone", contact_id=keyed)
         if isinstance(data.get("attributes"), dict):
             data["attributes"] = {**(states[target].get("attributes") or {}), **data["attributes"]}
         result = await import_contact_records(session, company_id, None, [CRMImportRecord(
@@ -316,8 +319,9 @@ def _woocommerce_address_text(address: dict | None) -> str | None:
     return text or None
 
 
-async def upsert_contact_from_woocommerce(company_id: str, customer: dict) -> str:
-    """Create/update a WooCommerce customer with complete billing/shipping details."""
+async def upsert_contact_from_woocommerce(company_id: str, customer: dict) -> tuple[str, str]:
+    """Create/update a WooCommerce customer with complete billing/shipping details, as
+    (outcome, the live contact it is); ContactGone when the person deleted it."""
     idem_key = f"woocommerce:customer:{customer['id']}"
     billing = customer.get("billing") or {}
     shipping = customer.get("shipping") or {}
@@ -337,8 +341,7 @@ async def upsert_contact_from_woocommerce(company_id: str, customer: dict) -> st
             "country": billing.get("country"),
         },
     }
-    outcome, _ = await _emit_contact(company_id, idem_key, data)
-    return outcome
+    return await _emit_contact(company_id, idem_key, data)
 
 
 async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str:
@@ -375,7 +378,6 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
     it follows it; anything else is ("skipped", None).
     Idempotency: stripe:customer:{id}."""
     from sqlalchemy import func, or_
-    from celerp.accounting_roles import Refused
     from celerp.connectors.base import contact_matches
     from celerp.db import SessionLocal
 
