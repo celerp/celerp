@@ -121,6 +121,16 @@ def _vat(taxes) -> tuple[str, Decimal, Decimal, Decimal]:
     return category, to_decimal(tax.get("rate") or 0), to_decimal(tax.get("amount") or 0), tax_share(tax.get("base_fraction"))
 
 
+def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -> Decimal:
+    """The taxed share of ``base`` (``taxed``, its fraction rounded) as stated in the file: when its
+    rate rounds to another cent than the stored tax, the base whose rate gives that tax, so a reader
+    recomputing each group's tax from its base gets the stored one back."""
+    if not rate or money(taxed * rate / _HUNDRED) == tax:
+        return taxed
+    fitted = money(tax * _HUNDRED / rate)
+    return fitted if ZERO <= fitted <= base else taxed
+
+
 def from_document(doc: dict) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
@@ -130,7 +140,8 @@ def from_document(doc: dict) -> Invoice:
     tax-inclusive line is exported net of the taxes its price holds (BT-131 and BT-146 are net,
     BG-20 net of the tax the discount takes off). A tax whose rate applies to a share of the
     amount (base_fraction) splits its line: that share at the tax's rate, the rest a line of its
-    own with no tax, so each group's tax is its rate of its taxable amount (BR-S-08)."""
+    own with no tax, so each group's tax is its rate of its taxable amount (BR-S-08); the share is
+    the base whose rate gives the stored tax (_fitted)."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import allocate_pro_rata, document_line_amount, round_money, to_decimal
@@ -159,6 +170,8 @@ def from_document(doc: dict) -> Invoice:
         parts = [(category, rate, tax, net, taxable)]
         if fraction != 1:
             taxed_net, taxed = money(net * fraction), money(taxable * fraction)
+            fitted = _fitted(taxed, taxable, rate, tax, money)
+            taxed_net, taxed = taxed_net + fitted - taxed, fitted
             parts = [(category, rate, tax, taxed_net, taxed), ("Z", ZERO, ZERO, net - taxed_net, taxable - taxed)]
         name = str(li.get("description") or li.get("name") or "")
         for k, (part_category, part_rate, part_tax, part_net, part_taxable) in enumerate(parts):
@@ -176,7 +189,7 @@ def from_document(doc: dict) -> Invoice:
     if shipping:
         category, rate, tax, fraction = _vat(doc.get("shipping_taxes"))
         key = (category, rate) if doc.get("shipping_taxes") else first
-        taxed = money(shipping * fraction)
+        taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
             if part:
                 allowances.append(AllowanceCharge(True, part, *part_key))

@@ -659,6 +659,30 @@ async def test_shipping_taxed_on_a_share_reimports_in_another_company_at_each_ra
     assert _tax_by_rate(booked) == _tax_by_rate(issued) == {Decimal(12): Decimal("1.03"), Decimal(10): Decimal("5.00")}
 
 
+async def test_a_taxed_share_exports_the_base_its_rate_turns_into_the_stored_tax(client, session, zz_modules):
+    """A share whose rounded base would round to another cent at its rate (tax-inclusive 111.33 at
+    7% on a quarter: tax 1.91, net 109.42, a quarter 27.355): the exported base is one whose rate
+    gives the stored tax, on the line and on the shipping, so another company books the file back
+    to the same tax and total at each rate."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("Q7", 7, versions=[{"rate": 7, "base_fraction": 0.25}])])
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    for shipping in ({}, {"shipping": 13.33, "shipping_taxes": [{"code_id": rows["Q7"]["id"]}]}):
+        issued = await finalized(client, auth, await doc(
+            client, auth, "invoice", [line(37.11, rows["Q7"]["id"], quantity=3)], contact_id=cid,
+            prices_include_tax=True, **shipping))
+        model = await _exported_matches_document(client, auth, issued)
+        for sub in model.tax_subtotals:
+            assert (sub.taxable * sub.rate / 100).quantize(Decimal("0.01")) == sub.tax, (shipping, sub)
+        booked = await _book(client, buyer, await _imported(client, buyer, (await _download(
+            client, auth, issued["id"], "ubl")).content))
+        assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"]), shipping
+        assert _tax_by_rate(booked) == _tax_by_rate(issued), shipping
+
+
 @pytest.mark.parametrize("file", [
     # Two charges at their own rates: one shipping amount cannot carry both.
     ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), charges=(("0.20", 21), ("0.10", 10))),
