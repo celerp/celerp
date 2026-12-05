@@ -272,7 +272,7 @@ def _staging(pgdata):
 
 def _quarantined(pgdata):
     """Every folder the start moved what it found in the data folder to."""
-    root = pgdata.with_name(pgdata.name + "-quarantine")
+    root = pgdata.with_name(pgdata.name + ".quarantine")
     return sorted(root.iterdir()) if root.exists() else []
 
 
@@ -296,7 +296,7 @@ def test_a_first_setup_cut_off_in_place_is_moved_aside_whole_and_the_user_told(t
     assert _files(moved) == found
     assert told == [t("notice.database_folder_moved", folder=str(pgdata), moved=str(moved))]
     assert sorted(p.name for p in pgdata.parent.iterdir()) == [
-        "pgdata", "pgdata-initdb.lock", "pgdata-quarantine"]
+        "pgdata", "pgdata-initdb.lock", "pgdata.quarantine"]
     assert _lock_released(pgdata)
 
 

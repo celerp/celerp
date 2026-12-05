@@ -202,6 +202,10 @@ async function renameWhenReleased(from, to, now, sleep) {
   }
 }
 
+// Where a cut-off data folder is moved aside: `<dataDir>.quarantine`. Twin of _QUARANTINE_SUFFIX in
+// celerp/embedded_pg.py; both sides use one name, so an install never holds two such folders.
+const QUARANTINE_SUFFIX = ".quarantine";
+
 /**
  * Clear `dataDir` for the new cluster without deleting anything in it: an empty folder is removed,
  * any other is moved whole into a new folder under `<dataDir>.quarantine` beside it, whose path is
@@ -212,7 +216,7 @@ async function moveAside(dataDir, now, sleep) {
     fs.rmdirSync(dataDir);
     return null;
   }
-  const root = `${dataDir}.quarantine`;
+  const root = `${dataDir}${QUARANTINE_SUFFIX}`;
   fs.mkdirSync(root, { recursive: true });
   const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   let moved = path.join(root, stamp);

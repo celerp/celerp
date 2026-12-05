@@ -296,16 +296,20 @@ def _clear_own_staging(staging: Path, owner: Path) -> None:
 
 _SETUP_MARKER = ".celerp-setup"
 
+# Where a cut-off data folder is moved aside: `<pgdata>.quarantine`. Twin of QUARANTINE_SUFFIX in
+# electron/cluster-setup.js; both sides use one name, so an install never holds two such folders.
+_QUARANTINE_SUFFIX = ".quarantine"
+
 
 def _move_aside(config_dir: Path, pgdata: Path) -> Path | None:
     """Clear `pgdata` for the new cluster without deleting anything in it: an empty folder is
-    removed, any other is moved whole into a new folder under `<pgdata>-quarantine` beside it,
+    removed, any other is moved whole into a new folder under `<pgdata>.quarantine` beside it,
     which is returned so the user can be told where it went."""
     _stop_postmaster(config_dir, pgdata)
     if not any(pgdata.iterdir()):
         pgdata.rmdir()
         return None
-    root = pgdata.with_name(pgdata.name + "-quarantine")
+    root = pgdata.with_name(pgdata.name + _QUARANTINE_SUFFIX)
     root.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     moved, n = root / stamp, 1
