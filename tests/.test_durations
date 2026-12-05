@@ -36473,5 +36473,7 @@
     "tests/test_return_undo_ownership.py::test_an_undo_with_only_a_forged_lot_left_has_nothing_to_undo": 0.7788611599244177,
     "tests/test_return_undo_ownership.py::test_voiding_a_vendor_credit_memo_undoes_only_the_return_that_raised_it": 0.7283868591766804,
     "tests/test_return_valuation_authority.py::test_an_invoice_entry_in_the_event_log_keeps_its_per_lot_cost_snapshot_from_roles_that_cannot_see_costs": 0.006102338200435042,
-    "tests/test_return_valuation_authority.py::test_every_document_read_shows_returned_goods_cost_only_to_roles_that_see_costs": 11.080583214992657
+    "tests/test_return_valuation_authority.py::test_every_document_read_shows_returned_goods_cost_only_to_roles_that_see_costs": 11.080583214992657,
+    "tests/test_merge_replay_after_undo.py::test_a_merge_whose_item_changed_since_is_not_undone": 1.2727067170199007,
+    "tests/test_return_undo_ownership.py::test_a_written_off_lot_takes_no_later_activity_so_its_undo_overwrites_none": 0.8344434909522533
 }
