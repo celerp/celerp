@@ -250,3 +250,47 @@ async def test_a_company_reset_during_a_slow_upload_is_not_blocked(committed_eng
     assert await _rows(committed_engine, company_id, "ledger") >= 2
     assert _company_files(tmp_path, company_id)
 
+
+
+def _scan_door(s, company_id, user, request):
+    from celerp.routers import migrations
+    return migrations.scan(request, ctx=types.SimpleNamespace(user=user), session=s)
+
+
+def _several_door(s, company_id, user, request):
+    from celerp.routers import migrations
+    return migrations.upload_several(request, ctx=types.SimpleNamespace(user=user), session=s)
+
+
+def _bundle_door(s, company_id, user, request):
+    from celerp_docs import routes_share
+    return routes_share.import_bundle_upload(request, company_id=company_id, _=None, user=user, session=s)
+
+
+@pytest.mark.parametrize("door", [_attachments_door, _files_door, _scan_door, _several_door, _bundle_door],
+                         ids=["attachments", "files", "migration-scan", "migration-several", "document-file"])
+async def test_an_upload_holds_no_transaction_while_its_body_arrives(committed_engine, tmp_path, monkeypatch, door):
+    """Every route that reads its own body (an uploaded form, the migration upload stream, a
+    sent document file) ends the reads its checks made before the client sends: no transaction,
+    lock or pool slot is held through the body."""
+    from celerp.services import migration_scan_store as store
+    from celerp.services.migrations import MigrationError
+
+    _local_files(monkeypatch, tmp_path)
+    factory = async_sessionmaker(bind=committed_engine, class_=AsyncSession, expire_on_commit=False)
+    company_id, user = await _seed(factory)
+    asked, sent = asyncio.Event(), asyncio.Event()
+
+    async with factory() as b:
+        await b.get(User, user.id)  # the route's sign-in checks read through its session first
+        assert b.in_transaction()
+        upload = asyncio.create_task(door(b, company_id, user, _photo_upload(asked, sent)))
+        await asyncio.wait_for(asked.wait(), timeout=30)
+        held = b.in_transaction()
+        sent.set()
+        try:
+            await asyncio.wait_for(upload, timeout=30)
+        except (HTTPException, store.ScanStoreError, MigrationError):
+            pass  # what the route answers for this body is not the point here
+
+    assert not held
