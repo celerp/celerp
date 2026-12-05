@@ -6707,6 +6707,7 @@
   "connectors.stripe_balance_then_mark": "Puis marquez-le comme rapproché.",
   "connectors.stripe_balance_posted_after_mark": "Celerp a enregistré ce mouvement Stripe ({kind}) depuis sa source après que vous l'avez marqué comme rapproché. Corrigez la comptabilité du montant indiqué, puis marquez-le à nouveau comme rapproché",
   "connectors.stripe_balance_not_listed": "Ce mouvement du solde Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est.",
+  "connectors.stripe_balance_no_hand_entry": "Aucune écriture comptable sur le compte bancaire du solde Stripe n'enregistre {amount} {currency} pour ce {kind} Stripe. Enregistrez-le dans une écriture de ce montant sur ce compte bancaire, puis marquez-le comme rapproché.",
   "connectors.stripe_balance_reconciled": "Marqué comme rapproché.",
   "connectors.stripe_balance_unrecorded_total": "Mouvements du solde Stripe en {currency} pas encore dans les comptes : {n}, pour un total de {total} {currency}.",
   "connectors.stripe_unmappable": "Impossible d'importer la périodicité de facturation de cet abonnement",

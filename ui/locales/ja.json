@@ -6707,6 +6707,7 @@
   "connectors.stripe_balance_then_mark": "その後、照合済みにしてください。",
   "connectors.stripe_balance_posted_after_mark": "照合済みにした後で、CelerpがこのStripeの取引（{kind}）を元の記録から計上しました。表示された金額で帳簿を修正してから、もう一度照合済みにしてください",
   "connectors.stripe_balance_not_listed": "この Stripe 残高の動きは、照合済みとしてマークされるのを待っていません。「再試行」を選択して状況を確認してください。",
+  "connectors.stripe_balance_no_hand_entry": "Stripe 残高の銀行口座に、この Stripe の {kind} の {amount} {currency} を記録した仕訳がありません。その銀行口座にこの金額の仕訳を1件記録してから、照合済みにしてください。",
   "connectors.stripe_balance_reconciled": "照合済みとしてマークしました。",
   "connectors.stripe_balance_unrecorded_total": "まだ帳簿にない {currency} の Stripe 残高の動き：{n} 件、合計 {total} {currency}。",
   "connectors.stripe_unmappable": "このサブスクリプションの請求間隔はインポートできません",

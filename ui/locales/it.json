@@ -6707,6 +6707,7 @@
   "connectors.stripe_balance_then_mark": "Poi segnalo come riconciliato.",
   "connectors.stripe_balance_posted_after_mark": "Celerp ha registrato questo movimento Stripe ({kind}) dalla sua origine dopo che l'hai segnato come riconciliato. Correggi i libri contabili dell'importo indicato, poi segnalo di nuovo come riconciliato",
   "connectors.stripe_balance_not_listed": "Questo movimento del saldo Stripe non è in attesa di essere segnato come riconciliato. Seleziona Riprova per vedere a che punto è.",
+  "connectors.stripe_balance_no_hand_entry": "Nessuna registrazione contabile sul conto bancario del saldo Stripe registra {amount} {currency} per questo {kind} Stripe. Registralo in una registrazione di quell'importo su quel conto bancario, poi segnalo come riconciliato.",
   "connectors.stripe_balance_reconciled": "Segnato come riconciliato.",
   "connectors.stripe_balance_unrecorded_total": "Movimenti del saldo Stripe in {currency} non ancora in contabilità: {n}, per un totale di {total} {currency}.",
   "connectors.stripe_unmappable": "Impossibile importare l'intervallo di fatturazione di questo abbonamento",

@@ -153,6 +153,22 @@ async def record_stripe_balance_move(company_id: str, move: dict,
     return await record(company_id, move, recorded)
 
 
+async def stripe_balance_marks(company_id: str) -> dict[str, dict]:
+    import uuid
+
+    from celerp.db import SessionLocal
+    from celerp_accounting.stripe_payouts import balance_marks
+    async with SessionLocal() as session:
+        return await balance_marks(session, uuid.UUID(str(company_id)))
+
+
+async def mark_stripe_balance_move(session, company_id, entry: dict) -> None:
+    import uuid
+
+    from celerp_accounting.stripe_payouts import mark_balance_move
+    await mark_balance_move(session, uuid.UUID(str(company_id)), entry)
+
+
 async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_credit_note_from_stripe(company_id, note, operation=_operation(first_sync))

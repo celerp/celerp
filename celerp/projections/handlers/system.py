@@ -33,6 +33,12 @@ def apply_system_event(state: dict, event_type: str, data: dict) -> dict:
         current.update({"entity_type": "online_fee_notice", **data, "asks": current.get("asks", 0) + 1})
     elif event_type == "sys.online_fee.withdrawn":
         current.update({"by": None})
+    elif event_type == "sys.reconciled_mark.marked":
+        mark = {k: data[k] for k in ("je_id", "missing", "signature", "label")}
+        current.update({"entity_type": "reconciled_mark", "platform": data["platform"], "record_id": data["record_id"],
+                        "marks": [*current.get("marks", []), mark], "seq": current.get("seq", 0) + 1})
+    elif event_type == "sys.reconciled_mark.unmarked":
+        current.update({"marks": current.get("marks", [])[:-1], "seq": current.get("seq", 0) + 1})
     else:
         raise ValueError(f"Unsupported system event: {event_type}")
 

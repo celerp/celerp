@@ -385,6 +385,16 @@ async def _held_balance(co, monkeypatch, *, currency: str = "USD"):
     return stripe_bank, operating
 
 
+async def _by_hand(co, bank, amount: float, ts: str = "2026-03-05") -> None:
+    """A person records a Stripe balance move by hand: one journal entry moving the Stripe
+    balance bank by *amount*, the entry a mark then names (stripe_payouts.mark_balance_move)."""
+    r = await co.api.post("/accounting/journal-entries", headers=co.headers, json={
+        "ts": ts, "memo": "Stripe balance move by hand", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": bank["chart_account_code"], "debit": max(amount, 0.0), "credit": max(-amount, 0.0)},
+                    {"account": "4100", "debit": max(-amount, 0.0), "credit": max(amount, 0.0)}]})
+    assert r.status_code == 200, r.text
+
+
 async def _card(co) -> str:
     page = await co.ui.get("/settings/connectors/stripe")
     assert page.status_code == 200, page.text
@@ -949,9 +959,10 @@ async def test_balance_move_marked_reconciled_stays_marked_until_undone(
         stripe_company, accounting_running, monkeypatch):
     from datetime import timedelta
     co = stripe_company
-    await _setup(co, monkeypatch)
+    bank, _ = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [balance_txn("txn_t", 9000, FEE, kind="topup")]
     assert (await sync(co, "journals")).ok
+    await _by_hand(co, bank, 90.0)
 
     url, vals = _action(await _card(co), _text("connectors.attention_mark_reconciled"))
     assert url == "/settings/connectors/stripe/attention/txn_t/reconciled"
@@ -971,7 +982,7 @@ async def test_balance_move_marked_reconciled_stays_marked_until_undone(
 async def test_card_totals_the_listed_moves_not_yet_recorded_per_currency(
         stripe_company, accounting_running, monkeypatch):
     co = stripe_company
-    await _setup(co, monkeypatch)
+    bank, _ = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [balance_txn("txn_t", 9000, FEE, kind="topup"),
                                      {**balance_txn("txn_a", -700, FEE, kind="adjustment"), "source": "ch_1"}]
     assert (await sync(co, "journals")).ok
@@ -981,6 +992,8 @@ async def test_card_totals_the_listed_moves_not_yet_recorded_per_currency(
 
     card = html.unescape(await _card(co))
     assert total(2, "83.00") in card, card
+    await _by_hand(co, bank, 90.0)
+    await _by_hand(co, bank, -7.0)
     url, vals = _action(await _card(co), _text("connectors.attention_mark_reconciled"))
     marked = html.unescape((await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).text)
     left = total(1, "-7.00") if url.endswith("txn_t/reconciled") else total(1, "90.00")
@@ -1043,13 +1056,16 @@ async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
     from celerp.db import SessionLocal
     from celerp.services.auto_je import ask_about_fee, fee_asked
     co = stripe_company
-    await _setup(co, monkeypatch)
+    bank, _ = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [{**balance_txn("txn_t", 9000, FEE, kind="topup"), "amount": 9150, "fee": 150}]
     assert (await sync(co, "journals")).ok
     if notice_first:
         async with SessionLocal() as session:
             assert await ask_about_fee(session, co.cid, "txn_t", "notice") == "notice"
             await session.commit()
+        assert (await sync(co, "journals")).ok  # the listing names the fee as the notice's
+    # What the listing leaves to record by hand: the whole move, or all but the notice's fee.
+    await _by_hand(co, bank, 91.5 if notice_first else 90.0)
 
     async def asked():
         async with SessionLocal() as session:

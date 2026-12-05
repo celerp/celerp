@@ -98,34 +98,44 @@ _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_
 _MOVE_FIELDS = ("id", "type", "amount", "net", "fee", "currency", "created", "source", "payment_intent")
 
 
-def _move_entry(was: dict[str, Any], move: dict[str, Any], *, failed: dict | str | None = None,
-                listed: tuple[int, str, int] | None = None, told: bool = False) -> dict[str, Any] | None:
+def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None = None,
+                failed: dict | str | None = None, listed: tuple[int, str, int] | None = None,
+                told: bool = False) -> dict[str, Any] | None:
     """The one builder of a balance move's attention entry, from the entry the last run listed
-    it with (*was*, {} for none) and this run's outcome. What the entry watches (recorded,
-    the reconciled mark, the missing amount and the signature a mark needs) changes only here:
+    it with (*was*, {} for none), the person's marks on it (*mark*, stripe_payouts.balance_marks:
+    company data, so it is the same after a reconnect or a restore of the books) and this run's
+    outcome. What the entry watches (recorded, the reconciled mark, the missing amount, what is
+    left to record by hand and the signature a mark needs) changes only here:
     - *failed* (the reason it could not be judged): the watch stays as it was, so the next run
       judges it as if this run had not happened;
-    - *listed* (missing, day, fee): the books miss *missing*; what a person recorded by hand,
-      their last mark included, becomes recorded and the mark clears. Of *missing*, *fee* is the
-      move's fee: the reason then names the fee and the rest each with its amount and next step,
-      the fee as a notice's to record from there when *told* (a notice asked for it first);
-    - neither (the books hold it): one marked reconciled stays watched as it was, so a source
-      posting after the mark is judged with what the person recorded; any other drops off
-      (None)."""
+    - *listed* (missing, day, fee): the books miss *missing*; what the person's live marks
+      recorded by hand becomes recorded and the entry shows unmarked. Of *missing*, *fee* is
+      the move's fee: the reason then names the fee and the rest each with its amount and next
+      step, the fee as a notice's to record from there when *told* (a notice asked for it
+      first), and only the rest is left to record by hand here (to_record);
+    - neither (the books hold it): while the latest mark is live (its hand entry stays posted)
+      the entry shows it reconciled, so a source posting after the mark is judged with what the
+      person recorded; otherwise it drops off (None)."""
     from celerp.services.payments import from_stripe_amount
 
     tid, kind = str(move["id"]), str(move["type"])
+    mark = mark or {}
     if listed is not None:
         missing, day, fee = listed
-        recorded, currency = _recorded(was), str(move["currency"]).upper()
+        recorded, currency = int(mark.get("recorded") or 0), str(move["currency"]).upper()
 
         def signed(minor: int) -> str:
             return f"{'-' if minor < 0 else ''}{from_stripe_amount(abs(minor), currency)}"
 
         was = {**was, "signature": tid, "reconciled": False, "missing": missing, "recorded": recorded,
+               "to_record": missing - fee if fee and told and not recorded else missing,
                "label": f"{kind} {signed(missing)} {currency} {day}"}
-    elif failed is None and not was.get("reconciled"):
-        return None
+    elif failed is None:
+        latest = mark.get("latest")
+        if latest is None:
+            return None
+        was = {**was, "signature": latest["signature"], "label": latest["label"], "missing": latest["missing"],
+               "recorded": int(mark["recorded"]) - int(latest["missing"]), "reconciled": True}
     if failed:
         reason = failed
     elif listed is not None and fee and not was.get("recorded"):
@@ -137,12 +147,6 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, failed: dict | str
     else:
         reason = catalog_refusal(_BALANCE_AFTER_MARK if was.get("recorded") else _BALANCE_UNPOSTED, kind=kind)
     return {"label": tid, **was, "id": tid, "move": {k: move.get(k) for k in _MOVE_FIELDS}, "reason": reason}
-
-
-def _recorded(entry: dict[str, Any]) -> int:
-    """What a person recorded by hand for a listed balance move (minor units, signed as the
-    bank moved): the missing amount of each time they marked it reconciled."""
-    return int(entry.get("recorded") or 0) + (int(entry["missing"]) if entry.get("reconciled") else 0)
 
 
 def balance_move_skipped(move: dict[str, Any]) -> bool:
@@ -925,11 +929,18 @@ class StripeConnector(ConnectorBase):
         return await _upsert.record_stripe_payout(ctx.company_id, payout), None
 
     @needs_modules("celerp-accounting")
+    @needs_modules("celerp-accounting")
+    async def _balance_marks(self, ctx: ConnectorContext) -> dict[str, dict]:
+        return await _upsert.stripe_balance_marks(ctx.company_id)
+
+    @needs_modules("celerp-accounting")
     async def _balance_move(self, ctx: ConnectorContext, move: dict[str, Any], result: SyncResult,
-                            was: dict[str, Any]) -> tuple[str, None]:
-        outcome, day, missing, fee = await _upsert.record_stripe_balance_move(ctx.company_id, move, _recorded(was))
+                            was: dict[str, Any], mark: dict | None) -> tuple[str, None]:
+        outcome, day, missing, fee = await _upsert.record_stripe_balance_move(
+            ctx.company_id, move, int((mark or {}).get("recorded") or 0))
         listed = outcome in ("listed", "told")
-        entry = _move_entry(was, move, listed=(missing, day, fee) if listed else None, told=outcome == "told")
+        entry = _move_entry(was, move, mark=mark, listed=(missing, day, fee) if listed else None,
+                            told=outcome == "told")
         if entry is not None:
             result.attention.append(entry)
         return ("noop" if listed else outcome), None
@@ -942,7 +953,8 @@ class StripeConnector(ConnectorBase):
         (record_stripe_balance_move). Balance transactions have no change events and never
         change, so they are listed directly. Every listed or failed one is judged again from what
         its entry kept, so one whose source has come into Celerp since drops off; one marked
-        reconciled is judged with what the person recorded for it and stays marked while the books
+        reconciled is judged with what the person's marks recorded for it (company data, the same
+        after a reconnect or a restore of the books) and stays marked while the books
         match, or is listed again with the amount they hold twice when its source posted after the
         mark."""
         start = _watermark(since)
@@ -955,7 +967,12 @@ class StripeConnector(ConnectorBase):
         was = {e["id"]: e for e in carried}
         moves = [m for m in [*(e["move"] for e in carried if e.get("move")), *moves]
                  if not balance_move_skipped(m)]
-        await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {})),
+        try:
+            marks = await self._balance_marks(ctx) if moves else {}
+        except ModuleOff:
+            marks = {}
+        await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {}),
+                                                                      marks.get(m["id"])),
                           "celerp-accounting", "balance_transactions",
                           entry=lambda m, reason: _move_entry(was.get(m["id"], {}), m, failed=reason))
         return result

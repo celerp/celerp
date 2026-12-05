@@ -1,0 +1,73 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""A person's reconciled marks on records a connector listed for them (a Stripe balance move
+they recorded by hand, a Stripe payment they checked in the books), kept as company data
+(sys.reconciled_mark.marked / unmarked, written only here). They move with the books wherever
+the books go: the same connection synced again, a release and reconnect, a replace from the
+company's own backup and every restore of a backup. A mark may name the hand journal entry it
+rests on; it counts while that entry stays posted, so a void of the entry lists the record
+again."""
+
+from __future__ import annotations
+
+import uuid
+
+ENTITY_TYPE = "reconciled_mark"
+
+
+def mark_key(platform: str, record_id: str) -> str:
+    """The entity holding a person's marks on one record of *platform*."""
+    return f"{ENTITY_TYPE}:{platform}:{record_id}"
+
+
+async def _states(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+
+    rows = (await session.execute(select(Projection.state).where(
+        Projection.company_id == cid, Projection.entity_type == ENTITY_TYPE))).scalars().all()
+    return {s["record_id"]: s for s in rows if s.get("platform") == platform}
+
+
+async def marks(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
+    """Every record of *platform* a person marked, as {record id: {"live": the marks that
+    count, oldest first, "latest": the latest mark while it counts, else None}}. A mark counts
+    while the hand entry it names stays posted, or when it names none."""
+    from celerp.services.ledger_rows import journal_rows
+
+    states = await _states(session, cid, platform)
+    named = sorted({m["je_id"] for s in states.values() for m in s.get("marks", []) if m.get("je_id")})
+    posted = {je for je, _, _ in await journal_rows(session, cid, entry_ids=named)} if named else set()
+    out = {}
+    for rid, s in states.items():
+        live = [m for m in s.get("marks", []) if m.get("je_id") is None or m["je_id"] in posted]
+        latest = s["marks"][-1] if s.get("marks") else None
+        out[rid] = {"live": live, "latest": latest if latest in live else None}
+    return out
+
+
+async def _emit(session, cid: uuid.UUID, platform: str, record_id: str, event_type: str, data: dict) -> None:
+    from celerp.events.engine import emit_event
+
+    key = mark_key(platform, record_id)
+    seq = (await _states(session, cid, platform)).get(record_id, {}).get("seq", 0)
+    await emit_event(session, company_id=cid, entity_id=key, entity_type=ENTITY_TYPE, event_type=event_type,
+                     actor_id=None, location_id=None, source="system", idempotency_key=f"{key}:{seq}",
+                     metadata_={}, data={"platform": platform, "record_id": record_id, **data})
+
+
+async def mark(session, cid: uuid.UUID, platform: str, record_id: str, *, je_id: str | None,
+               missing: int, signature: str, label: str) -> None:
+    """Record a person's mark on one listed record: the hand entry it rests on (None for none),
+    the amount the listing missed then (minor units, 0 for none) and the signature and label
+    the listing showed. The caller commits."""
+    await _emit(session, cid, platform, record_id, "sys.reconciled_mark.marked",
+                {"je_id": je_id, "missing": missing, "signature": signature, "label": label})
+
+
+async def unmark(session, cid: uuid.UUID, platform: str, record_id: str) -> None:
+    """The mark's own Undo: take back the latest mark on the record while it counts (one whose
+    hand entry was voided counts for nothing already). The caller commits."""
+    if (await marks(session, cid, platform)).get(record_id, {}).get("latest") is not None:
+        await _emit(session, cid, platform, record_id, "sys.reconciled_mark.unmarked", {})

@@ -6707,6 +6707,7 @@
   "connectors.stripe_balance_then_mark": "Depois marque-o como conciliado.",
   "connectors.stripe_balance_posted_after_mark": "O Celerp lançou este movimento da Stripe ({kind}) a partir da origem depois que você o marcou como conciliado. Corrija a contabilidade pelo valor mostrado e depois marque-o como conciliado novamente",
   "connectors.stripe_balance_not_listed": "Este movimento do saldo da Stripe não está à espera de ser marcado como reconciliado. Selecione Tentar novamente para ver o seu estado.",
+  "connectors.stripe_balance_no_hand_entry": "Nenhum lançamento contabilístico na conta bancária do saldo da Stripe regista {amount} {currency} para este {kind} da Stripe. Registe-o num lançamento por esse valor nessa conta bancária e depois marque-o como reconciliado.",
   "connectors.stripe_balance_reconciled": "Marcado como reconciliado.",
   "connectors.stripe_balance_unrecorded_total": "Movimentos do saldo da Stripe em {currency} ainda fora dos livros: {n}, num total de {total} {currency}.",
   "connectors.stripe_unmappable": "Não é possível importar o intervalo de cobrança desta assinatura",

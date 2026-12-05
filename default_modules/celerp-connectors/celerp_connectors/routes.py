@@ -887,11 +887,12 @@ def _set_held_order_decision(entry: dict, *, reconciled: bool = False, import_ne
 async def _mark_attention_entry(
     session: AsyncSession, company_id, platform: str, entity: str, record_id: str,
     signature: str | None, *, unsigned, changed, missing,
-) -> dict:
+) -> tuple[dict, bool]:
     """Mark (signature) or unmark (None) one entry of a connector's attention list as
-    reconciled by hand, in the caller's transaction, under the company lock the sync takes.
-    Refused with ``unsigned`` for an entry that clears by itself, ``changed`` when the record
-    changed since the person saw it, and ``missing`` when it is no longer on the list."""
+    reconciled by hand, in the caller's transaction, under the company lock the sync takes,
+    as (the entry, whether this turned its mark on or off). Refused with ``unsigned`` for an
+    entry that clears by itself, ``changed`` when the record changed since the person saw it,
+    and ``missing`` when it is no longer on the list."""
     from celerp.connectors.sync_runner import update_attention_entry
     from celerp.services.company_lock import lock_company
     await lock_company(session, uuid.UUID(str(company_id)))
@@ -901,12 +902,14 @@ async def _mark_attention_entry(
             raise HTTPException(status_code=409, detail=unsigned)
         if signature is not None and entry["signature"] != signature:
             raise HTTPException(status_code=409, detail=changed)
+        flipped.append(bool(entry.get("reconciled")) != (signature is not None))
         _set_held_order_decision(entry, reconciled=signature is not None)
 
+    flipped: list[bool] = []
     entry = await update_attention_entry(session, str(company_id), platform, entity, record_id, _apply)
     if entry is None:
         raise HTTPException(status_code=404, detail=missing)
-    return entry
+    return entry, flipped[0]
 
 
 async def _set_order_reconciled(
@@ -922,7 +925,7 @@ async def _set_order_reconciled(
 
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    entry = await _mark_attention_entry(
+    entry, _ = await _mark_attention_entry(
         session, company_id, "woocommerce", SyncEntity.ORDERS.value, order_id, signature,
         unsigned=t("error.order_clears_itself"), changed=_order_changed(),
         missing=t("error.order_no_attention"),
@@ -1023,25 +1026,38 @@ async def _set_stripe_balance_move_reconciled(
     session: AsyncSession, company_id, txn_id: str, signature: str | None,
 ) -> dict:
     """Mark (signature) or unmark (None) a Stripe balance move the sync listed for a person
-    to record. The list is the only place the mark lives: nothing was posted for the move.
-    A mark says the person recorded what the listing showed, which held the move's fee
-    either as a line of its own or inside the whole amount, so the fee counts as asked of
-    them (auto_je.ask_about_fee, nothing when it is in the books) in the same transaction:
-    no notice asks for it again and its fee report does not book it a second time. An unmark
-    takes that ask back (auto_je.withdraw_fee_ask), so the fee is booked or asked again."""
+    to record. Nothing is posted for the move: the mark lives in the books
+    (reconciled_marks, through mark_stripe_balance_move), naming the hand entry the person recorded it with, so
+    it moves with the books wherever they go and a void of that entry lists the move again;
+    the list shows it at once. A mark with no such entry is refused with its way out, and
+    nothing is stored. A mark says the person recorded what the listing showed, which held the
+    move's fee either as a line of its own or inside the whole amount, so the fee counts as
+    asked of them (auto_je.ask_about_fee, nothing when it is in the books) in the same
+    transaction: no notice asks for it again and its fee report does not book it a second
+    time. An unmark takes the mark and that ask back (auto_je.withdraw_fee_ask), so the fee is
+    booked or asked again."""
+    from celerp.connectors.upsert import mark_stripe_balance_move
+    from celerp.services import reconciled_marks
     from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask
 
+    require_on(await company_settings(company_id), "celerp-accounting")
     not_listed = refusal("connectors.stripe_balance_not_listed",
                          "This Stripe balance move is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
-    entry = await _mark_attention_entry(
+    entry, flipped = await _mark_attention_entry(
         session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed,
     )
+    cid = uuid.UUID(str(company_id))
     if signature is None:
-        await withdraw_fee_ask(session, uuid.UUID(str(company_id)), txn_id)
-    elif int((entry.get("move") or {}).get("fee") or 0):
-        await ask_about_fee(session, uuid.UUID(str(company_id)), txn_id, "listing")
+        if flipped:
+            await reconciled_marks.unmark(session, cid, "stripe", txn_id)
+        await withdraw_fee_ask(session, cid, txn_id)
+    else:
+        if flipped:
+            await mark_stripe_balance_move(session, cid, entry)
+        if int((entry.get("move") or {}).get("fee") or 0):
+            await ask_about_fee(session, cid, txn_id, "listing")
     await session.commit()
     return {"entry": entry}
 
@@ -1075,14 +1091,23 @@ async def _set_stripe_payment_reconciled(
 ) -> dict:
     """Mark (signature) or unmark (None) a Stripe payment the relay refused for good (no
     Celerp action clears it). A marked payment is not asked of the relay again until it is
-    unmarked; the list is the only place the mark lives."""
+    unmarked. The mark lives in the books (reconciled_marks), so it moves with the books
+    wherever they go; the list shows it at once."""
+    from celerp.services import reconciled_marks
+
     not_listed = refusal("connectors.stripe_payment_not_listed",
                          "This Stripe payment is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
-    entry = await _mark_attention_entry(
+    entry, flipped = await _mark_attention_entry(
         session, company_id, "stripe", SyncEntity.ORDERS.value, payment_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed,
     )
+    cid = uuid.UUID(str(company_id))
+    if flipped and signature is None:
+        await reconciled_marks.unmark(session, cid, "stripe", payment_id)
+    elif flipped:
+        await reconciled_marks.mark(session, cid, "stripe", payment_id, je_id=None, missing=0,
+                                    signature=str(entry["signature"]), label=str(entry.get("label") or payment_id))
     await session.commit()
     return {"entry": entry}
 

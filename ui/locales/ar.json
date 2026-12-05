@@ -6707,6 +6707,7 @@
   "connectors.stripe_balance_then_mark": "ثم حدّدها كمسوّاة.",
   "connectors.stripe_balance_posted_after_mark": "سجّلت Celerp حركة Stripe هذه ({kind}) من مصدرها بعد أن حدّدتها كمسوّاة. صحّح الدفاتر بالمبلغ المعروض، ثم حدّدها كمسوّاة مرة أخرى",
   "connectors.stripe_balance_not_listed": "حركة رصيد Stripe هذه لا تنتظر وضع علامة التسوية عليها. اختر إعادة المحاولة لمعرفة حالتها.",
+  "connectors.stripe_balance_no_hand_entry": "لا يوجد قيد يومية في الحساب البنكي لرصيد Stripe يسجل {amount} {currency} لعملية {kind} هذه من Stripe. سجّلها في قيد يومية واحد بهذا المبلغ في ذلك الحساب البنكي، ثم ضع علامة التسوية عليها.",
   "connectors.stripe_balance_reconciled": "تم وضع علامة التسوية.",
   "connectors.stripe_balance_unrecorded_total": "حركات رصيد Stripe بعملة {currency} غير المسجلة في الدفاتر بعد: {n}، بإجمالي {total} {currency}.",
   "connectors.stripe_unmappable": "تعذّر استيراد فترة الفوترة الدورية لهذا الاشتراك",

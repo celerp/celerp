@@ -1470,6 +1470,25 @@ class SysOnlineFeeWithdrawn(BaseModel):
     transaction_id: str
 
 
+class SysReconciledMarkMarked(BaseModel):
+    # A person marked a record a connector listed reconciled (reconciled_marks.mark): the hand
+    # journal entry it rests on (None for none), the amount the listing missed then (minor
+    # units, signed as the bank moved, 0 for none) and the signature and label the listing
+    # showed. The mark counts while its entry stays posted.
+    platform: str
+    record_id: str
+    je_id: str | None
+    missing: int
+    signature: str
+    label: str
+
+
+class SysReconciledMarkUnmarked(BaseModel):
+    # The mark's own Undo (reconciled_marks.unmark) took back the latest mark.
+    platform: str
+    record_id: str
+
+
 class SysOlderStockPlaced(BaseModel):
     # One placement of older stock (lot_origin._place): the account its lots were placed
     # on, what each inventory account held beyond its stock before (rooms), the value
@@ -1844,6 +1863,8 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "sys.older_stock.corrected": SysOlderStockCorrected,
     "sys.online_fee.noticed": SysOnlineFeeNoticed,
     "sys.online_fee.withdrawn": SysOnlineFeeWithdrawn,
+    "sys.reconciled_mark.marked": SysReconciledMarkMarked,
+    "sys.reconciled_mark.unmarked": SysReconciledMarkUnmarked,
 
     # Lists
     "list.created": ListCreated,

@@ -174,6 +174,48 @@ async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: s
     return to_stripe_amount(abs(total), currency) * (-1 if total < 0 else 1)
 
 
+async def balance_marks(session, cid: uuid.UUID) -> dict[str, dict]:
+    """What a person's marks hold for each Stripe balance move they marked
+    (reconciled_marks.marks): {transaction id: {"recorded": the amount the marks that count
+    recorded by hand (minor units, signed as the bank moved), "latest": the latest mark while it
+    counts, else None}}."""
+    from celerp.services import reconciled_marks
+
+    return {tid: {"recorded": sum(int(m["missing"]) for m in m_["live"]), "latest": m_["latest"]}
+            for tid, m_ in (await reconciled_marks.marks(session, cid, "stripe")).items()}
+
+
+async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
+    """Record a person's mark on the listed Stripe balance move *entry* (its attention entry),
+    naming the hand journal entry it rests on: a posted manual entry on the Stripe balance bank
+    that moved it by the amount the listing asked them to record (entry["to_record"]) and that
+    no other mark that counts names, the newest first. Nothing left to record by hand names
+    none. No such entry raises Refused naming the way out. The caller commits."""
+    from celerp.accounting_roles import Refused
+    from celerp.models.company import Company
+    from celerp.services import reconciled_marks
+    from celerp.services.payments import from_stripe_amount
+    from celerp_accounting.routes import _je_entries_for_account
+
+    tid, move = str(entry["id"]), entry.get("move") or {}
+    to_record, currency = int(entry["to_record"]), str(move.get("currency") or "").upper()
+    je_id = None
+    if to_record:
+        bank = await _bank(session, cid, ((await session.get(Company, cid)).settings or {}).get("stripe_deposit_account"))
+        named = {m["je_id"] for m_ in (await reconciled_marks.marks(session, cid, "stripe")).values()
+                 for m in m_["live"] if m.get("je_id")}
+        rows = [r for r in (await _je_entries_for_account(session, cid, bank) if bank else [])
+                if r["je_id"].startswith("je:manual:") and r["je_id"] not in named
+                and await _held(session, cid, bank, [r["je_id"]], currency) == to_record]
+        if not rows:
+            raise Refused("connectors.stripe_balance_no_hand_entry", kind=str(move.get("type") or ""),
+                          amount=f"{'-' if to_record < 0 else ''}{from_stripe_amount(abs(to_record), currency)}",
+                          currency=currency)
+        je_id = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
+    await reconciled_marks.mark(session, cid, "stripe", tid, je_id=je_id, missing=int(entry["missing"]),
+                                signature=str(entry["signature"]), label=str(entry.get("label") or tid))
+
+
 async def record_stripe_balance_move(company_id: str, move: dict,
                                      recorded: int = 0) -> tuple[str, str, int | None, int]:
     """One Stripe balance transaction as (outcome, day, missing, fee) with day the company's date
