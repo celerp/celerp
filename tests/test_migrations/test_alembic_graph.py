@@ -242,30 +242,66 @@ def test_a_downgrade_refused_below_the_top_revision_changes_nothing():
     assert after == before
 
 
+def test_a_downgrade_with_a_kept_payment_naming_no_invoice_is_refused_before_anything_changes():
+    """The old unmatched_payments.document needs an invoice: a kept Stripe payment that names
+    none stops a downgrade to main's schema before any revision above it is undone."""
+    target = next(_declared(p)["down_revision"] for p in _revision_files() if p.name.startswith("d5e2f8a3b0c4_"))
+    with throwaway_db("kept_no_invoice") as (_, sync_url):
+        upgrade_to(sync_url, head_rev())
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                required = conn.execute(text(
+                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = "
+                    "'unmatched_payments' AND is_nullable = 'NO' AND column_default IS NULL")).all()
+                fill = {"uuid": "gen_random_uuid()", "integer": "1", "bigint": "1", "numeric": "1",
+                        "boolean": "false", "json": "'{}'", "jsonb": "'{}'"}
+                values = [("'pi_kept'" if name == "reference" else fill.get(kind, "now()" if kind.startswith(
+                    "timestamp") else "'x'")) for name, kind in required]
+                conn.execute(text(f"INSERT INTO unmatched_payments ({', '.join(n for n, _ in required)}) "
+                                  f"VALUES ({', '.join(values)})"))
+        finally:
+            eng.dispose()
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="name no invoice: payment pi_kept"):
+            _downgrade_to(sync_url, target)
+        assert schema_of(sync_url) == before
+
+
 def _module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
     return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def _reaches_a_raise(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]) -> bool:
+def _tightens_to_not_null(node: ast.AST) -> bool:
+    """An ``alter_column(..., nullable=False)`` or raw ``SET NOT NULL``: it fails on a row
+    holding NULL, so it can refuse like a raise."""
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "alter_column":
+        return any(k.arg == "nullable" and isinstance(k.value, ast.Constant) and k.value.value is False
+                   for k in node.keywords)
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and "SET NOT NULL" in node.value.upper()
+
+
+def _can_refuse(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]) -> bool:
     seen.add(name)
     for node in ast.walk(functions[name]):
-        if isinstance(node, ast.Raise):
+        if isinstance(node, ast.Raise) or _tightens_to_not_null(node):
             return True
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                 and node.func.id in functions and node.func.id not in seen \
-                and _reaches_a_raise(functions, node.func.id, seen):
+                and _can_refuse(functions, node.func.id, seen):
             return True
     return False
 
 
 def test_every_downgrade_that_can_refuse_declares_its_refusal():
-    """A downgrade that can raise, itself or through its module's helpers, says why in
-    ``downgrade_refusal(bind)``, which the migration env asks before any revision of the
-    run changes the schema (celerp/migrations/env.py _refusals_first)."""
+    """A downgrade that can raise or tighten a column to NOT NULL, itself or through its
+    module's helpers, says why in ``downgrade_refusal(bind)``, which the migration env asks
+    before any revision of the run changes the schema (celerp/migrations/env.py
+    _refusals_first)."""
     undeclared = []
     for path in _revision_files():
         functions = _module_functions(ast.parse(path.read_text(encoding="utf-8")))
-        if "downgrade" in functions and _reaches_a_raise(functions, "downgrade", set()) \
+        if "downgrade" in functions and _can_refuse(functions, "downgrade", set()) \
                 and "downgrade_refusal" not in functions:
             undeclared.append(path.name)
     assert undeclared == []

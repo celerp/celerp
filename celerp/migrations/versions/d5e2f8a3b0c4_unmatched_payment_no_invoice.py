@@ -17,6 +17,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
+from celerp.migrations._locks import lock_tables
+
 revision = "d5e2f8a3b0c4"
 down_revision = "c4d1e7a2f9b3"
 branch_labels = None
@@ -27,6 +29,20 @@ def upgrade() -> None:
     op.alter_column("unmatched_payments", "document", existing_type=sa.String(255), nullable=True)
 
 
+def downgrade_refusal(bind) -> str | None:
+    """The old column needs an invoice: a kept payment that names none stops the downgrade before
+    the schema changes, naming it. It is never dropped to fit the old column."""
+    held = bind.execute(sa.text(
+        "SELECT reference FROM unmatched_payments WHERE document IS NULL ORDER BY reference")).scalars().all()
+    if not held:
+        return None
+    return "Cannot downgrade kept payments that name no invoice: " + "; ".join(f"payment {r}" for r in held)
+
+
 def downgrade() -> None:
-    # Fails while a kept payment names no invoice: it is never dropped to fit the old column.
+    bind = op.get_bind()
+    lock_tables(bind, "unmatched_payments")
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)
     op.alter_column("unmatched_payments", "document", existing_type=sa.String(255), nullable=False)
