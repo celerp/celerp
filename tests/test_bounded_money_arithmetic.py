@@ -262,12 +262,70 @@ async def _undo_supplier_return(client, session, h, cid, small, big):
     return await client.post(f"/docs/{note['id']}/void", headers=h, json={})
 
 
+async def _reprice(client, session, h, cid, small, big):
+    r = await client.post("/items", headers=h, json={"sku": f"RP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1,
+                                                     "sell_by": "piece", "status": "available", "retail_price": small})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return await client.post(f"/items/{r.json()['id']}/price", headers=h, json={"price_type": "retail_price", "new_price": 5})
+
+
+async def _undo_audit(client, session, h, cid, small, big):
+    from test_quantity_cost_invariant import _audit_count, _located_item
+
+    auth = {"headers": h, "company_id": cid}
+    item, loc = await _located_item(client, session, auth, 10, small)
+    audit, _ = await _audit_count(client, auth, item, loc, 0)
+    await _carried(session, cid, small, big)
+    return await client.post(f"/lists/{audit}/undo-adjust", headers=h)
+
+
+async def _revert_fulfilled(client, session, h, cid, small, big):
+    from test_fulfillment import _create_item, _create_memo
+
+    auth = {"headers": h, "company_id": cid}
+    sku = f"RF-{uuid.uuid4().hex[:6]}"
+    item = await _create_item(client, auth, sku, small, cost_price=1.0)
+    doc = await _create_memo(client, auth, [{"sku": sku, "name": sku, "quantity": small, "unit_price": 1.0, "entity_id": item}])
+    r = await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return await client.post(f"/docs/{doc}/revert-lines", headers=h, json={"line_entity_ids": [item]})
+
+
+async def _write_off_part(client, session, h, cid, small, big):
+    """Half of a one-unit lot an older release costed past the bound: the half is under it, the
+    lot's unit cost it copies is not."""
+    from celerp_accounting.routes import seed_chart_of_accounts
+
+    await seed_chart_of_accounts(session, cid)
+    await session.commit()
+    r = await client.post("/items", headers=h, json={"sku": f"WO-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1,
+                                                     "sell_by": "carat", "status": "available", "cost_total": small})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    await _carried(session, cid, small, big)
+    r = await client.post("/lists/writeoff", headers=h, json={"entity_ids": [item]})
+    assert r.status_code == 200, r.text
+    wo = r.json()["id"]
+    line = next(l for l in (await client.get(f"/lists/{wo}", headers=h)).json()["line_items"] if l["item_id"] == item)
+    r = await client.post(f"/lists/{wo}/writeoff-line", headers=h,
+                          json={"line_id": line["line_id"], "qty_out": 0.5, "account": "6950"})
+    assert r.status_code == 200, r.text
+    assert (r := await client.post(f"/lists/{wo}/finalize", headers=h)).status_code == 200, r.text
+    return await client.post(f"/lists/{wo}/write-off", headers=h)
+
+
 CARRIED_REVERSALS = {
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
     "doc.payment.deleted": _delete_payment,
     "doc.payment.refund_reversed": _reverse_refund,
     "doc.supplier_return_undone": _undo_supplier_return,
+    "item.fulfillment_reversed": _revert_fulfilled,
+    "item.pricing.set": _reprice,
+    "item.quantity.adjusted": _undo_audit,
+    "item.written_off": _write_off_part,
 }
 
 
