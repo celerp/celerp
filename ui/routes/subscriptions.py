@@ -38,7 +38,7 @@ from ui.components.icons import import_icon
 from ui.components.preview_confirm import FORM_ATTRS, PREVIEW_ATTRS, binding_input, confirmed_binding
 from ui.components.operation_key import FIELD, operation_key_vals, operation_key_input, required_operation_key, submitted_operation_key
 from ui.api_client import APIError, error_message
-from ui.components.shell import base_shell, module_active, page_header, toast_header
+from ui.components.shell import base_shell, module_active, page_header, refusal_fix, toast_header
 from ui.components.table import (EMPTY, breadcrumbs, display_enum, select_all_th, empty_state_cta, fmt_money, pagination, per_page_value,
                                  search_bar, searchable_select, status_cards)
 from ui.config import get_token as _token, get_role as _get_role
@@ -936,7 +936,7 @@ def _summary_table(rows: list[dict], subs: dict[str, dict]) -> FT:
     """What ran unattended, newest first, each row linked to its agreement and document;
     an email not sent offers Send, Retry or Send again beside what happened to it, and a failed
     bill Generate due, so the action is in view without scrolling. A failure the email settings
-    fix links to that page."""
+    fix links to that page, and a refusal with a way out (a period lock) to the page that clears it."""
     def _row(r: dict) -> FT:
         eid = r["entity_id"]
         doc = A(r.get("ref_id") or r["doc_id"], href=f"/docs/{r['doc_id']}") if r.get("doc_id") else "--"
@@ -946,8 +946,10 @@ def _summary_table(rows: list[dict], subs: dict[str, dict]) -> FT:
             fields = {"period_index": r["period_index"]} if r.get("period_index") is not None else {}
             retry = Button(t("btn.generate_due"), cls="btn btn--secondary btn--sm", hx_swap="none",
                            hx_post=f"/subscriptions/{eid}/generate-due", hx_vals=operation_key_vals(**fields))
+        way_out = refusal_fix(r.get("refusal"))
         fix = (A(t("doc.send_relay_error_link"), href="/settings/cloud")
-               if r.get("error_key") in _FIXED_IN_WEB_ACCESS else "")
+               if r.get("error_key") in _FIXED_IN_WEB_ACCESS else
+               A(way_out["label"], href=way_out["href"]) if way_out else "")
         return Tr(Td(format_timestamp(r.get("at") or "") or "--"),
                   Td(A(template_label(subs.get(eid) or {}, eid), href=f"/subscriptions/{eid}")),
                   _sentence_cell(r.get("message") or "", " " if fix else "", fix,

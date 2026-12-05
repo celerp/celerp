@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} ተሽሯል፣ ስለዚህ ይህ ሰነድ እዚህ ከወቅቶቹ በአንዱ ሊዛመድ አይችልም። የቀድሞ ሰነዶቹን ግምገማ ለመጨረስ ወደ ጎን አስቀምጥ ይጠቀሙ፣ ወይም መጀመሪያ በሰነዶች ውስጥ የ{ref}ን ሽረት ይቀልብሱ።",
   "subscriptions.summary_window": "ደረሰኞች እና ኢሜይሎች ለ{days} ቀናት በዝርዝሩ ውስጥ ይቆያሉ። የክፍያ መጠየቂያ ውድቀት፣ ጊዜው ያለፈ ፈቃድ ወይም ለመላክ የሚጠብቅ ኢሜይል እስኪፈታ ድረስ በዝርዝሩ ውስጥ ይቆያል።",
   "subscriptions.summary_generation_failed_because": "ለ{ref} ራስ-ሰር የክፍያ መጠየቂያ አልተሳካም፦ {error}",
+  "subscriptions.summary_owner_change_held": "{ref}ን ማን እንደሚያስከፍል መቀየሩ ተይዟል፦ {error}",
   "subscriptions.err_period_placed_later_billed": "ይህ ወቅት ከቀድሞ ክፍያ የተዛመደውን {ref} ይዟል፣ በኋላ ያሉ ወቅቶችም በ{later} ደረሰኝ ወጥቶላቸዋል። {later}ን በውድቅ አድርግ ይሰርዙ እና በወቅቶች ዝርዝር ውስጥ ባሉት ረድፎቻቸው ላይ እንደገና ክፈት ይጠቀሙ፣ ከዚያ በዚህ ወቅት ረድፍ ላይ ማዛመድን ቀልብስ ይጠቀሙ።",
   "line.invalid_field": "መስመር {line} ({sku})፦ የገባው {field} ትክክል አይደለም። ያረጋግጡና እንደገና ይሞክሩ።",
   "shell.update_stopped_failed": "ዝመናው ከመጠናቀቁ በፊት ቆሟል፣ ስለዚህ Celerp አሁንም በነበረዎት ስሪት ላይ ነው።",

@@ -66,6 +66,12 @@ def _refusal(answer) -> dict | None:
     return lines[0]["reason"] if lines and not answer.ok else None
 
 
+async def _summary(co) -> list[dict]:
+    r = await co.api.get("/subscriptions/summary", headers=co.headers)
+    assert r.status_code == 200, r.text
+    return r.json()["rows"]
+
+
 OPS = {"confirm": (_confirm, False), "settle_now": (_settle_now, True), "settle_moving": (_settle_moving, True)}
 
 
@@ -94,6 +100,10 @@ async def test_a_change_of_who_bills_is_checked_against_the_period_lock_before_s
     assert (_writes(co) - writes, _held(co), owner) == (0, held, before)
     refusal = _refusal(answer)
     assert refusal is not None and _names_lock(refusal), refusal
+    if moving_first:  # the change the lock holds is shown while it lasts, with the lock's way out
+        held = [r for r in await _summary(co) if r["kind"] == "owner_change_held"]
+        assert [r["entity_id"] for r in held] == [eid] and _names_lock(held[0]["refusal"]), held
     await _lock(co, None)
+    assert [r for r in await _summary(co) if r["kind"] == "owner_change_held"] == []
     await drive(co, eid, direction)
     assert (_owner_of(await agreement_of(co, "sub_1")), _held(co)) == (target, target == "celerp")

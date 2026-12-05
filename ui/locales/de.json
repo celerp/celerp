@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} wurde ungültig gesetzt, daher kann dieser Beleg hier keinem seiner Zeiträume zugeordnet werden. Verwenden Sie Zurückstellen, um die Prüfung der früheren Belege abzuschließen, oder heben Sie zuerst die Ungültigerklärung von {ref} unter Dokumente auf.",
   "subscriptions.summary_window": "Rechnungen und E-Mails bleiben {days} Tage aufgelistet. Ein Abrechnungsfehler, eine abgelaufene Autorisierung oder eine noch zu sendende E-Mail bleibt aufgelistet, bis sie erledigt ist.",
   "subscriptions.summary_generation_failed_because": "Automatische Abrechnung für {ref} fehlgeschlagen: {error}",
+  "subscriptions.summary_owner_change_held": "Der Wechsel, wer {ref} abrechnet, ist angehalten: {error}",
   "subscriptions.err_period_placed_later_billed": "Diesem Zeitraum ist {ref} aus einer früheren Abrechnung zugeordnet, und spätere Zeiträume sind mit {later} abgerechnet. Verwenden Sie Stornieren für {later} und Wieder öffnen in deren Zeilen der Zeitraumliste, dann Zuordnung zurücknehmen in der Zeile dieses Zeitraums.",
   "line.invalid_field": "Zeile {line} ({sku}): Der eingegebene Wert für {field} ist ungültig. Prüfen Sie ihn und versuchen Sie es erneut.",
   "shell.update_stopped_failed": "Das Update wurde vor dem Abschluss beendet, daher ist Celerp noch auf der bisherigen Version.",

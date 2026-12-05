@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} đã bị vô hiệu nên không thể gán chứng từ này vào kỳ nào của nó tại đây. Hãy dùng Để riêng để hoàn tất việc rà soát chứng từ cũ, hoặc bỏ trạng thái vô hiệu của {ref} trong mục Chứng từ trước.",
   "subscriptions.summary_window": "Hóa đơn và email được liệt kê trong {days} ngày. Lỗi lập hóa đơn, ủy quyền đã hết hiệu lực hoặc email đang chờ gửi sẽ được liệt kê cho đến khi được xử lý.",
   "subscriptions.summary_generation_failed_because": "Lập hóa đơn tự động thất bại cho {ref}: {error}",
+  "subscriptions.summary_owner_change_held": "Việc thay đổi bên lập hóa đơn cho {ref} đang tạm dừng: {error}",
   "subscriptions.err_period_placed_later_billed": "Kỳ này đang giữ {ref}, được gán từ lần lập hóa đơn trước, và các kỳ sau đã được lập hóa đơn trên {later}. Hãy dùng Vô hiệu cho {later} và Mở lại ở các dòng của chúng trong danh sách kỳ, sau đó dùng Thu hồi việc gán ở dòng của kỳ này.",
   "line.invalid_field": "Dòng {line} ({sku}): {field} đã nhập không hợp lệ. Hãy kiểm tra rồi thử lại.",
   "shell.update_stopped_failed": "Bản cập nhật đã dừng trước khi hoàn tất, nên Celerp vẫn ở phiên bản bạn đang dùng.",

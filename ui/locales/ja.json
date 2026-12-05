@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} は無効になっているため、ここではこの書類をその期間に割り当てることはできません。過去の書類の確認を終えるには「対象外にする」を使うか、先に書類で{ref}の無効化を解除してください。",
   "subscriptions.summary_window": "請求書とメールは {days} 日間一覧に表示されます。請求の失敗、失効した承認、送信待ちのメールは、解決されるまで表示されます。",
   "subscriptions.summary_generation_failed_because": "{ref} の自動請求に失敗しました：{error}",
+  "subscriptions.summary_owner_change_held": "{ref} の請求元の変更は保留中です: {error}",
   "subscriptions.err_period_placed_later_billed": "この期間には過去の請求から割り当てた{ref}があり、後の期間は{later}で請求済みです。{later}を「無効化」し、期間一覧のそれぞれの行で「再開」を使ってから、この期間の行で「割り当てを取り消す」を使ってください。",
   "line.invalid_field": "{line} 行目（{sku}）：入力された{field}は無効です。確認して、もう一度お試しください。",
   "shell.update_stopped_failed": "更新が完了する前に止まったため、Celerp は以前のバージョンのままです。",

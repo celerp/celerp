@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} è invalidato, quindi qui questo documento non può essere assegnato a uno dei suoi periodi. Usa Metti da parte per completare la revisione dei documenti precedenti, oppure annulla prima l'invalidamento di {ref} in Documenti.",
   "subscriptions.summary_window": "Fatture ed email restano in elenco per {days} giorni. Un errore di fatturazione, un'autorizzazione scaduta o un'email in attesa di invio resta in elenco finché non viene risolto.",
   "subscriptions.summary_generation_failed_because": "Fatturazione automatica non riuscita per {ref}: {error}",
+  "subscriptions.summary_owner_change_held": "Il cambio di chi fattura {ref} è in sospeso: {error}",
   "subscriptions.err_period_placed_later_billed": "Questo periodo contiene {ref}, assegnato da una fatturazione precedente, e i periodi successivi sono fatturati su {later}. Usa Storna su {later} e Riapri sulle loro righe nell'elenco dei periodi, poi Revoca assegnazione sulla riga di questo periodo.",
   "line.invalid_field": "Riga {line} ({sku}): il valore inserito per {field} non è valido. Controllalo e riprova.",
   "shell.update_stopped_failed": "L'aggiornamento si è interrotto prima di finire, quindi Celerp è ancora alla versione che avevi.",

@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} berstatus tidak berlaku, jadi dokumen ini tidak dapat ditetapkan ke salah satu periodenya di sini. Gunakan Sisihkan untuk menyelesaikan peninjauan dokumen lama, atau batalkan status tidak berlaku {ref} di Dokumen terlebih dahulu.",
   "subscriptions.summary_window": "Tagihan dan email tetap tercantum selama {days} hari. Kegagalan penagihan, otorisasi yang kedaluwarsa, atau email yang menunggu dikirim tetap tercantum sampai diselesaikan.",
   "subscriptions.summary_generation_failed_because": "Penagihan otomatis gagal untuk {ref}: {error}",
+  "subscriptions.summary_owner_change_held": "Perubahan siapa yang menagih {ref} ditahan: {error}",
   "subscriptions.err_period_placed_later_billed": "Periode ini memuat {ref}, ditetapkan dari penagihan sebelumnya, dan periode berikutnya sudah ditagih pada {later}. Gunakan Batalkan pada {later} dan Buka kembali pada barisnya di daftar periode, lalu gunakan Batalkan penetapan pada baris periode ini.",
   "line.invalid_field": "Baris {line} ({sku}): {field} yang dimasukkan tidak valid. Periksa lalu coba lagi.",
   "shell.update_stopped_failed": "Pembaruan berhenti sebelum selesai, jadi Celerp masih menggunakan versi yang Anda miliki.",

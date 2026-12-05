@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} est invalidé : ce document ne peut être affecté ici à aucune de ses périodes. Utilisez Mettre de côté pour terminer la revue des anciens documents, ou annulez d'abord l'invalidation de {ref} dans Documents.",
   "subscriptions.summary_window": "Les factures et les e-mails restent listés pendant {days} jours. Un échec de facturation, une autorisation expirée ou un e-mail en attente d'envoi reste listé jusqu'à sa résolution.",
   "subscriptions.summary_generation_failed_because": "Échec de la facturation automatique pour {ref} : {error}",
+  "subscriptions.summary_owner_change_held": "Le changement de qui facture {ref} est en attente : {error}",
   "subscriptions.err_period_placed_later_billed": "Cette période porte {ref}, affecté depuis une facturation antérieure, et des périodes ultérieures sont facturées sur {later}. Extournez {later} et utilisez Rouvrir sur leurs lignes dans la liste des périodes, puis Retirer l'affectation sur la ligne de cette période.",
   "line.invalid_field": "Ligne {line} ({sku}) : la valeur saisie pour {field} n'est pas valide. Vérifiez-la et réessayez.",
   "shell.update_stopped_failed": "La mise à jour s'est arrêtée avant la fin, Celerp est donc toujours dans la version que vous aviez.",

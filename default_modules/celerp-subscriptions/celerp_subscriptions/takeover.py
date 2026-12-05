@@ -315,6 +315,17 @@ async def _unlocked(session, company_id, actor) -> None:
         await session.refresh(actor)
 
 
+async def held_by_lock(session, company_id) -> dict | None:
+    """The period lock's refusal (its way out with it) while the books are locked over the
+    agreement write every change of who bills settles with, else None: the check _unlocked
+    makes before the relay is asked, read for the summary to show a change it holds."""
+    try:
+        await _check_period_lock(session, company_id, {})
+    except HTTPException as exc:
+        return exc.detail
+    return None
+
+
 async def _admitted(session, company_id, entity_id: str, owner: str, mode: str | None, key: str,
                     actor, generation: _Generation, *, replay: bool) -> tuple[Projection | None, dict | None]:
     """Under the company lock: the first answer of the same request (``replay``), else the

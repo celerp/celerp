@@ -7445,6 +7445,7 @@
   "subscriptions.err_ended_place_void": "{ref} está anulada, así que este documento no puede asignarse aquí a uno de sus períodos. Use Apartar para terminar la revisión de documentos anteriores, o quite primero la anulación de {ref} en Documentos.",
   "subscriptions.summary_window": "Las facturas y los correos permanecen en la lista {days} días. Un error de facturación, una autorización caducada o un correo pendiente de envío permanece en la lista hasta que se resuelva.",
   "subscriptions.summary_generation_failed_because": "Error al facturar automáticamente {ref}: {error}",
+  "subscriptions.summary_owner_change_held": "El cambio de quién factura {ref} está en espera: {error}",
   "subscriptions.err_period_placed_later_billed": "Este período tiene asignado {ref}, de una facturación anterior, y los períodos posteriores están facturados en {later}. Anule {later} y use Reabrir en sus filas de la lista de períodos; después use Retirar asignación en la fila de este período.",
   "line.invalid_field": "Línea {line} ({sku}): el valor de {field} introducido no es válido. Revíselo e inténtelo de nuevo.",
   "shell.update_stopped_failed": "La actualización se detuvo antes de terminar, así que Celerp sigue en la versión que tenía.",
