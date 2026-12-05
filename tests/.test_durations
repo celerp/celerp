@@ -36518,5 +36518,15 @@
     "tests/test_money_stock_and_contact_invariants.py::test_true_ups_on_two_lines_move_what_each_lot_is_booked_at": 1.7301403009332716,
     "tests/test_services/test_connector_upsert_integration.py::test_a_store_product_price_past_the_ceiling_is_refused_and_nothing_stored": 0.056208554888144135,
     "tests/test_services/test_connector_upsert_integration.py::test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored[cost_price]": 0.06407831516116858,
-    "tests/test_services/test_connector_upsert_integration.py::test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored[sale_price]": 0.04887099098414183
+    "tests/test_services/test_connector_upsert_integration.py::test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored[sale_price]": 0.04887099098414183,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_edit_of_a_line_price_past_the_ceiling_is_refused_and_nothing_stored[1000000000000000.0]": 0.785085110925138,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_edit_of_a_line_price_past_the_ceiling_is_refused_and_nothing_stored[5000000000000000.0]": 0.19268700620159507,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_edit_of_a_line_price_past_the_ceiling_is_refused_and_nothing_stored[5000000000000000]": 0.1925407547969371,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_line_price_past_the_ceiling_is_refused_in_moneys_words[1000000000000000.0]": 0.13513092114590108,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_line_price_past_the_ceiling_is_refused_in_moneys_words[5000000000000000.0]": 0.15450196200981736,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_document_line_price_past_the_ceiling_is_refused_in_moneys_words[5000000000000000]": 0.1421549953520298,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line0]": 0.14032404264435172,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line1]": 0.12608347414061427,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line2]": 0.14294465095736086,
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_with_unreadable_text_keeps_its_field_errors": 0.1518213851377368
 }
