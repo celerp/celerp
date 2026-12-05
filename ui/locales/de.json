@@ -9892,5 +9892,6 @@
   "field.branch_series": "Nummerierung nach Niederlassung",
   "field.digest": "Version der Einstellungen",
   "field.dismissed": "Ausgeblendet",
-  "field.tax_compliance": "Verpflichtung gegenüber der Steuerbehörde"
+  "field.tax_compliance": "Verpflichtung gegenüber der Steuerbehörde",
+  "documents.err_numbering_unconfirmed": "Dieses Unternehmen wurde aus einer Sicherung wiederhergestellt, daher kann die Steuerbehörde in der Serie {series} bereits spätere Nummern haben, als diese Kopie kennt. Prüfen Sie die letzte von der Behörde angenommene Nummer und legen Sie dann in den Nummerierungseinstellungen die nächste Nummer der Serie fest, bevor Sie ausstellen."
 }

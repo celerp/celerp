@@ -9892,5 +9892,6 @@
   "field.branch_series": "Numeração por filial",
   "field.digest": "Versão das configurações",
   "field.dismissed": "Oculto",
-  "field.tax_compliance": "Obrigação com a autoridade fiscal"
+  "field.tax_compliance": "Obrigação com a autoridade fiscal",
+  "documents.err_numbering_unconfirmed": "Esta empresa foi restaurada a partir de um backup, por isso a autoridade fiscal pode já ter números posteriores da série {series} que esta cópia não conhece. Verifique o último número aceito pela autoridade e, em seguida, defina o próximo número da série nas configurações de numeração antes de emitir."
 }

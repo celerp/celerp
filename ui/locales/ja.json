@@ -9892,5 +9892,6 @@
   "field.branch_series": "支店別の番号付け",
   "field.digest": "設定のバージョン",
   "field.dismissed": "非表示",
-  "field.tax_compliance": "税務当局への義務"
+  "field.tax_compliance": "税務当局への義務",
+  "documents.err_numbering_unconfirmed": "この会社はバックアップから復元されたため、税務当局はこのコピーが把握していない {series} シリーズの後続番号をすでに受け付けている可能性があります。当局が受け付けた最後の番号を確認し、発行前に採番設定でこのシリーズの次の番号を設定してください。"
 }

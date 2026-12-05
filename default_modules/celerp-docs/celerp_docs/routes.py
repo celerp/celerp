@@ -1665,6 +1665,7 @@ class SequencePatch(BaseModel):
     next: int | None = Field(default=None, strict=True)
     branch_series: dict | None = Field(default=None, description="The pattern of each branch or point of sale's own series, {branch_id: pattern}; replaces the whole map.")
     authority_range: dict | None = Field(default=None, description="The number range a tax authority granted each series, {series: {from, to, expires, reference}}, the series being the document type or <type>@<branch_id>; replaces the whole map.")
+    branch: str | None = Field(default=None, description="The branch whose own series `next` sets, instead of the type's series.")
 
 
 @router.get("/sequences", dependencies=[require_permission("manage_module_settings")], openapi_extra={"x-celerp-agent": True}, summary="List the numbering sequence of each document type, such as the next invoice number.")
@@ -1694,7 +1695,8 @@ async def patch_sequence(doc_type: str, payload: SequencePatch, company_id: str 
         require_on(company.settings, module)
     try:
         update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next,
-                        branch_series=payload.branch_series, authority_range=payload.authority_range)
+                        branch_series=payload.branch_series, authority_range=payload.authority_range,
+                        branch=payload.branch)
     except Refused as e:
         raise HTTPException(status_code=422, detail=e.detail) from e
     row = next(r for r in await numbering_rows(session, company) if r["doc_type"] == doc_type)

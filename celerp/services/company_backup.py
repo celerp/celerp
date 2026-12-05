@@ -142,6 +142,11 @@ DROPPED_SETTINGS = frozenset({
 
 # The company a restored company descends from, carried in the manifest, never remapped.
 LINEAGE_SETTING = "lineage_id"
+# The governed numbering series (document type, or <type>@<branch_id>) a person has confirmed
+# in a restored company, kept in its restored_backup setting: every restore starts it empty, so the
+# backup's counters give no number under a tax authority until a person sets each series' next
+# number against the authority's record.
+NUMBERING_CONFIRMED = "numbering_confirmed"
 
 # What role permissions allow is installation policy. A backup carries the company's own
 # customizations, but a restore applies them only to a copy beside the company it came
@@ -2008,6 +2013,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     "restored_at": datetime.now(timezone.utc).isoformat(),
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
+                    NUMBERING_CONFIRMED: [],
                 }
                 # The carried team keeps what its roles may do in the current company.
                 if grants:

@@ -9892,5 +9892,6 @@
   "field.branch_series": "Numeración por sucursal",
   "field.digest": "Versión de la configuración",
   "field.dismissed": "Oculto",
-  "field.tax_compliance": "Obligación con la autoridad tributaria"
+  "field.tax_compliance": "Obligación con la autoridad tributaria",
+  "documents.err_numbering_unconfirmed": "Esta empresa se restauró desde una copia de seguridad, por lo que la autoridad tributaria puede tener ya números posteriores de la serie {series} que esta copia no conoce. Compruebe el último número que aceptó la autoridad y luego fije el siguiente número de la serie en la configuración de numeración antes de emitir."
 }

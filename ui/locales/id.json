@@ -9892,5 +9892,6 @@
   "field.branch_series": "Penomoran per cabang",
   "field.digest": "Versi pengaturan",
   "field.dismissed": "Disembunyikan",
-  "field.tax_compliance": "Kewajiban kepada otoritas pajak"
+  "field.tax_compliance": "Kewajiban kepada otoritas pajak",
+  "documents.err_numbering_unconfirmed": "Perusahaan ini dipulihkan dari cadangan, jadi otoritas pajak mungkin sudah memegang nomor seri {series} yang lebih baru daripada yang diketahui salinan ini. Periksa nomor terakhir yang diterima otoritas, lalu atur nomor berikutnya untuk seri ini di pengaturan penomoran sebelum menerbitkan."
 }

@@ -9892,5 +9892,6 @@
   "field.branch_series": "Đánh số theo chi nhánh",
   "field.digest": "Phiên bản cài đặt",
   "field.dismissed": "Đã ẩn",
-  "field.tax_compliance": "Nghĩa vụ với cơ quan thuế"
+  "field.tax_compliance": "Nghĩa vụ với cơ quan thuế",
+  "documents.err_numbering_unconfirmed": "Công ty này được khôi phục từ một bản sao lưu, nên cơ quan thuế có thể đã giữ những số sau trong dãy {series} mà bản sao này không biết. Hãy kiểm tra số cuối cùng cơ quan thuế đã chấp nhận, rồi đặt số tiếp theo của dãy trong phần cài đặt đánh số trước khi phát hành."
 }

@@ -9892,5 +9892,6 @@
   "field.branch_series": "Numérotation par établissement",
   "field.digest": "Version des paramètres",
   "field.dismissed": "Masqué",
-  "field.tax_compliance": "Obligation envers l'administration fiscale"
+  "field.tax_compliance": "Obligation envers l'administration fiscale",
+  "documents.err_numbering_unconfirmed": "Cette entreprise a été restaurée à partir d'une sauvegarde : l'administration fiscale peut donc déjà détenir des numéros de la série {series} postérieurs à ceux que connaît cette copie. Vérifiez le dernier numéro accepté par l'administration, puis définissez le prochain numéro de la série dans les paramètres de numérotation avant d'émettre."
 }
