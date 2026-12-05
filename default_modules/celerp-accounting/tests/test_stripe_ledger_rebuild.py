@@ -180,3 +180,29 @@ async def test_a_copy_restored_as_a_new_company_syncs_every_stripe_stream_withou
     assert {k: after[k] for k in held} == held
     assert set(after) - set(held) == {"doc:stripe:invoice:in_mar", "je:auto:doc:stripe:invoice:in_mar:fin"}
     await _rebuild_equals_stored(co)
+
+
+async def test_a_refund_a_released_build_recorded_on_its_invoice_is_not_listed_again(stripe_company, accounting_running,
+                                                                                   monkeypatch):
+    """The released build kept no source key on the entry a Stripe refund posted: the refund's
+    event carries its ledger name, the entry only the document and payment. After an upgrade the
+    journals sync finds that entry and lists the refund's balance move as nothing to record, as it
+    does for one this build posted, so following the list never counts the refund twice."""
+    co = stripe_company
+    await _held_balance(co, monkeypatch)
+    await _paid_invoice_with_fees_and_refund(co)
+    co.relay.balance_transactions.append({**balance_txn("txn_re_paid", -4000, "2026-03-05T10:00:00", kind="refund"),
+                                          "source": "re_paid"})
+
+    async def refunds_listed() -> list[str]:
+        result = await sync(co, "journals")
+        assert result.ok, reasons(result)
+        return [e["label"] for e in result.attention if e["label"].startswith("refund")]
+
+    async with co.engine.begin() as conn:
+        released = await conn.execute(text(
+            "UPDATE ledger SET metadata = (metadata::jsonb - 'source_key')::json WHERE company_id = :c"
+            " AND event_type = 'acc.journal_entry.created' AND metadata ->> 'source_key' LIKE 'stripe-refund:re_paid:%'"),
+            {"c": co.cid})
+    assert released.rowcount == 1
+    assert await refunds_listed() == []

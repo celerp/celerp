@@ -1759,6 +1759,24 @@ class RefundPosting:
     allocation: str | None
 
 
+_REFUND_EVENTS = ("doc.payment.refunded", "doc.payment.refund_reversed")
+
+
+async def _entry_of_refund_event(session, event):
+    """The journal entry the refund event *event* (one of _REFUND_EVENTS) posted, by its
+    creation key: the first variant of the refund's entry key (unminted_payment_key) created
+    after the event; None when it posted none."""
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.services.je_keys import je_idempotency_key
+    data = event.data or {}
+    base = f"{event.event_type.removeprefix('doc.')}:refund_{data.get('payment_index')}_{data.get('refund_number')}"
+    for n in itertools.count():
+        entry = await find_event_by_idempotency(
+            session, event.company_id, je_idempotency_key(event.entity_id, f"{base}~{n}" if n else base, "c"))
+        if entry is None or entry.id > event.id:
+            return entry
+
+
 async def refund_postings(session, company_id, refund_id: str, transition: str) -> list[RefundPosting]:
     """The journal entries of *company_id* that hold Stripe's refund *refund_id* now, for
     one of its provider transitions in any cycle: "applied", the money it gives back (what
@@ -1766,14 +1784,24 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     application a person undid is gone with its undo); "reversed", what its failure took
     back (Stripe's reversal, and the undo of the person's application standing when the
     failure arrived, which the reversal's kept row names, _follow_kept_refund). Every
-    reader of a refund's postings reads them here."""
+    reader of a refund's postings reads them here.
+
+    An entry is found by the source key it carries; one the released build posted carries
+    none (an upgraded or restored company keeps it so), and is found from its refund event
+    instead (_entry_of_refund_event)."""
     from celerp.models.ledger import SOURCE_KEY, LedgerEntry, ledger_field
     prefix, key = f"stripe-refund:{refund_id}:", ledger_field(SOURCE_KEY)
-    rows = (await session.execute(select(key, LedgerEntry.entity_id).where(
+    rows = (await session.execute(select(LedgerEntry.id, key, LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-        key.startswith(prefix, autoescape=True)).order_by(LedgerEntry.id))).all()
+        key.startswith(prefix, autoescape=True)))).all()
+    keyed = {source_key for _id, source_key, _entry in rows}
+    for event in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type.in_(_REFUND_EVENTS),
+            LedgerEntry.idempotency_key.startswith(prefix, autoescape=True)))).scalars():
+        if event.idempotency_key not in keyed and (entry := await _entry_of_refund_event(session, event)):
+            rows.append((entry.id, event.idempotency_key, entry.entity_id))
     postings = []
-    for source_key, entry_id in rows:
+    for _id, source_key, entry_id in sorted(rows):
         *head, cycle, own = source_key[len(prefix):].rsplit(":", 2)
         application = allocation = None
         if head:  # person:{application}:{allocation}
