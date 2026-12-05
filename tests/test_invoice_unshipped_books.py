@@ -148,6 +148,8 @@ async def test_an_invoice_line_spanning_two_lots_costs_what_each_lot_is_booked_a
     await _lot(client, auth, sku, 1, 2.335)
     doc = await _invoice(client, auth, lot, sku, 2)
     assert await _books(session, auth) == (3.46, 0.0)
+    # Set aside, each lot still counts at what it is booked at, so no cent shows as a gap.
+    assert await _gaps(session, auth) == []
     await _ok(client, auth, f"/docs/{doc}/fulfill-lines", {"line_entity_ids": [lot]})
     assert await _books(session, auth) == (3.46, 0.0)
     assert await _gaps(session, auth) == []

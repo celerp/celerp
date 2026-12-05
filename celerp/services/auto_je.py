@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value, value_moved
+from celerp.services.lot_origin import booked_value, held_value, in_stock, is_stock_type, recorded_value, value_moved
 from celerp.services.money import LINE_NO, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
@@ -4344,14 +4344,15 @@ def taken_entry(*, sku, name, takes, lot_id, doc_id, doc_number) -> dict:
     return {k: None if v is None or v == "" else str(v) for k, v in leaves.items()}
 
 
-def _on_hand_value(row: Projection) -> _Dec | None:
-    """The value goods a lot holds in stock carry, or None when it holds none: owned
-    stock at its value on the books (held_value), consigned goods of a stock type at
-    their recorded cost, owed to the consignor."""
-    value = held_value(row)
-    if value is None and is_consigned(row.state or {}) and in_stock(row.state) and is_stock_type(row.state):
-        value = recorded_value(row.state or {})
-    return value
+def _on_hand_value(row: Projection, currency: str) -> _Dec | None:
+    """The value goods a lot holds in stock carry, to the cent as the books carry each lot,
+    or None when it holds none: owned stock at its booked value (booked_value), consigned
+    goods of a stock type at their recorded cost, owed to the consignor."""
+    if held_value(row) is not None:
+        return booked_value(row, currency)
+    if is_consigned(row.state or {}) and in_stock(row.state) and is_stock_type(row.state):
+        return round_money(recorded_value(row.state or {}), currency)
+    return None
 
 
 async def _held_where(session, company_id, lot_ids: set[str]) -> dict[str, list[Projection]]:
@@ -4511,7 +4512,7 @@ async def unshipped_claims(session, company_id, *, exclude: str | None = None,
                            if states and m.entity_id in states else m
                            for m in held_where.get(lot["lot_entity_id"], [])]
                 for member in sorted(members, key=lambda m: _hold_order(m.state, doc_id)):
-                    value = _on_hand_value(member)
+                    value = _on_hand_value(member, currency)
                     qty = min(want, float((member.state or {}).get("quantity") or 0) - used.get(member.entity_id, 0.0))
                     if value is None or qty <= 1e-9:
                         continue
@@ -5127,7 +5128,7 @@ async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) 
         for lot in alloc.get("lots") or []:
             row = await session.get(Projection, {"company_id": company_id, "entity_id": lot["lot_entity_id"]})
             free = 0.0
-            if row is not None and _on_hand_value(row) is not None:
+            if row is not None and _on_hand_value(row, currency) is not None:
                 free = max(0.0, float((row.state or {}).get("quantity") or 0) - claimed.get(lot["lot_entity_id"], 0.0))
             qty = float(lot.get("qty") or 0)
             keep_units = min(qty, free)
