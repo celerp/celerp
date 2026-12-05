@@ -28,6 +28,10 @@ from celerp.accounting_roles import catalog_refusal
 # A document made from another (an agreement's bill) carries every one of them.
 HEADER_MONEY_FIELDS = ("currency", "conversion_rate", "discount", "discount_type", "shipping", "tax", "tax_rate",
                        "doc_taxes", "shipping_taxes", "prices_include_tax")
+# The tax a received e-invoice states for each rate (BT-117), set only by its import (its
+# check_recomputed bounds it): a list of {"rate", "base", "tax"}, "base" being what the
+# document's charged taxes at that rate apply to (stated_tax_groups).
+STATED_TAXES_FIELD = "stated_taxes"
 
 
 class UnratedTaxError(ValueError):
@@ -572,6 +576,49 @@ def _rate_tax(base, rate, currency: str, inclusive: bool) -> Decimal:
     return round_money(base * rate / 100, currency)
 
 
+def _charged_at(lines: list, shipping_taxes) -> dict[Decimal, list[tuple[dict, bool]]]:
+    """The charged tax entries of *lines* and of the shipping at each rate above 0, each with
+    whether it is the shipping's."""
+    entries = [(tax, False) for line in lines if isinstance(line, dict) for tax in tax_entries(line.get("taxes"))]
+    out: dict[Decimal, list[tuple[dict, bool]]] = {}
+    for tax, on_shipping in entries + [(tax, True) for tax in tax_entries(shipping_taxes)]:
+        rate = to_decimal(tax.get("rate") or 0)
+        if rate and charged(tax):
+            out.setdefault(rate, []).append((tax, on_shipping))
+    return out
+
+
+def _entries_base(entries: list[tuple[dict, bool]]) -> Decimal:
+    return sum((to_decimal(tax.get("base") or 0) for tax, _ in entries), to_decimal(0))
+
+
+def stated_tax_groups(document: dict, stated: dict[Decimal, Decimal]) -> list[dict]:
+    """The STATED_TAXES_FIELD of a document whose money was just computed: the tax *stated* for
+    each rate the document charges, with the base its taxes at that rate apply to."""
+    groups = _charged_at(document.get("line_items") or [], document.get("shipping_taxes"))
+    return [{"rate": float(rate), "base": to_stored_float(_entries_base(entries)), "tax": to_stored_float(stated[rate])}
+            for rate, entries in sorted(groups.items()) if rate in stated]
+
+
+def _stated_difference(state: dict, lines: list, shipping_taxes, currency: str) -> tuple[Decimal, Decimal]:
+    """Give each rate the tax its document states (STATED_TAXES_FIELD) while the base its taxes
+    apply to is still the stated one: the difference from the recomputed amounts goes to the
+    entry with the largest base (the first of equals). An edit that changes the base drops it,
+    so the tax recomputes from the rate. Returns what it adds to the line tax and the shipping's."""
+    groups = _charged_at(lines, shipping_taxes)
+    added = {False: to_decimal(0), True: to_decimal(0)}
+    for group in state.get(STATED_TAXES_FIELD) or []:
+        entries = groups.get(to_decimal(group["rate"]))
+        if not entries or round_money(_entries_base(entries), currency) != round_money(group["base"], currency):
+            continue
+        tax, on_shipping = max(entries, key=lambda entry: to_decimal(entry[0].get("base") or 0))
+        difference = round_money(group["tax"], currency) - sum(
+            (to_decimal(t.get("amount") or 0) for t, _ in entries), to_decimal(0))
+        tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + difference)
+        added[on_shipping] += difference
+    return added[False], added[True]
+
+
 def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrated_tax: bool,
                    stored: dict | None) -> dict:
     """document_money's figures. With ``prices_include_tax`` the line prices hold the taxes
@@ -622,6 +669,10 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     if shipping_taxes:
         result["shipping_taxes"], shipping_tax, kept = _recompute_tax_applications(shipping_taxes, shipping, currency)
         withheld += kept
+    if not inclusive:
+        on_lines, on_shipping = _stated_difference(state, lines, result.get("shipping_taxes"), currency)
+        line_tax_total += on_lines
+        shipping_tax += on_shipping
     doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
         resolved_doc_taxes, doc_tax_total, kept = _recompute_tax_applications(

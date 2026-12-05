@@ -40,7 +40,7 @@ from celerp.services.company_lock import lock_company
 from celerp.services.money import round_money, to_decimal
 from celerp.services.permissions import get_current_company_settings, require_permission
 from celerp.tax_regimes import tax_entries
-from celerp_docs.doc_money import line_tax_definition, list_totals
+from celerp_docs.doc_money import STATED_TAXES_FIELD, line_tax_definition, list_totals
 from ui.i18n import t
 
 ENTITY_TYPE = "received_document"
@@ -369,6 +369,7 @@ def managed_fields(document: dict, target: BookTarget) -> dict:
         return fields
     for key, absent in _DOC_TOTALS.items():
         fields[key] = document.get(key) or absent
+    fields[STATED_TAXES_FIELD] = document.get(STATED_TAXES_FIELD) or None
     if target.type == "bill":
         for key in _BILL_FIELDS:
             fields[key] = document.get(key) or None
@@ -476,9 +477,11 @@ async def book(session: AsyncSession, company_id, rid: str, *, role: str, settin
                     company_id, role, settings, user, session, commit=False, origin="shared_document",
                 )
             else:
+                stated = fields.pop(STATED_TAXES_FIELD, None)
                 created = await create_doc_record(
                     DocCreatePayload(doc_type=target.type, **common, **fields),
                     company_id, role, settings, user, session, commit=False, origin="shared_document",
+                    stated_taxes=stated,
                 )
             if state.get("original"):
                 await _attach_original(session, company_id, store, state["original"], created["id"], rid, user)
@@ -552,8 +555,11 @@ async def update_draft(session: AsyncSession, company_id, rid: str, *, role: str
                                                      booked["target_id"], patch, origin="shared_document")
                 else:
                     await _refuse_synced(session, company_id, booked["target_id"])
+                    stated = changed.pop(STATED_TAXES_FIELD, None)
+                    patch = DocPatch(fields_changed=changed, idempotency_key=patch_key, expected_version=version)
                     patched = await write_doc_patch(session, company_id, role, settings, user,
-                                                    booked["target_id"], patch, origin="shared_document")
+                                                    booked["target_id"], patch, origin="shared_document",
+                                                    stated_taxes=None if stated is None else stated["new"] or [])
                 version = patched["event_id"] or version
         await _emit(session, company_id, rid, "received_doc.draft_updated",
                     {"revision_seq": seq, "revision_digest": digest, "target_version": version},

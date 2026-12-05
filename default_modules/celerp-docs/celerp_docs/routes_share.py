@@ -56,7 +56,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.tax_regimes import line_tax_unset, tax_text, unreadable_tax
 from celerp_docs import received
 from celerp_docs.doc_constants import SHAREABLE_DOC_TYPES, is_shareable, share_doc_type
-from celerp_docs.doc_money import UnratedTaxError, computable_tax, document_money
+from celerp_docs.doc_money import STATED_TAXES_FIELD, UnratedTaxError, computable_tax, document_money, stated_tax_groups
 from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp.services.currencies import CURRENCY_CODES
 from ui.i18n import t
@@ -905,6 +905,9 @@ async def import_einvoice(
         en16931.check_recomputed(invoice, document)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
+    # Within the check's tolerance, each rate keeps the tax the file states.
+    document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
+    document.update(document_money(document, document["line_items"], document["currency"], keep_unrated_tax=False))
     _purchase_codes(document, company_settings)
     seller = invoice.seller
     bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,

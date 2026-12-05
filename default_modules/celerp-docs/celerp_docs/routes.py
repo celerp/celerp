@@ -41,7 +41,7 @@ from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy
 from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_line_taxes, build_shipping_taxes, document_money, document_terms,
                                    drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
-                                   unrated_tax)
+                                   STATED_TAXES_FIELD, unrated_tax)
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
@@ -338,7 +338,8 @@ async def _earlier_run(session: AsyncSession, company_id, key: str, *, event_typ
 
 
 _PROTECTED_FIELDS = frozenset({"status", "entity_type", "company_id", "source_memo_id", "invoiced_on",
-                              "received_items", "received_item_ids", "credited", SCAN_RUNS_FIELD}
+                              "received_items", "received_item_ids", "credited", SCAN_RUNS_FIELD,
+                              STATED_TAXES_FIELD}
                              ) | SCHEDULE_OWNED_FIELDS | SCHEDULE_REMOVED_FIELDS | SCHEDULE_TERM_FIELDS
 
 
@@ -2210,10 +2211,12 @@ def _attach_drawn_from(lines: list, memo_draw: MemoDraw | None) -> None:
 
 async def create_doc_record(payload: DocCreatePayload, company_id, role: str, settings: dict, user,
                             session: AsyncSession, *, commit: bool = True,
-                            memo_draw: MemoDraw | None = None, origin: str | None = None) -> dict:
+                            memo_draw: MemoDraw | None = None, origin: str | None = None,
+                            stated_taxes: list[dict] | None = None) -> dict:
     """Create a document (create_doc). ``commit=False`` leaves the transaction open, so a
     caller that creates inside a larger change keeps it atomic. Only the memo draw passes
-    *memo_draw*, the grant to add the lines it copies."""
+    *memo_draw*, the grant to add the lines it copies. Only booking a received e-invoice passes
+    *stated_taxes*, the tax it states (STATED_TAXES_FIELD), which no request may set."""
     from celerp.services import auto_je
 
     idem_key = payload.idempotency_key or str(uuid.uuid4())
@@ -2242,6 +2245,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     _assert_date_order(payload.model_dump(exclude_none=True))
 
     _reject_line_attributes(payload.line_items)
+    _refuse_protected_fields({k: v for k, v in (payload.model_extra or {}).items() if k == STATED_TAXES_FIELD})
     # Validate line item quantities against sell_by unit precision
     if payload.line_items:
         unit_map = await _get_unit_map(session, company_id)
@@ -2315,6 +2319,8 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
                 if isinstance(li, dict) for tax in li.get("taxes") or [])
     build_line_taxes(data, data.get("line_items") or [], [], settings)
     build_shipping_taxes(data, None, settings)
+    if stated_taxes:
+        data[STATED_TAXES_FIELD] = stated_taxes
 
     # Compute the money from the lines and header inputs when no total is given, by the same rule
     # every later edit applies (header discount before tax, shipping in the total). A line tax
@@ -2532,10 +2538,11 @@ def _same_value(field: str, old, new) -> bool:
 
 
 async def write_doc_patch(session: AsyncSession, company_id, role: str, settings: dict, user, entity_id: str, payload: DocPatch,
-                          *, scan_runs: list[dict] | None = None,
+                          *, scan_runs: list[dict] | None = None, stated_taxes: list[dict] | None = None,
                           memo_draw: MemoDraw | MemoReturn | None = None, origin: str | None = None) -> dict:
     """Apply a document edit without committing, so an import can make it part of a larger unit.
-    Only the document scan passes `scan_runs`, the scan ledger no caller may patch. Only a memo
+    Only the document scan passes `scan_runs`, the scan ledger no caller may patch. Only updating
+    a draft from a received e-invoice passes `stated_taxes` (STATED_TAXES_FIELD). Only a memo
     draw and Back to memo pass `memo_draw`, the grant to add or remove the drawn lines they name."""
     from celerp.services import auto_je
 
@@ -2545,6 +2552,8 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
     refuse_malformed_input({k: (v or {}).get("new") for k, v in fields_changed.items()}, taxes=False)
     if scan_runs is not None:
         fields_changed[SCAN_RUNS_FIELD] = {"new": scan_runs}
+    if stated_taxes is not None:
+        fields_changed[STATED_TAXES_FIELD] = {"new": stated_taxes}
     selecting = "contact_id" in fields_changed
     new_contact_id = str((fields_changed.get("contact_id") or {}).get("new") or "")
     if selecting and "line_items" in fields_changed:

@@ -13,7 +13,7 @@ import pytest
 
 from l10n_b_support import pdf_text, ui, zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from tax_money_support import company, contact, doc, finalized, get, line, ok
+from tax_money_support import company, contact, doc, finalized, get, line, ok, patch_doc
 from test_l10n_document_output import _language_contact
 from test_migration_lifecycle import _member_token
 
@@ -776,3 +776,85 @@ def test_a_group_whose_tax_another_group_carries_is_refused_at_its_rate():
                       d("200.00"), d("200.00"), d("31.00"), d("231.00"), d("231.00"))
     with pytest.raises(Unreadable, match="BT-117"):
         check_recomputed(invoice, to_document(invoice))
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+async def test_a_reduced_rate_beside_a_standard_rate_with_prices_including_tax_reimports_to_the_cent(
+        client, session, zz_modules, fmt):
+    """With prices including tax, a 7% line beside a 20% line and a 10% header discount: each
+    line's tax is taken out of its gross, so the 7% group's tax is a cent above 7% of its net.
+    Another company importing the file books the tax the file states for each rate, not 7% of the
+    net again, so the bill has the issued tax and total."""
+    from tax_money_support import code, codes
+
+    seller = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, seller, "Buyer Inc", "customer")
+    rows = await codes(client, seller, [code("C7", 7, category="reduced"), code("R20", 20)])
+    issued = await finalized(client, seller, await doc(
+        client, seller, "invoice", [line(37.11, rows["C7"]["id"], quantity=3), line(52.4, rows["R20"]["id"])],
+        contact_id=cid, prices_include_tax=True, discount=10, discount_type="percentage"))
+    assert (issued["tax"], issued["total"]) == (14.42, 147.36)
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    booked = await _book(client, buyer, await _imported(client, buyer, (await _download(client, seller, issued["id"], fmt)).content))
+    assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+    assert _tax_by_rate(booked) == _tax_by_rate(issued)
+
+
+async def test_a_single_line_priced_with_tax_reimports_the_tax_it_was_issued_with(client, session, zz_modules):
+    """One 7% line priced 100.20 including tax: 6.56 of it is tax and the file states the net 93.64
+    with 6.56, though 7% of 93.64 rounds to 6.55. No base a writer could state gives 6.56 back with
+    the same total, so the reader keeps the stated tax: the bill books 6.56 and 100.20."""
+    from tax_money_support import code, codes
+
+    seller = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, seller, "Buyer Inc", "customer")
+    rows = await codes(client, seller, [code("C7", 7, category="reduced")])
+    issued = await finalized(client, seller, await doc(
+        client, seller, "invoice", [line(100.20, rows["C7"]["id"])], contact_id=cid, prices_include_tax=True))
+    assert (issued["tax"], issued["total"]) == (6.56, 100.2)
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    for fmt in ("ubl", "cii"):
+        booked = await _book(client, buyer, await _imported(client, buyer, (await _download(client, seller, issued["id"], fmt)).content))
+        assert (booked["tax"], booked["total"]) == (6.56, 100.2), fmt
+
+
+async def test_a_suppliers_stated_tax_books_within_a_cent_and_is_refused_beyond_it(client, session):
+    """A supplier's file whose 7% group states 6.56 on 93.64 (7% of it rounds to 6.55) is within one
+    cent per line, so it is filed and booked with the tax it states; the same file stating 6.58 is
+    refused naming BT-117, so a stated tax is kept only within the check's tolerance."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    stated = {"BT_117": "6.56", "BT_110": "6.56", "BT_112": "100.20", "BT_115": "100.20"}
+    rid = await _imported(client, auth, ubl(BT_1="SUP-7", lines=((1, "93.64", "A", 7),), **stated))
+    row = next(i for i in await _received(client, auth) if i["id"] == rid)
+    assert row["total"] == 100.2
+    bill = await _book(client, auth, rid)
+    assert (bill["tax"], bill["total"]) == (6.56, 100.2)
+    assert _tax_by_rate(bill) == {Decimal(7): Decimal("6.56")}
+
+    beyond = {"BT_117": "6.58", "BT_110": "6.58", "BT_112": "102.22", "BT_115": "102.22"}
+    r = await _import(client, auth, ubl(BT_1="SUP-8", lines=((1, "93.64", "A", 7),), **beyond))
+    assert _refused_with_keyed_reason(r) == "exchange.unreadable.mismatch" and "BT-117" in r.text
+
+
+async def test_a_stated_tax_is_set_only_by_the_import_and_an_edit_of_its_base_recomputes(client, session):
+    """Only the e-invoice import states a tax: a document created or edited with stated_taxes is
+    refused naming the field. On the booked bill an edit that leaves the 7% base as it is keeps the
+    stated 6.56; an edit that changes the base recomputes the tax from the rate (13.11 on 187.28)."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    stated = {"BT_117": "6.56", "BT_110": "6.56", "BT_112": "100.20", "BT_115": "100.20"}
+    bill = await _book(client, auth, await _imported(client, auth, ubl(BT_1="SUP-9", lines=((1, "93.64", "A", 7),), **stated)))
+    forged = [{"rate": 7, "base": 93.64, "tax": 6.56}]
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "bill", "line_items": [line(93.64)], "stated_taxes": forged})
+    assert r.status_code == 422 and "stated_taxes" in r.text, r.text
+    r = await patch_doc(client, auth, bill["id"], "stated_taxes", forged)
+    assert r.status_code == 422 and "stated_taxes" in r.text, r.text
+
+    assert (await patch_doc(client, auth, bill["id"], "notes", "checked")).status_code == 200
+    kept = await get(client, auth, bill["id"])
+    assert (kept["tax"], kept["total"]) == (6.56, 100.2)
+    lines = [{**{k: v for k, v in li.items() if k != "line_total"}, "quantity": 2} for li in kept["line_items"]]
+    r = await patch_doc(client, auth, bill["id"], "line_items", lines)
+    assert r.status_code == 200, r.text
+    edited = await get(client, auth, bill["id"])
+    assert (edited["tax"], edited["total"]) == (13.11, 200.39)

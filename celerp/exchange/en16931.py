@@ -334,6 +334,23 @@ def check(invoice: Invoice) -> None:
            _what("formula", formula="BT-112 - BT-113 + BT-114"))
 
 
+def _by_rate(subtotals) -> dict[Decimal, list[Decimal]]:
+    """The VAT groups' taxable amount and tax summed per rate."""
+    out: dict[Decimal, list[Decimal]] = {}
+    for sub in subtotals:
+        group = out.setdefault(sub.rate, [ZERO, ZERO])
+        group[0] += sub.taxable
+        group[1] += sub.tax
+    return out
+
+
+def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
+    """The tax (BT-117) the invoice states for each rate. Once check_recomputed has accepted it,
+    the received document keeps it (an inclusive price's tax can be a cent off its rate on the
+    net, and the issuer's figure is the one charged)."""
+    return {rate: tax for rate, (_, tax) in _by_rate(invoice.tax_subtotals).items()}
+
+
 def check_recomputed(invoice: Invoice, document: dict) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed), within one minor unit per line: each VAT rate's taxable amount (BT-116) and tax
@@ -341,17 +358,9 @@ def check_recomputed(invoice: Invoice, document: dict) -> None:
     Unreadable naming the term otherwise."""
     from celerp.services.money import currency_dp
 
-    def by_rate(subtotals) -> dict[Decimal, list[Decimal]]:
-        out: dict[Decimal, list[Decimal]] = {}
-        for sub in subtotals:
-            group = out.setdefault(sub.rate, [ZERO, ZERO])
-            group[0] += sub.taxable
-            group[1] += sub.tax
-        return out
-
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
     recomputed = from_document(document)
-    stated, booked = by_rate(invoice.tax_subtotals), by_rate(recomputed.tax_subtotals)
+    stated, booked = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
     for rate in sorted(stated.keys() | booked.keys()):
         (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked.get(rate, (ZERO, ZERO))
         _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))
