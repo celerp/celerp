@@ -3775,6 +3775,9 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         raise ValueError(f"cannot split {child_qty:g} of {parent_qty:g} available")
     if not splitting_allowed(parent.state) and child_qty < parent_qty - 1e-9:
         raise HTTPException(status_code=409, detail=splitting_off(parent_sku, action))
+    # The part becomes a new lot, so its quantity is a new figure: judged by the storage check
+    # before anything is written, as every new figure is.
+    to_stored_float(to_decimal(child_qty), what="label.quantity")
     if action in ("return", "write_off"):
         # The part leaves stock as soon as it is carved, so the mother must keep the goods
         # finalized invoices set aside: judged on the mother as the carve would leave it.

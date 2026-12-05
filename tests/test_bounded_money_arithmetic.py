@@ -577,3 +577,21 @@ async def test_a_new_price_past_the_bound_on_a_new_item_is_refused_where_it_come
         "sku": f"NP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece", "vip_price": 2e15})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text
+
+
+@pytest.mark.asyncio
+async def test_a_part_carved_past_the_bound_off_an_older_lot_is_refused_by_name(client, session, auth):
+    """A memo an older release stored for part of a lot, both counted past the bound: shipping it
+    carves a new lot of that part, a new figure, so it is refused naming the quantity."""
+    from test_fulfillment import _create_item, _create_memo
+
+    h, cid = auth["headers"], auth["company_id"]
+    sku = f"CP-{uuid.uuid4().hex[:6]}"
+    item = await _create_item(client, auth, sku, 8642.0, cost_price=0.5)
+    doc = await _create_memo(client, auth, [{"sku": sku, "name": sku, "quantity": 4321.0, "unit_price": 1.0,
+                                             "entity_id": item}])
+    await _carried(session, cid, 8642.0, 2.2e15)
+    await _carried(session, cid, 4321.0, 1.1e15)
+    r = await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text
