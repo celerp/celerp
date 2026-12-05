@@ -17,7 +17,7 @@ import pytest
 
 from celerp.services.business_time import business_today
 
-from test_helpers import with_versions
+from test_helpers import assert_not_permitted_redirect, with_versions
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
 from ui.api_client import APIError
 from ui.i18n import t
@@ -394,3 +394,15 @@ async def test_deleting_a_tax_sends_the_fingerprint_the_table_rendered(ui_client
         r = await ui_client.delete(f"/settings/{prefix}/0?fingerprint=shown")
     assert r.status_code == 204, r.text
     assert saved.await_args.args[1:] == ([], "shown")
+
+
+async def test_confirm_numbering_is_refused_to_a_role_that_may_not_change_module_settings(ui_client):
+    """Confirming a restored company's numbering is a module-settings change: a viewer is sent to
+    the dashboard with the reason, and nothing is confirmed."""
+    saved = AsyncMock(return_value={})
+    ui_client.cookies.update(_authed())
+    with patch("ui.api_client.get_company", new=AsyncMock(return_value={"current_role": "viewer", "settings": {}})), \
+         patch("ui.api_client.patch_doc_sequence", new=saved):
+        r = await ui_client.post("/settings/numbering/invoice/confirm", data={"branch": "", "day": "", "next": ""})
+    assert_not_permitted_redirect(r)
+    saved.assert_not_awaited()

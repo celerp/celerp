@@ -760,3 +760,19 @@ async def test_shipping_at_0_percent_exports_its_own_group_and_reimports(client,
     booked = await _book(client, buyer, await _imported(client, buyer, (await _download(
         client, auth, issued["id"], "ubl")).content))
     assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+
+
+def test_a_group_whose_tax_another_group_carries_is_refused_at_its_rate():
+    """check_recomputed compares each rate's tax as well as its taxable amount: a file whose 21%
+    group states 5 cents of the 10% group's tax has the right taxable amounts and the right total
+    tax, and is still refused naming BT-117, so no tax is booked at another rate."""
+    from celerp.exchange.en16931 import Invoice, Line, Party, TaxSubtotal, Unreadable, check_recomputed, to_document
+
+    d = Decimal
+    invoice = Invoice("SUP-0", "2026-10-05", "380", "EUR", Party("Proveedor SL", "ESB12345678"), Party("Buyer", None),
+                      (Line("1", d(1), d("100.00"), "A", "S", d(21), d("100.00")),
+                       Line("2", d(1), d("100.00"), "B", "S", d(10), d("100.00"))),
+                      (TaxSubtotal("S", d(21), d("100.00"), d("21.05")), TaxSubtotal("S", d(10), d("100.00"), d("9.95"))),
+                      d("200.00"), d("200.00"), d("31.00"), d("231.00"), d("231.00"))
+    with pytest.raises(Unreadable, match="BT-117"):
+        check_recomputed(invoice, to_document(invoice))
