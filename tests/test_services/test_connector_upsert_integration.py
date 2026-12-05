@@ -2340,3 +2340,52 @@ async def test_syncing_an_item_with_woocommerce_needs_only_inventory_and_keeps_a
     ctx = ConnectorContext(company_id=str(cid), access_token="ck_x:cs_x", store_handle="https://shop.test")
     assert await WooCommerceConnector().ensure_product_link(ctx, root_id) == root_id
     assert await _woo_stock_paused(session, cid, root_id) is True
+
+
+# -- a store figure past what the books store ---------------------------------------------
+
+async def _item_rows(session, cid) -> list:
+    from celerp.models.projections import Projection
+    return (await session.execute(select(Projection.state).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars().all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["sale_price", "cost_price"])
+async def test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored(use_test_session, field):
+    """A synced item's price or cost past money.MAX_AMOUNT is refused in money's words, on a
+    new item and on a re-import of one already brought in, and nothing is stored."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    session = use_test_session
+    cid = await _seed_company(session, "SyncCeiling")
+    item = SimpleNamespace(sku="BIG-1", name="Big", description=None, sale_price=10.0, quantity=None,
+                           cost_price=4.0, idempotency_key="xero:item:big")
+    for value in (5e15, "5000000000000000"):
+        with pytest.raises(HTTPException) as refused:
+            await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: value}))
+        assert refused.value.status_code == 422
+        assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []
+    assert await u.upsert_item(str(cid), item) == "created"
+    before = await _item_rows(session, cid)
+    with pytest.raises(HTTPException):
+        await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: 5e15}))
+    assert await _item_rows(session, cid) == before
+
+
+@pytest.mark.asyncio
+async def test_a_store_product_price_past_the_ceiling_is_refused_and_nothing_stored(use_test_session):
+    from fastapi import HTTPException
+
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCeiling")
+    with pytest.raises(HTTPException) as refused:
+        await upsert_external_product(str(cid), platform="woocommerce", product_id="77", variation_id=None,
+                                      sku="BIG-2", name="Big", sale_price=5e15)
+    assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []

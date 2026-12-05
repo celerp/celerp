@@ -1401,6 +1401,7 @@ async def upsert_external_product(
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import LINK_KEY, fingerprint
 
+    price_keys_in({"sale_price": sale_price})  # the one gate every item writer passes
     cid = uuid.UUID(str(company_id))
     product_id = str(product_id)
     variation_id = str(variation_id) if variation_id not in (None, "") else None
@@ -2574,6 +2575,7 @@ async def upsert_from_connector(
         data["cost_price"] = item.cost_price     # else margin/COGS/valuation read zero cost
     if getattr(item, "description", None):
         data["description"] = item.description
+    price_keys_in(data)  # the one gate every item writer passes: each price or cost is held to money's storage check
 
     async with AsyncSessionLocal() as session:
         if record is not None:
