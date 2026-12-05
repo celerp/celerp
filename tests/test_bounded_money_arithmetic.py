@@ -206,25 +206,114 @@ async def test_an_upgrade_carries_amounts_an_older_release_stored_past_the_bound
 
 
 # Undoing what an older release stored past today's bound: each operation copies a stored figure
-# into its event, so it goes through (2xx), the books still balance and a rebuild equals what is
-# stored. Keyed by the event that carries the copied figure.
+# into the event it is keyed by, so it goes through (2xx), writes that event, the books still
+# balance and a rebuild equals what is stored.
+async def _void_payment(client, session, h, cid, small, big):
+    doc = await _paid_invoice(client, h, small)
+    await _carried(session, cid, small, big)
+    return await client.post(f"/docs/{doc}/void-payment", headers=h, json={"payment_index": 0})
+
+
 async def _delete_payment(client, session, h, cid, small, big):
     doc = await _paid_invoice(client, h, small)
     await _carried(session, cid, small, big)
     return await client.request("DELETE", f"/docs/{doc}/payments/0", headers=h, json={})
 
 
+async def _reverse_refund(client, session, h, cid, small, big):
+    """A refund the payment provider later reports failed: no route takes it, so the one
+    operation both of its callers (the provider's report, a connected company) use is run."""
+    from celerp_docs.routes import posted_books, reverse_payment_refund
+
+    from celerp.models.projections import Projection
+
+    doc = await _paid_invoice(client, h, small)
+    r = await client.post(f"/docs/{doc}/refund", headers=h,
+                          json={"payment_index": 0, "amount": small, "payment_date": "2026-01-16"})
+    assert r.status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    row = await session.get(Projection, (cid, doc))
+    payment = row.state["payments"][0]
+    refund = {"refund_number": 0, "amount": big}
+    await reverse_payment_refund(session, cid, doc, row, payment, refund, reversal_date="2026-01-17",
+                                 books=await posted_books(session, cid, doc, row, payment), actor_id=None,
+                                 source="api", idempotency_key=f"rr-{uuid.uuid4()}")
+    await session.commit()
+    return type("Done", (), {"status_code": 200, "text": ""})
+
+
+async def _undo_supplier_return(client, session, h, cid, small, big):
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+    from test_supplier_return_settles_bill import supplier_credits
+
+    auth = {"headers": h, "company_id": cid}
+    sku = f"PC-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [{"sku": sku, "name": "Beads", "quantity": 1, "unit_price": small}])
+    await _finalize(client, auth, doc)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 1})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/{doc}/payment", headers=h,
+                          json={"amount": small, "payment_date": "2026-01-15", "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+    [lot] = (await _stored(session, cid))[doc]["received_item_ids"]
+    assert (r := await _return(client, auth, doc, lot, 1)).status_code == 200, r.text
+    [note] = await supplier_credits(session, auth, doc)
+    await _carried(session, cid, small, big)
+    return await client.post(f"/docs/{note['id']}/void", headers=h, json={})
+
+
 CARRIED_REVERSALS = {
+    "acc.journal_entry.created": _void_payment,
+    "doc.payment.voided": _void_payment,
     "doc.payment.deleted": _delete_payment,
+    "doc.payment.refund_reversed": _reverse_refund,
+    "doc.supplier_return_undone": _undo_supplier_return,
 }
+
+
+def _copying_events() -> set[str]:
+    """Every event whose schema copies a figure out of stored history: a LineFigure field, at
+    any depth (numbers.LineFigure)."""
+    import typing
+
+    from pydantic import BaseModel
+    from pydantic.fields import FieldInfo
+
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+    from celerp.schemas.numbers import LineFigure
+
+    line_figure = FieldInfo.from_annotation(LineFigure).metadata
+
+    def copies(annotation, metadata=()) -> bool:
+        if list(metadata) == line_figure or (
+                typing.get_origin(annotation) is typing.Annotated and FieldInfo.from_annotation(annotation).metadata == line_figure):
+            return True
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            return any(copies(f.annotation, f.metadata) for f in annotation.model_fields.values())
+        return any(copies(a) for a in typing.get_args(annotation))
+    return {event for event, model in EVENT_SCHEMA_MAP.items() if copies(model)}
+
+
+def test_every_event_copying_a_stored_figure_is_undone_past_the_bound():
+    """A new event that copies a stored figure (a LineFigure field) gets its case below."""
+    assert _copying_events() - set(CARRIED_REVERSALS) == set()
+    assert "doc.payment.deleted" in _copying_events()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("event_type", sorted(CARRIED_REVERSALS))
 async def test_what_an_older_release_stored_past_the_bound_can_still_be_undone(event_type, client, session, auth):
+    from sqlalchemy import func, select
+
+    from celerp.models.ledger import LedgerEntry
+
     h, cid = auth["headers"], auth["company_id"]
+    last = select(func.max(LedgerEntry.id)).where(LedgerEntry.company_id == cid)
     r = await CARRIED_REVERSALS[event_type](client, session, h, cid, 4321.0, 1.1e15)
     assert r.status_code < 300, r.text
+    wrote = (await session.execute(select(LedgerEntry.event_type).where(
+        LedgerEntry.company_id == cid, LedgerEntry.id > (await session.execute(last)).scalar() - 50))).scalars().all()
+    assert event_type in wrote
     assert _journals_net(await _stored(session, cid)) == 0
     await _rebuilt_equals_stored(session, cid)
 

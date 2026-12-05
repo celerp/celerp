@@ -4831,6 +4831,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
     return entry
 
 
+@holding
 async def reverse_payment_refund(session, company_id, entity_id: str, row: Projection, payment: dict,
                                  refund: dict, *, reversal_date: str, books: PaymentBooks, actor_id,
                                  source: str, idempotency_key: str, metadata_: dict | None = None):
@@ -8311,6 +8312,7 @@ async def _refuse_void_under_supplier_credit(session, company_id, note: dict) ->
         f"from each bill and void each refund on it first, then void it.", bills=bills, refunds=refunds))
 
 
+@holding
 async def _undo_supplier_return(session, company_id, user_id, note_id: str, note: dict) -> None:
     """Voiding the supplier credit note a return raised undoes that return: its entries are
     reversed, the goods are back on their lots as they were before it, and the document
