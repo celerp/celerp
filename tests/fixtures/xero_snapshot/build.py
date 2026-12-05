@@ -686,16 +686,24 @@ def records(books: Books | None = None) -> dict[str, list[dict]]:
             "Prepayments": _credits(books, "Prepayment")}
 
 
+# What a fetch adds to a list's read so the list carries every record, archived ones too.
+ARCHIVED_TOO = {"Contacts": {"includeArchived": "true"}}
+
+
 def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None,
           year_end: tuple[int, int] = (12, 31)) -> dict:
-    """The body of one read, as Xero gives it: `page` (from 1) on the paged lists, `date`
-    on the trial balance, its year to date ending on the organisation's `year_end`. `held` is
-    `records(books)`, passed in to save rebuilding it on every read."""
+    """The body of one read, as Xero gives it: `page` (from 1) on the paged lists (contacts
+    archived in Xero only with `includeArchived=true`), `date` on the trial balance, its year
+    to date ending on the organisation's `year_end`. `held` is `records(books)`, passed in to
+    save rebuilding it on every read."""
     books = books or simulate()
     if resource == "Reports/TrialBalance":
         return _report(books, date.fromisoformat(params["date"]), year_end)
     held = held or records(books)
     rows = held[resource]
+    if resource == "Contacts" and params.get("includeArchived") != "true":
+        # Xero leaves archived contacts out of the list unless asked for them.
+        rows = [r for r in rows if r.get("ContactStatus") != "ARCHIVED"]
     if resource in PAGED:
         page = int(params.get("page", 1))
         rows = rows[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
@@ -719,7 +727,7 @@ def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, 
         elif resource in PAGED:
             reads, page = [], 1
             while True:
-                params = {"page": str(page)}
+                params = {"page": str(page), **ARCHIVED_TOO.get(resource, {})}
                 reads.append(params)
                 if len(serve(resource, params, books, held)[resource]) < PAGE_SIZE:
                     break

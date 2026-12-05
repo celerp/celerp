@@ -810,6 +810,25 @@ async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, rel
     assert relay.reads == _every_read(books)
 
 
+async def test_a_contact_archived_in_xero_is_read_with_its_details(real_engine, real_client, relay, data_dir):
+    """Xero lists archived contacts only when asked: the fetch asks, so a supplier archived since
+    its last bill keeps its email, tax number, currency and role in the snapshot."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.services import migration_scan_store as store
+    archived = {"ContactID": build.xero_id("contact", "Old Supplier"), "Name": "Old Supplier",
+                "ContactStatus": "ARCHIVED", "DefaultCurrency": "EUR", "EmailAddress": "ap@old-supplier.example",
+                "TaxNumber": "EU123", "IsCustomer": False, "IsSupplier": True}
+    relay.held["Contacts"] = [*relay.held["Contacts"], archived]
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done", done
+    book = read_xero(store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).artifacts)
+    contact = book.contacts["Old Supplier"]
+    assert (contact.email, contact.tax_id, contact.currency, contact.roles) == (
+        "ap@old-supplier.example", "EU123", "EUR", {"supplier"})
+
+
 async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_client, relay, data_dir):
     from celerp.models.notification import Notification
     from celerp.services import migration_scan_store as store
@@ -1601,7 +1620,7 @@ def _only(payload: dict, keep=lambda resource, row: False) -> dict:
     from celerp.importers.adapters.exports.xero import PAGED, collection
     for resource in PAGED:
         rows = [r for page in payload["pages"][resource] for r in collection(resource, page["body"]) if keep(resource, r)]
-        payload["pages"][resource] = [{"params": {"page": "1"}, "body": {resource: rows}}]
+        payload["pages"][resource] = [{"params": payload["pages"][resource][0]["params"], "body": {resource: rows}}]
         payload["progress"][resource] = 1
     return payload
 
