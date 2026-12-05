@@ -207,7 +207,7 @@ def upgrade_connection(conn, company_id) -> dict:
     nothing, when the company was upgraded before)."""
     from celerp.services.account_roles import unmapped_roles
     raw = decode_json_value(conn.execute(sa.text(
-        "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid) FOR UPDATE"),
+        "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid) FOR NO KEY UPDATE"),
         {"c": str(company_id)}).scalar()) or {}
     if "upgrade_notice" in raw:
         return raw["upgrade_notice"]
@@ -260,7 +260,7 @@ def upgrade_identities_connection(conn, company_id) -> dict:
     from celerp.localization import identity
     from celerp.localization.identity import OTHER
     settings = decode_json_value(conn.execute(sa.text(
-        "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid) FOR UPDATE"),
+        "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid) FOR NO KEY UPDATE"),
         {"c": str(company_id)}).scalar()) or {}
     applied = (settings.get("localization") or {}).get("country")
     counts = {"tax_identities_moved": 0, "tax_identities_to_check": 0}

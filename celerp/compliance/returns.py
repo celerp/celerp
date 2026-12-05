@@ -35,7 +35,7 @@ from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import doc_rate, round_money, split_to_base, to_decimal, to_stored_float
+from celerp.services.money import doc_rate, require_line_amount, round_money, split_to_base, to_decimal, to_stored_float
 from celerp.tax_regimes import charged, doc_side, line_tax, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
@@ -173,7 +173,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for index, line in enumerate(doc.get("line_items") or []):
             taxes = tax_entries(line.get("taxes"))
             mark = marks.get(f"{doc_id}:{index}")
-            line_base = to_decimal(line.get("line_total") or 0)
+            line_base = require_line_amount(line, dcur)
             loose = [t for t in taxes if _unclassified(t)]
             if loose and accrual and mark is None:
                 unclassified.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
