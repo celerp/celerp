@@ -1336,5 +1336,29 @@
   "count": 1,
   "class": "not reached from a route",
   "reason": "Runs only after the unattended billing pass commits: run_due queues _expire_attempts_for on its report, and celerp_docs.periodic.run_company, called only by the dispatcher's tick and loop with a session of its own, runs it outside any request. It deletes the company's stored send messages past their retention. Driven by default_modules/celerp-subscriptions/tests/test_subscription_sends.py::test_the_pass_drops_stored_messages_past_their_retention."
+ },
+ {
+  "site": "celerp/localization/upgrade.py _write_event execute",
+  "count": 2,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "celerp/localization/upgrade.py upgrade_connection execute",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "celerp/localization/upgrade.py upgrade_identities_connection execute",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "celerp/services/counter_upgrade.py _save execute",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  }
 ]

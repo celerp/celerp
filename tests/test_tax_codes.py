@@ -327,6 +327,23 @@ async def test_version_boundary_notice_on_date_move(client):
     assert _tax_version_notice(resnapped, [vat]) is None
 
 
+async def test_use_the_rate_in_force_rebuilds_the_outdated_line_tax(client):
+    """Use the rate in force on the document page rebuilds the line tax from the code version
+    in force on the document's new date."""
+    from l10n_b_support import ui
+
+    h = await _register(client)
+    [vat] = await _saved(client, h, [{**_code("VAT"), "versions": [
+        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}])
+    draft = await _draft_invoice(client, h, vat["id"], "2026-06-15")
+    assert (await _patch_doc(client, h, draft["id"], "issue_date", "2026-07-15")).status_code == 200
+
+    r = await ui({"headers": h}, "POST", f"/docs/{draft['id']}/tax-versions")
+    assert r.status_code == 204 and r.headers["HX-Redirect"] == f"/docs/{draft['id']}"
+    [after] = (await _doc(client, h, draft["id"]))["line_items"][0]["taxes"]
+    assert after["rate"] == 8.0 and after["version_from"] == "2026-07-01"
+
+
 # ── V37: the line tax snapshot is built by the server from the code ────────────────
 
 _FROM_CODE = "Tax details come from the tax code VAT; change the code, or its rate in Settings > Taxes"

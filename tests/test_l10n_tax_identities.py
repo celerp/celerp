@@ -96,6 +96,33 @@ async def test_tax_ids_stale_write_refused(client, session):
     assert [row["number"] for row in (await contact_state(client, auth, cid))["tax_ids"]] == ["123456789"]
 
 
+async def test_contact_page_edits_and_removes_a_tax_id(client, session):
+    """On the contact page a click-to-edit save changes a row's number, typing in the empty row adds
+    one, and Remove drops a row; each save carries the fingerprint of the list shown."""
+    auth = await zz_company(client, session)
+    cid = await contact(client, auth, "Buyer PH", "customer")
+    assert (await _contact_tax_ids(client, auth, cid, [_row("123456789")])).status_code == 200
+
+    async def shown() -> tuple[list[dict], str]:
+        rows = (await contact_state(client, auth, cid))["tax_ids"]
+        return rows, list_fingerprint(rows)
+
+    rows, fingerprint = await shown()
+    r = await ui(auth, "PATCH", f"/contacts/{cid}/tax-ids/0/number", data={"value": "111222333", "fingerprint": fingerprint})
+    assert r.status_code == 200 and 'id="tax-ids-section"' in r.text
+    rows, fingerprint = await shown()
+    assert [row["number"] for row in rows] == ["111222333"]
+
+    r = await ui(auth, "PATCH", f"/contacts/{cid}/tax-ids/1/number", data={"value": "444555666", "fingerprint": fingerprint})
+    assert r.status_code == 200
+    rows, fingerprint = await shown()
+    assert [row["number"] for row in rows] == ["111222333", "444555666"]
+
+    r = await ui(auth, "POST", f"/contacts/{cid}/tax-ids/0/remove", data={"fingerprint": fingerprint})
+    assert r.status_code == 200
+    assert [row["number"] for row in (await shown())[0]] == ["444555666"]
+
+
 async def test_tax_id_validator_message_saves_value(client, session, zz_modules):
     auth = await zz_company(client, session)
     rows = [_row("12"), _row("123456789", "2026-11-01")]

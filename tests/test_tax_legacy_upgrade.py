@@ -18,6 +18,7 @@ from tax_legacy_support import (ledger_rows, old_bill, old_contact, old_invoice,
                                 upgrade, upgrade_identities)
 from tax_money_support import (_key, doc, finalized, get, line, ok, pay, post, rebuild_divergence, role_funds,
                                roles, unbalanced_entries)
+from l10n_b_support import ui
 from test_company_settings_owners import _user_with_role
 
 _CORRECTIONS = "/settings/taxes/withholding-corrections"
@@ -135,6 +136,25 @@ async def test_legacy_wht_correction_entry_and_undo(client, session):
     ok(await post(client, auth, f"{_CORRECTIONS}/{bill}", {"date": "2026-11-05"}))
     assert any(f"{bill}:wht-fix:1" in k for k in await _journal(session, auth))
     await _books_hold(session, auth)
+
+
+async def test_withholding_corrections_page_posts_and_undoes_the_ticked_bills(client, session):
+    """The Withholding corrections page posts the ticked bills' corrections on the chosen date and
+    lists them as corrected; ticking them there and choosing Undo flags them again."""
+    auth = await old_shape_company(session)
+    bill = await old_bill(session, auth)
+    await upgrade(session, auth)
+    before = await roles(session, auth)
+
+    r = await ui(auth, "POST", f"{_CORRECTIONS}/post", data={"selected": bill, "date": "2026-10-15"})
+    assert r.status_code == 200 and 'id="corrections-done"' in r.text and 'id="corrections-waiting"' not in r.text
+    state = await get(client, auth, bill)
+    assert not state.get("legacy_wht_entry") and state["withholding_correction"].endswith(f"{bill}:wht-fix:0")
+
+    r = await ui(auth, "POST", f"{_CORRECTIONS}/undo", data={"selected": bill})
+    assert r.status_code == 200 and 'id="corrections-waiting"' in r.text
+    assert (await get(client, auth, bill))["legacy_wht_entry"] is True
+    assert await roles(session, auth) == before
 
 
 async def test_legacy_wht_correction_of_a_supplier_credit_note_runs_the_other_way(client, session):
@@ -325,6 +345,17 @@ async def test_upgrade_notice_dismiss_sets_company_flag(client, session):
     settings = await _settings(client, auth)
     assert settings["upgrade_notice_dismissed"] is True and settings["upgrade_notice"] == counts
 
+
+
+async def test_upgrade_banner_close_on_the_dashboard_dismisses_it_for_the_company(client, session):
+    """Closing the tax upgrade banner on the dashboard records the dismissal on the company."""
+    auth = await old_shape_company(session)
+    await old_bill(session, auth)
+    await upgrade(session, auth)
+
+    r = await ui(auth, "POST", "/settings/taxes/upgrade-notice/dismiss")
+    assert r.status_code == 200 and r.text == ""
+    assert (await _settings(client, auth))["upgrade_notice_dismissed"] is True
 
 
 async def _identity_company(client, session) -> dict:
