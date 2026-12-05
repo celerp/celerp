@@ -33511,5 +33511,10 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_time_passes_past_every_ttl_from_each_state[stopped]": 0.5282109470572323,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_time_passes_past_every_ttl_from_each_state[waiting]": 0.7516724949236959,
     "tests/test_migration_scan_store.py::test_a_scan_whose_record_cannot_be_read_for_a_moment_is_kept": 0.010961250867694616,
-    "tests/test_migration_wizard_findings.py::test_company_xero_finished_read_offers_continue_and_discard_from_its_notice_and_from_a_start": 0.055979262106120586
+    "tests/test_migration_wizard_findings.py::test_company_xero_finished_read_offers_continue_and_discard_from_its_notice_and_from_a_start": 0.055979262106120586,
+    "tests/test_bulk_migration.py::test_bulk_migration_file_whose_record_cannot_be_read_for_a_moment_is_not_called_gone": 0.9784557202365249,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[page]": 2.719647004036233,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[recorded scan]": 3.0428857752121985,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[reservation]": 2.8624504790641367,
+    "tests/test_migration_move_requests.py::test_a_send_while_the_scan_cannot_be_read_for_a_moment_says_so": 4.571317480877042
 }
