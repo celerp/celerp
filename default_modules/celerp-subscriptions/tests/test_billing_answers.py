@@ -31,9 +31,10 @@ async def test_bill_carries_every_money_input_the_agreement_holds(client, sessio
 
 
 async def test_header_money_fields_cover_what_document_money_reads():
-    """The shared list is the whole set of header inputs: a new one document_money reads
-    and the list lacks fails here, so an agreement's bill can never drop it."""
-    from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
+    """The shared list is the whole set of carried header inputs: a new one document_money
+    reads and neither the list nor the named non-carried inputs hold fails here, so an
+    agreement's bill can never drop it."""
+    from celerp_docs.doc_money import HEADER_MONEY_FIELDS, NON_CARRIED_MONEY_INPUTS, document_money
 
     class Reads(dict):
         seen: set[str] = set()
@@ -53,7 +54,8 @@ async def test_header_money_fields_cover_what_document_money_reads():
     state = Reads(discount=1, discount_type="flat", shipping=2, tax_rate=7)
     document_money(state, [{"description": "Fee", "quantity": 1, "unit_price": 10, "line_total": 10}], "USD",
                    keep_unrated_tax=True)
-    assert Reads.seen and Reads.seen <= set(HEADER_MONEY_FIELDS) | {"line_items"}
+    assert Reads.seen and Reads.seen <= set(HEADER_MONEY_FIELDS) | NON_CARRIED_MONEY_INPUTS | {"line_items"}
+    assert not NON_CARRIED_MONEY_INPUTS & set(HEADER_MONEY_FIELDS)
     assert "conversion_rate" in HEADER_MONEY_FIELDS
 
 

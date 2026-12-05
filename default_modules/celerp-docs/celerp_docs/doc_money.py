@@ -32,6 +32,10 @@ HEADER_MONEY_FIELDS = ("currency", "conversion_rate", "discount", "discount_type
 # check_recomputed bounds it): a list of {"rate", "base", "tax"}, "base" being what the
 # document's charged taxes at that rate apply to (stated_tax_groups).
 STATED_TAXES_FIELD = "stated_taxes"
+# The money inputs document_money reads that a document made from another never carries:
+# the stated tax belongs to the received file it was read from, so a document built from
+# this one (an agreement's bill, a conversion) computes its tax from its own lines.
+NON_CARRIED_MONEY_INPUTS = frozenset({STATED_TAXES_FIELD})
 
 
 class UnratedTaxError(ValueError):
