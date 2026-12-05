@@ -335,11 +335,11 @@ async def test_a_transient_failure_is_retried_and_never_named(client, auth, sess
     assert await _marker(session) == "done"
 
 
-async def test_a_restored_company_keeps_its_history_and_names_only_the_items_to_check(client, auth, session):
-    """A backup from an earlier release brings its items back as that release stored them: the
-    restore keeps the history the backup holds, verbatim, so nothing is written (a stale number
-    stays until the item's next change), the marker is left as it is, and only an item that
-    stores its weight in another weight unit is named for a person to check."""
+async def test_a_restored_company_is_repaired_as_it_is_restored(client, auth, session):
+    """A backup from an earlier release is repaired as it is restored, though the install's
+    marker says every company was: a stale number is corrected after the history the backup
+    holds, an item that stores its weight in another weight unit is named for a person to
+    check, and the marker is left as it is."""
     from celerp.modules.slots import fire_lifecycle
 
     await _reset_marker(session)
@@ -355,14 +355,14 @@ async def test_a_restored_company_keeps_its_history_and_names_only_the_items_to_
 
     assert not await fire_lifecycle("on_company_restored", session=session, company_id=auth["company_id"])
     await session.commit()
-    assert await _repairs(session, auth) == 0
-    assert await _weight(session, auth, stale) == (200, "carat")
+    assert await _repairs(session, auth) == 1
+    assert await _weight(session, auth, stale) == (1000, "carat")
     assert await _weight(session, auth, other) == (6, "gram")
     assert await _marker(session) == "done"
     told = await _repair_notices(session, auth)
     assert [[p["message_key"] for p in n.i18n["params"]["parts"]] for n in told] == [
-        ["notice.weight_unit_repair.check_one"]]
-    assert told[0].i18n["params"]["parts"][0]["params"]["items"] == "BACKED-UP-GRAM (6 gram)"
+        ["notice.weight_unit_repair.corrected_one", "notice.weight_unit_repair.check_one"]]
+    assert told[0].i18n["params"]["parts"][1]["params"]["items"] == "BACKED-UP-GRAM (6 gram)"
 
 
 async def test_split_refuses_a_child_weight_that_contradicts_its_quantity(client, auth, session):
