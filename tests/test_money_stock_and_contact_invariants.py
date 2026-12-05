@@ -274,6 +274,7 @@ async def test_audit_undo_refuses_to_overwrite_later_stock_activity(_db_engine):
             with pytest.raises(HTTPException) as exc:
                 await undo_audit_adjust(list_id, company_id=company_id, _=None, user=user, session=s)
             assert exc.value.status_code == 409
+            assert exc.value.detail == t("documents.err_audit_undo_stock", "en", sku=item_id.split(":")[-1])
             await s.rollback()
         async with factory() as s:
             item = await s.get(Projection, {"company_id": company_id, "entity_id": item_id})
