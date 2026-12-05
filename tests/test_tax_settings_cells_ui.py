@@ -406,3 +406,28 @@ async def test_confirm_numbering_is_refused_to_a_role_that_may_not_change_module
         r = await ui_client.post("/settings/numbering/invoice/confirm", data={"branch": "", "day": "", "next": ""})
     assert_not_permitted_redirect(r)
     saved.assert_not_awaited()
+
+
+async def test_confirm_numbering_shows_why_the_series_could_not_be_read_or_the_number_is_not_one(ui_client):
+    """Confirming numbering reads the series first: when that fails the cell says why and nothing is
+    confirmed; a next number that is not a number keeps the row with that reason; a typed number is
+    sent with the confirmation."""
+    owner = patch("ui.api_client.get_company", new=AsyncMock(return_value={"current_role": "owner", "settings": {}}))
+    ui_client.cookies.update(_authed())
+    saved = AsyncMock(return_value={})
+    with owner, patch("ui.api_client.get_doc_sequences", new=AsyncMock(side_effect=APIError(503, "Numbering is unavailable."))), \
+            patch("ui.api_client.patch_doc_sequence", new=saved):
+        r = await ui_client.post("/settings/numbering/invoice/confirm", data={"next": "7"})
+    assert r.status_code == 200 and "cell-error" in r.text and "Numbering is unavailable." in r.text, r.text
+    saved.assert_not_awaited()
+
+    listed = AsyncMock(return_value=[{"doc_type": "invoice", "prefix": "INV", "next": 5}])
+    with owner, patch("ui.api_client.get_doc_sequences", new=listed), patch("ui.api_client.patch_doc_sequence", new=saved):
+        r = await ui_client.post("/settings/numbering/invoice/confirm", data={"next": "seven"})
+    assert r.status_code == 200 and html.unescape(t("settings.must_be_a_number")) in html.unescape(r.text), r.text
+    saved.assert_not_awaited()
+
+    with owner, patch("ui.api_client.get_doc_sequences", new=listed), patch("ui.api_client.patch_doc_sequence", new=saved):
+        r = await ui_client.post("/settings/numbering/invoice/confirm", data={"next": "7", "day": "2026-10-01"})
+    assert r.status_code == 200, r.text
+    assert saved.await_args.args[1:] == ("invoice", {"confirm": True, "day": "2026-10-01", "next": 7})
