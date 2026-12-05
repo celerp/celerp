@@ -13,7 +13,7 @@ import pytest
 from fasthtml.common import to_xml
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_sync_end_to_end import FIRM, _route_to_app
 from test_peer_two_way_sync import ADJUSTED, _from_firm, _journals, _lock, _pair_journals, _post_journal

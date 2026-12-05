@@ -17,7 +17,7 @@ import pytest
 
 from company_backup_support import company, member, owner, token
 from migration_support import real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_backup_ui import _cookie, _follow, _hidden, _page, _upload_and_preview, ui  # noqa: F401
 from test_company_copy_replace import NAME, _cid, _companies, _copy_then_more_work, _docs
 

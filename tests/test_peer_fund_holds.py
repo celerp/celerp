@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import select
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_sync_end_to_end import _company_of, _route_to_app
 from test_peer_two_way_sync import _attention, _from_firm, _journals, _notices, _pair_journals, _two_way

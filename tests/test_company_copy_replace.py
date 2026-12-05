@@ -17,7 +17,7 @@ from sqlalchemy import text
 import mutation_observer
 from company_backup_support import download, manifest, member, owner, read, token
 from migration_support import auth, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from ui.i18n import refusal_text
 
 pytestmark = pytest.mark.asyncio
