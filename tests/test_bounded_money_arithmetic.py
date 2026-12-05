@@ -271,13 +271,39 @@ async def _reprice(client, session, h, cid, small, big):
 
 
 async def _undo_audit(client, session, h, cid, small, big):
-    from test_quantity_cost_invariant import _audit_count, _located_item
+    """A count an older release took, undone: of a lot holding and costing past the bound, and of
+    a lot whose freight pool is past it. Then a recount of a cost-free lot it held past the
+    bound, which copies the quantity held."""
+    from test_landed_cost_pools import _po_into
+    from test_quantity_cost_invariant import _located_item
 
     auth = {"headers": h, "company_id": cid}
-    item, loc = await _located_item(client, session, auth, 10, small)
-    audit, _ = await _audit_count(client, auth, item, loc, 0)
+    item, loc = await _located_item(client, session, auth, small, small)
+
+    async def lot(qty, **cost) -> str:
+        r = await client.post("/items", headers=h, json={"sku": f"AU-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": qty,
+                                                         "sell_by": "piece", "status": "available", "location_id": loc, **cost})
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    async def count(counts: dict) -> str:
+        r = await client.post("/lists/audit", headers=h, json={"location_id": loc})
+        assert r.status_code == 200, r.text
+        audit = r.json()["id"]
+        assert (r := await client.post(f"/lists/{audit}/finalize", headers=h)).status_code == 200, r.text
+        for counted_item, counted in counts.items():
+            r = await client.patch(f"/lists/{audit}/line/{counted_item}", headers=h, json={"counted_qty": counted})
+            assert r.status_code == 200, r.text
+        return audit
+
+    pooled = await lot(1, cost_total=0.5)
+    await _po_into(client, auth, pooled, 2, 0.25, shipping=small)
+    audit = await count({item: 0, pooled: 2})
+    assert (r := await client.post(f"/lists/{audit}/adjust", headers=h)).status_code == 200, r.text
+    free = await lot(small)
     await _carried(session, cid, small, big)
-    return await client.post(f"/lists/{audit}/undo-adjust", headers=h)
+    assert (r := await client.post(f"/lists/{audit}/undo-adjust", headers=h)).status_code == 200, r.text
+    return await client.post(f"/lists/{await count({free: 1})}/adjust", headers=h)
 
 
 async def _revert_fulfilled(client, session, h, cid, small, big):
@@ -317,9 +343,11 @@ async def _write_off_part(client, session, h, cid, small, big):
 
 
 async def _transform_kept_cost(client, session, h, cid, small, big):
-    """An older release's lot cut into a new item that keeps the lot's cost."""
-    r = await client.post("/items", headers=h, json={"sku": f"TF-{uuid.uuid4().hex[:6]}", "name": "Rough", "quantity": 10,
-                                                     "sell_by": "piece", "status": "available", "cost_total": small})
+    """An older release's lot, held, counted, weighed and costed past the bound, cut into a new
+    item that keeps the lot's cost."""
+    r = await client.post("/items", headers=h, json={"sku": f"TF-{uuid.uuid4().hex[:6]}", "name": "Rough", "quantity": small,
+                                                     "pieces": small, "weight": small, "sell_by": "piece",
+                                                     "status": "available", "cost_total": small})
     assert r.status_code == 200, r.text
     await _carried(session, cid, small, big)
     return await client.post(f"/items/{r.json()['id']}/transform", headers=h,
@@ -327,18 +355,22 @@ async def _transform_kept_cost(client, session, h, cid, small, big):
                                    "child_sell_by": "carat", "child_quantity": 8.0})
 
 
-async def _carried_list(client, session, h, cid, small, big, lines=1) -> str:
-    """A quotation list an older release totalled at ``big``: ``lines`` equal lines adding up to it."""
-    r = await client.post("/lists", headers=h, json={"list_type": "quotation", "line_items": [
-        {"name": "S", "quantity": 1, "unit_price": small / lines}] * lines})
+async def _carried_list(client, session, h, cid, small, big, lines=1, line=None, **header) -> str:
+    """A quotation list an older release stored past the bound: ``lines`` equal lines at
+    ``small / lines`` each, with ``line``'s fields."""
+    r = await client.post("/lists", headers=h, json={"list_type": "quotation", **header, "line_items": [
+        {"name": "S", "quantity": 1, "unit_price": small / lines, **(line or {})}] * lines})
     assert r.status_code == 200, r.text
     await _carried(session, cid, small, big)
     return r.json()["id"]
 
 
 async def _edit_list(client, session, h, cid, small, big):
-    """A change to none of its money keeps the totals the list holds."""
-    lst = await _carried_list(client, session, h, cid, small, big)
+    """A change to none of its money keeps the totals the list holds: a flat discount of ``small``
+    off 3 x ``small`` and half of the rest in tax, so the discount and the tax are past the bound."""
+    vat = {"code": "VAT 50%", "rate": 50.0, "amount": 0, "order": 0, "is_compound": False, "label": ""}
+    lst = await _carried_list(client, session, h, cid, small, big, discount=small, discount_type="flat",
+                              line={"quantity": 3, "tax_rate": 50, "taxes": [vat]})
     return await client.patch(f"/lists/{lst}", headers=h, json={"fields_changed": {"notes": {"old": None, "new": "Kept"}}})
 
 
