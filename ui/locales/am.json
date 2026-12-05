@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "ከXero የ{organisation} የሂሳብ መዝገቦች እየተነበቡ ነው። ሁሉም ክፍሎች ሲነበቡ ይህ ገጽ በራሱ ወደ ቀጣዩ ይሄዳል።",
   "migration.xero_snapshot_pages": "ለ{resource} የተነበቡ ገጾች፦ {pages}",
   "migration.xero_snapshot_stopped": "ንባቡ ተቋርጧል፣ የተነበቡትም ገጾች ተሰርዘዋል። እንደገና ለመጀመር ከXero ጋር ይገናኙ።",
+  "migration.xero_snapshot_done": "የ{organisation} መዝገቦች ከXero ተነብበዋል፣ እስክታስገቡ ወይም እስክትጥሉ ድረስ ይቀመጣሉ። የተገኘውን ለማየት ይቀጥሉ።",
+  "migration.xero_snapshot_discard": "ይህን ንባብ ጣል",
   "migration.xero_snapshot_bootstrap": "ለXero የCelerp መግቢያ ያስፈልጋል፤ ማዋቀሩን ያጠናቅቁ፣ ከዚያ «ከማስገባት አዲስ ኩባንያ» እና Xeroን ይምረጡ።",
   "account.gate_xero_snapshot_benefit": "ከXero የሂሳብ መዝገቦችን ለማንበብ በCelerp መለያዎ ይግቡ።",
   "migration.err_qbb_not_backup": "ይህ ፋይል የQuickBooks ምትኬ አይደለም። በQuickBooks ውስጥ File > Back Up Company > Create Local Backup የሚለውን ይምረጡና የሚፈጠረውን .QBB ፋይል ይስቀሉ፤ ወይም ከኩባንያው አቃፊ ውስጥ ያለውን .QBW ፋይል ይስቀሉ።",

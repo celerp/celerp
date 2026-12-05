@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "กำลังอ่านข้อมูลบัญชีของ {organisation} จาก Xero หน้านี้จะเลื่อนไปขั้นตอนถัดไปเองเมื่ออ่านครบทุกส่วน",
   "migration.xero_snapshot_pages": "จำนวนหน้าที่อ่านแล้วของ {resource}: {pages}",
   "migration.xero_snapshot_stopped": "หยุดการอ่านแล้ว และลบหน้าข้อมูลที่อ่านไปแล้วทั้งหมด โปรดเชื่อมต่อ Xero อีกครั้งเพื่อเริ่มต้นใหม่",
+  "migration.xero_snapshot_done": "อ่านบัญชีของ {organisation} จาก Xero แล้ว และจะเก็บไว้จนกว่าคุณจะย้ายเข้าหรือทิ้ง ดำเนินการต่อเพื่อดูสิ่งที่พบ",
+  "migration.xero_snapshot_discard": "ทิ้งผลการอ่านนี้",
   "migration.xero_snapshot_bootstrap": "การเชื่อมต่อ Xero ต้องเข้าสู่ระบบ Celerp ก่อน: ตั้งค่าให้เสร็จ แล้วเลือกสร้างบริษัทใหม่จากการนำเข้า จากนั้นเลือก Xero",
   "account.gate_xero_snapshot_benefit": "เข้าสู่ระบบด้วยบัญชี Celerp เพื่ออ่านข้อมูลบัญชีจาก Xero",
   "migration.err_qbb_not_backup": "ไฟล์นี้ไม่ใช่ไฟล์สำรองข้อมูลของ QuickBooks ใน QuickBooks ให้เลือก File > Back Up Company > Create Local Backup แล้วอัปโหลดไฟล์ .QBB ที่สร้างขึ้น หรืออัปโหลดไฟล์ .QBW จากโฟลเดอร์บริษัท",

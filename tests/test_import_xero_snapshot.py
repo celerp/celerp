@@ -2431,6 +2431,102 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
     assert winner.scan_token == theirs and not any((store._reserved(theirs, owner_key) / store._PARTS).iterdir())
 
 
+# A finished read is never lost without the owner choosing it: it outlives every expiry on
+# its path for as long as a read may run, and starting again returns it until it is moved
+# in or discarded.
+
+async def test_xero_snapshot_finished_read_outlives_every_expiry_on_its_path(
+        real_engine, real_client, relay, data_dir, monkeypatch):
+    from celerp.services import cloud_entitlement
+    from celerp.services import migration_scan_store as store
+    import time
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and done["scan_token"], done
+
+    async def relay_forgot(method, path, **kw):  # the relay's own fetch has long expired
+        return httpx.Response(404, json={"detail": "not found"})
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", relay_forgot)
+    finished = time.time()
+    longest = max(store.SCAN_TTL_SECONDS, store.SEVERAL_TTL_SECONDS, store.RESERVED_TTL_SECONDS)
+    for aged in sorted({store.SCAN_TTL_SECONDS + 1, store.SEVERAL_TTL_SECONDS + 1, longest - 60}):
+        monkeypatch.setattr(store, "_now", lambda aged=aged: finished + aged)
+        store.purge_expired()
+        await fetching.advance(uuid.UUID(fetch_id), now=datetime.now(timezone.utc) + timedelta(seconds=aged))
+        assert await _view(real_client, fetch_id, headers) == done, aged
+        read = await real_client.post("/migrations/scan/read", headers=headers, json={"scan_token": done["scan_token"]})
+        assert read.status_code == 200, (aged, read.text)
+        again = await real_client.post(BASE, headers=headers)
+        assert again.status_code == 200 and again.json() == done, (aged, again.text)
+
+
+async def test_xero_snapshot_start_on_a_finished_read_returns_it_until_moved_in_or_discarded(
+        real_engine, real_client, relay, data_dir, monkeypatch):
+    from celerp.importers.adapters import registry
+    from celerp.models.notification import Notification
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and done["scan_token"], done
+    async with maker(real_engine)() as s:
+        notice = await s.scalar(select(Notification).where(Notification.company_id == co))
+    assert notice.action_url == f"/setup/new-company/migrate/xero/{fetch_id}"  # the notice opens this read
+
+    # Starting again, from the notice's page or anywhere, returns the finished read: no new
+    # sign-in, and the scan it assembled is kept.
+    creates = relay.creates()
+    again = await real_client.post(BASE, headers=headers)
+    assert again.status_code == 200 and again.json() == done, again.text
+    assert relay.creates() == creates
+    owner_key = store.company_owner(boss, co)
+    assert store.load_scan(done["scan_token"], owner=owner_key).adapter_key == "xero"
+
+    # Another file the owner uploads meanwhile keeps the finished read, and a read that
+    # finishes keeps the file they uploaded.
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, FakeAdapter()))
+    upload = await real_client.post("/migrations/scan", headers=headers, files=multipart(("books.fake", fake_bytes())))
+    assert upload.status_code == 200, upload.text
+    assert (await real_client.post(BASE, headers=headers)).json() == done
+
+    # Discard is the owner's: the read and its scan go, and the next start signs in again.
+    discarded = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers,
+                                       json={"operation_id": done["operation_id"]})
+    assert discarded.status_code == 200 and discarded.json()["status"] == "stopped", discarded.text
+    _parts_gone(done["scan_token"])
+    fresh = await real_client.post(BASE, headers=headers)
+    assert fresh.json()["status"] == "signing_in" and relay.creates() == creates + 1
+
+    # A finished read that was moved in (its scan claimed by the import) is not offered again.
+    relay.connect()
+    await _advance(fetch_id)
+    seen = await _view(real_client, fetch_id, headers)
+    await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers, json={"operation_id": seen["operation_id"]})
+    second = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert second["status"] == "done" and second["scan_token"], second
+    store.claim_for_run(second["scan_token"], run_id=uuid.uuid4(), stored_names=["artifact-1"])
+    assert (await _view(real_client, fetch_id, headers))["scan_token"] is None
+    assert (await real_client.post(BASE, headers=headers)).json()["status"] == "signing_in"
+
+
+async def test_xero_snapshot_background_finish_keeps_a_file_the_owner_uploaded(
+        real_engine, real_client, relay, data_dir, monkeypatch):
+    from celerp.importers.adapters import registry
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, FakeAdapter()))
+    upload = await real_client.post("/migrations/scan", headers=headers, files=multipart(("books.fake", fake_bytes())))
+    assert upload.status_code == 200, upload.text
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done", done
+    read = await real_client.post("/migrations/scan/read", headers=headers, json={"scan_token": upload.json()["scan_token"]})
+    assert read.status_code == 200, "a read finishing in the background deleted the file the owner uploaded"
+    assert store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).adapter_key == "xero"
+
+
 # Evidence, never assumed: what Xero did not give is refused or named, never read as nothing.
 
 def test_xero_collection_tells_missing_from_empty():

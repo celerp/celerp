@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "Xeroから{organisation}の帳簿を読み取り中です。すべてのデータの読み取りが終わると、このページは自動的に次へ進みます。",
   "migration.xero_snapshot_pages": "{resource}の読み取り済みページ数: {pages}",
   "migration.xero_snapshot_stopped": "読み取りを停止し、すでに読み取ったページのデータを削除しました。最初からやり直すには、Xeroに再接続してください。",
+  "migration.xero_snapshot_done": "{organisation} の帳簿を Xero から読み取りました。取り込むか破棄するまで保管されます。続行して内容を確認してください。",
+  "migration.xero_snapshot_discard": "この読み取りを破棄",
   "migration.xero_snapshot_bootstrap": "Xeroの利用にはCelerpへのサインインが必要です。初期設定を完了したら、「インポートから新しい会社を作成」を選び、続いてXeroを選択してください。",
   "account.gate_xero_snapshot_benefit": "Xeroから帳簿を読み取るには、Celerpアカウントでサインインしてください。",
   "migration.err_qbb_not_backup": "このファイルはQuickBooksのバックアップではありません。QuickBooksで File > Back Up Company > Create Local Backup を選択して作成された.QBBファイルをアップロードするか、会社フォルダー内の.QBWファイルをアップロードしてください。",

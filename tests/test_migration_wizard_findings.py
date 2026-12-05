@@ -472,9 +472,41 @@ async def test_company_xero_read_signs_in_confirms_and_opens_coverage(ui, router
 
     router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(
         {"fetch_id": fid, "status": "done", "scan_token": "tok-xero", "pages": {"Accounts": 2}})
-    r = await ui.get(f"/setup/new-company/migrate/xero/{fid}")
+    r = await ui.get(f"/setup/new-company/migrate/xero/{fid}", headers={"HX-Request": "true"})  # the panel's poll
     assert r.headers["HX-Redirect"] == "/setup/new-company/migrate/coverage"
     assert _cookie_value(r, SCAN_COOKIE) == "tok-xero"
+
+
+async def test_company_xero_finished_read_offers_continue_and_discard_from_its_notice_and_from_a_start(
+        ui, router, fake_api, monkeypatch):
+    """The finished read's notice opens its page, and starting again returns it: both show it
+    with Continue and Discard, and nothing reads Xero again until the owner discards it."""
+    from test_setup_migration_ui import _owner
+    _with_xero(monkeypatch)
+    _owner(ui)
+    fid, op = str(uuid.uuid4()), str(uuid.uuid4())
+    done = {"fetch_id": fid, "operation_id": op, "status": "done", "organisation": "Demo Org",
+            "scan_token": "tok-xero", "pages": {"Accounts": 2}}
+    router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(done)
+    router.overrides[("POST", "/migrations/xero-snapshot")] = _answer(done)
+    finished = t("migration.xero_snapshot_done", organisation="Demo Org", attached=0, total=0)
+    r = await ui.get(f"/setup/new-company/migrate/xero/{fid}")          # the notice's action_url
+    assert r.status_code == 200 and "HX-Redirect" not in r.headers
+    for page in (_page(r), _page(await ui.post("/setup/new-company/migrate/xero", headers={"HX-Request": "true"}))):
+        assert unescape(finished) in unescape(page)
+        assert re.search(rf'<button[^>]*hx-post="/setup/new-company/migrate/xero/{fid}"[^>]*>{t("btn.continue")}</button>', page)
+        assert re.search(rf'<button[^>]*hx-post="/setup/new-company/migrate/xero/{fid}/stop"[^>]*>'
+                         rf'{re.escape(t("migration.xero_snapshot_discard"))}</button>', page)
+        assert op in page                                                 # Discard acts on this read only
+    r = await ui.post(f"/setup/new-company/migrate/xero/{fid}", headers={"HX-Request": "true"})  # Continue
+    assert r.headers["HX-Redirect"] == "/setup/new-company/migrate/coverage"
+    assert _cookie_value(r, SCAN_COOKIE) == "tok-xero"
+
+    # A finished read already moved in is not offered: the page starts a new read.
+    router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer({**done, "scan_token": None})
+    page = _page(await ui.get(f"/setup/new-company/migrate/xero/{fid}"))
+    assert t("migration.xero_snapshot_discard") not in page
+    assert 'hx-post="/setup/new-company/migrate/xero"' in page and "Connect to Xero" in page
 
 
 async def test_company_xero_read_needing_an_account_shows_the_sign_in(ui, router, fake_api, monkeypatch):
@@ -556,6 +588,6 @@ async def test_start_company_xero_read_carries_the_sign_in_and_never_echoes_it(u
 
     router.overrides[("GET", f"/migrations/start-company/xero-snapshot/{fid}")] = _answer(
         {"fetch_id": fid, "status": "done", "scan_token": "tok-sc"})
-    r = await ui.post(f"/setup/start-company/migrate/xero/{fid}", data=form)
+    r = await ui.post(f"/setup/start-company/migrate/xero/{fid}", data=form, headers={"HX-Request": "true"})
     assert r.headers["HX-Redirect"] == "/setup/start-company/migrate/coverage"
     assert _cookie_value(r, SCAN_COOKIE) == "tok-sc"

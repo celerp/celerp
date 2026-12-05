@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "Sedang membaca pembukuan {organisation} dari Xero. Halaman ini akan beralih otomatis setelah semua bagian selesai dibaca.",
   "migration.xero_snapshot_pages": "Halaman {resource} yang telah dibaca: {pages}",
   "migration.xero_snapshot_stopped": "Pembacaan dihentikan dan halaman yang telah dibaca dihapus. Hubungkan kembali ke Xero untuk memulai dari awal.",
+  "migration.xero_snapshot_done": "Pembukuan {organisation} telah dibaca dari Xero dan disimpan sampai Anda memindahkannya atau membuangnya. Lanjutkan untuk melihat apa yang ditemukan.",
+  "migration.xero_snapshot_discard": "Buang hasil baca ini",
   "migration.xero_snapshot_bootstrap": "Xero memerlukan login Celerp: selesaikan penyiapan, pilih Perusahaan baru dari impor, lalu pilih Xero.",
   "account.gate_xero_snapshot_benefit": "Masuk dengan akun Celerp Anda untuk membaca pembukuan dari Xero.",
   "migration.err_qbb_not_backup": "File ini bukan cadangan QuickBooks. Di QuickBooks, pilih File > Back Up Company > Create Local Backup lalu unggah file .QBB yang dihasilkan, atau unggah file .QBW dari folder perusahaan.",

@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "Die Buchhaltungsdaten von {organisation} werden aus Xero eingelesen. Sobald alle Teile eingelesen sind, wechselt diese Seite automatisch zum nächsten Schritt.",
   "migration.xero_snapshot_pages": "Eingelesene Seiten für {resource}: {pages}",
   "migration.xero_snapshot_stopped": "Das Einlesen wurde beendet und die bereits eingelesenen Seiten wurden gelöscht. Verbinden Sie sich erneut mit Xero, um von vorn zu beginnen.",
+  "migration.xero_snapshot_done": "Die Bücher von {organisation} wurden aus Xero gelesen und bleiben gespeichert, bis Sie sie übernehmen oder verwerfen. Fahren Sie fort, um zu sehen, was gefunden wurde.",
+  "migration.xero_snapshot_discard": "Diese Lesung verwerfen",
   "migration.xero_snapshot_bootstrap": "Für Xero ist eine Anmeldung bei Celerp erforderlich: Schließen Sie die Einrichtung ab und wählen Sie dann „Neues Unternehmen aus Import“ und anschließend Xero.",
   "account.gate_xero_snapshot_benefit": "Melden Sie sich mit Ihrem Celerp-Konto an, um die Buchhaltung aus Xero einzulesen.",
   "migration.err_qbb_not_backup": "Diese Datei ist keine QuickBooks-Sicherung. Wählen Sie in QuickBooks File > Back Up Company > Create Local Backup und laden Sie die erstellte .QBB-Datei hoch, oder laden Sie die .QBW-Datei aus dem Unternehmensordner hoch.",

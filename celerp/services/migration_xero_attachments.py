@@ -420,21 +420,27 @@ async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: sto
     return row
 
 
+def _finished_scan(row: MigrationAttachmentFetch) -> str | None:
+    """The scan a finished read assembled, while it is kept: not yet moved in, discarded or expired."""
+    return row.scan_token if row.status == "done" and store.kept(row.scan_token) else None
+
+
 async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
     """The snapshot fetch as the owner sees it: its status, the organisation, the pages
     read of each resource, once done the scan it opened, and after a failure what to do."""
     progress = row.progress or {}
     out = {"fetch_id": str(row.id), "operation_id": str(row.operation_id), "status": row.status, "organisation": row.organisation, "error": row.error,
            "pages": {r: int(progress[r]) for r in SNAPSHOT_RESOURCES if progress.get(r)},
-           "resume_at": _resume_at(row), "scan_token": row.scan_token if row.status == "done" else None,
+           "resume_at": _resume_at(row), "scan_token": _finished_scan(row),
            "next_action": progress.get("next_action", "connect") if row.status == "failed" else None}
     return await _with_authorize_url(row, out)
 
 
 async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_id: uuid.UUID | None) -> dict:
-    """Start reading the books from Xero, or return the fetch already open. A login holds
-    one fetch in each company it starts from (and one with no company); starting after that
-    fetch ended starts a new one in its place. The scan the pages go into is reserved
+    """Start reading the books from Xero, or return the fetch already open or finished. A
+    login holds one fetch in each company it starts from (and one with no company); a
+    finished read is returned until it is moved in or discarded, and starting after that,
+    or after a fetch that stopped or failed, starts a new one in its place. The scan the pages go into is reserved
     first, so a store that cannot write refuses the start before Xero is asked. The caller
     turns cloud refusals into HTTP errors (company_handoff_sender.as_http).
 
@@ -442,7 +448,7 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     confirm, stop or fetch round changed it meanwhile; otherwise it is shown as it is now."""
     user_id = owner[1]
     row = await _snapshot_row(session, user_id, company_id)
-    if row is not None and row.status in OPEN and row.scan_owner == store.owner_json(owner):
+    if row is not None and row.scan_owner == store.owner_json(owner) and (row.status in OPEN or _finished_scan(row)):
         return await _snapshot_view(row)
     seen = None if row is None else (row.operation_id, row.status)
     # The first operation follows from the login and the company, so two companies never
@@ -521,9 +527,15 @@ async def confirm_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: st
 
 async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
                         company_id: uuid.UUID | None, operation: uuid.UUID) -> dict:
-    """End the fetch, close its Xero access and delete the pages read so far."""
+    """End the fetch, close its Xero access and delete the pages read so far. On a finished
+    read this is its Discard: the scan it assembled goes and the next start signs in again."""
     row = await _owned_snapshot(session, fetch_id, owner, company_id, lock=True)
-    await _stop_row(session, row, operation)
+    if _reviewed(row, operation).status == "done":
+        scan, row.status = row.scan_token, "stopped"  # its Xero access was closed when it finished
+        await session.commit()
+        await forget_scans([scan])
+    else:
+        await _stop_row(session, row, operation)
     return await _snapshot_view(row)
 
 
@@ -905,7 +917,7 @@ class _Fetch:
             if self.company_id is not None:
                 await notification_service.create_keyed(
                     s, self.company_id, "system", "notice.xero_snapshot_fetched",
-                    {"organisation": self.organisation}, action_url="/setup/new-company")
+                    {"organisation": self.organisation}, action_url=f"/setup/new-company/migrate/xero/{self.row_id}")
         if not await self.end({"status": "done", "error": "", "next_attempt_at": None}, notice):
             store.delete_scan(self.scan_token)
 

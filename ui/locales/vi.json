@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "Đang đọc sổ sách của {organisation} từ Xero. Trang này sẽ tự chuyển sang bước tiếp theo sau khi đọc hết dữ liệu.",
   "migration.xero_snapshot_pages": "Số trang đã đọc của {resource}: {pages}",
   "migration.xero_snapshot_stopped": "Đã dừng đọc và xóa những trang dữ liệu đã đọc. Hãy kết nối lại với Xero để bắt đầu từ đầu.",
+  "migration.xero_snapshot_done": "Sổ sách của {organisation} đã được đọc từ Xero và được giữ lại cho đến khi bạn chuyển vào hoặc hủy. Tiếp tục để xem những gì đã tìm thấy.",
+  "migration.xero_snapshot_discard": "Hủy lần đọc này",
   "migration.xero_snapshot_bootstrap": "Để kết nối Xero, bạn cần đăng nhập Celerp: hoàn tất thiết lập, chọn Tạo công ty mới từ dữ liệu nhập, rồi chọn Xero.",
   "account.gate_xero_snapshot_benefit": "Đăng nhập bằng tài khoản Celerp để đọc sổ sách từ Xero.",
   "migration.err_qbb_not_backup": "Tệp này không phải bản sao lưu QuickBooks. Trong QuickBooks, chọn File > Back Up Company > Create Local Backup rồi tải lên tệp .QBB được tạo, hoặc tải lên tệp .QBW trong thư mục công ty.",

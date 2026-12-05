@@ -81,7 +81,9 @@ def is_fetched(key: str) -> bool:
     which holds exactly the sources this says are not fetched (plus Xero, for requests sent
     before Xero was read by sign-in only)."""
     return key == XERO
-RESERVED_TTL_SECONDS = 30 * 24 * 3600  # a Xero fetch runs for up to 30 days before it closes itself
+# A Xero fetch runs for up to 30 days before it closes itself, and the read it finishes is
+# kept as long, from the moment it is recorded, unless it is moved in or discarded first.
+RESERVED_TTL_SECONDS = 30 * 24 * 3600
 _RESERVED = "reserved.json"
 _PARTS = "parts"
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -417,6 +419,8 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched:
 
 
 def _owned_tokens(owner: ScanOwner) -> list[str]:
+    """The owner's uploaded scans. A finished fetch is not among them: a new upload never
+    replaces it, it goes only when it is moved in, discarded or its time runs out."""
     root = _scans_root()
     if not root.exists():
         return []
@@ -424,7 +428,8 @@ def _owned_tokens(owner: ScanOwner) -> list[str]:
     tokens = []
     for directory in root.iterdir():
         try:
-            if json.loads((directory / "scan.json").read_text())["owner"] == wanted:
+            data = json.loads((directory / "scan.json").read_text())
+            if data["owner"] == wanted and not is_fetched(data["adapter_key"]):
                 tokens.append(directory.name)
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -481,12 +486,14 @@ async def _store_scan(token: str, directory: Path, artifacts: ArtifactSet, chose
 async def _record_scan(token: str, directory: Path, artifacts: ArtifactSet, chosen: SourceAdapter | None, *,
                        owner: ScanOwner, fetched: bool) -> ScanSession:
     """Recognise and inspect the stored file and record the scan (``scan.json``, written last),
-    then let the owner's earlier scans go. The caller decides what a refusal leaves behind."""
+    then let the owner's earlier uploads go; a fetched file, which no one chose at that moment,
+    lets nothing go. The caller decides what a refusal leaves behind."""
     root = _scans_root()
     adapter = _recognise(artifacts, chosen, fetched=fetched)
     result = await _inspect(adapter, artifacts)
-    previous = [] if owner[0] == SEVERAL else [t for t in _owned_tokens(owner) if t != token]
-    expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
+    previous = [] if owner[0] == SEVERAL or fetched else [t for t in _owned_tokens(owner) if t != token]
+    ttl = SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else RESERVED_TTL_SECONDS if fetched else SCAN_TTL_SECONDS
+    expires_at = _now() + ttl
     try:
         _write_json(directory / "scan.json", {
             "owner": owner_json(owner),
@@ -719,6 +726,14 @@ def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
 
 def load_scan(token: str, *, owner: ScanOwner) -> ScanSession:
     return _read(token, _directory(token), owner)
+
+
+def kept(token: str | None) -> bool:
+    """Whether a recorded scan is still under *token*: not moved in, discarded or expired."""
+    try:
+        return float(json.loads((_directory(token) / "scan.json").read_text())["expires_at"]) > _now()
+    except (ScanStoreError, OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def scan_owner(token: str) -> ScanOwner:

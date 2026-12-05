@@ -2019,16 +2019,20 @@ class _XeroFetch:
     confirm_hint: str
     confirm: str
     stopped: str
+    done: str
+    discard: str = ""  # a finished fetch that waits to be used offers Continue and this
 
 
 _ATTACHMENTS = _XeroFetch("attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
                           "migration.xero_attachments_fetch", "migration.xero_attachments_retry",
                           "migration.xero_attachments_again", "migration.xero_attachments_confirm_hint",
-                          "migration.xero_attachments_confirm", "migration.xero_attachments_stopped")
+                          "migration.xero_attachments_confirm", "migration.xero_attachments_stopped",
+                          "migration.xero_attachments_done")
 _SNAPSHOT = _XeroFetch("snapshot", "migration.xero_snapshot_title", "migration.xero_snapshot_hint",
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_connect",
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_confirm_hint",
-                       "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped")
+                       "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped",
+                       "migration.xero_snapshot_done", "migration.xero_snapshot_discard")
 
 
 def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: str, view_url: str,
@@ -2068,8 +2072,15 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
     elif status in ("fetching", "waiting"):
         body = [flash(fetch["error"], "warning") if status == "waiting" and fetch.get("error") else "",
                 *progress, stop]
+    elif status == "done" and kind.discard:
+        # Kept until the owner moves it in or discards it; once it is gone a start reads again.
+        body = [P(t(kind.done, **counts), cls="flash flash--success"),
+                Div(Button(t("btn.continue"), type="button", hx_post=view_url, cls="btn btn--primary btn--sm", **swap),
+                    Button(t(kind.discard), type="button", hx_post=f"{view_url}/stop",
+                           cls="btn btn--secondary btn--sm", **swap, **reviewed),
+                    cls="form-actions")] if fetch.get("scan_token") else [start(kind.start)]
     elif status == "done":
-        body = [P(t("migration.xero_attachments_done", **counts), cls="flash flash--success"), start(kind.again)]
+        body = [P(t(kind.done, **counts), cls="flash flash--success"), start(kind.again)]
     elif status == "stopped":
         body = [P(t(kind.stopped, **counts)), start(kind.again)]
     elif status == "failed":
@@ -2150,7 +2161,7 @@ def _snapshot_panel(request: Request, mode: WizardMode, fetch: dict, *, error: s
                        error=error, account=account, include=f"#{_SIGN_IN_ID}" if mode.start_company else "")
 
 
-async def _xero_snapshot_page(request: Request, mode: WizardMode):
+async def _xero_snapshot_page(request: Request, mode: WizardMode, panel: FT | None = None):
     if (denied := await gate(request, mode)) is not None:
         return denied
     return wizard_page(
@@ -2158,13 +2169,15 @@ async def _xero_snapshot_page(request: Request, mode: WizardMode):
         _steps(1),
         auth_header(t("migration.title"), t("migration.source_subtitle")),
         Div(*sign_in_fields(), id=_SIGN_IN_ID) if mode.start_company else "",
-        _snapshot_panel(request, mode, {}),
+        panel or _snapshot_panel(request, mode, {}),
         back_link(f"{mode.base}?source=xero"),
     )
 
 
 async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Response:
-    """Start, show, confirm or stop the read; a finished read opens Coverage with its scan."""
+    """Start, show, confirm or stop the read. A read that finishes while its panel is open,
+    or its Continue, opens Coverage with its scan; a start, or the page opened from the
+    finished read's notice, shows it with Continue and Discard."""
     if (denied := await gate(request, mode)) is not None:
         return denied
     fetch_id = request.path_params.get("fetch_id", "")
@@ -2184,11 +2197,14 @@ async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Res
                 fetch = await api.migration_xero_snapshot(token, fetch_id, credentials=credentials)
             except APIError:
                 pass  # the refusal above is the message; the panel offers a fresh start
-    if fetch.get("status") == "done" and fetch.get("scan_token"):
+    panel = _snapshot_panel(request, mode, fetch, error=error, account=account)
+    if not request.headers.get("HX-Request"):
+        return await _xero_snapshot_page(request, mode, panel)
+    if fetch_id and fetch.get("status") == "done" and fetch.get("scan_token"):
         resp = Response(headers={"HX-Redirect": f"{mode.base}/coverage"})
         _set_scan_cookies(resp, fetch["scan_token"], "", mode, request, credentials[0] if credentials else "")
         return resp
-    return html_response(_snapshot_panel(request, mode, fetch, error=error, account=account))
+    return html_response(panel)
 
 
 async def _xero_snapshot_start(request: Request, mode: WizardMode) -> Response:

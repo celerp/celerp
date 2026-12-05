@@ -9337,6 +9337,8 @@
   "migration.xero_snapshot_reading": "Lettura della contabilità di {organisation} da Xero in corso. La pagina proseguirà automaticamente al termine della lettura di tutti i dati.",
   "migration.xero_snapshot_pages": "Pagine lette per {resource}: {pages}",
   "migration.xero_snapshot_stopped": "La lettura è stata interrotta e le pagine già lette sono state eliminate. Connettiti nuovamente a Xero per ricominciare.",
+  "migration.xero_snapshot_done": "I libri contabili di {organisation} sono stati letti da Xero e restano conservati finché non li importi o li scarti. Continua per vedere cosa è stato trovato.",
+  "migration.xero_snapshot_discard": "Scarta questa lettura",
   "migration.xero_snapshot_bootstrap": "Per utilizzare Xero serve un accesso Celerp: completa la configurazione, poi scegli «Nuova azienda da importazione» e quindi Xero.",
   "account.gate_xero_snapshot_benefit": "Accedi con il tuo account Celerp per leggere la contabilità da Xero.",
   "migration.err_qbb_not_backup": "Questo file non è un backup di QuickBooks. In QuickBooks, seleziona File > Back Up Company > Create Local Backup e carica il file .QBB creato, oppure carica il file .QBW dalla cartella dell'azienda.",
