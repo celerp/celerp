@@ -107,7 +107,7 @@ from celerp.services.pricing import (
 )
 from ui.components.table import display_unit
 from ui.i18n import category_label, field_label, item_status_label, price_list_label, t
-from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, quantity_in_unit, settings_units, LANDED_COST_KINDS
+from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_in_other_unit, net_weight_refusal, quantity_in_unit, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import round_basis, round_money, round_rate, to_decimal, to_stored_float
@@ -3856,7 +3856,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
             if weight_after < 0:
                 raise Refused("inventory.split_weight_exceeds_lot",
                                     weight=f"{child_weight:g}", lot_weight=f"{parent_weight:g}")
-        fields_changed["weight"] = {"old": parent.state.get("weight"), "new": weight_after}
+        if not weight_type:   # sold by a weight unit, the quantity event carries her weight (engine._seal_net_weight)
+            fields_changed["weight"] = {"old": parent.state.get("weight"), "new": weight_after}
     pieces_after: int | None = None
     if parent_pieces is not None:
         if ch_pieces is not None:
@@ -3996,7 +3997,8 @@ async def restock_measures(session: AsyncSession, *, company_id, user_id, lot_id
     """Keep a lot's weight and pieces true when stock is added to or taken off it.
 
     Call with the lot's state from before the quantity change, in the same transaction.
-    The measure the lot is sold by follows its new quantity. Any other known measure moves
+    The measure the lot is sold by follows its new quantity: its pieces here, its weight in the
+    quantity event (engine._seal_net_weight, which keeps a weight held in another weight unit). Any other known measure moves
     by the signed delta stated for it; with no delta stated, or a result below zero, what
     the lot now measures cannot be worked out, so the measure becomes unknown. An unknown
     measure stays unknown, unless the lot held nothing before and the delta is all it holds.
@@ -4017,7 +4019,7 @@ async def restock_measures(session: AsyncSession, *, company_id, user_id, lot_id
 
     fields_changed: dict[str, dict] = {}
     old_weight = _read_float(lot_state, "weight")
-    weight = after(old_weight, is_weight_unit(sell_by, unit_map), weight_delta)
+    weight = old_weight if is_weight_unit(sell_by, unit_map) else after(old_weight, False, weight_delta)
     if weight != old_weight:
         fields_changed["weight"] = {"old": lot_state.get("weight"), "new": weight}
     old_pieces = _read_pieces(lot_state)
@@ -4541,11 +4543,14 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
                      categories=", ".join(category_label(c) if c else "--" for c in sorted(categories))),
         )
 
-    # Validate units: merging sums quantities (in the sell unit) and net weights (in the weight
+    # Validate units: merging sums quantities (in the sell unit) and weights (in their weight
     # unit), so the sources must agree on both - you cannot add grams to carats. Each source's
-    # net weight is the one its item page shows (item_net_weight), never a stale stored unit.
+    # weight is the one its item page shows (item_net_weight), never a stale stored unit, or the
+    # weight it keeps in another weight unit than its sell unit (net_weight_in_other_unit), which
+    # the merged lot keeps summed in that unit.
     unit_map = build_unit_map(settings_units(settings))
-    net_weights = [item_net_weight(p.state, unit_map) for p in source_projections]
+    net_weights = [(p.state.get("weight"), p.state.get("weight_unit")) if net_weight_in_other_unit(p.state, unit_map)
+                   else item_net_weight(p.state, unit_map) for p in source_projections]
     sell_units = {str(p.state.get("sell_by") or "").strip() for p in source_projections}
     sell_units.discard("")
     if len(sell_units) > 1:
@@ -4553,12 +4558,14 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
             status_code=422,
             detail=t("inventory.err_merge_units", units=", ".join(display_unit(u) for u in sorted(sell_units))),
         )
-    weight_units = {str(unit or "").strip() for weight, unit in net_weights if weight not in (None, "")}
-    weight_units.discard("")
+    held_units = [str(unit or "").strip() if weight not in (None, "") else "" for weight, unit in net_weights]
+    weight_units = set(held_units) - {""}
     if len(weight_units) > 1:
         raise HTTPException(
             status_code=422,
-            detail=t("inventory.err_merge_weight_units", units=", ".join(display_unit(u) for u in sorted(weight_units))),
+            detail=t("inventory.err_merge_weight_units", units=", ".join(
+                f"{p.state.get('sku') or p.entity_id} ({display_unit(u)})"
+                for p, u in zip(source_projections, held_units) if u)),
         )
 
     # Resolve target projection (SKU/barcode/name/prices come from this source).
@@ -4752,7 +4759,7 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
 
     if total_weight is not None:
         create_data["weight"] = total_weight
-    _target_weight, weight_unit = item_net_weight(target_state, unit_map)
+    weight_unit = next(iter(weight_units), None) or item_net_weight(target_state, unit_map)[1]
     if weight_unit:
         create_data["weight_unit"] = weight_unit
 

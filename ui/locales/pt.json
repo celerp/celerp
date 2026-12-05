@@ -4896,7 +4896,7 @@
   "inventory.err_merge_product_link": "Um destes itens está vinculado a um produto que não existe mais, então não pode ser mesclado. Abra o item, confira o produto e tente novamente.",
   "inventory.err_merge_categories": "Os itens selecionados estão em categorias diferentes ({categories}). Selecione itens de uma única categoria.",
   "inventory.err_merge_units": "Os itens selecionados usam unidades diferentes ({units}). Selecione itens que usem a mesma unidade.",
-  "inventory.err_merge_weight_units": "Os itens selecionados usam unidades de peso diferentes ({units}). Selecione itens que usem a mesma unidade de peso.",
+  "inventory.err_merge_weight_units": "Os itens selecionados usam unidades de peso diferentes ({units}). Selecione itens que usem a mesma unidade de peso, ou abra um item e defina o peso dele na unidade que os outros usam.",
   "inventory.err_merge_qty_negative": "A quantidade mesclada não pode ser menor que zero. Confira as quantidades e tente novamente.",
   "inventory.err_merge_keep_sku": "O item mesclado deve manter o SKU do produto. Escolha o SKU do produto para o item mesclado.",
   "inventory.err_import_not_found": "O Celerp não encontrou esta importação. Ela pode já ter sido removida. Selecione Tentar novamente.",

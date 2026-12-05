@@ -485,7 +485,8 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     category default, a changed sell unit) and every event that changes its quantity or weight
     (a sale, return, split, adjustment, consumption or production). An item that keeps, as it
     was, a weight an earlier release stored in another weight unit keeps it: neither figure
-    can be read as the other (units.net_weight_in_other_unit), so only a person resolves it.
+    can be read as the other (units.net_weight_in_other_unit), so only a person resolves it; so
+    does a lot a merge creates from sources that all keep one (its metadata names them).
     Recorded in the event (an edit's fields_changed, a create's fields, any other event's
     units.SEALED_NET_WEIGHT, which the projection applies), so a replay stores what the write
     stored. The item (``previous_state``) and the units are read under the company lock
@@ -508,7 +509,10 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     # Only the quantity is judged here: the weight fields a writer passes are replaced below.
     if refused := net_weight_refusal({"quantity": given.get("quantity")}, after, unit_map, before=previous_state):
         raise HTTPException(status_code=422, detail=refused)
-    fill = {k: v for k, v in net_weight_fields(after, unit_map, previous_state).items() if after.get(k) != v}
+    # A merged lot is born keeping what its sources kept: a weight they all hold in one other
+    # weight unit, summed (celerp_inventory _plan_merge), is kept as an edit keeps the item's own.
+    kept = after if previous_state is None and (kwargs.get("metadata_") or {}).get("merged_from") else previous_state
+    fill = {k: v for k, v in net_weight_fields(after, unit_map, kept).items() if after.get(k) != v}
     if not fill:
         return
     data = dict(kwargs["data"])

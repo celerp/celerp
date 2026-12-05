@@ -212,3 +212,80 @@ async def test_a_split_of_a_stale_mother_stores_her_sell_unit(client, auth, sess
         "children": [{"sku": "STALE-SPLIT-A", "quantity": 3, "weight": 3}]})
     assert r.status_code == 200, r.text
     assert _measures(await _state(session, auth, mother)) == (7, 7, "carat")
+
+
+async def _merge(client, auth, ids: list[str]):
+    from test_helpers import merge_items
+
+    return await merge_items(client, headers=auth["headers"],
+                             json={"source_entity_ids": ids, "target_sku_from": ids[0]})
+
+
+async def test_a_merge_sums_a_weight_its_sources_keep_in_another_unit(client, auth, session):
+    """Two lots sold by the carat that each keep their grams merge into one keeping both: the
+    carats summed as its quantity and the grams summed beside them; undoing the merge gives
+    each lot back its own pair."""
+    a = await _legacy(client, auth, session, "UNR-MRG-A", qty=4)
+    b = await _legacy(client, auth, session, "UNR-MRG-B", qty=6)
+    r = await _merge(client, auth, [a, b])
+    assert r.status_code == 200, r.text
+    merged = r.json()["id"]
+    assert _measures(await _state(session, auth, merged)) == (10, 4, "gram")
+    r = await client.post(f"/items/{merged}/undo-merge", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, a)) == (4, 2, "gram")
+    assert _measures(await _state(session, auth, b)) == (6, 2, "gram")
+
+
+async def test_a_merge_of_a_lot_keeping_grams_with_one_weighed_in_carats_is_refused(client, auth, session):
+    """Grams cannot be added to carats: the merge is refused, naming each item and its weight unit,
+    and nothing is merged."""
+    a = await _legacy(client, auth, session, "UNR-MIX-A", qty=4)
+    b = await _create(client, auth, "UNR-MIX-B", 6)
+    r = await _merge(client, auth, [a, b])
+    assert r.status_code == 422, r.text
+    detail = str(r.json()["detail"])
+    assert all(s in detail.lower() for s in ("unr-mix-a (gram)", "unr-mix-b (carat)", "set its weight"))
+    assert (await _state(session, auth, a)).get("status") != "merged"
+
+
+async def test_a_merge_sums_weights_recorded_in_one_unit(client, auth, session):
+    """Lots sold by the piece that record their weight in one unit merge with the weights summed."""
+    ids = []
+    for sku in ("PCS-MRG-A", "PCS-MRG-B"):
+        item = await _create(client, auth, sku, 1, sell_by="piece")
+        await _left_as(session, auth, item, 2, "gram")
+        ids.append(item)
+    r = await _merge(client, auth, ids)
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, r.json()["id"])) == (2, 4, "gram")
+
+
+async def test_a_part_carved_off_a_lot_keeps_its_weight_held_in_another_unit(client, auth, session):
+    """A document that takes part of a lot (an invoice line on part of a parcel) carves carats
+    off it; the mother keeps her grams as stored, as a split does."""
+    from celerp_inventory.routes import split_off_child
+
+    mother = await _legacy(client, auth, session, "UNR-CARVE")
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], mother))
+    await split_off_child(session, company_id=auth["company_id"], user_id=None, parent_proj=row,
+                          child_qty=4, action="invoice")
+    await session.commit()
+    assert _measures(await _state(session, auth, mother)) == (6, 2, "gram")
+
+
+async def test_stock_added_to_a_lot_keeps_its_weight_held_in_another_unit(client, auth, session):
+    """Receiving or taking back carats onto a lot moves its quantity; the grams it keeps stay."""
+    from celerp.services.units import build_unit_map, units_of
+    from celerp.models.company import Company
+    from celerp_inventory.routes import restock_measures
+
+    lot = await _legacy(client, auth, session, "UNR-RESTOCK")
+    state = await _state(session, auth, lot)
+    unit_map = build_unit_map(units_of(await session.get(Company, auth["company_id"])))
+    await restock_measures(session, company_id=auth["company_id"], user_id=None, lot_id=lot, lot_state=state,
+                           new_qty=12, unit_map=unit_map, source="test", idempotency_key=f"t:{uuid.uuid4()}",
+                           metadata={})
+    await session.commit()
+    assert _measures(await _state(session, auth, lot)) == (10, 2, "gram")
