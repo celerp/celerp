@@ -860,6 +860,7 @@ def test_only_the_relay_classifier_asks_xero_again():
         ("fail", "pause"): 1,                                # the fetch has ended with its reason
         ("store", "pause"): 1,                               # the run lock, held one transaction
         ("page", "pause"): 1,                                # a stop won: the stop is what shows
+        ("not_read", "later"): 1, ("not_read", "pause"): 1,  # the disk did not answer: bounded by the scan's window
         ("attach", "pause"): 3,                              # run lock, the import running again, or the fetch ended
     }), pinned
 

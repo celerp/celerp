@@ -51,13 +51,16 @@ async def add(session: AsyncSession, user_id: uuid.UUID, parts: AsyncIterable[st
 
 
 def _ready_token(row: MigrationBatchFile) -> str | None:
-    """The token of the file's scan while it is still kept, else None."""
+    """The token of the file's scan while it is still kept, else None; a scan the disk does not
+    answer for is refused as not read, never shown as gone."""
     token = store.find_scan_token(row.scan_claim_sha256)
     if token is None:
         return None
     try:
         store.load_scan(token, owner=_owner(row.user_id))
-    except store.ScanStoreError:
+    except store.ScanStoreError as exc:
+        if exc.status_code == 503:
+            raise
         return None
     return token
 

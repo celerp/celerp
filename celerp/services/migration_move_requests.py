@@ -39,7 +39,9 @@ async def send(*, operation_id: uuid.UUID, firm_name: str, client_name: str, rep
                "client_name": required_text(client_name, "client name"), "reply_to": required_email(reply_to, "reply-to email")}
     try:
         session = await asyncio.to_thread(store.load_scan, (scan_token or "").strip(), owner=owner)
-    except store.ScanStoreError:
+    except store.ScanStoreError as exc:
+        if exc.status_code == 503:  # kept, but not read just now: never "no file"
+            raise
         raise HTTPException(status_code=422, detail=t(FILE_FIRST)) from None
     artifacts = session.artifacts
     created = await _cloud("POST", "/move-requests", payload={**payload, "source": session.adapter_key,

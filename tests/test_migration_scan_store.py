@@ -460,13 +460,16 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
 
     def disk_fails(*args, **kwargs):
         raise OSError(5, "Input/output error")
-    for patched, call in (((store.os, "replace"), lambda: store.write_part(token, "Contacts.json", [b"[]"], owner=owner)),
-                          ((pathlib.Path, "read_bytes"), lambda: store.read_part(token, "Invoices.json", owner=owner))):
+    # A write the disk refuses is a store failure; a read it does not answer is not read, the part kept.
+    for patched, call, refused in (((store.os, "replace"), lambda: store.write_part(token, "Contacts.json", [b"[]"], owner=owner),
+                                    (500, t(store.STORE_FAILED))),
+                                   ((pathlib.Path, "read_bytes"), lambda: store.read_part(token, "Invoices.json", owner=owner),
+                                    (503, t(store.NOT_READ)))):
         with monkeypatch.context() as mp:
             mp.setattr(*patched, disk_fails)
             with pytest.raises(store.ScanStoreError) as exc:
                 call()
-        assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
+        assert (exc.value.status_code, exc.value.detail) == refused
     assert sorted(p.name for p in parts.iterdir()) == ["Invoices.json"]
     with monkeypatch.context() as mp:
         mp.setattr(store.os, "replace", disk_fails)

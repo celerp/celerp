@@ -194,3 +194,26 @@ async def test_a_send_is_refused_with_the_reason(real_engine, real_client, relay
         assert r.status_code == 403, (method, path)
     assert (await real_client.get(BASE)).status_code == 401
     assert relay.created == []
+
+
+@pytest.mark.asyncio
+async def test_a_send_while_the_scan_cannot_be_read_for_a_moment_says_so(real_engine, real_client, relay, monkeypatch):
+    """A scanned file whose record the disk does not answer for is refused as not read, never as
+    no file chosen, and nothing is sent; once the disk answers the send goes through."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+    headers = await _owner_headers(real_engine)
+    body = _ask(await _scan(real_client, headers))
+    real_read_text = pathlib.Path.read_text
+
+    def record_unreadable(path, *args, **kwargs):
+        if path.name == "scan.json":
+            raise OSError(5, "Input/output error")
+        return real_read_text(path, *args, **kwargs)
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", record_unreadable)
+        refused = await real_client.post(BASE, json=body, headers=headers)
+    assert refused.status_code == 503 and refusal_text(refused.json()["detail"]) == t(store.NOT_READ), refused.text
+    assert relay.created == []
+    assert (await real_client.post(BASE, json=body, headers=headers)).status_code == 201

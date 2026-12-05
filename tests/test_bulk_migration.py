@@ -177,6 +177,33 @@ async def test_bulk_migration_remove_and_expiry(real_client, real_engine, monkey
     assert r.status_code == 410 and refusal_text(r.json()["detail"]) == t("migration.several_gone"), r.text
 
 
+async def test_bulk_migration_file_whose_record_cannot_be_read_for_a_moment_is_not_called_gone(
+        real_client, real_engine, monkeypatch):
+    """A kept file whose record the disk does not answer for is refused as not read, in the list
+    and on opening, never shown or refused as gone; once the disk answers it opens."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+
+    headers = await _owner_headers(real_engine)
+    await _upload(real_client, headers, _manager("basic"))
+    [row] = await _rows(real_client, headers)
+    real_read_text = pathlib.Path.read_text
+
+    def record_unreadable(path, *args, **kwargs):
+        if path.name == "scan.json":
+            raise OSError(5, "Input/output error")
+        return real_read_text(path, *args, **kwargs)
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", record_unreadable)
+        listed = await real_client.get(BASE, headers=headers)
+        assert listed.status_code == 503 and refusal_text(listed.json()["detail"]) == t(store.NOT_READ), listed.text
+        r = await real_client.post(f"{BASE}/{row['id']}/open", headers=headers)
+        assert r.status_code == 503 and refusal_text(r.json()["detail"]) == t(store.NOT_READ), r.text
+    assert [r["state"] for r in await _rows(real_client, headers)] == ["ready"]
+    assert (await real_client.post(f"{BASE}/{row['id']}/open", headers=headers)).json()["scan_token"]
+
+
 async def test_bulk_migration_lasts_longer_than_one_upload(real_client, real_engine, monkeypatch):
     """A file of several waits its turn past the hour a one-company upload is kept."""
     from celerp.services import migration_scan_store as store

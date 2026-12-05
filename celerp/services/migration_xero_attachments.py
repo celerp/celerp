@@ -749,6 +749,12 @@ class _Fetch:
         await self.save(progress=self.progress, next_attempt_at=self.now + timedelta(seconds=RETRY_S))
         raise _Pause
 
+    async def not_read(self) -> None:
+        """The disk did not answer for what the read stored: nothing is let go and the round is
+        taken again in RETRY_S, for as long as the scan is kept (its own window ends the read)."""
+        await self.save(next_attempt_at=self.now + timedelta(seconds=RETRY_S))
+        raise _Pause
+
     async def signing_in(self) -> bool:
         """Whether the owner has signed in; a sign-in that failed or ran out ends the fetch."""
         if not self.cloud_id:
@@ -907,6 +913,8 @@ class _Fetch:
         except store.ScanStoreError as exc:
             if not await self.still_live():
                 raise _Pause from exc
+            if exc.status_code == 503:
+                await self.not_read()
             # Its scan expired: the read ran past the longest a read may take.
             await self.fail(t("migration.xero_snapshot_not_granted") if exc.status_code == 410 else refusal_text(exc.detail))
 
@@ -915,11 +923,13 @@ class _Fetch:
         under the reserved token. Each step can be taken again: a finish interrupted after
         the scan was recorded opens that scan, and the fetch is marked done, its notice
         written and its Xero access owed a close in one transaction."""
-        if not store.recorded(self.scan_token, owner=self.scan_owner):
-            await self.assemble_snapshot()
         try:
+            if not store.recorded(self.scan_token, owner=self.scan_owner):
+                await self.assemble_snapshot()
             await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
         except store.ScanStoreError as exc:
+            if exc.status_code == 503:
+                await self.not_read()
             await self.fail(refusal_text(exc.detail))
         async def notice(s: AsyncSession) -> None:
             if self.company_id is not None:

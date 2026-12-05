@@ -1168,6 +1168,49 @@ async def test_xero_snapshot_finish_survives_an_interruption_at_every_step(
     assert [n.i18n["title"] for n in sent] == ["notice.xero_snapshot_fetched.title"], boundary
 
 
+@pytest.mark.parametrize("record", ["reservation", "page", "recorded scan"])
+async def test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment(
+        real_engine, real_client, relay, data_dir, books, monkeypatch, record):
+    """The disk not answering for a while, for the read's reservation while a page is stored,
+    for a stored page while the file is put together, or for the recorded scan when a finish
+    is taken again, never ends the read or deletes what it stored, however many rounds it
+    lasts: the read waits and, once the disk answers, ends done with that scan."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    directory = store._scans_root() / (await _row(real_engine, fetch_id)).scan_token
+    now = datetime.now(timezone.utc)
+    if record == "recorded scan":  # the scan was recorded and its pages let go; the round stopped there
+        interrupt_after(monkeypatch, store, "_discard", _named("parts"))
+        with pytest.raises(Interrupted):
+            for step in range(60):
+                await _advance(fetch_id, now + timedelta(minutes=10 * step))
+    failing = {"reservation": lambda path: path == directory / store._RESERVED,
+               "page": lambda path: path.parent == directory / store._PARTS,
+               "recorded scan": lambda path: path == directory / "scan.json"}[record]
+
+    def unreadable(real):
+        def read(path, *args, **kwargs):
+            if failing(path):
+                raise OSError(5, "Input/output error")
+            return real(path, *args, **kwargs)
+        return read
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "read_text", unreadable(pathlib.Path.read_text))
+        mp.setattr(pathlib.Path, "read_bytes", unreadable(pathlib.Path.read_bytes))
+        for step in range(fetching.RETRY_LIMIT + 2):
+            await _advance(fetch_id, now + timedelta(days=1, minutes=10 * step))
+        row = await _row(real_engine, fetch_id)
+        assert row.status in LIVE and not row.error, (record, row.status, row.error)
+        assert (directory / "scan.json").is_file() if record == "recorded scan" else directory.is_dir(), record
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(days=2))
+    assert done["status"] == "done" and done["scan_token"] == directory.name, (record, done)
+    assert store.load_scan(directory.name, owner=store.company_owner(boss, co)).adapter_key == "xero"
+
+
 # ── Ending a fetch ───────────────────────────────────────────────────────────
 
 

@@ -190,6 +190,17 @@ def _discard(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _record(path: Path) -> dict:
+    """A scan's JSON record. One the disk does not answer for is refused as not read (503), the
+    scan kept, never taken for a record that is gone (FileNotFoundError) or damaged (ValueError)."""
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ScanStoreError(503, t(NOT_READ)) from exc
+
+
 @contextmanager
 def _token_lock(directory: Path) -> Iterator[None]:
     """Hold the token's lock, the same exclusive-create lock file protocol as the
@@ -541,8 +552,8 @@ def _reserved(token: str, owner: ScanOwner) -> Path:
     """The reserved directory under *token*, after checking it is *owner*'s."""
     directory = _directory(token)
     try:
-        recorded = json.loads((directory / _RESERVED).read_text())["owner"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        recorded = _record(directory / _RESERVED)["owner"]
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
         raise ScanStoreError(410, t(EXPIRED)) from exc
     if recorded != owner_json(owner):
         raise ScanStoreError(410, t(EXPIRED))
@@ -583,14 +594,17 @@ def read_part(token: str, name: str, *, owner: ScanOwner) -> bytes | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise ScanStoreError(500, t(STORE_FAILED)) from exc
+        raise ScanStoreError(503, t(NOT_READ)) from exc
 
 
 def recorded(token: str, *, owner: ScanOwner) -> bool:
-    """Whether the reserved scan under *token* has been recorded as *owner*'s scan."""
+    """Whether the reserved scan under *token* has been recorded as *owner*'s scan; a record
+    not read (503) is refused, never taken for one not recorded."""
     try:
         return owner_json(scan_owner(token)) == owner_json(owner)
-    except ScanStoreError:
+    except ScanStoreError as exc:
+        if exc.status_code == 503:
+            raise
         return False
 
 
@@ -715,14 +729,9 @@ def _directory(token: str) -> Path:
 
 def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
     try:
-        data = json.loads((directory / "scan.json").read_text())
+        data = _record(directory / "scan.json")
         session = _session_from_json(token, directory, data)
-    except FileNotFoundError as exc:
-        _discard(directory)
-        raise ScanStoreError(410, t(EXPIRED)) from exc
-    except OSError as exc:  # the disk did not answer: the scan is kept for a later try
-        raise ScanStoreError(503, t(NOT_READ)) from exc
-    except (ValueError, KeyError, TypeError) as exc:
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
         _discard(directory)
         raise ScanStoreError(410, t(EXPIRED)) from exc
     if data["owner"] != owner_json(owner):
@@ -742,19 +751,22 @@ def kept_until(token: str | None) -> datetime | None:
     discarded or expired); None once it is not. A record the disk does not answer for is
     refused as not read, never taken for one that is gone."""
     try:
-        expires_at = float(json.loads((_directory(token) / "scan.json").read_text())["expires_at"])
-    except (ScanStoreError, FileNotFoundError, ValueError, KeyError, TypeError):
+        directory = _directory(token)
+    except ScanStoreError:
         return None
-    except OSError as exc:
-        raise ScanStoreError(503, t(NOT_READ)) from exc
+    try:
+        expires_at = float(_record(directory / "scan.json")["expires_at"])
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return None
     return datetime.fromtimestamp(expires_at, timezone.utc) if expires_at > _now() else None
 
 
 def scan_owner(token: str) -> ScanOwner:
-    """Who the scan under ``token`` belongs to; an unreadable scan reads as expired."""
+    """Who the scan under ``token`` belongs to; a missing or damaged record reads as expired,
+    one the disk does not answer for as not read."""
     try:
-        return _owner_from_json(json.loads((_directory(token) / "scan.json").read_text())["owner"])
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return _owner_from_json(_record(_directory(token) / "scan.json")["owner"])
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
         raise ScanStoreError(410, t(EXPIRED)) from exc
 
 
