@@ -156,7 +156,7 @@ def _from_date(orders_from: datetime | None) -> str | None:
     return f"Date>=DateTime({orders_from.year},{orders_from.month:02d},{orders_from.day:02d})"
 
 
-def _xero_when(value) -> datetime | None:
+def xero_when(value) -> datetime | None:
     """A Xero date, ISO ("2026-09-01T00:00:00") or JSON ("/Date(1788220800000+0000)/")."""
     import re
     from datetime import timezone
@@ -340,7 +340,7 @@ class XeroConnector(ConnectorBase):
             sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
             description=i.get("Description"),
             price=money((i.get("SalesDetails") or {}).get("UnitPrice")),
-            modified=_xero_when(i.get("UpdatedDateUTC")),
+            modified=xero_when(i.get("UpdatedDateUTC")),
         ) for i in items]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
@@ -348,7 +348,7 @@ class XeroConnector(ConnectorBase):
         return [RemoteOrder(
             id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
             status=str(inv.get("Status") or "").lower(),
-            created=_xero_when(inv.get("DateString") or inv.get("Date")),
+            created=xero_when(inv.get("DateString") or inv.get("Date")),
             total=money(inv.get("Total")), currency=inv.get("CurrencyCode"), posts=False,
         ) for inv in invoices if inv.get("Type") == "ACCREC"]
 

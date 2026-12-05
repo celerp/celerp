@@ -1,15 +1,14 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Read a QuickBooks Online export set into a `Book`.
+"""Read the one zip QuickBooks Online's Settings > Export data downloads into a `Book`.
 
-The set is what QuickBooks Online's lists and reports export as workbooks: the Account
-List, the Customer and Vendor Contact Lists, the Product/Service List, the Journal report
-(one block per transaction), Sales by Customer Detail and Purchases by Vendor Detail
-(one row per invoice or bill line), Invoices and Received Payments and Bills and Applied
-Payments (each invoice or bill followed by what was applied to it), a Trial Balance for
-each financial year's end and the last ledger date, and A/R and A/P Aging Detail as of
-the last ledger date. The transaction reports may be exported a year at a time; the
-files of one report are read in date order and their periods must join. QuickBooks
+The zip's members are recognised by their contents, not their names: the Account List,
+the Customer and Vendor Contact Lists, the Product/Service List, the Journal report (one
+block per transaction), Sales by Customer Detail and Purchases by Vendor Detail (one row
+per invoice or bill line), Invoices and Received Payments and Bills and Applied Payments
+(each invoice or bill followed by what was applied to it), a Trial Balance for each
+financial year's end and the last ledger date, and A/R and A/P Aging Detail as of the last
+ledger date. Members no layout matches are reports the import does not read. QuickBooks
 Online keeps no drafts and exports no deleted records.
 """
 
@@ -19,61 +18,48 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
-from celerp.importers.adapters.base import ArtifactSet, ScanError
+from celerp.importers.adapters.base import ArtifactSet, ScanError, SourceRevisionError
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import (
-    DateReader, Layout, SetCheck, Stranger, Table, amount, as_at, check_set, company_name, money, normalize, of,
-    period, read_set,
+    DateReader, Layout, Stranger, Table, amount, as_at, company_name, money, normalize, of, period, read_set,
 )
-from celerp.importers.adapters.exports.ledger import find_document
+from celerp.importers.adapters.exports.ledger import DOCUMENT_KIND_TYPES, find_document
 from ui.i18n import t
 
 SOURCE_SYSTEM = "quickbooks_online"
 
 SOURCE_NAME = "QuickBooks Online"
-WARNING_KEY = "migration.export_warning_qbo"
+
+LOOSE = "migration.err_qbo_loose_report"
 
 
-def _report(title: str) -> str:
-    return f"Reports > {title} > Export to Excel"
+def _report(label: str, columns: frozenset[str], many: bool = False) -> Layout:
+    """A report as Export data writes it: its title printed above its header."""
+    return Layout(label.lower().replace(" ", "_"), label, columns, title=label, many=many)
 
 
-def _yearly(kind: str, label: str, columns: frozenset[str]) -> Layout:
-    """A transaction report: every date, in one file or a file per period that join."""
-    return Layout(kind, label, columns, title=label, many=True, joined=True, menu=_report(label),
-                  range_key="migration.export_range_by_year")
-
-
-ACCOUNTS = Layout("accounts", "Account List", frozenset({"account", "type", "detail type"}), title="Account List",
-                  menu=_report("Account List"))
-CUSTOMERS = Layout("customers", "Customer Contact List", frozenset({"customer", "email"}),
-                   title="Customer Contact List", menu=_report("Customer Contact List"))
-VENDORS = Layout("vendors", "Vendor Contact List", frozenset({"vendor", "email"}), title="Vendor Contact List",
-                 menu=_report("Vendor Contact List"))
-PRODUCTS = Layout("products", "Product/Service List", frozenset({"product/service", "type"}),
-                  title="Product/Service List", menu=_report("Product/Service List"), optional=True)
-JOURNAL = _yearly("journal", "Journal", frozenset({
-    "date", "transaction type", "num", "name", "account", "debit", "credit"}))
+ACCOUNTS = _report("Account List", frozenset({"account", "type", "detail type"}))
+CUSTOMERS = _report("Customer Contact List", frozenset({"customer", "email"}))
+VENDORS = _report("Vendor Contact List", frozenset({"vendor", "email"}))
+PRODUCTS = _report("Product/Service List", frozenset({"product/service", "type"}))
+JOURNAL = _report("Journal", frozenset({"date", "transaction type", "num", "name", "account", "debit", "credit"}))
 _LINES = frozenset({"date", "transaction type", "num", "product/service", "qty", "amount", "account"})
-SALES = _yearly("sales", "Sales by Customer Detail", _LINES | {"customer"})
-PURCHASES = _yearly("purchases", "Purchases by Vendor Detail", _LINES | {"vendor"})
-RECEIVED = _yearly("received", "Invoices and Received Payments", frozenset({
-    "date", "transaction type", "num", "customer", "amount"}))
-APPLIED = _yearly("applied", "Bills and Applied Payments", frozenset({
-    "date", "transaction type", "num", "vendor", "amount"}))
-TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"debit", "credit"}), title="Trial Balance",
-                       many=True, menu=_report("Trial Balance"), range_key="migration.export_range_tb_year_end")
-AR_AGING = Layout("ar_aging", "A/R Aging Detail", frozenset({"transaction type", "num", "customer", "open balance"}),
-                  title="A/R Aging Detail", menu=_report("A/R Aging Detail"),
-                  range_key="migration.export_range_last_day")
-AP_AGING = Layout("ap_aging", "A/P Aging Detail", frozenset({"transaction type", "num", "vendor", "open balance"}),
-                  title="A/P Aging Detail", menu=_report("A/P Aging Detail"),
-                  range_key="migration.export_range_last_day")
+SALES = _report("Sales by Customer Detail", _LINES | {"customer"})
+PURCHASES = _report("Purchases by Vendor Detail", _LINES | {"vendor"})
+RECEIVED = _report("Invoices and Received Payments", frozenset({"date", "transaction type", "num", "customer", "amount"}))
+APPLIED = _report("Bills and Applied Payments", frozenset({"date", "transaction type", "num", "vendor", "amount"}))
+TRIAL_BALANCE = _report("Trial Balance", frozenset({"debit", "credit"}), many=True)
+AR_AGING = _report("A/R Aging Detail", frozenset({"transaction type", "num", "customer", "open balance"}))
+AP_AGING = _report("A/P Aging Detail", frozenset({"transaction type", "num", "vendor", "open balance"}))
 LAYOUTS = (ACCOUNTS, CUSTOMERS, VENDORS, PRODUCTS, JOURNAL, SALES, PURCHASES, RECEIVED, APPLIED, TRIAL_BALANCE,
            AR_AGING, AP_AGING)
+# A report saved on its own rather than inside the zip, known by columns only QuickBooks
+# Online's reports carry.
+_LOOSE_LAYOUTS = tuple(Layout("loose", "", frozenset({c})) for c in ("transaction type", "detail type",
+                                                                     "product/service"))
 
 # QuickBooks Online account type -> (account type, control); a detail type can name the control.
 ACCOUNT_TYPES = {
@@ -113,7 +99,7 @@ class _Accounts:
 
 
 def _required(tables: list[Table]) -> list[Layout]:
-    """The files a set needs: the account list, journal and trial balances always; the
+    """The reports the zip needs: the account list, journal and trial balances always; the
     contact list, line detail, applied payments and aging report for each side the
     journal posts invoices or bills on."""
     required = [ACCOUNTS, JOURNAL, TRIAL_BALANCE]
@@ -212,19 +198,31 @@ def _journal(book: Book, tables: list[Table], read_date: DateReader, account: _A
 def _documents(book: Book, tables: list[Table], read_date: DateReader, account: _Accounts,
                items: dict[str, str]) -> None:
     """Invoices, credit memos, bills and vendor credits, one row per line. Other sales and
-    purchases these reports list (sales receipts, expenses, cheques) are journals."""
+    purchases these reports list (sales receipts, expenses, cheques) are journals. A number
+    can repeat across types for one contact (an invoice and a credit memo numbered alike);
+    it never repeats within the same type and contact, which the Journal report's one block
+    per transaction confirms."""
+    blocks = Counter((DOCUMENT_KIND_TYPES[j.kind], j.invoice, j.contact) for j in book.journals
+                     if j.kind in DOCUMENT_KIND_TYPES)
     for layout, party, price, sales in ((SALES, "customer", "sales price", True),
                                         (PURCHASES, "vendor", "rate", False)):
-        groups: dict[tuple[str, str], list[tuple[Table, dict[str, str]]]] = defaultdict(list)
+        groups: dict[tuple[str, str, str], list[tuple[Table, dict[str, str]]]] = defaultdict(list)
         for tb in of(tables, layout):
             for row in tb.rows:
-                if normalize(tb.value(row, "transaction type")) in DOCUMENT_TYPES and tb.value(row, "num"):
-                    groups[(tb.value(row, "num"), tb.value(row, party))].append((tb, row))
-        numbers = Counter(number for number, _ in groups)
-        for (number, contact), rows in groups.items():
+                kind_name = normalize(tb.value(row, "transaction type"))
+                if kind_name in DOCUMENT_TYPES and tb.value(row, "num"):
+                    groups[(tb.value(row, "num"), tb.value(row, party), DOCUMENT_TYPES[kind_name])].append((tb, row))
+        contacts_for_number: dict[str, set[str]] = defaultdict(set)
+        types_for_number_contact: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for number, contact, doc_type in groups:
+            contacts_for_number[number].add(contact)
+            types_for_number_contact[(number, contact)].add(doc_type)
+        for (number, contact, doc_type), rows in groups.items():
             tb, first = rows[0]
             where = f"{tb.name} {number}"
-            doc_type = DOCUMENT_TYPES[normalize(tb.value(first, "transaction type"))]
+            if blocks[(doc_type, number, contact)] > 1:
+                raise ScanError(t("migration.err_source_document_number_repeated", source=SOURCE_NAME,
+                                  number=number, contact=contact))
             sign = -1 if doc_type in NOTES else 1
             currency = tb.value(first, "currency").upper()
             voided = all(normalize(tb.value(r, "memo/description")) == VOIDED for _, r in rows)
@@ -248,7 +246,11 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader, account: 
                                      one_tax(tax_code, sign * money(tb.value(row, "tax amount"), where)),
                                      line_account,
                                      tracking))
-            key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[number] > 1 else "")
+            key = f"{'S' if sales else 'P'}:{number}"
+            if len(contacts_for_number[number]) > 1:
+                key += f"|{contact}"
+            if len(types_for_number_contact[(number, contact)]) > 1:
+                key += f"|{doc_type}"
             tb = rows[0][0]
             due = tb.value(first, "due date")
             total = sum((ln.net + ln.tax for ln in lines), ZERO)
@@ -287,9 +289,9 @@ def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:
                 contact, kind_name = tb.value(row, party), normalize(tb.value(row, "transaction type"))
                 doc_type = DOCUMENT_TYPES.get(kind_name)
                 if doc_type in ("invoice", "bill"):
-                    target = find_document(book, sales, tb.value(row, "num"), contact)
+                    target = find_document(book, sales, tb.value(row, "num"), contact, frozenset({doc_type}))
                 elif doc_type in NOTES:
-                    note = find_document(book, sales, tb.value(row, "num"), contact)
+                    note = find_document(book, sales, tb.value(row, "num"), contact, frozenset({doc_type}))
                     if note is not None and target is not None:
                         note.reference = target.number
                 elif JOURNAL_KINDS.get(kind_name) == kind and target is not None and tb.value(row, "date"):
@@ -357,7 +359,8 @@ def _aging(book: Book, tables: list[Table]) -> None:
                     continue
                 home = money(tb.value(row, "open balance"), tb.name)
                 owed[contact] += home if sales else -home
-                doc = find_document(book, sales, tb.value(row, "num"), contact) if tb.value(row, "num") else None
+                doc = find_document(book, sales, tb.value(row, "num"), contact,
+                                    frozenset({"invoice" if sales else "bill"})) if tb.value(row, "num") else None
                 if doc is not None:
                     foreign = tb.value(row, "foreign open balance")
                     doc.amount_due = abs(money(foreign, tb.name) if foreign and book.is_foreign(doc.currency) else home)
@@ -371,21 +374,32 @@ def _dates(tables: list[Table]) -> DateReader:
     return DateReader([s for s in samples if s])
 
 
-def _check(tables: list[Table], strangers: list[Stranger]) -> SetCheck:
-    return check_set(tables, strangers, LAYOUTS, _required(tables), decider=JOURNAL, source=SOURCE_NAME,
-                     warning_key=WARNING_KEY)
+def _is_zip(artifacts: ArtifactSet) -> bool:
+    return len(artifacts) == 1 and artifacts[0].original_name.lower().endswith(".zip")
 
 
-def check(artifacts: ArtifactSet) -> SetCheck:
-    """The upload checked against the QuickBooks Online export checklist."""
-    return _check(*read_set(artifacts, LAYOUTS))
+def _refuse_short(tables: list[Table], strangers: list[Stranger]) -> None:
+    """Refuse a zip short of a report the import needs, naming each and why a member that
+    might have been it could not be read; a report exported twice is refused naming both."""
+    have = {tb.layout.kind for tb in tables}
+    missing = [layout.label for layout in _required(tables) if layout.kind not in have]
+    if missing:
+        reasons = [s.reason for s in strangers if s.reason]
+        raise ScanError(" ".join([t("migration.err_qbo_zip_missing", reports=", ".join(missing)), *reasons]))
+    seen: dict[str, str] = {}
+    for tb in tables:
+        if not tb.layout.many and tb.layout.kind in seen:
+            raise ScanError(t("migration.err_export_twice", label=tb.layout.label, files=f"{seen[tb.layout.kind]}, {tb.name}"))
+        seen[tb.layout.kind] = tb.name
 
 
 def read_qbo(artifacts: ArtifactSet) -> Book:
+    if not _is_zip(artifacts):
+        raise ScanError(t(LOOSE))
     tables, strangers = read_set(artifacts, LAYOUTS)
-    _check(tables, strangers).refuse()
+    _refuse_short(tables, strangers)
     read_date = _dates(tables)
-    book = Book(SOURCE_SYSTEM)
+    book = Book(SOURCE_SYSTEM, unstated_balance="migration.err_export_balance_unstated")
     _accounts(book, tables)
     account = _Accounts(book)
     _contacts(book, tables)
@@ -402,7 +416,7 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
     _trial_balances(book, tables, account)
     _aging(book, tables)
     steps.roles_from_ledger(book)
-    steps.tax_rates(book)
+    steps.tax_rates(book, "migration.err_qbo_tax_account")
     book.company_name = company_name(tables)
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents), "Journal": len(book.journals)})
@@ -410,7 +424,12 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
 
 
 def matches(artifacts: ArtifactSet) -> bool:
-    """Whether any file of the upload is laid out as a QuickBooks Online export: the journal,
-    the account list, a line detail report or a trial balance."""
+    """Whether the upload is a QuickBooks Online Export data zip: a member laid out as the
+    journal, the account list, a line detail report or a trial balance. A QuickBooks Online
+    report uploaded on its own is refused with where the zip comes from."""
+    if not _is_zip(artifacts):
+        if read_set(artifacts, _LOOSE_LAYOUTS)[0]:
+            raise SourceRevisionError(t(LOOSE))
+        return False
     tables, _ = read_set(artifacts, LAYOUTS)
     return any(tb.layout in (JOURNAL, ACCOUNTS, SALES, PURCHASES, TRIAL_BALANCE) for tb in tables)

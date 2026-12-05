@@ -528,6 +528,7 @@ class TestApplyModulesRestarts:
     @pytest.mark.asyncio
     async def test_apply_modules_triggers_restart(self, monkeypatch, tmp_path):
         """When the module set changes, _apply_modules must schedule a restart."""
+        monkeypatch.setenv("CELERP_SUPERVISED", "1")  # a launcher starts Celerp again
         import asyncio
         import signal
         from celerp.services import backup_import
@@ -578,6 +579,7 @@ class TestApplyModulesRestarts:
     @pytest.mark.asyncio
     async def test_apply_modules_writes_an_empty_set(self, monkeypatch):
         """A backup with no modules enabled is restored with no modules enabled."""
+        monkeypatch.setenv("CELERP_SUPERVISED", "1")  # a launcher starts Celerp again
         from celerp.services import backup_import
 
         config_written: list[list[str]] = []
@@ -788,6 +790,7 @@ class TestApplyModulesRestartDecision:
 
     @pytest.mark.asyncio
     async def test_restart_scheduled_when_modules_changed(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("CELERP_SUPERVISED", "1")  # a launcher starts Celerp again
         import celerp.config as config
         import celerp.routers.system as system
         from celerp.services import backup_import

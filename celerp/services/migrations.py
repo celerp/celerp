@@ -52,6 +52,7 @@ from celerp.db import sqlstate
 from celerp.events.engine import find_event_by_idempotency, write_period_lock
 from celerp.importers.adapters.registry import get_adapter
 from celerp.importers.schema import (
+    HISTORY_CHECK,
     MIGRATION_CIF_VERSION,
     CIFBankTransfer,
     CIFImportManifest,
@@ -60,6 +61,7 @@ from celerp.importers.schema import (
     CoverageClass,
     ReconciliationExpectation,
     ToleranceKind,
+    shown_count,
 )
 from celerp.importers.sinks import (
     SINK_MODULES,
@@ -76,6 +78,7 @@ from celerp.models.company import Company, User
 from celerp.models.migration import (
     PHASE_ORDER,
     MigrationCleanupTask,
+    MigrationRelayClose,
     MigrationEntityMap,
     MigrationPhase,
     MigrationRun,
@@ -261,7 +264,7 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     if mode is not None:
         blocked = _blockers(scan.scan.coverage, mode)
         if blocked:
-            listed = ", ".join(f"{c.source_type} ({c.count})" for c in blocked)
+            listed = ", ".join(f"{c.source_type} ({shown_count(c.count)})" for c in blocked)
             errors.append(field_refusal("mode", t("migration.err_mode_blocked", mode=t(_MODE_LABELS[mode]),
                                                   records=listed)))
     cutover = None
@@ -366,7 +369,7 @@ def scan_view(scan: store.ScanSession) -> dict:
         "coverage": [c.model_dump(mode="json") for c in s.coverage],
         "blockers": [{"source_type": c.source_type, "count": c.count,
                       "reason": c.note or _BLOCKER_REASONS[c.coverage_class]} for c in _blockers(s.coverage)],
-        "warnings": [f"{c.source_type} ({c.count}): {c.note or 'not imported'}" for c in s.coverage
+        "warnings": [f"{c.source_type} ({shown_count(c.count)}): {c.note or 'not imported'}" for c in s.coverage
                      if c.coverage_class == CoverageClass.UNSUPPORTED_NONFINANCIAL],
         "questions": [{"key": q.key, "source_type": q.source_type, "source_external_id": q.source_external_id,
                        "label": q.label, "options": list(q.options), "suggested": q.suggested}
@@ -936,19 +939,27 @@ def _same_places(*figures: Decimal) -> list[str]:
 
 
 def _row(expectation: ReconciliationExpectation, actual: Decimal | None) -> dict:
+    """One check: the source's figure beside Celerp's. A figure the source does not state fails and
+    cannot be accepted on review; only a zero in the source with nothing in Celerp is not applicable."""
     rule, allowance = _rule(expectation)
+    expected = expectation.expected
     row = {"check": str(expectation.measure), "key": expectation.key, "currency": expectation.currency,
            "label": expectation.label, "credit_normal": expectation.credit_normal,
-           "source": str(expectation.expected), "celerp": None, "difference": None, "rule": rule, "result": "fail"}
+           "source": None if expected is None else str(expected),
+           "celerp": None if actual is None else str(actual),
+           "difference": None, "rule": rule, "result": "fail"}
+    if expected is None:
+        row["rule"] = f"{rule}; the source does not state this figure"
+        return row
     if actual is None:
-        if expectation.expected == 0:
+        if expected == 0:
             row.update(celerp="0", difference="0", result="n-a",
                        rule="No figure in the source and none in Celerp")
         else:
             row["rule"] = f"{rule}; Celerp cannot measure this figure"
         return row
-    difference = actual - expectation.expected
-    source, celerp, shown = _same_places(expectation.expected, actual, difference)
+    difference = actual - expected
+    source, celerp, shown = _same_places(expected, actual, difference)
     row.update(source=source, celerp=celerp, difference=shown)
     if difference == 0:
         row["result"] = "pass"
@@ -971,13 +982,28 @@ def _measured(row: dict) -> bool:
         return False
 
 
+def _unread_row(name: str, count: int | None) -> dict:
+    """The failed check for one part of the source that could not be read."""
+    counted = "" if count is None else f" ({count})"
+    return {"check": HISTORY_CHECK, "key": name, "currency": None, "label": "", "credit_normal": False,
+            "source": None, "celerp": None, "difference": None, "result": "fail",
+            "rule": f"Not read from the source{counted}: the history moved is incomplete, "
+                    "and balances that match do not show it complete"}
+
+
+def _reviewable(row: dict) -> bool:
+    """A failed check that may be accepted on review: a measured mismatch, or history the
+    source could not give, accepted as incomplete."""
+    return row.get("check") == HISTORY_CHECK or _measured(row)
+
+
 def reviewable_differences(report: dict) -> bool:
-    """Only measured mismatches may be accepted after explicit review.
+    """Only measured mismatches and incomplete history may be accepted after explicit review.
 
     Missing measurements or corrupt rows cannot be waived by a checkbox.
     """
     failures = [row for row in report.get("rows", []) if row.get("result") == "fail"]
-    return bool(failures) and len(failures) == report.get("blockers") and all(map(_measured, failures))
+    return bool(failures) and len(failures) == report.get("blockers") and all(map(_reviewable, failures))
 
 
 async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
@@ -991,6 +1017,7 @@ async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
         for m in await sink.reconcile(context, expectations):
             measured[(str(m.measure), m.key, m.currency)] = m.actual
     rows = [_row(e, measured.get((str(e.measure), e.key, e.currency))) for e in expectations.expectations]
+    rows += [_unread_row(name, count) for name, count in sorted(expectations.unread.items())]
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "rows": rows,
             "blockers": sum(1 for r in rows if r["result"] == "fail")}
 
@@ -1053,7 +1080,7 @@ async def _reconcile_run(maker, run_id: uuid.UUID, state: dict, expected: list[t
             "phase": _P.RECONCILIATION.value, "batch_cursor": 0, "error_class": "Mismatch",
             "message_key": "migration.err_unmeasured",
             "params": {"n": report["blockers"] - sum(1 for row in report.get("rows", [])
-                                                     if row.get("result") == "fail" and _measured(row))},
+                                                     if row.get("result") == "fail" and _reviewable(row))},
         }
         await _set_status(s, run, _S.READY_TO_FINALIZE if ready else _S.FAILED)
         await s.commit()
@@ -1243,6 +1270,15 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "They usually come from an installed module or a direct database change. Nothing was "
                 "deleted. Ask whoever installed that module or changed the database to remove those "
                 "records, then discard again.", table=table))
+    # Every Xero read the company started ends with it: its access at the relay is owed a
+    # close in this transaction, asked by the cleanup task after the commit and by the fetch
+    # loop until the relay confirms, and the pages it stored are deleted after the commit. The
+    # company is taken FOR UPDATE first, as its delete below would take it: a read being
+    # started holds the company's key until it is written, so it is found here, and a later
+    # start finds the company gone.
+    from celerp.services.migration_xero_attachments import end_company_reads, end_login_reads, forget_scans  # it imports this module
+    await session.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    scans = await end_company_reads(session, company.id)
     run_ids = list((await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all())
     owner_id = run.created_by_user_id
@@ -1256,10 +1292,17 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     await session.execute(text("DELETE FROM companies WHERE id = :c"), {"c": str(company.id)})
     redirect = "/"
     if bootstrap:
+        # A login removed ends its own Xero reads the same way; a login kept keeps them.
+        kept = await session.begin_nested()
+        login_scans = await end_login_reads(session, owner_id)
         gone = await session.execute(text(db_catalog.delete_users_left_without_a_company(
             db_catalog.own_keys(await db_catalog.read(session)))), {"members": [owner_id]})
         if gone.rowcount:
+            await kept.commit()
+            scans += login_scans
             redirect = "/setup"
+        else:
+            await kept.rollback()
     elif await first_usable_company_link(session, owner_id) is None:
         redirect = START_COMPANY_PAGE  # the login has no company left
     # A table changed outside Celerp after the first check is reached by the deletes and
@@ -1269,6 +1312,7 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     await session.commit()
     task_id = task.id
     session.expunge_all()
+    await forget_scans(scans)
     await run_cleanup_task(session, task_id)
     return redirect
 
@@ -1296,20 +1340,26 @@ async def _run_task(session: AsyncSession, task_id: uuid.UUID, *, runner_holds_l
                 and not await _try_xact_lock(session, uuid.UUID(task.run_ids[0])):
             await session.rollback()
             return False
+        company_deleted = task.attachment is None
         await _delete_task_files(session, task)
         await session.delete(task)
         await session.commit()
-        return True
     except Exception as exc:
         await session.rollback()
         logger.warning("Migration cleanup task %s is kept for a retry at startup: %s", task_id, type(exc).__name__)
         return False
+    if company_deleted:
+        # The deletion that made this task (a reset, a restore over a company, a discard)
+        # owed the relay a close for each Xero read it ended: asked now it has committed.
+        await _close_at_relay_again(session)
+    return True
 
 
 async def run_cleanup_task(session: AsyncSession, task_id: uuid.UUID) -> bool:
     """Delete the files a cleanup task names, then the task: a discarded company's run
     sources and attachment files, or one staged attachment file no committed record
-    links. Files already gone count as deleted. A failure, or a runner still working on
+    links. Files already gone count as deleted. After a company's task, asks the relay to
+    close the Xero accesses its deletion owed (_close_at_relay_again). A failure, or a runner still working on
     the task's run, keeps the task for the startup sweep and is logged by task id only;
     never raises. Returns whether the task is done."""
     return await _run_task(session, task_id, runner_holds_lock=False)
@@ -1327,10 +1377,20 @@ async def _clean_run_attachments(run_id: uuid.UUID) -> None:
             await _run_task(s, task_id, runner_holds_lock=True)
 
 
+async def _close_at_relay_again(session: AsyncSession) -> int:
+    """Ask the relay again to close each Xero access whose close it did not confirm.
+    Returns how many are still not confirmed."""
+    from celerp.services.migration_xero_attachments import close_owed  # it imports this module
+    cloud_ids = (await session.scalars(select(MigrationRelayClose.cloud_id))).all()
+    await session.rollback()  # nothing is held while the relay is asked
+    return await close_owed(cloud_ids)
+
+
 async def sweep_cleanup_tasks(session: AsyncSession) -> int:
-    """Retry every pending cleanup task. Returns how many remain."""
+    """Retry every pending cleanup task and unconfirmed relay close. Returns how many remain."""
     task_ids = (await session.scalars(select(MigrationCleanupTask.id))).all()
-    return sum([not await run_cleanup_task(session, task_id) for task_id in task_ids])
+    left = sum([not await run_cleanup_task(session, task_id) for task_id in task_ids])
+    return left + await _close_at_relay_again(session)
 
 
 def _retention_start(run: MigrationRun) -> datetime:
@@ -1356,6 +1416,14 @@ def _awaiting_restart(run: MigrationRun) -> bool:
     return run.status == _S.READY and bool(run.source_summary.get("awaiting_modules"))
 
 
+async def mark_restart_by_hand(session: AsyncSession, run_id: uuid.UUID) -> None:
+    """Record that the run waits for the owner to restart Celerp: nothing can restart it."""
+    run = await session.get(MigrationRun, run_id)
+    await _lock_run(session, run)
+    run.source_summary = {**run.source_summary, "restart_by_hand": True}
+    await session.commit()
+
+
 async def run_view(session: AsyncSession, run: MigrationRun) -> dict:
     company = await session.get(Company, run.company_id)
     state = run.phase_state or {}
@@ -1376,6 +1444,7 @@ async def run_view(session: AsyncSession, run: MigrationRun) -> dict:
         "coverage": (run.coverage or {}).get("entries", []),
         "error": _error_view(run),
         "preparing": _awaiting_restart(run),
+        "restart_by_hand": _awaiting_restart(run) and bool(run.source_summary.get("restart_by_hand")),
         "retention_until": (_retention_start(run) + timedelta(days=RETENTION_DAYS)).isoformat() if retained else None,
         "source_deleted": run.status != _S.PREPARING and not store.run_dir(run.id).exists(),
         "prepared_by": run.prepared_by,
@@ -1471,7 +1540,7 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
     if losses:
         writer.writerow(["Source type", "Count", "Carried", "Note"])
         for entry in losses:
-            writer.writerow([csv_safe(entry["source_type"]), entry["count"], _PACK_LOSSES[entry["coverage_class"]],
+            writer.writerow([csv_safe(entry["source_type"]), shown_count(entry["count"]), _PACK_LOSSES[entry["coverage_class"]],
                              csv_safe(entry.get("note") or "--")])
         writer.writerow([])
     writer.writerow(["Check", "Key", "Name", "Currency", "Source", "Celerp", "Difference", "Rule", "Result"])
@@ -1479,7 +1548,8 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
         # Figures are Celerp-formatted decimals; only the text columns can carry a formula.
         writer.writerow([csv_safe(row["check"]), csv_safe(row["key"]), csv_safe(row.get("label") or ""),
                          csv_safe(row["currency"] or ""),
-                         row["source"], row["celerp"] if row["celerp"] is not None else "--",
+                         row["source"] if row["source"] is not None else "--",
+                         row["celerp"] if row["celerp"] is not None else "--",
                          row["difference"] if row["difference"] is not None else "--",
                          csv_safe(row["rule"]), csv_safe(row["result"])])
     return buf.getvalue()

@@ -21,6 +21,7 @@ from celerp.importers.schema import (
     CIFMode,
     ReconciliationExpectations,
 )
+from ui.i18n import t
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,13 @@ ArtifactSet = list[Artifact]
 
 class ScanError(Exception):
     """A source cannot be read. The message is shown to the user as written."""
+
+
+def single(artifacts: ArtifactSet, message_key: str) -> Artifact:
+    """The one file a source is read from; any other count is refused with the source's message."""
+    if len(artifacts) != 1:
+        raise ScanError(t(message_key))
+    return artifacts[0]
 
 
 class SourceRevisionError(Exception):

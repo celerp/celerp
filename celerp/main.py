@@ -181,7 +181,7 @@ async def _verify_runtime_dependencies() -> None:
     from celerp.connectors.daily_scheduler import scheduler_loop_all
     from celerp.connectors.execution import rerun_sweeper_loop
     from celerp.services.peer_access import expiry_warning_loop
-    from celerp.services.migration_xero_attachments import fetch_loop as xero_attachment_loop
+    from celerp.services.migration_xero_attachments import fetch_loop as xero_fetch_loop
     from celerp.services.reorder import reorder_alert_loop
     from celerp.services.update import update_loop
 
@@ -199,7 +199,7 @@ async def _verify_runtime_dependencies() -> None:
         rerun_sweeper_loop,
         reorder_alert_loop,
         expiry_warning_loop,
-        xero_attachment_loop,
+        xero_fetch_loop,
         update_loop,
     )
     if settings.gateway_token and not settings.celerp_public_url:
@@ -676,10 +676,10 @@ async def _serve(_app: FastAPI, held):
     from celerp.services.peer_access import expiry_warning_loop
     background.append(asyncio.create_task(expiry_warning_loop()))
 
-    # Xero attachments: once a minute, takes each fetch the owner started from a Xero
-    # migration as far as it can go (sign-in, then reading and attaching files).
-    from celerp.services.migration_xero_attachments import fetch_loop as xero_attachment_loop
-    background.append(asyncio.create_task(xero_attachment_loop()))
+    # Xero fetches: once a minute, takes each fetch the owner started as far as it can go
+    # (sign-in, then reading the books into a snapshot, or reading and attaching files).
+    from celerp.services.migration_xero_attachments import fetch_loop as xero_fetch_loop
+    background.append(asyncio.create_task(xero_fetch_loop()))
 
     # Update checks: reports the last update attempt once, then checks hourly and,
     # when automatic updates are on, installs overnight in the owner's time zone.

@@ -23,11 +23,15 @@ from typing import ClassVar
 ZERO = Decimal(0)
 SALES = frozenset({"invoice", "credit_note"})
 # Sign of the customer or supplier balance posting: an invoice and a debit note raise a debit there.
+# The document type each kind of note applies to.
+NOTE_TARGETS = {"credit_note": "invoice", "debit_note": "bill"}
 PARTY_SIGN = {"invoice": 1, "credit_note": -1, "bill": -1, "debit_note": 1}
 CREDIT_TYPES = frozenset({"liability", "equity", "revenue"})
 PROFIT_AND_LOSS = frozenset({"revenue", "expense", "cogs"})
 # Accounts a payment can move money through: a bank, or a clearing account it waits in.
 MONEY_CONTROLS = frozenset({"bank", "clearing"})
+# How the verification names a trial balance day with no evidence of the balances (Book.unevidenced).
+UNEVIDENCED_DAY = "Trial balance with no evidence on"
 
 
 @dataclass
@@ -194,16 +198,33 @@ class Book:
     items: dict[str, Item] = field(default_factory=dict)
     tax_codes: dict[str, TaxCode] = field(default_factory=dict)
     documents: dict[str, Document] = field(default_factory=dict)
-    # (S or P, number, contact) of each number one contact holds more than one document of: a
-    # reference by that number names neither.
-    repeated: set[tuple[str, str, str]] = field(default_factory=set)
     journals: list[GLJournal] = field(default_factory=list)
-    # Month end -> account code -> balance from the first record, debit positive.
-    trial_balances: dict[date, dict[str, Decimal]] = field(default_factory=dict)
+    # Month end -> account code -> balance from the first record, debit positive; None when the
+    # source does not state that account's balance (missing evidence, never a zero).
+    trial_balances: dict[date, dict[str, Decimal | None]] = field(default_factory=dict)
     # receivable / payable -> (as-at date, contact -> base balance, debit positive)
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
+    # True when the source states every note's applications, so a note it states none for applies
+    # nothing; False when a note names the document it applies to only by its reference.
+    notes_applied_as_stated: bool = False
+    # Coverage labels of records the source would not let be read: named without a count, never as 0.
+    unreadable: list[str] = field(default_factory=list)
+    # What a trial balance that leaves out an account the ledger carries a balance in means
+    # (steps.stated_balances), set by every reader: the refusal naming this source's own way out,
+    # or None for a source whose report lists only the accounts with a balance (Xero), where the
+    # account stands as the report's zero and its difference is left for the person to review.
+    unstated_balance: str | None = field(kw_only=True)
+    # Trial balance date -> account the report left out -> the ledger's balance in it that day,
+    # each a difference the person reviews (only where unstated_balance is None), never adjusted.
+    unstated: dict[date, dict[str, Decimal]] = field(default_factory=dict)
+    # Trial balance dates with no evidence of the balances then: the report lists no account although
+    # the records have activity up to that day, or it carries profit from an earlier year end that has
+    # no evidence (steps.roll_up_trial_balances). Nothing is adjusted on them, and each fails the
+    # verification as history not read (unread_history) until the person accepts it as incomplete.
+    unevidenced: list[date] = field(default_factory=list)
     tracking: set[str] = field(default_factory=set)          # tracking category names
+    year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
     # stock), as the source states it. An item's figures include those of its holdings.
     stock: dict[str, tuple[Decimal, Decimal | None]] = field(default_factory=dict)
@@ -225,6 +246,11 @@ class Book:
 
     def is_foreign(self, currency: str | None) -> bool:
         return bool(currency) and currency != self.base
+
+    def unread_history(self) -> dict[str, int | None]:
+        """What the source would not let be read, by name -> how many (None: not counted): its
+        refused records and each trial balance day with no evidence of the balances."""
+        return dict.fromkeys([*self.unreadable, *(f"{UNEVIDENCED_DAY} {on.isoformat()}" for on in self.unevidenced)])
 
     def stock_item(self, key: str) -> str:
         """The code of the item whose stock `key` is: a holding's item, else the item itself."""

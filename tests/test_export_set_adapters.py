@@ -17,11 +17,13 @@ import openpyxl
 import pytest
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.registry import get_adapter
 from celerp.importers.schema import CIFMode, CoverageClass, ReconciliationMeasure as M
 from fixtures.manager_io.support import BASIC, artifact
 from fixtures.qbo_export import build as qbo
-from fixtures.xero_export import build
-from migration_support import maker, real_engine  # noqa: F401
+from fixtures.xero_snapshot import build
+from migration_support import maker, real_engine, zipped  # noqa: F401
+from test_adapter_output_pins import CASES
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
@@ -30,13 +32,17 @@ CUTOVER = date(2025, 6, 30)
 
 
 @cache
-def _xero() -> tuple[tuple[str, bytes], ...]:
-    return tuple(build.files().items())
-
-
-@cache
 def _qbo() -> tuple[tuple[str, bytes], ...]:
     return tuple(qbo.files().items())
+
+
+def _holding(content: str | bytes):
+    """One read's Holding, charged `content` as a reader charges the text or bytes it holds."""
+    import sys
+
+    from celerp.importers import tabular
+
+    return tabular.Holding(sys.getsizeof(content) if isinstance(content, str) else len(content), tabular._too_large())
 
 
 def _set(tmp_path, files) -> list:
@@ -49,10 +55,13 @@ def _set(tmp_path, files) -> list:
     return out
 
 
-def _adapter():
-    from celerp.importers.adapters.exports import XeroAdapter
-
-    return XeroAdapter()
+def _qbo_zip(tmp_path, files, folder: str = "") -> list:
+    """QuickBooks Online files as the one Export data zip they arrive in."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        for name, data in files:
+            z.writestr(f"{folder}{name}", data)
+    return _set(tmp_path, [("export.zip", archive.getvalue())])
 
 
 def _qbo_adapter():
@@ -61,66 +70,7 @@ def _qbo_adapter():
     return QuickBooksOnlineAdapter()
 
 
-def _without(*names: str) -> list[tuple[str, bytes]]:
-    return [(n, d) for n, d in _xero() if n not in names]
-
-
-def _dated(data: bytes, heading: str) -> bytes:
-    book = openpyxl.load_workbook(io.BytesIO(data))
-    book.active["A3"] = heading
-    out = io.BytesIO()
-    book.save(out)
-    return out.getvalue()
-
-
 # ── Recognition ───────────────────────────────────────────────────────────────
-
-def test_xero_export_set_is_recognised_by_content_alone(tmp_path):
-    from celerp.importers.adapters.registry import detect_adapter
-
-    files = _set(tmp_path, [(f"export-{n}{name[name.rfind('.'):]}", data) for n, (name, data) in enumerate(_xero())])
-    assert detect_adapter(files).key == "xero"
-    scan = _adapter().inspect(files)
-    assert scan.company_name == build.COMPANY
-    assert scan.base_currency == "GBP"
-    assert scan.currencies == ("GBP", "USD")
-    assert (scan.period_start, scan.period_end) == (date(2023, 1, 1), date(2025, 12, 31))
-    assert "foreign_currency" in scan.features
-
-    # The Manager adapter does not claim a set, and the export adapter does not claim a Manager file.
-    assert _adapter().detect([artifact(BASIC)]).matched is False
-    assert detect_adapter([artifact(BASIC)]).key == "manager_io"
-
-
-def test_xero_export_set_in_one_zip_reads_the_same(tmp_path):
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as z:
-        for name, data in _xero():
-            z.writestr(f"Harbour/{name}", data)
-    zipped = _adapter().inspect(_set(tmp_path, [("xero-export.zip", archive.getvalue())]))
-    loose = _adapter().inspect(_set(tmp_path, _xero()))
-    assert zipped == loose
-
-
-def test_a_set_missing_a_file_or_holding_a_stranger_names_each_file(tmp_path):
-    files = _set(tmp_path, [*_without("General Ledger.txt"), ("notes.txt", b"call the bank\n")])
-    assert _adapter().detect(files).matched is True
-    with pytest.raises(ScanError) as caught:
-        _adapter().inspect(files)
-    message = str(caught.value)
-    assert "General Ledger" in message                     # missing
-    assert "notes.txt" in message                          # not recognised
-    assert "ChartOfAccounts.csv (Chart of accounts)" in message   # what was recognised
-
-
-def test_an_unreadable_file_is_named_and_not_also_called_missing(tmp_path):
-    files = _set(tmp_path, [*_without("Contacts.csv"), ("Contacts.csv", b"\x81\x8d\x8f\x90\x9d" * 20)])
-    with pytest.raises(ScanError) as caught:
-        _adapter().inspect(files)
-    message = str(caught.value)
-    assert "Contacts.csv could not be read. Export it again and upload the new file." in message
-    assert "? could not be read" not in message
-    assert "Contacts is missing" not in message
 
 
 def _many_files(count: int) -> bytes:
@@ -132,7 +82,7 @@ def _many_files(count: int) -> bytes:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", [None, "xero", "quickbooks_online"])
+@pytest.mark.parametrize("source", [None, "quickbooks_online"])
 async def test_a_zip_listing_more_files_than_the_server_holds_is_refused_without_reading_it(client, monkeypatch,
                                                                                             tmp_path, source):
     """A zip of 300,000 empty files, offered to every reader or to one chosen: each refuses it from
@@ -154,7 +104,7 @@ def test_a_file_beyond_what_an_export_set_reads_is_named_without_being_read(tmp_
     many = _set(tmp_path, [("many.zip", _many_files(300_000))])
     _, strangers = files.read_set(many, ())
     assert [s.reason for s in strangers] == [t("migration.err_export_archive_too_large", name="many.zip")]
-    whole = _set(tmp_path, [("Contacts.csv", dict(_xero())["Contacts.csv"])])
+    whole = _set(tmp_path, [("Customers.xlsx", dict(_qbo())["Customers.xlsx"])])
     monkeypatch.setattr(files, "LIMITS", files.tabular.Limits(files.LIMITS.rows, files.LIMITS.cells,
                                                               whole[0].size_bytes - 1, files.LIMITS.uncompressed))
     monkeypatch.setattr(type(whole[0].path), "read_bytes", lambda self: pytest.fail(f"{self.name} was read"))
@@ -172,38 +122,12 @@ def test_a_workbook_listing_more_entries_than_the_server_holds_is_refused_before
     tracemalloc.start()
     try:
         with pytest.raises(tabular.TabularError) as refused:
-            tabular.workbook_lines(data, files.LIMITS)
+            tabular.workbook_lines(data, files.LIMITS, _holding(data))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
     assert str(refused.value) == t("import.err_xlsx_entries")
     assert peak < 16 * 1024 ** 2, f"{peak / 2 ** 20:.0f} MiB peak"
-
-
-def test_overlapping_batches_are_refused(tmp_path):
-    first = dict(_xero())["Invoices 1.csv"]
-    with pytest.raises(ScanError, match="Invoices 1.csv.*Invoices 9.csv"):
-        _adapter().inspect(_set(tmp_path, [*_xero(), ("Invoices 9.csv", first)]))
-
-
-def test_a_year_without_its_trial_balance_is_refused(tmp_path):
-    with pytest.raises(ScanError, match="Trial Balance.*2024"):
-        _adapter().inspect(_set(tmp_path, _without("Trial Balance 2024.xlsx")))
-
-
-def test_an_aged_report_older_than_the_ledger_is_refused(tmp_path):
-    files = dict(_xero())
-    files["Aged Receivables Detail.xlsx"] = _dated(files["Aged Receivables Detail.xlsx"], "As at 30 Nov 2025")
-    with pytest.raises(ScanError, match="Aged Receivables Detail.*31 Dec 2025"):
-        _adapter().inspect(_set(tmp_path, files.items()))
-
-
-def test_a_ledger_account_missing_from_the_chart_is_refused(tmp_path):
-    files = dict(_xero())
-    chart = files["ChartOfAccounts.csv"].decode("utf-8-sig").splitlines()
-    files["ChartOfAccounts.csv"] = "\r\n".join(ln for ln in chart if not ln.startswith("404,")).encode()
-    with pytest.raises(ScanError, match="404 Bank Fees.*archived"):
-        _adapter().inspect(_set(tmp_path, files.items()))
 
 
 def test_slashed_dates_are_read_in_the_one_order_the_set_allows():
@@ -222,81 +146,15 @@ def test_slashed_dates_are_read_in_the_one_order_the_set_allows():
 
 def test_an_export_set_holds_no_attachment(tmp_path):
     with pytest.raises(ScanError, match="This attachment is not in the uploaded file."):
-        _adapter().read_attachment(_set(tmp_path, _xero()), FULL, "attachment:1")
-
-
-def test_xero_masters_and_documents_carry_into_cif(tmp_path):
-    manifest = _adapter().build_manifest(_set(tmp_path, _xero()), FULL)
-    bundle = manifest.bundle
-    assert bundle.company.name == build.COMPANY and bundle.company.base_currency == "GBP"
-    assert [c.code for c in bundle.currencies] == ["GBP", "USD"]
-
-    accounts = {a.code: a for a in bundle.accounts}
-    assert set(accounts) == {code for code, *_ in build.CHART}
-    assert (accounts["091"].control, accounts["091"].currency) == ("bank", "USD")
-    assert (accounts["610"].control, accounts["800"].control, accounts["820"].control) == (
-        "receivable", "payable", "tax")
-    assert accounts["499"].control == "exchange_difference"
-    assert accounts["960"].control == "retained_earnings"
-    assert (accounts["310"].account_type, accounts["416"].account_type, accounts["720"].account_type) == (
-        "cogs", "expense", "asset")
-
-    taxes = {tc.name: tc.rate_percent for tc in bundle.tax_codes}
-    assert taxes["20% (VAT on Income)"] == Decimal(20) and taxes["Zero Rated Income"] == 0
-
-    contacts = {c.name: c for c in bundle.contacts}
-    assert set(contacts) >= {name for name, *_ in build.CUSTOMERS} | {name for name, _ in build.SUPPLIERS}
-    assert contacts["Keystone Imports Inc"].currency == "USD"
-    assert contacts["Keystone Imports Inc"].roles == ["customer"]
-    assert contacts["Mill Timber Supply"].roles == ["supplier"]
-    assert {i.sku for i in bundle.items} == {code for code, *_ in build.ITEMS}
-
-    docs = {d.source_external_id: d for d in bundle.documents}
-    source = {d.number: d for d in build.simulate().documents}
-    assert len(docs) == len([d for d in source.values() if d.status != "Deleted"])
-    statuses = {d.ref: d.status for d in docs.values()}
-    assert [statuses[n] for n, d in source.items() if d.status == "Voided"] == ["void"] * 6
-    assert [statuses[n] for n, d in source.items() if d.status == "Draft"] == ["draft"]
-    usd = next(d for d in docs.values() if d.currency == "USD" and d.status == "paid")
-    assert usd.exchange_rate is not None and usd.line_items[0].taxes[0].tax_code_external_id
-    notes = [d for d in docs.values() if d.doc_type == "credit_note"]
-    assert len(notes) == 3 and all(n.metadata["applications"] == {f"S:{source[n.ref].reference}": str(n.total)} for n in notes)
-    assert docs["S:INV-0001"].line_items[0].item_external_id is not None
-    assert [ln.tracking for ln in docs["S:INV-0001"].line_items] == [{"Region": "North", "Project": "Beta"}]
-
-    coverage = {row.source_type: (row.count, row.coverage_class) for row in manifest.coverage}
-    assert coverage["Deleted invoice or bill"] == (3, CoverageClass.IGNORED_NON_BUSINESS)
-    assert coverage["Tracking category"][1] == CoverageClass.UNSUPPORTED_NONFINANCIAL
-    # The report's note is read from the catalogs, so it is shown in the user's language.
-    notes = {row.source_type: row.note for row in manifest.coverage}
-    assert notes["Tracking category"] == t("migration.coverage_tracking_note") != "migration.coverage_tracking_note"
-    assert all(row.coverage_class != CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER for row in manifest.coverage)
-
-
-def test_xero_expectations_come_from_the_reports_not_the_conversion(tmp_path):
-    expectations = _adapter().source_expectations(_set(tmp_path, _xero()), FULL).expectations
-    by = {(e.measure, e.key): e.expected for e in expectations}
-    books = build.simulate()
-    end = books.balances(build.END)
-    accounts = {a: a for a, *_ in build.CHART}
-    # The trial balance at the last month end, and at every month end before it.
-    assert by[(M.TRIAL_BALANCE, accounts["090"])] == end["090"]
-    assert by[(M.BANK_CASH, accounts["091"])] == end["091"]
-    june = books.balances(date(2024, 6, 30))
-    assert by[(M.TRIAL_BALANCE_AT, "090@2024-06-30")] == june["090"]
-    assert len({k for m, k in by if m == M.TRIAL_BALANCE_AT and k.endswith("@2023-01-31")}) > 5
-    # Customer balances from the aged receivables report.
-    assert by[(M.AR_BY_CUSTOMER, "Lakeshore Trading Co")] == sum(
-        (p.amount for j in books.journals if j.contact == "Lakeshore Trading Co" for p in j.postings
-         if p.account == "610"), Decimal(0))
+        _qbo_adapter().read_attachment(_qbo_zip(tmp_path, _qbo()), FULL, "attachment:1")
 
 
 # ── QuickBooks Online ─────────────────────────────────────────────────────────
 
-def test_quickbooks_online_export_set_is_recognised_by_content_alone(tmp_path):
+def test_quickbooks_online_export_zip_is_recognised_by_content_alone(tmp_path):
     from celerp.importers.adapters.registry import detect_adapter
 
-    files = _set(tmp_path, [(f"report-{n}.xlsx", data) for n, (_, data) in enumerate(_qbo())])
+    files = _qbo_zip(tmp_path, [(f"report-{n}.xlsx", data) for n, (_, data) in enumerate(_qbo())])
     assert detect_adapter(files).key == "quickbooks_online"
     scan = _qbo_adapter().inspect(files)
     assert scan.company_name == build.COMPANY
@@ -304,34 +162,33 @@ def test_quickbooks_online_export_set_is_recognised_by_content_alone(tmp_path):
     assert scan.currencies == ("GBP", "USD")
     assert (scan.period_start, scan.period_end) == (date(2023, 1, 1), date(2025, 12, 31))
     assert "foreign_currency" in scan.features
-    # Neither export-set adapter claims the other's set.
-    assert _adapter().detect(files).matched is False
-    assert _qbo_adapter().detect(_set(tmp_path, _xero())).matched is False
+    # The Manager adapter does not claim the zip, and the export adapter does not claim a Manager file.
+    assert detect_adapter([artifact(BASIC)]).key == "manager_io"
+    assert _qbo_adapter().detect([artifact(BASIC)]).matched is False
 
 
-def test_quickbooks_online_export_set_in_one_zip_reads_the_same(tmp_path):
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as z:
-        for name, data in _qbo():
-            z.writestr(f"Harbour/{name}", data)
-    zipped = _qbo_adapter().inspect(_set(tmp_path, [("quickbooks-export.zip", archive.getvalue())]))
-    assert zipped == _qbo_adapter().inspect(_set(tmp_path, _qbo()))
+def test_a_quickbooks_online_trial_balance_saved_on_its_own_is_not_taken_for_the_zip(tmp_path):
+    """Only the Export data zip is a QuickBooks Online upload. A trial balance saved on its own
+    carries none of the columns that name a stray QuickBooks Online report, so it is left for
+    another importer rather than read as the zip."""
+    alone = [(n, d) for n, d in _qbo() if n == "Trial Balance 2024-12-31.xlsx"]
+    assert len(alone) == 1
+    assert _qbo_adapter().detect(_set(tmp_path, alone)).matched is False
 
 
-def test_a_quickbooks_online_set_missing_its_journal_names_it(tmp_path):
-    with pytest.raises(ScanError, match="Journal") as caught:
-        _qbo_adapter().inspect(_set(tmp_path, [(n, d) for n, d in _qbo() if n != "Journal.xlsx"]))
-    assert "Account List.xlsx (Account List)" in str(caught.value)
+def test_quickbooks_online_zip_with_its_reports_in_a_folder_reads_the_same(tmp_path):
+    in_folder = _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo(), folder="Harbour/"))
+    assert in_folder == _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo()))
 
 
 def test_a_quickbooks_online_year_without_its_closing_trial_balance_is_refused(tmp_path):
     files = [(n, d) for n, d in _qbo() if n != "Trial Balance 2024-12-31.xlsx"]
     with pytest.raises(ScanError, match="Trial Balance.*31 Dec 2024"):
-        _qbo_adapter().inspect(_set(tmp_path, files))
+        _qbo_adapter().inspect(_qbo_zip(tmp_path, files))
 
 
 def test_quickbooks_online_masters_and_documents_carry_into_cif(tmp_path):
-    manifest = _qbo_adapter().build_manifest(_set(tmp_path, _qbo()), FULL)
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, _qbo()), FULL)
     bundle = manifest.bundle
     assert bundle.company.name == build.COMPANY and bundle.company.base_currency == "GBP"
     accounts = {a.code: a for a in bundle.accounts}
@@ -384,13 +241,13 @@ def test_a_quickbooks_online_payment_applied_to_two_invoices_settles_each(tmp_pa
         totals[p.account] = totals.get(p.account, Decimal(0)) + p.amount
     first.postings = [build.Posting(account, amount) for account, amount in totals.items()]
     books.journals.remove(second)
-    bundle = _qbo_adapter().build_manifest(_set(tmp_path, qbo.files(books).items()), FULL).bundle
+    bundle = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, qbo.files(books).items()), FULL).bundle
     settled = {tuple((a.document_external_id, a.amount) for a in s.allocations) for s in bundle.settlements}
     assert ((f"S:{next(iter(first.applied))}", -party), (f"S:{list(first.applied)[1]}", -later)) in settled
 
 
 def test_quickbooks_online_expectations_come_from_the_reports(tmp_path):
-    expectations = _qbo_adapter().source_expectations(_set(tmp_path, _qbo()), FULL).expectations
+    expectations = _qbo_adapter().source_expectations(_qbo_zip(tmp_path, _qbo()), FULL).expectations
     by = {(e.measure, e.key): e.expected for e in expectations}
     books = build.simulate()
     end = books.balances(build.END)
@@ -409,15 +266,14 @@ def test_quickbooks_online_expectations_come_from_the_reports(tmp_path):
 @pytest.mark.timeout(180)  # three years of trading through the real runner
 @pytest.mark.parametrize("decisions", [{"mode": "full_history"},
                                        {"mode": "cutover", "cutover_date": CUTOVER.isoformat()}])
-@pytest.mark.parametrize("source", ["quickbooks_online", "xero"])
-async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, decisions, source):
-    """An export set migrates through the real runner with nothing rejected and every
+async def test_quickbooks_online_export_migrates(real_engine, monkeypatch, tmp_path, decisions):
+    """A QuickBooks Online export migrates through the real runner with nothing rejected and every
     reconciliation check passing, month-end trial balances included; every fallback is
     listed as mapped with loss."""
     from celerp.services import migrations
 
-    files = list(_qbo() if source == "quickbooks_online" else _xero())
-    run, rejected = await migrate_set(real_engine, files, decisions, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(real_engine, [("export.zip", zipped(list(_qbo())))], decisions, monkeypatch,
+                                      tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}
@@ -439,7 +295,7 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
         return Document(key, "INV-1", "invoice", "Invoice", contact, "", date(2025, 1, 1), None, "USD", "posted",
                         [], Decimal(0), Decimal(0), Decimal(0), Decimal(0))
 
-    book = Book("xero")
+    book = Book("xero", unstated_balance=None)
     book.documents = {k: doc(k, c) for k, c in (("S:INV-1", "Ann"), ("S:INV-1|Bob", "Bob"), ("P:INV-1|Cy", "Cy"))}
     assert find_document(book, True, "INV-1", "Ann").key == "S:INV-1"
     assert find_document(book, True, "INV-1", "Bob").key == "S:INV-1|Bob"
@@ -447,12 +303,6 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
     assert find_document(book, True, "INV-1", "").key == "S:INV-1"    # a journal naming no contact
     assert find_document(book, False, "INV-1", "Cy").key == "P:INV-1|Cy"
     assert find_document(book, False, "INV-1", "Ann") is None
-    # Two of Bob's documents share the number: a reference to it names neither, and is refused.
-    book.repeated.add(("S", "INV-1", "Bob"))
-    with pytest.raises(ScanError) as refused:
-        find_document(book, True, "INV-1", "Bob")
-    assert str(refused.value) == t("migration.err_export_reference_ambiguous", number="INV-1", contact="Bob")
-    assert find_document(book, True, "INV-1", "Ann").key == "S:INV-1"
 
 
 # ── Values an export set holds ────────────────────────────────────────────────
@@ -498,6 +348,51 @@ def test_a_cell_longer_than_the_reader_takes_names_its_file_as_unreadable(tmp_pa
     assert strangers[0].reason.startswith("Chart.csv could not be read")
 
 
+@pytest.mark.parametrize("line", ["," * 255 + "\n", "ab," * 40 + "ab\n", "2024-01-31,Sales,INV-0001,1000.00\n"],
+                         ids=["empty cells", "two-letter cells", "ledger lines"])
+def test_what_a_delimited_file_holds_is_bounded_whatever_the_shape_of_its_lines(monkeypatch, line):
+    """The row and cell bounds count filled width; a line of empty or short cells holds many
+    times its bytes. The read is charged by what it builds and refused past MAX_HELD."""
+    import tracemalloc
+
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import files
+
+    held = 24 * 1024 ** 2
+    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    with pytest.raises(tabular.TabularError):  # loads the catalog outside the measured window
+        tabular.delimited_lines(line * (held // len(line)), ",", files.LIMITS, _holding(line * (held // len(line))))
+    small = line * (held // len(line) // 40)
+    assert tabular.delimited_lines(small, ",", files.LIMITS, _holding(small))
+    text = line * (held // len(line))
+    tracemalloc.start()
+    try:
+        with pytest.raises(tabular.TabularError) as refused:
+            tabular.delimited_lines(text, ",", files.LIMITS, _holding(text))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert str(refused.value) == t("import.err_file_too_large")
+    assert peak <= held * 1.1, f"{peak / 2 ** 20:.1f} MiB peak"
+
+
+def test_what_a_workbook_holds_is_bounded_by_what_its_rows_build(monkeypatch):
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import files
+
+    book = openpyxl.Workbook()
+    for _ in range(4000):
+        book.active.append(["ab"] * 60)
+    out = io.BytesIO()
+    book.save(out)
+    data = out.getvalue()
+    assert len(tabular.workbook_lines(data, files.LIMITS, _holding(data))) == 4000
+    monkeypatch.setattr(tabular, "MAX_HELD", 4 * 1024 ** 2)
+    with pytest.raises(tabular.TabularError) as refused:
+        tabular.workbook_lines(data, files.LIMITS, _holding(data))
+    assert str(refused.value) == t("import.err_file_too_large")
+
+
 def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row():
     import tracemalloc
 
@@ -507,12 +402,12 @@ def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row(
     # The refusal's message comes from the language catalog, which other tests clear; one
     # refusal first loads it, so the measured window holds only the reader's own memory.
     with pytest.raises(tabular.TabularError):
-        tabular.delimited_lines("a,b,c\r\n" * 1001, ",", limits)
+        tabular.delimited_lines("a,b,c\r\n" * 1001, ",", limits, _holding("a,b,c\r\n" * 1001))
     text = "a,b,c\r\n" * 400_000
     tracemalloc.start()
     try:
         with pytest.raises(tabular.TabularError):
-            tabular.delimited_lines(text, ",", limits)
+            tabular.delimited_lines(text, ",", limits, _holding(text))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -523,18 +418,18 @@ def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row(
 def test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged(tmp_path, error):
     from celerp.importers.adapters.base import SourceRevisionError
 
-    adapter = _adapter()
+    adapter = _qbo_adapter()
 
     def broken(artifacts):
         raise error
 
     adapter.read = broken
-    files = _set(tmp_path, _xero())
+    files = _qbo_zip(tmp_path, _qbo())
     for step in (lambda: adapter.inspect(files), lambda: adapter.build_manifest(files, FULL),
                  lambda: adapter.source_expectations(files, FULL)):
         with pytest.raises(SourceRevisionError) as refused:
             step()
-        assert str(refused.value) == t("migration.err_export_damaged", source="Xero")
+        assert str(refused.value) == t("migration.err_export_damaged", source="QuickBooks Online")
 
 
 def _broken_workbook() -> bytes:
@@ -561,25 +456,20 @@ def test_a_damaged_workbook_is_named_as_unreadable(tmp_path):
 
 # ── Headers and amounts, as every export set reads them ──────────────────────
 
-def _xero_edited(name: str, old: str, new: str) -> list[tuple[str, bytes]]:
-    """The Xero set with `old` written as `new` once in one of its text files."""
-    out = []
-    for n, data in _xero():
-        if n == name:
-            text = data.decode("utf-8-sig")
-            assert old in text, old
-            data = text.replace(old, new, 1).encode("utf-8-sig")
-        out.append((n, data))
-    return out
-
 
 def _qbo_cell(name: str, coordinate: str, value: str) -> list[tuple[str, bytes]]:
     """The QuickBooks Online set with one cell of one workbook set to `value`."""
+    return _qbo_cells({name: {coordinate: value}})
+
+
+def _qbo_cells(edits: dict[str, dict[str, str]]) -> list[tuple[str, bytes]]:
+    """The QuickBooks Online set with cells of one or more workbooks set to new values."""
     out = []
     for n, data in _qbo():
-        if n == name:
+        if n in edits:
             book = openpyxl.load_workbook(io.BytesIO(data))
-            book.active[coordinate] = value
+            for coordinate, value in edits[n].items():
+                book.active[coordinate] = value
             saved = io.BytesIO()
             book.save(saved)
             data = saved.getvalue()
@@ -587,30 +477,22 @@ def _qbo_cell(name: str, coordinate: str, value: str) -> list[tuple[str, bytes]]
     return out
 
 
-def _refused(adapter, tmp_path, files) -> str:
+def _refused(tmp_path, files) -> str:
     with pytest.raises(ScanError) as refused:
-        adapter.inspect(_set(tmp_path, files))
+        _qbo_adapter().inspect(_qbo_zip(tmp_path, files))
     return str(refused.value)
 
 
 def test_a_column_headed_twice_is_refused_rather_than_one_value_replacing_the_other(tmp_path):
-    # "Description" headed "Name" again: *Name and Name are one column to the reader.
-    files = _xero_edited("ChartOfAccounts.csv", "*Tax Code,Description,", "*Tax Code,Name,")
-    assert t("migration.err_export_column_twice", name="ChartOfAccounts.csv", column="Name") in _refused(
-        _adapter(), tmp_path, files)
     files = _qbo_cell("Account List.xlsx", "E5", "Account")
     assert t("migration.err_export_column_twice", name="Account List.xlsx", column="Account") in _refused(
-        _qbo_adapter(), tmp_path, files)
+        tmp_path, files)
 
 
 def test_a_value_under_no_heading_is_refused_rather_than_dropped(tmp_path):
-    files = _xero_edited("ChartOfAccounts.csv", "090,Business Bank Account,Bank,No VAT,,No,No,No,",
-                         "090,Business Bank Account,Bank,No VAT,,No,No,No,,stray")
-    assert t("migration.err_export_value_unheaded", name="ChartOfAccounts.csv", value="stray") in _refused(
-        _adapter(), tmp_path, files)
     files = _qbo_cell("Account List.xlsx", "G6", "stray")
     assert t("migration.err_export_value_unheaded", name="Account List.xlsx", value="stray") in _refused(
-        _qbo_adapter(), tmp_path, files)
+        tmp_path, files)
 
 
 def test_an_amount_is_read_exactly_as_printed_and_a_workbooks_binary_fraction_as_meant():
@@ -625,18 +507,204 @@ def test_an_amount_is_read_exactly_as_printed_and_a_workbooks_binary_fraction_as
 def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):
     """A pound amount of three decimal places cannot be the books' figure: it is refused by name,
     where reading it at cents would have changed it unseen."""
-    files = _xero_edited("Invoices 1.csv", "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.08,0.00",
-                         "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.075,0.005")
-    assert _refused(_adapter(), tmp_path, files) == t(
-        "migration.err_export_precision", where="Invoices 1.csv INV-0001", value="10.075", currency="GBP", places=2)
+    files = _qbo_cell("Sales by Customer Detail.xlsx", "M6", "1.675")
+    assert t("migration.err_source_precision", where="Sales by Customer Detail.xlsx INV-0001", value="10.075",
+             currency="GBP", places=2) in _refused(tmp_path, files)
 
 
-def test_xero_and_quickbooks_sets_read_the_same_with_amounts_kept_exact(tmp_path):
-    """Every amount both fixtures print fits its currency, so reading them exactly changes nothing."""
-    for adapter, files in ((_adapter(), _xero()), (_qbo_adapter(), _qbo())):
-        manifest = adapter.build_manifest(_set(tmp_path, files), FULL)
-        for doc in manifest.bundle.documents:
-            assert doc.total == doc.total.quantize(Decimal("0.01")), doc.source_external_id
-        for journal in manifest.bundle.journals:
-            for line in journal.lines:
-                assert line.debit == line.debit.quantize(Decimal("0.01")), journal.source_external_id
+def test_quickbooks_online_amounts_are_kept_exact(tmp_path):
+    """Every amount the fixture prints fits its currency, so reading it exactly changes nothing."""
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, _qbo()), FULL)
+    for doc in manifest.bundle.documents:
+        assert doc.total == doc.total.quantize(Decimal("0.01")), doc.source_external_id
+    for journal in manifest.bundle.journals:
+        for line in journal.lines:
+            assert line.debit == line.debit.quantize(Decimal("0.01")), journal.source_external_id
+
+
+def test_a_number_shared_by_an_invoice_and_a_credit_memo_for_one_customer_is_two_documents(tmp_path):
+    """QuickBooks Online lets an invoice and a credit memo share a number for the same customer;
+    the transaction type tells them apart, so both are read as their own document."""
+    files = _qbo_cells({"Sales by Customer Detail.xlsx": {"C1141": "INV-0001"},
+                        "Journal.xlsx": {"C7986": "INV-0001"}})
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
+    docs = {d.source_external_id: d for d in manifest.bundle.documents if d.source_external_id.startswith("S:INV-0001")}
+    assert set(docs) == {"S:INV-0001|invoice", "S:INV-0001|credit_note"}
+
+
+def test_one_number_on_invoices_for_two_customers_is_two_documents(tmp_path):
+    """Two customers' invoices can carry the same number in QuickBooks Online; the customer tells
+    them apart, so each stays its own document with its own total."""
+    files = []
+    for name, data in _qbo():
+        book = openpyxl.load_workbook(io.BytesIO(data))
+        for row in book.active.iter_rows():
+            for cell in row:
+                if cell.value == "INV-0002":
+                    cell.value = "INV-0001"
+        saved = io.BytesIO()
+        book.save(saved)
+        files.append((name, saved.getvalue()))
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
+    docs = {d.source_external_id: d.total for d in manifest.bundle.documents
+            if d.source_external_id.startswith("S:INV-0001")}
+    assert docs == {"S:INV-0001|Ivy Lane Design": Decimal("10.08"), "S:INV-0001|Juniper Retail": Decimal("173.40")}
+
+
+def test_two_invoices_for_one_customer_sharing_a_number_are_refused(tmp_path):
+    """Nothing in a QuickBooks Online export tells two invoices of the same number and customer
+    apart, so Celerp refuses rather than merging their lines, payments and journal into one."""
+    files = _qbo_cells({"Sales by Customer Detail.xlsx": {"C30": "INV-0001"},
+                        "Journal.xlsx": {"C114": "INV-0001"}})
+    with pytest.raises(ScanError) as refused:
+        _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
+    assert str(refused.value) == t("migration.err_source_document_number_repeated", source="QuickBooks Online",
+                                   number="INV-0001", contact="Ivy Lane Design")
+
+
+def test_books_whose_first_trial_balance_states_nothing_open_with_no_journal():
+    """The opening journal carries what the first trial balance states, on its date. Books with
+    no trial balance, or whose first one has every account at nothing, open without one rather
+    than with an empty journal, whatever a later trial balance states."""
+    from celerp.importers.adapters.exports.book import Book
+    from celerp.importers.adapters.exports.steps import opening_journal
+
+    zero = {"1200": Decimal("0"), "3000": Decimal("0")}
+    stated = {"1200": Decimal("150.00"), "3000": Decimal("-150.00"), "4000": Decimal("0")}
+    assert opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated")) is None
+    assert opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated", trial_balances={date(2024, 1, 1): stated, date(2023, 1, 1): zero})) is None
+    journal = opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated", trial_balances={date(2024, 1, 1): zero, date(2023, 1, 1): stated}))
+    assert (journal.date, journal.currency) == (date(2023, 1, 1), "GBP")
+    assert {(ln.account, ln.amount) for ln in journal.lines} == {("1200", Decimal("150.00")), ("3000", Decimal("-150.00"))}
+
+
+def test_a_contact_in_an_unknown_currency_is_refused_by_name():
+    """No record of any kind reaches a manifest in a currency Celerp does not know, a contact
+    included, though no amount posts in it."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.book import Book, Contact
+    from celerp.importers.adapters.exports.steps import check_precision
+    book = Book("Xero", base="GBP", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
+    check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
+    book.contacts["Zed"] = Contact("Zed", {"supplier"}, currency="ZZZ")
+    with pytest.raises(ScanError) as refused:
+        check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
+    assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")
+    assert "export it again" in str(refused.value) and "https://github.com/celerp/celerp/issues" in str(refused.value), "a real code the source exports gets a way out besides a new export"
+
+
+def test_a_base_currency_celerp_does_not_know_is_named_as_the_base():
+    """When the base currency is the unknown code, the refusal names the base currency, not the
+    first record that happens to be in it."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.book import Book, Contact
+    from celerp.importers.adapters.exports.steps import check_precision
+    book = Book("Xero", base="ZZZ", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="ZZZ")})
+    with pytest.raises(ScanError) as refused:
+        check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
+    assert str(refused.value) == t("migration.err_export_currency", where=t("migration.base_currency"), currency="ZZZ")
+
+
+# Each source's way out when its balance evidence leaves out an account the ledger carries.
+UNSTATED_REFUSALS = {"express": "migration.err_express_balance_unstated", "sage50": "migration.err_ptb_balance_unstated",
+                     "qbd": "migration.err_qbd_balance_unstated", "odoo": "migration.err_odoo_balance_unstated",
+                     "quickbooks_online": "migration.err_export_balance_unstated", "xero": None}
+
+
+def _read_book(key, tmp_path, monkeypatch):
+    """The book a source's adapter reads from its pinned fixture, as a copy safe to change."""
+    import copy
+
+    from celerp.importers.adapters.odoo import adapter as odoo
+    artifacts, decisions = CASES[key](tmp_path, monkeypatch)
+    if key == "odoo":
+        with odoo._opened(artifacts, decisions) as (books, _):
+            return copy.deepcopy(books.book)
+    return copy.deepcopy(get_adapter(key)._book(artifacts, decisions))
+
+
+def test_every_book_source_names_its_own_way_out_for_an_unstated_balance():
+    """Every adapter reading a book has a row here; the Manager reader builds no such book."""
+    assert set(UNSTATED_REFUSALS) == set(CASES) - {"manager_io"}
+
+
+# Each book source's refusal for a file that does not convert, a currency Celerp does not know and
+# an amount finer than its currency keeps. A source whose currency the user chose is told to check
+# that choice; the others, whose file states the currency, are sent to GitHub Issues.
+SOURCE_REFUSALS = {
+    "quickbooks_online": ("migration.err_export_damaged", "migration.err_export_currency",
+                          "migration.err_source_precision"),
+    "xero": ("migration.err_xero_damaged", "migration.err_source_currency", "migration.err_source_precision"),
+    "express": ("migration.err_express_damaged", "migration.err_source_currency", "migration.err_source_precision"),
+    "sage50": ("migration.err_ptb_damaged", "migration.err_source_currency", "migration.err_export_precision"),
+    "qbd": ("migration.err_qbd_damaged", "migration.err_source_currency", "migration.err_export_precision"),
+}
+
+
+def test_every_book_source_has_its_own_refusals():
+    from celerp.importers.adapters.exports.adapter import BookSourceAdapter
+    from celerp.importers.adapters.registry import list_adapters
+    assert {a.key for a in list_adapters() if isinstance(a, BookSourceAdapter)} == set(SOURCE_REFUSALS)
+
+
+@pytest.mark.parametrize("key", sorted(SOURCE_REFUSALS))
+def test_a_book_source_refuses_with_its_own_way_out(key, monkeypatch):
+    """A refusal shared by every book source names the step that fixes that source's own file:
+    a damaged Xero copy is fetched again, a damaged backup is made again in its program, an unknown
+    currency or an over-precise amount in a file that states its currency goes to GitHub Issues."""
+    from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers.adapters.exports.book import Book
+    from celerp.importers.adapters.exports.steps import check_precision
+    damaged, currency, precision = SOURCE_REFUSALS[key]
+    adapter = get_adapter(key)
+
+    def unreadable(artifacts):
+        raise ValueError("not a value the source writes")
+
+    monkeypatch.setattr(adapter, "matches", unreadable)
+    with pytest.raises(SourceRevisionError) as refused:
+        adapter.detect([])
+    assert str(refused.value) == t(damaged, source=adapter.display_name)
+    with pytest.raises(ScanError) as refused:
+        check_precision(Book(key, base="ZZZ", unstated_balance=None), adapter.currency_refusal,
+                        adapter.precision_refusal)
+    assert str(refused.value) == t(currency, where=t("migration.base_currency"), currency="ZZZ")
+    book = Book(key, base="GBP", unstated_balance=None, aged={"x": (date(2024, 1, 31), {"Acme": Decimal("1.005")})})
+    with pytest.raises(ScanError) as refused:
+        check_precision(book, adapter.currency_refusal, adapter.precision_refusal)
+    assert str(refused.value) == t(precision, where="Acme, 31 Jan 2024", value="1.005", currency="GBP", places=2)
+
+
+@pytest.mark.parametrize("key", sorted(UNSTATED_REFUSALS))
+def test_balance_evidence_that_leaves_out_a_carried_account_is_refused_with_that_sources_way_out(
+        key, tmp_path, monkeypatch):
+    """build_ledger, the seam every reader of a book passes, never reads an account the ledger
+    carries a balance in as zero when the source's balance evidence leaves it out. Each source
+    refuses with the action that fixes its own file, never one shared wording; only Xero, whose
+    report lists just the accounts with a balance, keeps the account as a difference to review.
+    With no trial balance at all, reconcile states no trial balance expectation."""
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.adapter import FULL
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.importers.adapters.exports.reconcile import expectations_from
+    book = _read_book(key, tmp_path, monkeypatch)
+    assert book.unstated_balance == UNSTATED_REFUSALS[key]
+    last = max(book.trial_balances)
+    running = {}
+    for j in book.journals:
+        if j.date <= last:
+            for ln in j.lines:
+                running[ln.account] = running.get(ln.account, Decimal(0)) + ln.amount
+    code = next(c for c, v in sorted(running.items()) if v)
+    book.trial_balances[last].pop(code)
+    if key == "xero":
+        build_ledger(book, FULL)
+        assert book.unstated[last] == {code: running[code]}
+    else:
+        with pytest.raises(ScanError) as refused:
+            build_ledger(book, FULL)
+        assert str(refused.value) == t(UNSTATED_REFUSALS[key], date=steps.show(last),
+                                       accounts=steps.account_label(book, code))
+    book.trial_balances.clear()
+    expected = expectations_from(book, build_ledger(book, FULL)).expectations
+    assert {e.expected for e in expected if e.measure == M.TRIAL_BALANCE} <= {None}

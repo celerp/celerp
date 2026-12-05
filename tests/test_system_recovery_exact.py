@@ -393,8 +393,10 @@ async def test_replace_enabled_modules_restart_on_removal(code_config):
     assert _enabled() == ["celerp-inventory"]
 
 
-async def test_recovery_removes_destination_only_module(rec, tmp_path):
-    """A module enabled only on this installation is disabled after the recovery, with a restart."""
+async def test_recovery_removes_destination_only_module(rec, tmp_path, monkeypatch):
+    """A module enabled only on this installation is disabled after the recovery, with a restart
+    by the launcher that starts Celerp again."""
+    monkeypatch.setenv("CELERP_SUPERVISED", "1")
     from celerp.routers.system import _restart_sentinel_path
     from celerp.services import backup_import
     _set_enabled(["celerp-inventory", "celerp-contacts", "celerp-labels"])

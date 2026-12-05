@@ -13,7 +13,7 @@ from typing import Callable
 
 import httpx
 
-from celerp.services.company_handoff_crypto import MAX_CIPHERTEXT, decrypt_file
+from celerp.services.company_handoff_crypto import decrypt_file, max_ciphertext
 from celerp.services.company_handoff_links import parse_handoff_link, spaces_object_url
 
 log = logging.getLogger(__name__)
@@ -144,13 +144,13 @@ async def download_company_handoff(link: str, destination: Path, progress: Progr
                                 size = int(length)
                             except ValueError:
                                 raise HandoffDownloadError("The company copy has an invalid size") from None
-                            if size > MAX_CIPHERTEXT:
+                            if size > max_ciphertext():
                                 raise HandoffDownloadError("The company copy is too large")
                         total = 0
                         progress("downloading", 0, size)
                         async for chunk in incoming.aiter_bytes(chunk_size=1024 * 1024):
                             total += len(chunk)
-                            if total > MAX_CIPHERTEXT:
+                            if total > max_ciphertext():
                                 raise HandoffDownloadError("The company copy is too large")
                             target.write(chunk)
                             progress("downloading", total, size)

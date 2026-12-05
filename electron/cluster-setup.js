@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Noah Severs
 // SPDX-License-Identifier: BUSL-1.1
 //
-// The first database setup on Windows either completes or leaves nothing behind.
+// The first database setup, on every OS, either completes or leaves nothing behind.
 // initdb writes into a separate setup folder next to the data folder, which is
 // moved into place only when initdb succeeds. A setup cut short (the app closed,
 // the PC switched off) leaves only the setup folder, which the next start clears
 // and runs again. Only a setup folder this code made is ever deleted: its identity
 // is recorded in an owner file before initdb writes anything into it, and a lock
-// file keeps two starts from setting up at the same time. A setup folder without
-// a matching owner file, or a data folder that holds files but no cluster, stops
-// the start with a message saying what to do.
+// file keeps two starts from setting up at the same time. Older releases ran initdb
+// straight into the data folder; what a cut-off run left there (initdb's own files,
+// no database) is replaced by a finished setup. A setup folder without a matching
+// owner file, or a data folder that holds other files but no cluster, stops the
+// start with a message saying what to do.
 "use strict";
 
 const fs = require("fs");
@@ -48,10 +50,79 @@ function writeDurably(file, body, flag = "w") {
   }
 }
 
+// The postgres database's fixed OID (PostgreSQL 15 on), which initdb creates last,
+// and the first OID an app database gets. The same rule as embedded_pg._holds_cluster.
+const POSTGRES_DB = "5";
+const FIRST_USER_OID = 16384;
+
+/**
+ * The database folder cannot be read, so whether it holds data is unknown. The message keeps the
+ * system's own error for startup-error.log; the start-failure dialog says it in the user's
+ * language from `dataDir`.
+ */
+class DataDirUnreadable extends Error {
+  constructor(dataDir, cause) {
+    super(cause.message, { cause });
+    this.name = "DataDirUnreadable";
+    this.dataDir = dataDir;
+  }
+}
+
+/**
+ * `dataDir` holds a cluster initdb finished, or one with an app database in it. Only a base/
+ * that does not exist means no cluster: any other error reading it, or a base/ link to a folder
+ * that is missing (a disk not mounted), throws DataDirUnreadable, so a folder that may hold data is never deleted.
+ */
+function holdsCluster(dataDir) {
+  const base = path.join(dataDir, "base");
+  let names;
+  try {
+    names = fs.readdirSync(base);
+  } catch (error) {
+    if (error.code === "ENOENT" && !fs.lstatSync(base, { throwIfNoEntry: false })) return false;
+    throw new DataDirUnreadable(dataDir, error);
+  }
+  return names.some((n) => n === POSTGRES_DB || (/^\d+$/.test(n) && Number(n) >= FIRST_USER_OID));
+}
+
+// Every name initdb writes at the top of a data folder.
+const INITDB_ENTRY = /^(PG_VERSION|base|global|pg_[a-z_]+(\.conf)?|postgresql(\.auto)?\.conf|postmaster\.(opts|pid))$/;
+
+/**
+ * `dataDir` holds only names an initdb cut off inside it leaves: no database, no other file. What
+ * those names hold cannot be told apart from data, so such a folder is moved aside whole
+ * (moveAside), never deleted.
+ */
+function onlyCutOffSetup(dataDir) {
+  return !holdsCluster(dataDir) && fs.readdirSync(dataDir).every((n) => INITDB_ENTRY.test(n));
+}
+
 function busy(dataDir) {
   return new Error(
     `Another Celerp start is setting up the database in ${dataDir}. Wait for it to ` +
     "finish, then start Celerp again.");
+}
+
+/**
+ * What the lock says and which file it is, both read through one descriptor so they are always
+ * of the same file, even when another start replaces the lock meanwhile; null when there is none.
+ */
+function observeLock(lockFile) {
+  let fd;
+  try {
+    fd = fs.openSync(lockFile, "r");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+  try {
+    const seen = fs.fstatSync(fd, { bigint: true });
+    const text = Buffer.alloc(32);
+    const read = fs.readSync(fd, text, 0, text.length, 0);
+    return { pid: parseInt(text.toString("utf8", 0, read), 10), seen };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** Take the setup lock, or throw when another live start holds it. */
@@ -63,19 +134,26 @@ function takeLock(lockFile, dataDir, isRunning, now) {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
-    let pid = NaN;
-    let ageMs = 0;
-    try {
-      pid = parseInt(fs.readFileSync(lockFile, "utf8"), 10);
-      ageMs = now() - fs.statSync(lockFile).mtimeMs;
-    } catch (e) {
-      if (e.code === "ENOENT") continue; // released a moment ago
-      throw e;
-    }
+    const observed = observeLock(lockFile);
+    if (!observed) continue; // released a moment ago
+    const { pid, seen } = observed;
     // A half-written lock (no number yet) is treated as held until it ages out.
+    const ageMs = now() - Number(seen.mtimeMs);
     const held = ageMs < LOCK_STALE_MS && (Number.isNaN(pid) || (pid !== process.pid && isRunning(pid)));
     if (held) throw busy(dataDir);
-    fs.rmSync(lockFile, { force: true });
+    // Only the start that holds the takeover mark of this very lock removes it, and only
+    // while the lock is still that one: another start that judged it stale too waits, and a
+    // lock taken over meanwhile is never removed. The mark is itself a lock taken by this
+    // same rule, so a mark left by a start that was stopped inside the takeover is taken
+    // over in turn once its own start has ended or it has aged out.
+    const mark = `${lockFile}.${seen.ino}-${seen.mtimeNs}`;
+    takeLock(mark, dataDir, isRunning, now);
+    try {
+      const current = fs.statSync(lockFile, { bigint: true, throwIfNoEntry: false });
+      if (current && current.ino === seen.ino && current.mtimeNs === seen.mtimeNs) fs.rmSync(lockFile, { force: true });
+    } finally {
+      fs.rmSync(mark, { force: true });
+    }
   }
   throw busy(dataDir);
 }
@@ -125,14 +203,34 @@ async function renameWhenReleased(from, to, now, sleep) {
 }
 
 /**
+ * Clear `dataDir` for the new cluster without deleting anything in it: an empty folder is removed,
+ * any other is moved whole into a new folder under `<dataDir>.quarantine` beside it, whose path is
+ * returned (null when nothing was moved).
+ */
+async function moveAside(dataDir, now, sleep) {
+  if (fs.readdirSync(dataDir).length === 0) {
+    fs.rmdirSync(dataDir);
+    return null;
+  }
+  const root = `${dataDir}.quarantine`;
+  fs.mkdirSync(root, { recursive: true });
+  const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  let moved = path.join(root, stamp);
+  for (let n = 2; fs.lstatSync(moved, { throwIfNoEntry: false }); n++) moved = path.join(root, `${stamp}-${n}`);
+  await renameWhenReleased(dataDir, moved, now, sleep);
+  return moved;
+}
+
+/**
  * Create the cluster in `dataDir` unless it already has one. `runInitdb(target)`
  * runs initdb into `target` (an existing empty folder) and rejects on failure.
  * Resolves true when a cluster was created, false when one was already there.
- * `isRunning(pid)`, `now()` and `sleep(ms)` are injectable for tests.
+ * A data folder holding only what a cut-off setup left is moved aside, and `onMoved(folder)` is
+ * told where so the user can be. `isRunning(pid)`, `now()` and `sleep(ms)` are injectable for tests.
  */
-async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIsRunning, now = Date.now,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
-  if (fs.existsSync(path.join(dataDir, "PG_VERSION"))) return false;
+async function initialiseClusterOnce({ dataDir, runInitdb, onMoved = () => {}, isRunning = processIsRunning,
+  now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  if (holdsCluster(dataDir)) return false;
   const staging = `${dataDir}.init`;
   const ownerFile = `${staging}.owner`;
   const lockFile = `${staging}.lock`;
@@ -140,9 +238,8 @@ async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIs
   takeLock(lockFile, dataDir, isRunning, now);
   try {
     // Another start may have finished the setup while this one waited for the lock.
-    if (fs.existsSync(path.join(dataDir, "PG_VERSION"))) return false;
-    const existing = fs.existsSync(dataDir) ? fs.readdirSync(dataDir) : [];
-    if (existing.length > 0) {
+    if (holdsCluster(dataDir)) return false;
+    if (fs.existsSync(dataDir) && !onlyCutOffSetup(dataDir)) {
       throw new Error(
         `The database folder ${dataDir} holds files but no database. Move that folder ` +
         "somewhere else (keep it if it may hold data), then start Celerp again.");
@@ -155,8 +252,13 @@ async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIs
     try {
       writeDurably(ownerFile, `${folderIdentity(staging)}\n`);
       await runInitdb(staging);
-      // Windows cannot rename onto an existing folder; this one is empty (checked above).
-      if (fs.existsSync(dataDir)) fs.rmdirSync(dataDir);
+      // No OS renames onto a folder that holds files, so what a cut-off setup left is
+      // moved aside first, checked again here: a folder that gained a database is kept.
+      if (fs.existsSync(dataDir)) {
+        if (!onlyCutOffSetup(dataDir)) return false;
+        const moved = await moveAside(dataDir, now, sleep);
+        if (moved) onMoved(moved);
+      }
       await renameWhenReleased(staging, dataDir, now, sleep);
       created = true;
     } finally {
@@ -225,4 +327,4 @@ function postgresPaths({ dataDir, nativeDir, clientBinDir, privateRoot }) {
   return { ...paths, privateRoot: root };
 }
 
-module.exports = { initialiseClusterOnce, postgresPaths };
+module.exports = { DataDirUnreadable, initialiseClusterOnce, postgresPaths };

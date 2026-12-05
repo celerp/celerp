@@ -23,13 +23,12 @@ in request bodies to the API, never in a URL.
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -37,11 +36,14 @@ from starlette.responses import RedirectResponse, Response
 
 from celerp.accounting_roles import account_label
 from celerp.importers.adapters.base import COMPANY_QUESTION
+from celerp.importers.schema import HISTORY_CHECK, shown_count
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
 from ui.components.shell import auth_shell, client_scripts, flash, page_title, sign_in_fields, toast_header, error_flash
 from ui.components.activity import fmt_qty
+from ui.components.attrs import hx_vals
+from ui.components.currency import currency_label
 from ui.components.files import fmt_size
 from ui.components.table import EMPTY, display_enum, fmt_money, format_value, searchable_select
 from ui.config import (
@@ -135,11 +137,10 @@ def _set_scan_cookies(resp, token: str, prepared_by: str, mode: WizardMode, requ
         if name == EMAIL_COOKIE and not email:
             continue
         _set_cookie(resp, name, value, mode, request)
-    resp.delete_cookie(DRAFT_COOKIE, path=mode.base, domain=cookie_domain(request))   # the draft became the scan
 
 
 def _clear_scan_cookie(resp, mode: WizardMode, request: Request) -> None:
-    for name in (SCAN_COOKIE, PREPARED_BY_COOKIE, EMAIL_COOKIE, DRAFT_COOKIE):
+    for name in (SCAN_COOKIE, PREPARED_BY_COOKIE, EMAIL_COOKIE):
         resp.delete_cookie(name, path=mode.base, domain=cookie_domain(request))
 
 
@@ -355,84 +356,38 @@ def setup_code_field() -> FT:
     )
 
 
-# Where each source's file comes from, in the words of that system's own menus.
-_EXPORT_HELP = {"manager_io": "migration.export_help.manager_io"}
-
-# An export set still short of files, kept by the API as a draft the next upload adds to.
-DRAFT_COOKIE = "celerp_migration_draft"
-KEPT_HEADER = "X-Export-Draft-Kept"   # the chosen files are now in the draft
-_EXPORT_BADGE = {"received": "badge--active", "missing": "badge--danger", "pending": "badge--pending",
-                 "optional": "badge--neutral", "not_needed": "badge--neutral"}
+# Where each source's file comes from, in the words of that system's own menus, or what to
+# know before exporting it.
+_EXPORT_HELP = {"manager_io": "migration.export_help.manager_io", "quickbooks_online": "migration.export_warning_qbo"}
 
 
-def _source_checklist(sources: list[dict], key: str) -> dict | None:
-    """The export checklist of the source ``key``; None for a source read from one file."""
-    return next((s.get("checklist") for s in sources if s["key"] == key), None)
-
-
-def _checklist_panel(mode: WizardMode, source: str, checklist: dict | None, error: str | None = None) -> FT:
-    """Every file an export-set source needs, the menu that exports it and the dates to
-    choose, against what the upload holds so far. Files are checked as they are added and
-    each can be taken out; a source read from one file shows nothing here.
-
-    The table follows the source's export order, not newest first: it is a list of steps."""
-    if checklist is None:
-        return Div(id="export-checklist")
-    remove = {"hx_post": f"{mode.base}/check", "hx_target": "#export-checklist", "hx_swap": "outerHTML",
-              "hx_include": "closest form", "hx_encoding": "multipart/form-data"}
-    uploads = checklist.get("uploads", [])
-    problems = checklist.get("problems", []) if uploads else []   # the table's statuses say it before any file
-    return Div(
-        Div(checklist["warning"], cls="flash flash--warning", role="alert"),
-        H3(t("migration.export_checklist_title", source=checklist["source"])),
-        P(t("migration.export_checklist_hint"), cls="form-hint"),
-        wizard_table(
-            Thead(Tr(Th(t("migration.export_col_file")), Th(t("migration.export_col_menu")),
-                     Th(t("migration.export_col_range")), Th(t("migration.export_col_status")),
-                     Th(t("migration.export_col_received")))),
-            Tbody(*(Tr(Td(item["label"]), Td(item["menu"]), Td(item["range"]),
-                       Td(_badge(item["status_label"], _EXPORT_BADGE[item["status"]])),
-                       Td(", ".join(item["files"]) or EMPTY))
-                    for item in checklist["items"])),
-        ),
-        flash(error) if error else "",
-        Div(Ul(*(Li(p) for p in problems)), cls="flash flash--error", role="alert") if problems else "",
-        P(t("migration.export_complete"), cls="form-hint") if checklist.get("complete") else "",
-        Div(
-            H4(t("migration.export_uploaded")),
-            Ul(*(Li(u["name"], " ", Button(t("migration.export_remove"), type="button", cls="btn btn--ghost btn--xs",
-                                         hx_vals=json.dumps({"remove": u["stored_name"]}), **remove))
-                 for u in uploads)),
-            P(t("migration.export_remove_hint"), cls="form-hint"),
-        ) if uploads else "",
-        P(A(t("migration.export_print"), href=safe_url(f"{mode.base}/checklist?{urlencode({'source': source})}"),
-            target="_blank", rel="noopener", cls="auth-link"), cls="export-print-link"),
-        id="export-checklist", cls="export-checklist",
-    )
+def _fetched_help(mode: WizardMode) -> list[tuple]:
+    """The source step's words for Xero, read by signing in: before setup there is no
+    login to sign in with yet."""
+    if mode.bootstrap:
+        return [(t("migration.xero_snapshot_bootstrap"),)]
+    return [(t("migration.err_xero_uploaded"), " ",
+             A(t("migration.xero_snapshot_connect"), href=safe_url(f"{mode.base}/xero"), cls="auth-link"))]
 
 
 async def _source_page(request: Request, mode: WizardMode, *, selected: str = "", prepared_by: str = "",
                        error: str | None = None, back: str | None = None, email: str = "",
-                       draft: dict | None = None, notice: str | None = None):
+                       notice: str | None = None):
     sources, sources_error = await _sources()
-    swap = {"hx_target": "#export-checklist", "hx_swap": "outerHTML"}
     code_required = await setup_code_required(mode)
-    artifacts = [a for s in sources for a in s.get("artifacts", [])]
-    extensions = sorted({ext for a in artifacts for ext in a.get("extensions", [])})
-    # One file per source unless a source reads several together, as an export set does.
-    several = any(len(s.get("artifacts", [])) > 1 or s.get("checklist") for s in sources)
+    artifacts = [a for s in sources if not s.get("fetched") for a in s.get("artifacts", [])]
     accepted = ", ".join(f"{a['label']} ({', '.join(a.get('extensions', []))})" for a in artifacts)
-    # How to export from each system; once a system is chosen only its own steps show.
-    guidance = [P(text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
+    # How to export from each system; once a system is chosen only its own steps show. A
+    # system Celerp reads by signing in shows the way to sign in instead.
+    guidance = [P(*text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
                 for s in sources
-                for text in ([t(_EXPORT_HELP[s["key"]])] if s["key"] in _EXPORT_HELP else []) + (
-                    [s["accepts"]] if s.get("accepts") else [])]
+                for text in (_fetched_help(mode) if s.get("fetched") else
+                             ([(t(_EXPORT_HELP[s["key"]]),)] if s["key"] in _EXPORT_HELP else []) + (
+                                 [(s["accepts"],)] if s.get("accepts") else []))]
     options = [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in sources]
     radios = [
         Label(
-            Input(type="radio", name="source", value=key, checked=(key == selected),
-                  hx_get=f"{mode.base}/checklist?{urlencode({'source': key})}", hx_select="#export-checklist",
-                  hx_trigger="change", **swap),
+            Input(type="radio", name="source", value=key, checked=(key == selected)),
             Span(label),
             cls="migration-source",
         )
@@ -444,20 +399,12 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
                           "p.hidden = !!event.target.value && p.dataset.exportHelp !== event.target.value)"),
         Div(
             Label(t("migration.files_label"), For="files", cls="form-label"),
-            # An export set's files are checked against its checklist as soon as they are
-            # chosen; once the draft holds them the field empties for the next ones.
-            Input(type="file", id="files", name="files", multiple=several,
-                  accept=",".join(extensions) if extensions else None, cls="form-input",
-                  hx_post=f"{mode.base}/check", hx_trigger="change", hx_include="closest form",
-                  hx_encoding="multipart/form-data",
-                  hx_on__after_request=f"if (event.detail.xhr.getResponseHeader('{KEPT_HEADER}')) this.value=''",
-                  **swap),
+            # No accept filter: an unexpected file reaches the scan and its refusal message.
+            Input(type="file", id="files", name="files", cls="form-input"),
             P(t("migration.accepted_files", files=accepted), cls="form-hint") if accepted else "",
             *guidance,
             cls="form-group",
         ),
-        # A draft's error sits in its panel, so the next check that swaps the panel clears it.
-        _checklist_panel(mode, selected, draft or _source_checklist(sources, selected), error if draft else None),
         Div(
             Label(t("migration.prepared_by"), For="prepared_by", cls="form-label"),
             Input(type="text", id="prepared_by", name="prepared_by", value=prepared_by, cls="form-input"),
@@ -481,7 +428,7 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
         _steps(1),
         auth_header(t("migration.title"), t("migration.source_subtitle")),
         P(t("migration.start_company_hint"), cls="form-hint") if mode.start_company else "",
-        flash(error) if error and not draft else "",
+        flash(error) if error else "",
         flash(sources_error) if sources_error else "",
         flash(notice, "success") if notice else "",
         upload,
@@ -547,18 +494,6 @@ async def _choose_source(request: Request, mode: WizardMode):
                 return _change_source_page(request, mode, entry, source)
             clear = True
 
-    draft_token = None if clear or not api_token(request, mode) else await _draft_for(request, source or None)
-    if draft_token and source:
-        # The export set kept so far, such as files a client sent, shown checked.
-        try:
-            result = await api.migration_scan(api_token(request, mode), [], source, draft=draft_token, check=True)
-        except APIError as e:
-            resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, error=str(e.detail))
-            return _with_draft(resp, request, mode, None) if e.status == 410 else resp
-        notice = t("migration.export_request_added") if q.get("added") == "1" else None
-        resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, back=back,
-                                  draft=result.get("checklist"), notice=notice)
-        return _with_draft(resp, request, mode, result.get("draft_token"))
     resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, back=back)
     return _with_cleared_scan(resp, request, mode) if clear else resp
 
@@ -570,44 +505,18 @@ def _with_cleared_scan(resp, request: Request, mode: WizardMode):
     return resp
 
 
-def _with_draft(resp, request: Request, mode: WizardMode, token: str | None):
-    """``resp`` keeping the export-set draft ``token``, or dropping a draft the API no longer holds."""
-    if not isinstance(resp, Response):
-        resp = html_response(resp)
-    if token:
-        _set_cookie(resp, DRAFT_COOKIE, token, mode, request)
-    else:
-        resp.delete_cookie(DRAFT_COOKIE, path=mode.base, domain=cookie_domain(request))
-    return resp
-
-
-async def _draft_for(request: Request, source: str | None) -> str | None:
-    """The draft an upload adds to: only an export set has one, so a source read from one
-    file never takes in the draft's files."""
-    token = request.cookies.get(DRAFT_COOKIE) or None
-    if token is None or source is None:
-        return token
-    sources, _ = await _sources()
-    return token if _source_checklist(sources, source) is not None else None
-
-
 async def _scan_and_continue(request: Request, mode: WizardMode, files: list, source: str | None,
-                             prepared_by: str, setup_code: str | None, credentials: tuple[str, str] | None,
-                             draft: str | None = None):
+                             prepared_by: str, setup_code: str | None, credentials: tuple[str, str] | None):
     email = credentials[0] if credentials else ""
     page = {"selected": source or "", "prepared_by": prepared_by, "email": email}
     if mode.start_company and credentials is None:
         return await _source_page(request, mode, **page, error=t("auth.email_password_required"))
     try:
         result = await api.migration_scan(api_token(request, mode), files, source, setup_code=setup_code,
-                                          group=mode.api_group, credentials=credentials, draft=draft)
+                                          group=mode.api_group, credentials=credentials)
     except APIError as e:
-        resp = await _source_page(request, mode, **page, error=str(e.detail))
-        return _with_draft(resp, request, mode, None) if draft and e.status == 410 else resp
-    if "draft_token" in result:
-        resp = await _source_page(request, mode, **page, draft=result["checklist"],
-                                  error=t("migration.export_not_ready"))
-        return _with_draft(resp, request, mode, result["draft_token"])
+        error = t("migration.scan_rate_limited") if e.status == 429 else str(e.detail)
+        return await _source_page(request, mode, **page, error=error)
     resp = RedirectResponse(f"{mode.base}/coverage", status_code=303)
     _set_scan_cookies(resp, result["scan_token"], prepared_by, mode, request, email)
     return resp
@@ -622,71 +531,20 @@ async def _upload(request: Request, mode: WizardMode):
     setup_code = str(form.get("setup_code", "")).strip() or None
     credentials = _credentials(form) if mode.start_company else None
     uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
-    draft = await _draft_for(request, source)
-    if not uploads and not draft:
+    if not uploads:
         return await _source_page(request, mode, selected=source or "", prepared_by=prepared_by,
                                   email=str(form.get("email", "")).strip(), error=t("migration.choose_file"))
     files = [(f.filename, f.file) for f in uploads]
-    return await _scan_and_continue(request, mode, files, source, prepared_by, setup_code, credentials, draft)
-
-
-async def _check(request: Request, mode: WizardMode):
-    """Check an export set as its files are chosen or taken out, keeping it as a draft.
-    Answers with the checklist panel alone; a source read from one file has none."""
-    if (denied := await gate(request, mode)) is not None:
-        return denied
-    form = await request.form()
-    source = str(form.get("source", "")).strip()
-    sources, sources_error = await _sources()
-    blank = _source_checklist(sources, source)
-    if blank is None:
-        return _checklist_panel(mode, source, None, sources_error)
-    uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
-    remove = [str(r) for r in form.getlist("remove") if str(r)]
-    draft = request.cookies.get(DRAFT_COOKIE) or None
-    if not uploads and not draft:
-        return _checklist_panel(mode, source, blank)
-    credentials = _credentials(form) if mode.start_company else None
-    if mode.start_company and credentials is None:
-        return _checklist_panel(mode, source, blank, t("auth.email_password_required"))
-    try:
-        result = await api.migration_scan(
-            api_token(request, mode), [(f.filename, f.file) for f in uploads], source,
-            setup_code=str(form.get("setup_code", "")).strip() or None, group=mode.api_group,
-            credentials=credentials, draft=draft, remove=remove, check=True)
-    except APIError as e:
-        resp = _checklist_panel(mode, source, blank, str(e.detail))
-        return _with_draft(resp, request, mode, None) if draft and e.status == 410 else resp
-    resp = _with_draft(_checklist_panel(mode, source, result["checklist"]), request, mode, result["draft_token"])
-    resp.headers[KEPT_HEADER] = "1"
-    return resp
-
-
-async def _printable_checklist(request: Request, mode: WizardMode):
-    """The export checklist of one source on its own page, to print or keep open beside
-    the old system while exporting."""
-    if (denied := await gate(request, mode)) is not None:
-        return denied
-    source = request.query_params.get("source", "")
-    sources, sources_error = await _sources()
-    checklist = _source_checklist(sources, source)
-    return wizard_page(
-        request,
-        flash(sources_error) if sources_error else "",
-        _checklist_panel(mode, source, checklist),     # the upload page swaps this in as a source is chosen
-        "" if checklist else P(t("migration.export_no_checklist")),
-        Button(t("btn.print"), type="button", cls="btn btn--primary", onclick="window.print()"),
-        back_link(f"{mode.base}?{urlencode({'source': source})}"),
-    )
+    return await _scan_and_continue(request, mode, files, source, prepared_by, setup_code, credentials)
 
 
 # ---------------------------------------------------------------------------
-# Export requests: a client sends their export files by link
+# Export requests: a client sends their export file by link
 # ---------------------------------------------------------------------------
-# The owner emails a client the checklist of an export-set source. The client uploads
-# the files from the link, encrypted with a key only the link and this installation
-# hold, and the owner adds what arrived to the upload. Only a signed-in owner has a
-# firm to send from, so only the company mode shows this.
+# The owner emails a client how to export a source's one file. The client uploads it
+# from the link, encrypted with a key only the link and this installation hold, and the
+# owner scans what arrived. Only a signed-in owner has a firm to send from, so only the
+# company mode shows this.
 
 EXPORT_REQUEST_FIELDS = ("operation_id", "firm_name", "client_name", "recipient", "reply_to", "source")
 _REQUEST_BADGE = {"pending": "badge--pending", "sent": "badge--open", "arrived": "badge--active",
@@ -762,7 +620,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
     """The ask-a-client section of the upload page, swapped in place by every action on it."""
     token = get_token(request)
     sources, sources_error = await _sources()
-    asked = [s for s in sources if s.get("checklist")]
+    sources = [s for s in sources if not s.get("fetched")]   # a fetched source has no file to ask a client for
     if values is None:
         try:
             last = await api.company_backup_sender(token)
@@ -792,7 +650,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Input(type="hidden", name="operation_id", value=operation),
         Div(Label(t("migration.source_label"), For="export-source", cls="form-label"),
             Select(*(Option(s["display_name"], value=s["key"], selected=s["key"] == values.get("source"))
-                     for s in asked), id="export-source", name="source", cls="form-input"), cls="form-group"),
+                     for s in sources), id="export-source", name="source", cls="form-input"), cls="form-group"),
         field("client_name", "migration.export_request_client"),
         field("recipient", "migration.export_request_recipient", "email", "320"),
         field("firm_name", "company_backup.firm_label"),
@@ -800,7 +658,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Button(t("migration.export_request_send"), type="submit", cls="btn btn--secondary btn--full"),
         id="export-request-form", hx_post=f"{mode.base}/requests", hx_target="#export-requests",
         hx_swap="outerHTML", method="post", action=safe_url(f"{mode.base}/requests"), cls="auth-form",
-    ) if asked else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
+    ) if sources else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
     return html_response(Div(
         H3(t("migration.export_requests_title")),
         P(t("migration.export_requests_hint"), cls="form-hint"),
@@ -834,23 +692,16 @@ async def _send_request(request: Request, mode: WizardMode):
 
 
 async def _add_request_files(request: Request, mode: WizardMode):
-    """The client's files, added to the upload or to the draft already open; the upload
-    page shows them checked against the checklist."""
+    """The client's file, scanned as if it had been chosen on the upload page."""
     if (denied := await gate(request, mode)) is not None:
         return denied
     token, request_id = get_token(request), _request_id(request)
     if request_id is None:
         return await _source_page(request, mode, error=t("migration.export_request_not_found"))
     try:
-        rows = await api.migration_export_requests(token)
-        source = next((r.get("source") or "" for r in rows if r.get("id") == request_id), "")
-        result = await api.migration_add_export_request(token, request_id, request.cookies.get(DRAFT_COOKIE) or None)
+        result = await api.migration_add_export_request(token, request_id)
     except APIError as e:
         return await _source_page(request, mode, error=str(e.detail))
-    if "draft_token" in result:
-        resp = RedirectResponse(f"{mode.base}?{urlencode({'source': source, 'added': '1'})}", status_code=303)
-        _set_cookie(resp, DRAFT_COOKIE, result["draft_token"], mode, request)
-        return resp
     resp = RedirectResponse(f"{mode.base}/coverage", status_code=303)
     _set_scan_cookies(resp, result["scan_token"], "", mode, request)
     return resp
@@ -869,11 +720,11 @@ async def _revoke_request(request: Request, mode: WizardMode):
 
 
 # ---------------------------------------------------------------------------
-# Move requests: Celerp's team moves a client from the export set
+# Move requests: Celerp's team moves a client from the scanned file
 # ---------------------------------------------------------------------------
-# The owner sends the export set open on the upload page to Celerp's team, who move the
-# books and email back a company copy. The files are sent readable, so the panel says
-# who reads them and when they are deleted before anything is sent.
+# The owner sends the file scanned on the upload page to Celerp's team, who move the
+# books and email back a company copy. The file is sent readable, so the panel says
+# who reads it and when it is deleted before anything is sent.
 
 MOVE_REQUEST_FIELDS = ("operation_id", "firm_name", "client_name", "reply_to")
 _MOVE_BADGE = {"uploading": "badge--pending", "received": "badge--open", "in_progress": "badge--active",
@@ -978,15 +829,15 @@ async def _moves(request: Request, mode: WizardMode):
 
 
 async def _send_move(request: Request, mode: WizardMode):
-    """Send the export set open on this page; the API refuses an unfinished one with the
-    files still needed, so the button is always there to press."""
+    """Send the file scanned on this page; the API refuses with what to do when none is
+    open, so the button is always there to press."""
     if (denied := await gate(request, mode)) is not None:
         return denied
     form = await request.form()
     values = {k: str(form.get(k, "")).strip() for k in MOVE_REQUEST_FIELDS}
     try:
         await api.migration_send_move_request(
-            get_token(request), {**values, "draft_token": request.cookies.get(DRAFT_COOKIE) or ""})
+            get_token(request), {**values, "scan_token": request.cookies.get(SCAN_COOKIE) or ""})
     except APIError as e:
         # A retry keeps the same operation, so it continues the same request.
         return await _moves_panel(request, mode, values=values, error=str(e.detail), account=e.status == 428)
@@ -1077,19 +928,19 @@ async def _several(request: Request, mode: WizardMode, *, error: str | None = No
     if (denied := await gate(request, mode)) is not None:
         return denied
     sources, sources_error = await _sources()
-    # An export set is several files of one company, so it moves on its own.
-    single = [s for s in sources if len(s.get("artifacts", [])) == 1 and not s.get("checklist")]
-    extensions = sorted({ext for s in single for a in s["artifacts"] for ext in a.get("extensions", [])})
+    # A source Celerp reads by signing in has no file to upload; it is listed with that reason.
+    files = [s for s in sources if not s.get("fetched")]
     radios = [Label(Input(type="radio", name="source", value=key, checked=not key), Span(label),
                     cls="migration-source")
-              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in single]]
+              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in files]]
+    signed_in = [P(Strong(s["display_name"]), ": ", t("migration.err_xero_uploaded"), cls="form-hint")
+                 for s in sources if s.get("fetched")]
     upload = Form(
-        Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, cls="form-group",
+        Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, *signed_in, cls="form-group",
                  onchange="document.querySelectorAll('[data-export-help]').forEach(p => "
                           "p.hidden = !!event.target.value && p.dataset.exportHelp !== event.target.value)"),
         Div(Label(t("migration.files_label"), For="files", cls="form-label"),
-            Input(type="file", id="files", name="files", multiple=True,
-                  accept=",".join(extensions) if extensions else None, cls="form-input"),
+            Input(type="file", id="files", name="files", multiple=True, cls="form-input"),
             P(t("migration.several_files_hint"), cls="form-hint"), cls="form-group"),
         Div(Label(t("migration.prepared_by"), For="prepared_by", cls="form-label"),
             Input(type="text", id="prepared_by", name="prepared_by", cls="form-input"),
@@ -1204,7 +1055,8 @@ def _summary(scan: dict) -> FT:
     rows = [
         (t("migration.file"), f"{scan.get('file_name', '')} ({fmt_size(scan.get('size_bytes') or 0)})"),
         (t("label.company_name"), scan.get("company_name") or "--"),
-        (t("migration.base_currency"), scan.get("base_currency") or "--"),
+        (t("migration.base_currency"),
+         (_decisions(scan).get("mappings") or {}).get(_CURRENCY_QUESTION) or scan.get("base_currency") or "--"),
         (t("migration.period"), period),
         (t("migration.lock_date"), scan.get("lock_date") or "--"),
         (t("migration.currencies"), ", ".join(scan.get("currencies") or []) or "--"),
@@ -1222,7 +1074,7 @@ def _coverage_table(scan: dict) -> FT:
         Tbody(*[
             Tr(
                 Td(row.get("source_type", "")),
-                Td(str(row.get("count", 0)), cls="cell--number"),
+                Td(shown_count(row.get("count")), cls="cell--number"),
                 Td(_badge(_coverage_label(row.get("coverage_class", "unclassified")),
                           _COVERAGE_BADGE.get(row.get("coverage_class"), "badge--danger"))),
                 Td(row.get("note") or "--"),
@@ -1237,7 +1089,7 @@ def _issues(scan: dict) -> FT:
     warnings = scan.get("warnings") or []
     return Div(
         H3(t("migration.blocking_issues")),
-        Ul(*[Li(t("migration.blocker_line", type=b.get("source_type", ""), count=b.get("count", 0),
+        Ul(*[Li(t("migration.blocker_line", type=b.get("source_type", ""), count=shown_count(b.get("count")),
                    reason=b.get("reason", ""))) for b in blockers])
         if blockers else P(t("migration.no_blockers"), cls="form-hint"),
         Div(H3(t("migration.warnings")), Ul(*[Li(w) for w in warnings])) if warnings else "",
@@ -1301,12 +1153,18 @@ async def _coverage(request: Request, mode: WizardMode):
 # Step 3: mapping
 # ---------------------------------------------------------------------------
 
+# The scan's question key for the currency the books are kept in.
+_CURRENCY_QUESTION = "currency"
+
+
 def _mapping_control(question: dict, value: str) -> FT:
     name = f"mapping__{question['key']}"
-    options = list(question.get("options") or [])
+    # The currency question names each code, so typing "Baht" finds THB.
+    label = currency_label if question["key"] == _CURRENCY_QUESTION else str
+    options = [(o, label(o)) for o in question.get("options") or []]
     if len(options) > _SEARCHABLE_OVER:
         return searchable_select(name, options, value=value, aria_label=question.get("label", ""))
-    return Select(*[Option(o, value=o, selected=o == value) for o in options], name=name,
+    return Select(*[Option(text, value=o, selected=o == value) for o, text in options], name=name,
                   aria_label=question.get("label", ""), cls="form-input")
 
 
@@ -1396,6 +1254,9 @@ async def _save_decisions(request: Request, mode: WizardMode):
         if e.status == 410:
             return _expired(request, mode, str(e.detail))
         if errors := field_errors(e):
+            # A refused answer to a scan question belongs on Mapping, where the question is asked.
+            if errors.keys() & {q["key"] for q in scan.get("questions") or []}:
+                render = _mapping_page
             return render(request, mode, entry, errors=errors)
         return render(request, mode, entry, error=str(e.detail))
     if step == "coverage" and new_scan.get("questions"):
@@ -1617,7 +1478,8 @@ def _progress_fragment(run: dict) -> FT:
     polling = {"hx_get": f"/migrations/{run['id']}", "hx_trigger": "every 2s", "hx_swap": "outerHTML"} \
         if active else {}
     if run.get("preparing"):
-        # Preparing ends in the restart the notice below announces. Polls that fail
+        # Preparing ends in the restart the notice below announces (or asks the owner
+        # to perform when nothing can restart Celerp). Polls that fail
         # while the servers are down must not raise the shell's error alert: this
         # page has no in-page error box, and a native alert freezes the window so
         # it cannot follow the restart to the new servers.
@@ -1644,7 +1506,8 @@ def _progress_fragment(run: dict) -> FT:
                 for p in phases
             ]),
         ),
-        P(t("migration.preparing_notice"), cls="form-hint") if run.get("preparing") else "",
+        P(t("migration.restart_by_hand" if run.get("restart_by_hand") else "migration.preparing_notice"),
+          cls="form-hint") if run.get("preparing") else "",
         _error_block(run.get("error")),
         _run_actions(run),
         id="migration-progress",
@@ -1835,7 +1698,6 @@ def migrations_routes(app) -> None:
 def _register_wizard(app, mode: WizardMode) -> None:
     steps = (
         ("get", "", _choose_source), ("post", "/scan", _upload), ("post", "/sample", _sample),
-        ("post", "/check", _check), ("get", "/checklist", _printable_checklist),
         ("get", "/coverage", _coverage), ("get", "/mapping", _mapping),
         ("post", "/decisions", _save_decisions), ("get", "/review", _review), ("post", "/start", _start),
     )
@@ -1848,6 +1710,12 @@ def _register_wizard(app, mode: WizardMode) -> None:
                   ("get", "/several", _several), ("post", "/several", _upload_several),
                   ("post", "/several/{file_id}/open", _open_several),
                   ("post", "/several/{file_id}/remove", _remove_several))
+    if not mode.bootstrap:
+        # Before setup no user exists to own a Xero read; the source page says so.
+        steps += (("get", "/xero", _xero_snapshot_page), ("post", "/xero", _xero_snapshot_start),
+                  ("get", "/xero/{fetch_id}", _xero_snapshot_view), ("post", "/xero/{fetch_id}", _xero_snapshot_view),
+                  ("post", "/xero/{fetch_id}/confirm", _xero_snapshot_confirm),
+                  ("post", "/xero/{fetch_id}/stop", _xero_snapshot_stop))
     for method, suffix, handler in steps:
         getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "migrate"))
 
@@ -1876,6 +1744,8 @@ def _check_subject(row: dict) -> str:
     check, key = row.get("check", ""), row.get("key") or ""
     if row.get("label"):
         return row["label"]
+    if check == HISTORY_CHECK:
+        return t(key)
     if check == "document_status":
         doc_type, _, status = key.partition(":")
         state = _DOC_STATUS_KEYS.get(status)
@@ -1976,6 +1846,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
                      P(str(e.detail), cls="form-hint"), back_link(f"/migrations/{run_id}"))
     rows = recon.get("rows") or []
     failures = any(row.get("result") == "fail" for row in rows)
+    incomplete = _history_incomplete(rows)
     lock_date = run.get("lock_date")
     source = run.get("source_system") or ""
     if failures:
@@ -2009,6 +1880,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         Div(
             H3(t("migration.differences_title")),
             P(t("migration.differences_hint"), cls="form-hint"),
+            P(t("migration.history_incomplete_hint")) if incomplete else "",
             P(t("migration.differences_fix_later")),
             P(t("migration.differences_fix_source", source=source)),
             Form(Button(t("migration.check_again"), type="submit", cls="btn btn--secondary"),
@@ -2019,7 +1891,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         Form(_posting_accounts(roles, chosen or {}),
              Label(
                  Input(type="checkbox", name="reviewed_differences", value="true"),
-                 t("migration.review_differences"),
+                 t("migration.review_incomplete_history" if incomplete else "migration.review_differences"),
                  cls="form-label mt-md",
              ) if failures else "",
              Button(t("migration.finish"), type="submit", cls="btn btn--primary btn--full mt-md"),
@@ -2029,6 +1901,11 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         A(t("migration.discard"), href=f"/migrations/{run_id}/discard", cls="btn btn--outline btn--danger mt-lg"),
         back_link(f"/migrations/{run_id}"),
     )
+
+
+def _history_incomplete(rows: list[dict] | None) -> bool:
+    """Whether part of the source could not be read, so the history moved is incomplete."""
+    return any(row.get("check") == HISTORY_CHECK for row in rows or [])
 
 
 async def _complete_page(request: Request, run: dict):
@@ -2062,6 +1939,7 @@ async def _complete_page(request: Request, run: dict):
             Tbody(*[Tr(Td(_check_label(row)), Td(_figure(row, "celerp"), cls="cell--number"))
                     for row in totals]),
         ) if totals else "",
+        P(t("migration.history_incomplete_done"), cls="form-hint") if _history_incomplete(recon.get("rows")) else "",
         _xero_attachments_slot(run),
         await _saved_answers(run),
         pack,
@@ -2127,21 +2005,50 @@ def _xero_attachments_slot(run: dict) -> FT | str:
                hx_trigger="load", hx_swap="outerHTML")
 
 
-def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error: str | None = None,
-                            account: bool = False) -> Response:
-    """The Xero attachments section, swapped in place by every action on it and refreshed
-    every few seconds while a fetch is under way."""
-    base = f"/migrations/{run_id}/xero-attachments"
+@dataclass(frozen=True)
+class _XeroFetch:
+    """What differs between the two Xero fetches, the files attached after Finish and the
+    books read into a scan before it: the panel's id and the words on it. Everything else
+    is the one panel below."""
+    part: str  # the panel's id is xero-<part>
+    title: str
+    hint: str
+    start: str
+    retry: str
+    again: str
+    confirm_hint: str
+    confirm: str
+    stopped: str
+
+
+_ATTACHMENTS = _XeroFetch("attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
+                          "migration.xero_attachments_fetch", "migration.xero_attachments_retry",
+                          "migration.xero_attachments_again", "migration.xero_attachments_confirm_hint",
+                          "migration.xero_attachments_confirm", "migration.xero_attachments_stopped")
+_SNAPSHOT = _XeroFetch("snapshot", "migration.xero_snapshot_title", "migration.xero_snapshot_hint",
+                       "migration.xero_snapshot_connect", "migration.xero_snapshot_connect",
+                       "migration.xero_snapshot_connect", "migration.xero_snapshot_confirm_hint",
+                       "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped")
+
+
+def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: str, view_url: str,
+                progress: list, error: str | None = None, account: bool = False, include: str = "") -> FT:
+    """A Xero fetch, swapped in place by every action on it and refreshed every few seconds
+    while it is under way. ``start_url`` starts or restarts it, ``view_url`` shows it and
+    takes /confirm and /stop, each carrying the operation shown here so it acts on no other;
+    ``include`` names inputs every request carries (the sign-in of a login with no company)."""
     status = fetch.get("status") or "none"
-    swap = {"hx_target": "#xero-attachments", "hx_swap": "outerHTML"}
-    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0),
-              "organisation": fetch.get("organisation") or "Xero"}
-    stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{base}/stop",
-                  cls="btn btn--secondary btn--sm", **swap)
+    panel_id = f"xero-{kind.part}"
+    swap = {"hx_target": f"#{panel_id}", "hx_swap": "outerHTML", **({"hx_include": include} if include else {})}
+    reviewed = {"hx_vals": hx_vals({"operation_id": fetch.get("operation_id") or ""})}
+    organisation = fetch.get("organisation") or "Xero"
+    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0), "organisation": organisation}
+    stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{view_url}/stop",
+                  cls="btn btn--secondary btn--sm", **swap, **reviewed)
 
     def start(label: str) -> FT:
         return Form(Button(t(label), type="submit", cls="btn btn--secondary btn--full"),
-                    id="xero-attachments-form", hx_post=base, method="post", action=base, **swap)
+                    id=f"{panel_id}-form", hx_post=start_url, method="post", action=safe_url(start_url), **swap)
 
     if status == "signing_in":
         url = fetch.get("authorize_url") or ""
@@ -2152,34 +2059,44 @@ def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error
                            **{"data-copy": "", "data-copy-text": url}) if url else "",
                     stop, cls="form-actions")]
     elif status == "confirming":
-        body = [P(t("migration.xero_attachments_confirm_hint", **counts)),
-                Div(Button(t("migration.xero_attachments_confirm"), type="button", hx_post=f"{base}/confirm",
-                           cls="btn btn--primary btn--sm", **swap),
-                    Button(t("migration.xero_attachments_other_org"), type="button", hx_post=base,
+        body = [P(t(kind.confirm_hint, **counts)),
+                Div(Button(t(kind.confirm), type="button", hx_post=f"{view_url}/confirm",
+                           cls="btn btn--primary btn--sm", **swap, **reviewed),
+                    Button(t("migration.xero_attachments_other_org"), type="button", hx_post=start_url,
                            cls="btn btn--secondary btn--sm", **swap),
                     stop, cls="form-actions")]
     elif status in ("fetching", "waiting"):
         body = [flash(fetch["error"], "warning") if status == "waiting" and fetch.get("error") else "",
-                P(t("migration.xero_attachments_progress", **counts)), stop]
+                *progress, stop]
     elif status == "done":
-        body = [P(t("migration.xero_attachments_done", **counts), cls="flash flash--success"),
-                start("migration.xero_attachments_again")]
+        body = [P(t("migration.xero_attachments_done", **counts), cls="flash flash--success"), start(kind.again)]
     elif status == "stopped":
-        body = [P(t("migration.xero_attachments_stopped", **counts)), start("migration.xero_attachments_again")]
+        body = [P(t(kind.stopped, **counts)), start(kind.again)]
     elif status == "failed":
-        body = [flash(fetch.get("error") or t("migration.xero_att_ended")), start("migration.xero_attachments_retry")]
+        body = [flash(fetch.get("error") or t("migration.xero_att_ended")), start(kind.retry)]
     else:
-        body = [start("migration.xero_attachments_fetch")]
-    unmatched = fetch.get("unmatched") or []
-    message = account_panel(get_lang(request), next_action="xero-attachments") if account \
+        body = [start(kind.start)]
+    message = account_panel(get_lang(request), next_action=panel_id) if account \
         else (flash(error) if error else "")
-    polling = {"hx_get": base, "hx_trigger": "every 5s", "hx_swap": "outerHTML"} if status in _XERO_LIVE else {}
-    return html_response(Div(
-        H3(t("migration.xero_attachments_title")),
-        P(t("migration.xero_attachments_hint"), cls="form-hint"),
-        message,
-        *body,
-        Div(
+    # A poll carrying a sign-in is a POST: a query string would leak the password.
+    poll = {"hx_post": view_url, "hx_include": include} if include else {"hx_get": view_url}
+    polling = {**poll, "hx_trigger": "every 5s", "hx_swap": "outerHTML"} if status in _XERO_LIVE else {}
+    return Div(H3(t(kind.title)), P(t(kind.hint), cls="form-hint"), message, *body,
+               id=panel_id, cls="export-requests mt-md", **polling)
+
+
+def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error: str | None = None,
+                            account: bool = False) -> Response:
+    """The Xero attachments section of a Xero migration's result pages, with the files the
+    fetch could not attach and why."""
+    base = f"/migrations/{run_id}/xero-attachments"
+    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0),
+              "organisation": fetch.get("organisation") or "Xero"}
+    panel = _xero_panel(request, _ATTACHMENTS, fetch, start_url=base, view_url=base,
+                        progress=[P(t("migration.xero_attachments_progress", **counts))], error=error, account=account)
+    unmatched = fetch.get("unmatched") or []
+    if unmatched:
+        panel.children = (*panel.children, Div(
             H4(t("migration.xero_attachments_not_attached")),
             wizard_table(
                 Thead(Tr(Th(t("migration.xero_attachments_document")), Th(t("migration.xero_attachments_contact")),
@@ -2190,17 +2107,18 @@ def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error
                         for row in unmatched)),
             ),
             cls="mt-md",
-        ) if unmatched else "",
-        id="xero-attachments", cls="export-requests mt-md", **polling,
-    ))
+        ))
+    return html_response(panel)
 
 
 async def _xero_attachments(request: Request, run_id: str, action: str = "") -> Response:
     token = get_token(request)
     error, account = None, False
     if action:
+        operation = str((await request.form()).get("operation_id", ""))
         try:
-            return _xero_attachments_panel(request, run_id, await api.migration_xero_attachments(token, run_id, action))
+            return _xero_attachments_panel(request, run_id,
+                                           await api.migration_xero_attachments(token, run_id, action, operation))
         except APIError as e:
             error, account = str(e.detail), e.status == 428
     try:
@@ -2208,6 +2126,85 @@ async def _xero_attachments(request: Request, run_id: str, action: str = "") -> 
     except APIError as e:
         fetch, error = {}, error or str(e.detail)
     return _xero_attachments_panel(request, run_id, fetch, error=error, account=account)
+
+
+# ── Xero: the books read by signing in ──────────────────────────────────────
+# Xero has no file to upload: the source step opens this panel, the sign-in reads the
+# books page by page into a scan, and the finished read moves on to Coverage with that
+# scan. A login with no company signs every request with its email and password, which
+# stay in the page's fields and are never sent back.
+
+_SIGN_IN_ID = "xero-sign-in"
+
+
+def _snapshot_panel(request: Request, mode: WizardMode, fetch: dict, *, error: str | None = None,
+                    account: bool = False) -> FT:
+    base = f"{mode.base}/xero"
+    view = f"{base}/{fetch['fetch_id']}" if fetch.get("fetch_id") else base
+    progress = [P(t("migration.xero_snapshot_reading", organisation=fetch.get("organisation") or "Xero")),
+                Ul(*(Li(t("migration.xero_snapshot_pages", resource=resource, pages=pages))
+                     for resource, pages in (fetch.get("pages") or {}).items()))]
+    if fetch.get("status") == "failed" and fetch.get("next_action") == "sign_in" and not mode.start_company:
+        account = True
+    return _xero_panel(request, _SNAPSHOT, fetch, start_url=base, view_url=view, progress=progress,
+                       error=error, account=account, include=f"#{_SIGN_IN_ID}" if mode.start_company else "")
+
+
+async def _xero_snapshot_page(request: Request, mode: WizardMode):
+    if (denied := await gate(request, mode)) is not None:
+        return denied
+    return wizard_page(
+        request,
+        _steps(1),
+        auth_header(t("migration.title"), t("migration.source_subtitle")),
+        Div(*sign_in_fields(), id=_SIGN_IN_ID) if mode.start_company else "",
+        _snapshot_panel(request, mode, {}),
+        back_link(f"{mode.base}?source=xero"),
+    )
+
+
+async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Response:
+    """Start, show, confirm or stop the read; a finished read opens Coverage with its scan."""
+    if (denied := await gate(request, mode)) is not None:
+        return denied
+    fetch_id = request.path_params.get("fetch_id", "")
+    form = await request.form()
+    credentials = _credentials(form) if mode.start_company else None
+    if mode.start_company and credentials is None:
+        return html_response(_snapshot_panel(request, mode, {}, error=t("auth.email_password_required")))
+    token = api_token(request, mode)
+    error, account, fetch = None, False, {}
+    try:
+        fetch = await api.migration_xero_snapshot(token, fetch_id, action, str(form.get("operation_id", "")),
+                                                  credentials=credentials)
+    except APIError as e:
+        error, account = str(e.detail), e.status == 428 and not mode.start_company
+        if fetch_id and action:
+            try:
+                fetch = await api.migration_xero_snapshot(token, fetch_id, credentials=credentials)
+            except APIError:
+                pass  # the refusal above is the message; the panel offers a fresh start
+    if fetch.get("status") == "done" and fetch.get("scan_token"):
+        resp = Response(headers={"HX-Redirect": f"{mode.base}/coverage"})
+        _set_scan_cookies(resp, fetch["scan_token"], "", mode, request, credentials[0] if credentials else "")
+        return resp
+    return html_response(_snapshot_panel(request, mode, fetch, error=error, account=account))
+
+
+async def _xero_snapshot_start(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "")
+
+
+async def _xero_snapshot_view(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "")
+
+
+async def _xero_snapshot_confirm(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "confirm")
+
+
+async def _xero_snapshot_stop(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "stop")
 
 
 def _discard_page(request: Request, run: dict, error: str | None = None):

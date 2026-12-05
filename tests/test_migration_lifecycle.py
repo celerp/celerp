@@ -19,6 +19,7 @@ from sqlalchemy import select, text
 from fixtures.manager_io.support import BASIC, FX, artifact
 from migration_support import (
     RUN_ROUTES,
+    run_route,
     creator_run,
     auth,
     count,
@@ -67,12 +68,12 @@ def _scan_json(env, scan_token):
 
 async def _scan_session(spec=None):
     from celerp.services import migration_scan_store as store
-    return await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=("user", uuid.uuid4()))
+    return await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
 
 
 async def _manager_scan(path):
     from celerp.services import migration_scan_store as store
-    return await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=("user", uuid.uuid4()))
+    return await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
 
 
 def _field_errors(call):
@@ -236,7 +237,7 @@ async def test_migration_run_company_isolation(client, session, migration_env):
     # Another owner of the creator's working company cannot see or touch the run.
     co_owner_token = await _member_token(session, admin_company_id, "owner", "co-owner@example.com")
     for method, path in RUN_ROUTES:
-        r = await getattr(client, method)(f"/migrations/{run_id}{path}", headers=auth(co_owner_token))
+        r = await run_route(client, method, f"/migrations/{run_id}{path}", auth(co_owner_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     run = await session.get(MigrationRun, uuid.UUID(run_id))
     await session.refresh(run)
@@ -259,7 +260,7 @@ async def test_migration_run_company_isolation(client, session, migration_env):
     await session.commit()
     member_token = await _member_token(session, run.company_id, "admin", "member@example.com")
     for method, path in RUN_ROUTES:
-        r = await getattr(client, method)(f"/migrations/{run_id}{path}", headers=auth(member_token))
+        r = await run_route(client, method, f"/migrations/{run_id}{path}", auth(member_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     assert (await client.get(f"/migrations/{run_id}", headers=auth(admin_token))).status_code == 200
     r = await client.get(f"/migrations/{run_id}/reconciliation", headers=auth(admin_token))
@@ -562,6 +563,70 @@ async def test_discard_staged_company_is_complete_or_noop(real_client, real_engi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other_company", [False, True], ids=["removed", "kept"])
+async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(real_client, real_engine,
+                                                                                migration_env, monkeypatch,
+                                                                                other_company):
+    """The owner removed by a first-run discard had a Xero read of its own and one started in
+    the discarded company, each with pages stored: the login is gone with its read, each read's
+    access is closed at the relay once the discard committed and the pages each stored are
+    deleted. An owner kept by another company keeps its own read, its access and its pages."""
+    import httpx
+    from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.services import cloud_entitlement
+    from celerp.services import migration_scan_store as store
+
+    held = {"snap-1": "connected", "snap-2": "connected"}
+
+    async def request(method, path, **_kw):
+        held[path.rsplit("/", 1)[1]] = "closed"
+        return httpx.Response(200, json={"status": "closed"})
+
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
+    r = await scan_upload(real_client, fake_bytes())
+    scan_token = r.json()["scan_token"]
+    assert (await save_decisions(real_client, scan_token)).status_code == 200
+    r = await real_client.post("/migrations/bootstrap/start", json={
+        "scan_token": scan_token, "company_name": "Moved Co", "timezone": "UTC", "name": "Owner",
+        "email": "owner@example.com", "password": "ownerpw123"})
+    assert r.status_code == 201, r.text
+    token, run_id = r.json()["access_token"], r.json()["run_id"]
+    run = await load_run(real_engine, uuid.UUID(run_id))
+    owner_id = run.created_by_user_id
+
+    def stored(company_id) -> str:
+        scan_owner = store.company_owner(owner_id, company_id)
+        scan = store.reserve(scan_owner)
+        store.write_part(scan, "page-1", [b"{}"], owner=scan_owner)
+        return scan
+    own_scan, company_scan = stored(uuid.uuid4()), stored(run.company_id)
+    async with maker(real_engine)() as s:
+        s.add(MigrationAttachmentFetch(job="snapshot", started_by_user_id=owner_id, operation_id=uuid.uuid4(),
+                                       status="done", cloud_id="snap-1", organisation="Demo Books", progress={},
+                                       scan_token=own_scan))
+        s.add(MigrationAttachmentFetch(job="snapshot", started_by_user_id=owner_id, operation_id=uuid.uuid4(),
+                                       started_in_company_id=run.company_id, status="fetching", cloud_id="snap-2",
+                                       organisation="Demo Books", progress={}, scan_token=company_scan))
+        await s.commit()
+
+    if other_company:
+        from celerp.models.company import User
+        from celerp.services.provisioning import provision_additional_company
+        async with maker(real_engine)() as s:
+            await provision_additional_company(s, user=await s.get(User, owner_id), company_name="Second Co")
+            await s.commit()
+
+    r = await real_client.post(f"/migrations/{run_id}/discard", headers=auth(token))
+    assert r.status_code == 200 and r.json() == {"redirect": "/" if other_company else "/setup"}, r.text
+    assert await count(real_engine, "users") == int(other_company)
+    assert await count(real_engine, "migration_attachment_fetches") == int(other_company)
+    # asked once the discard committed
+    assert held == {"snap-1": "connected" if other_company else "closed", "snap-2": "closed"}
+    assert (store._scans_root() / own_scan).exists() == other_company
+    assert not (store._scans_root() / company_scan).exists()
+
+
+@pytest.mark.asyncio
 async def test_reconciliation_provider_failure_blocks_finalize(real_engine, migration_env, monkeypatch):
     from celerp.models.company import Company
     from celerp.services import migrations
@@ -685,6 +750,39 @@ async def test_reviewed_differences_can_finish_but_unreviewed_cannot(real_engine
     async with maker(real_engine)() as s:
         company = await s.get(Company, company_id)
         assert company.is_active is True and company.is_migration_staged is False
+
+
+@pytest.mark.asyncio
+async def test_unread_history_fails_verification_and_finishes_only_when_accepted(real_engine, migration_env):
+    """Every figure ties, yet part of the source was not read: the report fails a history check
+    for it, finishing needs the explicit review, and the pack records it as incomplete."""
+    from celerp.models.company import User
+    from celerp.services import migrations
+    from celerp.services.migrations import MigrationError
+    from migration_support import posting_choices_from
+    from celerp.services.posting_readiness import readiness
+
+    run_id, company_id, _ = await staged_run(
+        real_engine, spec=fake_spec(unread={"migration.qbd_unread_pages_label": 2}), email="unread@example.com")
+    await migrations.run_migration(run_id)
+    run = await load_run(real_engine, run_id)
+    assert run.status == "ready_to_finalize", run.error_summary
+    history = [r for r in run.reconciliation["rows"] if r["check"] == "history_complete"]
+    assert [(r["key"], r["result"]) for r in history] == [("migration.qbd_unread_pages_label", "fail")]
+    assert run.reconciliation["blockers"] == 1 and migrations.reviewable_differences(run.reconciliation)
+    assert all(r["result"] == "pass" for r in run.reconciliation["rows"] if r["check"] != "history_complete")
+
+    with pytest.raises(MigrationError) as denied:
+        await _finalize(real_engine, run_id)
+    assert denied.value.detail == t("migration.err_review_differences", "en")
+    async with maker(real_engine)() as s:
+        choices = posting_choices_from(await readiness(s, company_id) or [])
+        run = await creator_run(s, run_id)
+        await migrations.finalize(s, run, choices, reviewed_by=await s.get(User, run.created_by_user_id))
+    finished = await load_run(real_engine, run_id)
+    assert finished.status == "completed" and finished.reconciliation["reviewed_differences"]
+    pack = migrations.reconciliation_pack_csv(finished)
+    assert "history_complete,migration.qbd_unread_pages_label" in pack and "history moved is incomplete" in pack
 
 
 @pytest.mark.asyncio

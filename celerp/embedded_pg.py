@@ -21,12 +21,19 @@ server is already reachable — an existing server always wins.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+import re
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 
+from celerp.file_lock import lock_exclusive
 from celerp.json_text import SYNC_TEXT
+
+_log = logging.getLogger(__name__)
 
 # Name of the application database created inside the embedded cluster. The
 # cluster's bootstrap superuser is `postgres`; the app connects as that user
@@ -125,9 +132,11 @@ def _win_port(pgdata: Path) -> int:
 
 # pg_ctl waits up to 60s itself; this bounds a tool that never returns.
 _TOOL_TIMEOUT = 180
+# initdb writes and syncs a whole cluster, which takes minutes on a slow disk under a virus scanner.
+_INITDB_TIMEOUT = 1200
 
 
-def _exec(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
+def _exec(cmd: list[str], cwd: str | None = None, timeout: int = _TOOL_TIMEOUT) -> subprocess.CompletedProcess:
     """Run a PostgreSQL tool, output through files rather than pipes.
 
     `pg_ctl start` leaves the server running, and on Windows the server
@@ -138,18 +147,19 @@ def _exec(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess
             tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
         try:
             r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                               env=_env(), cwd=cwd, timeout=_TOOL_TIMEOUT)
+                               env=_env(), cwd=cwd, timeout=timeout)
             code = r.returncode
         except subprocess.TimeoutExpired:
             code = -1
-            err.write(f"\ndid not finish within {_TOOL_TIMEOUT}s")
+            err.write(f"\ndid not finish within {timeout}s")
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(cmd, code, out.read(), err.read())
 
 
-def _run(cmd: list[str], fail_hint: str, cwd: str | None = None) -> subprocess.CompletedProcess:
-    r = _exec(cmd, cwd=cwd)
+def _run(cmd: list[str], fail_hint: str, cwd: str | None = None,
+         timeout: int = _TOOL_TIMEOUT) -> subprocess.CompletedProcess:
+    r = _exec(cmd, cwd=cwd, timeout=timeout)
     if r.returncode:
         raise RuntimeError(
             f"{fail_hint} (rc={r.returncode})\n"
@@ -169,13 +179,196 @@ def _initdb(pgdata: Path) -> None:
     # Relative single-component -D with cwd at the parent: initdb then creates
     # exactly one directory and never walks the ancestor chain, which
     # misfires on some Windows environments (GitHub runners error "File
-    # exists" on existing intermediates).
+    # exists" on existing intermediates). initdb creates the leaf itself:
+    # pre-creating it trips the same walk ("could not create directory ...").
     _run(
         [_tool("initdb"), "-D", pgdata.name, "-U", "postgres", "-A", "trust",
          "-E", "UTF8", "--locale-provider=libc"],
         "embedded PostgreSQL initdb failed",
         cwd=str(pgdata.parent),
+        timeout=_INITDB_TIMEOUT,
     )
+
+
+# The postgres database's fixed OID (PostgreSQL 15 on); initdb creates it last, and app databases
+# get OIDs from 16384 up.
+_POSTGRES_DB = "5"
+_FIRST_USER_OID = 16384
+
+
+class ClusterSetupRefused(RuntimeError):
+    """The start stops before setting up the database, every file kept, saying why and what to do
+    in the reader's language (`error.<key>` with the folder)."""
+
+    def __init__(self, key: str, folder: Path) -> None:
+        from ui.i18n import t
+
+        super().__init__(t(f"error.{key}", folder=str(folder)))
+        self.folder = folder
+
+
+class DataDirUnreadable(ClusterSetupRefused):
+    """The database folder cannot be read, so whether it holds data is unknown."""
+
+    def __init__(self, pgdata: Path) -> None:
+        super().__init__("database_folder_unreadable", pgdata)
+        self.pgdata = pgdata
+
+
+def _holds_cluster(pgdata: Path) -> bool:
+    """`pgdata` holds a cluster initdb finished, or one with an app database in it. Only a base/
+    that does not exist means no cluster: any other error reading it, or a base/ link to a folder
+    that is missing (a disk not mounted), raises DataDirUnreadable, so a folder that may hold data is never
+    cleared. The same rule as electron/cluster-setup.js holdsCluster; in addition a data folder
+    that is itself a link to a missing folder raises, so a setup never replaces that link."""
+    base = pgdata / "base"
+    try:
+        names = [p.name for p in base.iterdir()]
+    except FileNotFoundError as exc:
+        if base.is_symlink() or (pgdata.is_symlink() and not pgdata.exists()):
+            raise DataDirUnreadable(pgdata) from exc
+        return False
+    except OSError as exc:
+        raise DataDirUnreadable(pgdata) from exc
+    return _POSTGRES_DB in names or any(n.isdigit() and int(n) >= _FIRST_USER_OID for n in names)
+
+
+# Every name initdb writes at the top of a data folder (electron/cluster-setup.js INITDB_ENTRY),
+# plus the log and the Windows port file an earlier release's start wrote into a cluster its
+# initdb left unfinished.
+_INITDB_ENTRY = re.compile(
+    r"(PG_VERSION|base|global|pg_[a-z_]+(\.conf)?|postgresql(\.auto)?\.conf|postmaster\.(opts|pid)"
+    r"|server\.log|celerp\.port)"
+)
+
+
+def _only_cut_off_setup(pgdata: Path) -> bool:
+    """`pgdata` holds only names an initdb cut off inside it leaves: no database, no other file.
+    What those names hold cannot be told apart from data, so such a folder is moved aside whole
+    (_move_aside), never deleted."""
+    if _holds_cluster(pgdata):
+        return False
+    try:
+        names = os.listdir(pgdata)
+    except OSError as exc:
+        raise DataDirUnreadable(pgdata) from exc
+    return all(_INITDB_ENTRY.fullmatch(n) for n in names)
+
+
+def _take_setup_lock(lock: Path, pgdata: Path) -> int:
+    """Hold the setup lock: an operating-system lock on `lock`, held until the returned descriptor
+    is closed or this process ends, however it ends. A start that was stopped never leaves a hold
+    behind, so the file is never judged stale or removed. Raise when another start holds it."""
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+    if not lock_exclusive(fd, wait=False):
+        os.close(fd)
+        raise ClusterSetupRefused("database_setup_busy", pgdata)
+    return fd
+
+
+def _identity(folder: Path) -> str:
+    st = folder.stat()
+    return f"{st.st_dev}:{st.st_ino}"
+
+
+def _clear_own_staging(staging: Path, owner: Path) -> None:
+    """Remove a setup folder an earlier start left, only when it is the folder this code made (its
+    identity and token match the owner file) or it is empty. Anything else stops the start."""
+    import shutil
+
+    if not staging.exists() and not staging.is_symlink():
+        return
+    try:
+        recorded = owner.read_text().strip()
+    except FileNotFoundError:
+        recorded = ""
+    if staging.is_dir() and not staging.is_symlink():
+        marker = staging / _SETUP_MARKER
+        token = marker.read_text().strip() if marker.is_file() else ""
+        if recorded and token and recorded == f"{_identity(staging)}:{token}":
+            shutil.rmtree(staging)
+            return
+        if not any(staging.iterdir()):
+            staging.rmdir()
+            return
+    raise ClusterSetupRefused("database_setup_folder_foreign", staging)
+
+
+_SETUP_MARKER = ".celerp-setup"
+
+
+def _move_aside(config_dir: Path, pgdata: Path) -> Path | None:
+    """Clear `pgdata` for the new cluster without deleting anything in it: an empty folder is
+    removed, any other is moved whole into a new folder under `<pgdata>-quarantine` beside it,
+    which is returned so the user can be told where it went."""
+    _stop_postmaster(config_dir, pgdata)
+    if not any(pgdata.iterdir()):
+        pgdata.rmdir()
+        return None
+    root = pgdata.with_name(pgdata.name + "-quarantine")
+    root.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved, n = root / stamp, 1
+    while moved.exists() or moved.is_symlink():
+        n += 1
+        moved = root / f"{stamp}-{n}"
+    os.rename(pgdata, moved)
+    return moved
+
+
+def _build_cluster(config_dir: Path, pgdata: Path, tell: Callable[[str], None]) -> None:
+    """Build the cluster in a setup folder beside `pgdata` and move it into place only once initdb
+    finished, so a cut-off initdb never leaves a cluster a later start boots. The same steps as
+    electron/cluster-setup.js initialiseClusterOnce: a lock keeps two starts from setting up at
+    once; the setup folder is created here and its identity recorded before initdb writes, so a
+    folder found later is deleted only if it is this one; a data folder is replaced only when it
+    holds nothing but what a cut-off initdb left, and then it is moved aside whole (`tell` is given
+    where), never deleted. Anything else stops the start, files kept."""
+    import secrets
+    import shutil
+
+    staging = pgdata.with_name(pgdata.name + "-initdb")
+    owner = staging.with_name(staging.name + ".owner")
+    held = _take_setup_lock(staging.with_name(staging.name + ".lock"), pgdata)
+    try:
+        # Another start may have finished the setup while this one waited for the lock.
+        if _holds_cluster(pgdata):
+            return
+        if pgdata.exists() and not _only_cut_off_setup(pgdata):
+            raise ClusterSetupRefused("database_folder_not_a_cluster", pgdata)
+        _clear_own_staging(staging, owner)
+        staging.mkdir()
+        try:
+            token = secrets.token_hex(16)
+            (staging / _SETUP_MARKER).write_text(token)
+            fd = os.open(owner, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, f"{_identity(staging)}:{token}\n".encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            # initdb creates the leaf itself under a single-component name (see _initdb).
+            built = staging / pgdata.name
+            _initdb(built)
+            # No OS renames onto a folder holding files, so what a cut-off setup left is moved
+            # aside first, checked again here: a folder that gained a database is kept.
+            if pgdata.exists():
+                if not _only_cut_off_setup(pgdata):
+                    return
+                moved = _move_aside(config_dir, pgdata)
+                if moved:
+                    from ui.i18n import t
+
+                    tell(t("notice.database_folder_moved", folder=str(pgdata), moved=str(moved)))
+            os.replace(built, pgdata)
+        finally:
+            # The owner file goes only with its folder, so a folder not fully removed is still
+            # known as this code's on the next start.
+            shutil.rmtree(staging, ignore_errors=True)
+            if not staging.exists():
+                owner.unlink(missing_ok=True)
+    finally:
+        os.close(held)
 
 
 def _start(pgdata: Path) -> tuple[str, int | None]:
@@ -264,14 +457,16 @@ def _ensure_app_database(host: str, port: int | None) -> None:
 # ── public lifecycle ──────────────────────────────────────────────────────────
 
 
-def ensure_cluster(config_dir: Path, *, own: bool = False) -> str:
+def ensure_cluster(config_dir: Path, *, own: bool = False,
+                   tell: Callable[[str], None] = _log.warning) -> str:
     """Boot the embedded cluster (initdb on first run, start if stopped) and
     ensure the app database exists. Returns an asyncpg connection URI.
 
     Idempotent: safe to call from every DB-touching CLI command. Postgres itself
     recovers stale postmaster.pid files from crashed processes on start. `own`
     stops the cluster at exit even when it was already running, so the server
-    process takes over one left behind by a server that crashed.
+    process takes over one left behind by a server that crashed. `tell` is given what the user
+    must know about the setup (where an unrecognised data folder was moved).
     """
     config_dir = Path(config_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -281,11 +476,8 @@ def ensure_cluster(config_dir: Path, *, own: bool = False) -> str:
     config_dir = config_dir.resolve()
     pgdata = pgdata_dir(config_dir)
 
-    if not (pgdata / "PG_VERSION").exists():
-        # Let initdb create the pgdata leaf itself (its parent exists above).
-        # Pre-creating it trips Windows initdb's ancestor walk ("could not
-        # create directory ...: File exists").
-        _initdb(pgdata)
+    if not _holds_cluster(pgdata):
+        _build_cluster(config_dir, pgdata, tell)
     host, port = _start(pgdata)
     if own:
         _own(pgdata)
@@ -319,13 +511,19 @@ def wipe(config_dir: Path) -> None:
     pgdata = pgdata_dir(config_dir)
     if not pgdata.exists():
         return
+    _stop_postmaster(config_dir, pgdata)
+    if pgdata.exists():
+        shutil.rmtree(pgdata, ignore_errors=True)
+
+
+def _stop_postmaster(config_dir: Path, pgdata: Path) -> None:
+    """Stop whatever postmaster runs in `pgdata` (best-effort), so the folder can be moved or removed."""
     try:
         stop_cluster(config_dir)
     except Exception:
         pass
     if pgdata.exists():
         _force_stop_postmaster(pgdata)
-        shutil.rmtree(pgdata, ignore_errors=True)
 
 
 def _force_stop_postmaster(pgdata: Path) -> None:

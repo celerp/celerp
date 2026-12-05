@@ -57,6 +57,7 @@ _NEXT_RES = (
     re.compile(r"^export-send$"),
     re.compile(r"^move-send$"),
     re.compile(r"^xero-attachments$"),
+    re.compile(r"^xero-snapshot$"),
     re.compile(r"^ai$"),
 )
 
@@ -72,6 +73,7 @@ _GATE_BENEFIT_KEYS = {
     "export-send": "account.gate_export_send_benefit",
     "move-send": "account.gate_move_send_benefit",
     "xero-attachments": "account.gate_xero_attachments_benefit",
+    "xero-snapshot": "account.gate_xero_snapshot_benefit",
     "ai": "ai.free_questions_included",
 }
 
@@ -83,7 +85,8 @@ _GATE_BENEFIT_COUNTS = {"doc-send": "free_email_quota", "ai": "free_ai_questions
 # again reuses what was staged, so the copy is never re-exported, the client gets one
 # email with one link, Celerp's team gets one move request, and a Xero sign-in keeps its link.
 _RESUBMIT_FORMS = {"copy-send": "copy-send-form", "export-send": "export-request-form",
-                   "move-send": "move-request-form", "xero-attachments": "xero-attachments-form"}
+                   "move-send": "move-request-form", "xero-attachments": "xero-attachments-form",
+                   "xero-snapshot": "xero-snapshot-form"}
 
 
 def _next_from(value: str | None) -> str | None:

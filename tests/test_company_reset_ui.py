@@ -169,3 +169,21 @@ async def test_start_company_explains_when_someone_else_is_signed_in(ui, real_en
     page = _page(r)
     assert r.status_code == 200 and t("auth.direct_connection_gate_body") in page
     assert "direct_connection_limit" not in page
+
+
+async def test_the_confirm_step_names_the_open_xero_reads_the_reset_ends(ui, real_engine, monkeypatch):
+    """Before anything is deleted the dialog says which open Xero reads the reset ends and
+    who started them; with none it says nothing extra."""
+    import ui.api_client as api
+    from ui.routes.settings import _company_reset_card
+    assert 'hx-get="/settings/company/reset-preview"' in to_xml(_company_reset_card("Harbor Goods Ltd"))
+    shared = await owner(real_engine)
+    a = await company(real_engine, shared, "Harbor Goods Ltd", "alpha")
+    ui.cookies.set("celerp_token", await token(real_engine, shared, a))
+    assert (await ui.get("/settings/company/reset-preview")).text == ""
+
+    async def two(_token):
+        return {"open_xero_reads": [{"started_by": "Ann", "count": 1}, {"started_by": "Ben", "count": 1}]}
+    monkeypatch.setattr(api, "reset_preview", two)
+    assert t("settings.company_reset_ends_xero_reads", count=2, users="Ann, Ben") in (
+        await ui.get("/settings/company/reset-preview")).text

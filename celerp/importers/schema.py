@@ -386,11 +386,6 @@ class DocumentType(StrEnum):
     DEBIT_NOTE = "debit_note"
 
 
-# How every adapter reports a debit note: the docs sink has no debit note document.
-DEBIT_NOTE_NOTE = ("Posted as a journal on the bill it notes and applied to that bill; Celerp has no debit note "
-                   "document.")
-
-
 class CIFLineTax(BaseModel):
     """One tax on a document line, posting `amount` to `tax_account_external_id`."""
     tax_code_external_id: str | None = None
@@ -550,10 +545,15 @@ class CoverageClass(StrEnum):
 class CIFCoverageEntry(BaseModel):
     """How one source object type is carried into Celerp."""
     source_type: NonEmptyStr
-    count: Annotated[int, Field(ge=0)]
+    count: Annotated[int, Field(ge=0)] | None  # None: the source did not let these records be counted
     coverage_class: CoverageClass
     target: str | None = None                 # Celerp entity type it maps to
     note: str | None = None
+
+
+def shown_count(count: int | None) -> str:
+    """A coverage count as written for a person: "--" when the source did not let it be counted."""
+    return "--" if count is None else str(count)
 
 
 class ToleranceKind(StrEnum):
@@ -612,7 +612,7 @@ class ReconciliationExpectation(BaseModel):
     measure: ReconciliationMeasure
     key: str = ""                             # account, contact, item/location, doc type, ...
     currency: str | None = None
-    expected: CIFDecimal
+    expected: CIFDecimal | None               # None: the source does not state this figure
     tolerance: CIFTolerance
     label: str = ""                           # display only: the source's own name for the keyed record
     credit_normal: bool = False               # display only: a credit balance is this figure's normal side
@@ -621,6 +621,14 @@ class ReconciliationExpectation(BaseModel):
 class ReconciliationExpectations(BaseModel):
     """Source-side expectations computed directly from the source, independent of CIF conversion."""
     expectations: list[ReconciliationExpectation] = Field(default_factory=list)
+    # What the source holds that could not be read, by the name it goes by (a record name or the
+    # message key naming it) -> how many, None when it cannot be counted. The history moved is
+    # incomplete whenever this holds anything, however the balances compare.
+    unread: dict[str, int | None] = Field(default_factory=dict)
+
+
+# The check each unread part of a source fails in the verification report.
+HISTORY_CHECK = "history_complete"
 
 
 # ── Migration bundle and manifest ──────────────────────────────────────────────
@@ -640,6 +648,14 @@ class CIFImportBundle(BaseModel):
     journals: list[CIFJournalEntry] = Field(default_factory=list)
     inventory_adjustments: list[CIFInventoryAdjustment] = Field(default_factory=list)
     attachments: list[CIFAttachment] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def notes_after_what_they_apply_to(self) -> "CIFImportBundle":
+        """A note applies to documents that are already written and posted, whatever their dates
+        and however the documents fall into batches: every document that applies to others is
+        written after every one that does not (a stable order otherwise)."""
+        self.documents = sorted(self.documents, key=lambda d: bool(d.metadata.get("applications")))
+        return self
 
     def source_records(self) -> list[CIFSourceRecord]:
         """Every entity in the bundle, in import dependency order."""

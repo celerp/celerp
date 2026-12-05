@@ -20,7 +20,7 @@ from ui.components.shell import base_shell, page_header, flash, toast_header, pa
 from ui.components.table import EMPTY, editable_cell, searchable_select, unwrap_address
 from celerp.tax_regimes import TAX_TYPES, country_name, missing_pack_refusal, pack_missing, tax_country
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
-from celerp.services.periods import FISCAL_YEAR_STARTS
+from celerp.services.periods import FISCAL_YEAR_START_LABELS, FISCAL_YEAR_STARTS
 from celerp.services.units import plain_number
 from celerp.services.field_schema import SYSTEM_ITEM_KEYS
 from ui.components.currency import currency_combobox_td, currency_label
@@ -199,11 +199,7 @@ def _tz_offset_str(tz_name: str) -> str:
 _TZ_SEARCH: dict[str, str] = {tz: f"{tz} {_tz_offset_str(tz)}" for tz in _TIMEZONES}
 
 # (raw fiscal-year-start value -> translation key); labels resolved at render (R1)
-_FISCAL_MONTHS: list[tuple[str, str]] = [
-    (v, f"settings.fiscal_month_{m}")
-    for v, m in zip(FISCAL_YEAR_STARTS, ("jan", "feb", "mar", "apr", "may", "jun",
-                                         "jul", "aug", "sep", "oct", "nov", "dec"))
-]
+_FISCAL_MONTHS: list[tuple[str, str]] = list(FISCAL_YEAR_START_LABELS.items())
 
 # Fields that use constrained selects/comboboxes instead of free-text input
 _COMPANY_SELECT_FIELDS = frozenset({"currency", "timezone", "fiscal_year_start"})
@@ -701,6 +697,7 @@ def _company_reset_card(company_name: str) -> FT:
                 Div(
                     P(Strong(company_name)),
                     P(t("settings.company_reset_warning")),
+                    Div(hx_get="/settings/company/reset-preview", hx_trigger="load"),
                     P(Strong(t("settings.company_reset_kept"))),
                     Div(
                         A(t("settings.download_backup_first"),
@@ -867,6 +864,21 @@ def setup_routes(app):
         resp = Response("", status_code=204, headers={"HX-Redirect": "/login?reason=password-changed"})
         clear_session_cookies(resp, request)
         return resp
+
+    @app.get("/settings/company/reset-preview")
+    async def company_reset_preview(request: Request):
+        """HTMX fragment in the reset dialog: the open Xero reads the reset ends, by who started them."""
+        token = _token(request)
+        try:
+            reads = (await api.reset_preview(token)).get("open_xero_reads", []) if token else []
+        except APIError:
+            reads = []
+        if not reads:
+            return Response(content="", media_type="text/html")
+        lang = get_lang(request)
+        count = sum(r["count"] for r in reads)
+        key = "settings.company_reset_ends_xero_reads_one" if count == 1 else "settings.company_reset_ends_xero_reads"
+        return P(t(key, lang, count=count, users=", ".join(r["started_by"] for r in reads)), cls="flash flash--warning")
 
     @app.get("/settings/company/companies-list")
     async def company_settings_companies_list(request: Request):
