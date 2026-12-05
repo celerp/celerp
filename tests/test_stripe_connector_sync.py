@@ -21,7 +21,7 @@ from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
     ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
     invoice,
-    ledger_count, reason_text, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
+    ledger_count, reason_text, reasons, runs_earlier, stripe_company, stripe_relay, subscription, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -1730,24 +1730,88 @@ async def test_a_sync_after_the_stripe_account_was_swapped_refuses_naming_the_ac
     assert ACCOUNT in refused.value.detail["message"] and "acct_1OtherAccount" in refused.value.detail["message"]
 
 
-async def test_a_stripe_connection_bound_again_to_the_same_account_proves_it_and_syncs(stripe_company):
+def _imported_doc_kinds() -> list[str]:
+    """Every kind of document a Stripe sync imports, read from the importers: the entity id
+    ``doc:stripe:<kind>:<id>``, written whole or as ``doc:`` before its ``stripe:<kind>:``
+    idempotency key."""
+    import ast
+    import re
+
+    from shipped_sources import shipped_sources
+
+    def lead(node) -> str | None:
+        first = node.values[0] if isinstance(node, ast.JoinedStr) and node.values else None
+        return first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+
+    kinds = set()
+    for _, path in shipped_sources():
+        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            keys = {t.id: m.group(1) for a in ast.walk(fn) if isinstance(a, ast.Assign)
+                    for t in a.targets if isinstance(t, ast.Name)
+                    if (m := re.fullmatch(r"stripe:([a-z_]+):", lead(a.value) or ""))}
+            for node in ast.walk(fn):
+                if (m := re.fullmatch(r"doc:stripe:([a-z_]+):", lead(node) or "")):
+                    kinds.add(m.group(1))
+                elif lead(node) == "doc:" and isinstance(node.values[1], ast.FormattedValue) \
+                        and isinstance(node.values[1].value, ast.Name) and node.values[1].value.id in keys:
+                    kinds.add(keys[node.values[1].value.id])
+    return sorted(kinds)
+
+
+async def _import_invoice(co, monkeypatch) -> None:
+    co.relay.add(invoice("in_A1", created="2026-02-01T09:00:00"))
+    assert (first := await sync(co)).ok, first.errors
+
+
+async def _import_credit_note(co, monkeypatch) -> None:
+    co.relay.add(invoice("in_A1", amount=10000, created="2026-02-01T09:00:00"), _credit_note("in_A1"))
+    assert (first := await sync(co)).ok, first.errors
+    await co.relay.deliver()
+
+
+async def _import_subscription(co, monkeypatch) -> None:
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    sub = subscription()
+    co.relay.add(sub, invoice("in_A1", subscription=sub["id"], amount=10000,
+                              period=("2026-03-01T00:00:00", "2026-04-01T00:00:00"), finalized="2026-03-02T01:00:00"))
+    assert (await sync(co, "subscriptions")).ok
+    assert (await sync(co, "orders")).ok
+    await co.relay.deliver()
+
+
+_IMPORT_ONE = {"invoice": _import_invoice, "credit_note": _import_credit_note, "subscription": _import_subscription}
+
+
+@pytest.mark.parametrize("kind", _imported_doc_kinds())
+async def test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs(
+        stripe_company, monkeypatch, kind):
     """A connection that lost its binding (made again for the same account) proves the account
-    by the invoices the company imported from it and syncs on."""
+    by every kind of document the company imported from it, each by its own Stripe object,
+    and syncs on."""
     import sqlalchemy as sa
 
+    from celerp.connectors.stripe import _stripe_object
     from celerp.models.connector_source import ConnectorSource
+    from celerp.models.projections import Projection
     from migration_support import maker
 
     co = stripe_company
     await turned_on(co)
-    co.relay.add(invoice("in_A1", created="2026-02-01T09:00:00"))
-    assert (first := await sync(co)).ok, first.errors
+    await _IMPORT_ONE[kind](co, monkeypatch)
     async with maker(co.engine)() as s:
         assert (await s.scalar(sa.select(ConnectorSource.store_handle).where(
             ConnectorSource.company_id == co.cid, ConnectorSource.connector == "stripe"))) == ACCOUNT
+        held = (await s.execute(sa.select(Projection.entity_id, Projection.state).where(
+            Projection.company_id == uuid.UUID(co.cid),
+            Projection.entity_id.startswith(f"doc:stripe:{kind}:", autoescape=True)))).all()
+        assert held, f"no {kind} imported"
+        assert all(_stripe_object(state) == (f"{kind}s", entity_id.rsplit(":", 1)[1]) for entity_id, state in held)
         await s.execute(sa.delete(ConnectorSource).where(ConnectorSource.company_id == co.cid))
         await s.commit()
     await runs_earlier(co, timedelta(hours=1))
-    co.relay.change("invoice.finalized", invoice("in_A2", number="EX-0002", created="2026-03-01T09:00:00"))
+    co.relay.change("invoice.finalized", invoice("in_A2", number="EX-0002", created="2026-03-06T09:00:00"))
     assert (again := await sync(co)).ok, again.errors
     assert await doc_of(co, "in_A2") is not None

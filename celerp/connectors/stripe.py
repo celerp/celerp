@@ -483,6 +483,19 @@ def _next_query(query: dict[str, Any], page: dict[str, Any]) -> dict[str, Any] |
     raise Refused(LIST_IN_PART)
 
 
+# The Stripe id each kind of document a Stripe sync imports carries, and the Stripe list
+# it is read from, in the order a document is proven by: an invoice also names its
+# subscription, a subscription agreement and a credit note name only their own object.
+_PROOF_IDS = (("stripe_invoice_id", "invoices"), ("stripe_credit_note_id", "credit_notes"),
+              ("stripe_subscription_id", "subscriptions"))
+
+
+def _stripe_object(record: dict) -> tuple[str, str] | None:
+    """The Stripe list and id of the object an imported document came from, or None for a
+    record no Stripe object stands behind."""
+    return next(((resource, str(record[field])) for field, resource in _PROOF_IDS if record.get(field)), None)
+
+
 class StripeConnector(ConnectorBase):
     name = "stripe"
     display_name = "Stripe"
@@ -501,11 +514,10 @@ class StripeConnector(ConnectorBase):
     }
 
     async def same_store(self, ctx: ConnectorContext, records: list[dict]) -> bool:
-        """Stripe ids are unique across all accounts, so a sampled invoice counts when the
-        account still has it."""
+        """Stripe ids are unique across all accounts, so a sampled record counts when the
+        account still has the Stripe object it was imported from (_stripe_object)."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-            matches = [bool(r.get(self.imported_doc_marker))
-                       and await self._get(client, "invoices", r[self.imported_doc_marker]) is not None
+            matches = [(found := _stripe_object(r)) is not None and await self._get(client, *found) is not None
                        for r in records]
         return store_holds_records(matches)
 
