@@ -81,6 +81,7 @@ ROWS: dict[str, tuple[str, str]] = {
     **_many(f"{_CORE}/attachments.py", "attach_file", "NON-LINE"),
     f"{_CORE}/auto_je.py::_emit_auto_posted_je": ("DERIVED-JE", "every document posting"),
     **_many(f"{_CORE}/lot_origin.py", "_record _place _normalize _move correct_placements", "NON-LINE"),
+    f"{_CORE}/reconciled_marks.py::_emit": ("NON-LINE", ""),
     f"{_CORE}/peer_journals.py::_post_client_journal": (
         "ARRIVAL-JE", "client: a client's journal at the firm, from receive_journal and post_held"),
     f"{_CORE}/peer_journals.py::_post": (
