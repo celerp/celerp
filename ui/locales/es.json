@@ -9893,5 +9893,10 @@
   "field.digest": "Versión de la configuración",
   "field.dismissed": "Oculto",
   "field.tax_compliance": "Obligación con la autoridad tributaria",
-  "documents.err_numbering_unconfirmed": "Esta empresa se restauró desde una copia de seguridad, por lo que la autoridad tributaria puede tener ya números posteriores de la serie {series} que esta copia no conoce. Compruebe el último número que aceptó la autoridad y luego fije el siguiente número de la serie en la configuración de numeración antes de emitir."
+  "documents.err_numbering_unconfirmed": "Esta empresa se restauró desde una copia de seguridad, por lo que la autoridad fiscal puede tener ya números posteriores en la serie {series} de los que conoce esta copia. Compruebe el último número que aceptó la autoridad y luego use Confirmar numeración en la configuración de numeración. Para un documento con fecha en un periodo anterior, introduzca allí su fecha y el siguiente número de ese periodo.",
+  "settings_sales.numbering_confirm": "Confirmar numeración",
+  "settings_sales.numbering_confirm_hint": "Esta empresa se restauró desde una copia de seguridad. Compruebe el último número que la autoridad fiscal aceptó en cada serie, introduzca el siguiente número si la autoridad tiene números posteriores y luego confirme. Para un documento con fecha en un periodo anterior, introduzca también una fecha de ese periodo.",
+  "settings_sales.numbering_confirmed_on": "Confirmada el {date}",
+  "settings_sales.numbering_unconfirmed": "Sin confirmar",
+  "settings_sales.numbering_branch_series": "Serie de la sucursal {pattern}"
 }

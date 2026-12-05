@@ -1265,6 +1265,7 @@ _LABEL_KEYS = {
     "line_id": "th.line", "lines": "bank.th_count", "path": "th.file", "session_id": "acct.source_reconciliation",
     "splits": "bank.split", "inclusive": "th.prices_include_tax", "shipping_taxes": "documents.shipping_tax",
     "withheld": "documents.withheld", "branch": "field.branch_id", "day": "th.date",
+    "confirm": "settings_sales.numbering_confirm",
 }
 
 

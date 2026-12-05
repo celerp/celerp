@@ -9893,5 +9893,10 @@
   "field.digest": "Settings version",
   "field.dismissed": "Hidden",
   "field.tax_compliance": "Tax authority obligation",
-  "documents.err_numbering_unconfirmed": "This company was restored from a backup, so the tax authority may already hold later numbers in the {series} series than this copy knows about. Check the last number the authority accepted, then set the series' next number in the numbering settings before issuing."
+  "documents.err_numbering_unconfirmed": "This company was restored from a backup, so the tax authority may already hold later numbers in the {series} series than this copy knows about. Check the last number the authority accepted, then use Confirm numbering in the numbering settings. For a document dated in an earlier period, enter its date and that period's next number there.",
+  "settings_sales.numbering_confirm": "Confirm numbering",
+  "settings_sales.numbering_confirm_hint": "This company was restored from a backup. Check the last number the tax authority accepted in each series, enter the next number if the authority holds later ones, then confirm. For a document dated in an earlier period, also enter a date in that period.",
+  "settings_sales.numbering_confirmed_on": "Confirmed on {date}",
+  "settings_sales.numbering_unconfirmed": "Not confirmed",
+  "settings_sales.numbering_branch_series": "Branch series {pattern}"
 }

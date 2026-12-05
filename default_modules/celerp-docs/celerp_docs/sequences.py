@@ -70,14 +70,14 @@ def list_sequence_key(list_type: str | None, settings: dict | None = None) -> st
     return "list" if key in _shares(((settings or {}).get("sequences") or {}).get("list")) else key
 
 
-def _store(company: Company, writes: dict[str, dict], confirmation: str | None = None) -> None:
+def _store(company: Company, writes: dict[str, dict], confirmation: dict | None = None) -> None:
     """Save ``writes`` ({counter: its state}) into the company's numbering: the one writer of
     it. The shared "list" counter keeps the List types it numbers, unless the write names them.
-    ``confirmation`` (_confirmation) is added to a restored company's confirmed series."""
+    ``confirmation`` (_confirmation) is saved into a restored company's confirmed series."""
     settings = dict(company.settings or {})
     restored = settings.get("restored_backup") or {}
-    if confirmation and restored.get(CONFIRMED) is not None and confirmation not in restored[CONFIRMED]:
-        settings["restored_backup"] = {**restored, CONFIRMED: [*restored[CONFIRMED], confirmation]}
+    if confirmation and restored.get(CONFIRMED) is not None:
+        settings["restored_backup"] = {**restored, CONFIRMED: {**restored[CONFIRMED], **confirmation}}
     sequences = dict(settings.get("sequences") or {})
     for counter, seq in writes.items():
         if counter == "list":
@@ -543,16 +543,36 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # A company restored from a backup holds the backup's counters, while the tax authority may
 # since have accepted later numbers from the same taxpayer. Every restore lists nothing as
 # confirmed (company_backup.NUMBERING_CONFIRMED in the restore's own settings, which no backup
-# carries), and a series gives a governed number in a numbering period only once a person has
-# set its next number for that period (update_sequence) against the authority's record: each
-# period keeps its own counter, so setting today's does not vouch for an older one.
-def _confirmation(key: str, period: str) -> str:
-    return f"{key} {period}"
+# carries): {series key: {"on": day, "periods": [period keys]}}. A person confirms a series once,
+# against the authority's record (update_sequence ``confirm``). The confirmation covers every
+# period the series holds a counter for at that moment and the period of the day it is made in,
+# and every period that starts after that day, in which no backup holds a number. Each period
+# keeps its own counter, so an older period the series holds no counter for is confirmed on its
+# own, with its next number: confirming one period never vouches for another.
+def _confirmation(settings: dict, series: _Series, period: str) -> dict:
+    """The confirmation of ``series`` (saved by _store), adding ``period`` and every period
+    its state holds a counter for to an earlier confirmation of it, which keeps its day."""
+    today = _numbering_day(settings, series.pattern, None)
+    entry = (((settings.get("restored_backup") or {}).get(CONFIRMED) or {}).get(series.key)
+             or {"on": today.day.isoformat(), "periods": []})
+    periods = {*entry["periods"], *(series.state.get("period_counters") or {}), _period(series.pattern, today), period}
+    return {series.key: {"on": entry["on"], "periods": sorted(periods)}}
 
 
-def _unconfirmed(settings: dict, key: str, period: str) -> bool:
+def _confirmed_on(settings: dict, key: str) -> str | None:
+    """The day series ``key`` of a restored company was confirmed, None while it is not."""
+    entry = ((settings.get("restored_backup") or {}).get(CONFIRMED) or {}).get(key)
+    return entry["on"] if entry else None
+
+
+def _unconfirmed(settings: dict, key: str, on: date, period: str) -> bool:
+    """Whether a restored company's series ``key`` may not give a governed number dated ``on``,
+    in ``period``."""
     confirmed = (settings.get("restored_backup") or {}).get(CONFIRMED)
-    return confirmed is not None and _confirmation(key, period) not in confirmed
+    if confirmed is None:
+        return False
+    entry = confirmed.get(key)
+    return entry is None or period not in entry["periods"] and on <= date.fromisoformat(entry["on"])
 
 
 async def claim_number(session: AsyncSession, company: Company, counter: str, day: date | None = None,
@@ -561,13 +581,13 @@ async def claim_number(session: AsyncSession, company: Company, counter: str, da
     a user, an import or another counter already gave is skipped, never reused, and nothing is
     renumbered; a governed type (governed) skips nothing: a held number is refused naming it,
     and the refusal rolls the counter back with the transaction, so its series has no gap. A
-    governed series a restored company has not confirmed for the period ``day`` falls in
-    (CONFIRMED) is refused (409).
+    governed series a restored company has not confirmed for ``day`` (_unconfirmed) is
+    refused (409).
     ``company`` comes from locked_company(), as for next_doc_ref()."""
     settings = dict(company.settings or {})
     if governed(settings, counter):
-        series, _on, period, _number = _counter(settings, counter, day, branch)
-        if _unconfirmed(settings, series.key, period):
+        series, on, period, _number = _counter(settings, counter, day, branch)
+        if _unconfirmed(settings, series.key, on.day, period):
             raise HTTPException(status_code=409, detail=catalog_refusal(
                 "documents.err_numbering_unconfirmed", series=series.key, field="next"))
         return await require_number_free(session, company.id, next_doc_ref(company, counter, (), day, branch))
@@ -614,8 +634,20 @@ def get_all_sequences(company: Company, held: Collection[str]) -> list[dict]:
         except CalendarError as e:
             number, preview, refusal = None, None, e.detail
         rows.append({"doc_type": doc_type, "prefix": series.prefix, "pattern": series.pattern,
-                     "next": number, "preview": preview, "refusal": refusal})
+                     "next": number, "preview": preview, "refusal": refusal,
+                     "confirmation": _confirmations(settings, doc_type, counter)})
     return rows
+
+
+def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | None:
+    """The series a restored company confirms on the governed Numbering row of ``doc_type``:
+    the type's own (branch None) and each branch's own, with its pattern and the day it was
+    confirmed (None while it is not). None for any other row."""
+    if (settings.get("restored_backup") or {}).get(CONFIRMED) is None or not governed(settings, doc_type):
+        return None
+    branches = ((settings.get("sequences") or {}).get(counter) or {}).get("branch_series") or {}
+    return [{"branch": branch, "pattern": (series := _series(settings, counter, branch)).pattern,
+             "confirmed_on": _confirmed_on(settings, series.key)} for branch in (None, *branches)]
 
 
 async def numbering_rows(session: AsyncSession, company: Company) -> list[dict]:
@@ -698,12 +730,12 @@ def _authority_ranges(doc_type: str, seq: dict, raw) -> dict[str, dict]:
 def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
                     pattern: str | None = None, next_num: int | None = None,
                     branch_series: dict | None = None, authority_range: dict | None = None,
-                    branch: str | None = None, day: date | None = None) -> None:
+                    branch: str | None = None, day: date | None = None, confirm: bool = False) -> None:
     """Update numbering config for a single doc type. ``branch_series`` and ``authority_range``
     replace the type's whole map; ``next_num`` sets the counter of the period ``day`` (default
-    today) falls in, of the type's series or of ``branch``'s own series, and confirms that
-    series in that period (CONFIRMED); a governed
-    type (governed) never goes back to or below a number it already gave.
+    today) falls in, of the type's series or of ``branch``'s own series; a governed type
+    (governed) never goes back to or below a number it already gave. ``confirm`` confirms
+    that series in a restored company, with the period ``day`` falls in (_confirmation).
 
     ``company`` must come from locked_company(), as for next_doc_ref()."""
     require_doc_type(doc_type)
@@ -731,18 +763,20 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
     if authority_range is not None:
         seq["authority_range"] = _authority_ranges(doc_type, seq, authority_range)
     writes, confirmation = {doc_type: seq}, None
-    if next_num is not None:
-        if next_num < 1:
-            raise Refused("documents.err_numbering_next_min", field="next")
+    if next_num is not None and next_num < 1:
+        raise Refused("documents.err_numbering_next_min", field="next")
+    if next_num is not None or confirm:
         series, _on, period, number = _counter({**settings, "sequences": {**sequences, doc_type: seq}},
                                                doc_type, day, branch)
         if branch is not None and series.key == doc_type:
             raise Refused("documents.err_numbering_branch_unknown", branch=str(branch), field="branch")
-        if governed(settings, doc_type) and next_num < number:
-            raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
-        state = writes.setdefault(series.key, series.state)
-        state["period_counters"] = {**(state.get("period_counters") or {}), period: next_num}
-        confirmation = _confirmation(series.key, period)
+        if next_num is not None:
+            if governed(settings, doc_type) and next_num < number:
+                raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
+            state = writes.setdefault(series.key, series.state)
+            state["period_counters"] = {**(state.get("period_counters") or {}), period: next_num}
+        if confirm:
+            confirmation = _confirmation(settings, series, period)
 
     # The counter's next number must be one a record can be stored under. A calendar the
     # country pack names that Celerp cannot use is refused where a number is given, not here,

@@ -17,7 +17,7 @@ from ui.components.encode import call, EVENT, THIS
 from ui.components.operation_key import required_operation_key
 from ui.components.preview_confirm import confirmed_binding
 from ui.components.shell import base_shell, flash, page_header, page_title, toast_header
-from ui.components.table import EMPTY, bulk_toolbar, fmt_money, select_all_th
+from ui.components.table import EMPTY, bulk_toolbar, fmt_money, searchable_select, select_all_th
 from ui.config import COOKIE_NAME
 from ui.i18n import doc_type_label, get_lang, refusal_text, t
 
@@ -402,6 +402,36 @@ def setup_routes(app):
             return _numbering_row(doc_type, seq or {}, editing=(field, value), error=_refusal(e))
         return _numbering_row(doc_type, _listed_sequence(sequences, doc_type) or {})
 
+    @app.post("/settings/numbering/{doc_type}/confirm")
+    async def numbering_confirm(request: Request, doc_type: str):
+        """Confirm a restored company's series (the type's, or the chosen branch's own) against
+        the tax authority's record, with the date and next number of the period it is for when
+        given; the shown next number needs no change."""
+        if r := await _check_permission(request, "manage_module_settings"):
+            return r
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        data = {"confirm": True, **{field: value for field in ("branch", "day")
+                                    if (value := str(form.get(field) or "").strip())}}
+        try:
+            sequences = await api.get_doc_sequences(token)
+        except APIError as e:
+            return P(_refusal(e), cls="cell-error")
+        seq = _listed_sequence(sequences, doc_type) or {}
+        if typed := str(form.get("next") or "").strip():
+            try:
+                data["next"] = int(typed)
+            except ValueError:
+                return _numbering_row(doc_type, seq, error=t("settings.must_be_a_number"))
+        try:
+            await api.patch_doc_sequence(token, doc_type, data)
+            sequences = await api.get_doc_sequences(token)
+        except APIError as e:
+            return _numbering_row(doc_type, seq, error=_refusal(e))
+        return _numbering_row(doc_type, _listed_sequence(sequences, doc_type) or {})
+
     @app.post("/settings/numbering/{doc_type}/reset")
     async def numbering_reset(request: Request, doc_type: str):
         if r := await _check_permission(request, "manage_module_settings"):
@@ -535,6 +565,34 @@ def _numbering_row(dt: str, seq: dict, *, editing: tuple[str, str] | None = None
         Td(Button(t("btn.reset"), hx_post=f"/settings/numbering/{dt}/reset",
                   hx_target="closest tr", hx_swap="outerHTML",
                   cls="btn btn--xs btn--secondary"),
+           _numbering_confirm(dt, seq["confirmation"]) if seq.get("confirmation") else "",
            "" if editing else error_p),
         data_numbering_type=dt,
+    )
+
+
+def _numbering_confirm(dt: str, series: list[dict]) -> FT:
+    """A restored company's confirmation of the governed series of ``dt`` (the API row's
+    ``confirmation``): each series with the day it was confirmed, and the form that confirms
+    one, with the date and next number of an earlier period when they are for one."""
+    def label(s: dict) -> str:
+        return doc_type_label(dt) if s["branch"] is None else t("settings_sales.numbering_branch_series", pattern=s["pattern"])
+
+    def status(s: dict) -> str:
+        return (t("settings_sales.numbering_confirmed_on", date=s["confirmed_on"]) if s["confirmed_on"]
+                else t("settings_sales.numbering_unconfirmed"))
+
+    choose = (searchable_select("branch", [("", label(s)) if s["branch"] is None else (s["branch"], label(s))
+                                           for s in series], aria_label=t("field.branch_id"))
+              if len(series) > 1 else Input(type="hidden", name="branch", value=""))
+    return Form(
+        P(t("settings_sales.numbering_confirm_hint"), cls="settings-hint"),
+        *[P(f"{label(s)}: {status(s)}", cls="text-muted") for s in series],
+        choose,
+        Input(type="date", name="day", aria_label=t("th.date"), cls="form-input form-input--sm"),
+        Input(type="number", name="next", min="1", placeholder=t("th.next"), aria_label=t("th.next"),
+              cls="form-input form-input--sm"),
+        Button(t("settings_sales.numbering_confirm"), type="submit", cls="btn btn--xs btn--primary"),
+        hx_post=f"/settings/numbering/{dt}/confirm", hx_target="closest tr", hx_swap="outerHTML",
+        cls="numbering-confirm",
     )

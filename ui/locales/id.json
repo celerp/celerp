@@ -9893,5 +9893,10 @@
   "field.digest": "Versi pengaturan",
   "field.dismissed": "Disembunyikan",
   "field.tax_compliance": "Kewajiban kepada otoritas pajak",
-  "documents.err_numbering_unconfirmed": "Perusahaan ini dipulihkan dari cadangan, jadi otoritas pajak mungkin sudah memegang nomor seri {series} yang lebih baru daripada yang diketahui salinan ini. Periksa nomor terakhir yang diterima otoritas, lalu atur nomor berikutnya untuk seri ini di pengaturan penomoran sebelum menerbitkan."
+  "documents.err_numbering_unconfirmed": "Perusahaan ini dipulihkan dari cadangan, jadi otoritas pajak mungkin sudah memegang nomor yang lebih baru di seri {series} daripada yang diketahui salinan ini. Periksa nomor terakhir yang diterima otoritas, lalu gunakan Konfirmasi penomoran di pengaturan penomoran. Untuk dokumen bertanggal di periode sebelumnya, masukkan tanggalnya dan nomor berikutnya untuk periode itu di sana.",
+  "settings_sales.numbering_confirm": "Konfirmasi penomoran",
+  "settings_sales.numbering_confirm_hint": "Perusahaan ini dipulihkan dari cadangan. Periksa nomor terakhir yang diterima otoritas pajak di setiap seri, masukkan nomor berikutnya jika otoritas memegang nomor yang lebih baru, lalu konfirmasi. Untuk dokumen bertanggal di periode sebelumnya, masukkan juga tanggal dalam periode itu.",
+  "settings_sales.numbering_confirmed_on": "Dikonfirmasi pada {date}",
+  "settings_sales.numbering_unconfirmed": "Belum dikonfirmasi",
+  "settings_sales.numbering_branch_series": "Seri cabang {pattern}"
 }

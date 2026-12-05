@@ -9893,5 +9893,10 @@
   "field.digest": "Version der Einstellungen",
   "field.dismissed": "Ausgeblendet",
   "field.tax_compliance": "Verpflichtung gegenüber der Steuerbehörde",
-  "documents.err_numbering_unconfirmed": "Dieses Unternehmen wurde aus einer Sicherung wiederhergestellt, daher kann die Steuerbehörde in der Serie {series} bereits spätere Nummern haben, als diese Kopie kennt. Prüfen Sie die letzte von der Behörde angenommene Nummer und legen Sie dann in den Nummerierungseinstellungen die nächste Nummer der Serie fest, bevor Sie ausstellen."
+  "documents.err_numbering_unconfirmed": "Dieses Unternehmen wurde aus einer Sicherung wiederhergestellt, daher kann die Steuerbehörde in der Serie {series} bereits spätere Nummern haben, als diese Kopie kennt. Prüfen Sie die letzte von der Behörde angenommene Nummer und verwenden Sie dann „Nummerierung bestätigen“ in den Nummerierungseinstellungen. Für ein Dokument mit Datum in einem früheren Zeitraum geben Sie dort sein Datum und die nächste Nummer dieses Zeitraums ein.",
+  "settings_sales.numbering_confirm": "Nummerierung bestätigen",
+  "settings_sales.numbering_confirm_hint": "Dieses Unternehmen wurde aus einer Sicherung wiederhergestellt. Prüfen Sie die letzte Nummer, die die Steuerbehörde in jeder Serie angenommen hat, geben Sie die nächste Nummer ein, falls die Behörde spätere Nummern hat, und bestätigen Sie dann. Für ein Dokument mit Datum in einem früheren Zeitraum geben Sie zusätzlich ein Datum in diesem Zeitraum ein.",
+  "settings_sales.numbering_confirmed_on": "Bestätigt am {date}",
+  "settings_sales.numbering_unconfirmed": "Nicht bestätigt",
+  "settings_sales.numbering_branch_series": "Filialserie {pattern}"
 }

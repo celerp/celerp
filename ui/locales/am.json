@@ -9893,5 +9893,10 @@
   "field.digest": "የቅንብሮች ስሪት",
   "field.dismissed": "የተደበቀ",
   "field.tax_compliance": "የግብር ባለስልጣን ግዴታ",
-  "documents.err_numbering_unconfirmed": "ይህ ኩባንያ ከመጠባበቂያ ቅጂ ተመልሷል፣ ስለዚህ የግብር ባለሥልጣኑ ይህ ቅጂ የማያውቃቸውን በ{series} ተከታታይ ውስጥ ያሉ ቀጣይ ቁጥሮችን አስቀድሞ ሊይዝ ይችላል። ባለሥልጣኑ የተቀበለውን የመጨረሻ ቁጥር ያረጋግጡ፣ ከዚያም ከማውጣትዎ በፊት በቁጥር አሰጣጥ ቅንብሮች ውስጥ የተከታታዩን ቀጣይ ቁጥር ያዘጋጁ።"
+  "documents.err_numbering_unconfirmed": "ይህ ኩባንያ ከመጠባበቂያ ስለተመለሰ የግብር ባለሥልጣኑ በ{series} ተከታታይ ይህ ቅጂ ከሚያውቀው በኋላ ያሉ ቁጥሮችን አስቀድሞ ሊይዝ ይችላል። ባለሥልጣኑ የተቀበለውን የመጨረሻ ቁጥር ያረጋግጡ፣ ከዚያ በቁጥር አሰጣጥ ቅንብሮች ውስጥ ቁጥር አሰጣጥን አረጋግጥ ይጠቀሙ። ቀደም ባለ ጊዜ ለተዘገበ ሰነድ እዚያ ቀኑን እና የዚያን ጊዜ ቀጣይ ቁጥር ያስገቡ።",
+  "settings_sales.numbering_confirm": "ቁጥር አሰጣጥን አረጋግጥ",
+  "settings_sales.numbering_confirm_hint": "ይህ ኩባንያ ከመጠባበቂያ ተመልሷል። በእያንዳንዱ ተከታታይ የግብር ባለሥልጣኑ የተቀበለውን የመጨረሻ ቁጥር ያረጋግጡ፣ ባለሥልጣኑ የኋላ ቁጥሮች ካሉት ቀጣዩን ቁጥር ያስገቡ፣ ከዚያ ያረጋግጡ። ቀደም ባለ ጊዜ ለተዘገበ ሰነድ በዚያ ጊዜ ውስጥ ያለ ቀንም ያስገቡ።",
+  "settings_sales.numbering_confirmed_on": "በ{date} ተረጋግጧል",
+  "settings_sales.numbering_unconfirmed": "አልተረጋገጠም",
+  "settings_sales.numbering_branch_series": "የቅርንጫፍ ተከታታይ {pattern}"
 }

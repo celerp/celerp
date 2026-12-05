@@ -9893,5 +9893,10 @@
   "field.digest": "Versão das configurações",
   "field.dismissed": "Oculto",
   "field.tax_compliance": "Obrigação com a autoridade fiscal",
-  "documents.err_numbering_unconfirmed": "Esta empresa foi restaurada a partir de um backup, por isso a autoridade fiscal pode já ter números posteriores da série {series} que esta cópia não conhece. Verifique o último número aceito pela autoridade e, em seguida, defina o próximo número da série nas configurações de numeração antes de emitir."
+  "documents.err_numbering_unconfirmed": "Esta empresa foi restaurada a partir de um backup, então a autoridade fiscal pode já ter números posteriores na série {series} do que esta cópia conhece. Verifique o último número aceito pela autoridade e use Confirmar numeração nas configurações de numeração. Para um documento com data em um período anterior, informe ali a data dele e o próximo número desse período.",
+  "settings_sales.numbering_confirm": "Confirmar numeração",
+  "settings_sales.numbering_confirm_hint": "Esta empresa foi restaurada a partir de um backup. Verifique o último número que a autoridade fiscal aceitou em cada série, informe o próximo número se a autoridade tiver números posteriores e confirme. Para um documento com data em um período anterior, informe também uma data desse período.",
+  "settings_sales.numbering_confirmed_on": "Confirmada em {date}",
+  "settings_sales.numbering_unconfirmed": "Não confirmada",
+  "settings_sales.numbering_branch_series": "Série da filial {pattern}"
 }

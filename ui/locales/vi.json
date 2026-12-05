@@ -9893,5 +9893,10 @@
   "field.digest": "Phiên bản cài đặt",
   "field.dismissed": "Đã ẩn",
   "field.tax_compliance": "Nghĩa vụ với cơ quan thuế",
-  "documents.err_numbering_unconfirmed": "Công ty này được khôi phục từ một bản sao lưu, nên cơ quan thuế có thể đã giữ những số sau trong dãy {series} mà bản sao này không biết. Hãy kiểm tra số cuối cùng cơ quan thuế đã chấp nhận, rồi đặt số tiếp theo của dãy trong phần cài đặt đánh số trước khi phát hành."
+  "documents.err_numbering_unconfirmed": "Công ty này được khôi phục từ bản sao lưu, nên cơ quan thuế có thể đã có những số mới hơn trong dãy {series} so với bản sao này. Hãy kiểm tra số cuối cùng cơ quan thuế đã chấp nhận, rồi dùng Xác nhận đánh số trong phần cài đặt đánh số. Với chứng từ ghi ngày thuộc kỳ trước, hãy nhập ngày của chứng từ và số tiếp theo của kỳ đó tại đó.",
+  "settings_sales.numbering_confirm": "Xác nhận đánh số",
+  "settings_sales.numbering_confirm_hint": "Công ty này được khôi phục từ bản sao lưu. Hãy kiểm tra số cuối cùng mà cơ quan thuế đã chấp nhận trong mỗi dãy, nhập số tiếp theo nếu cơ quan thuế đã có số mới hơn, rồi xác nhận. Với chứng từ ghi ngày thuộc kỳ trước, hãy nhập thêm một ngày trong kỳ đó.",
+  "settings_sales.numbering_confirmed_on": "Đã xác nhận ngày {date}",
+  "settings_sales.numbering_unconfirmed": "Chưa xác nhận",
+  "settings_sales.numbering_branch_series": "Dãy số của chi nhánh {pattern}"
 }
