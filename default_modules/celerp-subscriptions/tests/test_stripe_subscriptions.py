@@ -1055,6 +1055,40 @@ async def test_takeover_repeated_request_key_writes_once(stripe_company, subscri
     assert len(co.relay.writes()) == 1 and (await agreement_of(co, "sub_1"))["version"] == version
 
 
+@pytest.mark.parametrize("settled", [True, False], ids=["settled", "moving"])
+@pytest.mark.parametrize("other", [{"owner": "stripe"}, {"owner": "celerp", "mode": "auto_charge"}],
+                         ids=["hand-back", "other-mode"])
+async def test_takeover_request_key_sent_with_another_request_is_refused(stripe_company, subscriptions_running,
+                                                                         monkeypatch, settled, other):
+    """A request key is bound to the change it first asked for (who bills, in which mode): sent
+    again asking for another, whether that change settled or is still moving under the key, it is
+    refused (409 request.key_reused) and nothing is written or asked of Stripe."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    key = str(uuid.uuid4())
+    if settled:
+        assert (await _take_over(co, eid, key=key)).status_code == 200
+    else:
+        shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+        real_commit = AsyncSession.commit
+
+        async def refused(self):
+            if co.relay.writes():
+                monkeypatch.setattr(AsyncSession, "commit", real_commit)
+                raise RuntimeError("the database refused the commit")
+            return await real_commit(self)
+        monkeypatch.setattr(AsyncSession, "commit", refused)
+        with pytest.raises(RuntimeError):
+            await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+        monkeypatch.setattr(AsyncSession, "commit", real_commit)
+    before, writes = await agreement_of(co, "sub_1"), len(co.relay.writes())
+    again = await _owner(co, eid, request_key=key, binding="anything", **other)
+    assert again.status_code == 409 and _code(again) == "request.key_reused", again.text
+    assert await agreement_of(co, "sub_1") == before and len(co.relay.writes()) == writes
+
+
 async def test_takeover_leaves_the_company_free_while_stripe_is_asked(stripe_company, subscriptions_running,
                                                                        monkeypatch):
     """Every relay call of a preview, a confirm and a hand-back runs with the company lock free:
