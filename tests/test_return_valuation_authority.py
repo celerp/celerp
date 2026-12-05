@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from celerp.models.ledger import LedgerEntry
 from test_credit_and_return_bounds import _cn
-from test_helpers import _bundled_pluggable_names, perm_setup
+from test_helpers import _bundled_pluggable_names, invite_user, perm_setup
 from test_invoice_unshipped_books import _lot
 from test_ui import ui_client  # noqa: F401  (ui_client is a fixture)
 
@@ -266,7 +266,7 @@ async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_
             "list": listed,
             "detail": (await client.get(f"/docs/{cn}", headers=headers)).json(),
             "search": found,
-            "export": exported.text,
+            "export": exported,
             "ai list": await _tool(headers, "GET", "/docs", {"query": {"doc_type": "credit_note"}}),
             "ai read": await _tool(headers, "GET", "/docs/{entity_id}", {"path": {"entity_id": cn}}),
             "ledger": (await client.get("/ledger", headers=headers, params={"entity_id": cn})).json(),
@@ -275,12 +275,21 @@ async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_
                                                  params={"q": "return"})).json(),
         }
 
-    hidden = await _surfaces(ctx["operator_h"])
-    for surface, body in hidden.items():
-        if surface == "export":
-            assert "cost_" not in body and "cogs" not in body, body
-        else:
-            assert _costs_in(body) == [], (surface, _costs_in(body))
+    def _no_costs(answers):
+        for surface, body in answers.items():
+            if surface == "export":  # a CSV without the cost columns, or a refusal naming the ones asked for
+                assert body.status_code in (403, 422) or ("cost_" not in body.text and "cogs" not in body.text), body.text
+            else:
+                assert _costs_in(body) == [], (surface, _costs_in(body))
+
+    _no_costs(await _surfaces(ctx["operator_h"]))
+    # An admin is held to the same rule once the company takes view_inventory_costs from admins.
+    other_admin = {"Authorization": "Bearer " + await invite_user(client, session, ctx["admin_h"], "adm@perm.example", "admin")}
+    assert _costs_in((await client.get(f"/docs/{cn}", headers=other_admin)).json())
+    r = await client.patch("/companies/me/role-permissions", headers=ctx["admin_h"],
+                           json={"perm_key": "view_inventory_costs", "role_key": "admin", "granted": False})
+    assert r.status_code == 200, r.text
+    _no_costs(await _surfaces(other_admin))
     shown = await _surfaces(ctx["manager_h"])
     assert _costs_in(shown["detail"]) and _costs_in(shown["list"]) and _costs_in(shown["ai read"]), shown["detail"]
     assert _costs_in(shown["ledger"]) and _costs_in(shown["activity"]), shown["ledger"]
