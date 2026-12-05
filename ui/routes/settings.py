@@ -19,6 +19,7 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash
 from ui.components.cards import section_card
+from ui.components.tax_upgrade import tax_upgrade_links
 from ui.components.operation_key import operation_key_input
 from ui.components.preview_confirm import binding_input
 from ui.components.table import EMPTY, bulk_toolbar, editable_cell, searchable_select, select_all_th, unwrap_address
@@ -3835,7 +3836,8 @@ def _taxes_tab(taxes: list[dict], today: date, lang: str = "en", prefix: str = "
 
 def _localization_card(settings: dict) -> FT:
     """The country pack applied to the tax list beside the company's country, with Update
-    localization (its preview opens in the panel below) and Undo of the update last applied."""
+    localization (its preview opens in the panel below), Undo of the update last applied, and
+    what the tax codes upgrade left to check while anything is left."""
     applied = settings.get("localization") or {}
     country = settings.get("country") or ""
     status = (t("localization.applied", country=country_name(applied.get("country") or ""),
@@ -3854,6 +3856,7 @@ def _localization_card(settings: dict) -> FT:
         t("localization.title"),
         P(status),
         P(t("localization.country", country=country_name(country) if country else EMPTY)),
+        P(t("localization.upgrade_checks"), *checks) if (checks := tax_upgrade_links(settings)) else "",
         Div(*actions, cls="page-actions"),
         Div(id="localization-panel"),
         cls="settings-card mb-md",

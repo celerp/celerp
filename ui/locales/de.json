@@ -2067,6 +2067,7 @@
   "dashboard.older_stock_placed": "Der Anfangsbestand wurde automatisch einem Bestandskonto zugeordnet.",
   "dashboard.older_stock_review": "Anfangsbestand prüfen",
   "dashboard.tax_upgrade": "Ihre Steuerlisten wurden in Steuercodes überführt. Einige sollten Sie prüfen:",
+  "dashboard.tax_upgrade_hidden": "Hinweis für alle geschlossen. Was er aufgeführt hat, bleibt auf der Einstellungsseite Steuern.",
   "dashboard.tax_upgrade_country": "Land festlegen",
   "dashboard.tax_upgrade_categories": "{n} Steuercodes ohne Kategorie",
   "dashboard.tax_upgrade_roles": "{n} Steuerkonten nicht zugeordnet",
@@ -7122,6 +7123,7 @@
   "localization.title": "Lokalisierung",
   "localization.none": "Kein Länderpaket angewendet",
   "localization.country": "Land: {country}",
+  "localization.upgrade_checks": "Nach der Überführung in Steuercodes noch zu prüfen:",
   "localization.applied": "Steuersätze für {country} am {date} angewendet (Paketversion {version})",
   "localization.update": "Lokalisierung aktualisieren",
   "localization.added": "Fügt hinzu: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Nummernbereiche der Behörde",
   "field.branch_series": "Nummerierung nach Niederlassung",
   "field.digest": "Version der Einstellungen",
+  "field.dismissed": "Ausgeblendet",
   "field.tax_compliance": "Verpflichtung gegenüber der Steuerbehörde"
 }

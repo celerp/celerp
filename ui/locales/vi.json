@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "Tồn kho đầu kỳ đã được tự động phân bổ vào một tài khoản hàng tồn kho.",
   "dashboard.older_stock_review": "Kiểm tra tồn kho đầu kỳ",
   "dashboard.tax_upgrade": "Danh sách thuế đã được chuyển sang mã thuế. Một số cần xem lại:",
+  "dashboard.tax_upgrade_hidden": "Đã đóng thông báo cho mọi người. Những mục thông báo liệt kê vẫn nằm ở trang cài đặt Thuế.",
   "dashboard.tax_upgrade_country": "Đặt quốc gia",
   "dashboard.tax_upgrade_categories": "{n} mã thuế chưa có nhóm",
   "dashboard.tax_upgrade_roles": "{n} tài khoản thuế chưa được gán",
@@ -7122,6 +7123,7 @@
   "localization.title": "Bản địa hóa",
   "localization.none": "Chưa áp dụng gói quốc gia nào",
   "localization.country": "Quốc gia: {country}",
+  "localization.upgrade_checks": "Cần xem lại sau khi chuyển sang mã thuế:",
   "localization.applied": "Đã áp dụng thuế suất của {country} vào {date} (phiên bản gói {version})",
   "localization.update": "Cập nhật bản địa hóa",
   "localization.added": "Thêm: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Dải số của cơ quan thuế",
   "field.branch_series": "Đánh số theo chi nhánh",
   "field.digest": "Phiên bản cài đặt",
+  "field.dismissed": "Đã ẩn",
   "field.tax_compliance": "Nghĩa vụ với cơ quan thuế"
 }

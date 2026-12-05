@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "期首在庫が自動的に棚卸資産勘定へ割り当てられました。",
   "dashboard.older_stock_review": "期首在庫を確認",
   "dashboard.tax_upgrade": "税リストを税コードに移行しました。確認が必要な項目があります:",
+  "dashboard.tax_upgrade_hidden": "全員に対してお知らせを閉じました。記載されていた項目は税金の設定ページに残ります。",
   "dashboard.tax_upgrade_country": "国を設定",
   "dashboard.tax_upgrade_categories": "カテゴリ未設定の税コード {n} 件",
   "dashboard.tax_upgrade_roles": "未割り当ての税勘定 {n} 件",
@@ -7122,6 +7123,7 @@
   "localization.title": "ローカライズ",
   "localization.none": "国別パックは適用されていません",
   "localization.country": "国: {country}",
+  "localization.upgrade_checks": "税コードへの移行後に確認が必要な項目:",
   "localization.applied": "{country} の税率を {date} に適用しました（パックのバージョン {version}）",
   "localization.update": "ローカライズを更新",
   "localization.added": "追加: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "当局の番号範囲",
   "field.branch_series": "支店別の番号付け",
   "field.digest": "設定のバージョン",
+  "field.dismissed": "非表示",
   "field.tax_compliance": "税務当局への義務"
 }

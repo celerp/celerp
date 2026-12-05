@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "O estoque inicial foi atribuído automaticamente a uma conta de estoque.",
   "dashboard.older_stock_review": "Revisar estoque inicial",
   "dashboard.tax_upgrade": "Suas listas de impostos viraram códigos de imposto. Alguns precisam de revisão:",
+  "dashboard.tax_upgrade_hidden": "Aviso fechado para todos. O que ele listava continua na página de configurações de Impostos.",
   "dashboard.tax_upgrade_country": "Defina seu país",
   "dashboard.tax_upgrade_categories": "{n} códigos de imposto sem categoria",
   "dashboard.tax_upgrade_roles": "{n} contas de imposto não mapeadas",
@@ -7122,6 +7123,7 @@
   "localization.title": "Localização",
   "localization.none": "Nenhum pacote de país aplicado",
   "localization.country": "País: {country}",
+  "localization.upgrade_checks": "Ainda a revisar após a mudança para códigos de imposto:",
   "localization.applied": "Taxas de imposto de {country} aplicadas em {date} (versão do pacote {version})",
   "localization.update": "Atualizar localização",
   "localization.added": "Adiciona: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Faixas da autoridade",
   "field.branch_series": "Numeração por filial",
   "field.digest": "Versão das configurações",
+  "field.dismissed": "Oculto",
   "field.tax_compliance": "Obrigação com a autoridade fiscal"
 }

@@ -2239,6 +2239,7 @@
   "dashboard.older_stock_placed": "የመጀመሪያ ክምችት በራስ-ሰር ለክምችት መለያ ተመድቧል።",
   "dashboard.older_stock_review": "የመጀመሪያ ክምችትን ገምግም",
   "dashboard.tax_upgrade": "የግብር ዝርዝሮችዎ ወደ የግብር ኮዶች ተዛውረዋል። አንዳንዶቹ መታየት አለባቸው፦",
+  "dashboard.tax_upgrade_hidden": "ማሳወቂያው ለሁሉም ተዘግቷል። የዘረዘራቸው በግብሮች ቅንብሮች ገጽ ላይ ይቆያሉ።",
   "dashboard.tax_upgrade_country": "አገርዎን ያዘጋጁ",
   "dashboard.tax_upgrade_categories": "{n} የግብር ኮዶች ምድብ የላቸውም",
   "dashboard.tax_upgrade_roles": "{n} የግብር መለያዎች አልተመደቡም",
@@ -7122,6 +7123,7 @@
   "localization.title": "የአገር ማስተካከያ",
   "localization.none": "ምንም የአገር ጥቅል አልተተገበረም",
   "localization.country": "አገር: {country}",
+  "localization.upgrade_checks": "ወደ የግብር ኮዶች ከተዛወረ በኋላ መታየት ያለባቸው፦",
   "localization.applied": "የ{country} የግብር ተመኖች በ{date} ተተግብረዋል (የጥቅል ስሪት {version})",
   "localization.update": "የአገር ማስተካከያን አዘምን",
   "localization.added": "ያክላል: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "የባለስልጣን ቁጥር ክልሎች",
   "field.branch_series": "በቅርንጫፍ ቁጥር መስጠት",
   "field.digest": "የቅንብሮች ስሪት",
+  "field.dismissed": "የተደበቀ",
   "field.tax_compliance": "የግብር ባለስልጣን ግዴታ"
 }

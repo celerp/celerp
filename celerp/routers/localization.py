@@ -36,6 +36,10 @@ class Undo(BaseModel):
     operation_id: str = Field(min_length=1, max_length=64)
 
 
+class UpgradeNotice(BaseModel):
+    dismissed: bool = True
+
+
 class ReviewApply(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=5000)
     binding: str = Field(min_length=1, max_length=128)
@@ -83,12 +87,12 @@ async def undo(payload: Undo, company_id=Depends(get_current_company_id), user=D
     return {"kept": kept}
 
 
-@router.post("/upgrade-notice/dismiss", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/dashboard"}, summary="Hide the tax codes upgrade notice for every user of the company; its counts stay on the localization page.")
-async def dismiss_upgrade_notice(company_id=Depends(get_current_company_id),
+@router.post("/upgrade-notice/dismiss", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/dashboard"}, summary="Hide the tax codes upgrade notice for every user of the company, or show it again; what it lists stays on the Taxes settings page.")
+async def dismiss_upgrade_notice(payload: UpgradeNotice | None = None, company_id=Depends(get_current_company_id),
                                  _: None = require_permission("manage_company_settings"),
                                  session: AsyncSession = Depends(get_session)) -> dict:
     company = await _company(session, company_id)
-    company.settings = {**(company.settings or {}), "upgrade_notice_dismissed": True}
+    company.settings = {**(company.settings or {}), "upgrade_notice_dismissed": payload is None or payload.dismissed}
     await session.commit()
     return {"ok": True}
 

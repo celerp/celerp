@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "Las existencias iniciales se asignaron automáticamente a una cuenta de inventario.",
   "dashboard.older_stock_review": "Revisar existencias iniciales",
   "dashboard.tax_upgrade": "Sus listas de impuestos pasaron a códigos de impuesto. Algunos requieren revisión:",
+  "dashboard.tax_upgrade_hidden": "Aviso cerrado para todos. Lo que mostraba sigue en la página de ajustes de Impuestos.",
   "dashboard.tax_upgrade_country": "Indique su país",
   "dashboard.tax_upgrade_categories": "{n} códigos de impuesto sin categoría",
   "dashboard.tax_upgrade_roles": "{n} cuentas de impuestos sin asignar",
@@ -7122,6 +7123,7 @@
   "localization.title": "Localización",
   "localization.none": "No se ha aplicado ningún paquete de país",
   "localization.country": "País: {country}",
+  "localization.upgrade_checks": "Pendiente de revisar tras el paso a códigos de impuesto:",
   "localization.applied": "Tasas de impuestos de {country} aplicadas el {date} (versión del paquete {version})",
   "localization.update": "Actualizar localización",
   "localization.added": "Añade: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Rangos de la autoridad",
   "field.branch_series": "Numeración por sucursal",
   "field.digest": "Versión de la configuración",
+  "field.dismissed": "Oculto",
   "field.tax_compliance": "Obligación con la autoridad tributaria"
 }

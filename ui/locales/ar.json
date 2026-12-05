@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "أُسند مخزون أول المدة تلقائيًا إلى حساب مخزون.",
   "dashboard.older_stock_review": "مراجعة مخزون أول المدة",
   "dashboard.tax_upgrade": "نُقلت قوائم الضرائب إلى رموز ضريبية. بعضها يحتاج إلى مراجعة:",
+  "dashboard.tax_upgrade_hidden": "أُغلق الإشعار للجميع. يبقى ما سرده في صفحة إعدادات الضرائب.",
   "dashboard.tax_upgrade_country": "حدّد بلدك",
   "dashboard.tax_upgrade_categories": "{n} من رموز الضرائب بلا فئة",
   "dashboard.tax_upgrade_roles": "{n} من حسابات الضرائب غير مربوطة",
@@ -7122,6 +7123,7 @@
   "localization.title": "التوطين",
   "localization.none": "لم تُطبَّق أي حزمة دولة",
   "localization.country": "الدولة: {country}",
+  "localization.upgrade_checks": "ما يلزم مراجعته بعد النقل إلى رموز ضريبية:",
   "localization.applied": "طُبِّقت معدلات الضريبة لـ {country} في {date} (إصدار الحزمة {version})",
   "localization.update": "تحديث التوطين",
   "localization.added": "يضيف: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "نطاقات أرقام السلطة",
   "field.branch_series": "الترقيم حسب الفرع",
   "field.digest": "إصدار الإعدادات",
+  "field.dismissed": "مخفي",
   "field.tax_compliance": "الالتزام تجاه السلطة الضريبية"
 }

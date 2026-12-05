@@ -1210,10 +1210,11 @@ async def rate_review_undo(token: str, operation_id: str) -> dict:
         return _raise(await c.post(f"/settings/taxes/rate-review/{_segment(operation_id)}/undo")).json()
 
 
-async def dismiss_tax_upgrade_notice(token: str) -> dict:
-    """POST /settings/taxes/upgrade-notice/dismiss: hide the tax codes upgrade notice for the company."""
+async def dismiss_tax_upgrade_notice(token: str, dismissed: bool = True) -> dict:
+    """POST /settings/taxes/upgrade-notice/dismiss: hide the tax codes upgrade notice for the
+    company, or show it again."""
     async with _api_client(token) as c:
-        return _raise(await c.post("/settings/taxes/upgrade-notice/dismiss")).json()
+        return _raise(await c.post("/settings/taxes/upgrade-notice/dismiss", json={"dismissed": dismissed})).json()
 
 
 async def withholding_corrections(token: str) -> dict:

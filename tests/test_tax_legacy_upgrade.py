@@ -345,17 +345,29 @@ async def test_upgrade_notice_dismiss_sets_company_flag(client, session):
     settings = await _settings(client, auth)
     assert settings["upgrade_notice_dismissed"] is True and settings["upgrade_notice"] == counts
 
+    # Undo shows it again, to every user of the company.
+    ok(await post(client, auth, "/settings/taxes/upgrade-notice/dismiss", {"dismissed": False}))
+    settings = await _settings(client, auth)
+    assert settings["upgrade_notice_dismissed"] is False and settings["upgrade_notice"] == counts
+
 
 
 async def test_upgrade_banner_close_on_the_dashboard_dismisses_it_for_the_company(client, session):
-    """Closing the tax upgrade banner on the dashboard records the dismissal on the company."""
+    """Closing the tax upgrade banner on the dashboard records the dismissal on the company and
+    leaves an Undo in its place, which brings the banner back with its links."""
     auth = await old_shape_company(session)
     await old_bill(session, auth)
     await upgrade(session, auth)
 
     r = await ui(auth, "POST", "/settings/taxes/upgrade-notice/dismiss")
-    assert r.status_code == 200 and r.text == ""
+    assert r.status_code == 200 and 'id="tax-upgrade-banner"' in r.text
+    assert 'hx-post="/settings/taxes/upgrade-notice/undo"' in r.text
     assert (await _settings(client, auth))["upgrade_notice_dismissed"] is True
+
+    r = await ui(auth, "POST", "/settings/taxes/upgrade-notice/undo")
+    assert r.status_code == 200 and 'href="/settings/taxes/withholding-corrections"' in r.text
+    assert 'hx-post="/settings/taxes/upgrade-notice/dismiss"' in r.text
+    assert (await _settings(client, auth))["upgrade_notice_dismissed"] is False
 
 
 async def _identity_company(client, session) -> dict:

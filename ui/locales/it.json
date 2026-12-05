@@ -2067,6 +2067,7 @@
   "dashboard.older_stock_placed": "Le giacenze iniziali sono state assegnate automaticamente a un conto di magazzino.",
   "dashboard.older_stock_review": "Verifica giacenze iniziali",
   "dashboard.tax_upgrade": "Le liste delle imposte sono diventate codici imposta. Alcuni vanno controllati:",
+  "dashboard.tax_upgrade_hidden": "Avviso chiuso per tutti. Ciò che elencava resta nella pagina delle impostazioni Imposte.",
   "dashboard.tax_upgrade_country": "Imposta il paese",
   "dashboard.tax_upgrade_categories": "{n} codici imposta senza categoria",
   "dashboard.tax_upgrade_roles": "{n} conti imposta non associati",
@@ -7122,6 +7123,7 @@
   "localization.title": "Localizzazione",
   "localization.none": "Nessun pacchetto paese applicato",
   "localization.country": "Paese: {country}",
+  "localization.upgrade_checks": "Da controllare dopo il passaggio ai codici imposta:",
   "localization.applied": "Aliquote fiscali per {country} applicate il {date} (versione del pacchetto {version})",
   "localization.update": "Aggiorna localizzazione",
   "localization.added": "Aggiunge: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Intervalli dell'autorità",
   "field.branch_series": "Numerazione per filiale",
   "field.digest": "Versione delle impostazioni",
+  "field.dismissed": "Nascosto",
   "field.tax_compliance": "Obbligo verso l'autorità fiscale"
 }

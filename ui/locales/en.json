@@ -2317,6 +2317,7 @@
   "dashboard.older_stock_placed": "Opening inventory was placed on an inventory account automatically.",
   "dashboard.older_stock_review": "Review opening inventory",
   "dashboard.tax_upgrade": "Your tax lists were moved to tax codes. Some need a look:",
+  "dashboard.tax_upgrade_hidden": "Notice closed for everyone. What it listed stays on the Taxes settings page.",
   "dashboard.tax_upgrade_country": "Set your country",
   "dashboard.tax_upgrade_categories": "{n} tax codes have no category",
   "dashboard.tax_upgrade_roles": "{n} tax accounts are not mapped",
@@ -5028,6 +5029,7 @@
   "localization.title": "Localization",
   "localization.none": "No country pack applied",
   "localization.country": "Country: {country}",
+  "localization.upgrade_checks": "Left to check after the move to tax codes:",
   "localization.applied": "Tax rates for {country} applied on {date} (pack version {version})",
   "localization.update": "Update localization",
   "localization.added": "Adds: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Authority ranges",
   "field.branch_series": "Numbering by branch",
   "field.digest": "Settings version",
+  "field.dismissed": "Hidden",
   "field.tax_compliance": "Tax authority obligation"
 }

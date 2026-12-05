@@ -23,7 +23,7 @@ _CALLS = {
     "rate_review_apply": (("op-1", ["i-1"], "r42"), "POST", "/settings/taxes/rate-review/op-1/apply",
                           {"item_ids": ["i-1"], "binding": "r42"}),
     "rate_review_undo": (("op-1",), "POST", "/settings/taxes/rate-review/op-1/undo", None),
-    "dismiss_tax_upgrade_notice": ((), "POST", "/settings/taxes/upgrade-notice/dismiss", None),
+    "dismiss_tax_upgrade_notice": ((), "POST", "/settings/taxes/upgrade-notice/dismiss", {"dismissed": True}),
     "withholding_corrections": ((), "GET", "/settings/taxes/withholding-corrections", None),
     "withholding_correct": (("doc:b1", "2026-10-15"), "POST", "/settings/taxes/withholding-corrections/doc:b1",
                             {"date": "2026-10-15"}),

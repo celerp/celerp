@@ -43,5 +43,16 @@ async def test_dismiss_closes_the_banner_or_shows_the_refusal_in_its_place(ui_cl
         with patch("ui.api_client.dismiss_tax_upgrade_notice", new=AsyncMock(side_effect=APIError(403, "Admins only"))):
             refused = await ui_client.post(url)
     dismiss.assert_awaited_once()
-    assert closed.status_code == 200 and closed.text == ""
+    assert closed.status_code == 200 and 'hx-post="/settings/taxes/upgrade-notice/undo"' in closed.text
     assert 'id="tax-upgrade-banner"' in refused.text and "Admins only" in refused.text
+
+
+def test_taxes_settings_list_what_the_upgrade_left_to_check_after_the_banner_is_closed():
+    from ui.routes.settings import _localization_card
+
+    html = to_xml(_localization_card({"upgrade_notice": NOTICE, "upgrade_notice_dismissed": True}))
+    for href in ("/settings/general?tab=company", "/settings/accounting?tab=posting-accounts",
+                 "/settings/taxes/withholding-corrections"):
+        assert f'href="{href}"' in html
+    assert 'href="/inventory"' not in html
+    assert "withholding-corrections" not in to_xml(_localization_card({}))

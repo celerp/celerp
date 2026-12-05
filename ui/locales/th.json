@@ -2066,6 +2066,7 @@
   "dashboard.older_stock_placed": "สต็อกยกมาต้นงวดถูกลงบัญชีสินค้าคงคลังโดยอัตโนมัติ",
   "dashboard.older_stock_review": "ตรวจสอบสต็อกยกมาต้นงวด",
   "dashboard.tax_upgrade": "รายการภาษีของคุณถูกย้ายไปเป็นรหัสภาษีแล้ว บางรายการต้องตรวจสอบ:",
+  "dashboard.tax_upgrade_hidden": "ปิดประกาศสำหรับทุกคนแล้ว รายการที่ประกาศแสดงยังอยู่ในหน้าการตั้งค่าภาษี",
   "dashboard.tax_upgrade_country": "ตั้งค่าประเทศ",
   "dashboard.tax_upgrade_categories": "รหัสภาษี {n} รายการยังไม่มีหมวดหมู่",
   "dashboard.tax_upgrade_roles": "บัญชีภาษี {n} บัญชียังไม่ได้จับคู่",
@@ -7122,6 +7123,7 @@
   "localization.title": "การปรับให้เข้ากับประเทศ",
   "localization.none": "ยังไม่ได้ใช้ชุดข้อมูลประเทศ",
   "localization.country": "ประเทศ: {country}",
+  "localization.upgrade_checks": "สิ่งที่ยังต้องตรวจสอบหลังย้ายไปเป็นรหัสภาษี:",
   "localization.applied": "ใช้อัตราภาษีของ {country} เมื่อ {date} (ชุดข้อมูลเวอร์ชัน {version})",
   "localization.update": "อัปเดตการปรับให้เข้ากับประเทศ",
   "localization.added": "เพิ่ม: {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "ช่วงเลขที่ของหน่วยงาน",
   "field.branch_series": "เลขที่แยกตามสาขา",
   "field.digest": "เวอร์ชันการตั้งค่า",
+  "field.dismissed": "ซ่อนอยู่",
   "field.tax_compliance": "ภาระผูกพันต่อหน่วยงานภาษี"
 }

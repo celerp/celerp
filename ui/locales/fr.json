@@ -2067,6 +2067,7 @@
   "dashboard.older_stock_placed": "Le stock initial a été affecté automatiquement à un compte de stocks.",
   "dashboard.older_stock_review": "Examiner le stock initial",
   "dashboard.tax_upgrade": "Vos listes de taxes sont devenues des codes de taxe. Certains sont à vérifier :",
+  "dashboard.tax_upgrade_hidden": "Avis fermé pour tous. Ce qu'il listait reste sur la page de paramètres Impôts.",
   "dashboard.tax_upgrade_country": "Indiquer votre pays",
   "dashboard.tax_upgrade_categories": "{n} codes de taxe sans catégorie",
   "dashboard.tax_upgrade_roles": "{n} comptes de taxe non associés",
@@ -7122,6 +7123,7 @@
   "localization.title": "Localisation",
   "localization.none": "Aucun pack pays appliqué",
   "localization.country": "Pays : {country}",
+  "localization.upgrade_checks": "Reste à vérifier après le passage aux codes de taxe :",
   "localization.applied": "Taux de taxe pour {country} appliqués le {date} (version du pack {version})",
   "localization.update": "Mettre à jour la localisation",
   "localization.added": "Ajoute : {names}",
@@ -9889,5 +9891,6 @@
   "field.authority_range": "Plages de l'administration",
   "field.branch_series": "Numérotation par établissement",
   "field.digest": "Version des paramètres",
+  "field.dismissed": "Masqué",
   "field.tax_compliance": "Obligation envers l'administration fiscale"
 }
