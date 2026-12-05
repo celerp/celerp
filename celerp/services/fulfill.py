@@ -75,7 +75,7 @@ async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], curre
                 qty = [to_decimal(sold[m].get("quantity")) for m in members]
                 if (members and sum(qty) == next(to_decimal(x.get("qty")) for x in named if x["lot_entity_id"] == lot_id)
                         and round_money(parts[lot_id], currency)
-                        == round_money(sum(auto_je.lot_cost_of_sale(sold[m]) for m in members), currency)):
+                        == money_total((auto_je.lot_cost_of_sale(sold[m]) for m in members), currency)):
                     out.update(zip(members, allocate_pro_rata(share, qty, currency)))
     return out
 
