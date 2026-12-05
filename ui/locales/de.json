@@ -9881,6 +9881,8 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
+  "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
+  "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
   "tool.add_branch_compliance_branches_post": "Eine Niederlassung oder Verkaufsstelle an einem Standort des Unternehmens hinzufügen, mit der Genehmigung der Steuerbehörde.",
   "tool.change_branch_compliance_branches__branch_id__patch": "Verkaufsstelle oder Genehmigung einer Niederlassung ändern, zum Beispiel die Genehmigung zu einem Datum beenden.",

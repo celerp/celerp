@@ -9881,6 +9881,8 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
+  "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
+  "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
   "tool.add_branch_compliance_branches_post": "إضافة فرع أو نقطة بيع في أحد مواقع الشركة، مع الترخيص الذي منحته السلطة الضريبية.",
   "tool.change_branch_compliance_branches__branch_id__patch": "تغيير نقطة البيع أو الترخيص لفرع، مثل إنهاء الترخيص في تاريخ محدد.",

@@ -862,11 +862,13 @@ async def import_bundle_upload(
 def _purchase_codes(document: dict, company_settings: dict) -> None:
     """Give each received line tax the company's purchase tax code at its rate on the issue
     date (matching_tax), so the bill books under that code; a rate no purchase code charges
-    keeps its plain rate and no code."""
-    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for
+    keeps its plain rate and no code. Only a code whose rate applies to the whole amount on that
+    date matches: a received line's rate already applies to all of it (a share is its own line)."""
+    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for, taxes_on
 
     day = tax_day(document, company_settings.get("timezone"))
-    codes = taxes_for(side_taxes(company_settings, "bill"), "bill")
+    codes = [code for code in taxes_on(taxes_for(side_taxes(company_settings, "bill"), "bill"), day)
+             if line_tax(code, day, "purchase").get("base_fraction") is None]
     for line in document.get("line_items") or []:
         taxes = line.get("taxes") or []
         for i, tax in enumerate(taxes):
@@ -900,7 +902,7 @@ async def import_einvoice(
         invoice = read(raw)
         en16931.check(invoice)
         document = _sanitize_bundle_doc(en16931.to_document(invoice))
-        en16931.check_recomputed(invoice, document.get("tax"), document.get("total"))
+        en16931.check_recomputed(invoice, document)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
     _purchase_codes(document, company_settings)

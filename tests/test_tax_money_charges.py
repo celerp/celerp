@@ -126,6 +126,18 @@ async def test_shipping_taxed_main_supply_code(client, session):
     assert _moved(before, await roles(session, auth))["tax_output"] == -7.7
 
 
+async def test_a_document_sent_with_its_totals_computes_each_coded_tax_from_its_line(client, session):
+    """A tax named by its code carries no amount of its own: a document created with its totals, as
+    a booked received document is, still has each such tax computed from its line, so the lines'
+    taxes add up to the document's tax."""
+    auth = await company(session)
+    vat = (await codes(client, auth, [code("VAT", 7)]))["VAT"]["id"]
+    bill = await get(client, auth, await doc(client, auth, "bill", [line(100.0, vat), line(50.0, vat)],
+                                             subtotal=150.0, tax=10.5, total=160.5))
+    assert [t["amount"] for li in bill["line_items"] for t in li["taxes"]] == [7.0, 3.5]
+    assert (bill["tax"], bill["total"]) == (10.5, 160.5)
+
+
 async def test_shipping_taxes_chosen_at_creation_keep_the_codes_order_and_compounding(client, session):
     """Shipping taxes named by code alone when a document is created take each code's saved
     calculation order and compounding, as a line's taxes do."""

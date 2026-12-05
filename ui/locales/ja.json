@@ -9881,6 +9881,8 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
+  "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
+  "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
   "tool.add_branch_compliance_branches_post": "会社の拠点に支店または販売拠点を追加し、税務当局から受けた許可を登録します。",
   "tool.change_branch_compliance_branches__branch_id__patch": "支店の販売拠点または許可を変更します。例えば、ある日付で許可を終了します。",

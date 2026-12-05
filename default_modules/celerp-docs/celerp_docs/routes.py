@@ -2311,12 +2311,16 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     if "prices_include_tax" not in data:
         data["prices_include_tax"] = payload.doc_type in SALES_PRICED_DOC_TYPES and price_list_includes_tax(
             (await get_price_config(session, company_id))[0], data.get("price_list") or _default_price_list(settings))
+    coded = any(isinstance(tax, dict) and tax.get("code_id") for li in data.get("line_items") or []
+                if isinstance(li, dict) for tax in li.get("taxes") or [])
     build_line_taxes(data, data.get("line_items") or [], [], settings)
     build_shipping_taxes(data, None, settings)
 
     # Compute the money from the lines and header inputs when no total is given, by the same rule
-    # every later edit applies (header discount before tax, shipping in the total).
-    if not payload.total and payload.line_items:
+    # every later edit applies (header discount before tax, shipping in the total). A line tax
+    # named by its code has no amount until this computes it, so a given total stands only when
+    # no line names one.
+    if payload.line_items and (not payload.total or coded):
         data.update(money_from_lines(data, data.get("currency", "USD")))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
     refuse_negative_taxes(data)

@@ -39,11 +39,11 @@ def _allowance(charge: bool, value, rate=None) -> str:
 
 def ubl(*, root: str = "Invoice", lines: tuple = ((2, "50.00", "Consulting", 21),), allowance="0.00",
         charge="0.00", paid="0.00", line_allowance: str | None = None, line_charge: str | None = None,
-        base_quantity=1, **terms) -> bytes:
+        base_quantity=1, charges: tuple = (), **terms) -> bytes:
     """A UBL Invoice or CreditNote a supplier sent, its totals computed from ``lines``
     (quantity, price per ``base_quantity`` units, name, VAT rate) and every term overridable by
     its business term id (``BT_1="..."``). Document allowances and charges carry the first line's
-    VAT category."""
+    VAT category; ``charges`` adds document charges (amount, VAT rate) each at its own rate."""
     q = Decimal("0.01")
     nets, by_rate = [], {}
     for qty, price, _name, rate in lines:
@@ -56,6 +56,10 @@ def ubl(*, root: str = "Invoice", lines: tuple = ((2, "50.00", "Consulting", 21)
     bt109 = bt106 - Decimal(allowance) + Decimal(charge)
     first_rate = lines[0][3]
     by_rate[first_rate] += Decimal(charge) - Decimal(allowance)
+    for value, rate in charges:
+        by_rate[rate] = by_rate.get(rate, Decimal(0)) + Decimal(value)
+    charge = str(Decimal(charge) + sum((Decimal(value) for value, _ in charges), Decimal(0)))
+    bt109 = bt106 - Decimal(allowance) + Decimal(charge)
     taxes = {r: (v * Decimal(str(r)) / 100).quantize(q) for r, v in by_rate.items()}
     bt110 = sum(taxes.values(), Decimal(0))
     t = {"BT_1": "SUP-1001", "BT_2": "2026-10-05", "BT_9": "2026-11-04",
@@ -94,7 +98,9 @@ def ubl(*, root: str = "Invoice", lines: tuple = ((2, "50.00", "Consulting", 21)
            + party.format("AccountingSupplierParty", seller_id, t["BT_27"])
            + party.format("AccountingCustomerParty", "", t["BT_44"])
            + (_allowance(False, allowance, first_rate) if allowance != "0.00" else "")
-           + (_allowance(True, charge, first_rate) if charge != "0.00" else "")
+           + (_allowance(True, str(Decimal(charge) - sum((Decimal(v) for v, _ in charges), Decimal(0))), first_rate)
+              if Decimal(charge) != sum((Decimal(v) for v, _ in charges), Decimal(0)) else "")
+           + "".join(_allowance(True, value, rate) for value, rate in charges)
            + f"<cac:TaxTotal>{_amount('TaxAmount', t['BT_110'])}{subtotals}</cac:TaxTotal>"
            "<cac:LegalMonetaryTotal>"
            f"{_amount('LineExtensionAmount', t['BT_106'])}{_amount('TaxExclusiveAmount', t['BT_109'])}"
@@ -617,3 +623,58 @@ async def test_a_code_that_taxes_part_of_the_amount_exports_its_taxed_share_and_
     assert (model.tax_total, model.total) == (Decimal("6.00"), Decimal("126.00"))
     assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
         ("S", Decimal(10), Decimal("60.00"), Decimal("6.00")), ("Z", Decimal(0), Decimal("60.00"), Decimal("0.00"))}
+
+
+def _tax_by_rate(document: dict) -> dict:
+    """A document's charged tax per rate, from its lines' and its shipping's stored taxes."""
+    out: dict = {}
+    entries = [tx for li in document.get("line_items") or [] for tx in li.get("taxes") or []]
+    for tx in entries + list(document.get("shipping_taxes") or []):
+        rate = Decimal(str(tx.get("rate") or 0))
+        out[rate] = out.get(rate, Decimal(0)) + Decimal(str(tx.get("amount") or 0))
+    return {rate: amount for rate, amount in out.items() if amount}
+
+
+async def test_shipping_taxed_on_a_share_reimports_in_another_company_at_each_rate(client, session, zz_modules):
+    """Shipping taxed by a code whose rate applies to part of the amount exports as two charges
+    (the taxed share at the code's rate, the rest with no tax); another company importing that file
+    books it back to the same tax and total, and the same tax at each rate."""
+    from tax_money_support import code, codes
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    rows = await codes(client, auth, [code("HX", 12, versions=[{"rate": 12, "base_fraction": 0.37}]), code("R10", 10)])
+    issued = await finalized(client, auth, await doc(
+        client, auth, "invoice", [line(10, rows["HX"]["id"]), line(50, rows["R10"]["id"])], contact_id=cid,
+        shipping=13.33, shipping_taxes=[{"code_id": rows["HX"]["id"]}]))
+    assert (issued["tax"], issued["total"]) == (6.03, 79.36)
+    model = await _exported_matches_document(client, auth, issued)
+    assert sorted((a.category, a.rate, a.amount) for a in model.allowances if a.charge) == [
+        ("S", Decimal(12), Decimal("4.93")), ("Z", Decimal(0), Decimal("8.40"))]
+
+    buyer = await zz_company(client, session, "zzPH", "USD")
+    file = (await _download(client, auth, issued["id"], "ubl")).content
+    booked = await _book(client, buyer, await _imported(client, buyer, file))
+    assert (booked["tax"], booked["total"]) == (issued["tax"], issued["total"])
+    assert _tax_by_rate(booked) == _tax_by_rate(issued) == {Decimal(12): Decimal("1.03"), Decimal(10): Decimal("5.00")}
+
+
+@pytest.mark.parametrize("file", [
+    # Two charges at their own rates: one shipping amount cannot carry both.
+    ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), charges=(("0.20", 21), ("0.10", 10))),
+    # An allowance on the 21% group only: the discount a document spreads over every line cannot carry it.
+    ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), allowance="0.30"),
+], ids=["charges-at-two-rates", "allowance-on-one-rate"])
+async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_rate(client, session, file):
+    """Each VAT group of the file must come back at its own rate: a file whose totals agree within
+    rounding but whose groups the document would book at another rate is refused naming the
+    group's rate, and nothing is filed."""
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import check
+
+    check(ubl_io.read(file))
+    auth = await company(session)
+    r = await _import(client, auth, file)
+    assert _refused_with_keyed_reason(r) == "exchange.unreadable.mismatch"
+    assert r.json()["detail"]["params"]["reason"]["params"]["term"] == "BT-116"
+    assert await _received(client, auth) == []

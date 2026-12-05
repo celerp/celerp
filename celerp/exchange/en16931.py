@@ -320,27 +320,47 @@ def check(invoice: Invoice) -> None:
            _what("formula", formula="BT-112 - BT-113 + BT-114"))
 
 
-def check_recomputed(invoice: Invoice, tax, total) -> None:
-    """The invoice's tax (BT-110) and total (BT-112) against the document recomputed from it
-    locally, within one minor unit per line; Unreadable naming the term otherwise."""
-    from celerp.services.money import currency_dp, to_decimal
+def check_recomputed(invoice: Invoice, document: dict) -> None:
+    """The invoice against the document recomputed from it locally (to_document, then its money
+    recomputed), within one minor unit per line: each VAT rate's taxable amount (BT-116) and tax
+    (BT-117), so no group is booked at another rate, then the tax (BT-110) and total (BT-112);
+    Unreadable naming the term otherwise."""
+    from celerp.services.money import currency_dp
+
+    def by_rate(subtotals) -> dict[Decimal, list[Decimal]]:
+        out: dict[Decimal, list[Decimal]] = {}
+        for sub in subtotals:
+            group = out.setdefault(sub.rate, [ZERO, ZERO])
+            group[0] += sub.taxable
+            group[1] += sub.tax
+        return out
 
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
-    _close("BT-110", invoice.tax_total, to_decimal(tax), tolerance, _what("lines_vat"))
-    _close("BT-112", invoice.total, to_decimal(total), tolerance, _what("document"))
+    recomputed = from_document(document)
+    stated, booked = by_rate(invoice.tax_subtotals), by_rate(recomputed.tax_subtotals)
+    for rate in sorted(stated.keys() | booked.keys()):
+        (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked.get(rate, (ZERO, ZERO))
+        _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))
+        _close("BT-117", tax, booked_tax, tolerance, _what("rate_vat", rate=number(rate)))
+    _close("BT-110", invoice.tax_total, recomputed.tax_total, tolerance, _what("lines_vat"))
+    _close("BT-112", invoice.total, recomputed.total, tolerance, _what("document"))
 
 
-def _tax(category: str, rate: Decimal) -> list[dict]:
-    return [{"code": category, "rate": float(rate)}] if rate else []
+def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> list[dict]:
+    share = {} if base_fraction is None else {"base_fraction": float(base_fraction)}
+    return [{"code": category, "rate": float(rate), **share}] if rate else []
 
 
 def to_document(invoice: Invoice) -> dict:
     """The document a checked received invoice files as, in the shape a shared document has: the
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
     price per one unit (BT-146 over BT-149) with its allowance (BG-27) as the line discount, the
-    document allowances (BG-20) and charges (BG-21) as the flat discount and the shipping, and the
-    amount the seller states as paid (BT-113) as ``stated_paid``. Amounts are recomputed from
-    this by whoever stores it."""
+    document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
+    amount the seller states as paid (BT-113) as ``stated_paid``. The shipping takes the rate of its
+    charges; charges with no rate beside them are its untaxed share (base_fraction), as from_document
+    splits a shipping taxed on a share. Amounts are recomputed from this by whoever stores it, and
+    check_recomputed refuses a file whose groups the document cannot carry (charges at two rates,
+    allowances not spread over the lines)."""
     lines = []
     for line in invoice.lines:
         price = line.price / line.base_quantity
@@ -350,7 +370,13 @@ def to_document(invoice: Invoice) -> dict:
             "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
             "taxes": _tax(line.category, line.rate),
         })
-    charge = next((a for a in invoice.allowances if a.charge), None)
+    charges: dict[tuple[str, Decimal], Decimal] = {}
+    for a in invoice.allowances:
+        if a.charge:
+            charges[(a.category, a.rate)] = charges.get((a.category, a.rate), ZERO) + a.amount
+    rated = next(((key, amount) for key, amount in charges.items() if key[1]), None)
+    total = invoice.charge_total
+    shipping_taxes = _tax(*rated[0], rated[1] / total if 0 < rated[1] < total else None) if rated else []
     return {
         "doc_type": "credit_note" if invoice.type_code == CREDIT_NOTE else "invoice",
         "ref_id": invoice.number, "issue_date": invoice.issue_date, "due_date": invoice.due_date,
@@ -358,6 +384,6 @@ def to_document(invoice: Invoice) -> dict:
         "company_tax_id": invoice.seller.tax_id, "contact_company_name": invoice.buyer.name,
         "line_items": lines, "discount_type": "flat",
         "discount": float(invoice.allowance_total), "shipping": float(invoice.charge_total),
-        "shipping_taxes": _tax(charge.category, charge.rate) if charge else [],
+        "shipping_taxes": shipping_taxes,
         "stated_paid": float(invoice.prepaid),
     }

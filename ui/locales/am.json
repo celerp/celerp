@@ -9881,6 +9881,8 @@
   "exchange.unreadable.what.rate_of_taxable": "{rate}% of BT-116 is",
   "exchange.unreadable.what.breakdown": "the tax breakdown (BT-117) adds up to",
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
+  "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
+  "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
   "tool.add_branch_compliance_branches_post": "በኩባንያው ቦታ ላይ ቅርንጫፍ ወይም መሸጫ ነጥብ ይጨምሩ፣ የግብር ባለስልጣኑ ከሰጠው ፈቃድ ጋር።",
   "tool.change_branch_compliance_branches__branch_id__patch": "የቅርንጫፍን መሸጫ ነጥብ ወይም ፈቃድ ይቀይሩ፣ ለምሳሌ ፈቃዱን በአንድ ቀን ማብቃት።",
