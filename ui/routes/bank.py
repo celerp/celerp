@@ -249,21 +249,26 @@ def setup_routes(app):
         headers, column_map = state
         statements = [{"header": h} for h in headers]
         ticks = {tuple(v.split(":")) for v in form.getlist("tick")}
-        if ticks:
-            # Lines left out as possible repeats and ticked in: send the statements' lines as
-            # read with those ticked; every other line keeps the review's choice.
-            found = await api.statement_preview(token, job_id, statements, column_map)
-            for i, (st, read) in enumerate(zip(statements, found["statements"])):
-                st["lines"] = [{**{k: l.get(k) for k in _LINE_FIELDS},
-                                **({"ticked": True} if (str(i), str(j)) in ticks else {})}
-                               for j, l in enumerate(read["lines"])]
         try:
+            if ticks:
+                # Lines left out as possible repeats and ticked in: send the statements' lines as
+                # read with those ticked; every other line keeps the review's choice.
+                found = await api.statement_preview(token, job_id, statements, column_map)
+                for i, (st, read) in enumerate(zip(statements, found["statements"])):
+                    st["lines"] = [{**{k: l.get(k) for k in _LINE_FIELDS},
+                                    **({"ticked": True} if (str(i), str(j)) in ticks else {})}
+                                   for j, l in enumerate(read["lines"])]
             await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
                                                "column_map": column_map,
                                                "idempotency_key": str(form.get("idempotency_key"))})
         except APIError as e:
-            return Div(error_flash(e), BG.statement_preview(
-                bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map)))
+            # The refusal stays on screen with the review re-read; when that read is refused
+            # too, the refusal alone (as the preview edit answers one).
+            try:
+                return Div(error_flash(e), BG.statement_preview(
+                    bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map)))
+            except APIError:
+                return error_flash(e)
         return Response(status_code=204, headers={"HX-Redirect": bank_url(bank_id) + "?view=all"})
 
     async def _page_action(request: Request, bank_id: str, action: str) -> FT | Response:
