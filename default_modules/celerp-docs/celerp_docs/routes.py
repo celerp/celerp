@@ -49,6 +49,7 @@ from celerp.localization.identity import document_day
 from celerp.compliance.guard import legal_facts, pre_issue_refusal, refuse_issued_change
 from celerp.compliance.obligation import doc_branch, governs
 from celerp.services.periods import CalendarError
+from celerp.services.posting_dates import correction_day
 from celerp.localization.language import document_language
 from celerp.localization.pack_fields import pack_field_messages
 from celerp.localization.subdivision import line_tax_component
@@ -3429,6 +3430,10 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
     # mutates, mirroring the revert-to-draft ordering.
     await auto_je.void_for_doc_voided(session, company_id=company_id, user_id=user.id, doc_id=entity_id,
                                       goods_movements=moves)
+    # A document of a locked period stays there, as its entries do; the day their reversal
+    # posts on is where its tax returns carry the decrease.
+    if reversed_on := await correction_day(session, company_id, row.state.get("issue_date")):
+        event_data["reversed_on"] = reversed_on
     reopened, _ = await _return_to_source_memo(session, company_id=company_id, uid=user.id, owner=row)
     await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     entry = await emit_event(

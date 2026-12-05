@@ -319,6 +319,8 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
                 current["pre_void_status"] = data["pre_void_status"]
             if data.get("pre_void_fulfillment"):
                 current["pre_void_fulfillment"] = data["pre_void_fulfillment"]
+            if data.get("reversed_on"):
+                current["reversed_on"] = data["reversed_on"]
     elif event_type == "doc.reverted_to_draft":
         current["status"] = "draft"
         current["finalized"] = False  # back to an editable, un-issued draft
@@ -360,6 +362,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current["amount_outstanding"] = to_stored_float(outstanding)
         current.pop("void_reason", None)
         current.pop("pre_void_status", None)
+        current.pop("reversed_on", None)
     elif event_type == "doc.closed":
         # Terminal-but-reversible close for a resolved memo. fulfillment_status is
         # orthogonal and left untouched, keeping the fulfilled_items audit trail.

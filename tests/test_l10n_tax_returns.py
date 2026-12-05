@@ -281,6 +281,25 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "ledger": 6.0}
 
 
+async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, zz_modules):
+    """An invoice of a filed (locked) quarter voided later stays in that quarter, as its posting
+    does, and its decrease lands in the return of the period its reversal posts in; a void in an
+    open period leaves the document out of every return."""
+    auth, c = await _ph(client, session)
+    inv = await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    gone = await _issued(client, auth, "invoice", [line(50.0, c["vat"])], day(0, 0))
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert (await _file(client, auth, "2550Q", period("zzPH"), ret["digest"])).status_code == 200
+    ok(await post(client, auth, f"/docs/{inv['id']}/void", {"reason": "error"}))
+    ok(await post(client, auth, f"/docs/{gone['id']}/void", {"reason": "error"}))
+    filed = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert filed["digest"] == ret["digest"]
+    assert _box(filed, "31A") == (100.0, 12.0)
+    nxt = await _prepare(client, auth, "2550Q", period("zzPH", 0))
+    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "ledger": -12.0}
+    assert _box(nxt, "31A") == (-100.0, -12.0)
+
+
 async def test_return_in_company_currency_at_each_document_rate(client, session, zz_modules):
     """A return is in the company's currency: a foreign-currency document's base and tax convert at
     its own rate, as its posting does, so the boxes reconcile to the tax accounts."""

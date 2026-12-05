@@ -142,7 +142,8 @@ async def _docs(session, company_id) -> list[tuple[str, dict]]:
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_DOC_TYPES)))).all()
-    return [(entity, state) for entity, state in rows if state.get("status") not in _UNISSUED]
+    return [(entity, state) for entity, state in rows
+            if state.get("status") not in _UNISSUED or (state.get("status") == "void" and state.get("reversed_on"))]
 
 
 def _unclassified(tax: dict) -> bool:
@@ -164,18 +165,22 @@ async def _compute(session, company_id, ret: Return) -> dict:
         side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
         dcur = str(doc.get("currency") or cur).upper()
         mine, loose_rows = len(placed), len(unclassified)
-        in_period = ret.start <= tax_day(doc, tz).isoformat() <= ret.end
+        # Placed on its tax day; a document voided out of a locked period also comes off on the
+        # day its reversal posts (reversed_on), as its entries do.
+        accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
+            (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
         share = None
         for index, line in enumerate(doc.get("line_items") or []):
             taxes = tax_entries(line.get("taxes"))
             mark = marks.get(f"{doc_id}:{index}")
             line_base = to_decimal(line.get("line_total") or 0)
             loose = [t for t in taxes if _unclassified(t)]
-            if loose and in_period and mark is None:
+            if loose and accrual and mark is None:
                 unclassified.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                                     "base": _money(sign * line_base, dcur),
-                                     "tax": _money(sign * sum(to_decimal(t.get("amount") or 0) for t in loose), dcur)})
-            if loose and in_period and mark and mark["kind"] == "exclude":
+                                     "base": _money(sign * accrual * line_base, dcur),
+                                     "tax": _money(sign * accrual * sum(to_decimal(t.get("amount") or 0) for t in loose),
+                                                   dcur)})
+            if loose and accrual and mark and mark["kind"] == "exclude":
                 excluded.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
                                  "reason": mark["reason"]})
             for tax in taxes:
@@ -189,7 +194,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
                         share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
                     factor = share
                 else:
-                    factor = Decimal(1 if in_period else 0)
+                    factor = accrual
                 if not factor:
                     continue
                 base = line_base if tax.get("base") is None else to_decimal(tax["base"])

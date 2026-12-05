@@ -713,6 +713,8 @@ class DocVoided(BaseModel):
     pre_void_fulfillment: str | None = None
     # The statutory operation a governed document's void went through (tax authority).
     statutory_operation_id: str | None = None
+    # The day the reversal of a document of a locked period posts on (posting_dates.correction_day).
+    reversed_on: str | None = None
 
 
 class FundChanged(BaseModel):
