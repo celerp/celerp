@@ -13,6 +13,7 @@ import asyncio
 import json
 import re
 import uuid
+from datetime import date
 from decimal import Decimal
 from html import unescape
 from pathlib import Path
@@ -50,7 +51,7 @@ from test_setup_migration_ui import (  # noqa: F401 - fixtures
     ui,
 )
 from fasthtml.common import to_xml
-from ui.i18n import t
+from ui.i18n import date_text, t
 
 ROOT = Path(__file__).resolve().parents[1]
 ETB = {"mappings": {"currency": "ETB"}}
@@ -486,10 +487,10 @@ async def test_company_xero_finished_read_offers_continue_and_discard_from_its_n
     _owner(ui)
     fid, op = str(uuid.uuid4()), str(uuid.uuid4())
     done = {"fetch_id": fid, "operation_id": op, "status": "done", "organisation": "Demo Org",
-            "scan_token": "tok-xero", "pages": {"Accounts": 2}}
+            "scan_token": "tok-xero", "kept_until": "2027-01-04", "pages": {"Accounts": 2}}
     router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(done)
     router.overrides[("POST", "/migrations/xero-snapshot")] = _answer(done)
-    finished = t("migration.xero_snapshot_done", organisation="Demo Org", attached=0, total=0)
+    finished = t("migration.xero_snapshot_done", organisation="Demo Org", date=date_text(date(2027, 1, 4)))
     r = await ui.get(f"/setup/new-company/migrate/xero/{fid}")          # the notice's action_url
     assert r.status_code == 200 and "HX-Redirect" not in r.headers
     for page in (_page(r), _page(await ui.post("/setup/new-company/migrate/xero", headers={"HX-Request": "true"}))):
@@ -506,6 +507,7 @@ async def test_company_xero_finished_read_offers_continue_and_discard_from_its_n
     router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer({**done, "scan_token": None})
     page = _page(await ui.get(f"/setup/new-company/migrate/xero/{fid}"))
     assert t("migration.xero_snapshot_discard") not in page
+    assert unescape(t("migration.xero_snapshot_gone")) in unescape(page)            # says why it is gone
     assert 'hx-post="/setup/new-company/migrate/xero"' in page and "Connect to Xero" in page
 
 

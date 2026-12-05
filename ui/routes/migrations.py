@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -53,7 +54,7 @@ from ui.config import (
     get_token,
     session_cookie_secure,
 )
-from ui.i18n import doc_type_label, get_lang, refusal_text, role_label, t
+from ui.i18n import date_text, doc_type_label, get_lang, refusal_text, role_label, t
 from ui.routes.account import account_panel
 from ui.security import company_owner
 from ui.routes.auth import auth_header, finish_sign_in
@@ -2021,6 +2022,7 @@ class _XeroFetch:
     stopped: str
     done: str
     discard: str = ""  # a finished fetch that waits to be used offers Continue and this
+    gone: str = ""  # and says this once it is no longer kept
 
 
 _ATTACHMENTS = _XeroFetch("attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
@@ -2032,7 +2034,8 @@ _SNAPSHOT = _XeroFetch("snapshot", "migration.xero_snapshot_title", "migration.x
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_connect",
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_confirm_hint",
                        "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped",
-                       "migration.xero_snapshot_done", "migration.xero_snapshot_discard")
+                       "migration.xero_snapshot_done", "migration.xero_snapshot_discard",
+                       "migration.xero_snapshot_gone")
 
 
 def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: str, view_url: str,
@@ -2073,12 +2076,14 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
         body = [flash(fetch["error"], "warning") if status == "waiting" and fetch.get("error") else "",
                 *progress, stop]
     elif status == "done" and kind.discard:
-        # Kept until the owner moves it in or discards it; once it is gone a start reads again.
-        body = [P(t(kind.done, **counts), cls="flash flash--success"),
+        # Kept until the owner moves it in or discards it, or its date; once it is gone a start reads again.
+        kept = fetch.get("kept_until")
+        body = [P(t(kind.done, organisation=organisation, date=date_text(date.fromisoformat(kept))),
+                  cls="flash flash--success"),
                 Div(Button(t("btn.continue"), type="button", hx_post=view_url, cls="btn btn--primary btn--sm", **swap),
                     Button(t(kind.discard), type="button", hx_post=f"{view_url}/stop",
                            cls="btn btn--secondary btn--sm", **swap, **reviewed),
-                    cls="form-actions")] if fetch.get("scan_token") else [start(kind.start)]
+                    cls="form-actions")] if fetch.get("scan_token") and kept else [P(t(kind.gone)), start(kind.start)]
     elif status == "done":
         body = [P(t(kind.done, **counts), cls="flash flash--success"), start(kind.again)]
     elif status == "stopped":

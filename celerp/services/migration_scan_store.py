@@ -728,12 +728,14 @@ def load_scan(token: str, *, owner: ScanOwner) -> ScanSession:
     return _read(token, _directory(token), owner)
 
 
-def kept(token: str | None) -> bool:
-    """Whether a recorded scan is still under *token*: not moved in, discarded or expired."""
+def kept_until(token: str | None) -> datetime | None:
+    """When the recorded scan under *token* expires, while it is still kept (not moved in,
+    discarded or expired); None once it is not."""
     try:
-        return float(json.loads((_directory(token) / "scan.json").read_text())["expires_at"]) > _now()
+        expires_at = float(json.loads((_directory(token) / "scan.json").read_text())["expires_at"])
     except (ScanStoreError, OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
+    return datetime.fromtimestamp(expires_at, timezone.utc) if expires_at > _now() else None
 
 
 def scan_owner(token: str) -> ScanOwner:

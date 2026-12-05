@@ -420,9 +420,15 @@ async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: sto
     return row
 
 
+def _kept_until(row: MigrationAttachmentFetch) -> datetime | None:
+    """Until when the scan a finished read assembled is kept: None once it was moved in,
+    discarded or expired."""
+    return store.kept_until(row.scan_token) if row.status == "done" else None
+
+
 def _finished_scan(row: MigrationAttachmentFetch) -> str | None:
-    """The scan a finished read assembled, while it is kept: not yet moved in, discarded or expired."""
-    return row.scan_token if row.status == "done" and store.kept(row.scan_token) else None
+    """The scan a finished read assembled, while it is kept."""
+    return row.scan_token if _kept_until(row) else None
 
 
 async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
@@ -432,6 +438,7 @@ async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
     out = {"fetch_id": str(row.id), "operation_id": str(row.operation_id), "status": row.status, "organisation": row.organisation, "error": row.error,
            "pages": {r: int(progress[r]) for r in SNAPSHOT_RESOURCES if progress.get(r)},
            "resume_at": _resume_at(row), "scan_token": _finished_scan(row),
+           "kept_until": kept.date().isoformat() if (kept := _kept_until(row)) else None,
            "next_action": progress.get("next_action", "connect") if row.status == "failed" else None}
     return await _with_authorize_url(row, out)
 
@@ -900,7 +907,8 @@ class _Fetch:
         except store.ScanStoreError as exc:
             if not await self.still_live():
                 raise _Pause from exc
-            await self.fail(refusal_text(exc.detail))
+            # Its scan expired: the read ran past the longest a read may take.
+            await self.fail(t("migration.xero_snapshot_not_granted") if exc.status_code == 410 else refusal_text(exc.detail))
 
     async def finish_snapshot(self) -> None:
         """Every page read: assemble xero-snapshot.json from the stored pages and scan it

@@ -2527,6 +2527,94 @@ async def test_xero_snapshot_background_finish_keeps_a_file_the_owner_uploaded(
     assert store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).adapter_key == "xero"
 
 
+# Every state of a read meets time passing and a start again: each says what it is and what
+# comes next, and nothing the owner did not choose is lost.
+
+READ_STATES = ("signing_in", "confirming", "fetching", "waiting", "done", "failed", "stopped")
+
+
+async def _in_state(client, relay, headers: dict, state: str) -> str:
+    """A read of this company's owner brought to *state* through its own actions."""
+    if state in ("fetching", "waiting", "done"):
+        fetch_id = await _confirmed(client, relay, headers)
+        if state == "waiting":
+            relay.limit_at[("Invoices", "1")] = httpx.Response(
+                429, headers={"retry-after": "3600", "x-rate-limit-problem": "day"}, json={"Title": "Rate limit exceeded"})
+            await _advance(fetch_id)
+        elif state == "done":
+            await _run_out(client, fetch_id, headers, datetime.now(timezone.utc))
+    else:
+        fetch_id = (await client.post(BASE, headers=headers)).json()["fetch_id"]
+        if state == "confirming":
+            relay.connect()
+            await _advance(fetch_id)
+        elif state == "failed":
+            relay.decline()
+            await _advance(fetch_id)
+        elif state == "stopped":
+            await client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(client, fetch_id, headers))
+    assert (await _view(client, fetch_id, headers))["status"] == state
+    return fetch_id
+
+
+@pytest.mark.parametrize("state", READ_STATES)
+async def test_xero_snapshot_time_passes_past_every_ttl_from_each_state(
+        state, real_engine, real_client, relay, data_dir, monkeypatch):
+    """Every window on the read's path runs out: the relay's sign-in (a day), then the store's
+    (as long as a read may run) and the relay's fetch. An open read ends saying Xero access ran
+    out and to connect again, a finished one says it is no longer kept, and an ended one stays
+    as it ended; none leaves anything stored."""
+    import time
+    from celerp.services import migration_scan_store as store
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _in_state(real_client, relay, headers, state)
+    before = await _view(real_client, fetch_id, headers)
+    token = (await _row(real_engine, fetch_id)).scan_token
+    started, now = time.time(), datetime.now(timezone.utc)
+    if state == "signing_in":
+        aged = int(timedelta(days=1).total_seconds()) + 60
+        relay.expire()
+    else:
+        aged = store.RESERVED_TTL_SECONDS + 60
+    monkeypatch.setattr(store, "_now", lambda: started + aged)
+    store.purge_expired()  # at startup or the next reserve
+    if state == "confirming":  # the owner confirms only now: the relay's fetch has run out too
+        relay.expire()
+        await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
+    await _advance(fetch_id, now + timedelta(seconds=aged))
+    view = await _view(real_client, fetch_id, headers)
+    if state in ("signing_in", "confirming", "fetching", "waiting"):
+        assert view["status"] == "failed" and view["next_action"] == "connect", view
+        assert view["error"] == t("migration.xero_snapshot_not_granted"), view
+    elif state == "done":
+        assert view["status"] == "done" and view["scan_token"] is None and view["kept_until"] is None, view
+    else:
+        assert view == before
+    assert token is None or not (store._scans_root() / token).exists()
+
+
+@pytest.mark.parametrize("state", READ_STATES)
+async def test_xero_snapshot_start_again_from_each_state(state, real_engine, real_client, relay, data_dir):
+    """Starting again returns an open or finished read as it is, with no new sign-in and its
+    scan kept; only a read that stopped or failed is replaced by a new sign-in."""
+    from celerp.services import migration_scan_store as store
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _in_state(real_client, relay, headers, state)
+    before, creates = await _view(real_client, fetch_id, headers), relay.creates()
+    token = (await _row(real_engine, fetch_id)).scan_token
+    again = await real_client.post(BASE, headers=headers)
+    assert again.status_code in (200, 201), again.text
+    now = again.json()
+    assert now["fetch_id"] == fetch_id
+    if state in ("failed", "stopped"):
+        assert now["status"] == "signing_in" and now["operation_id"] != before["operation_id"], now
+        assert relay.creates() == creates + 1
+        assert (await _row(real_engine, fetch_id)).scan_token != token
+    else:
+        assert {k: now[k] for k in before} == before and relay.creates() == creates, now
+        assert (store._scans_root() / token).exists()
+
+
 # Evidence, never assumed: what Xero did not give is refused or named, never read as nothing.
 
 def test_xero_collection_tells_missing_from_empty():
