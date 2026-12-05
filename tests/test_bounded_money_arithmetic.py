@@ -378,27 +378,37 @@ CARRIED_REVERSALS = {
 }
 
 
-def _copying_events() -> set[str]:
-    """Every event whose schema copies a figure out of stored history: a LineFigure field, at
-    any depth (numbers.LineFigure)."""
+def figures(model) -> dict[str, bool]:
+    """Every float field of ``model`` at any depth, by its dotted path: True where it is a
+    LineFigure (a figure copied out of stored history, numbers.LineFigure)."""
     import typing
 
     from pydantic import BaseModel
     from pydantic.fields import FieldInfo
 
-    from celerp.events.schemas import EVENT_SCHEMA_MAP
     from celerp.schemas.numbers import LineFigure
 
     line_figure = FieldInfo.from_annotation(LineFigure).metadata
 
-    def copies(annotation, metadata=()) -> bool:
-        if list(metadata) == line_figure or (
-                typing.get_origin(annotation) is typing.Annotated and FieldInfo.from_annotation(annotation).metadata == line_figure):
-            return True
+    def walk(annotation, metadata, path) -> dict[str, bool]:
+        if typing.get_origin(annotation) is typing.Annotated:
+            info = FieldInfo.from_annotation(annotation)
+            annotation, metadata = info.annotation, info.metadata
+        if annotation is float:
+            return {path: list(metadata) == line_figure}
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            return any(copies(f.annotation, f.metadata) for f in annotation.model_fields.values())
-        return any(copies(a) for a in typing.get_args(annotation))
-    return {event for event, model in EVENT_SCHEMA_MAP.items() if copies(model)}
+            return {k: v for n, f in annotation.model_fields.items()
+                    for k, v in walk(f.annotation, f.metadata, f"{path}.{n}".lstrip(".")).items()}
+        return {k: v for a in typing.get_args(annotation) for k, v in walk(a, (), path).items()}
+    return walk(model, (), "")
+
+
+def _copying_events() -> set[str]:
+    """Every event whose schema copies a figure out of stored history: a LineFigure field, at
+    any depth."""
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+
+    return {event for event, model in EVENT_SCHEMA_MAP.items() if any(figures(model).values())}
 
 
 def test_every_event_copying_a_stored_figure_is_undone_past_the_bound():

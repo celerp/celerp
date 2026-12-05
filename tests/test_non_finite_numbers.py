@@ -151,6 +151,23 @@ def test_every_float_a_schema_reads_is_finite():
     assert not bare, f"fields reading a float that may be inf or nan, use FiniteFloat: {bare}"
 
 
+def test_every_figure_an_undoing_event_carries_is_kept_as_stored():
+    """An event that voids, deletes, reverses, undoes or restores copies its figures out of stored
+    history, so each is a LineFigure: what an older release stored past today's bound is kept,
+    and test_bounded_money_arithmetic undoes it after an upgrade. New figures stay FiniteFloat."""
+    import re
+
+    from test_bounded_money_arithmetic import figures
+
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+
+    undoing = re.compile(r"\.(voided|deleted)$|_(reversed|undone|restored)$")
+    bounded = sorted(f"{event}.{path}" for event, model in EVENT_SCHEMA_MAP.items() if undoing.search(event)
+                     for path, kept in figures(model).items() if not kept)
+    assert not bounded, f"figures an undoing event copies from stored history, use LineFigure: {bounded}"
+    assert figures(EVENT_SCHEMA_MAP["doc.payment.deleted"]) == {"amount": True}
+
+
 def test_the_float_walk_sees_a_bare_float():
     from pydantic import BaseModel, Field
 
