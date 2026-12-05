@@ -35,6 +35,7 @@ class SyncDirection(str, Enum):
 
 class SyncEntity(str, Enum):
     PRODUCTS = "products"
+    SUBSCRIPTIONS = "subscriptions"
     ORDERS = "orders"
     CONTACTS = "contacts"
     INVENTORY = "inventory"
@@ -60,7 +61,7 @@ class SyncFrequency(str, Enum):
 # *_out entities are pushed from Celerp to the platform, in dispatch order (documents
 # before the stock counts and files that refer to them). Each entity is run by the
 # connector method named sync_<entity>.
-INBOUND_ENTITIES = ("products", "orders", "contacts", "inventory", "journals", "period_lock")
+INBOUND_ENTITIES = ("products", "subscriptions", "orders", "contacts", "inventory", "journals", "period_lock")
 OUTBOUND_ENTITIES = (
     "products_out", "contacts_out", "journals_out", "invoices_out", "documents_out",
     "inventory_out", "attachments_out",
@@ -137,6 +138,14 @@ def flow_of(connector: "ConnectorBase", entity: str) -> str | None:
                  if entity in (*flow.inbound, *flow.outbound)), None)
 
 
+def flow_direction(connector: "ConnectorBase", entity: str, directions: dict | None) -> SyncDirection:
+    """The direction set on the kind of record that carries the sync ``entity``, Off when
+    the connector carries no such sync. The one reader for "is this record on at all":
+    callers name a sync, never a connector's own record key."""
+    key = flow_of(connector, entity)
+    return _direction_of(directions, key) if key is not None else SyncDirection.OFF
+
+
 def dependency_message(connector: "ConnectorBase", entity: str, needed: str, lang: str | None = None) -> str:
     """Why the sync ``entity`` cannot run while the sync it needs, ``needed``, is Off."""
     from ui.i18n import t
@@ -202,6 +211,7 @@ class ConnectorContext:
     access_token: str          # short-lived token from relay service; empty for connectors whose calls go through the relay
     store_handle: str | None = None   # e.g. Shopify myshopify domain
     extra: dict[str, Any] | None = None
+    not_before: datetime | None = None  # the relay's import_not_before: nothing is imported from before it
 
 
 @dataclass
@@ -391,6 +401,7 @@ class SyncResult:
     created: int = 0
     updated: int = 0
     skipped: int = 0
+    # Each error a line of text; a refusal is kept as its keyed refusal's JSON (execution.stored_line).
     errors: list[str] | None = None
     # Records the run could not import and that a person must resolve, one
     # dict per record: {"id", "label", "reason"}. They do not fail the run;
@@ -405,6 +416,9 @@ class SyncResult:
     # direction, a changed store, a lapsed connection, no such sync): kept on the history as
     # an actionable failure, never retried on its own.
     final: bool = False
+    # The refusal that stopped the run (a module off or busy, a lapsed connection, an update
+    # needed): a person waiting on the run is answered with it; ``errors`` keeps its line.
+    refusal: Exception | None = None
 
     @property
     def ok(self) -> bool:

@@ -11,7 +11,7 @@ from celerp.connectors.base import ConnectorCategory, SyncEntity
 from celerp.connectors.registry import all_connectors
 
 _RELEASE_CONNECTORS = [
-    c for c in all_connectors() if c.name in ("shopify", "quickbooks", "xero", "woocommerce")
+    c for c in all_connectors() if c.name in ("shopify", "quickbooks", "xero", "woocommerce", "stripe")
 ]
 
 

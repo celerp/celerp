@@ -324,6 +324,20 @@ async def test_a_turn_off_waiting_on_its_work_holds_up_no_other_company(factory,
     assert not await _docs_on(factory, a) and await _docs_on(factory, b)
 
 
+async def test_work_admitted_without_a_wait_reads_no_module_from_disk(factory, monkeypatch):
+    """Admitting work and its write builds no refusal it does not raise: naming a module
+    reads its manifest and digests its source, a cost each guarded call would pay."""
+    def named(pkg_name):
+        raise AssertionError(f"{pkg_name} named on the way in")
+
+    monkeypatch.setattr("celerp.modules.boundary.module_label", named)
+    cid = await _company(factory)
+    admitted, release = asyncio.Event(), asyncio.Event()
+    release.set()
+    await asyncio.wait_for(_work(factory, cid, admitted, release)(), 30)
+    assert admitted.is_set() and await _written(factory, cid) == 1
+
+
 async def test_turning_another_module_off_never_waits_on_documents_work(factory):
     """Documents work runs for the company: turning Labels off goes ahead at once, and the
     Documents work finishes as admitted."""

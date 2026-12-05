@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient
+from celerp.connectors.execution import stored_line
 from celerp.connectors.util import money
 from celerp.connectors.base import (
     ConnectorBase,
@@ -271,7 +272,7 @@ class XeroConnector(ConnectorBase):
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
             except Exception as exc:
-                errors.append(f"SKU {sku}: {exc}")
+                errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
         result.errors = errors or None
         log.info(
@@ -324,7 +325,7 @@ class XeroConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_invoice_from_xero(ctx.company_id, inv, first_sync))
             except Exception as exc:
-                errors.append(f"Invoice {inv.get('InvoiceNumber')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('InvoiceNumber')}"))
 
         result.errors = errors or None
         log.info(
@@ -370,7 +371,7 @@ class XeroConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_contact_from_xero(ctx.company_id, contact))
             except Exception as exc:
-                errors.append(f"Contact {contact.get('ContactID')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Contact {contact.get('ContactID')}"))
 
         result.errors = errors or None
         return result
@@ -397,7 +398,7 @@ class XeroConnector(ConnectorBase):
             invoices = await _upsert.list_unsynced_invoices(company_id, platform="xero")
             queued = await queued_outbound(company_id, self.name, "invoice")
         except Exception as exc:
-            result.errors = [f"Failed to load invoices: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
         labels = {doc_id: doc_id for doc_id in queued}
@@ -408,7 +409,7 @@ class XeroConnector(ConnectorBase):
                     await enqueue_outbound(company_id, self.name, "invoice", doc_id)
                 outcome = await process_outbound_identity(company_id, self.name, "invoice", doc_id)
             except Exception as exc:
-                errors.append(f"Invoice {label}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {label}"))
                 continue
             if outcome.error:
                 errors.append(f"Invoice {label}: {outcome.error}")

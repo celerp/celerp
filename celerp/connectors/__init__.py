@@ -10,6 +10,7 @@ from celerp.connectors.base import (
     SyncFrequency,
     ConnectorCategory,
     entity_allowed,
+    flow_direction,
 )
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "SyncFrequency",
     "ConnectorCategory",
     "entity_allowed",
+    "flow_direction",
 ]

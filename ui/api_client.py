@@ -937,8 +937,8 @@ def _flatten_company(data: dict) -> dict:
     """Flatten settings sub-fields into top-level for UI convenience."""
     settings = data.get("settings") or {}
     for k in ("currency", "timezone", "fiscal_year_start", "opening_balance_date", "tax_id", "phone", "address", "vertical", "email",
-              "reorder_alerts_enabled", "reorder_alert_email", "inventory_method", "stripe_deposit_account", "woocommerce_deposit_account",
-              "line_item_identifier"):
+              "reorder_alerts_enabled", "reorder_alert_email", "inventory_method", "stripe_deposit_account", "stripe_payout_bank",
+              "woocommerce_deposit_account", "line_item_identifier"):
         if k not in data:
             data[k] = settings.get(k)
     # Expose dashboard preferences at top level
@@ -2333,6 +2333,18 @@ async def subscription_action(token: str, entity_id: str, action: str, body: dic
         return _raise(await c.post(f"/subscriptions/{entity_id}/{action}", json=body)).json()
 
 
+async def subscription_billing_owner(token: str, entity_id: str, body: dict) -> dict:
+    """Preview (dry_run) or confirm who bills an agreement imported from Stripe."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/subscriptions/{entity_id}/billing-owner", json=body)).json()
+
+
+async def subscription_billing_owner_settle(token: str, entity_id: str, body: dict) -> dict:
+    """Check with Stripe again on a change of who bills still moving, or say who bills it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/subscriptions/{entity_id}/billing-owner/settle", json=body)).json()
+
+
 async def amend_subscription(token: str, entity_id: str, body: dict) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/subscriptions/{entity_id}/amend", json=body)).json()
@@ -3593,6 +3605,30 @@ async def record_unmatched_payment(token: str, reference: str, entity_id: str) -
                                    json={"reference": reference, "entity_id": entity_id})).json()
 
 
+async def set_unmatched_paid_date(token: str, reference: str, paid_on: str | None) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/paid-date",
+                                   json={"reference": reference, "paid_on": paid_on})).json()
+
+
+async def get_unmatched_refund_invoices(token: str, refund_id: str, cycle: int) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.get("/payments/unmatched/refunds/invoices",
+                                  params={"refund_id": refund_id, "cycle": cycle})).json()
+
+
+async def apply_unmatched_refund(token: str, refund_id: str, cycle: int, entity_id: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/refunds/apply",
+                                   json={"refund_id": refund_id, "cycle": cycle, "entity_id": entity_id})).json()
+
+
+async def unapply_unmatched_refund(token: str, refund_id: str, cycle: int) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/refunds/unapply",
+                                   json={"refund_id": refund_id, "cycle": cycle})).json()
+
+
 async def get_payments_enabled(token: str) -> bool:
     """Cached payments flag - cheap per-render gate (no cloud round-trip)."""
     async with _api_client(token) as c:
@@ -4420,6 +4456,37 @@ async def store_connector_credentials(
         )).json()
 
 
+async def stripe_account(token: str) -> dict | None:
+    """GET /connectors/stripe/account - the Stripe account connected for card payments
+    ({"account", "name", "shared"}), None when none is connected."""
+    async with _api_client(token) as c:
+        r = await c.get("/connectors/stripe/account")
+    if r.status_code == 404:
+        return None
+    return _raise(r).json()
+
+
+async def stripe_opening_balance(token: str) -> dict:
+    """GET /connectors/stripe/opening-balance - the Stripe balance on the opening balance
+    date beside the Stripe balance bank's books, with the opening figure that makes them agree."""
+    async with _api_client(token, timeout=20.0) as c:
+        return _raise(await c.get("/connectors/stripe/opening-balance")).json()
+
+
+async def set_bank_opening(token: str, bank_id: str, amount: float, date: str, key: str) -> dict:
+    """PUT /accounting/bank-accounts/{id}/opening - set a bank's opening balance; the answer
+    names the figure before (previous_opening)."""
+    async with _api_client(token) as c:
+        return _raise(await c.put(f"/accounting/bank-accounts/{bank_id}/opening",
+                                  json={"amount": amount, "date": date, "idempotency_key": key})).json()
+
+
+async def connect_stripe(token: str) -> dict:
+    """POST /connectors/stripe/connect - turn on Stripe sync for that account."""
+    async with _api_client(token, timeout=20.0) as c:
+        return _raise(await c.post("/connectors/stripe/connect")).json()
+
+
 async def delete_connector_credentials(token: str, platform: str, *, force: bool = False) -> dict:
     """DELETE /connectors/{platform}/credentials - revoke stored credentials on the
     relay via the API process. `force` disconnects even when removing the store's
@@ -4443,7 +4510,27 @@ async def set_woocommerce_order_reconciled(
 ) -> dict:
     """Mark (signature) or unmark (None) a WooCommerce order on the connector's
     attention list as reconciled by hand. Returns {"entry": <updated entry>}."""
-    path = f"/connectors/woocommerce/orders/{order_id}/reconciled"
+    return await _set_reconciled(token, f"/connectors/woocommerce/orders/{order_id}/reconciled", signature)
+
+
+async def set_stripe_balance_move_reconciled(
+    token: str, txn_id: str, signature: str | None
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe balance move on the connector's
+    attention list as recorded by hand. Returns {"entry": <updated entry>}."""
+    return await _set_reconciled(token, f"/connectors/stripe/balance-moves/{txn_id}/reconciled", signature)
+
+
+async def set_stripe_payment_reconciled(
+    token: str, payment_id: str, signature: str | None
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe payment no Celerp action can record, on the
+    connector's attention list. Returns {"entry": <updated entry>}."""
+    return await _set_reconciled(token, f"/connectors/stripe/payments/{payment_id}/reconciled", signature)
+
+
+async def _set_reconciled(token: str, path: str, signature: str | None) -> dict:
+    """Mark (POST with the signature the person saw) or unmark (DELETE) one attention entry."""
     async with _api_client(token) as c:
         if signature is None:
             return _raise(await c.delete(path)).json()

@@ -140,7 +140,8 @@ def _routes(pkg: _Package):
 
 def entry_points(pkg: _Package) -> dict[str, str]:
     """{function name: how it is reached} for every way into the module: each route (method and
-    path) in any of its files, and each handler its manifest names (slot and handler)."""
+    path) in any of its files, each handler its manifest names (slot and handler), and each
+    function the connectors' upsert helpers import from it (a sync run)."""
     found = {}
     for tree in pkg.trees.values():
         for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
@@ -155,6 +156,11 @@ def entry_points(pkg: _Package) -> dict[str, str]:
             for ref in (entry.get("handler"), entry.get("render")):
                 if ref and ref.startswith(PACKAGE.name):
                     found[ref.rsplit(":", 1)[1]] = f"SLOT {slot} {ref}"
+    upsert = PACKAGE.parents[2] / "celerp" / "connectors" / "upsert.py"
+    for node in ast.walk(ast.parse(upsert.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(PACKAGE.name):
+            for alias in node.names:
+                found[alias.name] = f"CONNECTOR {node.module}:{alias.name}"
     return found
 
 

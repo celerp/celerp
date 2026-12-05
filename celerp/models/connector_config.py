@@ -29,8 +29,9 @@ class ConnectorConfig(Base):
     way it syncs (see ConnectorBase.entity_flows). ``first_sync`` is the connection's
     first-sync record (ConnectorFirstSync), loaded with it; nothing runs on a schedule,
     and webhooks deliver nothing, until it completed. ``orders_from`` is the earliest
-    order day the connection imports, the day the person picked; each import starts it at
-    midnight in the company's time zone at the time (first_sync.orders_start).
+    order day the connection imports, saved by the first sync's Start and kept by every
+    import after; each import starts it at midnight in the company's time zone at the time
+    (first_sync.import_start).
     ``connect_lapsed_at`` is set while Celerp Connect has ended and syncing is paused.
     ``webhooks_dirty`` is set while the store's webhooks may not match the directions;
     ``webhooks_version`` changes with every change that asks for them to be reconciled,

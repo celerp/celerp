@@ -3136,13 +3136,41 @@ async def create_transfer(
     user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    answer = await post_transfer(session, company_id, user.id, payload)
+    await session.commit()
+    return answer
+
+
+def transfer_journal_id(company_id: uuid.UUID, key: str, *, provider: bool = False) -> str:
+    """The journal entry a transfer posted under ``key`` is. A person's request key is unique
+    only within its company, so it is read with the company. A provider object's id (a Stripe
+    payout) is unique everywhere and is read alone, so a company restored under a new id, or
+    moved to another machine, still finds the transfer it already posted for that object."""
+    scope = key if provider else f"{company_id}:{key}"
+    return f"je:transfer:{uuid.uuid5(uuid.NAMESPACE_URL, f'celerp:transfer:{scope}')}"
+
+
+async def posted_transfer(session: AsyncSession, company_id: uuid.UUID, key: str, *, provider: bool = False):
+    """The event of the transfer posted under ``key`` (transfer_journal_id), or None."""
+    from celerp.events.engine import find_event_by_idempotency
+
+    je_id = transfer_journal_id(company_id, key, provider=provider)
+    return await find_event_by_idempotency(session, company_id, f"transfer:{je_id}:c")
+
+
+async def post_transfer(session: AsyncSession, company_id: uuid.UUID, actor_id, payload: TransferCreate,
+                        *, provider: bool = False) -> dict:
+    """Post one transfer between two of the company's bank accounts under its key, without
+    committing: the one posting a person's transfer and a Stripe payout (``provider``: the key
+    is the payout's own id, transfer_journal_id) make. The same key with the same request
+    answers what the first did; with another it is refused."""
     from celerp_accounting.statement_lines import scoped
 
     await lock_company(session, company_id)
     from_bank, = await scoped(session, company_id, "bank", [payload.from_bank_id])
     to_bank, = await scoped(session, company_id, "bank", [payload.to_bank_id])
     when = payload.date.isoformat()
-    je_id = f"je:transfer:{uuid.uuid5(uuid.NAMESPACE_URL, f'celerp:transfer:{company_id}:{payload.idempotency_key}')}"
+    je_id = transfer_journal_id(company_id, payload.idempotency_key, provider=provider)
     idem_c = f"transfer:{je_id}:c"
     idem_p = f"transfer:{je_id}:p"
     request = payload.model_dump(mode="json")
@@ -3169,7 +3197,7 @@ async def create_transfer(
             "from_bank_account_id": str(payload.from_bank_id),
             "to_bank_account_id": str(payload.to_bank_id),
         },
-        actor_id=user.id,
+        actor_id=actor_id,
         location_id=None,
         source="transfer",
         idempotency_key=idem_c,
@@ -3182,13 +3210,12 @@ async def create_transfer(
         entity_type="journal_entry",
         event_type="acc.journal_entry.posted",
         data={"ts": when},
-        actor_id=user.id,
+        actor_id=actor_id,
         location_id=None,
         source="transfer",
         idempotency_key=idem_p,
         metadata_={},
     )
-    await session.commit()
     return _transfer_answer(je_id, payload, {"ts": when, "memo": memo, "entries": entries})
 
 

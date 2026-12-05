@@ -20,7 +20,7 @@ import pytest
 
 from income_books import _item, _line
 from migration_support import real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_change_fund import _outside_invoice
 from test_fund_movement_posting import DATE, _bill, _close, _gift, _held

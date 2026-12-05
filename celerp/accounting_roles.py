@@ -20,6 +20,7 @@ may share one control. It is not collapsed into AccountRole.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
@@ -466,6 +467,24 @@ def refusal_detail(exc: Exception):
     if hasattr(exc, "detail"):
         return exc.detail
     return exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Text) else str(exc)
+
+
+@contextmanager
+def refusals_as(listed: type[KeyedRefusal]):
+    """A refusal raised inside becomes ``listed`` with its key (an unkeyed one under the
+    generic key, as written), so a sync lists it as a line each reader reads in their own
+    language instead of failing."""
+    from fastapi import HTTPException
+
+    from celerp.error_body import as_refusal, as_written
+
+    try:
+        yield
+    except (HTTPException, Refused) as exc:
+        detail = as_refusal(refusal_detail(exc))
+        if not (isinstance(detail, dict) and detail.get("message_key")):
+            detail = as_written(detail)
+        raise listed.of(detail) from exc
 
 
 def field_refusal(field: str, text) -> dict:

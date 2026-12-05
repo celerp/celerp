@@ -111,15 +111,15 @@ async def test_connectors_tab_empty_category_degrades_honestly():
     and not another category's cards."""
     from ui.routes.settings_connectors import connectors_tab_content
 
-    catalog = [{"id": "shopify", "name": "Shopify", "category": "website"}]
+    catalog = [{"id": "quickbooks", "name": "QuickBooks", "category": "accounting"}]
     with patch("ui.routes.settings_connectors._fetch_catalog",
                AsyncMock(return_value=(catalog, None, False))):
-        panel = await connectors_tab_content("en", token="tok", category="accounting", company_id="co-test")
+        panel = await connectors_tab_content("en", token="tok", category="website", company_id="co-test")
 
     from fasthtml.common import to_xml
     html = to_xml(panel)
     assert "No connectors available here yet." in html
-    assert "Shopify" not in html
+    assert "QuickBooks" not in html
 
 
 @pytest.mark.asyncio
@@ -355,14 +355,19 @@ async def test_accountant_pairing_refused_without_connect_offers_connect():
 
 
 def _card_html(catalog: list[dict], config=None, awaiting=None, category="accounting"):
-    from fasthtml.common import to_xml
+    from fasthtml.common import Span, to_xml
     from ui.routes.settings_connectors import connectors_tab_content
+
+    async def config_of(_company_id, platform):
+        # A company's config is its own connector's (config.connector), never every platform's.
+        return config if config is not None and getattr(config, "connector", platform) == platform else None
 
     async def _render():
         with patch("ui.routes.settings_connectors._fetch_catalog",
                    AsyncMock(return_value=(catalog, None, False))), \
              patch("ui.routes.settings_connectors._get_last_runs", AsyncMock(return_value={})), \
-             patch("ui.routes.settings_connectors._get_connector_config", AsyncMock(return_value=config)), \
+             patch("ui.routes.settings_connectors._get_connector_config", config_of), \
+             patch("ui.routes.settings_connectors._stripe_views", AsyncMock(return_value={"stripe_account": (Span(), False)})), \
              patch("ui.routes.settings_connectors._awaiting_reconnect", AsyncMock(return_value=awaiting or [])):
             return to_xml(await connectors_tab_content("en", token="tok", category=category, company_id="co-test"))
     return _render()

@@ -1,0 +1,238 @@
+[
+  {
+    "scenario": "split",
+    "stage": "A",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        },
+        {
+          "invoice": "in_b",
+          "amount_minor": 30000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "split",
+    "stage": "B",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_b",
+          "amount_minor": 30000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "split",
+    "stage": "none",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": []
+    }
+  },
+  {
+    "scenario": "split",
+    "stage": "A again",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        },
+        {
+          "invoice": "in_b",
+          "amount_minor": 30000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "whole",
+    "stage": "whole",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 60000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "whole",
+    "stage": "whole on the balance",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 60000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": []
+    }
+  },
+  {
+    "scenario": "whole",
+    "stage": "whole again",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 60000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "never adopted",
+    "stage": "A through in_a",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        },
+        {
+          "invoice": "in_b",
+          "amount_minor": 30000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "never adopted",
+    "stage": "in_a alone",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        }
+      ]
+    }
+  }
+]

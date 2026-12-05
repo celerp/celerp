@@ -13,7 +13,7 @@ import pytest
 from fasthtml.common import to_xml
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_sync_end_to_end import FIRM, _route_to_app
 from test_peer_two_way_sync import ADJUSTED, _from_firm, _journals, _lock, _pair_journals, _post_journal
@@ -77,7 +77,7 @@ async def _firm_screen(real_client, firm_tok: str) -> tuple[dict, str]:
 
 
 def _journals_row(view: str) -> str:
-    start = view.index(t("connectors.entity_journals"))
+    start = view.index(t("connectors.flow_journals"))
     return view[start:view.index("</tr>", start)]
 
 
@@ -143,7 +143,7 @@ async def test_a_failed_sync_still_says_failed(real_client, real_engine, monkeyp
     runs = {"journals": run("failed", ["Journal entry fetch incomplete"]), "contacts": run("success")}
     msg, kind = page._sync_complete_toast(runs, entry, "Celerp")
     assert kind == "error" and msg == t("connectors.sync_failed", service="Celerp")
-    table = to_xml(page._entity_status_table(runs, attention={"journals": 1}))
+    table = to_xml(page._entity_status_table("celerp", runs, attention={"journals": 1}))
     assert t("connectors.status_failed") in table and t("connectors.needs_attention") not in table
     card = to_xml(page._last_sync_info(run("partial", ["x"]), 1))
     assert "connector-sync-info--warn" in card and page._sync_status_label("partial") in card

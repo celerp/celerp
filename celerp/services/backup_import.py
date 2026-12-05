@@ -28,7 +28,8 @@ from ui.i18n import t
 
 from celerp.config_store import fsync_dir
 from celerp.modules.importer import ModuleImportError, _validate_name_chars
-from celerp.accounting_roles import Refused
+from celerp.accounting_roles import Refused, refusal_detail
+from celerp.error_body import as_refusal
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +126,7 @@ def validate_archive(path: Path) -> ImportMeta:
         for name in modules:
             _validate_name_chars(name)
     except ModuleImportError as exc:
-        raise Refused("backup.err_meta_module_name_invalid", reason=str(exc)) from exc
+        raise Refused("backup.err_meta_module_name_invalid", reason=as_refusal(exc.detail)) from exc
 
     meta = ImportMeta(
         celerp_version=meta_data.get("celerp_version") or "unknown",
@@ -1080,7 +1081,7 @@ async def run_recovery(path: Path):
                 try:
                     _remove_staging((await prepare_recovery(safety.path)).root)
                 except ValueError as exc:
-                    raise Refused("backup.err_safety_restore_failed", reason=str(exc)) from exc
+                    raise Refused("backup.err_safety_restore_failed", reason=refusal_detail(exc)) from exc
                 await _cloud_safety_snapshot()
                 return await commit_recovery(prepared, safety.path)
     except Exception as exc:

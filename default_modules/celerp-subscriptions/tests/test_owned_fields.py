@@ -43,6 +43,12 @@ SERVER_BUILT = {
         "writes the reconciled mark",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce":
         "builds the order from the fields it maps",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_stripe":
+        "builds the invoice from the Stripe fields it maps, its subscription link included",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::link_stripe_invoice":
+        "writes only the agreement period and service dates it places the invoice on",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_credit_note_from_stripe":
+        "builds the credit note from the Stripe fields it maps and the invoice it credits",
     "default_modules/celerp-docs/celerp_docs/imported_cutover.py::_correct": "corrects the cutover figures it computes",
     "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py::_void_with_invoice":
         "moves stored credit notes onto the current shape",
@@ -66,6 +72,8 @@ SERVER_BUILT = {
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::emit": "the manufacturing movements it builds",
     "default_modules/celerp-subscriptions/celerp_subscriptions/demo.py::seed_demo_agreements":
         "seeds the demo agreements it builds",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py::upsert_agreement_from_stripe":
+        "builds the agreement from the Stripe subscription fields it maps",
     "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::write_agreement": "the schedule, the owner",
     "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::issue_document": "the schedule's own bill and an amendment's credit and debit documents, the owner",
 }

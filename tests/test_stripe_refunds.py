@@ -66,11 +66,11 @@ class _RefundCloud(_Cloud):
                                 "delivery_id": str(uuid.uuid4()), "acked": False})
 
     def fees(self, company_id, entity_id: str, transaction_id: str, occurred_at: datetime, *,
-             processor_minor: int, platform_minor: int, reference: str = "pi_1") -> None:
+             processor_minor: int, platform_minor: int, reference: str = "pi_1", currency: str = "usd") -> None:
         """Stripe reported the fees actually taken (or returned) on one balance transaction."""
         self.deliveries.append({"kind": "fees", "company_id": str(company_id), "entity_id": entity_id,
                                 "reference": reference, "occurred_at": occurred_at.isoformat(),
-                                "fees": {"version": 1, "currency": "usd", "transaction_id": transaction_id,
+                                "fees": {"version": 1, "currency": currency, "transaction_id": transaction_id,
                                          "processor_minor": processor_minor, "platform_minor": platform_minor,
                                          "other_minor": 0, "total_minor": processor_minor + platform_minor},
                                 "delivery_id": str(uuid.uuid4()), "acked": False})
@@ -729,7 +729,7 @@ async def test_paid_refunded_in_stripe_disconnected_refunded_here_then_reconnect
 async def test_a_delivery_that_names_no_release_is_not_acknowledged(real_engine, real_client, monkeypatch):
     boss, a, b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
     for change in ({"reference": ""}, {"released_at": "yesterday"}, {"released_at": "2026-09-10T09:00:00"},
-                   {"company_id": ""}, {"entity_id": ""}):
+                   {"company_id": ""}, {"entity_id": 5}):
         cloud.release(a, invoice, RELEASED_AT)
         cloud.deliveries[-1].update(change)
     before = await _ledger(real_engine, invoice)
@@ -910,7 +910,7 @@ async def test_a_refund_and_its_payment_delivered_at_once_both_land(real_engine,
 
 @pytest.mark.parametrize("change", [
     {"refund_id": ""}, {"reference": None}, {"transition": "pending"}, {"amount_minor": 0},
-    {"amount_minor": "200"}, {"company_id": ""}, {"entity_id": ""}, {"cycle": 0}, {"cycle": "1"},
+    {"amount_minor": "200"}, {"company_id": ""}, {"entity_id": 5}, {"cycle": 0}, {"cycle": "1"},
     {"cycle": True}, {"cycle": None}])
 async def test_a_delivery_that_names_no_refund_is_not_acknowledged(real_engine, real_client, monkeypatch,
                                                                     change):
@@ -972,7 +972,7 @@ async def test_the_installation_owner_sees_the_refunds_kept_for_later(real_engin
     assert [{k: v for k, v in item.items() if k != "received_on"} for item in r.json()["refunds"]] == [{
         "refund_id": "re_1", "cycle": 1, "transition": "applied", "reference": "pi_1", "amount": 200.0, "currency": "USD",
         "company_id": str(b), "company_name": "Hillside Supply Co", "document_id": "doc:gone", "document_ref": None,
-        "refunded_on": _at(1).date().isoformat()}]
+        "refunded_on": _at(1).date().isoformat(), "applied_document_id": None, "applied_document_ref": None}]
 
 
 # ── Hardening: the seams refunds open ────────────────────────────────────────
@@ -1255,6 +1255,45 @@ async def _all_books(engine, entity_id) -> dict[str, Decimal]:
             net[line["account"]] = (net.get(line["account"], Decimal(0)) + Decimal(str(line.get("debit") or 0))
                                     - Decimal(str(line.get("credit") or 0)))
     return {k: v for k, v in net.items() if v}
+
+
+async def test_fee_report_the_books_cannot_take_is_asked_once_by_notice(real_engine, real_client, monkeypatch):
+    """A fee report delivered through Celerp Connect in a currency the payment's books cannot
+    take is acknowledged, the person is asked once by notice with its exact amount, and that
+    ask is recorded as the fee's one "asked" fact (by notice); redelivery asks nothing more
+    and posts nothing."""
+    from celerp.services.auto_je import fee_asked, online_fee_notice_key
+    boss, a, b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
+    before = await _all_books(real_engine, invoice)
+    for _ in range(2):
+        cloud.fees(a, invoice, "txn_eur", _at(0), processor_minor=270, platform_minor=250, currency="eur")
+        await cloud.deliver()
+    assert all(d["acked"] for d in cloud.deliveries)
+    async with maker(real_engine)() as s:
+        assert await fee_asked(s, a, "txn_eur") == "notice"
+        facts = (await s.execute(text(
+            "SELECT event_type, data FROM ledger WHERE company_id = :c AND idempotency_key = :k"),
+            {"c": str(a), "k": online_fee_notice_key("txn_eur")})).all()
+        notices = (await s.execute(text(
+            "SELECT i18n FROM notifications WHERE company_id = :c AND i18n->>'title' = 'notice.online_fee_failed.title'"),
+            {"c": str(a)})).scalars().all()
+    assert [(f[0], f[1]) for f in facts] == [("sys.online_fee.noticed", {"transaction_id": "txn_eur", "by": "notice"})]
+    assert [n["params"]["amount"] for n in notices] == ["5.20 EUR"]
+    assert await _all_books(real_engine, invoice) == before
+
+
+async def test_an_asker_that_is_not_a_notice_or_a_listing_is_refused_even_once_the_fee_is_asked(
+        real_engine, real_client, monkeypatch):
+    """ask_about_fee refuses any asker but a notice or a listing before it reads anything, so a
+    misspelt asker never comes back with the earlier asker's answer once the fee is asked."""
+    from celerp.services.auto_je import ask_about_fee
+    _boss, a, _b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
+    cloud.fees(a, invoice, "txn_eur", _at(0), processor_minor=270, platform_minor=250, currency="eur")
+    await cloud.deliver()
+    async with maker(real_engine)() as s:
+        assert await ask_about_fee(s, a, "txn_eur", "listing") == "notice"
+        with pytest.raises(ValueError):
+            await ask_about_fee(s, a, "txn_eur", "listng")
 
 
 @pytest.mark.parametrize("processor_returned", [0, -270])

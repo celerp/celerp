@@ -90,8 +90,8 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ACC}/funds.py::post_fund_movement": ("LOCAL-JE", "movement templates; never on a marked line"),
     f"{_ACC}/import_service.py::import_journal_records": (
         "ARRIVAL-JE", "file_import (batch route) or migration (sink)"),
-    **_many(f"{_ACC}/routes.py", "create_manual_journal_entry post_opening create_transfer write_off_difference",
-            "LOCAL-JE", "a user's own entry"),
+    **_many(f"{_ACC}/routes.py", "create_manual_journal_entry post_opening post_transfer write_off_difference",
+            "LOCAL-JE", "a user's own entry, or a Stripe payout leaving the Stripe bank"),
     f"{_ACC}/statement_lines.py::post_entry": ("LOCAL-JE", "a user's own entry"),
     "default_modules/celerp-admin/celerp_admin/routes.py::_check_inverted_doc_dates": (
         "LOCAL", "the integrity doctor correcting dates on stored lines"),
@@ -140,6 +140,10 @@ ROWS: dict[str, tuple[str, str]] = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::issue_document": (
         "COPY", "template or amendment lines copied into a period's invoice or purchase order (_bill) and into an "
         "amendment's credit note and debit document (settle_amendment)"),
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py::upsert_agreement_from_stripe": (
+        "LOCAL", "the company's own Stripe subscription items as the agreement's template lines"),
+    f"{_DOCS}/doc_service.py::link_stripe_invoice": (
+        "NO-LINE-CHANGE", "links an imported Stripe invoice to the agreement period it bills"),
     "default_modules/celerp-subscriptions/celerp_subscriptions/demo.py::seed_demo_agreements": (
         "LOCAL", "demo data of an empty company"),
     "celerp/services/demo.py::follow_books_currency": ("LOCAL", "demo data of an empty company"),

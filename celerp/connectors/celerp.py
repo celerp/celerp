@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from celerp.accounting_roles import catalog_refusal
 from celerp.connectors.base import (
     ConnectorBase, ConnectorCategory, ConnectorContext,
     EntityFlow, SyncDirection, SyncEntity, SyncResult,
@@ -361,7 +362,13 @@ def _reversed_last(items: list) -> list:
 
 
 class _Refused(ValueError):
-    """The receiving company refused a record and said why."""
+    """The receiving company refused a record and said why: ``detail`` is its keyed
+    refusal, which the attention list reads in the reader's own language; the text is
+    its English."""
+
+    def __init__(self, detail: dict):
+        super().__init__(message_text(detail))
+        self.detail = detail
 
 
 class _KeyClosed(ValueError):
@@ -371,13 +378,15 @@ class _KeyClosed(ValueError):
         super().__init__("Accountant's key was revoked or has expired")
 
 
-def _refusal(errors: list) -> str:
-    """The receiving company's reason, without the record id it prefixes."""
+def _refusal(errors: list) -> dict:
+    """The receiving company's reason as a keyed refusal, without the record id it prefixes."""
     if not errors:
-        return "Receiving installation did not acknowledge update"
+        return catalog_refusal("error.refusal_as_written",
+                               text="Receiving installation did not acknowledge update")
     if isinstance(errors[0], dict):  # a keyed refusal (row_refusal) names the record in a param
-        return message_text(kept_refusal(errors[0], ""))
-    return str(errors[0]).partition(": ")[2] or str(errors[0])
+        return kept_refusal(errors[0], "")
+    return catalog_refusal("error.refusal_as_written",
+                           text=str(errors[0]).partition(": ")[2] or str(errors[0]))
 
 
 class CelerpConnector(ConnectorBase):
@@ -542,7 +551,7 @@ class CelerpConnector(ConnectorBase):
                     result.errors.append(label + " delivery incomplete")
                     result.attention.append({
                         "id": entity_id, "label": attention_label(state, entity_id),
-                        "reason": (str(exc) if isinstance(exc, _Refused)
+                        "reason": (exc.detail if isinstance(exc, _Refused)
                                    else "Receiving installation needs attention"),
                     })
         return result

@@ -23,6 +23,7 @@ async def import_store_product(
     collects what it did; it acts only on the store products its preview showed, each
     resolving to the item shown, and any other waits on a person."""
     from celerp.connectors.base import ExternalImportRecord
+    from celerp.connectors.execution import stored_line
     from celerp_inventory.services import upsert_external_product
     from ui.i18n import t
 
@@ -48,7 +49,7 @@ async def import_store_product(
                 ctx.company_id, platform=connector.name, sku=sku, record=record, **options, **fields,
             )
     except Exception as exc:
-        errors.append(f"SKU {sku}: {exc}")
+        errors.append(stored_line(exc, connector.name, f"SKU {sku}"))
         return None
     result.record(outcome)
     if outcome == "unreviewed":
@@ -111,6 +112,70 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, first_sync
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_order_from_woocommerce(
         company_id, order, operation=_operation(first_sync), take_next_number=take_next_number)
+
+
+async def upsert_invoice_from_stripe(company_id: str, invoice: dict, first_sync=None, place=None) -> str:
+    """One Stripe invoice; ``place`` (place_stripe_invoice) places a new one on the agreement
+    of its subscription."""
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.upsert_invoice_from_stripe(company_id, invoice, operation=_operation(first_sync),
+                                                     place=place)
+
+
+async def place_stripe_invoice(session, company_id, doc_id: str) -> None:
+    from celerp_subscriptions.stripe_link import place_stripe_invoice as place
+    await place(session, company_id, doc_id)
+
+
+async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str, str | None]:
+    from celerp_subscriptions.stripe_link import upsert_agreement_from_stripe as upsert
+    return await upsert(company_id, sub)
+
+
+async def settle_moving_agreements(company_id: str) -> None:
+    from celerp_subscriptions.takeover import settle_moving
+    await settle_moving(company_id)
+
+
+async def record_stripe_payout(company_id: str, payout: dict) -> str:
+    from celerp_accounting.stripe_payouts import record_stripe_payout as record
+    return await record(company_id, payout)
+
+
+async def stripe_opening_balance(company_id: str) -> dict:
+    from celerp_accounting.stripe_payouts import stripe_opening_balance as opening
+    return await opening(company_id)
+
+
+async def record_stripe_balance_move(company_id: str, move: dict,
+                                     recorded: int = 0) -> tuple[str, str, int | None, int]:
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move as record
+    return await record(company_id, move, recorded)
+
+
+async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync=None) -> str:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.upsert_credit_note_from_stripe(company_id, note, operation=_operation(first_sync))
+
+
+async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.settle_stripe_customer_credit(company_id, invoice_id)
+
+
+async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_invoice_adoption(company_id, invoice)
+
+
+async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> set[str]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_invoices_settled(company_id, invoice_ids)
+
+
+async def stripe_payment_books(company_id: str, currency: str) -> dict:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_payment_books(company_id, currency)
 
 
 def woocommerce_reconciliation_signature(order: dict) -> str:
@@ -192,3 +257,10 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
 async def mark_doc_pushed(company_id: str, entity_id: str, platform: str, external_id: str, entity: str = "invoice") -> None:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.mark_doc_pushed(company_id, entity_id, platform, external_id, entity=entity)
+
+
+async def update_contact_from_stripe(company_id: str, customer: dict) -> str:
+    """A change to a Stripe customer, followed by the contact imported for it, if any."""
+    from celerp_contacts import services as contacts_svc
+    outcome, _ = await contacts_svc.upsert_contact_from_stripe(company_id, customer, None)
+    return outcome

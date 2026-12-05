@@ -49,6 +49,16 @@ class Supervised:
                     self.procs = self._spawn()
             time.sleep(0.2)
 
+    def wait_out_restart(self, timeout: float = 60.0) -> None:
+        """Return once no restart is pending. The API writes its request a moment before it
+        stops, and the request stays until the processes that start after it are spawned, so a
+        caller never takes the API that is about to stop for one that serves."""
+        deadline = time.monotonic() + timeout
+        while self._sentinel.exists():
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the restart asked for in {self._sentinel} did not happen in {timeout}s")
+            time.sleep(0.1)
+
     def stop(self) -> None:
         with self._lock:
             self._stopped = True

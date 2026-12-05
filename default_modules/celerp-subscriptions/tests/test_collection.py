@@ -1209,6 +1209,29 @@ async def test_retry_after_a_lost_answer_sends_the_request_first_sent(client, se
     assert c["state"] == "submitted"
 
 
+async def test_an_attempt_cloud_was_too_busy_to_send_is_asked_again(client, session, monkeypatch, cloud):
+    """Cloud answers payment_busy when it never asked Stripe (its payer lanes were full): the
+    attempt is not settled, never waits as an unknown outcome, and the next pass asks again with
+    the request first sent, which Cloud then takes."""
+    from celerp_subscriptions import collect
+    freeze_day(monkeypatch, "2026-07-01")
+    hd = await register(client)
+    cid, eid, _ = await _collecting(client, hd)
+    cloud.answers["attempt"] = (503, {"detail": {"code": "payment_busy",
+                                                 "message": "Too many payments are starting right now."}})
+    await tick(session, cid, "2026-07-01")
+    [c] = await _collection(session, eid)
+    assert c["state"] == "pending" and c["asked"] and collect.phase_of(c) == "asked"
+    assert collect.TABLE[(collect.phase_of(c), "none")] == "ask"
+    cloud.answers["attempt"] = lambda p: (200, {"state": "succeeded", "attempt_number": p["attempt_number"],
+                                                "failure_code": None, "retry_eligible_at": None})
+    await tick(session, cid, "2026-07-01")
+    first, again = cloud.sent("attempt")
+    assert again == first
+    [c] = await _collection(session, eid)
+    assert c["state"] == "succeeded"
+
+
 async def test_a_refused_retry_of_an_unanswered_attempt_is_reconciled_before_it_ends(client, session, monkeypatch,
                                                                                    cloud):
     """Cloud refusing the retry of an attempt whose first answer was lost does not stop collection
