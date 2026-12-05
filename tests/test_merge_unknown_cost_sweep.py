@@ -120,6 +120,7 @@ def _check_prices(sources: list[dict], merged: dict, currency: str) -> None:
                 key, units, got)
 
 
+@pytest.mark.timeout(120)  # the whole sweep in one test: about 45s alone under coverage, past the suite guard on a busy runner
 async def test_every_merge_keeps_value_freight_books_and_unknowns(client, session, auth):
     from celerp.services.auto_je import company_currency
 
