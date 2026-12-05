@@ -875,7 +875,7 @@ class DocPaymentVoided(BaseModel):
     payment_index: int
     void_reason: str | None = None
     refund_date: str | None = None  # ISO date for the reversal JE; defaults to today if absent
-    amount: FiniteFloat | None = None     # voided payment amount, for the history detail
+    amount: LineFigure | None = None     # what was left of the payment (a held figure), for the history detail
     method: str | None = None
 
 

@@ -13,14 +13,15 @@ Usage pattern:
 """
 from __future__ import annotations
 
+import functools
 import math
 import re
 import sys
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
-from typing import Union
+from typing import TypeVar, Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
 # as ISO 4217 states them. All other currencies use DEFAULT_DP.
@@ -62,6 +63,40 @@ def live_write(books: str | None) -> Iterator[None]:
         yield
     finally:
         _LIVE_WRITE.reset(token)
+
+
+# Set while an operation works only from figures the books already hold: a projection folding a
+# ledger entry (ProjectionEngine.replay), whose amounts sum figures that each passed their input
+# boundary or were stored by a release with its own bound, or the reversal of a stored payment.
+# The ceiling (MAX_AMOUNT) judges new amounts where they come in, so it is not applied in it.
+_T = TypeVar("_T")
+_HELD: ContextVar[bool] = ContextVar("held", default=False)
+
+
+@contextmanager
+def held() -> Iterator[None]:
+    """The scope of an operation that works only from figures the books already hold (no
+    amount comes in): what it works out is kept whatever its size (to_stored_float,
+    money_value), still refused when it is not finite or a float would not keep it."""
+    token = _HELD.set(True)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def holding(operation: Callable[..., Awaitable[_T]]) -> Callable[..., Awaitable[_T]]:
+    """``operation`` (async, such as a route) run in held()."""
+    @functools.wraps(operation)
+    async def run(*args, **kwargs) -> _T:
+        with held():
+            return await operation(*args, **kwargs)
+    return run
+
+
+def _past_ceiling(d: Decimal) -> bool:
+    """A new amount at or past MAX_AMOUNT; never one an operation in held() works out."""
+    return not _HELD.get() and d.copy_abs() >= MAX_AMOUNT
 
 
 def round_basis(v: _MoneyInput, *, refuse: bool | str = True) -> float:
@@ -277,7 +312,7 @@ def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> 
     if not amount.is_finite():
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "acct.err_not_a_number", where=catalog_refusal("label.amount"), value=str(value)))
-    if abs(amount) >= MAX_AMOUNT:
+    if _past_ceiling(amount):
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
     if amount == 0 and not zero_ok:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
@@ -337,12 +372,13 @@ def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str
     explicit wrapper makes every storage boundary searchable in code. A value that is not finite,
     not below MAX_AMOUNT, or that the float would not read back as exactly is refused: a typed
     amount naming ``shown`` (the figure as entered, when ``v`` was converted from it), a computed
-    one naming ``v`` with ``what`` it is (unstorable_refusal). The ceiling judges new amounts:
-    a *posted* one (a line copying a posted entry, journal_accounts.posted_copies) is kept as it
-    was stored, whatever the ceiling was then.
+    one naming ``v`` with ``what`` it is (unstorable_refusal). The ceiling judges new amounts at
+    their input boundary: a *posted* one (a line copying a posted entry,
+    journal_accounts.posted_copies) and one worked out from held figures only (held) are kept
+    as stored, whatever the ceiling was when their figures came in.
     """
     d = to_decimal(v)
-    if not d.is_finite() or (not posted and d.copy_abs() >= MAX_AMOUNT) or not _float_keeps(d):
+    if not d.is_finite() or (not posted and _past_ceiling(d)) or not _float_keeps(d):
         raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
     return float(d)
 

@@ -47,7 +47,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from celerp.services.money import money_total
+from celerp.services.money import holding, money_total
 
 log = logging.getLogger(__name__)
 
@@ -271,11 +271,13 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
     return "settled", lines
 
 
+@holding
 async def settle_legacy_credit_notes(session: AsyncSession, company_id=None, invoice_id: str | None = None) -> dict:
     """Settle every credit note an earlier release issued (one company's, or all, or the
     ones on one invoice, as its finalize does). Caller owns the transaction. A credit
     note that cannot be settled is logged and left; one whose invoice is in draft is
-    pending until the invoice is issued again."""
+    pending until the invoice is issued again. It works from the notes and invoices the
+    books hold (holding), so an amount an older release stored past today's ceiling settles."""
     from celerp.notifications.service import notify_once
     from celerp.services.migrations import is_company_migration_staged
 

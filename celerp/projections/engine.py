@@ -24,7 +24,7 @@ from celerp.models.projections import Projection, strip_numbers
 
 from celerp.projections.handlers.system import apply_system_event
 from celerp.projections.retired import RETIRED
-from celerp.services.money import books_currency, live_write
+from celerp.services.money import books_currency, held, live_write
 
 log = logging.getLogger(__name__)
 
@@ -186,8 +186,10 @@ class ProjectionEngine:
         """The state after ``entry``: a document or List line stored without a line id gets
         the id derived from its record id and position, and the record's numbers are stored
         stripped (strip_numbers), so every build of the state agrees. An entry that keeps the
-        amounts its record held (BOOKED_KEY) leaves them as they were booked."""
-        next_state = ProjectionEngine._apply(state, entry.event_type, entry.data)
+        amounts its record held (BOOKED_KEY) leaves them as they were booked. The fold is never
+        where an amount comes in (held): what it works out is stored as worked out."""
+        with held():
+            next_state = ProjectionEngine._apply(state, entry.event_type, entry.data)
         booked = (getattr(entry, "metadata_", None) or {}).get(BOOKED_KEY)
         if booked is not None:
             _put_booked(next_state, booked)

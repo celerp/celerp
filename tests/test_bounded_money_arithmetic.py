@@ -99,3 +99,94 @@ async def test_valuation_of_two_bounded_operands_is_read_never_a_server_error(cl
     assert r.status_code == 200, r.text
     r = await client.get(f"/items?q={sku}", headers=auth["headers"])
     assert r.status_code == 200, r.text
+
+
+def _scaled(value, small: float, big: float):
+    """``value`` with every figure equal to ``small`` (a number, or its text) made ``big``."""
+    if isinstance(value, dict):
+        return {k: _scaled(v, small, big) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scaled(v, small, big) for v in value]
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value == small:
+        return big
+    if isinstance(value, str) and to_decimal_or_none(value) == Decimal(str(small)):
+        return format(Decimal(str(big)), "f")
+    return value
+
+
+def to_decimal_or_none(text: str):
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_an_upgrade_carries_amounts_an_older_release_stored_past_the_bound(client, session, auth):
+    """An older release took amounts up to its own bound: an invoice of 2e15, paid in full. The
+    upgrade start rebuilds it as stored, its payment still voids, and a rebuild equals what is
+    stored; only a new amount is judged by the bound, where it comes in."""
+    from sqlalchemy import select
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.migrations._data_reconcile import PROJECTION_VERSION_KEY, set_meta
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+    from celerp.services.dev_release_guard import PROJECTION_SEMANTICS_KEY, run_upgrade_guard
+
+    small, big = 4321.0, 2e15
+    h = auth["headers"]
+    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "contact_id": "customer:1",
+                                                    "line_items": [{"name": "S", "quantity": 1, "unit_price": small}]})
+    assert r.status_code == 200, r.text
+    doc = r.json()["id"]
+    assert (await client.post(f"/docs/{doc}/finalize", headers=h, json={})).status_code == 200
+    r = await client.post(f"/docs/{doc}/payment", headers=h,
+                          json={"amount": small, "payment_date": "2026-01-15", "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+
+    cid = auth["company_id"]
+    for row in (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars():
+        row.state = _scaled(row.state, small, big)
+        flag_modified(row, "state")
+    for row in (await session.execute(select(LedgerEntry).where(LedgerEntry.company_id == cid))).scalars():
+        row.data = _scaled(row.data, small, big)
+        flag_modified(row, "data")
+    conn = await session.connection()
+    await conn.run_sync(lambda c: set_meta(c, PROJECTION_SEMANTICS_KEY, "2"))
+    await conn.run_sync(lambda c: set_meta(c, PROJECTION_VERSION_KEY, "0.0.1"))
+    await session.commit()
+
+    summary = await run_upgrade_guard(session)
+    await session.commit()
+    assert summary["rebuilt"] is True, summary
+    session.expire_all()
+    state = (await session.execute(select(Projection).where(Projection.entity_id == doc))).scalar_one().state
+    assert (state["total"], state["amount_paid"], state["amount_outstanding"]) == (big, big, 0.0)
+
+    r = await client.post(f"/docs/{doc}/void-payment", headers=h, json={"payment_index": 0})
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    stored = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars()
+    stored = {p.entity_id: dict(p.state) for p in stored}
+    assert (stored[doc]["amount_paid"], stored[doc]["amount_outstanding"]) == (0.0, big)
+    session.expunge_all()
+
+    await lock_company(session, cid)
+    await ProjectionEngine.rebuild(session, cid)
+    await session.commit()
+    session.expire_all()
+    rebuilt = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars()
+    assert {p.entity_id: dict(p.state) for p in rebuilt} == stored
+
+
+@pytest.mark.asyncio
+async def test_a_new_document_totalling_past_the_bound_is_refused_where_it_comes_in(client, auth):
+    """Two lines each below the bound whose total is past it: a new figure, refused with its label."""
+    half = float(M)
+    r = await client.post("/docs", headers=auth["headers"], json={"doc_type": "invoice", "line_items": [
+        {"name": "A", "quantity": 1, "unit_price": half}, {"name": "B", "quantity": 1, "unit_price": half}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "money.err_total_too_large", r.text
