@@ -2029,9 +2029,10 @@ async def unrecord_company(session, company_id) -> None:
         payment.recorded_company = payment.recorded_document = None
     for kept in applied:
         kept.applied_company = kept.applied_document = None
+    others = await _live_companies(session, exclude=company_id)
     await _relink_held(session, recorded, applied,
-                       await _recorded_holders(session, {p.reference for p in recorded}, exclude=company_id),
-                       await _applied_holders(session, {k.refund_id for k in applied}, exclude=company_id),
+                       await _recorded_holders(session, {p.reference for p in recorded}, others),
+                       await _applied_holders(session, {k.refund_id for k in applied}, others),
                        gone=company_id)
 
 
@@ -2044,8 +2045,10 @@ async def relink_restored(session, company_id) -> None:
     unmatched payments, kept refunds) before anything is read."""
     if not await _lock_company_of(session, company_id):
         return
-    recorded = await _recorded_holders(session, None, among=company_id)
-    applied = await _applied_holders(session, None, among=company_id)
+    waiting = set((await session.scalars(select(UnmatchedRefund.refund_id).where(
+        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN))).all())
+    recorded = await _recorded_holders(session, None, [company_id])
+    applied = await _applied_holders(session, waiting, [company_id])
     payments = (await session.scalars(select(UnmatchedPayment).where(
         UnmatchedPayment.reference.in_(sorted(recorded)), UnmatchedPayment.recorded_company.is_(None))
         .order_by(UnmatchedPayment.reference).with_for_update())).all() if recorded else []
@@ -2074,74 +2077,59 @@ async def _relink_held(session, payments, kept, recorded: dict, applied: dict, g
     await session.flush()
 
 
-def _holders(query, company, among, exclude):
-    """*query* over the live companies (*among* one, *exclude* one being deleted), oldest
-    company first: the copy a holding is read from when several companies hold it."""
+async def _live_companies(session, *, exclude=None) -> list[uuid.UUID]:
+    """The live companies but *exclude* (one being deleted), oldest first: the copy a
+    holding is read from when several companies hold it."""
     from celerp.models.company import Company
-    query = query.join(Company, Company.id == company)
-    if among is not None:
-        query = query.where(company == among)
-    if exclude is not None:
-        query = query.where(company != exclude)
-    return query.order_by(Company.created_at, Company.id)
+    return list((await session.scalars(select(Company.id).where(Company.id != exclude).order_by(
+        Company.created_at, Company.id) if exclude is not None else select(Company.id).order_by(
+        Company.created_at, Company.id))).all())
 
 
-async def _recorded_holders(session, references: set[str] | None, *, among=None,
-                            exclude=None) -> dict[str, tuple[uuid.UUID, str]]:
+async def _recorded_holders(session, references: set[str] | None,
+                            companies: list) -> dict[str, tuple[uuid.UUID, str]]:
     """The invoice holding each part of an online payment (allocation_of) among
-    *references* (None: every part the company *among* holds): its company and
-    document, the oldest live company first."""
+    *references* (None: every part they hold) in the first of *companies* (oldest
+    first) that holds it: its company and document."""
     from sqlalchemy import cast, or_
     from sqlalchemy.dialects.postgresql import JSONB
     from celerp.models.projections import Projection
-    if references is not None and not references:
+    if references is not None and not references or not companies:
         return {}
     payments = cast(Projection.state["payments"], JSONB)
     held = (payments.contains([{"method": ONLINE_METHOD}]) if references is None else
             or_(*(payments.contains([{"reference": r}]) for r in sorted({receipt_of(r) for r in references}))))
-    rows = (await session.execute(_holders(
-        select(Projection.company_id, Projection.entity_id, Projection.state).where(
-            Projection.entity_type == "doc", held), Projection.company_id, among, exclude)
+    rows = (await session.execute(select(Projection.company_id, Projection.entity_id, Projection.state).where(
+        Projection.entity_type == "doc", Projection.company_id.in_(companies), held)
         .order_by(Projection.entity_id))).all()
+    rank = {c: n for n, c in enumerate(companies)}
     found: dict[str, tuple[uuid.UUID, str]] = {}
-    for company_id, entity_id, state in rows:
+    for company_id, entity_id, state in sorted(rows, key=lambda r: rank[r[0]]):
         for part in {allocation_of(p) for p in (state or {}).get("payments", [])} - found.keys():
             if (references is None or part in references) and holds_allocation(state, part):
                 found[part] = (company_id, entity_id)
     return found
 
 
-async def _applied_holders(session, refund_ids: set[str] | None, *, among=None,
-                           exclude=None) -> dict[tuple[str, int], tuple[uuid.UUID, str, int]]:
+async def _applied_holders(session, refund_ids: set[str],
+                           companies: list) -> dict[tuple[str, int], tuple[uuid.UUID, str, int]]:
     """The invoice holding a person's standing application (_person_refund_id) of each
-    kept refund (refund id, cycle) among *refund_ids* (None: every one the company
-    *among* holds): its company, document and application, the oldest live company
-    first. Read from the invoices' refund events (stripe_refund_key): an application
-    stands until its undo."""
-    from sqlalchemy import or_
-    from celerp.models.ledger import LedgerEntry
-    if refund_ids is not None and not refund_ids:
-        return {}
-    key, prefix = LedgerEntry.idempotency_key, "stripe-refund:"
-    held = (key.startswith(prefix, autoescape=True) & key.contains(":person:", autoescape=True)
-            if refund_ids is None else
-            or_(*(key.startswith(f"{prefix}{r}:person:", autoescape=True) for r in sorted(refund_ids))))
-    rows = (await session.execute(_holders(
-        select(LedgerEntry.company_id, LedgerEntry.entity_id, key).where(LedgerEntry.entity_type == "doc", held),
-        LedgerEntry.company_id, among, exclude).order_by(LedgerEntry.id))).all()
-    standing: dict[tuple, str] = {}
-    for company_id, entity_id, name in rows:
-        refund_id, rest = name[len(prefix):].split(":person:", 1)
-        application, rest = rest.split(":", 1)
-        *_, cycle, transition = rest.rsplit(":", 2)
-        mark = (company_id, refund_id, int(cycle), int(application))
-        if transition == "applied":
-            standing.setdefault(mark, entity_id)
-        else:
-            standing.pop(mark, None)
+    kept refund (refund id, cycle) among *refund_ids* in the first of *companies* (oldest
+    first) that holds one: its company, document and application. Standing: its posting
+    is held now (refund_postings) and no failure took it back; its invoice is the document
+    whose refund event carries the posting's ledger name (stripe_refund_key)."""
+    from celerp.events.engine import find_event_by_idempotency
     found: dict[tuple[str, int], tuple[uuid.UUID, str, int]] = {}
-    for (company_id, refund_id, cycle, application), entity_id in standing.items():
-        found.setdefault((refund_id, cycle), (company_id, entity_id, application))
+    for company_id in companies:
+        for refund_id in sorted(refund_ids):
+            taken = {(p.cycle, p.application) for p in await refund_postings(session, company_id, refund_id, "reversed")}
+            for posting in await refund_postings(session, company_id, refund_id, "applied"):
+                if posting.application is None or (posting.cycle, posting.application) in taken \
+                        or (refund_id, posting.cycle) in found:
+                    continue
+                event = await find_event_by_idempotency(session, company_id, posting.key)
+                if event is not None and event.entity_type == "doc":
+                    found[(refund_id, posting.cycle)] = (company_id, event.entity_id, posting.application)
     return found
 
 

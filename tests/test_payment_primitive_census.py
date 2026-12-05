@@ -42,7 +42,9 @@ FACTS = (
           "return_unmatched": "the payment was deleted from its document in the same transaction "
                               "(delete_doc_payment, refused by the removal predicate); the whole row goes back",
           "unrecord_company": "the company is reset in the same transaction, its postings go with it; each "
-                              "whole row goes back"}),
+                              "whole row goes back, or follows the copy that holds it (_relink_held)",
+          "_relink_held": "names a locked waiting row recorded on the live invoice that already holds its "
+                          "posting (holds_allocation, read by _recorded_holders); posts nothing, moves no amount"}),
     Fact("refund", "I2 a refund's active postings net to its provider transitions", "refund_postings",
          frozenset({"stripe_refund_key", "record_stripe_refund", "refund_applied_on"}), {}),
     Fact("fee/dispute", "I3 a payment-level step posts once, on the books that first posted it", "posting_home",
@@ -99,8 +101,7 @@ def _writes_holding(fn) -> bool:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 for t in (target.elts if isinstance(target, ast.Tuple) else [target]):
-                    if isinstance(t, ast.Attribute) and t.attr in {"recorded_company", "recorded_document"} \
-                            and _name(t.value) == "kept":
+                    if isinstance(t, ast.Attribute) and t.attr in {"recorded_company", "recorded_document"}:
                         return True
     return False
 
@@ -177,6 +178,7 @@ def test_the_census_sees_every_known_door_of_each_fact():
         ("allocation", "receive_payment"): "CALLS", ("allocation", "_receive_split"): "CALLS",
         ("allocation", "_allocate"): "PRIMITIVE", ("allocation", "record_unmatched_payment"): "HOLD",
         ("allocation", "return_unmatched"): "HOLD", ("allocation", "unrecord_company"): "HOLD",
+        ("allocation", "_relink_held"): "HOLD",
         ("refund", "_source_entries"): "CALLS", ("refund", "_person_refund_pieces"): "CALLS",
         ("refund", "record_stripe_refund"): "PRIMITIVE",
         ("fee/dispute", "receive_fees"): "CALLS", ("fee/dispute", "receive_dispute"): "CALLS",

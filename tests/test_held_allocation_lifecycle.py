@@ -162,3 +162,23 @@ async def test_a_copy_restored_after_a_reset_names_the_application_its_own_books
     assert await _links(co) == _linked_to(restored)
     await _held_twice_is_once(co)
     await _reversal_takes_it_back(co)
+
+
+async def test_a_copy_restored_while_the_original_stands_leaves_a_payment_put_back_waiting_for_its_people(
+        stripe_company, _data_dir):
+    """The recorded payment is taken off its invoice after the backup, so it waits again. A copy
+    restored as a new company still holds it, but the payment was made to the original, which
+    still exists: it stays waiting for the original's people to record."""
+    from celerp.services.payments import allocation_of
+    co = stripe_company
+    await _held_by_a_person(co)
+    data = await _backup(co)
+    index = next(p["index"] for p in (await doc_of(co, "in_b"))["payments"]
+                 if allocation_of(p) == "pi_split:balance")
+    r = await co.api.delete(f"/docs/{IN_B}/payments/{index}", headers=co.headers)
+    assert r.status_code < 300, r.text
+    assert (await _links(co))[0] == (None, None)
+
+    await _restore_as_new(co, data)
+
+    assert (await _links(co))[0] == (None, None)
