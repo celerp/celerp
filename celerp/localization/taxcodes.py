@@ -86,7 +86,7 @@ class TaxCode(BaseModel):
             if version.rate < 0:
                 raise ValueError(f"{name}: a rate cannot be negative ({version.rate:g}); "
                                  "record tax withheld with a withholding code instead")
-            if version.base_fraction is not None and not 0 < version.base_fraction <= 1:
+            if not is_share(version.base_fraction):
                 raise ValueError(f"{name}: base_fraction {version.base_fraction:g} must be above 0 and at most 1")
             if version.valid_from and version.valid_to and version.valid_to < version.valid_from:
                 raise ValueError(f"{name}: a version cannot end on {version.valid_to} before it starts on "
@@ -175,10 +175,23 @@ class LineTaxSnapshot(BaseModel):
     cash_basis: bool | None = None
     account: str | None = None
 
+    @field_validator("base_fraction")
+    @classmethod
+    def _a_share(cls, value: float | None) -> float | None:
+        if not is_share(value):
+            raise ValueError(f"base_fraction {value:g} must be above 0 and at most 1")
+        return value
+
     @field_serializer("version_from")
     def _iso_day(self, day: dt.date | None) -> str | None:
         """The version start as its ISO day in every dump, so a stored line holds JSON."""
         return day.isoformat() if day else None
+
+
+def is_share(base_fraction) -> bool:
+    """Whether *base_fraction* is a part of a tax's base its rate can apply to: above 0 and at
+    most 1, or None (all of it)."""
+    return base_fraction is None or 0 < base_fraction <= 1
 
 
 def tax_share(base_fraction) -> Decimal:

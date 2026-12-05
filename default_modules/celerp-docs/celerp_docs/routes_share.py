@@ -175,6 +175,7 @@ def _sanitize_taxes(raw) -> list[LineTaxSnapshot]:
             order=int(_num(tax.get("order"))),
             is_compound=bool(tax.get("is_compound")),
             label=str(tax.get("label") or "")[:64],
+            base_fraction=tax.get("base_fraction"),
         ))
     return out
 
@@ -189,6 +190,7 @@ def _public_tax(tax) -> dict | str:
     rate, amount, order = _num(tax.get("rate")), _num(tax.get("amount")), _num(tax.get("order"))
     if not computable_tax(tax):
         return tax_text(tax)
+    share = {} if tax.get("base_fraction") is None else {"base_fraction": float(tax["base_fraction"])}
     return {
         "code": str(tax.get("code") or "")[:64],
         "rate": rate,
@@ -196,6 +198,7 @@ def _public_tax(tax) -> dict | str:
         "order": int(order),
         "is_compound": bool(tax.get("is_compound")),
         "label": str(tax.get("label") or "")[:64],
+        **share,
     }
 
 

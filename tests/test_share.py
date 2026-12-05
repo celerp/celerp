@@ -791,6 +791,46 @@ async def test_import_refuses_a_tax_it_cannot_read_naming_it(client: AsyncClient
     assert refusal_text(r.json()["detail"]) == t("documents.err_tax_unreadable_shared", tax="Levy 5%")
 
 
+_HALF_10 = {"code": "Half10", "rate": 10.0, "amount": 5.0, "order": 0, "is_compound": False, "label": "",
+            "base_fraction": 0.5}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["doc_taxes", "taxes"])
+async def test_a_shared_tax_on_part_of_the_amount_arrives_on_that_part(client: AsyncClient, where):
+    """A tax that applies to half the amount leaves in the bundle with its share and is received
+    at its rate on that share (5.00 on 100.00 at 10%), never on the whole amount."""
+    from celerp_docs.routes_share import _public_bundle_doc
+
+    line = {"description": "S", "quantity": 1, "unit_price": 100.0}
+    doc = {"doc_type": "invoice", "currency": "USD", "line_items": [line]}
+    (doc if where == "doc_taxes" else line)[where] = [_HALF_10]
+    public = _public_bundle_doc(doc)
+    held = public["doc_taxes"] if where == "doc_taxes" else public["line_items"][0]["taxes"]
+    assert held == [_HALF_10]
+    tok = await _token(client)
+    r = await _import(client, tok, doc)
+    assert r.status_code == 302, r.text
+    received = (await client.get(r.headers["location"], headers=_h(tok))).json()["document"]
+    assert (received["tax"], received["total"]) == (5.0, 105.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("share", [0, -0.5, 1.5])
+async def test_a_shared_tax_whose_share_is_not_part_of_the_amount_is_refused_by_name(client: AsyncClient, share):
+    """A share outside (0, 1] is not a tax a total can be computed from: it leaves as its text and
+    the import is refused naming it, never computed on another share."""
+    from celerp_docs.routes_share import _public_bundle_doc
+
+    line = {"description": "S", "quantity": 1, "unit_price": 100.0, "taxes": [{**_HALF_10, "base_fraction": share}]}
+    doc = {"doc_type": "invoice", "currency": "USD", "line_items": [line]}
+    assert _public_bundle_doc(doc)["line_items"][0]["taxes"] == ["Half10"]
+    tok = await _token(client)
+    r = await _import(client, tok, doc)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("documents.err_tax_unreadable_shared", tax="Half10")
+
+
 @pytest.mark.asyncio
 async def test_a_shared_line_whose_tax_is_still_to_set_arrives_still_to_set(client: AsyncClient):
     """A line whose tax the sender has not chosen yet ("--") is not received as a line taxed at
