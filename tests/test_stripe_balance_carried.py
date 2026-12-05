@@ -125,7 +125,7 @@ async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status
     assert refused.value.detail["message_key"] == "connectors.stripe_payout_return_unread"
     assert await record_stripe_payout(str(a), _payout(status)) == "created"
     async with SessionLocal() as session:
-        back = await posted_transfer(session, a, "stripe-payout:po_1:reversed")
+        back = await posted_transfer(session, a, "stripe-payout:po_1:reversed", provider=True)
     assert str(back.data["ts"])[:10] == _at(6).date().isoformat() != _at(30).date().isoformat()
 
 

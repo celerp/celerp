@@ -52,9 +52,9 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     paid_key, reversed_key = f"stripe-payout:{po}", f"stripe-payout:{po}:reversed"
     with refusals_as(Refused):
         async with SessionLocal() as session:
-            if await posted_transfer(session, cid, reversed_key) is not None:
+            if await posted_transfer(session, cid, reversed_key, provider=True) is not None:
                 return "noop"
-            paid = await posted_transfer(session, cid, paid_key)
+            paid = await posted_transfer(session, cid, paid_key, provider=True)
             if status in _TAKEN and paid is None:
                 # The banks chosen in the books when the payout is posted.
                 settings = (await session.get(Company, cid)).settings or {}
@@ -85,7 +85,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             amount = from_stripe_amount(int(payout["amount"]), currency)
             await post_transfer(session, cid, None, TransferCreate(
                 from_bank_id=source.id, to_bank_id=target.id, amount=float(amount), date=day,
-                description=f"Stripe payout {po}", reference=po, idempotency_key=key))
+                description=f"Stripe payout {po}", reference=po, idempotency_key=key), provider=True)
             await session.commit()
             return "created"
 
@@ -121,7 +121,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     from celerp.models.projections import Projection
     from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import refund_postings
-    from celerp_accounting.routes import posted_transfer, transfer_journal_id
+    from celerp_accounting.routes import posted_transfer
 
     kind, source = move.get("type"), str(move.get("source") or "")
     if kind in FEE_TYPES:
@@ -144,7 +144,8 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
         return None
     if kind in _PAYOUTS:
         key = f"stripe-payout:{source}{_PAYOUTS[kind]}"
-        return [transfer_journal_id(cid, key)] if await posted_transfer(session, cid, key) is not None else None
+        posted = await posted_transfer(session, cid, key, provider=True)
+        return [posted.entity_id] if posted is not None else None
     if kind == "adjustment" and source.startswith(_DISPUTE_PREFIX):
         step = "funds_reinstated" if int(move["amount"]) > 0 else "funds_withdrawn"
         found = await find_event_by_idempotency(

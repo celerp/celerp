@@ -25,6 +25,7 @@ sys.path.insert(0, str(_TESTS / "celerp-subscriptions" / "tests"))
 from agreement_kit import generate_due  # noqa: E402
 
 from migration_support import real_client, real_engine  # noqa: E402,F401
+from test_company_backup_lifecycle import _data_dir  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
     agreement_of, balance_txn, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
 )
@@ -125,9 +126,7 @@ async def _subscription_taken_over_and_billed(co, monkeypatch) -> None:
     assert r.status_code == 200, r.text
 
 
-async def test_ledger_rebuild_equals_stored_after_every_stripe_flow(stripe_company, accounting_running,
-                                                                    monkeypatch):
-    co = stripe_company
+async def _every_stripe_flow(co, monkeypatch) -> None:
     await _demo_records(co)
     await _held_balance(co, monkeypatch)
     await _paid_invoice_with_fees_and_refund(co)
@@ -139,9 +138,45 @@ async def test_ledger_rebuild_equals_stored_after_every_stripe_flow(stripe_compa
     assert result.ok and result.created == 2, reasons(result)
     await _subscription_taken_over_and_billed(co, monkeypatch)
 
+
+async def _rebuild_equals_stored(co) -> None:
     stored, trial = await _stored(co), await _trial_balance(co)
     r = await co.api.post("/ledger/rebuild", headers=co.headers)
     assert r.status_code == 200, r.text
 
     assert await _stored(co) == stored
     assert await _trial_balance(co) == trial
+
+
+async def test_ledger_rebuild_equals_stored_after_every_stripe_flow(stripe_company, accounting_running,
+                                                                    monkeypatch):
+    co = stripe_company
+    await _every_stripe_flow(co, monkeypatch)
+    await _rebuild_equals_stored(co)
+
+
+async def test_a_copy_restored_as_a_new_company_syncs_every_stripe_stream_without_posting_anything_twice(
+        stripe_company, accounting_running, _data_dir, monkeypatch):
+    """A restore mints a new company id and keeps the ledger as it was: once the original lets
+    go of the Stripe account and the copy connects it, every sync finds what the books already
+    hold (the payout's transfer among it) and posts nothing again, and the copy rebuilds to what
+    it stores. The copy reads from the import-from day with no cursor, so the one record it adds
+    is the March invoice the source's cursor had passed (it ran past the unmatched payment)."""
+    from test_held_allocation_lifecycle import _backup, _restore_as_new, _work_in
+    from stripe_connector_support import turned_on
+
+    co = stripe_company
+    await _every_stripe_flow(co, monkeypatch)
+    copy = await _restore_as_new(co, await _backup(co))
+    await _work_in(co, copy)
+    co.relay.company_id = copy
+    await turned_on(co)
+    held = await _stored(co)
+
+    for entity in ("orders", "subscriptions", "journals"):
+        result = await sync(co, entity)
+        assert result.ok, (entity, reasons(result))
+    after = await _stored(co)
+    assert {k: after[k] for k in held} == held
+    assert set(after) - set(held) == {"doc:stripe:invoice:in_mar", "je:auto:doc:stripe:invoice:in_mar:fin"}
+    await _rebuild_equals_stored(co)
