@@ -251,15 +251,7 @@ def test_a_downgrade_with_a_kept_payment_naming_no_invoice_is_refused_before_any
         eng = create_engine(sync_url)
         try:
             with eng.begin() as conn:
-                required = conn.execute(text(
-                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = "
-                    "'unmatched_payments' AND is_nullable = 'NO' AND column_default IS NULL")).all()
-                fill = {"uuid": "gen_random_uuid()", "integer": "1", "bigint": "1", "numeric": "1",
-                        "boolean": "false", "json": "'{}'", "jsonb": "'{}'"}
-                values = [("'pi_kept'" if name == "reference" else fill.get(kind, "now()" if kind.startswith(
-                    "timestamp") else "'x'")) for name, kind in required]
-                conn.execute(text(f"INSERT INTO unmatched_payments ({', '.join(n for n, _ in required)}) "
-                                  f"VALUES ({', '.join(values)})"))
+                _insert_required(conn, "unmatched_payments", reference="'pi_kept'")
         finally:
             eng.dispose()
         before = schema_of(sync_url)
@@ -268,23 +260,71 @@ def test_a_downgrade_with_a_kept_payment_naming_no_invoice_is_refused_before_any
         assert schema_of(sync_url) == before
 
 
+def test_a_downgrade_with_one_idempotency_key_in_two_companies_is_refused_before_anything_changes():
+    """The old ledger holds each idempotency key once across all companies: a key two companies
+    hold (a restored copy beside its original, a provider object's key) stops a downgrade below
+    the per-company constraint before any revision above it is undone."""
+    target = next(_declared(p)["down_revision"] for p in _revision_files() if p.name.startswith("y8z9a0b1c2d3_"))
+    with throwaway_db("shared_ledger_key") as (_, sync_url):
+        upgrade_to(sync_url, head_rev())
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                for slug in ("original", "copy"):
+                    company = f"'{uuid.uuid4()}'"
+                    _insert_required(conn, "companies", id=company, slug=f"'{slug}'")
+                    _insert_required(conn, "ledger", company_id=company, idempotency_key="'transfer:po_1'")
+        finally:
+            eng.dispose()
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="held by more than one company: transfer:po_1"):
+            _downgrade_to(sync_url, target)
+        assert schema_of(sync_url) == before
+
+
+def _insert_required(conn, table: str, **values: str) -> None:
+    """One row of *table* with every required column filled: *values* (SQL literals) by name,
+    the rest with a value of the column's type."""
+    required = conn.execute(text(
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = :t "
+        "AND is_nullable = 'NO' AND column_default IS NULL"), {"t": table}).all()
+    fill = {"uuid": "gen_random_uuid()", "integer": "1", "bigint": "1", "numeric": "1",
+            "boolean": "false", "json": "'{}'", "jsonb": "'{}'"}
+    columns = {name: fill.get(kind, "now()" if kind.startswith("timestamp") else "'x'") for name, kind in required}
+    columns.update(values)
+    conn.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(columns.values())})"))
+
+
 def _module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
     return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def _tightens_to_not_null(node: ast.AST) -> bool:
-    """An ``alter_column(..., nullable=False)`` or raw ``SET NOT NULL``: it fails on a row
-    holding NULL, so it can refuse like a raise."""
-    if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "alter_column":
-        return any(k.arg == "nullable" and isinstance(k.value, ast.Constant) and k.value.value is False
-                   for k in node.keywords)
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and "SET NOT NULL" in node.value.upper()
+def _tightens(node: ast.AST) -> bool:
+    """An ``alter_column(..., nullable=False)`` or raw ``SET NOT NULL``, which fails on a row
+    holding NULL, or a unique constraint or index created (``create_unique_constraint``,
+    ``create_index(..., unique=True)``, raw ``UNIQUE``), which fails on rows sharing its key:
+    either can refuse like a raise."""
+    if isinstance(node, ast.Call):
+        attr = getattr(node.func, "attr", None)
+        flag = {"alter_column": ("nullable", False), "create_index": ("unique", True)}.get(attr)
+        return attr == "create_unique_constraint" or flag is not None and any(
+            k.arg == flag[0] and isinstance(k.value, ast.Constant) and k.value.value is flag[1]
+            for k in node.keywords)
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and any(
+        word in node.value.upper() for word in ("SET NOT NULL", "UNIQUE"))
+
+
+# Downgrades whose unique constraint cannot fail on any data the upgraded schema can hold.
+_UNIQUE_CANNOT_FAIL = {
+    "x7c8d9e0f1a2": "(company, user, operation) is wider than the upgrade's (company, operation)",
+    "y3q4r5s6t7u8": "the unique column is added empty in the same downgrade",
+}
 
 
 def _can_refuse(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]) -> bool:
     seen.add(name)
     for node in ast.walk(functions[name]):
-        if isinstance(node, ast.Raise) or _tightens_to_not_null(node):
+        if isinstance(node, ast.Raise) or _tightens(node):
             return True
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                 and node.func.id in functions and node.func.id not in seen \
@@ -294,17 +334,21 @@ def _can_refuse(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]
 
 
 def test_every_downgrade_that_can_refuse_declares_its_refusal():
-    """A downgrade that can raise or tighten a column to NOT NULL, itself or through its
-    module's helpers, says why in ``downgrade_refusal(bind)``, which the migration env asks
-    before any revision of the run changes the schema (celerp/migrations/env.py
-    _refusals_first)."""
-    undeclared = []
+    """A downgrade that can raise, tighten a column to NOT NULL or create a unique constraint,
+    itself or through its module's helpers, says why in ``downgrade_refusal(bind)``, which the
+    migration env asks before any revision of the run changes the schema
+    (celerp/migrations/env.py _refusals_first). A unique constraint no data can break is named in
+    _UNIQUE_CANNOT_FAIL with the reason; an entry that no longer names such a downgrade fails."""
+    undeclared, cannot_fail = [], set()
     for path in _revision_files():
         functions = _module_functions(ast.parse(path.read_text(encoding="utf-8")))
-        if "downgrade" in functions and _can_refuse(functions, "downgrade", set()) \
-                and "downgrade_refusal" not in functions:
-            undeclared.append(path.name)
+        if "downgrade" not in functions or "downgrade_refusal" in functions \
+                or not _can_refuse(functions, "downgrade", set()):
+            continue
+        revision = _declared(path)["revision"]
+        (cannot_fail.add(revision) if revision in _UNIQUE_CANNOT_FAIL else undeclared.append(path.name))
     assert undeclared == []
+    assert cannot_fail == set(_UNIQUE_CANNOT_FAIL)
 
 
 def test_ai_charges_from_before_the_usage_record_are_carried_over():
