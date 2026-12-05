@@ -50,25 +50,20 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
     settings = company.settings or {}
     changed = False
 
-    # 1. Scalar identity (phone / email): copy from settings where the self-contact is blank.
+    # 1. Identity (phone, email, tax number rows): copy from settings where the self-contact is
+    # blank. The key names the fields it fills, so a self-contact an earlier release filled
+    # phone and email for still receives the tax number rows.
     fields = {f: settings.get(f) for f in ("phone", "email")
               if _blank_str(state.get(f)) and not _blank_str(settings.get(f))}
     if _blank(state.get("tax_ids")) and not _blank(settings.get("tax_ids")):
-        await emit_event(
-            session, company_id=company_id, entity_id=sid, entity_type="contact",
-            event_type="crm.contact.updated",
-            data={"fields_changed": {"tax_ids": {"new": settings["tax_ids"]}}},
-            actor_id=None, location_id=None, source="migration",
-            idempotency_key=f"self-migrate:tax_ids:{sid}", metadata_={},
-        )
-        changed = True
+        fields["tax_ids"] = settings["tax_ids"]
     if fields:
         await emit_event(
             session, company_id=company_id, entity_id=sid, entity_type="contact",
             event_type="crm.contact.updated",
             data={"fields_changed": {k: {"new": v} for k, v in fields.items()}},
             actor_id=None, location_id=None, source="migration",
-            idempotency_key=f"self-migrate:identity:{sid}", metadata_={},
+            idempotency_key=f"self-migrate:identity:{sid}:{','.join(sorted(fields))}", metadata_={},
         )
         changed = True
 

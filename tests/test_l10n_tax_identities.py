@@ -200,6 +200,33 @@ async def test_self_contact_copies_tax_ids(client, session):
     assert "tax_id" not in state
 
 
+async def test_self_contact_an_earlier_release_filled_still_receives_its_tax_ids(client, session):
+    """An earlier release filled phone and email under the key self-migrate:identity:<id>; the
+    tax number rows are still copied, never dropped as a repeat of that event."""
+    from celerp.events.engine import emit_event
+    from celerp.models.company import Company
+    from celerp.services.company_lock import locked_company
+    from celerp_contacts.migrations import backfill_self_contact_identity
+
+    auth = await zz_company(client, session)
+    cid = await contact(client, auth, "Self Co", "both")
+    company = await locked_company(session, auth["company_id"])
+    company.settings = {**(company.settings or {}), "self_contact_id": cid}
+    await emit_event(session, company_id=auth["company_id"], entity_id=cid, entity_type="contact",
+                     event_type="crm.contact.updated", data={"fields_changed": {}}, actor_id=None,
+                     location_id=None, source="migration", idempotency_key=f"self-migrate:identity:{cid}",
+                     metadata_={})
+    await session.commit()
+
+    rows = [_row("123456789")]
+    assert (await company_tax_ids(client, auth, rows)).status_code == 200
+    session.expire_all()
+    assert (await session.get(Company, auth["company_id"])).settings["tax_ids"] == rows
+    assert await backfill_self_contact_identity(session, auth["company_id"]) is True
+    await session.commit()
+    assert (await contact_state(client, auth, cid))["tax_ids"] == rows
+
+
 async def test_migration_sink_writes_tax_ids(session):
     from celerp.importers.schema import CIFContact
     from celerp.models.projections import Projection

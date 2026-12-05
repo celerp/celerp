@@ -320,21 +320,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /contacts/{contact_id}/addresses",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui PATCH /contacts/{contact_id}/addresses/{address_id}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
-  "route": "ui POST /contacts/{contact_id}/addresses/{address_id}/make-primary",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
   "route": "ui POST /contacts/{contact_id}/files",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -865,11 +850,6 @@
   "reason": "No test requests this route; its source reaches api DELETE."
  },
  {
-  "route": "ui PATCH /settings/locations/{location_id}/{field}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
- },
- {
   "route": "ui POST /settings/partner-claim/accept",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -901,8 +881,8 @@
  },
  {
   "route": "ui PATCH /settings/price-lists/{idx}/{field}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/sales/line-identifier",
@@ -1210,12 +1190,6 @@
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
- },
- {
-  "site": "default_modules/celerp-docs/celerp_docs/routes.py _payments_tip_suffix add",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
  },
  {
   "site": "default_modules/celerp-docs/celerp_docs/routes.py record_historical_delivery emit_event",

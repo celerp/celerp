@@ -6,7 +6,7 @@
   "routes": ["/payments", "/docs/{entity_id}"],
   "permission": "view_payments",
   "order": 5,
-  "checked": "d7a2516dfcaf0c9bdecd7e995fc6ff01551c1bc22685c6df398ef0bf6a611070",
+  "checked": "5f4d91a8b7b5ec8faa90673d70c692392a5b09aa9f449a66384d7f051b2b8fec",
   "steps": [
     {
       "text": "Open {pay} from the sidebar to see every payment across your documents.",
