@@ -667,7 +667,7 @@ class CrmContactStatementSent(BaseModel):
     date_from: str
     date_to: str
     version: int
-    total: FiniteFloat
+    total: LineFigure  # the period's gifts as the books hold them
     email: str
 
 

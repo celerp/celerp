@@ -325,6 +325,19 @@ async def _fulfil_whole(client, session, h, cid, small, big):
     return await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
 
 
+async def _send_statement(client, session, h, cid, small, big):
+    """A donor's statement of a gift an older release booked past the bound: its total reports
+    the gifts as the books hold them."""
+    from income_books import PERIOD, _books, _donor
+    from test_donors import _direct_gift
+
+    auth = {"headers": h, "company_id": cid}
+    await _books(client, auth)
+    await _direct_gift(client, auth, await _donor(client, auth, "Ada Donor", "ada@test.test"), small, "2026-03-12")
+    await _carried(session, cid, small, big)
+    return await client.post("/donors/statements/send", headers=h, json={**PERIOD, "confirm": True})
+
+
 async def _revert_fulfilled(client, session, h, cid, small, big):
     doc, item = await _memo_of_lot(client, h, cid, small)
     r = await client.post(f"/docs/{doc}/fulfill-lines", headers=h, json={"line_entity_ids": [item]})
@@ -466,6 +479,7 @@ async def _correct_older_stock(client, session, h, cid, small, big):
 
 
 CARRIED_REVERSALS = {
+    "crm.contact.statement_sent": _send_statement,
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
     "doc.payment.deleted": _delete_payment,
