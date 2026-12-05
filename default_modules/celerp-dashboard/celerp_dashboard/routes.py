@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.lot_origin import RETIRED, held_value
+from celerp.services.lot_origin import RETIRED, booked_value, held_value
 from celerp.services.business_time import business_today
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
@@ -56,13 +56,13 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
 
     # Inventory: item counts and the retail total come from the canonical valuation
     # endpoint. Inventory value is what the company's stock holds on the books
-    # (lot_origin.held_value), archived and expired stock it keeps included, shown only
+    # (lot_origin.booked_value, each lot to the cent), archived and expired stock it keeps included, shown only
     # to a role that may see costs.
     from celerp_inventory.routes import ItemListFilters, get_valuation as _get_valuation
     valuation = await _get_valuation(filters=ItemListFilters(), attr_filters=[], company_id=company_id,
                                      role=role, settings=settings, session=session)
     held = [(i, held_value(i)) for i in items]
-    total_value_cost = money_text(money_total(v for _, v in held if v is not None) if "cost_total" in valuation else 0, books)
+    total_value_cost = money_text(money_total(booked_value(i, books) for i, v in held if v is not None) if "cost_total" in valuation else 0, books)
     total_value_retail = valuation.get("retail_total", 0.0)
     active_item_count_inv = valuation.get("active_item_count", 0)
 

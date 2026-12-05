@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
+from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value, value_moved
 from celerp.services.money import LINE_NO, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
@@ -410,12 +410,12 @@ async def doc_lot_pool(session, company_id, doc_id: str | None, line_items: list
 def _span_line_lots(
     lots: dict[str, dict], attributed: dict[int, list[str]], line_items: list[dict], index: int,
     primary_proj, needed: float, method: str, remaining: dict[str, float],
-) -> tuple[list[dict], float, float]:
+) -> tuple[list[dict], float]:
     """Resolve a spanning line's draws across the SKU's lots with the shared line
     planner: the line's own holds, its bound lot, then free lots of the SKU in pick
     order, never a lot another line holds or binds, and never stock an earlier line of
     the document already drew or another unshipped invoice already costed
-    (``remaining``). Returns (lots, provisional_qty, amount); the shortfall no lot covers
+    (``remaining``). Returns (lots, provisional_qty); the shortfall no lot covers
     costs nothing until goods for it ship, when fulfillment books their actual cost.
     """
     own, primary, free = line_draw_sources(line_items, index, lots, attributed, method)
@@ -430,8 +430,24 @@ def _span_line_lots(
     units = [lot_unit_cost(lot["state"]) for lot, _take, _is_full in draws]
     out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit, refuse=False),
             "state": lot["state"]} for (lot, take, _is_full), unit in zip(draws, units)]
-    amount = money_total(to_decimal(take) * unit for (_lot, take, _is_full), unit in zip(draws, units))
-    return out, short_qty, amount
+    return out, short_qty
+
+
+def _draw_value(state: dict, take: float, currency: str) -> _Dec:
+    """What a lot's account gives up when ``take`` units of it are drawn: what it is booked at
+    less what the units staying keep, each to the cent (lot_origin.value_moved), so the draws
+    of a lot sum to what it is booked at; units past its own quantity at its unit cost."""
+    qty, want = to_decimal(state.get("quantity")), to_decimal(take)
+    own = min(want, max(qty, _Dec(0)))
+    beyond = round_money(lot_unit_cost(state) * (want - own), currency) if want > own else _Dec(0)
+    if own <= 0:
+        return beyond
+    after = None
+    if own < qty:
+        after = {**state, "quantity": float(qty - own)}
+        if state.get("cost_total") is not None:
+            after["cost_total"] = to_decimal(state["cost_total"]) * (qty - own) / qty
+    return value_moved(state, after, currency) + beyond
 
 
 
@@ -530,22 +546,22 @@ async def compute_doc_cogs(
                     lot = pool[0].get(lot_id)
                     if lot is not None:
                         remaining[lot_id] = max(0.0, float(lot["quantity"]) - qty)
-            lots, provisional_qty, amount = _span_line_lots(
+            lots, provisional_qty = _span_line_lots(
                 pool[0], pool[1], line_items, index, proj, line_qty,
                 resolve_pick_method(state, settings), remaining)
         elif span_lots and line_qty > free + 1e-9:
             lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": round_basis(unit_cost, refuse=False),
                      "state": state}] if free > 1e-9 else []
             provisional_qty = line_qty - free
-            amount = unit_cost * to_decimal(free)
         else:
             lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": round_basis(unit_cost, refuse=False),
                      "state": state}]
             provisional_qty = 0.0
-            amount = unit_cost * to_decimal(line_qty)
-        # The line's cost is money from here on: rounded once to the cent, and every
-        # posting, claim, release and reversal of it uses that figure (_shares).
-        amount = to_stored_float(round_money(max(_Dec(0), amount), currency))
+        # The line's cost is what its lots' accounts give up, each lot to the cent as the books
+        # carry it (_draw_value), and every posting, claim, release and reversal of it uses
+        # that figure (_shares).
+        amount = to_stored_float(max(_Dec(0), money_total(
+            _draw_value(lot["state"], lot["qty"], currency) for lot in lots)))
         states = {lot["lot_entity_id"]: lot.pop("state") for lot in lots}
         states.setdefault(str(item_id), state)
         for lot_id, lot_state in states.items():
@@ -4238,7 +4254,7 @@ async def _recognized_by_account(
     session, company_id, doc_id: str, doc_state: dict, books: _Books,
 ) -> tuple[dict[str, float], dict[int, dict[str, float]], dict[int, float]]:
     """What an invoice recognizes today, per inventory account, in two parts: the actual
-    cost of the lots it shipped, and, per line, its allocation's share (with every cost
+    cost of the lots it shipped, each to the cent, and, per line, its allocation's share (with every cost
     correction since) for the goods it has not shipped, with the quantity not shipped.
     Raises Refused when a lot shipped or returned in this issue cannot be matched to one
     of the invoice's lines."""
@@ -4260,8 +4276,11 @@ async def _recognized_by_account(
                       **_unplaced_params(doc_id, doc_state, unknown))
     shipped_qty: dict[int, float] = {}
     back_qty: dict[int, float] = {}
+    # Each lot shipped takes what the books carry it at, to the cent (as booked_value): a
+    # total of raw costs rounded once would leave a cent on the account with no lot.
+    currency = await company_currency(session, company_id) if out else None
     for lot, idx in out:
-        cost = lot_cost_of_sale(lot.state or {})
+        cost = round_money(lot_cost_of_sale(lot.state or {}), currency)
         if cost:
             _add(shipped, {await _sold_key(session, company_id, lot.entity_id, lot.state or {}, books): cost})
         shipped_qty[idx] = shipped_qty.get(idx, 0.0) + float((lot.state or {}).get("quantity") or 0)

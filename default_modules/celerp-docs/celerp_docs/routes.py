@@ -11651,10 +11651,12 @@ async def _fulfill_lines_impl(
 
     total_cogs = Decimal(0)
     shipped: list[str] = []
+    currency = await auto_je.company_currency(session, company_id)
     for idx, proj, take, full in shipments:
         lot_id = proj.entity_id if full else next(children)
         lot = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
-        total_cogs = money_total((total_cogs, auto_je.lot_cost_of_sale(lot.state)))
+        # Each lot ships at what the books carry it at, to the cent (lot_origin.booked_value).
+        total_cogs = money_total((total_cogs, round_money(auto_je.lot_cost_of_sale(lot.state), currency)))
         shipped.append(lot_id)
         await emit_event(
             session,
@@ -11699,7 +11701,7 @@ async def _fulfill_lines_impl(
             "fulfilled_by": str(uid),
             "fulfilled_at": now,
             "strategy": "per_line",
-            "total_cogs": stored_parts(round_money(total_cogs, await auto_je.company_currency(session, company_id))),
+            "total_cogs": stored_parts(total_cogs),
             "ts": fulfillment_date,
         }
     else:
