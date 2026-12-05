@@ -36494,5 +36494,9 @@
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[list.totals_restored]": 0.18005147692747414,
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[list.updated]": 0.15041841310448945,
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[mfg.order.receipt_undone]": 0.6599015460815281,
-    "tests/test_non_finite_numbers.py::test_every_figure_an_undoing_event_carries_is_kept_as_stored": 0.004389767302200198
+    "tests/test_non_finite_numbers.py::test_every_figure_an_undoing_event_carries_is_kept_as_stored": 0.004389767302200198,
+    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[crm.contact.statement_sent]": 3.6933435648679733,
+    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[item.fulfilled]": 0.4744396700989455,
+    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[sys.older_stock.corrected]": 1.0702184571418911,
+    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[sys.older_stock.placed]": 0.6908687208779156
 }
