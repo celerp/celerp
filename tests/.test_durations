@@ -33161,5 +33161,6 @@
     "tests/test_provider_object_keys.py::test_the_census_reads_a_payout_key_through_its_names_and_its_transfer_request": 0.004862792091444135,
     "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[credit_note]": 1.4167571528814733,
     "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[invoice]": 1.2402842820156366,
-    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[subscription]": 1.6569683097768575
+    "tests/test_stripe_connector_sync.py::test_a_stripe_connection_bound_again_to_the_same_account_proves_each_kind_it_imported_and_syncs[subscription]": 1.6569683097768575,
+    "tests/test_migrations/test_alembic_graph.py::test_a_downgrade_with_one_idempotency_key_in_two_companies_is_refused_before_anything_changes": 0.7577996077015996
 }
