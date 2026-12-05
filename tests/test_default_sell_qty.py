@@ -423,8 +423,11 @@ async def test_a_paid_invoice_blocking_fewer_decimals_is_finished_by_shipping_it
     assert r.status_code == 200, r.text
     r = await _set_carat_decimals(client, auth, 2)
     assert r.json()["detail"]["params"]["examples"] == sku, r.text
-    assert (await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 0.27})).status_code == 200
-    assert (await _set_carat_decimals(client, auth, 2)).status_code == 200
+    # Shipped, the invoice holds nothing; the lot it sold still does, since it comes back if the sale
+    # is reversed. What was sold is never rewritten to fit fewer places, so the unit keeps its 3.
+    r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 0.27})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "inventory.err_left_books_sold", r.text
+    assert (await _set_carat_decimals(client, auth, 2)).json()["detail"]["params"]["current"] == 3
 
 
 @pytest.mark.parametrize("doc_type", ["purchase_order", "bill"])
