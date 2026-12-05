@@ -143,3 +143,32 @@ async def test_two_commits_writing_two_notices_in_opposite_orders_both_finish(co
         rows = (await s.execute(select(Notification.title, Notification.body)
                                 .where(Notification.company_id == company_id))).all()
         assert rows == [("B", "From the second")]
+
+
+async def test_a_notice_committed_under_the_notices_table_lock_never_waits_on_a_queued_writer(committed_engine):
+    """A whole-company protocol (a reset, a replace's reset) locks the notices table EXCLUSIVE,
+    deletes its company's notices and may commit a notice to another company asked for earlier
+    in the transaction (a replace's restore). A writer of that other company that took its
+    notice key and then queued on the table lock must not be waited for: the protocol taking the
+    key after it would be a cycle PostgreSQL breaks by aborting one of the two."""
+    from sqlalchemy import text
+
+    from celerp.models.notification import Notification
+    from celerp.notifications import service
+
+    factory = _factory(committed_engine)
+    gone = await _company_with_notice(factory)
+    other, _user_id = await _seed_race_company(factory)
+    async with factory() as a, factory() as b:
+        await a.execute(text("LOCK TABLE notifications IN EXCLUSIVE MODE"))
+        await a.execute(text("DELETE FROM notifications WHERE company_id = :c"), {"c": gone})
+        await service.create(a, other, "accounting", "Under the lock", "From the protocol")
+        await service.create(b, other, "accounting", "Queued", "From the writer")
+        two = asyncio.create_task(b.commit())
+        await _until_blocked_or_done(committed_engine, two)
+        one = asyncio.create_task(a.commit())
+        await _both_finish(one, two)
+    async with factory() as s:
+        titles = (await s.execute(select(Notification.title).where(Notification.company_id.in_([gone, other]))
+                                  .order_by(Notification.title))).scalars()
+        assert list(titles) == ["Queued", "Under the lock"]
