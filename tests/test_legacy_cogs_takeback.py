@@ -255,6 +255,28 @@ async def test_goods_placed_on_another_account_since_their_sale_can_be_taken_bac
     assert await gl_totals(session, auth["company_id"]) == gl
 
 
+HALF_CENT = [make("a", None, qty=3, cost_price=0.335), make("b", None, qty=3, cost_price=0.335),
+             legacy_invoice("a", "b")]
+
+
+@pytest.mark.parametrize("booking", [[legacy_fulfil("a", "b")], [fulfil("a", "b"), cogs_backfill()]],
+                         ids=["fulfilment_booked", "backfilled"])
+async def test_half_cent_lot_costs_placed_on_another_account_come_back_to_the_cent(client, session, booking):
+    """Lots a and b of 3 at 0.335 (1.005 each, 1.01 as money) shipped on an older invoice; a is
+    then placed on a new account and b stays on the relieved one. Taking a back is accepted and
+    returns 1.01 onto the new account, the relieved account holds nothing (b is still out) and
+    cost of sales keeps b's 1.01."""
+    auth, ctx, gl = await _play(client, session, [*HALF_CENT, *booking, placed_elsewhere("a"), set_available("a")])
+    assert round(gl.get(ctx["placed"], 0.0), 2) == 1.01, gl
+    assert round(gl.get(ctx["relieved"], 0.0), 2) == 0.0, gl
+    assert round(gl.get(COGS, 0.0), 2) == 1.01, gl
+    from celerp.services import auto_je
+    await auto_je.reconcile_doc_cogs(session, company_id=auth["company_id"], user_id=auth["user_id"],
+                                     doc_id=ctx["doc"], cycle_tag="again", ts=None, trigger="test")
+    await session.commit()
+    assert await gl_totals(session, auth["company_id"]) == gl
+
+
 async def test_a_sold_lot_repriced_since_its_sale_is_taken_back_at_what_the_books_hold(client, session):
     """Lot a sold on an older invoice at 100.00, then corrected to 130.00 while sold (the
     correction books its own 30.00): taken back, it gives back the 130.00 its sale and the

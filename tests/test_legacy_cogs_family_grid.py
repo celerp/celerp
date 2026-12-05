@@ -21,7 +21,7 @@ import pytest
 from celerp.services import auto_je, lot_origin
 from gl_support import gl_totals
 from test_cost_restatement import _state
-from test_legacy_cogs_takeback import A_B, COGS, _play, normalized_by_upgrade, on_purchased, placed_elsewhere
+from test_legacy_cogs_takeback import A_B, COGS, HALF_CENT, _play, normalized_by_upgrade, on_purchased, placed_elsewhere
 from test_sold_cost_correction import cogs_backfill, fulfil, legacy_fulfil
 
 pytestmark = pytest.mark.asyncio
@@ -111,14 +111,20 @@ async def _act(client, session, auth, ctx, action: str, body):
     return await client.post(f"/docs/{ctx['doc']}/{action}", headers=headers, json=body)
 
 
-async def _books(session, auth) -> tuple[dict, dict, float, float]:
+# The lots' costs: whole amounts (a 300.00, b 100.00), and lots of 3 at 0.335 whose cost
+# (1.005) ends in half a cent, booked as 1.01 each; with what they cost together.
+COSTS = {"whole": (A_B, 400.0), "half_cent": (HALF_CENT, 2.02)}
+
+
+async def _books(session, auth, total: float) -> tuple[dict, dict, float, float]:
     """Each inventory account's balance, the value of the goods on hand on each (a credit
     note's return comes back as a lot of its own), cost of goods sold, and the cost of the
-    goods not on hand: the lots cost 400.00 and nothing else came in or went out."""
+    goods not on hand: the lots cost ``total`` and nothing else came in or went out."""
     from sqlalchemy import select
 
     from celerp.models.projections import Projection
     from celerp.services.lot_origin import held_value
+    from celerp.services.money import round_money, to_stored_float
 
     session.expire_all()
     gl = await gl_totals(session, auth["company_id"])
@@ -127,21 +133,24 @@ async def _books(session, auth) -> tuple[dict, dict, float, float]:
             Projection.company_id == auth["company_id"], Projection.entity_type == "item"))).scalars():
         if (value := held_value(row)) is not None and value:
             code = row.state["inventory_account_code"]
-            held[code] = round(held.get(code, 0.0) + float(value), 2)
+            held[code] = to_stored_float(round_money(held.get(code, 0.0), "USD") + round_money(value, "USD"))
     inventory = {c: round(v, 2) for c, v in gl.items() if (c.startswith("113") or c in held) and round(v, 2)}
-    return inventory, held, round(gl.get(COGS, 0.0), 2), round(400.0 - sum(held.values()), 2)
+    return inventory, held, round(gl.get(COGS, 0.0), 2), round(total - sum(held.values()), 2)
 
 
 @pytest.mark.parametrize("action", sorted(ACTIONS))
 @pytest.mark.parametrize("origin", sorted(ORIGINS))
 @pytest.mark.parametrize("root", sorted(SALES))
-async def test_older_invoice_goods_come_back_whole_or_are_refused(client, session, root, origin, action):
-    """Lots a (300.00) and b (100.00) on an older invoice: whatever booked its cost and
-    whatever recorded the lots' account, each action leaves the books matching the goods,
-    or refuses as a share that cannot be worked out and changes nothing."""
+@pytest.mark.parametrize("costs", sorted(COSTS))
+async def test_older_invoice_goods_come_back_whole_or_are_refused(client, session, costs, root, origin, action):
+    """Lots a and b on an older invoice, at whole costs or at costs ending in half a cent:
+    whatever booked its cost and whatever recorded the lots' account, each action leaves the
+    books matching the goods, or refuses as a share that cannot be worked out and changes
+    nothing."""
     before, after = ORIGINS[origin]
+    lots, total = COSTS[costs]
     auth, ctx, _gl = await _play(client, session, [
-        *A_B[:2], *before, A_B[2], *SALES[root], *after])
+        *lots[:2], *before, lots[2], *SALES[root], *after])
     for step, body in ACTIONS[action]:
         prior = await gl_totals(session, auth["company_id"])
         r = await _act(client, session, auth, ctx, step, body)
@@ -151,6 +160,6 @@ async def test_older_invoice_goods_come_back_whole_or_are_refused(client, sessio
             assert key == "documents.cogs_share_unknown", (step, r.status_code, r.text)
             assert await gl_totals(session, auth["company_id"]) == prior
             return
-    inventory, held, cogs, out = await _books(session, auth)
+    inventory, held, cogs, out = await _books(session, auth, total)
     assert inventory == held, (inventory, held)
     assert cogs == out, (cogs, out)

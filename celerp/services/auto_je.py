@@ -4917,16 +4917,18 @@ async def _legacy_cogs_truth(
         for alloc in cogs.allocations.values():
             for lot in alloc["lots"]:
                 if source.get(lot["lot_entity_id"]) in placed:
-                    on_placed[lot["account"]] = on_placed.get(lot["account"], 0.0) + alloc["amount"]
-        kept = {code: v - on_placed.get(code, 0.0) for code, v in cogs.by_account.items()}
+                    on_placed[lot["account"]] = on_placed.get(lot["account"], _Dec(0)) + round_money(
+                        alloc["amount"], currency)
+        kept = {code: round_money(v, currency) - on_placed.get(code, _Dec(0)) for code, v in cogs.by_account.items()}
         moved = _placed_relief(basis, kept, on_placed, currency)
         if not standing:
-            return moved
+            return {code: to_stored_float(v) for code, v in moved.items()}
         allocations = _less_credited(cogs.allocations, credited)
         books = _Books(recognized={doc_id: RecognizedCogs(cycle="", allocations=allocations)},
                        shipments=shipments, repriced={},
                        payable_codes=frozenset(scope_codes(settings, R.CONSIGNOR_PAYABLE)))
-        truth = await _recognized_total(session, company_id, doc_id, doc_state, books)
+        truth = {code: round_money(v, currency)
+                 for code, v in (await _recognized_total(session, company_id, doc_id, doc_state, books)).items()}
     else:
         covered = await _lots_booked_at_fulfilment(
             session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
@@ -4939,40 +4941,38 @@ async def _legacy_cogs_truth(
         out_ids = {lot.entity_id for lot in out}
         for lot in covered:
             state = booked.get(lot.entity_id, {})
-            cost = lot_cost_of_sale(state)
+            cost = round_money(lot_cost_of_sale(state), currency)
             code = lot_account(state)
             into = on_placed if lot.entity_id in placed else kept
-            into[code] = into.get(code, 0.0) + cost
+            into[code] = into.get(code, _Dec(0)) + cost
             if lot.entity_id in out_ids:
-                truth[code] = truth.get(code, 0.0) + cost
+                truth[code] = truth.get(code, _Dec(0)) + cost
         moved = _placed_relief(basis, kept, on_placed, currency)
     for code, amount in moved.items():
-        truth[code] = truth.get(code, 0.0) + amount
-    return truth
+        truth[code] = truth.get(code, _Dec(0)) + amount
+    return {code: to_stored_float(v) for code, v in truth.items()}
 
 
-def _placed_relief(relief: dict[str, float], kept: dict[str, float], placed: dict[str, float],
-                   currency: str) -> dict[str, float]:
+def _placed_relief(relief: dict[str, float], kept: dict[str, _Dec], placed: dict[str, _Dec],
+                   currency: str) -> dict[str, _Dec]:
     """What a legacy invoice's entries relieved for lots an older-stock placement recorded
     since, moved to where those lots' cost now returns. ``relief`` is what the entries
     relieved per inventory account, ``kept`` the booked cost of the other lots on the
     account each is recorded on, ``placed`` the placed lots' booked cost on the account the
-    placement put them on. The placed lots had no account when the entries relieved them,
+    placement put them on; both are sums of costs each rounded to money first, so every
+    amount compared and moved is money. The placed lots had no account when the entries relieved them,
     so the relief beyond the other lots, on whichever accounts it fell, must be their cost
     to the cent (none when no lot is placed), or the share of a lot is unknown and
     CogsShareUnknown is raised. That relief stays recognized where it fell, and the
     placement's account gives the placed cost back: a placed lot still out nets to its
     relief, one back in stock returns its cost to the account its value now sits on."""
-    def _money(by_account: dict[str, float]) -> dict[str, _Dec]:
-        return {code: round_money(v, currency) for code, v in by_account.items()}
-
-    booked, kept_money = _money(relief), _money(kept)
-    beyond = {code: booked.get(code, _Dec(0)) - kept_money.get(code, _Dec(0)) for code in booked.keys() | kept_money.keys()}
-    if any(v < 0 for v in beyond.values()) or sum(beyond.values(), _Dec(0)) != round_money(sum(placed.values()), currency):
+    booked = {code: round_money(v, currency) for code, v in relief.items()}
+    beyond = {code: booked.get(code, _Dec(0)) - kept.get(code, _Dec(0)) for code in booked.keys() | kept.keys()}
+    if any(v < 0 for v in beyond.values()) or sum(beyond.values(), _Dec(0)) != sum(placed.values(), _Dec(0)):
         raise CogsShareUnknown()
-    moved = {code: float(v) for code, v in beyond.items() if v}
+    moved = {code: v for code, v in beyond.items() if v}
     for code, amount in placed.items():
-        moved[code] = moved.get(code, 0.0) - amount
+        moved[code] = moved.get(code, _Dec(0)) - amount
     return moved
 
 
