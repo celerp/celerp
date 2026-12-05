@@ -612,7 +612,7 @@ async def list_received(
     return {"items": items}
 
 
-@router.get("/docs/received/{rid}", openapi_extra={"x-celerp-agent": True}, summary="Read one received document in full.")
+@router.get("/docs/received/{rid}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": ["view_inventory_costs"]}, summary="Read one received document in full.")
 async def get_received(
     rid: str,
     company_id: _uuid.UUID = Depends(get_current_company_id),
