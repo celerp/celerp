@@ -511,7 +511,7 @@ async def _account_net(session, company_id, account: str) -> float:
 
 
 @pytest.mark.asyncio
-async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session):
+async def test_true_ups_on_two_lines_move_each_lot_at_its_booked_cost(client, session):
     auth = await _auth_company(session, "USD")
     lines, first_lots = [], []
     for n in range(2):
@@ -538,8 +538,9 @@ async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session)
     assert r.status_code == 200, r.text
 
     # Each line's lot B left on another invoice, which took its 1.00 over, so each line
-    # leaves at 2.004 against the 1.00 it still holds: 2.008 for the invoice rounds once to
-    # 2.01 (each line rounded alone would give 2.00).
+    # ships lot A and the 1.004 lot against the 1.00 it still holds. Each lot leaves at its
+    # cost as money, as stock booked it (1.00 each, never 2.008 summed and rounded to 2.01),
+    # so the true-up is 2.00 and cost of sales ends at the 6.00 of stock that came in.
     session.expire_all()
     rows = (await session.execute(
         select(Projection).where(Projection.company_id == auth["company_id"],
@@ -547,7 +548,8 @@ async def test_true_ups_on_two_lines_round_once_for_the_invoice(client, session)
     )).scalars().all()
     amounts = [sum(float(e["debit"]) - float(e["credit"]) for e in p.state["entries"] if e["account"] == "5100")
                for p in rows if p.state.get("status") == "posted"]
-    assert amounts == [2.01]
+    assert amounts == [2.0]
+    assert await _account_net(session, auth["company_id"], "5100") == 6.0
 
 
 @pytest.mark.asyncio

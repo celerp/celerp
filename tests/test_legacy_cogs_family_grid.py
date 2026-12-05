@@ -138,10 +138,16 @@ async def _books(session, auth, total: float) -> tuple[dict, dict, float, float]
     return inventory, held, round(gl.get(COGS, 0.0), 2), round(total - sum(held.values()), 2)
 
 
-@pytest.mark.parametrize("action", sorted(ACTIONS))
-@pytest.mark.parametrize("origin", sorted(ORIGINS))
-@pytest.mark.parametrize("root", sorted(SALES))
-@pytest.mark.parametrize("costs", sorted(COSTS))
+# Histories that cannot happen, with why. An older fulfilment entry relieved the half-cent lots'
+# raw cost rounded once (2.01 of the 2.02 they came in at), so a cent stays on their account with
+# both lots sold: the upgrade does not normalize an account whose books differ from its goods
+# (lot_origin), it places them, which the PLACED_BY origin covers.
+UNREACHABLE = {("half_cent", "fulfill", "normalized"): "the upgrade places these lots, it does not normalize them"}
+CELLS = [(c, r, o, a) for c in sorted(COSTS) for r in sorted(SALES) for o in sorted(ORIGINS) for a in sorted(ACTIONS)
+         if (c, r, o) not in UNREACHABLE]
+
+
+@pytest.mark.parametrize("costs,root,origin,action", CELLS, ids=["-".join(cell) for cell in CELLS])
 async def test_older_invoice_goods_come_back_whole_or_are_refused(client, session, costs, root, origin, action):
     """Lots a and b on an older invoice, at whole costs or at costs ending in half a cent:
     whatever booked its cost and whatever recorded the lots' account, each action leaves the

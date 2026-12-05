@@ -4133,7 +4133,8 @@ async def _recognized_by_account(
     session, company_id, doc_id: str, doc_state: dict, books: _Books,
 ) -> tuple[dict[str, float], dict[int, dict[str, float]], dict[int, float]]:
     """What an invoice recognizes today, per inventory account, in two parts: the actual
-    cost of the lots it shipped, and, per line, its allocation's share (with every cost
+    cost of the lots it shipped (each lot's cost rounded to the cent before any sum, as its
+    shipment booked it), and, per line, its allocation's share (with every cost
     correction since) for the goods it has not shipped, with the quantity not shipped.
     Raises Refused when a lot shipped or returned in this issue cannot be matched to one
     of the invoice's lines."""
@@ -4155,8 +4156,9 @@ async def _recognized_by_account(
                       **_unplaced_params(doc_id, doc_state, unknown))
     shipped_qty: dict[int, float] = {}
     back_qty: dict[int, float] = {}
+    currency = await company_currency(session, company_id) if out else ""
     for lot, idx in out:
-        cost = lot_cost_of_sale(lot.state or {})
+        cost = to_stored_float(round_money(lot_cost_of_sale(lot.state or {}), currency))
         if cost:
             _add(shipped, {await _sold_key(session, company_id, lot.entity_id, lot.state or {}, books): cost})
         shipped_qty[idx] = shipped_qty.get(idx, 0.0) + float((lot.state or {}).get("quantity") or 0)
