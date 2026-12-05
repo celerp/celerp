@@ -69,7 +69,7 @@ from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import (
     held_value, in_stock, is_stock_type, placed_automatically, recorded_not_placed, recorded_value,
 )
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, checked_exchange_rate, currency_dp, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -4939,22 +4939,27 @@ async def _legacy_cogs_truth(
             return None
         kept, on_placed, truth = {}, {}, {}
         out_ids = {lot.entity_id for lot in out}
-        # The fulfilment entry relieved each account the lots' raw cost summed and rounded once, so
-        # each lot's cost is its share of what was relieved (allocate_pro_rata), not its own cost
-        # rounded: 2 x 1.005 relieved 2.01, not 1.01 + 1.01. Relief that is not the lots' cost
-        # rounded (a lot repriced since) is left to _placed_relief to refuse.
-        raw = [to_decimal(lot_cost_of_sale(booked.get(lot.entity_id, {}))) for lot in covered]
-        relieved = sum((round_money(v, currency) for v in basis.values()), _Dec(0))
-        shares = allocate_pro_rata(relieved, raw, currency) \
-            if any(raw) and abs(relieved - sum(raw, _Dec(0))) <= _Dec("0.005") * len(basis) \
-            else [round_money(v, currency) for v in raw]
-        for lot, cost in zip(covered, shares):
-            state = booked.get(lot.entity_id, {})
-            code = lot_account(state)
+        # Each lot's cost as money. The fulfilment entry relieved the lots' raw cost summed and
+        # rounded once (2 x 1.005 relieved 2.01, not 1.01 + 1.01), so the lots placed since share
+        # what the relief leaves beyond the other lots (allocate_pro_rata) when that is their raw
+        # cost to within the rounding; the cent it falls short sits on the placed account (the
+        # placement moved it there), so a placed lot still out is recognized at its own cost.
+        # Relief that is not the lots' cost (a lot repriced since) is left to _placed_relief to refuse.
+        cost = {lot.entity_id: round_money(lot_cost_of_sale(booked.get(lot.entity_id, {})), currency)
+                for lot in covered}
+        movers = [lot.entity_id for lot in covered if lot.entity_id in placed]
+        raw = [to_decimal(lot_cost_of_sale(booked.get(i, {}))) for i in movers]
+        rest = sum((round_money(v, currency) for v in basis.values()), _Dec(0)) \
+            - sum((v for i, v in cost.items() if i not in placed), _Dec(0))
+        rounding = _Dec(10) ** -currency_dp(currency) / 2 * (len(basis) + len(covered))
+        share = {**cost, **dict(zip(movers, allocate_pro_rata(rest, raw, currency)))} \
+            if any(raw) and abs(rest - sum(raw, _Dec(0))) <= rounding else cost
+        for lot in covered:
+            code = lot_account(booked.get(lot.entity_id, {}))
             into = on_placed if lot.entity_id in placed else kept
-            into[code] = into.get(code, _Dec(0)) + cost
+            into[code] = into.get(code, _Dec(0)) + share[lot.entity_id]
             if lot.entity_id in out_ids:
-                truth[code] = truth.get(code, _Dec(0)) + cost
+                truth[code] = truth.get(code, _Dec(0)) + cost[lot.entity_id]
         moved = _placed_relief(basis, kept, on_placed, currency)
     for code, amount in moved.items():
         truth[code] = truth.get(code, _Dec(0)) + amount

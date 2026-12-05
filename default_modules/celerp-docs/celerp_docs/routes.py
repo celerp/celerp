@@ -13247,8 +13247,11 @@ async def receive_return(
                        **({VALUED_FROM_KEY: ref["id"]} if ref.get("id") else {})},
         )
         cost_price = item_data["cost_price"]
-        total_cogs += cost_price * quantity
-        lot_costs[item_id] = cost_price * quantity
+        # The cost the new lot records (lot_cost_of_sale of its state), the amount an undo reverses.
+        created = await session.get(Projection, {"company_id": company_id, "entity_id": item_id},
+                                    populate_existing=True)
+        lot_costs[item_id] = auto_je.lot_cost_of_sale(created.state)
+        total_cogs += lot_costs[item_id]
         received_items.append({
             "item_id": item_id,
             "sku": it.sku,
