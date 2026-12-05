@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from celerp.events.schemas import register_event_type
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, LineFigure
 
 
 class MfgOrderReturned(BaseModel):
@@ -23,7 +23,8 @@ register_event_type("mfg.order.returned", MfgOrderReturned)
 
 class MfgOrderReceiptUndone(BaseModel):
     lot_item_id: str
-    quantity: FiniteFloat
+    # The stored receipt's quantity (numbers.LineFigure).
+    quantity: LineFigure
     value: str
     undone_by: str | None = None
     # Set only when the lot undone is of one of the run's extras.

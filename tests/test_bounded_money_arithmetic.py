@@ -360,6 +360,21 @@ async def _restore_list(client, session, h, cid, small, big):
     return await client.post(f"/lists/{lst}/restore-total", headers=h)
 
 
+async def _undo_production_receipt(client, session, h, cid, small, big):
+    """A lot an older release received from a production run in a quantity past the bound (the
+    run, one unit short of done, stays open)."""
+    from mfg_runs import issue, product, receive, run, undo_receipt
+    from test_cost_restatement import _item
+
+    auth = {"headers": h, "company_id": cid}
+    raw = await _item(client, auth, 100.0, qty=small + 1)
+    order = await run(client, auth, await product(client, auth, [(raw, 1.0)]), small + 1)
+    assert (r := await issue(client, auth, order, key="i")).status_code == 200, r.text
+    assert (r := await receive(client, auth, order, small, key="r")).status_code == 200, r.text
+    await _carried(session, cid, small, big)
+    return await undo_receipt(client, auth, order, r.json()["lot_item_id"], key="u")
+
+
 CARRIED_REVERSALS = {
     "acc.journal_entry.created": _void_payment,
     "doc.payment.voided": _void_payment,
@@ -375,6 +390,7 @@ CARRIED_REVERSALS = {
     "list.totals_recalculated": _recalculate_list,
     "list.totals_restored": _restore_list,
     "list.updated": _edit_list,
+    "mfg.order.receipt_undone": _undo_production_receipt,
 }
 
 
