@@ -3643,8 +3643,8 @@ def lot_cost_of_sale(state: dict) -> float:
 class MergeReclassification:
     """Where a merged lot is valued and the carrying value that moves there.
 
-    ``moves`` is the amount leaving each other inventory account, rounded once per
-    account; empty when every source already sits in ``destination``."""
+    ``moves`` is the amount leaving each other inventory account: the sum of its lots'
+    costs, each rounded as it was booked; empty when every source already sits in ``destination``."""
 
     destination: str | None
     moves: dict[str, _Dec]
@@ -3676,9 +3676,8 @@ def merge_reclassification(survivor: dict, sources: list[dict], currency: str) -
     for state in sources:
         code = lot_account(state)
         if code != destination:
-            by_account[code] = by_account.get(code, _Dec(0)) + to_decimal(lot_cost_of_sale(state))
-    rounded = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
-    moves = {code: amount for code, amount in rounded.items() if amount != 0}
+            by_account[code] = by_account.get(code, _Dec(0)) + round_money(lot_cost_of_sale(state), currency)
+    moves = {code: amount for code, amount in sorted(by_account.items()) if amount != 0}
     return MergeReclassification(destination, moves, currency)
 
 
