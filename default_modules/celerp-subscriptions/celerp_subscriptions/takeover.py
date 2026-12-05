@@ -23,7 +23,10 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from celerp.events.engine import find_event_by_idempotency, keyed_event, refuse_other_request, request_fingerprint
+from celerp.accounting_roles import KeyedRefusal
+from celerp.events.engine import (
+    _check_period_lock, find_event_by_idempotency, keyed_event, refuse_other_request, request_fingerprint,
+)
 from celerp.models.projections import Projection
 from celerp.services.business_time import company_timezone, company_today
 from celerp.services.company_lock import locked_company
@@ -299,9 +302,14 @@ async def _sync_turn(company_id, entity_id: str):
             await conn.commit()
 
 
-async def _unlocked(session, actor) -> None:
+async def _unlocked(session, company_id, actor) -> None:
     """End the transaction, freeing the company lock before the relay is asked and dropping
-    anything staged; the request's user, expired with it, is read again."""
+    anything staged; the request's user, expired with it, is read again. Every call to the relay
+    comes after this, so it first checks the agreement write the call pairs with against the
+    period lock (that write carries no date, so it is dated today, the engine's rule): books
+    locked over it refuse here (422 naming the lock and its way out) and Stripe is never changed
+    for a write that cannot land."""
+    await _check_period_lock(session, company_id, {})
     await session.rollback()
     if actor is not None and actor in session:
         await session.refresh(actor)
@@ -483,7 +491,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
         reason = failure
     else:
         if held is None:
-            await _unlocked(session, actor)
+            await _unlocked(session, company_id, actor)
             try:
                 held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=move["request_key"],
                                      preview=True)
@@ -518,7 +526,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             await session.rollback()
             return result
     if not isinstance(held, SubscriptionEnded) and move["held_cancel"] != cancel:
-        await _unlocked(session, actor)
+        await _unlocked(session, company_id, actor)
         try:
             await _stripe(company_id, sub_id, generation, cancel=not cancel, request_key=move["request_key"],
                           preview=False, undo=True)
@@ -527,7 +535,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             if isinstance(exc, StripeRefused):
                 await _record_refusal(session, company_id, entity_id, move, exc)
             raise (failure or reason) from None
-    await _unlocked(session, actor)
+    await _unlocked(session, company_id, actor)
     await locked_company(session, company_id)
     await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
     await _write_unchanged(session, company_id, entity_id, move, actor_id)
@@ -535,47 +543,60 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     raise failure or reason
 
 
-async def settle_moving(company_id) -> None:
+async def settle_moving(company_id) -> dict[str, Exception]:
     """Settle every change of who bills the company left moving (its confirm cut off, its answer
     lost, an undo that failed) from Stripe, at each subscriptions sync, whether or not Stripe
     lists its subscription in that run (a write Stripe never applied leaves the subscription as
     it was, so an incremental pull never lists it): a person who never retries is not left with
-    an agreement nothing bills. One that cannot be settled now stays moving for the next sync."""
+    an agreement nothing bills. One that cannot be settled now stays moving for the next sync;
+    returns the refusal that kept each such one moving (books locked over its write), by its
+    Stripe subscription id, for the sync to list."""
     from celerp.db import SessionLocal
 
     async with SessionLocal() as session:
-        moving = [p.entity_id for p in await billing.agreements(session, company_id)
-                  if billing.ownership(p.state or {}).owner == MOVING]
+        moving = {p.entity_id: p.state["stripe_subscription_id"]
+                  for p in await billing.agreements(session, company_id)
+                  if billing.ownership(p.state or {}).owner == MOVING}
     if not moving:
-        return
+        return {}
     generation = _Generation()
     try:
         await generation()
     except HTTPException:
         log.warning("payments wait for a System Recovery restore; the next sync settles who bills %s", moving)
-        return
-    for entity_id in moving:
-        await _settle_moving(company_id, entity_id, generation)
+        return {}
+    refused = {}
+    for entity_id, sub_id in moving.items():
+        if (said := await _settle_moving(company_id, entity_id, generation)) is not None:
+            refused[sub_id] = said
+    return refused
 
 
-async def _settle_moving(company_id, entity_id: str, generation: _Generation) -> None:
+async def _settle_moving(company_id, entity_id: str, generation: _Generation) -> Exception | None:
+    """Settle one change left moving; the refusal that keeps it moving when one is named, else None."""
     async with _sync_turn(company_id, entity_id) as session:
         await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         if (move := billing.ownership(proj.state).move) is None:
             await session.commit()
-            return
+            return None
         try:
             await _settle_move(session, company_id, entity_id, move, None, generation)
-        except Exception:
+        except Exception as exc:
             # Settled back to who billed before (its reason raised), or left moving.
             await session.rollback()
             await locked_company(session, company_id)
             proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
-            if billing.ownership(proj.state).move is not None:
-                log.warning("settling the change of who bills %s failed; the next sync asks again", entity_id,
-                            exc_info=True)
+            moving = billing.ownership(proj.state).move is not None
             await session.rollback()
+            if not moving:
+                return None
+            log.warning("settling the change of who bills %s failed; the next sync asks again", entity_id,
+                        exc_info=True)
+            # A relay refusal is recorded on the move (_record_refusal) and named with it.
+            named = isinstance(exc, (HTTPException, KeyedRefusal)) and not isinstance(exc, StripeRefused)
+            return exc if named else None
+        return None
 
 
 async def settle_now(session, company_id, entity_id: str, *, decided: str | None, shown: str | None,
@@ -616,7 +637,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             return prior
         sub_id, cancel = proj.state["stripe_subscription_id"], owner == CELERP
         tz = await company_timezone(session, company_id)
-        await _unlocked(session, actor)
+        await _unlocked(session, company_id, actor)
         held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key, preview=True)
         stop = _stripe_day(held["current_period_end"], tz) if cancel else None
         proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
@@ -636,6 +657,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
                 "held_cancel": bool(held.get("cancel_at_period_end")), "started": billing.now_stamp()}
         await billing.write_agreement(session, company_id, entity_id, {"billing_owner": move}, actor.id)
         await session.commit()
+        await _unlocked(session, company_id, actor)
         try:
             answer = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key,
                                    preview=False)

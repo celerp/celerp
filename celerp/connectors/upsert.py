@@ -132,9 +132,9 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
     return await upsert(company_id, sub)
 
 
-async def settle_moving_agreements(company_id: str) -> None:
+async def settle_moving_agreements(company_id: str) -> dict[str, Exception]:
     from celerp_subscriptions.takeover import settle_moving
-    await settle_moving(company_id)
+    return await settle_moving(company_id)
 
 
 async def record_stripe_payout(company_id: str, payout: dict) -> str:

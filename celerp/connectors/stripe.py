@@ -34,6 +34,7 @@ from celerp.connectors.base import (
     SyncResult,
     store_holds_records,
 )
+from celerp.connectors.execution import stored_line
 from celerp.connectors.http import RateLimitedClient
 from celerp.modules.boundary import ModuleOff, needs_modules
 from celerp.services.payments import CheckoutPaused, checkout_generation
@@ -717,19 +718,24 @@ class StripeConnector(ConnectorBase):
         """Pull Stripe subscriptions -> Celerp agreements Stripe bills
         (``upsert_agreement_from_stripe``), each placing the invoices imported for it, with
         Subscriptions on (_sync_each); then every change of who bills left moving is settled
-        from Stripe, listed in this run or not (settle_moving_agreements)."""
+        from Stripe, listed in this run or not (settle_moving_agreements). One a refusal keeps
+        moving (books locked over its write) fails the run with that refusal listed on its
+        subscription, so the person sees why and its way out; the next run asks again."""
         result = await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
                                        attention, lambda sub: self._agreement(ctx, sub), "celerp-subscriptions")
         if result.ok:
             try:
-                await self._settle_moving(ctx)
+                refused = await self._settle_moving(ctx)
             except ModuleOff:
-                pass  # Subscriptions off bills nothing; its next sync with it on settles them.
+                refused = {}  # Subscriptions off bills nothing; its next sync with it on settles them.
+            for sub_id, exc in refused.items():
+                result.attention.append({"id": sub_id, "label": sub_id, "reason": refusal_detail(exc)})
+            result.errors = [stored_line(exc, self.name, sub_id) for sub_id, exc in refused.items()] or None
         return result
 
     @needs_modules("celerp-docs", "celerp-subscriptions")
-    async def _settle_moving(self, ctx: ConnectorContext) -> None:
-        await _upsert.settle_moving_agreements(ctx.company_id)
+    async def _settle_moving(self, ctx: ConnectorContext) -> dict[str, Exception]:
+        return await _upsert.settle_moving_agreements(ctx.company_id)
 
     @needs_modules("celerp-docs", "celerp-subscriptions")
     async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:
