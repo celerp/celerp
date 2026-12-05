@@ -17,12 +17,13 @@ from celerp.services.business_time import business_today
 
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
 from ui.api_client import APIError
+from ui.i18n import t
 
 pytestmark = pytest.mark.asyncio
 
 _PREFIXES = [("taxes", "get_taxes", "patch_taxes"),
              ("purchasing-taxes", "get_purchasing_taxes", "patch_purchasing_taxes")]
-_STALE = "Taxes changed since this page loaded; reload the page"
+_STALE = t("company.err_taxes_stale", "en")
 
 
 @pytest.fixture(autouse=True)

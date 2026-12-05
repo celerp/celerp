@@ -28,7 +28,7 @@ from tax_money_support import ok, post
 from test_l10n_c_issuance import _authority, _draft, _issue, _issued, _op_state, _run  # noqa: F401
 
 NO_OBLIGATION = "No tax authority obligation. Add one when your country's authority clears or approves invoices."
-STALE = "Tax compliance settings changed; reload"
+STALE = "Tax compliance settings changed since this page opened. Select Try again"
 
 
 def _field(r, key: str) -> None:
@@ -44,7 +44,7 @@ def _plain_module() -> str:
 
 async def test_obligation_and_branch_permits(client, session, zz_modules, data_dir, _authority):
     """[S1] [V1] [V2] The obligation, branches and permits store whole with the digest read; a
-    changed digest is refused with "reload"; every V1 and V2 case gives its outcome; with no
+    changed digest is refused with "Select Try again"; every V1 and V2 case gives its outcome; with no
     obligation the page says so and offers Add, with no branch the branch row reads --; removal
     after an operation is refused "End it on a date instead", a branch with issued documents
     "End its permit instead"."""
