@@ -1770,8 +1770,9 @@ def setup_routes(app):
             return api.refusal_response(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
-    # The archive is uncapped (celerp.middleware.body_limit), so the API confirms who sends
-    # it, and that they may attach files, before a byte of it is read.
+    # The archive may be far larger than other uploads (up to MAX_BULK_ARCHIVE_BYTES,
+    # celerp.middleware.body_limit), so the API confirms who sends it, and that they may
+    # attach files, before a byte of it is read.
     upload_sender("/settings/bulk-attach", lambda request: _check_permission(request, "edit_inventory"))
 
     @app.post("/settings/bulk-attach")
