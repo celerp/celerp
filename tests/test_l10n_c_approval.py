@@ -6,6 +6,7 @@ before the database changes; a newer compliance module is stored as a candidate 
 approved taxpayer authorizes it; a fixture digest changed at start blocks governed issue."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -374,12 +375,15 @@ def test_fiscal_check_process_answers_per_module_folder(tmp_path):
 
 
 async def test_install_checks_candidate_against_approvals(client, session, monkeypatch, module_dir, data_dir):
-    """An install of a newer version of an approved taxpayer's module stores it as a candidate
-    and keeps one evidence record for that version; checking the same version again adds none;
-    a check that cannot run is kept as could not compare."""
+    """Each install route (an uploaded package, a downloaded marketplace package, a folder on
+    this computer) stores a newer version of an approved taxpayer's module as a candidate and
+    keeps one evidence record for that version; checking the same version again adds none; a
+    check that cannot run is kept as could not compare."""
+    from sqlalchemy import update as update_
+
     from celerp.compliance import gate, records
-    from celerp.modules import importer
-    from celerp.modules.importer import install_from_zip
+    from celerp.models.company import User
+    from celerp.modules import importer, marketplace_stage
 
     module = "celerp_l10n_zzph"
     shutil.copytree(MODULES / module, module_dir / module, ignore=shutil.ignore_patterns("__pycache__"))
@@ -388,24 +392,46 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
         await governed(client, auth, "zzPH")
         monkeypatch.setattr(importer, "_validate_name", lambda name, official=False: None)
         (company_id,) = await records.approvals(session, module)
+        # The installs are installation-wide: the company's admin is the installation owner here.
+        await session.execute(update_(User).where(User.id == auth["user_id"]).values(is_install_owner=True))
+        await session.commit()
 
         async def evidence() -> list:
             return [(r.module_version, json.loads(r.body)["differences"])
                     for r in await records.rows(session, company_id, module) if r.kind == "evidence"]
 
-        info = await gate.install(session, install_from_zip, module_zip(version="0.2.0", name=module))
-        assert info["activated"] is False and info["version"] == "0.2.0"
+        r = await client.post("/companies/me/modules/import", headers=auth["headers"],
+                              files={"file": ("module.zip", module_zip(version="0.2.0", name=module))})
+        assert r.status_code == 200, r.text
+        assert r.json()["activated"] is False and r.json()["version"] == "0.2.0"
         assert await evidence() == [("0.2.0", [])]
         folder = importer.candidates_dir() / module
         await gate.candidate_evidence(session, module, folder, "0.2.0")
         assert await evidence() == [("0.2.0", [])]
 
+        package = module_zip(version="0.2.1", name=module)
+        ref = marketplace_stage.write_stage(package, slug=module, version="0.2.1", is_official=True,
+                                            is_paid=False, sha256=hashlib.sha256(package).hexdigest())
+        r = await client.post("/companies/me/modules/marketplace-install", headers=auth["headers"],
+                              json={"ref": ref})
+        assert r.status_code == 200, r.text
+        assert r.json()["activated"] is False
+        assert ("0.2.1", []) in await evidence()
+
+        src = data_dir / "src-0.2.2"
+        zipfile.ZipFile(io.BytesIO(module_zip(version="0.2.2", name=module))).extractall(src)
+        r = await client.post("/companies/me/modules/import-path", headers=auth["headers"],
+                              json={"path": str(src / module)})
+        assert r.status_code == 200, r.text
+        assert r.json()["activated"] is False
+        assert ("0.2.2", []) in await evidence()
+
         def stopped(*args, **kwargs):
             raise RuntimeError("the fiscal check stopped")
 
         monkeypatch.setattr(gate, "run_fixtures", stopped)
-        await gate.candidate_evidence(session, module, folder, "0.2.1")
-        assert ("0.2.1", [gate.COULD_NOT_COMPARE]) in await evidence()
+        await gate.candidate_evidence(session, module, folder, "0.2.3")
+        assert ("0.2.3", [gate.COULD_NOT_COMPARE]) in await evidence()
 
 
 def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):

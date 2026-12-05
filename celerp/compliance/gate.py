@@ -92,11 +92,13 @@ async def evaluate(session, answers: dict, versions: dict | None = None) -> dict
     fixture names, or ``[COULD_NOT_COMPARE]``."""
     from celerp.compliance import records
     from celerp.models.company import Company
+    from celerp.services.company_lock import lock_company
 
+    named = {c: a for c, a in (await records.approvals(session)).items() if a.module in answers}
+    # Each record is written under its company's lock, as every compliance record is.
+    await lock_company(session, *named)
     taxpayers, differences = [], set()
-    for company_id, approval in (await records.approvals(session)).items():
-        if approval.module not in answers:
-            continue
+    for company_id, approval in named.items():
         diff = compare(answers[approval.module], json.loads(approval.body).get("baseline_digests") or {})
         version = (versions or {}).get(approval.module) or approval.module_version
         await records.append(session, company_id, kind="evidence", module=approval.module, module_version=version,

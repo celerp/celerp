@@ -1100,7 +1100,7 @@ def _tax_upgrade_banner(settings: dict, role: str) -> FT | str:
         value = notice.get(key)
         if value:
             n = len(value) if isinstance(value, list) else value
-            links.append(A(t(label) if value is True else t(label, n=n), href=href))
+            links.append(A(t(label) if value is True else t(label, n=n), href=safe_url(href)))
     if (not links or settings.get("upgrade_notice_dismissed")
             or not _role_has_permission(settings, role, "manage_company_settings")):
         return ""

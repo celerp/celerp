@@ -17,6 +17,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import business_today
 from celerp.services.company_lock import locked_company
 from celerp.services.permissions import require_permission
+from ui.components.encode import inert_media_type
 from ui.i18n import t
 
 router = APIRouter(prefix="/tax-returns", tags=["tax returns"], dependencies=[Depends(get_current_user)])
@@ -92,7 +93,7 @@ async def export(rtype: str, period: str, company_id=Depends(get_current_company
     content, media_type = await returns.export(session, await _company(session, company_id), rtype, period)
     suffix = {"application/json": "json", "application/xml": "xml", "text/csv": "csv",
               "application/pdf": "pdf"}.get(media_type.split(";")[0], "bin")
-    return Response(content=content, media_type=media_type,
+    return Response(content=content, media_type=inert_media_type(media_type),
                     headers={"Content-Disposition": content_disposition("attachment", f"{rtype}-{period}.{suffix}")})
 
 

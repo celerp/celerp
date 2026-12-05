@@ -160,11 +160,11 @@ def setup_routes(app):
 
     # --- Update localization (the card above the tax table) ---
 
-    async def _localization_call(request: Request, call):
+    async def _localization_call(request: Request, api_call):
         """Run one localization API call for the card's panel: a refusal shows in the panel,
         success reloads the page so the card and the tax table both show the result."""
         try:
-            return await call(_token(request), await request.form())
+            return await api_call(_token(request), await request.form())
         except ValueError as exc:
             return P(str(exc), cls="cell-error")
         except APIError as e:

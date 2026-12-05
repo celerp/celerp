@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.localization import apply as localization
 from celerp.localization import rate_review
+from celerp.models.company import Company
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services import cash_basis, withholding_correction
 from celerp.services.company_lock import locked_company
@@ -55,7 +56,11 @@ async def _company(session: AsyncSession, company_id):
 async def preview(company_id=Depends(get_current_company_id),
                   _: None = require_permission("manage_company_settings"),
                   session: AsyncSession = Depends(get_session)) -> dict:
-    return localization.preview(dict((await _company(session, company_id)).settings or {}))
+    # A preview writes nothing, so it reads the company without taking its lock.
+    company = await session.get(Company, company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    return localization.preview(dict(company.settings or {}))
 
 
 @router.post("/localization/confirm", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Update the tax list from the company's country pack, as the preview showed it.")

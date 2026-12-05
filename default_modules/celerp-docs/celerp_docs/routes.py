@@ -2128,7 +2128,7 @@ async def get_doc_pdf(
 
 
 async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, profile: str | None,
-                     media_type: str, suffix: str):
+                     suffix: str):
     """An issued invoice or credit note as EN 16931 XML from ``writer``, a profile serializer's
     rules over it when ``profile`` names one. Another type is refused naming it, then a draft."""
     from fastapi.responses import Response as _Resp
@@ -2151,7 +2151,7 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
             raise HTTPException(status_code=409, detail=catalog_refusal(
                 "exchange.err_profile_failed", module=module_name("invoice_serializer", profile), profile=profile))
     filename = f"{doc.get('ref_id') or entity_id}.{suffix}.xml".replace("/", "-").replace(" ", "_")
-    return _Resp(content=xml, media_type=media_type,
+    return _Resp(content=xml, media_type="application/xml",
                  headers={"Content-Disposition": content_disposition("attachment", filename)})
 
 
@@ -2159,14 +2159,14 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
 async def get_doc_ubl(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
                       session: AsyncSession = Depends(get_session)):
     from celerp.exchange import ubl
-    return await _exchanged(session, company_id, entity_id, ubl.write, profile, "application/xml", "ubl")
+    return await _exchanged(session, company_id, entity_id, ubl.write, profile, "ubl")
 
 
 @router.get("/{entity_id}/cii", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/cii.xml"}, summary="Download an issued invoice or credit note as a CII e-invoice.")
 async def get_doc_cii(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
                       session: AsyncSession = Depends(get_session)):
     from celerp.exchange import cii
-    return await _exchanged(session, company_id, entity_id, cii.write, profile, "application/xml", "cii")
+    return await _exchanged(session, company_id, entity_id, cii.write, profile, "cii")
 
 
 @router.post("", summary="Create a new sales or purchasing document, such as a quotation, invoice, credit memo, purchase order or bill.", openapi_extra=_DOC_WRITE_AGENT)

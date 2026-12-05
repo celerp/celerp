@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.encode import safe_url
+from ui.components.encode import inert_media_type, safe_url
 from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
 from ui.components.report_kit import href
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
@@ -244,7 +244,7 @@ def _amendments(ret: dict, cur: str) -> FT:
 def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = None, error: str = "") -> FT:
     return Div(
         Div(error, cls="error-banner") if error else "",
-        P(_status(ret.get("status")), " ", ret["start"], " -- ", ret["end"], cls="text-muted"),
+        P(_status(ret.get("status")), " ", str(ret["start"]), " -- ", str(ret["end"]), cls="text-muted"),
         P(_next_line(ret), cls="hint"),
         _authority(ret),
         _actions(ret),
@@ -360,5 +360,5 @@ def setup_routes(app):
         except APIError as e:
             api.raise_if_signed_out(e)
             return await _detail(request, token, rtype, period, error=api.error_message(e))
-        return Response(r.content, media_type=r.headers.get("content-type"),
+        return Response(r.content, media_type=inert_media_type(r.headers.get("content-type")),
                         headers={"Content-Disposition": r.headers.get("content-disposition", "attachment")})
