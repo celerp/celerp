@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import round_rate, to_decimal, to_float, to_stored_float, typed_float
+from celerp.services.money import check_typed_amount, round_rate, to_decimal, to_float, to_stored_float, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -72,10 +72,15 @@ def is_price_item_key(key: str, price_lists: list[dict] = ()) -> bool:
 def price_keys_in(values: dict, price_lists: list[dict] = ()) -> set[str]:
     """The price keys a write sets with a value: its own keys and those nested in
     ``attributes``, which the item read model lifts to the top level (so a price
-    written inside ``attributes`` is a price). Every item writer gates this set."""
+    written inside ``attributes`` is a price). Every item writer gates this set, and
+    each price in it is a new figure held to money's storage check (check_typed_amount):
+    one past what the books store is refused (422) before anything is written."""
     nested = values.get("attributes")
     items = list(values.items()) + (list(nested.items()) if isinstance(nested, dict) else [])
-    return {k for k, v in items if v is not None and is_price_item_key(k, price_lists)}
+    prices = [(k, v) for k, v in items if v is not None and is_price_item_key(k, price_lists)]
+    for _, v in prices:
+        check_typed_amount(v)
+    return {k for k, _ in prices}
 
 
 def line_price_list(doc_type: str | None, price_list: str | None) -> str:

@@ -2685,6 +2685,12 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
             if _new is not None and to_float(_new, tolerant=True) is None:
                 raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number",
                                                               field=_field_name(_f, _price_lists)))
+    # Each price the edit sets, top level or inside attributes, is held to money's storage check
+    # by the one gate every item writer passes (price_keys_in).
+    _new_attrs = (payload.fields_changed.get("attributes") or {}).get("new")
+    price_keys_in({**{_f: (_fc or {}).get("new") for _f, _fc in payload.fields_changed.items() if _f != "attributes"},
+                   "attributes": {k: _new_attrs.get(k) for k in _changed_attribute_keys(_proj.state, payload.fields_changed)}},
+                  _price_lists)
 
     if INCOME_ACCOUNT_FIELD in changed_keys:
         _income_account = (payload.fields_changed[INCOME_ACCOUNT_FIELD] or {}).get("new")

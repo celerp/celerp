@@ -4555,7 +4555,11 @@ async def write_import_batch(
         # Imported price values modify the same protected business data as the
         # interactive pricing surfaces. Import/export authority does not imply
         # permission to set prices.
-        price_keys = price_keys_in(data, price_lists)
+        try:
+            price_keys = price_keys_in(data, price_lists)
+        except HTTPException as exc:
+            outcome.add(entity_id, "rejected", _row_refused(named, exc.detail))
+            continue
         if price_keys and not role_has_permission(settings, role, "set_inventory_prices"):
             outcome.add(entity_id, "rejected", _row_refused(named, _needs_permission(price_keys, "set_inventory_prices")))
             continue

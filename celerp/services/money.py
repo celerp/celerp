@@ -383,6 +383,15 @@ def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str
     return float(d)
 
 
+def check_typed_amount(v: _MoneyInput) -> None:
+    """A figure a write takes in as typed (a number, or text money_number reads) held to the one
+    storage check (to_stored_float): one past MAX_AMOUNT, or one no float keeps exactly, is
+    refused naming it, so nothing is stored. A value that is no number is left to the caller's
+    own check of its field."""
+    if (d := to_decimal(v, tolerant=True)) is not None:
+        to_stored_float(d, v)
+
+
 def stored_parts(v: _MoneyInput, what: str | tuple[str, dict] = "label.amount") -> list[float]:
     """An amount as the stored floats that together hold it exactly: itself when a float keeps
     it (to_stored_float), else its whole units and its fraction, each a figure a float keeps.
