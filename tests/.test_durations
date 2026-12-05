@@ -33516,5 +33516,7 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[page]": 2.719647004036233,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[recorded scan]": 3.0428857752121985,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[reservation]": 2.8624504790641367,
-    "tests/test_migration_move_requests.py::test_a_send_while_the_scan_cannot_be_read_for_a_moment_says_so": 4.571317480877042
+    "tests/test_migration_move_requests.py::test_a_send_while_the_scan_cannot_be_read_for_a_moment_says_so": 4.571317480877042,
+    "tests/test_import_qbd.py::test_the_item_list_reads_in_time_linear_in_its_items": 0.199924036860466,
+    "tests/test_import_xero_snapshot.py::test_a_contact_archived_in_xero_is_read_with_its_details": 1.1819902129936963
 }
