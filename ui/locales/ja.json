@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "Stripeの{doc_type}に番号が設定されていません",
   "connectors.stripe_number_held": "番号{number}はすでに{holder}によって使用されています",
   "connectors.stripe_changed": "インポート後にStripeで変更されました",
+  "connectors.stripe_contact_deleted": "Stripe の顧客 {customer} の連絡先 {name} は削除されたため、このレコードはインポートされませんでした。顧客のメールアドレスまたは名前で連絡先を追加してから、もう一度同期してください。同期ではその連絡先が使われます。",
   "connectors.stripe_invoice_missing": "該当する請求書がCelerpにありません",
   "connectors.stripe_payout_banks": "Stripeからの入金先銀行口座を選択してください",
   "connectors.stripe_payout_currency": "送金通貨は{currency}ですが、銀行口座の通貨は{bank_currency}です",

@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "{doc_type} không có số chứng từ trên Stripe",
   "connectors.stripe_number_held": "Số {number} đã được {holder} sử dụng",
   "connectors.stripe_changed": "Đã thay đổi trên Stripe sau khi nhập",
+  "connectors.stripe_contact_deleted": "Liên hệ {name} của khách hàng Stripe {customer} đã bị xóa, nên bản ghi này chưa được nhập. Hãy thêm một liên hệ có email hoặc tên của khách hàng rồi đồng bộ lại; lần đồng bộ sẽ dùng liên hệ đó.",
   "connectors.stripe_invoice_missing": "Không có hóa đơn tương ứng trong Celerp",
   "connectors.stripe_payout_banks": "Chọn tài khoản ngân hàng nhận tiền Stripe chuyển về",
   "connectors.stripe_payout_currency": "Khoản chuyển tiền bằng {currency}, nhưng tài khoản ngân hàng sử dụng {bank_currency}",

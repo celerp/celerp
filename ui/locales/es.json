@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "{doc_type} no tiene número especificado en Stripe",
   "connectors.stripe_number_held": "El número {number} ya está utilizado por {holder}",
   "connectors.stripe_changed": "Modificado en Stripe después de la importación",
+  "connectors.stripe_contact_deleted": "El contacto {name} del cliente de Stripe {customer} se eliminó, así que este registro no se importó. Añada un contacto con el correo o el nombre del cliente y vuelva a sincronizar; la sincronización lo usará.",
   "connectors.stripe_invoice_missing": "Su factura no está en Celerp",
   "connectors.stripe_payout_banks": "Elija las cuentas bancarias para los pagos de Stripe",
   "connectors.stripe_payout_currency": "Transferencia de Stripe en {currency}; la cuenta bancaria está denominada en {bank_currency}",

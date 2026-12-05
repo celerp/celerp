@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "{doc_type} tidak memiliki nomor di Stripe",
   "connectors.stripe_number_held": "Nomor {number} sudah digunakan oleh {holder}",
   "connectors.stripe_changed": "Diubah di Stripe setelah diimpor",
+  "connectors.stripe_contact_deleted": "Kontak {name} untuk pelanggan Stripe {customer} telah dihapus, jadi catatan ini tidak diimpor. Tambahkan kontak dengan email atau nama pelanggan, lalu sinkronkan lagi; sinkronisasi akan menggunakannya.",
   "connectors.stripe_invoice_missing": "Faktur terkait tidak ada di Celerp",
   "connectors.stripe_payout_banks": "Pilih rekening bank tujuan pencairan dana Stripe",
   "connectors.stripe_payout_currency": "Pencairan dana dalam {currency}, rekening bank menggunakan {bank_currency}",

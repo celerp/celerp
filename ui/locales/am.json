@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "{doc_type} በStripe ውስጥ የሰነድ ቁጥር የለውም",
   "connectors.stripe_number_held": "ቁጥር {number} በ{holder} ቀድሞ ተጠቅሟል",
   "connectors.stripe_changed": "ከማስመጣት በኋላ በStripe ውስጥ ተቀይሯል",
+  "connectors.stripe_contact_deleted": "የStripe ደንበኛ {customer} እውቂያ {name} ተሰርዟል፣ ስለዚህ ይህ መዝገብ አልገባም። የደንበኛውን ኢሜይል ወይም ስም የያዘ እውቂያ ያክሉ፣ ከዚያ እንደገና ያመሳስሉ፤ ማመሳሰሉ ያንን እውቂያ ይጠቀማል።",
   "connectors.stripe_invoice_missing": "የሚመለከተው የክፍያ መጠየቂያ በCelerp ውስጥ የለም",
   "connectors.stripe_payout_banks": "የStripe ገንዘብ ዝውውሮች የሚገቡባቸውን የባንክ ሂሳቦች ይምረጡ",
   "connectors.stripe_payout_currency": "ዝውውሩ በ{currency} ነው፤ የባንክ ሂሳቡ ግን በ{bank_currency} ነው",

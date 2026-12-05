@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "Für {doc_type} ist in Stripe keine Nummer hinterlegt",
   "connectors.stripe_number_held": "Die Nummer {number} wird bereits von {holder} verwendet",
   "connectors.stripe_changed": "Nach dem Import in Stripe geändert",
+  "connectors.stripe_contact_deleted": "Der Kontakt {name} für den Stripe-Kunden {customer} wurde gelöscht, daher wurde dieser Datensatz nicht importiert. Legen Sie einen Kontakt mit der E-Mail-Adresse oder dem Namen des Kunden an und synchronisieren Sie erneut; die Synchronisierung verwendet ihn dann.",
   "connectors.stripe_invoice_missing": "Die zugehörige Rechnung ist nicht in Celerp vorhanden",
   "connectors.stripe_payout_banks": "Bankkonten für Stripe-Auszahlungen auswählen",
   "connectors.stripe_payout_currency": "Auszahlung in {currency}, Bankkonto wird in {bank_currency} geführt",

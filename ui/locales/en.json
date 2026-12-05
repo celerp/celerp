@@ -6784,6 +6784,7 @@
   "connectors.stripe_no_number": "{doc_type} has no number in Stripe",
   "connectors.stripe_number_held": "Number {number} is already used by {holder}",
   "connectors.stripe_changed": "Changed in Stripe after import",
+  "connectors.stripe_contact_deleted": "Contact {name} for Stripe customer {customer} was deleted, so this record was not imported. Add a contact with the customer's email or name, then sync again and the sync will use it.",
   "connectors.stripe_invoice_missing": "Its invoice is not in Celerp",
   "connectors.stripe_payout_banks": "Choose bank accounts for Stripe payouts",
   "connectors.stripe_payout_currency": "Payout in {currency}, bank holds {bank_currency}",

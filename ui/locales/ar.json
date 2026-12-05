@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "لا يوجد رقم للمستند {doc_type} في Stripe",
   "connectors.stripe_number_held": "الرقم {number} مستخدم بالفعل من قِبل {holder}",
   "connectors.stripe_changed": "تم تغييره في Stripe بعد الاستيراد",
+  "connectors.stripe_contact_deleted": "تم حذف جهة الاتصال {name} الخاصة بعميل Stripe {customer}، لذا لم يتم استيراد هذا السجل. أضف جهة اتصال بالبريد الإلكتروني للعميل أو اسمه، ثم زامن مرة أخرى وستستخدمها المزامنة.",
   "connectors.stripe_invoice_missing": "الفاتورة المرتبطة به غير موجودة في Celerp",
   "connectors.stripe_payout_banks": "اختر الحسابات البنكية التي تستقبل تحويلات Stripe",
   "connectors.stripe_payout_currency": "التحويل بعملة {currency}، بينما الحساب البنكي بعملة {bank_currency}",

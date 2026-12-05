@@ -6694,6 +6694,7 @@
   "connectors.stripe_no_number": "{doc_type} ไม่มีเลขที่เอกสารใน Stripe",
   "connectors.stripe_number_held": "เลขที่ {number} ถูกใช้โดย {holder} แล้ว",
   "connectors.stripe_changed": "มีการเปลี่ยนแปลงใน Stripe หลังนำเข้า",
+  "connectors.stripe_contact_deleted": "ผู้ติดต่อ {name} ของลูกค้า Stripe {customer} ถูกลบแล้ว จึงไม่ได้นำเข้ารายการนี้ เพิ่มผู้ติดต่อที่มีอีเมลหรือชื่อของลูกค้า แล้วซิงค์อีกครั้ง การซิงค์จะใช้ผู้ติดต่อนั้น",
   "connectors.stripe_invoice_missing": "ไม่พบใบแจ้งหนี้ที่เกี่ยวข้องใน Celerp",
   "connectors.stripe_payout_banks": "เลือกบัญชีธนาคารสำหรับรับเงินโอนจ่ายจาก Stripe",
   "connectors.stripe_payout_currency": "เงินโอนจ่ายเป็นสกุล {currency} แต่บัญชีธนาคารใช้สกุล {bank_currency}",
