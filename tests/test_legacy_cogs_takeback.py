@@ -259,17 +259,22 @@ HALF_CENT = [make("a", None, qty=3, cost_price=0.335), make("b", None, qty=3, co
              legacy_invoice("a", "b")]
 
 
-@pytest.mark.parametrize("booking", [[legacy_fulfil("a", "b")], [fulfil("a", "b"), cogs_backfill()]],
+# The fulfilment entry relieved the two lots' raw cost summed and rounded once (2.010 -> 2.01), the
+# backfill each line as money (1.01 + 1.01): the cent the fulfilment entry left on the relieved
+# account stays there as posted, and the take-back moves only a's booked cost.
+@pytest.mark.parametrize("booking,relieved,cogs", [([legacy_fulfil("a", "b")], 0.01, 1.00),
+                                                   ([fulfil("a", "b"), cogs_backfill()], 0.0, 1.01)],
                          ids=["fulfilment_booked", "backfilled"])
-async def test_half_cent_lot_costs_placed_on_another_account_come_back_to_the_cent(client, session, booking):
+async def test_half_cent_lot_costs_placed_on_another_account_come_back_to_the_cent(client, session, booking,
+                                                                                    relieved, cogs):
     """Lots a and b of 3 at 0.335 (1.005 each, 1.01 as money) shipped on an older invoice; a is
     then placed on a new account and b stays on the relieved one. Taking a back is accepted and
-    returns 1.01 onto the new account, the relieved account holds nothing (b is still out) and
-    cost of sales keeps b's 1.01."""
+    returns 1.01 onto the new account; the relieved account holds only what its entry left (b is
+    still out) and cost of sales keeps the rest of the relief."""
     auth, ctx, gl = await _play(client, session, [*HALF_CENT, *booking, placed_elsewhere("a"), set_available("a")])
     assert round(gl.get(ctx["placed"], 0.0), 2) == 1.01, gl
-    assert round(gl.get(ctx["relieved"], 0.0), 2) == 0.0, gl
-    assert round(gl.get(COGS, 0.0), 2) == 1.01, gl
+    assert round(gl.get(ctx["relieved"], 0.0), 2) == relieved, gl
+    assert round(gl.get(COGS, 0.0), 2) == cogs, gl
     from celerp.services import auto_je
     await auto_je.reconcile_doc_cogs(session, company_id=auth["company_id"], user_id=auth["user_id"],
                                      doc_id=ctx["doc"], cycle_tag="again", ts=None, trigger="test")

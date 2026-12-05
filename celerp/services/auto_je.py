@@ -4939,9 +4939,17 @@ async def _legacy_cogs_truth(
             return None
         kept, on_placed, truth = {}, {}, {}
         out_ids = {lot.entity_id for lot in out}
-        for lot in covered:
+        # The fulfilment entry relieved each account the lots' raw cost summed and rounded once, so
+        # each lot's cost is its share of what was relieved (allocate_pro_rata), not its own cost
+        # rounded: 2 x 1.005 relieved 2.01, not 1.01 + 1.01. Relief that is not the lots' cost
+        # rounded (a lot repriced since) is left to _placed_relief to refuse.
+        raw = [to_decimal(lot_cost_of_sale(booked.get(lot.entity_id, {}))) for lot in covered]
+        relieved = sum((round_money(v, currency) for v in basis.values()), _Dec(0))
+        shares = allocate_pro_rata(relieved, raw, currency) \
+            if any(raw) and abs(relieved - sum(raw, _Dec(0))) <= _Dec("0.005") * len(basis) \
+            else [round_money(v, currency) for v in raw]
+        for lot, cost in zip(covered, shares):
             state = booked.get(lot.entity_id, {})
-            cost = round_money(lot_cost_of_sale(state), currency)
             code = lot_account(state)
             into = on_placed if lot.entity_id in placed else kept
             into[code] = into.get(code, _Dec(0)) + cost
