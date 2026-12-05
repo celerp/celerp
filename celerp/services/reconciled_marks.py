@@ -58,12 +58,14 @@ async def _emit(session, cid: uuid.UUID, platform: str, record_id: str, event_ty
 
 
 async def mark(session, cid: uuid.UUID, platform: str, record_id: str, *, je_id: str | None,
-               missing: int, signature: str, label: str) -> None:
+               missing: int, entry: dict) -> None:
     """Record a person's mark on one listed record: the hand entry it rests on (None for none),
-    the amount the listing missed then (minor units, 0 for none) and the signature and label
-    the listing showed. The caller commits."""
+    the amount the listing missed then (minor units, 0 for none) and the attention entry they
+    marked, as listed (without their decision on it), so the listing can show it again from the
+    books alone. The caller commits."""
+    listed = {k: v for k, v in entry.items() if k not in ("reconciled", "import_next")}
     await _emit(session, cid, platform, record_id, "sys.reconciled_mark.marked",
-                {"je_id": je_id, "missing": missing, "signature": signature, "label": label})
+                {"je_id": je_id, "missing": missing, "entry": listed})
 
 
 async def unmark(session, cid: uuid.UUID, platform: str, record_id: str) -> None:

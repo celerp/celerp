@@ -68,6 +68,17 @@ async def _move(co, move: str) -> None:
         await turned_on(co)
 
 
+async def _choose_modules(co, *names: str) -> None:
+    """The company chooses its own modules, so its backup names them whatever this test
+    installation's load list holds."""
+    from celerp.modules.registry import set_enabled
+    from celerp.services.company_lock import locked_company
+    async with maker(co.engine)() as s:
+        company = await locked_company(s, uuid.UUID(co.cid))
+        company.settings = set_enabled(company.settings or {}, set(names))
+        await s.commit()
+
+
 async def _listed_topup(co, monkeypatch):
     bank, _ = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [balance_txn(TXN, 9000, FEE, kind="topup")]
@@ -134,3 +145,37 @@ async def test_one_hand_entry_carries_one_mark_only(stripe_company, accounting_r
     r = await co.api.post("/connectors/stripe/balance-moves/txn_twin/reconciled", headers=co.headers,
                           json={"signature": listed["txn_twin"]["signature"]})
     assert r.status_code == 409 and "stripe_balance_no_hand_entry" in r.text, r.text[:200]
+
+
+@pytest.mark.parametrize("move", MOVES)
+async def test_a_payment_mark_moves_with_the_books_and_the_relay_is_not_asked_again(
+        stripe_company, accounting_running, move):
+    """A payment the relay refused for good that a person marked reconciled stays listed as
+    marked after every move of the books, and the relay is not asked for it again until its
+    Undo; after the Undo it is asked for again."""
+    import httpx
+
+    from stripe_connector_support import epoch
+    co = stripe_company
+    await turned_on(co)
+    pid = "pi_marked"
+    pay = {"id": pid, "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    co.relay.adopt_answer[pid] = httpx.Response(409, json={"detail": {"code": "adopted_elsewhere", "message": "held"}})
+    [entry] = (await sync(co)).attention
+    url = f"/connectors/stripe/payments/{pid}/reconciled"
+    r = await co.api.post(url, headers=co.headers, json={"signature": entry["signature"]})
+    assert r.status_code == 200, r.text
+    asks = len(co.relay.adopted)
+    await _choose_modules(co, "celerp-accounting", "celerp-contacts", "celerp-docs")
+    await _move(co, move)
+    marked = await sync(co)
+    assert marked.ok and [(a["id"], a.get("reconciled")) for a in marked.attention] == [(pid, True)], marked.attention
+    assert len(co.relay.adopted) == asks, co.relay.adopted
+    r = await co.api.delete(url, headers=co.headers)
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is False, r.text
+    again = await sync(co)
+    assert again.ok and [(a["id"], bool(a.get("reconciled"))) for a in again.attention] == [(pid, False)]
+    assert len(co.relay.adopted) == asks + 1

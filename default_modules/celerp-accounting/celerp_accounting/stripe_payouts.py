@@ -213,7 +213,7 @@ async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
                           currency=currency)
         je_id = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
     await reconciled_marks.mark(session, cid, "stripe", tid, je_id=je_id, missing=int(entry["missing"]),
-                                signature=str(entry["signature"]), label=str(entry.get("label") or tid))
+                                entry=entry)
 
 
 async def record_stripe_balance_move(company_id: str, move: dict,

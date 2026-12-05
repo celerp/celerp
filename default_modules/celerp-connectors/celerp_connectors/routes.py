@@ -1107,7 +1107,7 @@ async def _set_stripe_payment_reconciled(
         await reconciled_marks.unmark(session, cid, "stripe", payment_id)
     elif flipped:
         await reconciled_marks.mark(session, cid, "stripe", payment_id, je_id=None, missing=0,
-                                    signature=str(entry["signature"]), label=str(entry.get("label") or payment_id))
+                                    entry=entry)
     await session.commit()
     return {"entry": entry}
 

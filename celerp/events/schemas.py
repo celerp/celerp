@@ -1473,14 +1473,13 @@ class SysOnlineFeeWithdrawn(BaseModel):
 class SysReconciledMarkMarked(BaseModel):
     # A person marked a record a connector listed reconciled (reconciled_marks.mark): the hand
     # journal entry it rests on (None for none), the amount the listing missed then (minor
-    # units, signed as the bank moved, 0 for none) and the signature and label the listing
-    # showed. The mark counts while its entry stays posted.
+    # units, signed as the bank moved, 0 for none) and the attention entry the person marked,
+    # as listed. The mark counts while its journal entry stays posted.
     platform: str
     record_id: str
     je_id: str | None
     missing: int
-    signature: str
-    label: str
+    entry: dict
 
 
 class SysReconciledMarkUnmarked(BaseModel):

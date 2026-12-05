@@ -134,7 +134,8 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
         latest = mark.get("latest")
         if latest is None:
             return None
-        was = {**was, "signature": latest["signature"], "label": latest["label"], "missing": latest["missing"],
+        shown = latest["entry"]
+        was = {**was, "signature": shown["signature"], "label": shown["label"], "missing": latest["missing"],
                "recorded": int(mark["recorded"]) - int(latest["missing"]), "reconciled": True}
     if failed:
         reason = failed
@@ -244,6 +245,8 @@ def _watermark(since: datetime | None) -> datetime | None:
 
 # The objects the relay lists as payments that pay no invoice.
 _PAYMENTS = frozenset({"payment_intent", "charge"})
+# The ids of those objects as Stripe prefixes them (a payment intent; a charge, ch_ or py_).
+_PAYMENT_IDS = ("pi_", "ch_", "py_")
 
 
 def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
@@ -793,8 +796,10 @@ class StripeConnector(ConnectorBase):
                 if obj.get("object") == "invoice" and (obj.get("starting_balance") or 0) < 0:
                     await self._settle_credit(ctx, obj, result)
             paid_from = await _paid_from(ctx.company_id, orders_from)
-            # A payment a person marked reconciled is not asked for again: _carried keeps it as marked.
-            marked = {e.get("id") for e in attention or [] if e.get("object") in _PAYMENTS and e.get("reconciled")}
+            # A payment a person marked reconciled is not asked for again while the mark stands
+            # (company data, the same after a reconnect or a restore of the books): it stays
+            # listed as marked, so its Undo is at hand (_marked_payments).
+            marked, attention = await self._marked_payments(ctx, attention, result)
             pending = [e for e in attention or [] if e.get("object") in _PAYMENTS and _kind(e) == _PENDING]
             for payment in await self._list("unlinked_payments", _held(start or orders_from, pending)):
                 if payment["id"] in marked:
@@ -817,6 +822,21 @@ class StripeConnector(ConnectorBase):
         self._carried(result, attention, seen)
         result.attention = await self._still_true(ctx, result.attention)
         return result
+
+    @staticmethod
+    async def _marked_payments(ctx: ConnectorContext, attention: list[dict] | None,
+                               result: SyncResult) -> tuple[set[str], list[dict]]:
+        """The Stripe payments a person marked reconciled (reconciled_marks), each listed as
+        marked (the entry the last run carried when it shows the mark, else the entry the person
+        marked), and *attention* with a carried mark the books no longer hold shown unmarked, as
+        its Undo would (a restore of a backup from before the mark)."""
+        marks = {rid: m for rid, m in (await _upsert.latest_reconciled_marks(ctx.company_id, "stripe")).items()
+                 if rid.startswith(_PAYMENT_IDS)}
+        was = {e.get("id"): e for e in attention or [] if e.get("object") in _PAYMENTS and e.get("reconciled")}
+        for rid, mark in marks.items():
+            result.attention.append(was.get(rid) or {**mark["entry"], "reconciled": True})
+        return set(marks), [{**e, "reconciled": False} if e.get("id") in was and e.get("id") not in marks else e
+                            for e in attention or []]
 
     @needs_modules("celerp-docs")
     async def _settle_credit(self, ctx: ConnectorContext, obj: dict[str, Any], result: SyncResult) -> None:
@@ -928,7 +948,6 @@ class StripeConnector(ConnectorBase):
     async def _payout(self, ctx: ConnectorContext, payout: dict[str, Any]) -> tuple[str, None]:
         return await _upsert.record_stripe_payout(ctx.company_id, payout), None
 
-    @needs_modules("celerp-accounting")
     @needs_modules("celerp-accounting")
     async def _balance_marks(self, ctx: ConnectorContext) -> dict[str, dict]:
         return await _upsert.stripe_balance_marks(ctx.company_id)

@@ -162,6 +162,18 @@ async def stripe_balance_marks(company_id: str) -> dict[str, dict]:
         return await balance_marks(session, uuid.UUID(str(company_id)))
 
 
+async def latest_reconciled_marks(company_id: str, platform: str) -> dict[str, dict]:
+    """The latest mark that counts on each record of *platform* a person marked reconciled
+    (reconciled_marks.marks), by record id."""
+    import uuid
+
+    from celerp.db import SessionLocal
+    from celerp.services import reconciled_marks
+    async with SessionLocal() as session:
+        marks = await reconciled_marks.marks(session, uuid.UUID(str(company_id)), platform)
+    return {rid: m["latest"] for rid, m in marks.items() if m["latest"] is not None}
+
+
 async def mark_stripe_balance_move(session, company_id, entry: dict) -> None:
     import uuid
 
