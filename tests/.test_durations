@@ -36498,5 +36498,6 @@
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[crm.contact.statement_sent]": 3.6933435648679733,
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[item.fulfilled]": 0.4744396700989455,
     "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[sys.older_stock.corrected]": 1.0702184571418911,
-    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[sys.older_stock.placed]": 0.6908687208779156
+    "tests/test_bounded_money_arithmetic.py::test_what_an_older_release_stored_past_the_bound_can_still_be_undone[sys.older_stock.placed]": 0.6908687208779156,
+    "tests/test_bounded_money_arithmetic.py::test_a_part_carved_past_the_bound_off_an_older_lot_is_refused_by_name": 1.5811870698817074
 }
