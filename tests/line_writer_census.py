@@ -151,7 +151,7 @@ ROWS: dict[str, tuple[str, str]] = {
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
     **_many(_UI, "add_items_to_doc add_items_to_list", "SEND", "stored lines plus this company's items"),
-    f"{_UI}::doc_items_import_csv": ("SEND", "stored lines plus items picked from the user's own file"),
+    f"{_UI}::_import_line_items_csv": ("SEND", "stored lines plus items picked from the user's own file (documents and lists)"),
     f"{_UI}::doc_li_field_patch": ("SEND", "one line field edit on the stored lines"),
     f"{_UI}::save_doc_lines": ("SEND", "the line editor; sends line_id for every kept line"),
     f"{_UI}::doc_action": (

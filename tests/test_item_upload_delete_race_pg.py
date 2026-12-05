@@ -19,11 +19,10 @@ import types
 import uuid
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request
 from PIL import Image
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.datastructures import Headers
 
 from celerp.events.engine import emit_event
 from celerp.models.accounting import UserCompany
@@ -44,11 +43,19 @@ def _local_files(monkeypatch, tmp_path):
     monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
 
 
-def _photo() -> UploadFile:
+def _photo_upload() -> Request:
+    """A request whose multipart form carries one PNG in its "file" part, the body the doors read."""
     out = io.BytesIO()
     Image.new("RGB", (64, 48), (200, 40, 40)).save(out, "PNG")
-    out.seek(0)
-    return UploadFile(out, filename="photo.png", headers=Headers({"content-type": "image/png"}))
+    body = (b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.png\"\r\n"
+            b"Content-Type: image/png\r\n\r\n" + out.getvalue() + b"\r\n--B--\r\n")
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request({"type": "http", "method": "POST", "path": "/", "query_string": b"",
+                    "headers": [(b"content-type", b"multipart/form-data; boundary=B"),
+                                (b"content-length", str(len(body)).encode())]}, receive)
 
 
 def _record_stores(monkeypatch) -> list[str]:
@@ -86,12 +93,12 @@ async def _seed(factory) -> tuple[uuid.UUID, types.SimpleNamespace]:
 
 
 def _attachments_door(s, company_id, user):
-    return uploads.upload_attachment(_ITEM, file=_photo(), attachment_type=None, company_id=company_id,
+    return uploads.upload_attachment(_ITEM, _photo_upload(), attachment_type=None, company_id=company_id,
                                      _=None, user=user, session=s)
 
 
 def _files_door(s, company_id, user):
-    return uploads.upload_item_file(_ITEM, file=_photo(), document_tag=None, as_hero=False,
+    return uploads.upload_item_file(_ITEM, _photo_upload(), document_tag=None, as_hero=False,
                                     company_id=company_id, _=None, user=user, session=s)
 
 

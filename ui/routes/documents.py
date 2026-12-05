@@ -25,6 +25,8 @@ from ui.components.activity import fmt_qty
 from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
+from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
+from celerp.importers.tabular import finite_float
 from celerp.services.units import (
     DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
     unit_decimals,
@@ -32,7 +34,7 @@ from celerp.services.units import (
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
 from ui.components.list_page import date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field
-from ui.security import not_permitted_redirect
+from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
@@ -1589,8 +1591,7 @@ async def _line_items_from_inventory(token: str, entity_ids: list[str], price_li
 
     line_taxes = await _new_line_taxes(token, doc_type, doc)
     line_items = []
-    for eid in entity_ids:
-        item = await api.get_item(token, eid)
+    for eid, item in zip(entity_ids, await api.get_items(token, entity_ids)):
         sku = item.get("sku", "")
         name = item.get("name", "")
         sell_by = item.get("sell_by") or "piece"
@@ -1695,8 +1696,7 @@ async def _reorder_lines_from_inventory(token: str, entity_ids: list[str], doc_t
     line_taxes = await _new_line_taxes(token, doc_type, doc)
     unit_map = build_unit_map(await api.get_units(token))
     lines, unset = [], []
-    for eid in entity_ids:
-        item = await api.get_item(token, eid)
+    for eid, item in zip(entity_ids, await api.get_items(token, entity_ids)):
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
         decimals = unit_decimals(pu, unit_map)
         line = _reorder_po_line(item, unit_decimals=decimals)
@@ -1732,10 +1732,14 @@ async def _po_line_suggestions(token: str, doc: dict) -> dict[str, str]:
         unit_map = build_unit_map(await api.get_units(token))
     except Exception:
         unit_map = {}
+    try:
+        items = await api.get_items_metadata(token, targets)
+    except Exception:
+        return out
     for eid in targets:
+        item = items.get(eid)
         try:
-            item = await api.get_item(token, eid)
-            sugg = await api.get_reorder_suggestion(token, eid)
+            sugg = await api.get_reorder_suggestion(token, eid) if item else {}
         except Exception:
             continue
         sv = sugg.get("reorder_qty")
@@ -2218,6 +2222,9 @@ def setup_routes(app):
         "account": "account_code", "gl_code": "account_code",
     }
 
+    # The numeric columns and the value a blank cell takes (no price: the catalog's).
+    _CSV_NUMBER_DEFAULTS: dict[str, float | None] = {"quantity": 1, "unit_price": None, "discount_pct": 0, "tax_rate": 0}
+
     def _map_csv_header(header: str) -> str | None:
         """Map a CSV header to a canonical column name, or None if unmapped."""
         h = header.strip().lower().replace("-", "_").replace(" ", "_")
@@ -2225,38 +2232,34 @@ def setup_routes(app):
             return h
         return _CSV_ALIASES.get(h)
 
-    async def _export_line_items_csv(request: Request, entity_id: str):
-        """Shared: export a doc/list's line items as CSV."""
+    async def _export_line_items_csv(request: Request, entity_id: str, read):
+        """Shared: export a doc/list's line items as CSV. `read` is the resource's own read
+        (api.get_doc or api.get_list): a list is not a document and the documents API refuses it."""
         from starlette.responses import Response as _Resp
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await read(token, entity_id)
         except APIError as e:
             return api.refusal_response(e)
         line_items = doc.get("line_items") or []
         doc_ref = (doc.get("ref_id") or doc.get("doc_number") or entity_id).replace(" ", "_")
 
-        import io as _io, csv as _csv
-        buf = _io.StringIO()
-        writer = _csv.writer(buf)
-        writer.writerow(_CSV_COLUMNS)
-        for li in line_items:
-            writer.writerow([
-                li.get("sku") or "",
-                li.get("description") or li.get("name") or "",
-                li.get("quantity", 0),
-                li.get("unit") or "",
-                li.get("unit_price", 0),
-                li.get("discount_pct") or 0,
-                li.get("tax_code") or "",
-                li.get("tax_rate") or 0,
-                li.get("hs_code") or "",
-                li.get("account_code") or "",
-            ])
+        rows = [{
+            "sku": li.get("sku") or "",
+            "description": li.get("description") or li.get("name") or "",
+            "quantity": li.get("quantity", 0),
+            "unit": li.get("unit") or "",
+            "unit_price": li.get("unit_price", 0),
+            "discount_pct": li.get("discount_pct") or 0,
+            "tax_code": li.get("tax_code") or "",
+            "tax_rate": li.get("tax_rate") or 0,
+            "hs_code": li.get("hs_code") or "",
+            "account_code": li.get("account_code") or "",
+        } for li in line_items]
         return _Resp(
-            content=buf.getvalue(),
+            content="".join([csv_line(_CSV_COLUMNS), *(csv_line(_CSV_COLUMNS, r) for r in rows)]),
             media_type="text/csv",
             headers={"Content-Disposition": content_disposition("attachment", f"{doc_ref}_items.csv")},
         )
@@ -2264,11 +2267,16 @@ def setup_routes(app):
     @app.get("/docs/{entity_id}/items/csv")
     async def doc_items_export_csv(request: Request, entity_id: str):
         """Export a document's line items as CSV."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_doc)
 
     @app.post("/docs/{entity_id}/items/csv")
     async def doc_items_import_csv(request: Request, entity_id: str):
         """Import line items from CSV and append to document."""
+        return await _import_line_items_csv(request, entity_id, api.get_doc, api.patch_doc)
+
+    async def _import_line_items_csv(request: Request, entity_id: str, read, write):
+        """Shared: append CSV rows to a doc/list's lines. `read`/`write` are the resource's own
+        read and patch (api.get_doc/patch_doc or api.get_list/patch_list)."""
         from starlette.responses import JSONResponse as _J
         token = _token(request)
         if not token:
@@ -2287,6 +2295,9 @@ def setup_routes(app):
             return _J({"error": str(exc)}, status_code=400)
         if not fieldnames:
             return _J({"error": t("doc.csv_no_headers")}, status_code=400)
+        # Read exactly as written, unless the user marks the file as a Celerp export.
+        if form.get(CELERP_EXPORT_FIELD):
+            csv_unquote_rows(rows)
 
         # Map CSV headers to canonical names
         col_map: dict[str, str] = {}
@@ -2300,7 +2311,7 @@ def setup_routes(app):
 
         # A row with no tax of its own is a new line like any other (_new_line_taxes).
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await read(token, entity_id)
             new_taxes = await _new_line_taxes(token, doc.get("doc_type"), doc)
         except APIError as e:
             if e.status == 401:
@@ -2310,7 +2321,8 @@ def setup_routes(app):
         # Parse rows
         new_lines: list[dict] = []
         price_list = form.get("price_list") or DEFAULT_PRICE_LIST_NAME
-        for row in rows:
+        header_of = {canon: h for h, canon in col_map.items()}
+        for row_number, row in enumerate(rows, start=1):
             mapped_row: dict[str, str] = {}
             for csv_col, canon in col_map.items():
                 mapped_row[canon] = row.get(csv_col, "").strip()
@@ -2320,31 +2332,28 @@ def setup_routes(app):
 
             sku = mapped_row.get("sku", "")
             desc = mapped_row.get("description", "")
-            qty_str = mapped_row.get("quantity", "1")
-            price_str = mapped_row.get("unit_price", "")
-            disc_str = mapped_row.get("discount_pct", "0")
             unit = mapped_row.get("unit", "")
             tax_code = mapped_row.get("tax_code", "")
-            tax_rate_str = mapped_row.get("tax_rate", "0")
             hs_code = mapped_row.get("hs_code", "")
             account_code = mapped_row.get("account_code", "")
 
-            try:
-                qty = float(qty_str) if qty_str else 1
-            except ValueError:
-                qty = 1
-            try:
-                unit_price = float(price_str) if price_str else None
-            except ValueError:
-                unit_price = None
-            try:
-                discount_pct = float(disc_str) if disc_str else 0
-            except ValueError:
-                discount_pct = 0
-            try:
-                tax_rate = float(tax_rate_str) if tax_rate_str else 0
-            except ValueError:
-                tax_rate = 0
+            # One parser for every numeric column; a bad cell refuses the file, naming it,
+            # before anything is saved. A blank cell takes the column's default.
+            numbers: dict[str, float | None] = {}
+            for canon, default in _CSV_NUMBER_DEFAULTS.items():
+                text = mapped_row.get(canon, "")
+                try:
+                    numbers[canon] = finite_float(text) if text else default
+                except ValueError:
+                    return _J({"error": t("doc.csv_number_invalid", row=row_number,
+                                          column=header_of[canon], value=text)}, status_code=400)
+            qty, unit_price = numbers["quantity"], numbers["unit_price"]
+            discount_pct, tax_rate = numbers["discount_pct"], numbers["tax_rate"]
+            # A line holds a positive quantity.
+            if qty <= 0:
+                return _J({"error": t("doc.csv_quantity_invalid", row=row_number,
+                                      column=header_of["quantity"], value=mapped_row["quantity"])},
+                          status_code=400)
 
             # Resolve against the catalog: barcode (unique) binds directly; an exact
             # SKU matching multiple physical lots is flagged for attention rather than
@@ -2392,8 +2401,8 @@ def setup_routes(app):
 
         # Appended to the lines as they stand; the server recalculates the money.
         try:
-            await api.patch_doc(token, entity_id, {"line_items": (doc.get("line_items") or []) + new_lines},
-                                expected_version=doc.get("version"))
+            await write(token, entity_id, {"line_items": (doc.get("line_items") or []) + new_lines},
+                        expected_version=doc.get("version"))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -2415,7 +2424,6 @@ def setup_routes(app):
         _invoice_layout = doc.get("doc_type") in _INVOICE_LAYOUT_DOC_TYPES
         if not _invoice_layout and not _needs_ident:
             return
-        import asyncio as _aio
         from celerp.services.line_measures import resolve_line_measures
         from celerp.services.shipping import (
             SHIPPING_LIST_TYPE, backfill_item_customs, issued_item, line_gross_weight)
@@ -2425,28 +2433,31 @@ def setup_routes(app):
         except Exception:
             _umap = {}
 
-        async def _enrich(li: dict) -> None:
-            eid = li.get("entity_id") or li.get("item_id")
-            if not eid:
-                return
-            item = issued_item(li, doc)
+        # An issued document reads each item as it was at Issue; every other line's item comes
+        # from ONE bulk read (deduplicated, batched within the server cap), never a request per
+        # line: a large list printed one GET per line at once and starved other requests.
+        _lines = [li for li in doc.get("line_items", []) if li.get("entity_id") or li.get("item_id")]
+        _issued = {id(li): issued_item(li, doc) for li in _lines}
+        _live_ids = [li.get("entity_id") or li.get("item_id") for li in _lines if _issued[id(li)] is None]
+        try:
+            _live = await api.get_items_metadata(token, _live_ids)
+        except Exception:
+            _live = {}
+        for li in _lines:
+            item = _issued[id(li)] or _live.get(li.get("entity_id") or li.get("item_id"))
             if item is None:
-                try:
-                    item = await api.get_item(token, eid)
-                except Exception:
-                    return
+                continue
             if _needs_ident:
                 identifier_backfill(li, item)
             if not _invoice_layout:
-                return
+                continue
             meta = item_measure_meta(item, _umap)
-            li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+            li["pieces"], li["weight"], li["weight_unit"], _, _qiw = resolve_line_measures(
+                li, unit_map=_umap, item_meta=meta)
             if _is_shipping:
                 backfill_item_customs(li, item, doc)
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
-                li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
-                    li, item, bool(meta.get("qty_is_weight")))
-        await _aio.gather(*(_enrich(li) for li in doc.get("line_items", [])))
+                li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(li, item, _qiw)
 
     async def _print_import_url(token: str, entity_id: str) -> str | None:
         """Import link for the printout footer. The API gives one only while the
@@ -2497,12 +2508,12 @@ def setup_routes(app):
     @app.get("/lists/{entity_id}/items/csv")
     async def list_items_export_csv(request: Request, entity_id: str):
         """Export a list's line items as CSV - delegates to shared handler."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_list)
 
     @app.post("/lists/{entity_id}/items/csv")
     async def list_items_import_csv(request: Request, entity_id: str):
-        """Import line items from CSV and append to list - delegates to doc handler."""
-        return await doc_items_import_csv(request, entity_id)
+        """Import line items from CSV and append to list - delegates to shared handler."""
+        return await _import_line_items_csv(request, entity_id, api.get_list, api.patch_list)
 
     @app.get("/docs/{entity_id}/print")
     async def doc_print_view(request: Request, entity_id: str):
@@ -4923,6 +4934,8 @@ def setup_routes(app):
             return _action_error(e)
         return _R(content=r.content, status_code=r.status_code, headers=dict(r.headers))
 
+    attachment_sender("/docs/{entity_id}/files", "edit_documents")
+    attachment_sender("/lists/{entity_id}/files", "edit_documents")
     app.post("/docs/{entity_id}/files")(doc_upload_file)
     app.post("/lists/{entity_id}/files")(doc_upload_file)
     app.delete("/docs/{entity_id}/files/{file_id}")(doc_delete_file)
@@ -8391,6 +8404,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                        cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv"),
                        onclick="document.getElementById('csv-import-input').click()"),
             )
+            action_btns_print.append(
+                Label(Input(type="checkbox", id="csv-import-celerp-export", name=CELERP_EXPORT_FIELD, value="1"),
+                      " " + t("import.celerp_export_label"), title=t("import.celerp_export_hint"),
+                      cls="form-hint"),
+            )
     action_btns_print.append(Span("", id="share-result"))
 
     # --- Slot: doc_detail_actions (module-contributed action buttons - go left) ---
@@ -8716,8 +8734,12 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                     # A line invoiced from a memo keeps the measures of the lot it was drawn with.
                     _locks = {**_locks, "pcs_locked": True, "weight_locked": True}
                 _qty_disabled = _locks["qty_locked"]
-                _qty_measure = "weight" if _meta.get("qty_is_weight") else ("pieces" if _meta.get("qty_is_pieces") else "")
-                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(li, item_meta=_meta)
+                # The weight input posts a number without a unit (for a weight-sold line it mirrors
+                # the quantity), so a weight the lot records in another unit is shown on the
+                # finished document and printout, never carried into this input.
+                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(
+                    li, unit_map=_unit_map, item_meta={**_meta, "recorded_weight": None})
+                _qty_measure = "weight" if _qiw else ("pieces" if _qip else "")
                 if pol["writeoff"]:
                     # A write-off line's measures are those of the part written off, which the
                     # write-off carries as the line states them: the row holds only what the line
@@ -10976,6 +10998,8 @@ async function celerpCsvImport(input, entityId) {
     formData.append('file', file);
     const plSelect = document.getElementById('doc-price-list');
     if (plSelect) formData.append('price_list', plSelect.value);
+    const celerpExport = document.getElementById('csv-import-celerp-export');
+    if (celerpExport && celerpExport.checked) formData.append(celerpExport.name, celerpExport.value);
     try {
         const resp = await celerpFetch(_CELERP_BASE + entityId + '/items/csv', {
             method: 'POST', body: formData
@@ -11257,7 +11281,7 @@ async function celerpCsvImport(input, entityId) {
             # matching the editable view, which already gates them on _INVOICE_LAYOUT_DOC_TYPES.
             _meta = (item_meta_map or {}).get(li.get("entity_id") or li.get("item_id") or "") or {}
             _desc_extra = (
-                [Div(_ln, cls="li-measure") for _ln in measure_sublines(li, item_meta=_meta)]
+                [Div(_ln, cls="li-measure") for _ln in measure_sublines(li, unit_map=_unit_map, item_meta=_meta)]
                 if doc_type in _INVOICE_LAYOUT_DOC_TYPES else []
             )
             # The eye links to the catalog item in every state (shared with the editable

@@ -30,6 +30,12 @@ PLUGIN_MANIFEST = {
         "projection_handler": [
             {"prefix": "item.", "handler": "celerp_inventory.projections:apply_item_event", "permission": "view_inventory"},
         ],
+        "on_modules_ready": [
+            {"handler": "celerp_inventory.weight_unit_repair:weight_unit_repair_hook"},
+        ],
+        "on_company_restored": [
+            {"handler": "celerp_inventory.weight_unit_repair:repair_restored_company"},
+        ],
         "search_provider": {
             "handler": "celerp_inventory.search:global_search",
             "result_key": "items",

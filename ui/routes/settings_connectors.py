@@ -657,6 +657,10 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
             Button(t("connectors.conflict_keep_celerp", lang),
                    cls="btn btn--xs btn--outline", hx_post=url,
                    hx_vals=hx_vals({"keep": "celerp"}), **common),
+            # A new sell unit comes with the quantity in that unit, which the item edit takes.
+            *((" ", A(t("connectors.conflict_sell_by_on_item", lang),
+                      href=safe_url(f"/inventory/{entry['entity_id']}")))
+              if "sell_by" in (entry.get("fields") or {}) and entry.get("entity_id") else ()),
         )
     from ui.components.shell import flash
     locked = Span(" ", t("connectors.attention_locked", lang), " ",

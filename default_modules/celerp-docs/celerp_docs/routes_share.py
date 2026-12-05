@@ -622,11 +622,11 @@ async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) ->
         if not invoice_layout:
             continue
         meta = item_measure_meta(item, umap)
-        li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+        li["pieces"], li["weight"], li["weight_unit"], _, qty_is_weight = resolve_line_measures(
+            li, unit_map=umap, item_meta=meta)
         if is_shipping:
             backfill_item_customs(li, item, state)
-            li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
-                li, item, bool(meta.get("qty_is_weight")))
+            li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(li, item, qty_is_weight)
     return ident_mode
 
 

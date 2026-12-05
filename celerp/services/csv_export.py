@@ -32,13 +32,38 @@ def resolve_export_cols(cols: str | None, default: list[str], allowed: Iterable[
     return wanted
 
 
+# The import form field a user ticks to say the file is a Celerp export (see csv_unquote_rows).
+CELERP_EXPORT_FIELD = "celerp_export"
+
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _guarded(cell: str) -> bool:
+    """Whether csv_safe quotes *cell*: it starts with a formula trigger character, after
+    any quotes of its own (so a stored "'=x" is quoted too and reads back as stored)."""
+    rest = cell.lstrip("'")
+    return bool(rest) and rest[0] in _FORMULA_START
+
+
 def csv_safe(cell):
     """Neutralize spreadsheet formula injection: user-authored strings (memos, account and
     contact names) must never execute when the export is opened in a spreadsheet, so string
     cells starting with a formula trigger character get a leading single quote."""
-    if isinstance(cell, str) and cell and cell[0] in ("=", "+", "-", "@", "\t", "\r"):
+    if isinstance(cell, str) and _guarded(cell):
         return "'" + cell
     return cell
+
+
+def csv_unquote_rows(rows: list[dict]) -> list[dict]:
+    """The reverse of `csv_safe` for rows read back from a Celerp export: a cell the export
+    protected comes back as the value the user stored, so export then import is identity for
+    every value. Only for a file known to be a Celerp export: in any other file a leading
+    quote is the user's own data. Rows are changed in place and returned."""
+    for row in rows:
+        for key, cell in row.items():
+            if isinstance(cell, str) and cell[:1] == "'" and _guarded(cell[1:]):
+                row[key] = cell[1:]
+    return rows
 
 
 def csv_line(cols: list[str], row: dict | None = None) -> str:
