@@ -296,3 +296,36 @@ def upgrade_identities_connection(conn, company_id) -> dict:
 async def upgrade_identities(session, company_id) -> dict:
     """upgrade_identities_connection on the session's connection; the caller commits."""
     return await session.run_sync(lambda s: upgrade_identities_connection(s.connection(), company_id))
+
+
+def _company_settings(conn):
+    for (text,) in conn.execute(sa.text("SELECT CAST(settings AS text) FROM companies ORDER BY id")).all():
+        yield decode_json_value(text) or {}
+
+
+def codes_downgrade_refusal(conn) -> str | None:
+    """Why a release from before tax codes cannot read this database, or None: it reads a code's
+    rate at the top of the row, so a list row holding rate versions, or a document or item this
+    upgrade moved, would lose its rate or its withholding there."""
+    for settings in _company_settings(conn):
+        if any(isinstance(row, dict) and "versions" in row
+               for key in _LIST_KEYS.values() for row in settings.get(key) or ()):
+            return "Cannot downgrade while a company's tax codes hold rate versions"
+    if conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM ledger WHERE idempotency_key LIKE 'tax-upgrade:%')")).scalar():
+        return "Cannot downgrade while documents or items hold what the tax code upgrade moved"
+    return None
+
+
+def identities_downgrade_refusal(conn) -> str | None:
+    """Why a release from before tax identity rows cannot read this database, or None: it reads
+    the single free-text ``tax_id``, so a company or contact holding identity rows would lose its
+    tax number there."""
+    message = "Cannot downgrade while a company or contact holds tax identity rows"
+    if any(settings.get("tax_ids") for settings in _company_settings(conn)):
+        return message
+    for (text,) in conn.execute(sa.text(
+            "SELECT CAST(state AS text) FROM projections WHERE entity_type = 'contact' "
+            "AND CAST(state AS text) LIKE '%tax_ids%'")).all():
+        if (decode_json_value(text) or {}).get("tax_ids"):
+            return message
+    return None

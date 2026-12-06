@@ -11,7 +11,8 @@ Every company's tax lists gain ids, rate versions and a category; a negative pur
 becomes a withholding code; documents that withheld through a negative tax keep what they owe
 and show it as withheld; item tax code names become code ids; the company is told what needs
 its attention (celerp/localization/upgrade.py). A company already upgraded is left as it is,
-so the step can run again. Forward-only data step.
+so the step can run again. Going back is refused while a company holds what an older
+release cannot read (downgrade_refusal).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-from celerp.localization.upgrade import upgrade_connection
+from celerp.localization.upgrade import codes_downgrade_refusal, upgrade_connection
 from celerp.migrations._locks import lock_tables
 
 revision = "t8k3m5p7q9r2"
@@ -35,5 +36,14 @@ def upgrade() -> None:
         upgrade_connection(conn, company_id)
 
 
+def downgrade_refusal(bind) -> str | None:
+    return codes_downgrade_refusal(bind)
+
+
 def downgrade() -> None:
-    pass
+    """Nothing to put back once the refusal finds nothing an older release cannot read."""
+    bind = op.get_bind()
+    lock_tables(bind, "companies", "ledger", "projections")
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)

@@ -10,7 +10,8 @@ Create Date: 2026-12-02
 The company's and each contact's single free-text tax id becomes one identity row (the pack's
 default scheme at home, whole under "other" abroad or when too long) and the old key is removed;
 contacts change through keyed ledger events, and the counts join the upgrade notice
-(celerp/localization/upgrade.py). A run after the move writes nothing. Forward-only data step.
+(celerp/localization/upgrade.py). A run after the move writes nothing. Going back is refused while a company or contact holds
+identity rows (downgrade_refusal).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-from celerp.localization.upgrade import upgrade_identities_connection
+from celerp.localization.upgrade import identities_downgrade_refusal, upgrade_identities_connection
 from celerp.migrations._locks import lock_tables
 
 revision = "u2n6p8r4s1t3"
@@ -34,5 +35,14 @@ def upgrade() -> None:
         upgrade_identities_connection(conn, company_id)
 
 
+def downgrade_refusal(bind) -> str | None:
+    return identities_downgrade_refusal(bind)
+
+
 def downgrade() -> None:
-    pass
+    """Nothing to put back once the refusal finds nothing an older release cannot read."""
+    bind = op.get_bind()
+    lock_tables(bind, "companies", "ledger", "projections")
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)

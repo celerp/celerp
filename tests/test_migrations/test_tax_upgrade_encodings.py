@@ -124,3 +124,39 @@ def test_upgrade_from_released_heads_sql_ascii_utf8(encoding, start):
         buyer = _states(sync_url, old, "contact")["contact:old"]
         assert "tax_id" not in buyer
         assert buyer["tax_ids"] == [{"scheme": "other", "number": "NIF-\u00d11", "label": "", "valid_from": None}]
+
+
+def test_downgrade_below_tax_codes_refused_while_the_new_shape_is_held():
+    """A release from before tax codes reads a code's rate at the top of the row and the
+    single free-text tax id: going back below either step is refused while the database
+    holds rate versions or tax identity rows, and leaves every company as it was."""
+    from alembic_support import alembic_run
+
+    with throwaway_db("taxdown") as (async_url, sync_url):
+        upgrade_to(sync_url, RELEASED_HEAD)
+        old, pt = _seed(sync_url)
+        _migrate_to_head(async_url)
+        before = {cid: _settings(sync_url, cid) for cid in (old, pt)}
+        contacts = _states(sync_url, old, "contact")
+        for target in ("t8k3m5p7q9r2", RELEASED_HEAD):
+            with pytest.raises(RuntimeError, match="tax identity rows"):
+                alembic_run(sync_url, "downgrade", target)
+        assert {cid: _settings(sync_url, cid) for cid in (old, pt)} == before
+        assert _states(sync_url, old, "contact") == contacts
+
+        def put(cid: str, settings: dict) -> None:
+            _sql(sync_url, "UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)",
+                 {"s": json.dumps(settings), "c": cid})
+
+        put(old, {k: v for k, v in before[old].items() if k != "tax_ids"})
+        with pytest.raises(RuntimeError, match="tax identity rows"):  # the contact still holds one
+            alembic_run(sync_url, "downgrade", "t8k3m5p7q9r2")
+        _sql(sync_url, "DELETE FROM projections WHERE entity_type = 'contact'")
+        with pytest.raises(RuntimeError, match="rate versions"):
+            alembic_run(sync_url, "downgrade", RELEASED_HEAD)
+        for cid in (old, pt):
+            put(cid, {**_settings(sync_url, cid), "taxes": [], "purchasing_taxes": []})
+        with pytest.raises(RuntimeError, match="tax code upgrade moved"):
+            alembic_run(sync_url, "downgrade", RELEASED_HEAD)
+        _sql(sync_url, "DELETE FROM ledger WHERE idempotency_key LIKE 'tax-upgrade:%'")
+        alembic_run(sync_url, "downgrade", RELEASED_HEAD)
