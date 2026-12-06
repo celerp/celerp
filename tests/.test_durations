@@ -33529,5 +33529,7 @@
     "tests/test_import_xero_snapshot.py::test_a_record_the_read_missed_that_another_names_is_refused_naming_that_one[invoice-named-by-a-payment]": 0.20297152386046946,
     "tests/test_import_xero_snapshot.py::test_xero_record_naming_a_contact_the_read_lacks_is_refused[BankTransactions]": 0.10968974302522838,
     "tests/test_import_xero_snapshot.py::test_xero_record_naming_a_contact_the_read_lacks_is_refused[Invoices]": 0.06545025482773781,
-    "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_item": 0.1185895788948983
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_item": 0.1185895788948983,
+    "tests/test_export_set_adapters.py::test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged[error4]": 1.0291026409249753,
+    "tests/test_import_sage50_ptb.py::test_ptb_bcd_field_of_no_bytes_refuses_the_backup_as_damaged": 0.007427729666233063
 }
