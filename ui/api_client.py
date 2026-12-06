@@ -1485,11 +1485,11 @@ async def compliance_chain(token: str) -> list[dict]:
 async def compliance_outcome(token: str, operation_id: str, body: dict) -> dict:
     """POST /compliance/operations/{operation_id}/outcome: the authority's answer recorded by an admin."""
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/compliance/operations/{operation_id}/outcome", json=body)).json()
+        return _raise(await c.post(f"/compliance/operations/{_segment(operation_id)}/outcome", json=body)).json()
 
 
 def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
-    return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
+    return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{_segment(action)}" if action else "")
 
 
 async def tax_returns(token: str, params: dict) -> dict:
@@ -3637,7 +3637,7 @@ async def download_doc_file(token: str, entity_id: str, file_id: str, *, resourc
 async def download_doc_einvoice(token: str, entity_id: str, fmt: str) -> httpx.Response:
     """An issued invoice or credit note as a UBL or CII e-invoice (``fmt`` "ubl" or "cii")."""
     async with _bulk_api_client(token) as c:
-        return _raise(await c.get(f"/docs/{entity_id}/{fmt}"))
+        return _raise(await c.get(f"/docs/{_segment(entity_id)}/{_segment(fmt)}"))
 
 
 async def download_item_file(token: str, entity_id: str, file_id: str) -> httpx.Response:
