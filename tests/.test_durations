@@ -6334,7 +6334,6 @@
     "tests/test_cost_restatement.py::test_sale_billed_from_a_converted_memo_is_corrected_on_its_invoice": 0.991,
     "tests/test_cost_restatement.py::test_sale_with_no_document_saves_the_cost_and_posts_nothing": 0.179,
     "tests/test_cost_restatement.py::test_sale_without_an_exact_invoice_line_refuses_correction": 0.328,
-    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost": 0.508,
     "tests/test_cost_restatement.py::test_sold_item_correction_is_dated_today_in_business_time": 0.463,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[120.0-20.0]": 0.693,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[90.0--10.0]": 0.655,
@@ -32982,5 +32981,10 @@
     "tests/test_money_stock_and_contact_invariants.py::test_true_ups_on_two_lines_move_each_lot_at_its_booked_cost": 1.8686595449689776,
     "tests/test_weight_sold_net_weight.py::test_a_kept_stale_weight_reads_as_the_quantity": 0.2506107829976827,
     "tests/test_weight_sold_net_weight.py::test_a_restored_company_is_kept_as_recorded": 0.19116698624566197,
-    "tests/test_posting_roles_merge.py::test_half_cent_lots_move_the_value_their_account_carries": 1.6277692657895386
+    "tests/test_posting_roles_merge.py::test_half_cent_lots_move_the_value_their_account_carries": 1.6277692657895386,
+    "tests/test_cost_restatement.py::test_a_small_correction_on_a_written_off_lot_moves_its_booked_cost": 1.5830383617430925,
+    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[0.335-0.68]": 0.8931985762901604,
+    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[1.004-2.0]": 0.6858150637708604,
+    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[1.005-2.02]": 0.8093141501303762,
+    "tests/test_credit_and_return_bounds.py::test_lots_returned_together_go_back_on_the_books_each_at_its_cost": 0.8138737580738962
 }
