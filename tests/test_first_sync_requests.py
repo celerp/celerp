@@ -372,3 +372,22 @@ async def test_every_connector_filters_the_import_from_the_day_its_preview_showe
             await connector.preview_orders(ctx, picked)
             await connector.sync_orders(ctx, since=None, orders_from=handed["import"])
         assert len(sent) == 2 and sent[0] == sent[1], (name, zone, later, sent)
+
+
+async def test_a_xero_preview_whose_records_never_settle_names_why(store_owner, store_answers, monkeypatch):
+    """A Xero first-sync preview whose invoices are saved through every read answers with the
+    named reason and the store's name, as a failed store read does, never a server error."""
+    from celerp.connectors.xero import XeroConnector
+    from ui.i18n import t
+
+    await connected(store_owner.cid, "xero", {"invoices": "inbound"}, first_sync="pending")
+    versions = iter(range(10 ** 6))
+
+    async def busy(self, client, path, key, since, where, paginated=True):  # A saved before every request
+        return [{"InvoiceID": "A", "UpdatedDateUTC": f"v{next(versions)}"}]
+
+    monkeypatch.setattr(XeroConnector, "_pages", busy)
+    r = await store_owner.api.get("/connectors/xero/first-sync/preview",
+                                  headers={"Authorization": f"Bearer {store_owner.tok}"})
+    assert r.status_code == 502, (r.status_code, r.text[:300])
+    assert t("connectors.err_preview", service="Xero", detail=t("connectors.xero_read_unsettled")) in r.text

@@ -3740,7 +3740,7 @@
   "connectors.sync_app_stopped": "La sincronización de {service} no terminó porque Celerp se detuvo mientras se ejecutaba. Usa Sincronizar ahora para ejecutarla de nuevo.",
   "connectors.sync_stopped": "La sincronización de {service} se detuvo a mitad por un problema dentro de Celerp ({detail}). Usa Sincronizar ahora para volver a intentarlo; si se detiene igual, contacta con soporte.",
   "connectors.fail_connection_changed": "La conexión de {service} cambió mientras se sincronizaba, así que se detuvo. Use Sincronizar ahora para sincronizar de nuevo.",
-  "connectors.xero_read_unsettled": "Los registros de Xero siguieron cambiando mientras Celerp los leía, así que esta sincronización se detuvo sin guardarlos. Usa Sincronizar ahora para sincronizar de nuevo.",
+  "connectors.xero_read_unsettled": "Los registros de Xero siguieron cambiando mientras Celerp los leía, así que Celerp se detuvo sin guardar nada. Inténtalo de nuevo en unos minutos.",
   "connectors.fail_direction": "La dirección de sincronización de arriba deja esto fuera. Cambie la dirección y use Sincronizar ahora.",
   "connectors.fail_unsupported": "{service} no puede sincronizar este tipo de registro.",
   "connectors.fail_upgrade": "Esta versión de Celerp ya no puede sincronizar {service}. Actualice Celerp y use Sincronizar ahora.",

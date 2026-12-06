@@ -56,8 +56,9 @@ _READS = 3  # whole reads of a paged list tried before a sync whose records keep
 _CLOCK_MARGIN = timedelta(minutes=5)
 
 
-class XeroReadUnsettled(Exception):
-    """Xero records kept being saved while their list was read, so no complete read was had."""
+class XeroReadUnsettled(ValueError):
+    """Xero records kept being saved while their list was read, so no complete read was had.
+    A ValueError, so every caller that answers a failed store read by name answers this too."""
 
 
 def _api_base() -> str:
