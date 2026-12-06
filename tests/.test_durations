@@ -36580,5 +36580,6 @@
     "tests/test_zz_verify_owner.py::test_43_lot_by_lot_returns_without_snapshot_conserve_in_any_order[order2]": 1.0143134351819754,
     "tests/test_zz_verify_owner.py::test_f4_a_physical_product_never_stocked_stays_returnable": 0.2563491272740066,
     "tests/test_zz_verify_owner.py::test_f4_a_return_never_makes_stock_of_a_nonphysical_product[freight]": 0.3813847219571471,
-    "tests/test_zz_verify_owner.py::test_f4_a_return_never_makes_stock_of_a_nonphysical_product[service]": 0.3886497588828206
+    "tests/test_zz_verify_owner.py::test_f4_a_return_never_makes_stock_of_a_nonphysical_product[service]": 0.3886497588828206,
+    "tests/test_lock_rank_checker.py::test_ungated_takes_sets_aside_a_take_whose_transaction_is_still_open": 0.02844769088551402
 }

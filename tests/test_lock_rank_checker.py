@@ -2208,3 +2208,15 @@ def test_a_row_of_a_table_held_exclusive_waits_on_nothing(mode, violates):
     recorder.acquire(1, _lock("tbl:projections", mode), 0.0)
     recorder.acquire(1, _lock("row:projections", "write", key="item"), 0.0)
     assert (("order", "row:projections") in _kinds(recorder)) is violates
+
+
+def test_ungated_takes_sets_aside_a_take_whose_transaction_is_still_open(monkeypatch):
+    """A take still in an open transaction when the block ends is not yet a leaf, so an ungated
+    take at that site is not counted as one; the block reads the open leaves without failing."""
+    recorder = Recorder()
+    monkeypatch.setattr(lock_rank, "RECORDER", recorder)
+    site = "celerp/ai/x.py:1 f"
+    recorder.leaves[1] = [(None, "update|none", {site}, "row:ai")]
+    with lock_rank.ungated_takes(None, "celerp/ai/") as found:
+        recorder.classes["row:ai"] = {"ungated_sites": {site}, "leaf_sites": {site}}
+    assert found == {site}
