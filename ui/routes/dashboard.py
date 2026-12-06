@@ -21,6 +21,7 @@ from ui.config import get_token as _token, get_role as _get_role
 from ui.components.table import fmt_money as _fmt_money
 from ui.i18n import t, get_lang
 from ui.components.funds import fund_waiting_banner
+from ui.components.tax_upgrade import tax_upgrade_links
 from celerp.services.permissions import role_has_permission as _role_has_permission
 from ui.routes.company_backup import SETTINGS as _RESTORE
 from ui.routes.migrations import COMPANY as _MIGRATE
@@ -775,6 +776,7 @@ def setup_routes(app):
             Script("window.celerpUseDays && window.celerpUseDays(true);"),
             _finish_setup_banner(company, settings, role),
             _older_stock_banner(settings, role),
+            _tax_upgrade_banner(settings, role),
             await fund_waiting_banner(token, settings, role),
             welcome or "",
             await _demo_note(token, settings, role),
@@ -830,6 +832,28 @@ def setup_routes(app):
         except APIError as e:
             return Div(e.detail, cls="error-banner", id="finish-setup-banner")
         return ""
+
+    @app.post("/settings/taxes/upgrade-notice/dismiss")
+    async def dismiss_tax_upgrade(request: Request):
+        """Close the tax codes upgrade banner for every user of the company, leaving Undo in its place."""
+        try:
+            await api.dismiss_tax_upgrade_notice(_token(request))
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return Div(e.detail, cls="error-banner", id="tax-upgrade-banner")
+        return _tax_upgrade_closed()
+
+    @app.post("/settings/taxes/upgrade-notice/undo")
+    async def undo_dismiss_tax_upgrade(request: Request):
+        """Show the closed tax codes upgrade banner again, for every user of the company."""
+        token = _token(request)
+        try:
+            await api.dismiss_tax_upgrade_notice(token, dismissed=False)
+            settings = (await api.get_company(token)).get("settings") or {}
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return Div(e.detail, cls="error-banner", id="tax-upgrade-banner")
+        return _tax_upgrade_banner(settings, _get_role(request)) or ""
 
     @app.post("/dashboard/older-stock/dismiss")
     async def dismiss_older_stock(request: Request):
@@ -1065,6 +1089,32 @@ def _older_stock_banner(settings: dict, role: str) -> FT | str:
                       hx_post="/dashboard/older-stock/dismiss",
                       hx_target="#older-stock-banner", hx_swap="outerHTML"),
                cls="info-banner", id="older-stock-banner")
+
+
+def _tax_upgrade_banner(settings: dict, role: str) -> FT | str:
+    """What the tax codes upgrade needs the company to check, each linked to its page, shown to
+    admins until one of them closes it; hidden when nothing is left to check."""
+    items = tax_upgrade_links(settings)
+    if (not items or settings.get("upgrade_notice_dismissed")
+            or not _role_has_permission(settings, role, "manage_company_settings")):
+        return ""
+    return Div(Span(icon("info"), cls="info-banner-icon"),
+               Span(t("dashboard.tax_upgrade"), *items),
+               Button("×", type="button", cls="getting-started-dismiss info-banner-close",
+                      title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
+                      hx_post="/settings/taxes/upgrade-notice/dismiss",
+                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML"),
+               cls="info-banner", id="tax-upgrade-banner")
+
+
+def _tax_upgrade_closed() -> FT:
+    """In place of the closed banner: where its checks stay listed, and Undo to show it again."""
+    return Div(Span(icon("info"), cls="info-banner-icon"),
+               Span(t("dashboard.tax_upgrade_hidden")),
+               Button(t("btn.undo"), type="button", cls="btn btn--xs btn--secondary ml-sm",
+                      hx_post="/settings/taxes/upgrade-notice/undo",
+                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML"),
+               cls="info-banner", id="tax-upgrade-banner")
 
 
 async def _load_dashboard(token: str):

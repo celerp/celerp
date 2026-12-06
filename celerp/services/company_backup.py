@@ -61,6 +61,7 @@ import celerp.db
 from celerp import db_catalog
 from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
+from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 from celerp.models.accounting import UserCompany
@@ -99,6 +100,7 @@ PORTABLE_TABLES: dict[str, str | None] = {
     "accounts": "celerp-accounting", "bank_accounts": "celerp-accounting",
     "reconciliation_sessions": "celerp-accounting", "reconciliation_rules": "celerp-accounting",
     "bank_statement_lines": "celerp-accounting", "label_templates": "celerp-labels",
+    "compliance_records": None,
 }
 
 # Company tables that stay with the installation, and why.
@@ -107,6 +109,8 @@ EXCLUDED_TABLES = {
     "connector_configs": "connector credentials",
     "connector_sources": "connector links to outside services",
     "company_peer_grants": "company integration credentials",
+    "compliance_credentials": "tax authority credentials, encrypted under this installation's key",
+    "statutory_operations": "what this company sent to the tax authority; a restored copy is a new company that has sent nothing",
     "company_peer_identities": "company integration identity mappings",
     "company_peer_attention": "records a connected company sent that were not applied",
     "company_peer_deliveries": "records sent to or declined from a connected company",
@@ -139,6 +143,11 @@ DROPPED_SETTINGS = frozenset({
 
 # The company a restored company descends from, carried in the manifest, never remapped.
 LINEAGE_SETTING = "lineage_id"
+# The governed numbering series (document type, or <type>@<branch_id>) a person has confirmed
+# in a restored company against the tax authority's record, kept in its restored_backup setting:
+# every restore starts it empty, so the backup's counters give no number under a tax authority
+# until a person confirms the series (celerp_docs.sequences._confirmation).
+NUMBERING_CONFIRMED = "numbering_confirmed"
 
 # What role permissions allow is installation policy. A backup carries the company's own
 # customizations, but a restore applies them only to a copy beside the company it came
@@ -2005,6 +2014,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     "restored_at": datetime.now(timezone.utc).isoformat(),
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
+                    NUMBERING_CONFIRMED: {},
                 }
                 # The carried team keeps what its roles may do in the current company.
                 if grants:
@@ -2029,6 +2039,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await _as_replayed(session, new_id)
             await _check_replay(session, new_id,
                                 rebuild=m.get("projection_semantics", 0) < PROJECTION_SEMANTICS)
+            if await upgrade_restored(session, new_id, m.get("projection_semantics", 0)):
+                await session.refresh(company)
             if retain_peer_identities:
                 from celerp.services.peer_identity import seed_restored_identities
                 await seed_restored_identities(

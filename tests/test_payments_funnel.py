@@ -13,8 +13,8 @@ import pytest
 def test_email_pay_button_uses_amount_due_not_total():
     from celerp_docs.doc_email import compose_doc_email
     html, text = compose_doc_email(
-        doc_type_label="Invoice", doc_number="INV-1", sender_name="Acme",
-        contact_name="Buyer", total=1070.0, currency="USD",
+        doc_type_label="Invoice", doc_number="INV-1",
+        lang="en", contact_name="Buyer", total=1070.0, currency="USD",
         message=None, view_url="https://x/share/t", pay_url="https://x/pay/t",
         amount_due=570.0,
     )
@@ -27,8 +27,8 @@ def test_email_pay_button_uses_amount_due_not_total():
 def test_email_no_due_line_when_nothing_paid_yet():
     from celerp_docs.doc_email import compose_doc_email
     html, text = compose_doc_email(
-        doc_type_label="Invoice", doc_number="INV-1", sender_name="Acme",
-        contact_name="Buyer", total=1070.0, currency="USD",
+        doc_type_label="Invoice", doc_number="INV-1",
+        lang="en", contact_name="Buyer", total=1070.0, currency="USD",
         message=None, view_url="https://x/share/t", pay_url="https://x/pay/t",
         amount_due=1070.0,
     )

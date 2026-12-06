@@ -332,7 +332,8 @@ if _wh_available:
 
 # Slots the harness reads from the modules' own manifests rather than listing below.
 _MANIFEST_SLOTS = ("nav", "periodic_operation", "on_company_restored", "on_company_module_enabled",
-                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names")
+                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names",
+                   "statutory_outcome")
 
 
 def _manifest_slot_contributions() -> list[dict]:
@@ -571,7 +572,7 @@ def _ensure_slots() -> None:
         # Keyed by module as well as target: accounting and reports both offer
         # /reports, and collapsing them here would hide which one the nav kept.
         def _key(c: dict) -> tuple:
-            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler"))
+            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler") or c.get("render"))
 
         if _key(contrib) not in {_key(c) for c in registered}:
             register(slot, contrib)
@@ -1423,6 +1424,7 @@ async def client(session: AsyncSession):
          patch("celerp.middleware.get_session_ctx", _block_session), \
          patch("celerp.modules.boundary.get_session_ctx", _block_session), \
          patch("celerp.db.LifecycleSessionLocal", block), \
+         patch("celerp.compliance.scheduler.get_session_ctx", _block_session), \
          patch("celerp.ai.jobs.SessionLocal", job_factory), \
          patch.object(app, "middleware_stack", _request_scoped):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
@@ -1610,6 +1612,51 @@ _sys.path.append(str(Path(__file__).parent / "tests"))
 _spec = _importlib_util.spec_from_file_location("lock_rank", Path(__file__).parent / "tests" / "lock_rank.py")
 _lock_rank = _sys.modules["lock_rank"] = _importlib_util.module_from_spec(_spec)
 _spec.loader.exec_module(_lock_rank)
+
+
+# ── Statements on the test's shared connection run to their end ────────────────
+# Production gives each request, block and AI job session a connection of its own, so a
+# task cancelled mid-statement (a question that ends cancels its promoter mid-write) loses
+# only that connection. On the test's one shared connection the cut-off statement would
+# leave it unusable for every request and session after it. So a statement or transaction
+# end on a shared connection runs to its end; a cancellation that arrives meanwhile reaches
+# the task at its next wait instead. Installed beneath the lock rank recorder, so the
+# recorder still sees each statement from the task that sent it.
+def _uncut_on_shared_connection(real, connection_of):
+    async def run(self, *args):
+        if id(connection_of(self)) not in _lock_rank.RECORDER.shared:
+            return await real(self, *args)
+        work = asyncio.ensure_future(real(self, *args))
+        cancels = 0
+        while True:
+            try:
+                result = await asyncio.shield(work)
+                break
+            except asyncio.CancelledError:
+                if work.done():
+                    raise
+                cancels += 1
+        if cancels:
+            task = asyncio.current_task()
+            for _ in range(cancels):
+                task.uncancel()
+            task.cancel()
+        return result
+    return run
+
+
+def _install_uncut_statements():
+    from sqlalchemy.dialects.postgresql import asyncpg as pg_asyncpg
+
+    cursor_cls = pg_asyncpg.AsyncAdapt_asyncpg_cursor
+    conn_cls = pg_asyncpg.AsyncAdapt_asyncpg_connection
+    for name in ("_prepare_and_execute", "_executemany"):
+        setattr(cursor_cls, name, _uncut_on_shared_connection(
+            getattr(cursor_cls, name), lambda cursor: cursor._adapt_connection))
+    conn_cls._call_and_discard = _uncut_on_shared_connection(conn_cls._call_and_discard, lambda conn: conn)
+
+
+_install_uncut_statements()
 _lock_rank.install()
 
 

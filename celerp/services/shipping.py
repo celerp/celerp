@@ -108,9 +108,9 @@ def customs_backfill(line: dict, item_state: dict) -> None:
 
 
 def backfill_item_customs(line: dict, item_state: dict, state: dict) -> None:
-    """customs_backfill on a line of a shipping list *state* that reads its items' customs codes
-    (reads_item_customs). The one rule its page, printout and share view show them by."""
-    if state.get("list_type") == SHIPPING_LIST_TYPE and reads_item_customs(state):
+    """customs_backfill on a line of a document or list *state* that reads its items' customs
+    codes (reads_item_customs). The one rule its page, printout and share view show them by."""
+    if reads_item_customs(state):
         customs_backfill(line, item_state)
 
 

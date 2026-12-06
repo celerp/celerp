@@ -2,8 +2,8 @@
 
 One case per page: each step's capture recipe opens its route on a company filled
 with demo data, runs its actions, and the step's selector and the English text of
-every label it names must be visible (as text or as a field's placeholder; a hidden
-copy elsewhere on the page, such as in a closed menu, does not count). With HELP_CAPTURE_WRITE=1 each step that
+every label it names must be visible (as text, as a field's placeholder or as a choice of a
+visible select; a hidden copy elsewhere on the page, such as in a closed menu, does not count). With HELP_CAPTURE_WRITE=1 each step that
 declares an image is written as a cropped webp carrying the capture marker, the
 only way a help image is made.
 """
@@ -16,7 +16,7 @@ import os
 import random
 import threading
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -27,10 +27,16 @@ from celerp.help.bundle import MAX_IMAGE_BYTES
 from celerp.help.checks import CAPTURE_MARKER, shipped_pages
 from celerp.services.business_time import business_today
 from celerp_labels.presets import PRESET_TEMPLATES
+from l10n_b_support import zz_company
+from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
+from l10n_compliance_support import COUNTRY_MODULE, zz_modules  # noqa: F401 (fixture)
+from tax_money_support import doc, line, ok, post
 from test_helpers import grant_permission
+from test_l10n_tax_returns import _old_invoice as old_invoice, day as return_day, period as return_period
 from ui.i18n import t
 
 from .conftest import set_session_cookies
+from .test_l10n_b_journey import _run as run_seed
 
 pytestmark = pytest.mark.browser
 
@@ -144,6 +150,7 @@ def demo_token(api_server, api):
             assert r.status_code == 200, r.text
             await seed_funds_and_deferred_revenue(client, auth, contacts, date.fromisoformat(today))
             await seed_bank_statement(client, auth, date.fromisoformat(today))
+            await seed_withholding_corrections(client, token, today)
             # The default label templates are created through their write route, so no
             # page's first read seeds them: which labels page reads first depends on test order.
             for preset in PRESET_TEMPLATES:
@@ -215,10 +222,95 @@ async def seed_bank_statement(client: httpx.AsyncClient, auth: dict, today: date
     assert r.status_code == 200, r.text
 
 
+async def seed_withholding_corrections(client: httpx.AsyncClient, token: str, today: str) -> None:
+    """Two bills an earlier version posted with withholding as negative tax, through the upgrade
+    every company goes through; one is corrected on the company's today, so the corrections page
+    lists one bill waiting and one corrected. The upgrade notice is closed as the user does, so
+    the dashboard captures stay as they were."""
+    from jose import jwt
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from tax_legacy_support import old_bill, upgrade
+
+    claims = jwt.get_unverified_claims(token)
+    owner = {"company_id": uuid.UUID(claims["company_id"]), "user_id": uuid.UUID(claims["sub"])}
+    engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            await old_bill(session, owner)
+            corrected = await old_bill(session, owner)
+            await upgrade(session, owner)
+    finally:
+        await engine.dispose()
+    auth = {"Authorization": f"Bearer {token}"}
+    r = await client.post(f"/settings/taxes/withholding-corrections/{corrected}", headers=auth, json={"date": today})
+    assert r.status_code == 200, r.text
+    r = await client.post("/settings/taxes/upgrade-notice/dismiss", headers=auth)
+    assert r.status_code == 200, r.text
+
+
 @pytest.fixture
 def demo_page(page, browser_context, demo_token):
     set_session_cookies(browser_context, demo_token)
     return page
+
+
+# The help pages whose screens show only under a tax authority obligation and its country's
+# compliance module, captured on compliance_token's company instead of the demo company; the
+# steps (page id, step number) showing a company before its obligation stay on the demo company.
+_COMPLIANCE_PAGES = {"core.settings-tax-compliance", "core.tax-returns"}
+_BEFORE_OBLIGATION = {("core.settings-tax-compliance", 2)}
+
+
+@pytest.fixture
+def compliance_token(api_server, zz_modules, data_dir, monkeypatch):  # noqa: F811
+    """A zzPH company under its fixture module's obligation, set up until its checklist reads
+    Ready (a branch with its permit, a credential, an approved and authorized baseline), with a
+    rule change coming, an invoice range running out, an invoice the authority has not answered,
+    the quarter before last filed and last quarter prepared with one unclassified and one
+    excluded line."""
+    import celerp_l10n_zzph.compliance as zzph
+    from celerp.compliance.scheduler import send_due
+    from celerp.modules import loader
+
+    today = date.today()
+    module = COUNTRY_MODULE["zzPH"]
+    manifest = next(m for m in loader._loaded if m["name"] == module)
+    monkeypatch.setitem(manifest, "rule_changes", [{
+        "version": "2", "schema_version": "2", "effective": (today + timedelta(days=30)).isoformat(),
+        "summary": "Invoices carry the buyer's branch code"}])
+
+    async def seed(client, session):
+        auth = await zz_company(client, session, "zzPH")
+        h = auth["headers"]
+        await governed(client, auth)
+        unanswered = await doc(client, auth, "invoice", [line(100.0)], issue_date=today.isoformat(),
+                               from_location_id=await first_location(client, auth))
+        zzph.SCRIPT.update({"send": "timeout", "query": "timeout"})
+        try:
+            ok(await post(client, auth, f"/docs/{unanswered}/finalize"))
+            sent = datetime.now(timezone.utc)
+            await send_due(sent)
+            await send_due(sent + timedelta(minutes=24 * 60 + 1))
+        finally:
+            zzph.SCRIPT.clear()
+        ok(await client.patch("/docs/sequences/invoice", headers=h, json={"authority_range": {"invoice": {
+            "from": 1, "to": 100, "expires": (today + timedelta(days=400)).isoformat(), "reference": "ATP-0001"}}}))
+        ok(await client.patch("/docs/sequences/invoice", headers=h, json={"next": 95}))
+        filed = return_period("zzPH", -2)
+        ok(await client.post(f"/tax-returns/2550Q/{filed}/file", headers=h, json={
+            "digest": ok(await post(client, auth, f"/tax-returns/2550Q/{filed}/prepare"))["digest"]}))
+        prepared = return_period("zzPH", -1)
+        excluded = await old_invoice(session, auth, return_day(-1), "OLD-1", "USD")
+        await old_invoice(session, auth, return_day(-1, 20), "OLD-2", "USD")
+        ret = ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/prepare"))
+        ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/lines/exclude", {
+            "doc_id": excluded, "line_index": 0, "reason": "Sold by the branch we closed", "digest": ret["digest"]}))
+        ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/prepare"))
+        return h["Authorization"].removeprefix("Bearer ")
+
+    return run_seed(api_server, seed)
 
 
 def _run(page, action: dict) -> None:
@@ -256,8 +348,11 @@ def _write_image(target, path: Path) -> None:
 
 
 @pytest.mark.parametrize("help_page", _PAGES, ids=[p.data.get("id", p.path.name) for p in _PAGES])
-def test_help_capture_every_page(demo_page, help_page):
+def test_help_capture_every_page(request, demo_page, browser_context, demo_token, help_page):
+    page_id = help_page.data.get("id")
+    token = request.getfixturevalue("compliance_token") if page_id in _COMPLIANCE_PAGES else demo_token
     for n, step in enumerate(help_page.data["steps"], 1):
+        set_session_cookies(browser_context, demo_token if (page_id, n) in _BEFORE_OBLIGATION else token)
         capture = step["capture"]
         response = demo_page.goto(capture["route"])
         assert response is not None and response.ok, f"step {n}: {capture['route']} did not load"
@@ -268,7 +363,8 @@ def test_help_capture_every_page(demo_page, help_page):
         for key in step["labels"].values():
             label = _visible_label(key)
             if label:
-                shown = demo_page.get_by_text(label).or_(demo_page.get_by_placeholder(label))
+                shown = (demo_page.get_by_text(label).or_(demo_page.get_by_placeholder(label))
+                         .or_(demo_page.locator("select").filter(has=demo_page.get_by_role("option", name=label))))
                 expect(shown.filter(visible=True).first).to_be_visible()
         if _WRITE and step["image"]:
             _write_image(target, help_page.help_dir / step["image"])

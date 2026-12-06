@@ -16,8 +16,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.accounting_roles import catalog_refusal
+from celerp.compliance.obligation import governs
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import ImportOutcome, OutcomeStatus, record_refused, row_refusal
+from celerp.localization.identity import document_day
 from celerp.models.company import Company
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -207,6 +210,9 @@ async def create_imported_doc(
     await require_ship_from(session, company_id, rec.data.get("from_location_id"))
     priced = numbered
     if str(rec.data.get("status") or "draft") not in UNISSUED_STATUSES:
+        # A governed type is issued by the app only, through the tax authority's checks.
+        if governs(settings, rec.data.get("doc_type"), document_day(rec.data.get("issue_date"), settings)):
+            raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_import_draft"))
         refuse_unset_line_tax(rec.data.get("line_items"))
         auto_je.refuse_unissuable_taxes(settings, rec.data.get("doc_type"), rec.data)
     elif rec.data.get("total") in (None, "") and rec.data.get("line_items"):

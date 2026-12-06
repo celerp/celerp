@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
+from pydantic import BaseModel, Field, StrictBool, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
 from sqlalchemy import select, func as _func, text
 import sqlalchemy as _sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,14 +38,22 @@ from celerp.models.projections import (
 )
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
-from celerp_docs.doc_money import (DOC_MONEY_INPUTS, LIST_TOTAL_FIELDS, document_money, document_terms, drawn_line_money, fixed_discount,
-                                   list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
+from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_doc_taxes, build_line_taxes, build_shipping_taxes, document_money, document_terms,
+                                   drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
-                                   unrated_tax)
+                                   STATED_TAXES_FIELD, unrated_tax)
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
-from celerp_docs.taxes import TaxApplication
+from celerp.localization.identity import document_day
+from celerp.compliance.guard import legal_facts, pre_issue_refusal, refuse_issued_change
+from celerp.compliance.obligation import doc_branch, governs
+from celerp.services.periods import CalendarError
+from celerp.services.posting_dates import correction_day
+from celerp.localization.language import document_language
+from celerp.localization.pack_fields import pack_field_messages
+from celerp.localization.subdivision import line_tax_component
+from celerp.localization.taxcodes import LineTaxEntry, LineTaxSnapshot
 from celerp.services.field_schema import reject_system_item_fields
 from celerp.services.locations import require_company_location, require_ship_from
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, VALUED_FROM_KEY, AccountRole, Refused, catalog_refusal, refusal, refusal_detail
@@ -62,7 +70,7 @@ from celerp.services.ledger_sources import record_entry_ids
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
 from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
-from celerp.tax_regimes import default_line_taxes, set_new_line_taxes, side_taxes
+from celerp.tax_regimes import item_line_taxes, set_new_line_taxes, side_taxes, tax_day
 from celerp.services.business_time import business_date_at, business_date_of, company_timezone, company_today
 from celerp.services.landed_cost import compute_bill_landed_allocation
 from celerp.services.line_measures import (FULL, floor_to_unit, item_measure_meta, line_label, line_name, proposed_sell_qty,
@@ -83,13 +91,14 @@ from celerp.services.currencies import CURRENCY_CODES, require_currency_code
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
 from celerp.services.permissions import assert_role_permission, get_current_company_settings, locked_authority, reject_price_change, require_permission, role_has_permission
 from celerp_docs.sequences import (
-    claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
+    series_key,
+    branch_numbered, claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
 from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, require_doc_rate, received_share, round_basis, round_money, round_rate, to_base, to_decimal, to_stored_float
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, coerce_price, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, coerce_price, get_price_config, is_cost_list_name, line_price_list, price_keys_in, price_list_includes_tax, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
 from celerp_contacts.references import (
@@ -99,14 +108,14 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
-from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
+from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
     behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, MoneyFloat
 from ui.i18n import doc_type_label, refusal_text, t
 from ui.components.encode import inert_media_type
 
@@ -261,8 +270,24 @@ def _require_iso_dates(values, new=lambda v: v):
     return values
 
 
+# Fields only Celerp writes, from a source no request can supply: the tax a received e-invoice
+# states is set by booking or updating from that file. Every external writer refuses them by name:
+# create and import through _doc_state_payload, an edit through _refuse_protected_fields.
+SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD})
+
+
+def _server_only_refusal(data) -> dict | None:
+    """The refusal naming the server-only fields ``data`` sends, None when it sends none."""
+    if sent := sorted(SERVER_ONLY_FIELDS & data.keys()) if isinstance(data, dict) else []:
+        return catalog_refusal("documents.err_server_only_fields", fields=", ".join(sent))
+    return None
+
+
 def _doc_state_payload(data):
-    """A create or import payload's state fields: the counterparty named canonically, dates checked."""
+    """A create or import payload's state fields: none server-only, the counterparty named
+    canonically, dates checked."""
+    if (refused := _server_only_refusal(data)) is not None:
+        raise Refused.of(refused)
     return _require_iso_dates(_canonical_contact_payload(data))
 
 
@@ -334,7 +359,7 @@ _PROTECTED_FIELDS = frozenset({"status", "entity_type", "company_id", "source_me
 
 
 def _refuse_protected_fields(fields_changed: dict) -> None:
-    if (refused := schedule_fields_refusal(fields_changed)) is not None:
+    if (refused := _server_only_refusal(fields_changed) or schedule_fields_refusal(fields_changed)) is not None:
         raise HTTPException(status_code=422, detail=refused)
     attempted = _PROTECTED_FIELDS & set(fields_changed)
     if attempted:
@@ -352,10 +377,11 @@ _LINE_FIELD_TYPES = {
 }
 
 
-def refuse_malformed_input(values: dict) -> None:
+def refuse_malformed_input(values: dict, *, taxes: bool = True) -> None:
     """Refuse (422) ``line_items`` in *values* that are not a list of objects, or a line holding
     a field of the wrong type (naming the line and the field), then taxes no total can be computed from
-    (refuse_malformed_taxes), before any check reads them. Every write that takes a document's
+    (refuse_malformed_taxes), before any check reads them. A document edit passes ``taxes=False``
+    and checks the taxes once build_line_taxes has built those sent as a code. Every write that takes a document's
     or a List's lines from outside (a save, a create, an import, a peer) checks it first, so
     nothing of a refused write is stored.
 
@@ -374,7 +400,8 @@ def refuse_malformed_input(values: dict) -> None:
             except ValidationError:
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "line.invalid_field", line=number, sku=_line_label(line), field=key)) from None
-    refuse_malformed_taxes(values)
+    if taxes:
+        refuse_malformed_taxes(values)
 
 
 def _stale_doc(key: str) -> HTTPException:
@@ -422,9 +449,13 @@ class DocCreatePayload(BaseModel):
     line_items: list[LineItem] = Field(default_factory=list)
     subtotal: FiniteFloat = 0
     tax: FiniteFloat = 0  # deprecated: kept for backward compat; prefer doc_taxes list
-    doc_taxes: list[TaxApplication] = Field(default_factory=list)
+    doc_taxes: list[LineTaxSnapshot] = Field(default_factory=list)
     discount: FiniteFloat = 0
     shipping: FiniteFloat = 0
+    # Left out, shipping takes the main supply's taxes (build_shipping_taxes); [] leaves it untaxed.
+    shipping_taxes: list[LineTaxEntry] | None = None
+    # Left out, it is the document's price list's (price_list_includes_tax); off for a purchase.
+    prices_include_tax: StrictBool | None = None
     total: FiniteFloat = 0
     payment_terms: str | None = None
     due_date: str | None = None
@@ -480,6 +511,8 @@ class DocPatch(BaseModel):
         if isinstance(data, dict) and isinstance(data.get("fields_changed"), dict):
             changed = _canonical_contact(data["fields_changed"], new=_change_new)
             data = {**data, "fields_changed": _require_iso_dates(changed, new=_change_new)}
+            if not isinstance(_change_new(changed.get("prices_include_tax", False)), bool):
+                raise ValueError(t("tax.err_prices_include_tax_flag"))
         return data
 
 
@@ -605,6 +638,14 @@ class DocUnvoidBody(BaseModel):
     idempotency_key: str | None = None
 
 
+class WithheldEntry(BaseModel):
+    """Tax the payer kept back from a payment, under one withholding code, with the file of its
+    certificate when one is attached to the document."""
+    code_id: str
+    amount: MoneyFloat
+    certificate_file_id: str | None = None
+
+
 class DocPaymentBody(BaseModel):
     amount: FiniteFloat
     payment_date: str  # ISO date (YYYY-MM-DD), always required
@@ -619,6 +660,9 @@ class DocPaymentBody(BaseModel):
     # How the payment settles by fund: fund id (or "unrestricted") -> amount in the
     # document's currency, adding up to the payment. Absent: each fund's open share.
     fund_allocation: dict[str, FiniteFloat] | None = None
+    # Tax the payer withheld: ``amount`` is the cash, and the payment settles the cash plus
+    # every withheld amount (payment_withheld).
+    withheld: list[WithheldEntry] | None = None
 
     _real_date = field_validator("payment_date")(_calendar_date)
 
@@ -787,6 +831,12 @@ def _assert_contacts_unchanged(named: dict[str, str], rows) -> None:
                 status_code=409,
                 detail=t("documents.err_contact_changed_copy"),
             )
+
+
+async def _doc_contact_state(session: AsyncSession, company_id, state: dict) -> dict:
+    """The state of the contact ``state`` names, empty when it names none or no contact."""
+    row = await session.get(Projection, (company_id, state["contact_id"])) if state.get("contact_id") else None
+    return (row.state or {}) if row is not None and row.entity_type == "contact" else {}
 
 
 async def _lock_contact_reference(session: AsyncSession, company_id, contact_id: str) -> Projection | None:
@@ -1629,6 +1679,11 @@ class SequencePatch(BaseModel):
     prefix: str | None = None
     pattern: str | None = None
     next: int | None = Field(default=None, strict=True)
+    branch_series: dict | None = Field(default=None, description="The pattern of each branch or point of sale's own series, {branch_id: pattern}; replaces the whole map.")
+    authority_range: dict | None = Field(default=None, description="The number range a tax authority granted each series, {series: {from, to, expires, reference}}, the series being the document type or <type>@<branch_id>; replaces the whole map.")
+    branch: str | None = Field(default=None, description="The branch whose own series `next` sets, instead of the type's series.")
+    day: _date | None = Field(default=None, description="A day in the numbering period whose counter `next` sets, or `confirm` confirms, for documents dated in that period; today when absent.")
+    confirm: bool = Field(default=False, description="In a company restored from a backup, confirm the series (the type's, or `branch`'s own) against the tax authority's record, so it can give governed numbers: covers every period it holds a counter for, the period of `day` and every period that starts later.")
 
 
 @router.get("/sequences", dependencies=[require_permission("manage_module_settings")], openapi_extra={"x-celerp-agent": True}, summary="List the numbering sequence of each document type, such as the next invoice number.")
@@ -1657,7 +1712,9 @@ async def patch_sequence(doc_type: str, payload: SequencePatch, company_id: str 
         from celerp.modules.boundary import require_on
         require_on(company.settings, module)
     try:
-        update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next)
+        update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next,
+                        branch_series=payload.branch_series, authority_range=payload.authority_range,
+                        branch=payload.branch, day=payload.day, confirm=payload.confirm)
     except Refused as e:
         raise HTTPException(status_code=422, detail=e.detail) from e
     row = next(r for r in await numbering_rows(session, company) if r["doc_type"] == doc_type)
@@ -1940,6 +1997,11 @@ async def _memo_fixed_taken(session: AsyncSession, company_id, entity_id: str, s
 async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id)
     doc = shown_state(row.state) | {"id": row.entity_id, "version": row.version}
+    settings = await current_settings(session, company_id)
+    if attributes := doc.get("attributes"):
+        doc["field_messages"] = pack_field_messages("document", attributes, settings)
+    # The language it prints and is emailed in: kept from Issue, read live on a draft.
+    doc["document_language"] = document_language(doc, await _doc_contact_state(session, company_id, doc), settings)
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
@@ -2017,24 +2079,18 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     return doc
 
 
-@router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
-async def get_doc_pdf(
-    entity_id: str,
-    company_id: str = Depends(get_current_company_id),
-    session: AsyncSession = Depends(get_session),
-):
-    """Return a PDF of the document with 'Powered by Celerp' footer branding."""
-    from fastapi.responses import Response as _Resp
-    from celerp.output.pdf import generate_document_pdf
-
+async def _output_doc(session: AsyncSession, company_id, entity_id: str) -> tuple[dict, dict]:
+    """The document as its printed and exchanged forms read it (prepare_document_output over the
+    company, its own contact and the document's contact), and the company dict."""
     row = await _get_doc(session, company_id, entity_id)
     doc = row.state | {"entity_id": row.entity_id}
 
     company_row = await session.get(Company, company_id)
-    company = ({"name": company_row.name} | (company_row.settings or {}) if company_row else {}) | {"id": company_id}
+    settings = (company_row.settings or {}) if company_row else {}
+    company = ({"name": company_row.name} if company_row else {}) | settings | {"id": company_id, "settings": settings}
     self_contact: dict = {}
     if company_row:
-        self_id = (company_row.settings or {}).get("self_contact_id")
+        self_id = settings.get("self_contact_id")
         if self_id:
             self_row = await session.get(Projection, (company_id, self_id))
             if self_row is not None and self_row.entity_type == "contact":
@@ -2047,6 +2103,20 @@ async def get_doc_pdf(
     doc = prepare_document_output(
         doc, company=company, self_contact=self_contact, contact=contact,
     )
+    return doc, company
+
+
+@router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
+async def get_doc_pdf(
+    entity_id: str,
+    company_id: str = Depends(get_current_company_id),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return a PDF of the document with 'Powered by Celerp' footer branding."""
+    from fastapi.responses import Response as _Resp
+    from celerp.output.pdf import generate_document_pdf
+
+    doc, company = await _output_doc(session, company_id, entity_id)
 
     # When the company shows barcodes on lines, backfill lines saved before
     # barcode stamping from their catalog items (mirror of the share view).
@@ -2075,6 +2145,53 @@ async def get_doc_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": content_disposition("inline", filename)},
     )
+
+
+async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, profile: str | None,
+                     suffix: str):
+    """An issued invoice or credit note as EN 16931 XML from ``writer``, a profile serializer's
+    rules over it when ``profile`` names one. Another type is refused naming it, then a draft, then
+    a document EN 16931 cannot state (exported)."""
+    from fastapi.responses import Response as _Resp
+    from celerp.compliance.entries import NOT_CHECKED, ask, module_name
+    from celerp.exchange.en16931 import TYPE_CODES, Unexportable, exported
+    from ui.i18n import doc_type_label
+
+    doc, company = await _output_doc(session, company_id, entity_id)
+    if doc.get("doc_type") not in TYPE_CODES:
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "exchange.err_type", type=doc_type_label(doc.get("doc_type") or "", lang="en")))
+    if doc.get("status") in UNISSUED_STATUSES:
+        raise HTTPException(status_code=409, detail=catalog_refusal("exchange.err_issue_first"))
+    try:
+        invoice = exported(doc, entity_id)
+    except Unexportable as exc:
+        raise HTTPException(status_code=422, detail=exc.detail) from exc
+    xml = writer(invoice)
+    if profile:
+        xml = ask("invoice_serializer", profile, company.get("settings"), None, {"xml": xml, "format": suffix})
+        if xml is None:
+            raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_profile", profile=profile))
+        if xml is NOT_CHECKED:
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "exchange.err_profile_failed", module=module_name("invoice_serializer", profile), profile=profile))
+    filename = f"{doc.get('ref_id') or entity_id}.{suffix}.xml".replace("/", "-").replace(" ", "_")
+    return _Resp(content=xml, media_type="application/xml",
+                 headers={"Content-Disposition": content_disposition("attachment", filename)})
+
+
+@router.get("/{entity_id}/ubl", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/ubl.xml"}, summary="Download an issued invoice or credit note as a UBL e-invoice.")
+async def get_doc_ubl(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
+                      session: AsyncSession = Depends(get_session)):
+    from celerp.exchange import ubl
+    return await _exchanged(session, company_id, entity_id, ubl.write, profile, "ubl")
+
+
+@router.get("/{entity_id}/cii", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/cii.xml"}, summary="Download an issued invoice or credit note as a CII e-invoice.")
+async def get_doc_cii(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
+                      session: AsyncSession = Depends(get_session)):
+    from celerp.exchange import cii
+    return await _exchanged(session, company_id, entity_id, cii.write, profile, "cii")
 
 
 @router.post("", summary="Create a new sales or purchasing document, such as a quotation, invoice, credit memo, purchase order or bill.", openapi_extra=_DOC_WRITE_AGENT)
@@ -2114,10 +2231,12 @@ def _attach_drawn_from(lines: list, memo_draw: MemoDraw | None) -> None:
 
 async def create_doc_record(payload: DocCreatePayload, company_id, role: str, settings: dict, user,
                             session: AsyncSession, *, commit: bool = True,
-                            memo_draw: MemoDraw | None = None, origin: str | None = None) -> dict:
+                            memo_draw: MemoDraw | None = None, origin: str | None = None,
+                            stated_taxes: list[dict] | None = None) -> dict:
     """Create a document (create_doc). ``commit=False`` leaves the transaction open, so a
     caller that creates inside a larger change keeps it atomic. Only the memo draw passes
-    *memo_draw*, the grant to add the lines it copies."""
+    *memo_draw*, the grant to add the lines it copies. Only booking a received e-invoice passes
+    *stated_taxes*, the tax it states (STATED_TAXES_FIELD), which no request may set."""
     from celerp.services import auto_je
 
     idem_key = payload.idempotency_key or str(uuid.uuid4())
@@ -2174,14 +2293,16 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     if payload.ref_id:
         ref_id = await require_number_free(session, company_id, payload.ref_id)
     else:
-        ref_id = await claim_number(session, company, draft_counter(payload.doc_type))
+        ref_id = await claim_number(session, company, draft_counter(payload.doc_type, company.settings or {}))
     entity_id = f"doc:{ref_id}"
 
     data = payload.model_dump(exclude_none=True)
     # A line whose tax is still for the user to set keeps that None, which the dump above drops.
+    # Its taxes are kept as sent, so build_line_taxes tells a field sent from one left out.
     for line, item in zip(data.get("line_items") or [], payload.line_items):
-        if item.taxes is None:
-            line["taxes"] = None
+        line["taxes"] = None if item.taxes is None else [tax.model_dump(exclude_unset=True) for tax in item.taxes]
+    if payload.shipping_taxes is not None:
+        data["shipping_taxes"] = [tax.model_dump(exclude_unset=True) for tax in payload.shipping_taxes]
     _attach_drawn_from(data.get("line_items") or [], memo_draw)
     chosen = _chosen_terms(data)
     if memo_draw is not None:
@@ -2210,12 +2331,25 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
 
     # Default issue_date to the company's today so date filters and sorting work correctly on new docs
     data.setdefault("issue_date", business_date_of(None, company.settings.get("timezone")))
+    if "prices_include_tax" not in data:
+        data["prices_include_tax"] = payload.doc_type in SALES_PRICED_DOC_TYPES and price_list_includes_tax(
+            (await get_price_config(session, company_id))[0], data.get("price_list") or _default_price_list(settings))
+    coded = any(isinstance(tax, dict) and tax.get("code_id") for li in data.get("line_items") or []
+                if isinstance(li, dict) for tax in li.get("taxes") or [])
+    build_line_taxes(data, data.get("line_items") or [], [], settings)
+    build_shipping_taxes(data, None, settings)
+    build_doc_taxes(data, None, settings)
+    if stated_taxes:
+        data[STATED_TAXES_FIELD] = stated_taxes
 
     # Compute the money from the lines and header inputs when no total is given, by the same rule
-    # every later edit applies (header discount before tax, shipping in the total).
-    if not payload.total and payload.line_items:
+    # every later edit applies (header discount before tax, shipping in the total). A line tax
+    # named by its code has no amount until this computes it, so a given total stands only when
+    # no line names one.
+    if payload.line_items and (not payload.total or coded):
         data.update(money_from_lines(data, data.get("currency", "USD")))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
+    refuse_negative_taxes(data)
 
     if contact is not None:
         data.update(await _contact_selection_values(
@@ -2223,8 +2357,8 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
             kind="doc", contact_id=payload.contact_id, contact=contact, client_values=data, chosen=chosen,
         ))
 
+    # What it owes is computed when the doc.created event is applied (apply_documents_event).
     data["amount_paid"] = 0.0
-    data["amount_outstanding"] = float(data.get("total", 0))
 
     entry = await emit_event(
         session,
@@ -2255,6 +2389,8 @@ async def patch_doc(entity_id: str, payload: DocPatch, company_id: str = Depends
     await _refuse_synced(session, company_id, entity_id)
     result = await write_doc_patch(session, company_id, role, settings, user, entity_id, payload)
     await session.commit()
+    if (change := payload.fields_changed.get("attributes")) is not None:
+        result = {**result, "field_messages": pack_field_messages("document", (change or {}).get("new") or {}, settings)}
     return result
 
 
@@ -2282,6 +2418,7 @@ async def choose_doc_funds(entity_id: str, payload: FundChoicesIn, company_id: s
     if not ({"document", "all"} & sent or payload.lines):
         raise HTTPException(status_code=422, detail=catalog_refusal("posting.fund.choice_empty"))
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.updated")
     if row.version != payload.expected_version:
         raise _stale_doc("documents.err_doc_changed")
     posted = await session.scalar(select(Projection.entity_id).where(
@@ -2421,19 +2558,22 @@ def _same_value(field: str, old, new) -> bool:
 
 
 async def write_doc_patch(session: AsyncSession, company_id, role: str, settings: dict, user, entity_id: str, payload: DocPatch,
-                          *, scan_runs: list[dict] | None = None,
+                          *, scan_runs: list[dict] | None = None, stated_taxes: list[dict] | None = None,
                           memo_draw: MemoDraw | MemoReturn | None = None, origin: str | None = None) -> dict:
     """Apply a document edit without committing, so an import can make it part of a larger unit.
-    Only the document scan passes `scan_runs`, the scan ledger no caller may patch. Only a memo
+    Only the document scan passes `scan_runs`, the scan ledger no caller may patch. Only updating
+    a draft from a received e-invoice passes `stated_taxes` (STATED_TAXES_FIELD). Only a memo
     draw and Back to memo pass `memo_draw`, the grant to add or remove the drawn lines they name."""
     from celerp.services import auto_je
 
     fields_changed = dict(payload.fields_changed)
     require_currency_code((fields_changed.get("currency") or {}).get("new"))
     _refuse_protected_fields(fields_changed)
-    refuse_malformed_input({k: (v or {}).get("new") for k, v in fields_changed.items()})
+    refuse_malformed_input({k: (v or {}).get("new") for k, v in fields_changed.items()}, taxes=False)
     if scan_runs is not None:
         fields_changed[SCAN_RUNS_FIELD] = {"new": scan_runs}
+    if stated_taxes is not None:
+        fields_changed[STATED_TAXES_FIELD] = {"new": stated_taxes}
     selecting = "contact_id" in fields_changed
     new_contact_id = str((fields_changed.get("contact_id") or {}).get("new") or "")
     if selecting and "line_items" in fields_changed:
@@ -2447,6 +2587,7 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     if (done := await _find_patch_replay(session, company_id, idem_key, "doc.updated", entity_id, digest)) is not None:
         return done
+    refuse_issued_change(row.state, "doc.updated")
     # Replacing line_items rewrites the whole array, so a writer that read an older copy would drop
     # every line change saved since. Every line writer must name the version it read, as for lists;
     # internal writers pass the version of the row they built the lines from.
@@ -2507,10 +2648,25 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
             **row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}})
     if "from_location_id" in fields_changed:
         await require_ship_from(session, company_id, (fields_changed["from_location_id"] or {}).get("new"))
+    if is_draft and isinstance(_incoming_lines, list):
+        build_line_taxes({**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}},
+                         _incoming_lines, row.state.get("line_items"), settings)
+    if is_draft and ("shipping_taxes" in fields_changed
+                     or ("shipping" in fields_changed and row.state.get("shipping_taxes") is None)):
+        _charged = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
+        build_shipping_taxes(_charged, row.state, settings)
+        if _charged.get("shipping_taxes") is not None:
+            fields_changed["shipping_taxes"] = {"new": _charged["shipping_taxes"]}
+    if is_draft and "doc_taxes" in fields_changed:
+        _charged = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
+        build_doc_taxes(_charged, row.state, settings)
+        fields_changed["doc_taxes"] = {**fields_changed["doc_taxes"], "new": _charged["doc_taxes"]}
+    refuse_malformed_taxes({k: (v or {}).get("new") for k, v in fields_changed.items()})
     # Taxes change only on a draft; a finalized document's line edits leave them as posted.
-    if is_draft and {"doc_type", "doc_taxes", "line_items", "tax_rate"} & fields_changed.keys():
+    if is_draft and {"doc_type", "doc_taxes", "shipping_taxes", "line_items", "tax_rate", "tax"} & fields_changed.keys():
         _taxed = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
         auto_je.refuse_misplaced_tax(settings, _taxed.get("doc_type"), _taxed, _taxed.get("line_items") or [])
+        refuse_negative_taxes(_taxed)
     await free_patched_numbers(session, company_id, entity_id, fields_changed)
     # Validate issue/due date ordering against the merged resulting state
     patch_flat = {k: v.get("new") for k, v in fields_changed.items() if v.get("new") is not None}
@@ -2672,9 +2828,10 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
     # close: without it, send and close both read a non-closed memo unlocked and
     # both commit, letting doc.sent silently un-close the memo the close settled.
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.sent")
     key, digest = _operation("send", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.sent",
-                                   entity_id=entity_id, digest=digest)) is not None:
+                                   entity_id=entity_id, digest=digest, with_event_id=True)) is not None:
         return row, None, done
     if row.state.get("status") == "void":
         raise HTTPException(status_code=409, detail=t("documents.err_send_void"))
@@ -2688,10 +2845,17 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
         raise HTTPException(status_code=409, detail=t("documents.err_send_type"))
     if row.state.get("status") == "draft":  # sending a draft issues it
         refuse_unset_line_tax(row.state["line_items"])
+    result = {}
+    facts = row.state.get("legal_facts") or {}
+    if facts.get("operation") and not facts.get("issuing"):
+        from celerp_docs.statutory import EINVOICE, open_delivery  # noqa: PLC0415 (statutory imports routes)
+        if payload.sent_via == EINVOICE and (
+                delivery := await open_delivery(session, company_id, entity_id, facts, user.id)):
+            result["delivery"] = delivery
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type="doc.sent",
         data=payload.model_dump(exclude_none=True), actor_id=user.id, location_id=None, source=source,
-        idempotency_key=key, metadata_={"request": digest},
+        idempotency_key=key, metadata_={"request": digest, **({"result": result} if result else {})},
     )
 
     return row, entry, None
@@ -2715,16 +2879,18 @@ async def doc_email(session: AsyncSession, company_id, entity_id: str, state: di
     pay_url = (await send_pay_url(session, company_id, entity_id)
                if doc_type in ("invoice", "proforma") and amount_due > 0 else None)
     doc_number = state.get("ref_id") or entity_id.split(":")[-1][:8].upper()
-    type_label = doc_type_label(doc_type or "document")
     company_row = await session.get(Company, company_id)
+    lang = document_language(state, await _doc_contact_state(session, company_id, state),
+                             (company_row.settings or {}) if company_row else {})
+    type_label = doc_type_label(doc_type or "document", lang=lang)
     sender_name = company_row.name if company_row else "Your supplier"
     body_html, body_text = compose_doc_email(
-        doc_type_label=type_label, doc_number=doc_number, sender_name=sender_name,
-        contact_name=state.get("contact_name") or "there", total=state.get("total", 0),
-        currency=state.get("currency", "USD"), message=message, view_url=view_url, pay_url=pay_url,
-        amount_due=amount_due,
+        doc_type_label=type_label, doc_number=doc_number, contact_name=state.get("contact_name"),
+        total=state.get("total", 0), currency=state.get("currency", "USD"), message=message,
+        view_url=view_url, pay_url=pay_url, amount_due=amount_due, lang=lang,
     )
-    return {"to": sent_to, "subject": (subject or "").strip() or f"{type_label} #{doc_number} from {sender_name}",
+    return {"to": sent_to, "subject": (subject or "").strip() or t(
+                "documents.email_subject", lang=lang, type=type_label, number=doc_number, company=sender_name),
             "body_html": body_html, "body_text": body_text,
             "reply_to": await _sender_reply_to(session, company_id, user),
             "from_name": sender_name, "cc": cc, "bcc": bcc}
@@ -2750,7 +2916,7 @@ async def send_doc(entity_id: str, payload: DocSendBody, company_id: str = Depen
             payable=row.state.get("doc_type") in ("invoice", "proforma"), **email,
         )
 
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **(entry.metadata_ or {}).get("result", {})}
 
 
 async def _refuse_unsellable_lots(session, company_id, entity_id: str, state: dict) -> None:
@@ -2969,6 +3135,17 @@ async def finalize_document(
         raise HTTPException(status_code=409, detail=t("documents.err_finalize_void"))
     if row.state.get("finalized"):
         return {"event_id": None, "already_finalized": True}
+    # A governed issue already sent to the tax authority is not issued again: while it is
+    # sending the answer names its operation; accepted but not posted, only the posting runs.
+    statutory_facts = row.state.get("legal_facts") or {}
+    if statutory_facts.get("issuing"):
+        return {"issuing": statutory_facts["issuing"]}
+    if statutory_facts.get("posting_refused"):
+        from celerp_docs.statutory import post_accepted  # noqa: PLC0415
+        result = await post_accepted(session, statutory_facts["operation"])
+        if commit:
+            await session.commit()
+        return result
     settings = (_company.settings or {}) if _company else {}
     lines = row.state.get("line_items") or []
     if not lines:
@@ -2983,22 +3160,23 @@ async def finalize_document(
     if row.state.get("doc_type") == "invoice":
         await _refuse_unsellable_lots(session, company_id, entity_id, row.state)
         await _refuse_unfillable_invoice_lines(session, company_id, entity_id, row.state, settings)
-        shared_lots = await _shared_lots(session, company_id, entity_id, row.state)
-    else:
-        shared_lots = []
 
     # Snapshot scalar values early — avoids ORM lazy-load issues after multiple flush() calls.
     _initial_doc_state = dict(row.state)
     _user_id = user.id  # Capture before flushes may expire session objects
     doc_type = _initial_doc_state.get("doc_type", "")
     finalize_data: dict = {}
-    event_type = "doc.finalized"
 
     _base_currency = (_company.settings.get("currency", "USD") if _company else "USD")
     # Locked, so the invoice's currency is checked as its last writer left it.
     _cn_invoice = await credit_note_original(session, company_id, _initial_doc_state, for_update=True)
     _cn_invoice_state = dict(_cn_invoice.state) if _cn_invoice is not None else None
     _scn_bill = await supplier_credit_original(session, company_id, _initial_doc_state, for_update=True)
+    if _scn_bill is not None and _scn_bill.state.get("legacy_wht_entry"):
+        # The bill still posts its withholding as before tax codes, so the note cannot mirror it.
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "tax.withholding_correction_first", bill=_scn_bill.state.get("doc_number") or _scn_bill.state.get("ref_id")
+            or _scn_bill.entity_id.removeprefix("doc:")))
     if doc_type == "debit_note" and any(
             auto_je.bill_line_kind(li) == "stock" for li in _initial_doc_state.get("line_items") or []):
         # Goods sent back leave stock through the bill's return, which takes them off their
@@ -3007,21 +3185,35 @@ async def finalize_document(
             "debit_note.stock_line",
             "Goods on this line are in stock. Use Return items on the bill so they leave stock; a vendor "
             "credit memo adjusts a price or a charge only."))
+    # A governed issue (under a tax authority obligation) is held before a number is claimed by
+    # every refusal it could meet, its own checks first and the posting's after.
+    _day = document_day(_initial_doc_state.get("issue_date"), settings)
+    _later = [("credit_note_currency", lambda: credit_note_currency(
+        _cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
+        _initial_doc_state.get("conversion_rate")))] if doc_type == "credit_note" and _cn_invoice_state else []
+    if refused := await pre_issue_refusal(session, _company, entity_id, _initial_doc_state, _day, _later,
+                                          branch_numbered(settings, doc_type)):
+        raise HTTPException(status_code=409, detail=refused)
 
-    # Invoices: assign real INV number on finalize, preserving PF ref.
-    # On re-finalize (after revert-to-draft) the doc already holds the INV ref
-    # and the original source_proforma_ref — reuse both so no counter slot is wasted
+    # A type whose drafts are numbered from another counter (draft_counter: invoices, and credit
+    # notes under an obligation) takes its own number at finalize, dated by the document and in
+    # its branch's series, keeping the draft number as source_proforma_ref.
+    # On re-finalize (after revert-to-draft) the doc already holds its own number
+    # and the original source_proforma_ref; reuse both so no counter slot is wasted
     # and the proforma link stays intact.
-    if doc_type == "invoice":
-        existing_inv_ref = _initial_doc_state.get("ref_id", "")
+    if draft_counter(doc_type, settings) != doc_type:
+        existing_ref = _initial_doc_state.get("ref_id", "")
         is_re_finalize = bool(_initial_doc_state.get("revert_count", 0))
-        if is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-"):
-            # Reuse existing INV ref; keep existing source_proforma_ref untouched.
-            finalize_data["ref_id"] = existing_inv_ref
+        if is_re_finalize and existing_ref and not existing_ref.startswith("PF-"):
+            # Reuse the existing number; keep existing source_proforma_ref untouched.
+            finalize_data["ref_id"] = existing_ref
         else:
-            inv_ref = await claim_number(session, _company, "invoice")
-            finalize_data["ref_id"] = inv_ref
-            finalize_data["source_proforma_ref"] = existing_inv_ref
+            try:
+                finalize_data["ref_id"] = await claim_number(
+                    session, _company, doc_type, _day, doc_branch(settings, _initial_doc_state))
+            except CalendarError as e:
+                raise HTTPException(status_code=422, detail=e.detail) from e
+            finalize_data["source_proforma_ref"] = existing_ref
             await session.flush()
 
     # Purchase Orders: "Convert to Bill" - assign BILL number, change doc_type
@@ -3030,7 +3222,6 @@ async def finalize_document(
         finalize_data["ref_id"] = bill_ref
         finalize_data["source_po_ref"] = _initial_doc_state.get("ref_id") or _initial_doc_state.get("doc_number") or ""
         finalize_data["doc_type"] = "bill"
-        event_type = "doc.converted_to_bill"
         await session.flush()
 
     # Bills with only non-stock line items skip receiving and go straight to awaiting_payment.
@@ -3039,7 +3230,49 @@ async def finalize_document(
         _has_stock = any(auto_je.bill_line_kind(li) == "stock" for li in _line_items)
         if not _has_stock:
             finalize_data["skip_receiving"] = True
+    # Every issued document keeps its lines' item codes as they are at Issue, and its language.
+    finalize_data.update(await customs_snapshot(session, company_id, lines))
+    _contact = await _doc_contact_state(session, company_id, _initial_doc_state)
+    finalize_data["document_language"] = document_language(_initial_doc_state, _contact, settings)
+    if governs(settings, doc_type, _day):
+        finalize_data["legal_facts"] = await legal_facts(
+            session, _company, _initial_doc_state, _contact, _day, finalize_data["document_language"],
+            finalize_data.get("ref_id") or _initial_doc_state.get("ref_id") or "")
 
+    if facts := finalize_data.get("legal_facts"):
+        from celerp_docs.statutory import open_issue  # noqa: PLC0415 (statutory imports routes)
+        if operation := await open_issue(session, _company, entity_id, facts, finalize_data, series_key(
+                settings, doc_type, doc_branch(settings, _initial_doc_state)), _user_id):
+            if commit:
+                await session.commit()
+            return {"issuing": operation}
+    result = await complete_finalize(session, company_id, entity_id, _user_id, finalize_data)
+    if commit:
+        await session.commit()
+    return result
+
+
+async def complete_finalize(session: AsyncSession, company_id, entity_id: str, actor_id, finalize_data: dict) -> dict:
+    """The posting of an issue under the caller's company lock: the finalize event, the modules'
+    finalize hooks and what the document books (journal entries, memo lots sold, credit
+    settled). finalize_document runs it at once; a governed issue sent to the tax authority runs
+    it once the authority accepts (celerp_docs.statutory). ``{"event_id", "shared_lots"}``."""
+    from celerp.services import auto_je
+
+    row = await _get_doc(session, company_id, entity_id, for_update=True)
+    _initial_doc_state = dict(row.state)
+    _user_id = actor_id
+    doc_type = _initial_doc_state.get("doc_type", "")
+    # The stored document names its own finalize event, so no caller can write another event
+    # through here: a purchase order becomes a bill, every other document is finalized.
+    event_type = "doc.converted_to_bill" if doc_type == "purchase_order" else "doc.finalized"
+    _company = await session.get(Company, uuid.UUID(str(company_id)))
+    _base_currency = ((_company.settings or {}).get("currency", "USD") if _company else "USD")
+    shared_lots = (await _shared_lots(session, company_id, entity_id, _initial_doc_state)
+                   if doc_type == "invoice" else [])
+    _cn_invoice = await credit_note_original(session, company_id, _initial_doc_state, for_update=True)
+    _cn_invoice_state = dict(_cn_invoice.state) if _cn_invoice is not None else None
+    _scn_bill = await supplier_credit_original(session, company_id, _initial_doc_state, for_update=True)
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type=event_type,
         data=finalize_data,
@@ -3111,14 +3344,12 @@ async def finalize_document(
         if _scn_bill is not None:
             # A note against a bill settles it at once, as far as the bill still owes: the
             # same paired application a user makes by hand.
-            amount = min(to_decimal(_initial_doc_state.get("total") or 0), _payable_balance(_scn_bill.state))
+            amount = min(amount_due(_initial_doc_state), _payable_balance(_scn_bill.state))
             if amount > 0:
                 await apply_credit_note(
                     session, company_id, entity_id, _scn_bill.entity_id, to_stored_float(amount),
                     payment_date=_initial_doc_state.get("issue_date"), actor_id=_user_id, source="api",
                     idempotency_key=_step_key(str(entry.id), "apply"))
-    if commit:
-        await session.commit()
     return {"event_id": entry.id, "shared_lots": shared_lots}
 
 
@@ -3136,7 +3367,12 @@ async def finalize_doc(
 
 async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, user,
                         session: AsyncSession, *, commit: bool = True,
-                        role: str | None = None, settings: dict | None = None) -> dict:
+                        role: str | None = None, settings: dict | None = None,
+                        statutory_operation_id: str | None = None) -> dict:
+    """Void a finalized document. An issued governed document goes through a statutory void
+    operation first (celerp_docs.statutory.open_void): while the tax authority is asked to
+    cancel it the answer is ``{"cancelling": operation_id}`` and the document stays issued;
+    the authority's cancellation voids it here with ``statutory_operation_id``."""
     from celerp.services import auto_je
 
     preview = await _get_doc(session, company_id, entity_id)
@@ -3216,14 +3452,29 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
             raise HTTPException(status_code=403, detail=t("acct.not_authorized"))
         assert_role_permission(settings, role, "fulfill_documents")
         await _undo_supplier_return(session, company_id, user.id, entity_id, row.state)
+    facts = row.state.get("legal_facts") or {}
+    if statutory_operation_id is None and facts.get("operation") and not facts.get("issuing"):
+        from celerp_docs.statutory import open_void  # noqa: PLC0415 (statutory imports routes)
+        statutory_operation_id, cancelling = await open_void(session, company_id, entity_id, facts,
+                                                             payload.reason, user.id)
+        if cancelling:
+            if commit:
+                await session.commit()
+            return {"cancelling": statutory_operation_id}
     event_data = payload.model_dump(exclude_none=True)
     event_data["pre_void_status"] = current_status
+    if statutory_operation_id is not None:
+        event_data["statutory_operation_id"] = statutory_operation_id
     # Reverse the recognition JEs before the doc goes void, symmetric with unvoid's
     # batch restore: leaving them posted would double-count once unvoid re-posts.
     # Voiding first also surfaces a locked-period refusal before anything else
     # mutates, mirroring the revert-to-draft ordering.
     await auto_je.void_for_doc_voided(session, company_id=company_id, user_id=user.id, doc_id=entity_id,
                                       goods_movements=moves)
+    # A document of a locked period stays there, as its entries do; the day their reversal
+    # posts on is where its tax returns carry the decrease.
+    if reversed_on := await correction_day(session, company_id, row.state.get("issue_date")):
+        event_data["reversed_on"] = reversed_on
     reopened, _ = await _return_to_source_memo(session, company_id=company_id, uid=user.id, owner=row)
     await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     entry = await emit_event(
@@ -3340,6 +3591,9 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
             metadata={"source_credit_note": cn_id, "credit_note_effect": "reduced" if taking else "restored",
                       "credit_amount": to_stored_float(amount)})
     await session.refresh(invoice)
+    from celerp.services import auto_je
+    await auto_je.settle_cash_basis(session, company_id, user_id, [invoice.entity_id, cn_id],
+                                   cn_now.get("issue_date") if taking else None)
 
 
 def credit_note_currency(invoice_state: dict, base_currency: str, currency, rate) -> dict:
@@ -3671,7 +3925,7 @@ async def settle_imported_credit(session, company_id, user_id, entity_id: str, d
         def money(state, key):
             return round_money(to_decimal(state.get(key) or 0), currency)
 
-        claimed = max(Decimal(0), money(note, "total") - money(note, "amount_paid")
+        claimed = max(Decimal(0), round_money(amount_due(note), currency) - money(note, "amount_paid")
                       - money(note, "amount_outstanding") - money(note, "credited"))
         if inv.get("status") in (None, "draft", "void"):
             if claimed > 0 and cn_id == entity_id and note.get("import_treatment") != OPENING_BALANCES:
@@ -3684,7 +3938,7 @@ async def settle_imported_credit(session, company_id, user_id, entity_id: str, d
             continue
         if claimed <= 0:
             continue
-        settled = min(claimed, max(Decimal(0), money(inv, "total") - money(inv, "amount_paid")
+        settled = min(claimed, max(Decimal(0), round_money(amount_due(inv), currency) - money(inv, "amount_paid")
                                    - money(inv, "amount_outstanding") - money(inv, "credited")))
         metadata = {"source_credit_note": cn_id, "credit_note_effect": "reduced",
                     "credit_amount": to_stored_float(settled), "imported": True}
@@ -3857,6 +4111,7 @@ async def set_memo_tax_rate(
         # Company, then the memo: the order every writer of these rows takes.
         await locked_company(session, company_id)
     row = await _get_doc(session, company_id, entity_id, for_update=not body.dry_run)
+    refuse_issued_change(row.state, "doc.updated")
     key, digest = _operation("memo-tax-rate", entity_id, body)
     if not body.dry_run and (done := await _earlier_run(session, company_id, key, event_type="doc.updated",
                                                        entity_id=entity_id, digest=digest,
@@ -4026,6 +4281,7 @@ async def revert_doc_to_draft(entity_id: str, payload: DocRevertBody, company_id
     # The company lock comes before the document's: restoring a purchase order's number checks it.
     await lock_company(session, company_id)
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.reverted_to_draft")
     key, digest = _operation("revert-to-draft", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.reverted_to_draft",
                                    entity_id=entity_id, digest=digest)) is not None:
@@ -4122,6 +4378,7 @@ async def renumber_doc(
     """
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     state = row.state
+    refuse_issued_change(state, "doc.renumbered")
     if state.get("status") == "void":
         raise HTTPException(status_code=409, detail=t("documents.err_renumber_void"))
 
@@ -4330,6 +4587,8 @@ async def bulk_delete_drafts(
     drafts = [row for eid in dict.fromkeys(ids)
               if (row := rows.get(eid)) is not None and row.entity_type == "doc" and row.state.get("status") == "draft"]
 
+    for row in drafts:
+        refuse_issued_change(row.state, "doc.deleted")
     posted = [row.state.get("ref_id") or row.state.get("doc_number") or row.entity_id
               for row in drafts
               if await _posted_journal_entries(session, company_id, row.entity_id)]
@@ -4354,6 +4613,7 @@ async def bulk_delete_drafts(
 @router.delete("/{entity_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Delete a draft document.")
 async def delete_doc(entity_id: str, company_id: str = Depends(get_current_company_id), _: None = require_permission("delete_documents"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.deleted")
     if row.state.get("status") != "draft":
         raise HTTPException(status_code=409, detail=t("documents.err_delete_not_draft"))
     entries = await _posted_journal_entries(session, company_id, entity_id)
@@ -4485,6 +4745,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         replay.was_deduped = True
         return replay, float((replay.data or {}).get("amount") or 0)
     doc_state = dict(row.state)
+    refuse_issued_change(doc_state, "doc.payment.received")
     # Before every status check, so a memo in any payable or paid status says why.
     if drawn := await _drawn_on(session, company_id, doc_state):
         memo = _ref(row)
@@ -4524,6 +4785,21 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
             detail=catalog_refusal("documents.err_payment_too_much", amount=to_stored_float(amount_d),
                      outstanding=to_stored_float(outstanding_d)),
         )
+    withheld_d = Decimal(0)
+    if body.get("withheld"):
+        _settings = (await session.get(Company, company_id)).settings or {}
+        body["withheld"] = payment_withheld(
+            doc_state, body["withheld"], _date.fromisoformat(body["payment_date"]), _settings)
+        withheld_d = sum((to_decimal(w["amount"]) for w in body["withheld"]), Decimal(0))
+        if amount_d + withheld_d > outstanding_d:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_too_much", amount=to_stored_float(amount_d),
+                withheld=to_stored_float(withheld_d), gross=to_stored_float(amount_d + withheld_d),
+                outstanding=to_stored_float(outstanding_d)))
+        # The payment settles the gross: the cash and what the payer kept back for the authority.
+        amount_d += withheld_d
+    else:
+        body.pop("withheld", None)
     amount = to_stored_float(amount_d)
     body["amount"] = amount
     allocation = _fund_allocation(body.get("fund_allocation"), amount_d, doc_currency)
@@ -4582,7 +4858,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         bank_account_code=bank_code, doc_type=doc_state.get("doc_type", "invoice"),
         payment_date=body["payment_date"],
         base_currency=books.base_currency, doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
-        fund_allocation=allocation,
+        fund_allocation=allocation, withheld=to_stored_float(withheld_d),
     )
     from celerp.modules.slots import fire_lifecycle
     await fire_lifecycle(
@@ -4650,9 +4926,17 @@ class RefundBody(BaseModel):
     _real_date = field_validator("payment_date")(_calendar_date)
 
 
+def _withheld_of(payment: dict, currency: str) -> Decimal:
+    """The tax the payer withheld from a payment (payment_withheld): part of its ``amount``
+    that went to the tax authority, never through the bank."""
+    return sum((round_money(w.get("amount") or 0, currency) for w in payment.get("withheld") or []), Decimal(0))
+
+
 def _refundable(payment: dict, currency: str):
-    """What is left of a payment to give back."""
-    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
+    """What is left of a payment's cash to give back: the tax withheld from it never came
+    through the bank."""
+    return (round_money(payment.get("amount") or 0, currency) - _withheld_of(payment, currency)
+            - round_money(payment.get("refunded") or 0, currency))
 
 
 @dataclass(frozen=True)
@@ -4845,6 +5129,7 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
         entries=[{**e, "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0} for e in lines],
         metadata_={"trigger": "doc.payment.refund_reversed", "doc_id": entity_id, "payment_index": index},
     )
+    await auto_je.settle_cash_basis(session, company_id, actor_id, [entity_id], reversal_date)
     return entry
 
 
@@ -4946,7 +5231,7 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
             bank_account_code=books.bank_account, doc_type=doc_type,
             refund_date=payload.refund_date, base_currency=books.base_currency,
             doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
-            already_given_back=given_back,
+            already_given_back=given_back, withheld=bool(payment.get("withheld")),
         )
         if doc_type == "credit_note":
             await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=user.id,
@@ -5048,6 +5333,7 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
         if _app_idx is not None:
             await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=user.id,
                                                         doc_id=_cn_id, payment_index=_app_idx)
+        await auto_je.settle_cash_basis(session, company_id, user.id, [_inv_id, _cn_id], payload.refund_date)
 
     await session.commit()
     return {"event_id": entry.id}
@@ -5208,11 +5494,15 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
             amount=to_stored_float(_refundable(payment, str(row.state.get("currency") or "USD").upper())),
             bank_account_code=imported_books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
             refund_date=payment.get("payment_date"), base_currency=imported_books.base_currency,
-            doc_rate=imported_books.doc_rate, settlement_rate=imported_books.settlement_rate)
+            doc_rate=imported_books.doc_rate, settlement_rate=imported_books.settlement_rate,
+            withheld=bool(payment.get("withheld")))
     if row.state.get("doc_type") == "credit_note":
         await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=actor_id,
                                                     doc_id=entity_id, payment_index=payment_index)
 
+    await auto_je.settle_cash_basis(
+        session, company_id, actor_id,
+        [entity_id, payment.get("source_doc_id") or payment.get("target_doc_id")], payment.get("payment_date"))
     await return_unmatched(session, company_id, entity_id, payment.get("reference"))
     return {"event_id": entry.id}
 
@@ -8386,7 +8676,7 @@ async def convert_doc(entity_id: str, payload: DocConvertBody | None = None, com
         valid_until = state.get("valid_until")
         if valid_until and valid_until < business_date_of(None, (company.settings or {}).get("timezone")):
             raise HTTPException(status_code=409, detail=t("documents.err_quote_expired"))
-        ref = await claim_number(session, company, draft_counter("invoice"))
+        ref = await claim_number(session, company, draft_counter("invoice", company.settings or {}))
         new_doc_id = f"doc:{ref}"
         # The invoice is a new draft conversion of the quotation (record_copy), its money worked out
         # from its lines and the quoted money inputs as for any document created.
@@ -9366,7 +9656,9 @@ async def get_list(
     row = await _get_list(session, company_id, entity_id)
     state = await _fill_list_issue_date(session, company_id, entity_id, row.state)
     return shown_state(state) | {"id": row.entity_id, "version": row.version,
-                    "line_holds": await _line_holds(session, company_id, entity_id)}
+                    "line_holds": await _line_holds(session, company_id, entity_id),
+                    "document_language": document_language(state, await _doc_contact_state(session, company_id, state),
+                                                           await current_settings(session, company_id))}
 
 
 _PAGE_LIMIT_MAX = 100
@@ -9772,10 +10064,15 @@ async def _reprice_catalog_lines(
     return updated_lines, repriced, skipped, effective_currency
 
 
-_CONTACT_SNAPSHOT_FIELDS: tuple[str, ...] = tuple(contact_snapshot({}))
+_CONTACT_SNAPSHOT_FIELDS: tuple[str, ...] = tuple(contact_snapshot({}, {}, _date.min))
 
 
-CHOSEN_TERMS: tuple[str, ...] = ("currency", "price_list", "payment_terms", "due_date")
+CHOSEN_TERMS: tuple[str, ...] = ("currency", "price_list", "payment_terms", "due_date", "prices_include_tax")
+
+
+def _default_price_list(settings: dict) -> str:
+    """The price list a sales document is on when neither its caller nor its contact names one."""
+    return settings.get("default_price_list") or DEFAULT_PRICE_LIST_NAME
 
 
 def _chosen_terms(values: dict) -> frozenset[str]:
@@ -9855,7 +10152,8 @@ async def _contact_selection_values(
 
     cstate = contact.state or {}
     _assert_contact_side(cstate, kind, state)
-    values.update(contact_snapshot(cstate))
+    day = document_day(client_values.get("issue_date") or state.get("issue_date"), settings)
+    values.update(contact_snapshot(cstate, settings, day))
     if kind == "doc" and "payment_terms" in chosen:
         values["payment_terms"] = state.get("payment_terms")
     elif kind == "doc":
@@ -9891,7 +10189,7 @@ async def _contact_selection_values(
     if priced and "price_list" in chosen:
         _assert_reprice_access(settings, role, state.get("price_list") or "")
     elif priced:
-        price_list = cstate.get("price_list") or settings.get("default_price_list") or DEFAULT_PRICE_LIST_NAME
+        price_list = cstate.get("price_list") or _default_price_list(settings)
         _assert_reprice_access(settings, role, price_list)
         stored_lines = list(state.get("line_items") or [])
         lines, _repriced, _skipped, currency = await _reprice_catalog_lines(
@@ -9902,6 +10200,9 @@ async def _contact_selection_values(
         )
         values["price_list"] = price_list
         values["line_items"] = lines
+        if kind == "doc" and "prices_include_tax" not in chosen:
+            values["prices_include_tax"] = price_list_includes_tax(
+                (await get_price_config(session, company_id))[0], price_list)
     if kind == "doc" and (lines is not None or "currency" in values):
         merged = {**state, **values}
         values.update(document_money(merged, merged.get("line_items") or [], currency, keep_unrated_tax=True,
@@ -9933,6 +10234,7 @@ async def reprice_doc(
     if replay is not None:
         return _reprice_replay_result(
             replay, entity_id=entity_id, event_type="doc.updated", payload=payload)
+    refuse_issued_change(row.state, "doc.updated")
     if row.state.get("status") != "draft":
         raise HTTPException(status_code=409, detail=t("documents.err_reprice_not_draft"))
     if row.version != payload.expected_version:
@@ -10472,7 +10774,7 @@ async def convert_list(
     # document keeps the line ids): it is re-stamped to the new document first, so it is
     # its own when it is created; the create then refuses a line reserved elsewhere or a draft.
     to_transfer = await _held_lots(session, company_id, entity_id)
-    ref = await claim_number(session, company, draft_counter(payload.target_type))
+    ref = await claim_number(session, company, draft_counter(payload.target_type, company.settings or {}))
     new_doc_id = f"doc:{ref}"
     # The document is a conversion of the list (record_copy), its money worked out from its lines and
     # the quoted money inputs by the document rule (money_from_lines), as for any document created.
@@ -12498,7 +12800,7 @@ async def _write_draw(session, company_id, role: str, settings: dict, user, comp
     memo = memo_row.state
     draw_id = _step_key(key, "lines_invoiced")
     if target is None:
-        doc_number = await claim_number(session, company, draft_counter("invoice"))
+        doc_number = await claim_number(session, company, draft_counter("invoice", company.settings or {}))
         invoice_id = f"doc:{doc_number}"
     else:
         invoice_id, doc_number = target.entity_id, _ref(target)
@@ -14605,7 +14907,8 @@ def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
 def _scan_doc_line(lot: Projection, quantity, priced: bool, price_list: str, currency: str | None,
                    price_config: tuple[list[dict], str, str], line_taxes: list[dict] | None) -> dict:
     """A new document line for a scanned lot: the scan line, how a purchase receives it, the item's
-    customs fields and the taxes a new line takes (default_line_taxes; None leaves them to the user)."""
+    customs fields and the taxes a new line for its item takes (item_line_taxes; None leaves them to
+    the user)."""
     st = lot.state or {}
     line = _scan_line(lot, quantity, priced=priced, price_list=price_list, currency=currency,
                       price_config=price_config)
@@ -14646,7 +14949,8 @@ async def scan_doc(
     priced = sb.priced and (not is_cost_list_name(price_list) or role_has_permission(settings, role, "view_inventory_costs"))
     legacy = await converted_from_memo(session, company_id, entity_id, state)
     currency = state.get("currency")
-    line_taxes = default_line_taxes(side_taxes(settings, doc_type), doc_type, doc=state)
+    taxes, tax_on = side_taxes(settings, doc_type), tax_day(state, settings.get("timezone"))
+    component = await line_tax_component(session, company_id, settings, state.get("contact_id"), doc_type)
     existing = [dict(l) for l in (state.get("line_items") or [])]
     known = line_id_counts(existing)
 
@@ -14663,7 +14967,9 @@ async def scan_doc(
     lines = [dict(l) for l in existing]
     results, failed = await _apply_scan_run(
         session, company_id, entity_id, state, lines, codes, sb, settings, noun="this document",
-        build=lambda lot, quantity: _scan_doc_line(lot, quantity, priced, price_list, currency, price_config, line_taxes),
+        build=lambda lot, quantity: _scan_doc_line(lot, quantity, priced, price_list, currency, price_config,
+                                                   item_line_taxes(lot.state or {}, taxes, doc_type, tax_on, doc=state,
+                                                                   component=component)),
         admit=admit)
     scanned = len(results) - len(failed)
     version = row.version
@@ -15394,17 +15700,19 @@ async def send_list(
         ref = row.state.get("ref_id") or entity_id.split(":")[-1]
         company_row = await session.get(Company, company_id)
         sender = company_row.name if company_row else "Your supplier"
-        contact = row.state.get("contact_name") or "there"
-        subject = (payload.subject or "").strip() or f"Quotation #{ref} from {sender}"
+        lang = document_language(row.state, await _doc_contact_state(session, company_id, row.state),
+                                 (company_row.settings or {}) if company_row else {})
+        label = doc_type_label("list", lang=lang)
+        subject = (payload.subject or "").strip() or t(
+            "documents.email_subject", lang=lang, type=label, number=ref, company=sender)
         html, text = compose_doc_email(
-            doc_type_label="Quotation", doc_number=ref, sender_name=sender,
-            contact_name=contact, total=row.state.get("total", 0),
-            currency=row.state.get("currency", "USD"),
-            message=payload.message, view_url=view_url,
+            doc_type_label=label, doc_number=ref, contact_name=row.state.get("contact_name"),
+            total=row.state.get("total", 0),
+            currency=row.state.get("currency", "USD"), message=payload.message, view_url=view_url, lang=lang,
         )
         reply_to = await _sender_reply_to(session, company_id, user)
         _email_with_receipt(
-            company_id, f"Quotation #{ref}", payload.sent_to, f"/lists/{entity_id}",
+            company_id, f"{doc_type_label('list')} #{ref}", payload.sent_to, f"/lists/{entity_id}",
             to=payload.sent_to, subject=subject, body_html=html, body_text=text,
             reply_to=reply_to, from_name=sender, cc=payload.cc or "", bcc=payload.bcc or "")
     return {"ok": True}

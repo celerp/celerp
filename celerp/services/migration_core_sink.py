@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.engine import find_event_by_idempotency
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.results import ImportOutcome, RecordOutcome, keyed_reason
@@ -41,7 +41,7 @@ from celerp.importers.sinks import (
     SinkError,
 )
 from celerp.models.company import Company, Location, User
-from celerp.tax_regimes import with_taxes
+from celerp.tax_regimes import tax_name_key, with_taxes
 from celerp.models.migration import MigrationCleanupTask, MigrationEntityMap
 from celerp.models.projections import Projection
 from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, item_file_role, store_file
@@ -311,21 +311,31 @@ def _apply_company_profile(company: Company, profile: CIFCompanyProfile) -> dict
 
 
 def _apply_tax_code(company: Company, tax: CIFTaxCode) -> dict | None:
-    if tax.inclusive:
-        return catalog_refusal("migration.record.tax_inclusive", name=tax.name)
+    """Add an imported tax code to the company's tax list with its category and side. A code
+    already there by name is the same code when one of its rate versions has the imported rate,
+    whichever dates it covers: a source states a code at one rate, and a migrated history reaches
+    back past rate changes."""
+    if tax.category is None:
+        return catalog_refusal("migration.record.tax_no_category", name=tax.name, type=tax.source_tax_type)
     rate = float(tax.rate_percent)
     settings = dict(company.settings or {})
     taxes = list(settings.get("taxes") or [])
     for existing in taxes:
-        if str(existing.get("name", "")).strip().lower() == tax.name.strip().lower():
-            if float(existing.get("rate") or 0) != rate:
+        if tax_name_key(existing["name"]) == tax_name_key(tax.name):
+            if all(float(version["rate"]) != rate for version in existing.get("versions") or []):
                 return catalog_refusal("migration.record.tax_rate_differs", name=tax.name)
             return None
     taxes.append({
-        "name": tax.name, "rate": rate, "tax_type": "purchase" if rate < 0 else "both", "is_default": False,
-        "description": "", "is_compound": False, "default_order": 0,
+        "name": tax.name, "rate": rate, "tax_type": tax.tax_type, "category": tax.category,
+        "component": tax.component, "withholding_point": "document" if tax.category == "withholding" else None,
+        "is_default": False, "description": "", "is_compound": False, "default_order": 0,
     })
-    company.settings = with_taxes(settings, taxes)
+    try:
+        company.settings = with_taxes(settings, "sales", taxes)
+    except Refused as exc:
+        return exc.detail
+    except ValueError:
+        return catalog_refusal("migration.record.tax_invalid", name=tax.name, rate=rate)
     return None
 
 

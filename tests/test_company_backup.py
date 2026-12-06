@@ -21,6 +21,7 @@ import uuid
 import warnings
 import zipfile
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -184,6 +185,7 @@ async def _bk_seed_portable(engine, cid, marker: str) -> None:
     from celerp_labels.models import LabelTemplate
 
     from celerp.models.company import WorkCenter
+    from celerp.models.compliance import ComplianceRecordRow
     async with maker(engine)() as s:
         loc = await s.scalar(text("SELECT id FROM locations WHERE company_id = :c LIMIT 1"), {"c": cid})
         s.add(Account(company_id=cid, code="1111", name=f"{marker} cash", account_type="asset"))
@@ -203,6 +205,9 @@ async def _bk_seed_portable(engine, cid, marker: str) -> None:
         s.add(LabelTemplate(company_id=cid, name=f"{marker} label", fields=[{"key": "name"}]))
         await s.flush()
         s.add(WorkCenter(company_id=cid, name=f"{marker} bench", wip_location_id=loc, is_default=True))
+        s.add(ComplianceRecordRow(company_id=cid, kind="approval", module="celerp_l10n_zzph", module_version="0.1.0",
+                                  body='{"module_version": "0.1.0"}', reference=f"{marker[:20]}-ref",
+                                  created_at=datetime(2026, 1, 15, tzinfo=timezone.utc)))
         await s.commit()
 
 
@@ -952,7 +957,7 @@ async def test_no_table_in_both_groups():
         assert not [t for t in (*cb.PORTABLE_TABLES, *cb.EXCLUDED_TABLES) if t.startswith(prefixes)]
     assert set(cb.PORTABLE_TABLES) == {"locations", "work_centers", "ledger", "projections", "accounts",
                                        "bank_accounts", "reconciliation_sessions", "reconciliation_rules",
-                                       "bank_statement_lines", "label_templates"}
+                                       "bank_statement_lines", "label_templates", "compliance_records"}
 
 
 def test_each_portable_table_names_the_module_that_creates_it():

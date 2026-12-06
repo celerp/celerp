@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -15,7 +16,7 @@ from starlette.responses import PlainTextResponse
 from celerp.capacity import MODULE_SETTLE_SECONDS, REQUEST_DB_POOL_SIZE
 from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, is_loopback
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
-from celerp.tax_regimes import doc_side
+from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
 
 logger = logging.getLogger(__name__)
@@ -936,8 +937,8 @@ async def reactivate_company(token: str, company_id: str) -> dict:
 def _flatten_company(data: dict) -> dict:
     """Flatten settings sub-fields into top-level for UI convenience."""
     settings = data.get("settings") or {}
-    for k in ("currency", "timezone", "fiscal_year_start", "opening_balance_date", "tax_id", "phone", "address", "vertical", "email",
-              "reorder_alerts_enabled", "reorder_alert_email", "inventory_method", "stripe_deposit_account", "woocommerce_deposit_account",
+    for k in ("currency", "timezone", "fiscal_year_start", "opening_balance_date", "tax_ids", "country", "phone", "address", "vertical", "email",
+              "document_language", "reorder_alerts_enabled", "reorder_alert_email", "inventory_method", "stripe_deposit_account", "woocommerce_deposit_account",
               "line_item_identifier"):
         if k not in data:
             data[k] = settings.get(k)
@@ -1165,6 +1166,77 @@ async def patch_company(token: str, data: dict) -> dict:
     return _flatten_company(raw)
 
 
+async def localization_preview(token: str) -> dict:
+    """POST /settings/taxes/localization/preview: what applying the company's country pack
+    changes (``diff``) and the ``fingerprint`` that binds a confirm to it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/settings/taxes/localization/preview")).json()
+
+
+async def localization_confirm(token: str, binding: str, idempotency_key: str) -> dict:
+    """POST /settings/taxes/localization/confirm: apply the previewed pack; a retry with the
+    same ``idempotency_key`` applies it once. Returns the ``operation_id`` Undo takes."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/settings/taxes/localization/confirm",
+                                   json={"binding": binding, "idempotency_key": idempotency_key})).json()
+
+
+async def localization_undo(token: str, operation_id: str) -> dict:
+    """POST /settings/taxes/localization/undo: put back what an update changed; ``kept`` names
+    the codes left as they are because they were edited since."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/settings/taxes/localization/undo", json={"operation_id": operation_id})).json()
+
+
+async def rate_review_get(token: str, operation_id: str) -> dict:
+    """GET /settings/taxes/rate-review/{operation_id}: the items the update gives a different tax
+    code by HS code (``items``) and the ``fingerprint`` an apply sends back as its binding."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(f"/settings/taxes/rate-review/{_segment(operation_id)}")).json()
+
+
+async def rate_review_apply(token: str, operation_id: str, item_ids: list[str], binding: str) -> dict:
+    """POST /settings/taxes/rate-review/{operation_id}/apply: give the ticked items their proposed
+    code; ``skipped`` lists the ids left as they are because they were edited since."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/settings/taxes/rate-review/{_segment(operation_id)}/apply",
+                                   json={"item_ids": item_ids, "binding": binding})).json()
+
+
+async def rate_review_undo(token: str, operation_id: str) -> dict:
+    """POST /settings/taxes/rate-review/{operation_id}/undo: put back the codes the review wrote;
+    ``kept`` lists the ids left as they are because they were edited since."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/settings/taxes/rate-review/{_segment(operation_id)}/undo")).json()
+
+
+async def dismiss_tax_upgrade_notice(token: str, dismissed: bool = True) -> dict:
+    """POST /settings/taxes/upgrade-notice/dismiss: hide the tax codes upgrade notice for the
+    company, or show it again."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/settings/taxes/upgrade-notice/dismiss", json={"dismissed": dismissed})).json()
+
+
+async def withholding_corrections(token: str) -> dict:
+    """GET /settings/taxes/withholding-corrections: the bills from before tax codes still waiting
+    for their withholding correction (``bills``) and those corrected (``corrected``)."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/settings/taxes/withholding-corrections")).json()
+
+
+async def withholding_correct(token: str, doc_id: str, day: str) -> dict:
+    """POST /settings/taxes/withholding-corrections/{doc_id}: post the bill's correction on ``day``."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/settings/taxes/withholding-corrections/{_segment(doc_id)}",
+                                   json={"date": day})).json()
+
+
+async def withholding_correction_undo(token: str, doc_id: str) -> dict:
+    """POST /settings/taxes/withholding-corrections/{doc_id}/undo: reverse the bill's correction."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/settings/taxes/withholding-corrections/{_segment(doc_id)}/undo")).json()
+
+
 async def set_business_type(token: str, vertical: str) -> dict:
     """Set the company's business type. Returns the API result, including
     ``restart_required`` when the type's modules are not running yet."""
@@ -1308,14 +1380,154 @@ async def reset_user_password(token: str, user_id: str, new_password: str) -> di
                                    json={"new_password": new_password})).json()
 
 
+async def get_line_tax_component(token: str, contact_id: str | None, doc_type: str | None) -> str | None:
+    """The tax component a new line on a document of this type to the contact takes by the
+    pack's subdivision rules (celerp.localization.subdivision), None for the company defaults."""
+    params = {key: value for key, value in (("contact_id", contact_id), ("doc_type", doc_type)) if value}
+    async with _api_client(token) as c:
+        return _raise(await c.get("/companies/me/line-tax-component", params=params)).json()["component"]
+
+
 async def get_taxes(token: str) -> list[dict]:
     async with _api_client(token) as c:
         return _raise(await c.get("/companies/me/taxes")).json()
 
 
-async def patch_taxes(token: str, taxes: list[dict]) -> dict:
+async def compliance_credentials(token: str) -> list[dict]:
+    """GET /compliance/credentials: the company's credentials by label and fingerprint, newest first."""
     async with _api_client(token) as c:
-        return _raise(await c.patch("/companies/me/taxes", json={"taxes": taxes})).json()
+        return _raise(await c.get("/compliance/credentials")).json()
+
+
+async def _compliance_credential_post(token: str, path: str, form: dict,
+                                      file: tuple[str, bytes, str] | None) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post(path, data=form, files={"file": file} if file else None)).json()
+
+
+async def compliance_credential_add(token: str, form: dict, file: tuple[str, bytes, str] | None) -> dict:
+    """POST a new credential: ``form`` holds label, module and a pasted ``secret``; ``file`` the
+    uploaded one as (name, bytes, type)."""
+    return await _compliance_credential_post(token, "/compliance/credentials", form, file)
+
+
+async def compliance_credential_replace(token: str, handle: str, form: dict,
+                                        file: tuple[str, bytes, str] | None) -> dict:
+    """POST a replacement of credential ``handle``, with ``form`` and ``file`` as for an add."""
+    return await _compliance_credential_post(token, f"/compliance/credentials/{_segment(handle)}/replace", form, file)
+
+
+async def compliance_credential_delete(token: str, handle: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.delete(f"/compliance/credentials/{_segment(handle)}")).json()
+
+
+async def compliance_obligation(token: str) -> dict:
+    """GET /compliance/obligation: ``{tax_compliance, digest}``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/obligation")).json()
+
+
+async def compliance_checklist(token: str) -> dict:
+    """GET /compliance/checklist: ``{ready, items, rule_changes, ranges}``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/checklist")).json()
+
+
+async def compliance_obligation_save(token: str, value: dict, digest: str) -> dict:
+    """PUT the whole tax compliance key, with the digest of the value it was edited from."""
+    async with _api_client(token) as c:
+        return _raise(await c.put("/compliance/obligation", json={"tax_compliance": value, "digest": digest})).json()
+
+
+async def compliance_branch_add(token: str, body: dict) -> dict:
+    """POST a new branch."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/compliance/branches", json=body)).json()
+
+
+async def compliance_branch_update(token: str, branch_id: str, body: dict) -> dict:
+    """PATCH branch ``branch_id`` with ``body``."""
+    async with _api_client(token) as c:
+        return _raise(await c.patch(f"/compliance/branches/{_segment(branch_id)}", json=body)).json()
+
+
+async def compliance_records(token: str) -> list[dict]:
+    """GET /compliance/records: the approval trail, newest first."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/records")).json()
+
+
+async def compliance_approval(token: str) -> dict:
+    """GET /compliance/approval: the module, approved and waiting versions, and its submissions."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/approval")).json()
+
+
+async def compliance_record_add(token: str, body: dict) -> dict:
+    """POST /compliance/records: an approval, classification, submission or authorization."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/compliance/records", json=body)).json()
+
+
+async def compliance_operations(token: str, params: dict) -> list[dict]:
+    """GET /compliance/operations: the statutory operations, newest first, filtered by state, from and to."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/operations", params={k: v for k, v in params.items() if v})).json()
+
+
+async def compliance_chain(token: str) -> list[dict]:
+    """GET /compliance/operations/chain: the records whose link to the record before them is broken."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/operations/chain")).json()
+
+
+async def compliance_outcome(token: str, operation_id: str, body: dict) -> dict:
+    """POST /compliance/operations/{operation_id}/outcome: the authority's answer recorded by an admin."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/compliance/operations/{_segment(operation_id)}/outcome", json=body)).json()
+
+
+def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
+    return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{_segment(action)}" if action else "")
+
+
+async def tax_returns(token: str, params: dict) -> dict:
+    """GET /tax-returns: the company's return types, its prepared or filed returns (filtered
+    by ``params``) and any module that could not list its types."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/tax-returns", params=params)).json()
+
+
+async def tax_return_periods(token: str, rtype: str) -> dict:
+    """GET /tax-returns/{type}/periods: ``periods``, the module's periods of a return type, newest first."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(f"/tax-returns/{_segment(rtype)}/periods")).json()
+
+
+async def tax_return(token: str, rtype: str, period: str, box: str | None = None) -> dict:
+    """GET one tax return's figures, or one box's lines with ``box``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(_tax_return_path(rtype, period), params={"box": box} if box else {})).json()
+
+
+async def tax_return_action(token: str, rtype: str, period: str, action: str, body: dict | None = None) -> dict:
+    """POST a tax return action (prepare, file, amend, lines/classify, lines/exclude,
+    lines/unmark); the answer is the return as it stands after it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(_tax_return_path(rtype, period, action), json=body)).json()
+
+
+async def tax_return_export(token: str, rtype: str, period: str) -> httpx.Response:
+    """GET .../export: the module's file of the return as the API sent it."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(_tax_return_path(rtype, period, "export")))
+
+
+async def patch_taxes(token: str, taxes: list[dict], fingerprint: str) -> dict:
+    """Save the whole list, edited from the list whose list_fingerprint is ``fingerprint``."""
+    async with _api_client(token) as c:
+        return _raise(await c.patch("/companies/me/taxes", json={"taxes": taxes, "fingerprint": fingerprint})).json()
 
 
 async def get_payment_terms(token: str) -> list[dict]:
@@ -1333,15 +1545,17 @@ async def get_purchasing_taxes(token: str) -> list[dict]:
         return _raise(await c.get("/companies/me/purchasing-taxes")).json()
 
 
-async def patch_purchasing_taxes(token: str, taxes: list[dict]) -> dict:
+async def patch_purchasing_taxes(token: str, taxes: list[dict], fingerprint: str) -> dict:
+    """Save the whole list, edited from the list whose list_fingerprint is ``fingerprint``."""
     async with _api_client(token) as c:
-        return _raise(await c.patch("/companies/me/purchasing-taxes", json={"taxes": taxes})).json()
+        return _raise(await c.patch("/companies/me/purchasing-taxes", json={"taxes": taxes, "fingerprint": fingerprint})).json()
 
 
-async def get_document_taxes(token: str, doc_type: str | None) -> list[dict]:
-    """The tax list a document of this type draws from: purchasing taxes for a purchase
-    document, sales taxes for any other."""
-    return await (get_purchasing_taxes(token) if doc_side(doc_type) == "purchase" else get_taxes(token))
+async def get_document_taxes(token: str, doc_type: str | None, day: dt.date) -> list[dict]:
+    """The tax list a document of this type draws from as it charges on ``day`` (taxes_on):
+    purchasing taxes for a purchase document, sales taxes for any other."""
+    stored = await (get_purchasing_taxes(token) if doc_side(doc_type) == "purchase" else get_taxes(token))
+    return taxes_on(stored, day)
 
 
 async def get_purchasing_payment_terms(token: str) -> list[dict]:
@@ -1684,15 +1898,22 @@ async def import_shared_doc(token: str, share_page: str) -> str:
     return _received_doc_path(r)
 
 
-async def import_doc_bundle(token: str, filename: str, content: BinaryIO) -> str:
-    """Import a downloaded .celerp bundle; returns its Received entry's UI path."""
+async def _import_received_file(token: str, path: str, field: str, filename: str, content: BinaryIO,
+                                mime: str) -> str:
     async with _local_error_mapping():
         async with _local_client(token, timeout=30.0, follow_redirects=False, bulk=True) as c:
-            r = await c.post(
-                "/docs/import-bundle",
-                files={"bundle": (filename, content, "application/json")},
-            )
+            r = await c.post(path, files={field: (filename, content, mime)})
     return _received_doc_path(r)
+
+
+async def import_doc_bundle(token: str, filename: str, content: BinaryIO) -> str:
+    """Import a downloaded .celerp bundle; returns its Received entry's UI path."""
+    return await _import_received_file(token, "/docs/import-bundle", "bundle", filename, content, "application/json")
+
+
+async def import_einvoice(token: str, filename: str, content: BinaryIO) -> str:
+    """Import a supplier's UBL or CII e-invoice; returns its Received entry's UI path."""
+    return await _import_received_file(token, "/docs/import-einvoice", "file", filename, content, "application/xml")
 
 
 async def list_received(token: str) -> list[dict]:
@@ -3411,6 +3632,12 @@ async def delete_doc_file(token: str, entity_id: str, file_id: str, *, resource:
 async def download_doc_file(token: str, entity_id: str, file_id: str, *, resource: str = "docs") -> httpx.Response:
     async with _bulk_api_client(token) as c:
         return _raise(await c.get(f"/{resource}/{entity_id}/files/{file_id}"))
+
+
+async def download_doc_einvoice(token: str, entity_id: str, fmt: str) -> httpx.Response:
+    """An issued invoice or credit note as a UBL or CII e-invoice (``fmt`` "ubl" or "cii")."""
+    async with _bulk_api_client(token) as c:
+        return _raise(await c.get(f"/docs/{_segment(entity_id)}/{_segment(fmt)}"))
 
 
 async def download_item_file(token: str, entity_id: str, file_id: str) -> httpx.Response:

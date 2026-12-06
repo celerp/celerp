@@ -23,6 +23,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection, strip_numbers
 
 from celerp.projections.handlers.system import apply_system_event
+from celerp.projections.handlers.tax_return import apply_tax_return_event
 from celerp.projections.retired import RETIRED
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ MERGE_EVENTS = frozenset({
 
 # The kernel's own events, applied whichever modules are loaded.
 _KERNEL_PREFIX = "sys."
+_TAX_RETURN_PREFIX = "tax_return."
 
 
 def _not_found(entity_type: str) -> HTTPException:
@@ -114,6 +116,8 @@ def _replay_handler(event_type: str):
         return lambda state, _event_type, data: retired(state, data)
     if event_type.startswith(_KERNEL_PREFIX):
         return apply_system_event
+    if event_type.startswith(_TAX_RETURN_PREFIX):
+        return apply_tax_return_event
     for prefix, fn in _get_module_handlers().items():
         if event_type.startswith(prefix):
             return fn

@@ -14,6 +14,7 @@ import uuid
 import pytest
 
 from celerp.models.company import Company
+from celerp_docs.sequences import get_all_sequences
 
 pytestmark = pytest.mark.asyncio
 
@@ -21,7 +22,7 @@ pytestmark = pytest.mark.asyncio
 async def _next(session, auth, doc_type: str) -> int:
     session.expire_all()
     company = await session.get(Company, auth["company_id"])
-    return int(((company.settings or {}).get("sequences") or {}).get(doc_type, {}).get("next", 1))
+    return next(row["next"] for row in get_all_sequences(company, ()) if row["doc_type"] == doc_type)
 
 
 async def _ok(r) -> dict:

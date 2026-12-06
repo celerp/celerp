@@ -259,6 +259,20 @@ async def test_api_client_uploads_the_bundle(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_api_client_uploads_the_einvoice(monkeypatch):
+    def _handler(request):
+        return httpx.Response(302, headers={"location": "/docs/received/rcv:ubl"})
+
+    seen = _mock_api(monkeypatch, _handler)
+    path = await api.import_einvoice("tok", "INV-7.xml", io.BytesIO(b"<Invoice/>"))
+
+    assert path == "/docs/received/rcv:ubl"
+    assert seen[0].method == "POST" and seen[0].url.path == "/docs/import-einvoice"
+    assert b'name="file"' in seen[0].content and b"application/xml" in seen[0].content
+    assert b"<Invoice/>" in seen[0].content
+
+
+@pytest.mark.asyncio
 async def test_api_client_raises_the_api_error(monkeypatch):
     _mock_api(monkeypatch, lambda request: httpx.Response(404, json={"detail": "Share link not found on sender's instance"}))
 

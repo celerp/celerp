@@ -50,7 +50,7 @@ def test_shipped_help_exports(tmp_path):
     assert bundle_problems(bundle) == []
     shipped = {p.id for p in get_index().pages.values() if p.source in ("core", "first_party")}
     assert {t["id"] for t in bundle["topics"]} == shipped == set(ledger.ledger()["topics"])
-    assert len(shipped) == 79
+    assert len(shipped) == 82
 
 
 def test_export_help_module_without_topic(tmp_path):

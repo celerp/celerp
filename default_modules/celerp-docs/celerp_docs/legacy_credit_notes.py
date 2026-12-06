@@ -48,6 +48,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.services.doc_balance import amount_due
+
 log = logging.getLogger(__name__)
 
 MARKER_KEY = "legacy_credit_notes_settled"
@@ -124,11 +126,11 @@ async def _mark_invoice(session, company_id, invoice_id: str, inv: dict, cn_id: 
     """The invoice's balance as total less paid less what credit notes settled, and the
     effect that marks this pair done."""
     from celerp.services.money import round_money, to_decimal, to_stored_float
-    from celerp_docs.doc_projections import _payment_balances
+    from celerp.services.doc_balance import payment_balances
     from celerp_docs.routes import emit_credit_settlement
 
     credited = round_money(to_decimal(inv.get("credited") or 0), currency) + settled
-    _paid, outstanding = _payment_balances({**inv, "credited": to_stored_float(credited)},
+    _paid, outstanding = payment_balances({**inv, "credited": to_stored_float(credited)},
                                            to_decimal(inv.get("amount_paid") or 0))
     await emit_credit_settlement(
         session, company_id, None, invoice_id, inv, outstanding=outstanding, credited=credited,
@@ -247,7 +249,7 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
                  note.get("status") or "deleted", reduction)
         return "restored", [("restored", number)]
 
-    room = max(Decimal(0), money(inv, "total") - money(inv, "amount_paid") - money(inv, "credited"))
+    room = max(Decimal(0), round_money(amount_due(inv), currency) - money(inv, "amount_paid") - money(inv, "credited"))
     left = money(note, "amount_outstanding")
     settled = min(left, room, reduction)
     await _mark_invoice(session, company_id, invoice_id, inv, cn_id, effect="reduced", settled=settled,

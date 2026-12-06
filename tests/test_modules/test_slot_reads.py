@@ -27,6 +27,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 # argument on to it.
 _DIRECT = {"get", "get_slot", "fire_lifecycle"}
 _INDIRECT = {"visible_slot_contributions": False, "required_connectors": True}
+# The keyed slot reader reads the slot its constructor names (KeyedSlot("name", ...)).
+_KEYED = ("celerp.modules.keyed_slot", "KeyedSlot", "celerp/modules/keyed_slot.py", "registry")
 # The assistant's gate reads the slot a route names in this openapi_extra field
 # (celerp.ai.tools._any_permission), so the route declaration is the read.
 _ROUTE_SLOT_FIELD = "x-celerp-agent-any-permission"
@@ -58,6 +60,8 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
             elif isinstance(node, ast.ImportFrom) and node.module == "celerp.modules":
                 registries |= {a.asname or a.name for a in node.names if a.name == "slots"}
                 readers |= {(a.asname or a.name): False for a in node.names if a.name == "get_slot"}
+            elif isinstance(node, ast.ImportFrom) and node.module == _KEYED[0]:
+                readers |= {(a.asname or a.name): False for a in node.names if a.name == _KEYED[1]}
             elif isinstance(node, ast.ImportFrom) and node.module == "ui.module_slots":
                 readers |= {(a.asname or a.name): _INDIRECT[a.name]
                             for a in node.names if a.name in _INDIRECT}
@@ -66,7 +70,7 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
                                if a.name == "celerp.modules.slots" and a.asname}
         helpers = {n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                    and ((n.name in _INDIRECT and path.name == "module_slots.py")
-                        or (str(path.relative_to(_ROOT)), n.name) == _ROUTE_SLOT_READER)}
+                        or (str(path.relative_to(_ROOT)), n.name) in (_ROUTE_SLOT_READER, _KEYED[2:]))}
         for node in ast.walk(tree):
             if isinstance(node, ast.Dict):
                 for key, value in zip(node.keys, node.values):

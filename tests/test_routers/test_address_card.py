@@ -18,7 +18,7 @@ from ui.routes.contacts import _address_card
 
 def test_edit_target_is_colon_safe_and_matches_card_id():
     addr = {"address_id": "address:self-abc123", "address_type": "billing", "line1": "1 Main St", "is_default": False}
-    xml = to_xml(_address_card("contact:1", addr))
+    xml = to_xml(_address_card("contact:1", addr, {}))
     # The colon is escaped to '-' so the selector is valid, and the same value is used as the card id.
     assert 'id="addr-address-self-abc123"' in xml
     assert 'hx-target="#addr-address-self-abc123"' in xml
@@ -27,11 +27,11 @@ def test_edit_target_is_colon_safe_and_matches_card_id():
 
 def test_primary_address_has_no_delete_button():
     primary = {"address_id": "address:x", "address_type": "billing", "line1": "1 Main St", "is_default": True}
-    xml = to_xml(_address_card("contact:1", primary))
+    xml = to_xml(_address_card("contact:1", primary, {}))
     assert "hx-delete" not in xml  # primary cannot be removed
 
 
 def test_non_primary_address_has_delete_button():
     other = {"address_id": "address:y", "address_type": "shipping", "line1": "2 Side Rd", "is_default": False}
-    xml = to_xml(_address_card("contact:1", other))
+    xml = to_xml(_address_card("contact:1", other, {}))
     assert "hx-delete" in xml

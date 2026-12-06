@@ -908,6 +908,12 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "Documents, which needs Inventory",
     ("celerp/migrations/env.py", "<module>"):
         "registers each module's tables for schema migrations, skipping a module that is not there",
+    ("celerp/compliance/checklist.py", "_ending_ranges"):
+        "imports Documents only while it runs in this process (is_running), and lists no "
+        "ranges otherwise, since only Documents numbers from them",
+    ("celerp/services/counter_upgrade.py", "_numbering"):
+        "a schema migration step: imports the Documents copy shipped with this release, which "
+        "every install has, since migrations run before any module loads",
     ("celerp/services/auto_je.py", "doc_lot_pool"):
         "costs a document line from its lots: reached from Documents, which needs Inventory, and "
         "from the boot COGS backfill, which fails without writing and retries at a later boot",

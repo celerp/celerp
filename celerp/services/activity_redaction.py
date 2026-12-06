@@ -46,6 +46,7 @@ def is_cost_key(key: str) -> bool:
 _CORE_EVENT_PERMISSIONS = {
     "sys.older_stock.": "view_inventory",
     "sys.": "manage_company_settings",
+    "tax_return.": "view_financial_reports",
     "payment_batch.": "view_payments",
     "line_action.": "view_documents",
     "sub.": "view_subscriptions",

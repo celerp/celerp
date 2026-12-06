@@ -7,22 +7,30 @@ from __future__ import annotations
 
 from fasthtml.common import *
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
+
+from celerp.services.business_time import business_today
 
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.encode import call, EVENT, THIS
-from ui.components.shell import base_shell, page_header, page_title
-from ui.components.table import EMPTY
+from ui.components.operation_key import required_operation_key
+from ui.components.preview_confirm import confirmed_binding
+from ui.components.shell import base_shell, flash, page_header, page_title, toast_header
+from ui.components.table import EMPTY, bulk_toolbar, fmt_money, searchable_select, select_all_th
 from ui.config import COOKIE_NAME
 from ui.i18n import doc_type_label, get_lang, refusal_text, t
 
 from ui.routes.settings import (
     _token,
     _check_permission,
+    _localization_card,
+    _localization_preview,
+    _rate_review_panel,
     _taxes_tab,
     _terms_conditions_tab,
 )
+from ui.routes.reports import _get_company
 from ui.routes.settings_general import _section_breadcrumb
 
 # The list types are numbered here too. Transfers and audits may move to an Inventory settings
@@ -141,7 +149,131 @@ def _line_items_tab(company: dict, lang: str = "en") -> FT:
     )
 
 
+async def _taxes_content(token: str, taxes: list[dict], lang: str):
+    """Settings > Taxes: the localization card above the tax table."""
+    company = await _get_company(token)
+    today = business_today(company.get("timezone"))
+    return Div(_localization_card(company.get("settings") or {}), _taxes_tab(taxes, today, lang=lang))
+
+
 def setup_routes(app):
+
+    # --- Update localization (the card above the tax table) ---
+
+    async def _localization_call(request: Request, api_call):
+        """Run one localization API call for the card's panel: a refusal shows in the panel,
+        success reloads the page so the card and the tax table both show the result."""
+        try:
+            return await api_call(_token(request), await request.form())
+        except ValueError as exc:
+            return P(str(exc), cls="cell-error")
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return P(api.error_message(e), cls="cell-error")
+
+    @app.post("/settings/sales/localization/preview")
+    async def localization_preview(request: Request):
+        async def call(token, form):
+            return _localization_preview(await api.localization_preview(token))
+        return await _localization_call(request, call)
+
+    @app.post("/settings/sales/localization/confirm")
+    async def localization_confirm(request: Request):
+        async def call(token, form):
+            await api.localization_confirm(token, confirmed_binding(form, t("localization.stale_preview")),
+                                           required_operation_key(form))
+            return Response("", status_code=204, headers={"HX-Refresh": "true"})
+        return await _localization_call(request, call)
+
+    @app.post("/settings/sales/localization/undo")
+    async def localization_undo(request: Request):
+        async def call(token, form):
+            kept = (await api.localization_undo(token, str(form.get("operation_id") or "")))["kept"]
+            notice = toast_header(t("localization.kept", names=", ".join(row["name"] for row in kept)),
+                                  "warning", persist=True) if kept else {}
+            return Response("", status_code=204, headers={"HX-Refresh": "true", **notice})
+        return await _localization_call(request, call)
+
+    async def _rate_review(token: str, operation_id: str, notice: str = "", left: list[str] = ()):
+        """The review panel re-read after a change; ``notice`` names the ``left`` item ids."""
+        names = [(await api.get_item(token, i)).get("name") or i for i in left]
+        code_names = {tax.get("id"): tax.get("name") for tax in await api.get_taxes(token)}
+        return _rate_review_panel(operation_id, await api.rate_review_get(token, operation_id), code_names,
+                                  t(notice, names=", ".join(names)) if names else "")
+
+    @app.get("/settings/sales/localization/rate-review/{operation_id}")
+    async def rate_review(request: Request, operation_id: str):
+        async def call(token, form):
+            return await _rate_review(token, operation_id)
+        return await _localization_call(request, call)
+
+    @app.post("/settings/sales/localization/rate-review/{operation_id}/apply")
+    async def rate_review_apply(request: Request, operation_id: str):
+        async def call(token, form):
+            skipped = (await api.rate_review_apply(token, operation_id, list(dict.fromkeys(form.getlist("selected"))),
+                                                   request.query_params.get("binding", "")))["skipped"]
+            return await _rate_review(token, operation_id, "rate_review.edited_since", skipped)
+        return await _localization_call(request, call)
+
+    @app.post("/settings/sales/localization/rate-review/{operation_id}/undo")
+    async def rate_review_undo(request: Request, operation_id: str):
+        async def call(token, form):
+            kept = (await api.rate_review_undo(token, operation_id))["kept"]
+            return await _rate_review(token, operation_id, "localization.kept", kept)
+        return await _localization_call(request, call)
+
+    @app.get("/settings/sales/localization/close")
+    async def localization_close(request: Request):
+        return Response("")
+
+    # --- Withholding corrections (S33): bills from before tax codes ---
+
+    @app.get(_CORRECTIONS)
+    async def withholding_corrections_page(request: Request):
+        token = _token(request)
+        if (r := await _check_permission(request, "manage_accounting")):
+            return r
+        try:
+            view = await api.withholding_corrections(token)
+        except APIError as e:
+            view, refused = {}, [_refusal(e)]
+        else:
+            refused = []
+        return await base_shell(
+            _section_breadcrumb(t("page.withholding_corrections")),
+            page_header(t("page.withholding_corrections")),
+            _corrections_card(view, refused, await _today(token)),
+            title=page_title("page.withholding_corrections"),
+            nav_active="settings",
+            request=request,
+        )
+
+    async def _today(token: str) -> str:
+        """The company's business day, the date a correction is posted on unless changed."""
+        return business_today((await _get_company(token)).get("timezone")).isoformat()
+
+    async def _corrections_bulk(request: Request, act) -> FT:
+        """Run ``act`` on every ticked bill, then the card re-read; each refusal is listed."""
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        refused = []
+        for doc_id in dict.fromkeys(form.getlist("selected")):
+            try:
+                await act(token, doc_id, form)
+            except APIError as e:
+                refused.append(_refusal(e))
+        return _corrections_card(await api.withholding_corrections(token), refused, await _today(token))
+
+    @app.post(_CORRECTIONS + "/post")
+    async def withholding_corrections_post(request: Request):
+        return await _corrections_bulk(
+            request, lambda token, doc_id, form: api.withholding_correct(token, doc_id, str(form.get("date") or "")))
+
+    @app.post(_CORRECTIONS + "/undo")
+    async def withholding_corrections_undo(request: Request):
+        return await _corrections_bulk(request, lambda token, doc_id, form: api.withholding_correction_undo(token, doc_id))
 
     @app.get("/settings/sales")
     async def settings_sales_page(request: Request):
@@ -161,7 +293,7 @@ def setup_routes(app):
         lang = get_lang(request)
 
         if tab == "taxes":
-            content = _taxes_tab(taxes, lang=lang)
+            content = await _taxes_content(token, taxes, lang)
         elif tab == "terms-conditions":
             try:
                 tc_templates = await api.get_terms_conditions(token)
@@ -177,7 +309,7 @@ def setup_routes(app):
                 company = {}
             content = _line_items_tab(company, lang=lang)
         else:
-            content = _taxes_tab(taxes, lang=lang)
+            content = await _taxes_content(token, taxes, lang)
             tab = "taxes"
 
         return await base_shell(
@@ -265,6 +397,36 @@ def setup_routes(app):
             return _numbering_row(doc_type, seq or {}, editing=(field, value), error=_refusal(e))
         return _numbering_row(doc_type, _listed_sequence(sequences, doc_type) or {})
 
+    @app.post("/settings/numbering/{doc_type}/confirm")
+    async def numbering_confirm(request: Request, doc_type: str):
+        """Confirm a restored company's series (the type's, or the chosen branch's own) against
+        the tax authority's record, with the date and next number of the period it is for when
+        given; the shown next number needs no change."""
+        if r := await _check_permission(request, "manage_module_settings"):
+            return r
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        data = {"confirm": True, **{field: value for field in ("branch", "day")
+                                    if (value := str(form.get(field) or "").strip())}}
+        try:
+            sequences = await api.get_doc_sequences(token)
+        except APIError as e:
+            return P(_refusal(e), cls="cell-error")
+        seq = _listed_sequence(sequences, doc_type) or {}
+        if typed := str(form.get("next") or "").strip():
+            try:
+                data["next"] = int(typed)
+            except ValueError:
+                return _numbering_row(doc_type, seq, error=t("settings.must_be_a_number"))
+        try:
+            await api.patch_doc_sequence(token, doc_type, data)
+            sequences = await api.get_doc_sequences(token)
+        except APIError as e:
+            return _numbering_row(doc_type, seq, error=_refusal(e))
+        return _numbering_row(doc_type, _listed_sequence(sequences, doc_type) or {})
+
     @app.post("/settings/numbering/{doc_type}/reset")
     async def numbering_reset(request: Request, doc_type: str):
         if r := await _check_permission(request, "manage_module_settings"):
@@ -302,8 +464,45 @@ def setup_routes(app):
         return Span(t("msg.saved"))
 
 
+_CORRECTIONS = "/settings/taxes/withholding-corrections"
+
+
+def _corrections_card(view: dict, refused: list[str], today: str) -> FT:
+    """Withholding corrections: the bills waiting for theirs, ticked and posted on one date with
+    the bulk toolbar, and the corrected bills, ticked and undone the same way."""
+    def table(table_id: str, docs: list[dict]) -> FT:
+        def row(doc: dict) -> FT:
+            return Tr(Td(Input(type="checkbox", cls="bulk-select", name="selected", value=doc["doc_id"]),
+                         cls="col-checkbox"),
+                      Td(A(doc["number"], href=f"/docs/{doc['doc_id']}")), Td(doc.get("contact_name") or EMPTY),
+                      Td(doc.get("issue_date") or EMPTY),
+                      Td(fmt_money(doc.get("withheld") or 0, doc.get("currency")), cls="cell--number"), cls="data-row")
+        return Div(Table(Thead(Tr(select_all_th(), Th(t("th.number")), Th(t("th.contact")), Th(t("th.date")),
+                                  Th(t("documents.withheld"), cls="cell--number"))),
+                         Tbody(*[row(doc) for doc in docs]), cls="data-table", id=table_id),
+                   cls="table-scroll-wrap")
+
+    def action(value: str, label: str, path: str, **extra) -> dict:
+        return {"value": value, "label": label, "method": "post", "url": _CORRECTIONS + path,
+                "target": "#withholding-corrections", "swap": "outerHTML", **extra}
+
+    bills, corrected = view.get("bills") or [], view.get("corrected") or []
+    day = Input(type="date", name="date", value=today,
+                cls="form-input form-input--sm bulk-field")
+    waiting = (bulk_toolbar("corrections-waiting", [action("post", t("tax.corrections_post"), "/post", fields=True)],
+                            fields=[day]),
+               table("corrections-waiting", bills)) if bills else (P(t("tax.corrections_none"), cls="hint"),)
+    done = (H4(t("tax.corrections_done")),
+            bulk_toolbar("corrections-done", [action("undo", t("btn.undo"), "/undo")]),
+            table("corrections-done", corrected)) if corrected else ()
+    return Div(*[flash(text) for text in refused], P(t("tax.corrections_hint"), cls="text-muted"),
+               *waiting, *done, id="withholding-corrections")
+
+
 def _refusal(e: APIError) -> str:
-    """An API refusal in the user's language."""
+    """An API refusal in the user's language. An ended session is raised again
+    (raise_if_signed_out), so every catch showing a refusal sends it to sign-in."""
+    api.raise_if_signed_out(e)
     return refusal_text(e.detail) or str(e.detail)
 
 
@@ -363,6 +562,34 @@ def _numbering_row(dt: str, seq: dict, *, editing: tuple[str, str] | None = None
         Td(Button(t("btn.reset"), hx_post=f"/settings/numbering/{dt}/reset",
                   hx_target="closest tr", hx_swap="outerHTML",
                   cls="btn btn--xs btn--secondary"),
+           _numbering_confirm(dt, seq["confirmation"]) if seq.get("confirmation") else "",
            "" if editing else error_p),
         data_numbering_type=dt,
+    )
+
+
+def _numbering_confirm(dt: str, series: list[dict]) -> FT:
+    """A restored company's confirmation of the governed series of ``dt`` (the API row's
+    ``confirmation``): each series with the day it was confirmed, and the form that confirms
+    one, with the date and next number of an earlier period when they are for one."""
+    def label(s: dict) -> str:
+        return doc_type_label(dt) if s["branch"] is None else t("settings_sales.numbering_branch_series", pattern=s["pattern"])
+
+    def status(s: dict) -> str:
+        return (t("settings_sales.numbering_confirmed_on", date=s["confirmed_on"]) if s["confirmed_on"]
+                else t("settings_sales.numbering_unconfirmed"))
+
+    choose = (searchable_select("branch", [("", label(s)) if s["branch"] is None else (s["branch"], label(s))
+                                           for s in series], aria_label=t("field.branch_id"))
+              if len(series) > 1 else Input(type="hidden", name="branch", value=""))
+    return Form(
+        P(t("settings_sales.numbering_confirm_hint"), cls="settings-hint"),
+        *[P(f"{label(s)}: {status(s)}", cls="text-muted") for s in series],
+        choose,
+        Input(type="date", name="day", aria_label=t("th.date"), cls="form-input form-input--sm"),
+        Input(type="number", name="next", min="1", placeholder=t("th.next"), aria_label=t("th.next"),
+              cls="form-input form-input--sm"),
+        Button(t("settings_sales.numbering_confirm"), type="submit", cls="btn btn--xs btn--primary"),
+        hx_post=f"/settings/numbering/{dt}/confirm", hx_target="closest tr", hx_swap="outerHTML",
+        cls="numbering-confirm",
     )

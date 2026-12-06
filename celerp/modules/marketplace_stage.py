@@ -77,7 +77,10 @@ def _write_private(path: Path, data: bytes) -> None:
 def _sweep_expired() -> None:
     """Remove every entry of the download area older than the stage lifetime."""
     cutoff = time.time() - TTL_SECONDS
-    for entry in stage_dir().iterdir():
+    root = stage_dir()
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
         try:
             if entry.lstat().st_mtime < cutoff:
                 if entry.is_dir() and not entry.is_symlink():

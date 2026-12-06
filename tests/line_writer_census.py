@@ -79,6 +79,7 @@ ROWS: dict[str, tuple[str, str]] = {
         "ARRIVAL", "required keyword origin: accounting_system for QuickBooks and Xero, none for a shop order"),
     **_many("celerp/routers/companies.py", "batch_import_settings", "NON-LINE"),
     **_many(f"{_CORE}/attachments.py", "attach_file", "NON-LINE"),
+    **_many("celerp/compliance/returns.py", "_record", "NON-LINE", "tax_return.* events: a return's figures and filing"),
     f"{_CORE}/auto_je.py::_emit_auto_posted_je": ("DERIVED-JE", "every document posting"),
     **_many(f"{_CORE}/lot_origin.py", "_record _place _normalize _move correct_placements", "NON-LINE"),
     f"{_CORE}/peer_journals.py::_post_client_journal": (
@@ -119,7 +120,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ROUTES}::_emit_list": ("PATCH", "List create, update and duplicate_list (a duplicate copies lines, LK2b)"),
     **_many(_ROUTES, "mark_doc_sent void_document close_doc reopen_doc revert_doc_to_draft renumber_doc unvoid_doc "
             "apply_doc_payment apply_payment_refund return_consignment_items", "NO-LINE-CHANGE"),
-    **_many(_ROUTES, "finalize_document emit_credit_settlement set_memo_tax_rate record_historical_delivery "
+    **_many(_ROUTES, "complete_finalize emit_credit_settlement set_memo_tax_rate record_historical_delivery "
             "reprice_doc _apply_split_plan _fulfill_lines_impl _reverse_whole_lines", "LOCAL",
             "writes stored lines; the posting check runs in the same transaction"),
     **_many(_ROUTES, "_supplier_credit_for_return convert_doc convert_list", "COPY", "a document made from another"),
@@ -147,6 +148,11 @@ ROWS: dict[str, tuple[str, str]] = {
         "NON-LINE", "records the statement sent on the donor contact"),
     f"{_CORE}/collection.py::record_binding": ("NON-LINE", "records the payer's card on file on the contact"),
     f"{_CORE}/collection.py::set_attempt": ("NO-LINE-CHANGE", "records the invoice's automatic collection state"),
+    "celerp/localization/apply.py::_record": ("NON-LINE", "records a localization update or its undo"),
+    "celerp/services/withholding_correction.py::_mark": (
+        "NO-LINE-CHANGE", "records a bill's withholding correction flag"),
+    "ui/routes/documents.py::doc_tax_versions": (
+        "SEND", "Use the rate in force: stored lines with outdated taxes sent back as their code id"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),

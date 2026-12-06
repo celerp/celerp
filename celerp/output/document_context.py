@@ -3,6 +3,10 @@
 """Pure customer-facing document data fallback."""
 from __future__ import annotations
 
+from celerp.localization import applied_pack
+from celerp.localization.identity import document_day, printed_identity
+from celerp.localization.language import document_language
+
 
 def _company_value(company: dict, key: str):
     value = company.get(key)
@@ -25,7 +29,8 @@ def _address_text(raw) -> str:
     return str(raw)
 
 
-def _primary_address(contact: dict, address_type: str) -> dict:
+def primary_address(contact: dict, address_type: str) -> dict:
+    """The contact's default address of this type, else its first, else {}."""
     addresses = [
         a for a in (contact.get("addresses") or [])
         if isinstance(a, dict) and a.get("address_type") == address_type
@@ -45,6 +50,12 @@ def prepare_document_output(
     company = company or {}
     self_contact = self_contact or {}
     contact = contact or {}
+    settings = company.get("settings") or {}
+    day = document_day(out.get("issue_date"), settings)
+    out["document_language"] = document_language(out, contact, settings)
+    # The country pack's legal title and wording, read by celerp.output.layout.
+    if "legal" not in out and settings:
+        out["legal"] = applied_pack(settings).get("legal") or {}
 
     # "terms" is the historical customer-facing field. Internal "notes" is
     # deliberately never a fallback here.
@@ -56,7 +67,7 @@ def prepare_document_output(
     if "contact_billing_address" not in out and "contact_address" in out:
         out["contact_billing_address"] = out["contact_address"]
 
-    self_billing = _primary_address(self_contact, "billing")
+    self_billing = primary_address(self_contact, "billing")
     seller = {
         "company_name": (
             self_contact.get("company_name")
@@ -70,7 +81,7 @@ def prepare_document_output(
             or _address_text(_company_value(company, "address"))
         ),
         "company_phone": self_contact.get("phone") or _company_value(company, "phone") or "",
-        "company_tax_id": self_contact.get("tax_id") or _company_value(company, "tax_id") or "",
+        "company_tax_id": printed_identity(self_contact.get("tax_ids") or settings.get("tax_ids"), settings, day),
         "company_email": self_contact.get("email") or _company_value(company, "email") or "",
         "company_website": self_contact.get("website") or _company_value(company, "website") or "",
     }
@@ -78,14 +89,14 @@ def prepare_document_output(
         if key not in out and value:
             out[key] = value
 
-    billing = _primary_address(contact, "billing")
-    shipping = _primary_address(contact, "shipping")
+    billing = primary_address(contact, "billing")
+    shipping = primary_address(contact, "shipping")
     customer = {
         "contact_name": contact.get("name") or "",
         "contact_company_name": contact.get("company_name") or "",
         "contact_email": contact.get("email") or "",
         "contact_phone": contact.get("phone") or "",
-        "contact_tax_id": contact.get("tax_id") or "",
+        "contact_tax_id": printed_identity(contact.get("tax_ids"), settings, day),
         "contact_billing_address": contact.get("billing_address") or contact.get("address") or _address_text(billing),
         "contact_shipping_address": contact.get("shipping_address") or _address_text(shipping),
         "contact_billing_attn": billing.get("attn") or "",

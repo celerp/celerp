@@ -469,6 +469,8 @@ def setup_routes(app):
             if cat:
                 dest += f"&cat={cat}"
             return RedirectResponse(dest, status_code=302)
+        if tab not in {"categories", "units", "reorder", "bulk-attach", "import-history"}:
+            tab = "locations"
 
         try:
             locations = (await api.get_locations(token)).get("items", [])
@@ -487,7 +489,7 @@ def setup_routes(app):
                 cat_display_names = {}
                 vert_categories, vert_presets = [], []
             units = await api.get_units(token) if tab == "units" else []
-            company = await api.get_company(token) if tab == "reorder" else {}
+            company = await api.get_company(token) if tab in ("reorder", "locations") else {}
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
@@ -499,9 +501,7 @@ def setup_routes(app):
 
         lang = get_lang(request)
 
-        if tab == "locations":
-            content = _locations_tab(locations, lang=lang)
-        elif tab == "categories":
+        if tab == "categories":
             books = []
             if cat in cat_schemas:
                 try:
@@ -529,8 +529,7 @@ def setup_routes(app):
         elif tab == "import-history":
             content = _import_history_tab(import_batches)
         else:
-            content = _locations_tab(locations, lang=lang)
-            tab = "locations"
+            content = _locations_tab(locations, company.get("settings") or {}, lang=lang)
 
         return await base_shell(
             _section_breadcrumb(t("nav.inventory", lang)),

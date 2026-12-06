@@ -16,17 +16,26 @@ from fastapi import HTTPException
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
 from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
-from celerp.tax_regimes import line_tax_unset, tax_entries, tax_text, unreadable_tax
+from celerp.tax_regimes import charged, line_tax_unset, tax_entries, tax_text, unreadable_tax, withheld_on_document
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
-from celerp_docs.taxes import TaxApplication, compute_tax_amounts
+from celerp.localization.taxcodes import LineTaxSnapshot
+from celerp_docs.taxes import compute_tax_amounts
 from celerp.accounting_roles import catalog_refusal
 
 # The header fields a document's money comes from besides its lines: the inputs
 # document_money reads, the currency, and the rate that values it in the base currency.
 # A document made from another (an agreement's bill) carries every one of them.
 HEADER_MONEY_FIELDS = ("currency", "conversion_rate", "discount", "discount_type", "shipping", "tax", "tax_rate",
-                       "doc_taxes")
+                       "doc_taxes", "shipping_taxes", "prices_include_tax")
+# The tax a received e-invoice states for each rate (BT-117), set only by its import (its
+# check_recomputed bounds it): a list of {"rate", "base", "tax"}, "base" being what the
+# document's charged taxes at that rate apply to (stated_tax_groups).
+STATED_TAXES_FIELD = "stated_taxes"
+# The money inputs document_money reads that a document made from another never carries:
+# the stated tax belongs to the received file it was read from, so a document built from
+# this one (an agreement's bill, a conversion) computes its tax from its own lines.
+NON_CARRIED_MONEY_INPUTS = frozenset({STATED_TAXES_FIELD})
 
 
 class UnratedTaxError(ValueError):
@@ -99,15 +108,200 @@ def refuse_unset_line_tax(lines, state: dict | None = None, numbers: list[int] |
             raise HTTPException(status_code=422, detail=detail)
 
 
-def _definition(entry) -> TaxApplication | None:
+def _definition(entry) -> LineTaxSnapshot | None:
     """A stored tax entry as the tax definition its amount is computed from, or None when it is
     not one (not a tax object, or a rate that is not a number)."""
     if not isinstance(entry, dict):
         return None
     try:
-        return TaxApplication.model_validate({**entry, "amount": 0.0})
+        return LineTaxSnapshot.model_validate({**entry, "amount": 0.0})
     except ValueError:
         return None
+
+
+# The snapshot fields a line tax copies from its code and version (line_tax); a write never sets them.
+# ``base`` and ``amount`` are not among them: the server computes both from the line (compute_taxes),
+# so a sent one, as a document's taxes read back carry it, is no claim and is dropped.
+_FROM_CODE_FIELDS = ("code", "rate", "base_fraction", "category", "component", "report_tags", "version_from",
+                     "withholding_point", "cash_basis", "account")
+# Of those, the ones only a code decides: where the tax posts, whether it is withheld or self-assessed,
+# and how it is reported. A tax with no code_id is its name and rate, and carries none of them.
+CODE_ONLY_FIELDS = ("category", "component", "report_tags", "version_from", "withholding_point", "cash_basis",
+                    "account")
+
+
+def _side_codes(settings: dict, doc_type: str | None) -> dict[str, dict]:
+    """The company tax codes a document of this type can carry (taxes_for), by id."""
+    from celerp.tax_regimes import side_taxes, taxes_for
+    return {code.get("id"): code for code in taxes_for(side_taxes(settings, doc_type), doc_type)}
+
+
+def _code_tax(codes: dict[str, dict], code_id: str, day, side: str) -> dict:
+    """line_tax of the code *code_id* names among *codes* on *day*. Refused (422): a code the
+    document's tax list does not hold, and a code with no rate in force on the day."""
+    from celerp.localization.taxcodes import NoRateInForce
+    from celerp.tax_regimes import TAX_LIST_PAGES, line_tax
+    code = codes.get(code_id)
+    if code is None:
+        raise unreadable_tax_refusal(str(code_id))
+    try:
+        return line_tax(code, day, side)
+    except NoRateInForce as gap:
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "documents.err_no_rate_in_force", name=gap.code.name, day=day.isoformat(),
+            url=TAX_LIST_PAGES[side])) from None
+
+
+def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict) -> None:
+    """Build in place each tax on a draft's *lines* that names a ``code_id`` into the snapshot
+    posting reads (LineTaxSnapshot), so a write never sets what a tax code decides. *doc* is the
+    document as written (its type, issue date and prices_include_tax), *stored_lines* its lines
+    before this write.
+
+    A tax sent as its ``code_id`` alone is line_tax of that code on the document's day (tax_day)
+    for the document's side. A tax sending any snapshot field keeps what the same line already
+    stored for that code and version, so a code renamed or retagged since changes nothing on
+    it; with nothing stored, it is built from the code. Only ``order``, ``is_compound`` and
+    ``label`` are the writer's; the amount and base are computed from the line (document_money); a
+    sent base is dropped and a sent amount only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
+    document's tax list does not hold, a code with no rate in force on the day, a sent
+    snapshot field, ``inclusive`` or amount sign that differs from what the code gives, and a tax
+    with no ``code_id`` setting a field only a code decides (CODE_ONLY_FIELDS) other than as the
+    same line already stored it for that name. A field left empty (no report tags, no cash basis)
+    sets nothing, so a company tax without a code id, as a page sends it (line_tax), is kept."""
+    from celerp.tax_regimes import doc_side, tax_day
+
+    doc_type = doc.get("doc_type")
+    side = doc_side(doc_type)
+    day = tax_day(doc, settings.get("timezone"))
+    codes = _side_codes(settings, doc_type)
+    stored = {line["line_id"]: line for line in stored_lines or [] if isinstance(line, dict) and line.get("line_id")}
+
+    def _uncoded_as_stored(entry: dict, line: dict) -> bool:
+        claimed = {field: entry[field] for field in CODE_ONLY_FIELDS if entry.get(field)}
+        return not claimed or any(
+            not tax.get("code_id") and tax.get("code") == entry.get("code")
+            and all(tax.get(field) == value for field, value in claimed.items())
+            for tax in tax_entries((stored.get(line.get("line_id")) or {}).get("taxes")))
+
+    def _reference(line: dict, entry: dict, sent: dict) -> dict:
+        if sent.keys() - {"code_id"}:
+            kept = next((tax for tax in tax_entries((stored.get(line.get("line_id")) or {}).get("taxes"))
+                         if tax.get("code_id") == entry["code_id"]
+                         and str(tax.get("version_from")) == str(sent.get("version_from", tax.get("version_from")))), None)
+            if kept is not None:
+                return LineTaxSnapshot.model_validate(kept).model_dump(mode="json")
+        return _code_tax(codes, entry["code_id"], day, side)
+
+    for line in lines:
+        if not isinstance(line, dict) or not isinstance(line.get("taxes"), list):
+            continue
+        built = []
+        for entry in line["taxes"]:
+            if not (isinstance(entry, dict) and entry.get("code_id")):
+                if isinstance(entry, dict) and not _uncoded_as_stored(entry, line):
+                    raise HTTPException(status_code=422, detail=catalog_refusal(
+                        "documents.err_tax_needs_code", name=tax_text(entry)))
+                built.append(entry)
+                continue
+            sent = {key: value for key, value in entry.items() if value is not None}
+            ref = _reference(line, entry, sent)
+            try:
+                merged = LineTaxSnapshot.model_validate({**ref, **sent}).model_dump(mode="json")
+            except ValueError:
+                raise unreadable_tax_refusal(tax_text(entry)) from None
+            sign = merged["amount"] * ref["rate"]
+            if (any(field in sent and merged[field] != ref[field] for field in _FROM_CODE_FIELDS)
+                    or ("inclusive" in sent and merged["inclusive"] != bool(doc.get("prices_include_tax")))
+                    or sign < 0):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "documents.err_tax_from_code", name=ref["code"]))
+            built.append({**ref, "amount": 0.0, **{key: merged[key] for key in ("order", "is_compound", "label")
+                                                   if key in sent}})
+        line["taxes"] = built
+
+
+# The documents a payment can have tax withheld from: the payer keeps it back and pays it to the
+# tax authority, so it settles the document as cash would.
+WITHHOLDING_PAYMENT_DOC_TYPES = ("invoice", "bill")
+
+
+def payment_withheld(doc_state: dict, entries: list[dict], day, settings: dict) -> list[dict]:
+    """The tax a payer withheld from a payment of the document *doc_state* on *day*, as the
+    payment keeps it: for each entry its code, amount, rate in force that day, base (the amount
+    the rate gives it), report tags and certificate file, at the document's currency precision.
+    Refused (422): a document that is not an invoice or bill, a code the document's tax list
+    does not hold or with no rate that day, a code that is not withholding or is withheld on the
+    document already, an amount not above zero, a certificate that is not one of the
+    document's files, and any amount under a code at 0% that day (it withholds nothing). Whether
+    cash and withheld together fit what is owed is the caller's."""
+    from celerp.tax_regimes import doc_side
+    doc_type = doc_state.get("doc_type")
+    if doc_type not in WITHHOLDING_PAYMENT_DOC_TYPES:
+        raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_withheld_doc_type"))
+    currency = str(doc_state.get("currency") or "USD").upper()
+    side = doc_side(doc_type)
+    codes = _side_codes(settings, doc_type)
+    files = {f.get("id") for f in doc_state.get("files") or [] if isinstance(f, dict)}
+    withheld = []
+    for entry in entries:
+        tax = _code_tax(codes, entry["code_id"], day, side)
+        if tax["category"] != "withholding":
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_not_withholding", name=tax["code"]))
+        if withheld_on_document(tax):
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_on_document", name=tax["code"]))
+        amount = round_money(entry["amount"], currency)
+        if amount <= 0:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_amount_positive", name=tax["code"]))
+        if not tax["rate"]:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_zero_rate", name=tax["code"]))
+        certificate = entry.get("certificate_file_id")
+        if certificate is not None and certificate not in files:
+            raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_withheld_certificate"))
+        withheld.append({
+            "code_id": tax["code_id"], "amount": to_stored_float(amount), "rate": tax["rate"],
+            "base": to_stored_float(round_money(amount * 100 / to_decimal(tax["rate"]), currency)),
+            "report_tags": tax["report_tags"], "certificate_file_id": certificate})
+    return withheld
+
+
+def main_supply_taxes(lines: list, currency: str | None) -> list[dict]:
+    """The taxes shipping takes by default: each tax code of the main supply, the line with the
+    largest amount (the first on a tie), as a ``code_id`` to build (build_line_taxes)."""
+    priced = [line for line in lines if isinstance(line, dict)]
+    if not priced:
+        return []
+    main = max(priced, key=lambda line: _line_amount(line, currency))
+    return [{"code_id": tax["code_id"]} for tax in tax_entries(main.get("taxes")) if tax.get("code_id")]
+
+
+def _build_charge_taxes(doc: dict, key: str, taxes, stored: dict | None, settings: dict) -> None:
+    """Build in place the document charge *key*'s *taxes* by the rule a line's taxes follow
+    (build_line_taxes), against what the document held under *key* before this write (*stored*)."""
+    if not isinstance(taxes, list):
+        return
+    charge = {"line_id": key, "taxes": list(taxes)}
+    build_line_taxes(doc, [charge], [{"line_id": key, "taxes": (stored or {}).get(key)}], settings)
+    doc[key] = charge["taxes"]
+
+
+def build_shipping_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
+    """Build in place a draft's ``shipping_taxes`` (_build_charge_taxes). Left out on a document
+    with shipping, they are the main supply's (main_supply_taxes); an empty list leaves the
+    shipping untaxed."""
+    taxes = doc.get("shipping_taxes")
+    if taxes is None and to_decimal(doc.get("shipping") or 0) > 0:
+        taxes = main_supply_taxes(doc.get("line_items") or [], doc.get("currency"))
+    _build_charge_taxes(doc, "shipping_taxes", taxes, stored, settings)
+
+
+def build_doc_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
+    """Build in place a draft's own ``doc_taxes`` (_build_charge_taxes)."""
+    _build_charge_taxes(doc, "doc_taxes", doc.get("doc_taxes"), stored, settings)
 
 
 def computable_tax(entry) -> bool:
@@ -115,13 +309,18 @@ def computable_tax(entry) -> bool:
     return _definition(entry) is not None
 
 
-def _recompute_tax_applications(entries: list, base, currency: str):
-    """Recompute stored tax definitions against a new base, never stale amounts. The entries
-    were checked first (refuse_malformed_taxes)."""
+def _recompute_tax_applications(entries: list, base, currency: str, inclusive: bool = False):
+    """Recompute stored tax definitions against a new base, never stale amounts; with
+    *inclusive*, *base* already holds them (compute_tax_amounts). The entries were checked first
+    (refuse_malformed_taxes). Returns the snapshots and what they charge (a self-assessed tax
+    keeps its amount on the snapshot and charges nothing) and what they withhold on the document
+    (withheld_on_document)."""
     resolved = compute_tax_amounts([_definition(value) for value in entries],
-                                   to_stored_float(round_money(base, currency)), currency)
-    return [item.model_dump() for item in resolved], sum(
-        (to_decimal(item.amount) for item in resolved), to_decimal(0))
+                                   to_stored_float(round_money(base, currency)), currency, inclusive=inclusive)
+
+    def total(keep) -> Decimal:
+        return sum((to_decimal(item.amount) for item in resolved if keep(item)), to_decimal(0))
+    return [item.model_dump() for item in resolved], total(charged), total(withheld_on_document)
 
 
 def line_tax_definition(line: dict) -> tuple[list[dict], Decimal]:
@@ -155,7 +354,7 @@ def uncomputable_tax(values: dict) -> str | None:
     total can be computed from (computable_tax), as tax_text, or the whole value when it is not
     a list; None when every one is."""
     lines = values.get("line_items")
-    held = [values.get("doc_taxes")]
+    held = [values.get("doc_taxes"), values.get("shipping_taxes")]
     if isinstance(lines, list):
         held += [line.get("taxes") for line in lines if isinstance(line, dict)]
     for value in held:
@@ -179,6 +378,25 @@ def refuse_malformed_taxes(values: dict, state: dict | None = None) -> None:
         raise unreadable_tax_refusal(named, state)
 
 
+def refuse_negative_taxes(state: dict) -> None:
+    """Refuse (422, naming it) a document written with a tax below zero: a rate of a line,
+    document or shipping tax, a line or header ``tax_rate``, or a ``tax`` amount no rate gives.
+    A negative tax cannot say who pays it or when; tax withheld is a withholding code, kept
+    positive. Every write of a document's taxes checks it."""
+    lines = [line for line in state.get("line_items") or [] if isinstance(line, dict)]
+    rated = [*tax_entries(state.get("doc_taxes")), *tax_entries(state.get("shipping_taxes")),
+             *(tax for line in lines for tax in tax_entries(line.get("taxes")))]
+    named = next((tax.get("code") or tax.get("label") or f"{float(tax['rate']):g}%" for tax in rated
+                  if isinstance(tax.get("rate"), (int, float)) and tax["rate"] < 0), None)
+    for rate in (*(line.get("tax_rate") for line in lines), state.get("tax_rate")):
+        if named is None and to_decimal(rate or 0) < 0:
+            named = f"{float(rate):g}%"
+    if named is None and not _has_rate(state) and to_decimal(state.get("tax") or 0) < 0:
+        named = f"{float(state['tax']):g}"
+    if named is not None:
+        raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_negative", tax=named))
+
+
 def _line_amount(line: dict, currency: str) -> Decimal:
     """A line's amount (document_line_amount: its own total, else quantity times its price less
     its discount_pct); a line with no price is 0."""
@@ -187,8 +405,9 @@ def _line_amount(line: dict, currency: str) -> Decimal:
 
 def _has_rate(state: dict) -> bool:
     """Whether a document's tax comes from a rate: a line's ``taxes`` or ``tax_rate``, a
-    document tax or a header ``tax_rate``."""
-    if tax_entries(state.get("doc_taxes")) or to_decimal(state.get("tax_rate", 0) or 0):
+    document tax, a shipping tax or a header ``tax_rate``."""
+    if (tax_entries(state.get("doc_taxes")) or tax_entries(state.get("shipping_taxes"))
+            or to_decimal(state.get("tax_rate", 0) or 0)):
         return True
     return any(isinstance(line, dict) and line_has_tax(line) for line in state.get("line_items") or [])
 
@@ -318,7 +537,7 @@ def document_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     """Subtotal, discount, taxes and total of a document with these lines.
 
     Line ``taxes`` are recomputed from their rates, as are a line ``tax_rate``,
-    ``doc_taxes`` and a header ``tax_rate``. A document with none of those but a
+    ``doc_taxes``, ``shipping_taxes`` (on the shipping) and a header ``tax_rate``. A document with none of those but a
     ``tax`` amount has nothing to recompute it from: with *keep_unrated_tax* that
     amount stands as it is, otherwise UnratedTaxError is raised so the caller can
     refuse rather than change the amount. When *stored* (the document before this
@@ -327,7 +546,8 @@ def document_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     refused (refuse_malformed_taxes, by the status of *stored* when given), never left out of
     the total.
     """
-    refuse_malformed_taxes({"doc_taxes": state.get("doc_taxes"), "line_items": lines},
+    refuse_malformed_taxes({"doc_taxes": state.get("doc_taxes"), "shipping_taxes": state.get("shipping_taxes"),
+                            "line_items": lines},
                            stored if stored is not None else state)
     return _derived_money(state, lines, currency, keep_unrated_tax=keep_unrated_tax, stored=stored)
 
@@ -349,7 +569,8 @@ def list_money(state: dict, lines: list[dict], currency: str) -> dict:
 
 LIST_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax_amount", "total")
 # What a document's money is worked out from, and the figures worked out (document_money).
-DOC_MONEY_INPUTS = frozenset({"line_items", "discount", "discount_type", "shipping", "doc_taxes", "tax_rate", "currency"})
+DOC_MONEY_INPUTS = frozenset({"line_items", "discount", "discount_type", "shipping", "doc_taxes", "shipping_taxes",
+                              "tax_rate", "currency", "prices_include_tax"})
 DOC_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax", "total")
 # What a conversion (a quotation to an invoice or memo, a consignment bought) keeps of its source beyond
 # a copy's parties and lines (record_copy.conversion_of): every key document_money reads of it (the money
@@ -384,8 +605,66 @@ def list_totals_differ(state: dict) -> tuple[str, str] | None:
     return str(held["total"]), str(round_money(derived["total"], currency))
 
 
+def _rate_tax(base, rate, currency: str, inclusive: bool) -> Decimal:
+    """The tax at *rate* percent on *base*; with *inclusive*, the part of *base* that is that tax."""
+    if inclusive:
+        return round_money(base, currency) - round_money(base / (1 + rate / 100), currency)
+    return round_money(base * rate / 100, currency)
+
+
+def _charged_at(lines: list, shipping_taxes) -> dict[Decimal, list[tuple[dict, bool]]]:
+    """The charged tax entries of *lines* and of the shipping at each rate above 0, each with
+    whether it is the shipping's."""
+    entries = [(tax, False) for line in lines if isinstance(line, dict) for tax in tax_entries(line.get("taxes"))]
+    out: dict[Decimal, list[tuple[dict, bool]]] = {}
+    for tax, on_shipping in entries + [(tax, True) for tax in tax_entries(shipping_taxes)]:
+        rate = to_decimal(tax.get("rate") or 0)
+        if rate and charged(tax):
+            out.setdefault(rate, []).append((tax, on_shipping))
+    return out
+
+
+def _entries_base(entries: list[tuple[dict, bool]]) -> Decimal:
+    return sum((to_decimal(tax.get("base") or 0) for tax, _ in entries), to_decimal(0))
+
+
+def stated_tax_groups(document: dict, stated: dict[Decimal, Decimal]) -> list[dict]:
+    """The STATED_TAXES_FIELD of a document whose money was just computed: the tax *stated* for
+    each rate the document charges, with the base its taxes at that rate apply to."""
+    groups = _charged_at(document.get("line_items") or [], document.get("shipping_taxes"))
+    return [{"rate": float(rate), "base": to_stored_float(_entries_base(entries)), "tax": to_stored_float(stated[rate])}
+            for rate, entries in sorted(groups.items()) if rate in stated]
+
+
+def _stated_difference(state: dict, lines: list, shipping_taxes, currency: str) -> tuple[Decimal, Decimal]:
+    """Give each rate the tax its document states (STATED_TAXES_FIELD) while the base its taxes
+    apply to is still the stated one: the difference from the recomputed amounts goes to the
+    entry with the largest base (the first of equals). An edit that changes the base drops it,
+    so the tax recomputes from the rate. Returns what it adds to the line tax and the shipping's."""
+    groups = _charged_at(lines, shipping_taxes)
+    added = {False: to_decimal(0), True: to_decimal(0)}
+    for group in state.get(STATED_TAXES_FIELD) or []:
+        entries = groups.get(to_decimal(group["rate"]))
+        if not entries or round_money(_entries_base(entries), currency) != round_money(group["base"], currency):
+            continue
+        tax, on_shipping = max(entries, key=lambda entry: to_decimal(entry[0].get("base") or 0))
+        difference = round_money(group["tax"], currency) - sum(
+            (to_decimal(t.get("amount") or 0) for t, _ in entries), to_decimal(0))
+        tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + difference)
+        added[on_shipping] += difference
+    return added[False], added[True]
+
+
 def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrated_tax: bool,
                    stored: dict | None) -> dict:
+    """document_money's figures. With ``prices_include_tax`` the line prices hold the taxes
+    computed on the lines (line taxes, a line or header rate, document taxes): each is
+    back-calculated from its gross on its own (compute_tax_amounts), the subtotal is net of
+    them and the total is the prices less the discount. Shipping is a charge, not a price: its
+    taxes are added to it either way. ``withheld`` is what the taxes withheld on the document
+    keep back from what is owed (withheld_on_document): it is in no tax or total, and what is
+    owed is the total less it (amount_due)."""
+    inclusive = bool(state.get("prices_include_tax"))
     subtotal = round_money(
         sum((_line_amount(line, currency) for line in lines if isinstance(line, dict)), to_decimal(0)),
         currency,
@@ -400,6 +679,7 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     ratio = taxable / subtotal if subtotal > 0 else to_decimal(1)
 
     line_tax_total = to_decimal(0)
+    withheld = to_decimal(0)
     has_line_tax = False
     for line in lines:
         if not isinstance(line, dict):
@@ -407,31 +687,39 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         base = _line_amount(line, currency) * ratio
         line_taxes, rate = line_tax_definition(line)
         if line_taxes:
-            resolved, amount = _recompute_tax_applications(line_taxes, base, currency)
+            resolved, amount, kept = _recompute_tax_applications(line_taxes, base, currency, inclusive)
             line["taxes"] = resolved
             line_tax_total += amount
+            withheld += kept
             has_line_tax = True
         elif rate:
-            line_tax_total += round_money(base * rate / 100, currency)
+            line_tax_total += _rate_tax(base, rate, currency, inclusive)
             has_line_tax = True
 
-    result: dict = {
-        "subtotal": to_stored_float(subtotal),
-        "discount_amount": to_stored_float(discount_amount),
-    }
+    result: dict = {"discount_amount": to_stored_float(discount_amount)}
+    # Shipping is taxed on its own amount by its own taxes (shipping_taxes); the header
+    # discount applies to the lines only.
+    shipping = round_money(state.get("shipping", 0) or 0, currency)
+    shipping_taxes = tax_entries(state.get("shipping_taxes"))
+    shipping_tax = to_decimal(0)
+    if shipping_taxes:
+        result["shipping_taxes"], shipping_tax, kept = _recompute_tax_applications(shipping_taxes, shipping, currency)
+        withheld += kept
+    if not inclusive:
+        on_lines, on_shipping = _stated_difference(state, lines, result.get("shipping_taxes"), currency)
+        line_tax_total += on_lines
+        shipping_tax += on_shipping
     doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
-        resolved_doc_taxes, doc_tax_total = _recompute_tax_applications(
-            doc_taxes, taxable, currency)
+        resolved_doc_taxes, doc_tax_total, kept = _recompute_tax_applications(
+            doc_taxes, taxable - line_tax_total if inclusive else taxable, currency, inclusive)
+        withheld += kept
         result["doc_taxes"] = resolved_doc_taxes
         tax_total = line_tax_total + doc_tax_total
-    elif has_line_tax:
+    elif has_line_tax or shipping_taxes:
         tax_total = line_tax_total
     elif to_decimal(state.get("tax_rate", 0) or 0):
-        tax_total = round_money(
-            taxable * to_decimal(state.get("tax_rate", 0) or 0) / 100,
-            currency,
-        )
+        tax_total = _rate_tax(taxable, to_decimal(state.get("tax_rate", 0) or 0), currency, inclusive)
     elif stored is not None and _has_rate(stored):
         tax_total = to_decimal(0)
     else:
@@ -439,10 +727,14 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         if tax_total and not keep_unrated_tax:
             raise UnratedTaxError("tax amount has no rate")
 
-    tax_total = round_money(tax_total, currency)
-    shipping = round_money(state.get("shipping", 0) or 0, currency)
+    # An unrated tax amount (the last branch) was never part of the prices.
+    rated = bool(doc_taxes) or has_line_tax or bool(to_decimal(state.get("tax_rate", 0) or 0))
+    included = round_money(tax_total, currency) if inclusive and rated else to_decimal(0)
+    tax_total = round_money(tax_total + shipping_tax, currency)
+    result["subtotal"] = to_stored_float(subtotal - included)
     result["tax"] = to_stored_float(tax_total)
-    result["total"] = to_stored_float(round_money(taxable + tax_total + shipping, currency))
+    result["total"] = to_stored_float(round_money(taxable - included + tax_total + shipping, currency))
+    result["withheld"] = to_stored_float(withheld)
     return result
 
 
