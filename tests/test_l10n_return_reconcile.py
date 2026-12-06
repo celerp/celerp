@@ -159,3 +159,47 @@ async def test_tax_a_journal_adds_with_no_document_is_a_line_to_mark(client, ses
 async def _return_box(client, auth, quarter: str, ret: dict) -> list[list[dict]]:
     """The lines of every box of the quarter's return that holds tax."""
     return [(await _return(client, auth, "2550Q", quarter, box=b["box"]))["lines"] for b in ret["boxes"] if b["tax"]]
+
+
+async def test_withholding_beside_vat_keeps_its_own_tax_in_the_box(client, session, zz_modules):
+    """A withholding moves no tax account: the VAT row takes all the output tax the entry booked and
+    the withholding row its own tax at the document's rate, so a foreign invoice's box holds both."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"], c["wht"])], day(), currency="EUR", conversion_rate=2)
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    lines = [row for rows in await _return_box(client, auth, period("zzPH"), ret) for row in rows]
+    assert sorted(row["tax"] for row in lines) == [28.0], lines
+    _balanced(ret)
+
+
+async def test_a_tax_posting_to_its_own_account_takes_none_of_the_vat(client, session, zz_modules):
+    """A tax whose code posts to an account outside the tax accounts books nothing there, so the VAT
+    beside it keeps the whole output tax its entry booked."""
+    auth, c = await _ph(client, session)
+    levy = (await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                       code("Levy 3", 3, "sales", output_account="4100")]))
+    await _issued(client, auth, "invoice", [line(100.0, levy["VAT 12"]["id"], levy["Levy 3"]["id"])], day())
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0,
+                                                   "ledger": 12.0}, ret["reconciliation"]
+
+
+async def test_a_negative_line_beside_a_positive_one_reconciles(client, session, zz_modules):
+    """A document whose taxed lines go both ways (a line given back at a negative price) keeps each
+    row's own tax: the movement cannot be spread by one sign, so the rows convert as charged."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(-20.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert ret["reconciliation"]["tax_output"]["boxes"] == 9.6, ret["reconciliation"]
+    _balanced(ret)
+
+
+async def test_a_missing_certificate_on_a_foreign_invoice_shows_in_the_companys_currency(client, session, zz_modules):
+    """The withholding a customer kept on a foreign invoice's payment, listed while its certificate is
+    missing, is in the company's currency at the invoice's rate."""
+    auth, c = await _ph(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["vat"])], day(), currency="EUR", conversion_rate=2)
+    ok(await pay(client, auth, inv["id"], 1110.0, [{"code_id": c["wht_pay"], "amount": 10.0}], date=day(days=20)))
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert [m["amount"] for m in ret["certificates_missing"]] == [20.0], ret["certificates_missing"]
+

@@ -255,6 +255,16 @@ def test_self_assessed_tax_exports_with_no_rate_or_amount():
     assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"), 1)
 
 
+def test_a_line_with_only_a_withholding_exports_as_untaxed():
+    """A withholding is no VAT: a line carrying only one exports in the untaxed category at 0%,
+    as a line with no tax does."""
+    from celerp.exchange.en16931 import _vat
+
+    for category in ("withholding", "perception"):
+        held = [{"category": category, "rate": 3, "amount": "3.00"}]
+        assert _vat(held) == ("Z", 0, 0, 1) and _vat(held, "O") == ("O", 0, 0, 1)
+
+
 def test_every_charged_tax_of_a_line_and_the_shipping_exports():
     """GST 5% and PST 7% on one line (a withholding beside them) and on the shipping: the line's
     VAT group is their combined 12%, so the breakdown adds up to the document's tax (BR-CO-14), the
