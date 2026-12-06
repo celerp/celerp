@@ -310,6 +310,69 @@ async def test_lots_taken_back_in_any_order_give_back_the_same_shares(client, se
     await assert_settled(client, session, auth)
 
 
+# Credit notes raised on no invoice
+
+
+async def _unlinked_cn(client, auth, sku: str, qty: float) -> str:
+    """A finalized credit note for ``qty`` of ``sku`` raised on no invoice."""
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "ref_id": f"CN-{uuid.uuid4().hex[:6]}", "total": 40.0 * qty,
+        "line_items": [{"sku": sku, "name": "Lot", "quantity": qty, "unit_price": 40.0,
+                        "line_total": 40.0 * qty, "sell_by": "piece"}]})
+    assert r.status_code == 200, r.text
+    cn = r.json()["id"]
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    return cn
+
+
+async def _unlinked_return(client, auth, sku: str, lines: list[float], lot: str | None):
+    """Take back ``lines`` of ``sku`` (of ``lot`` when named) on one credit note on no invoice."""
+    return await client.post(f"/docs/{await _unlinked_cn(client, auth, sku, sum(lines))}/receive-return",
+                             headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": q, **({"item_id": lot} if lot else {})} for q in lines],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+
+
+@pytest.mark.parametrize("by_lot,calls", [(False, [[1], [1]]), (True, [[1], [1]]), (False, [[1, 1]])],
+                         ids=["by-sku", "by-lot", "one-note"])
+async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked(
+        client, session, auth, by_lot, calls):
+    sku = f"UNL-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 2, 0.01)
+    inv = await _invoice(client, auth, [(lot, sku, 2)])
+    sold = (await _ship(client, auth, inv, lot))["fulfilled"][0]
+    assert await _net(session, auth, "5100") == 0.01
+    # Credit notes on no invoice take back the lot a unit at a time: together the units give
+    # back the 0.01 its sale booked, not 0.01 each, and a third unit is more than was sold.
+    costs = []
+    for call in calls:
+        r = await _unlinked_return(client, auth, sku, call, sold if by_lot else None)
+        assert r.status_code == 200, r.text
+        for got in r.json()["received_items"]:
+            costs.append(float((await _state(session, auth, got["item_id"]))["cost_total"]))
+    assert costs == [0.01, 0.0], costs
+    assert await _net(session, auth, "5100") == 0.0
+    assert await _net(session, auth, "1130-OB") == 0.01
+    r = await _unlinked_return(client, auth, sku, [1], sold if by_lot else None)
+    assert r.status_code == 422, r.text
+    await session.rollback()
+    await assert_settled(client, session, auth)
+
+
+async def test_a_lot_holding_nothing_comes_back_at_its_unit_cost(client, session, auth):
+    sku = f"ZERO-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 2, 10.0)
+    # Counted down to nothing: the lot keeps its unit cost and its inventory account.
+    r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 0})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, lot))["cost_price"] == 5.0
+    r = await _unlinked_return(client, auth, sku, [2], lot)
+    assert r.status_code == 200, r.text
+    assert r.json()["received_items"][0]["cost_price"] == 5.0, r.text
+    assert float((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"]) == 10.0
+    await assert_settled(client, session, auth)
+
+
 # Credit note lines that name no lot
 
 

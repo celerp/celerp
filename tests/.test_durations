@@ -32994,5 +32994,9 @@
     "tests/test_weight_sold_net_weight.py::test_a_weight_kept_in_another_weight_unit_exports_as_stored": 0.6795145871583372,
     "tests/test_credit_and_return_bounds.py::test_lots_taken_back_in_any_order_give_back_the_same_shares[one-by-one]": 1.238975814776495,
     "tests/test_credit_and_return_bounds.py::test_lots_taken_back_in_any_order_give_back_the_same_shares[one-then-two]": 0.6865832589101046,
-    "tests/test_credit_and_return_bounds.py::test_lots_taken_back_in_any_order_give_back_the_same_shares[two-then-one]": 0.783987995935604
+    "tests/test_credit_and_return_bounds.py::test_lots_taken_back_in_any_order_give_back_the_same_shares[two-then-one]": 0.783987995935604,
+    "tests/test_credit_and_return_bounds.py::test_a_lot_holding_nothing_comes_back_at_its_unit_cost": 2.403598129749298,
+    "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[by-lot]": 0.8435031049884856,
+    "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[by-sku]": 0.8069693339057267,
+    "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[one-note]": 0.7476198107469827
 }
