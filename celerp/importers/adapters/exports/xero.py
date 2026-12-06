@@ -60,6 +60,7 @@ PAGES = "migration.err_xero_snapshot_pages"
 TOTAL = "migration.err_xero_snapshot_total"
 BALANCES = "migration.err_xero_snapshot_balances"
 CONTACT_BALANCE = "migration.err_xero_snapshot_contact_balance"
+CONTROL_BALANCE = "migration.err_xero_snapshot_control_balance"
 TOO_LARGE = "migration.err_xero_snapshot_too_large"
 # What reading a snapshot holds is charged to MAX_HELD as Python holds it, by the larger of two
 # measures taken before it is parsed:
@@ -135,6 +136,8 @@ ACCOUNT_TYPES = {
 TYPE_CONTROLS = {"BANK": "bank", "INVENTORY": "inventory"}
 SYSTEM_CONTROLS = {"DEBTORS": "receivable", "CREDITORS": "payable", "GST": "tax",
                    "RETAINEDEARNINGS": "retained_earnings", "REALISEDCURRENCYGAIN": "exchange_difference"}
+# The system accounts a revaluation of foreign balances moves in Xero (_check_controls).
+CURRENCY_GAINS = frozenset({"REALISEDCURRENCYGAIN", "UNREALISEDCURRENCYGAIN"})
 DOCUMENT_TYPES = {"ACCREC": "invoice", "ACCPAY": "bill", "ACCRECCREDIT": "credit_note", "ACCPAYCREDIT": "debit_note"}
 DOCUMENT_STATUS = {"AUTHORISED": "posted", "PAID": "posted", "VOIDED": "void", "DRAFT": "draft",
                    "SUBMITTED": "draft", "DELETED": None}
@@ -852,14 +855,15 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     steps.roll_up_trial_balances(book, list(years.values()))
 
 
-def _adjust(book: Book) -> None:
+def _adjust(book: Book, gains: frozenset[str]) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
     the journal does. Xero's report lists only the accounts with a balance, so one that leaves
     out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
     no journal that day: any adjustment then would move that account or plug another, so every
     difference of the day stays in the verification for the person to review. So does a day
-    whose report is no evidence (book.unevidenced)."""
+    whose report is no evidence (book.unevidenced). *gains* are the currency gains accounts
+    (_check_controls)."""
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
         if on in book.unstated or on in book.unevidenced:
             continue
@@ -869,9 +873,29 @@ def _adjust(book: Book) -> None:
             continue
         if sum((ln.amount for ln in lines), ZERO):
             raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
+        _check_controls(book, on, stated, running, lines, gains)
         for ln in lines:
             running[ln.account] += ln.amount
         _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)
+
+
+def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: dict[str, Decimal],
+                    lines: list[GLLine], gains: frozenset[str]) -> None:
+    """Every customer's and supplier's balance ties to Xero's (_check_contacts) and the adjustment
+    carries no contact, so it may move a receivable or payable account only for what Xero keeps
+    there but does not list: a revaluation of foreign balances (the same day's adjustment then
+    moves a currency gains account, *gains*) or a refund of an overpayment or prepayment Xero
+    would not share (book.unreadable). Any other difference there is a record the read missed,
+    one added or changed in Xero while the list was read: the read is refused naming the account,
+    so no customer or supplier is left owing less than Xero says, unseen."""
+    if book.unreadable or any(ln.account in gains for ln in lines):
+        return
+    payable = book.controlled("payable")
+    for ln in lines:
+        if ln.account in book.controlled("receivable", "payable"):
+            side = -1 if ln.account in payable else 1
+            raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[ln.account].label,
+                              xero=side * stated[ln.account], read=side * running[ln.account]))
 
 
 def _aged(book: Book) -> None:
@@ -929,7 +953,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _check_contacts(book, docs, credits)
     _check_accounts(book)
     _trial_balances(book, snapshot, accounts, organisation)
-    _adjust(book)
+    _adjust(book, frozenset(accounts[row.id("AccountID")] for row in _Records(snapshot, "Accounts")
+                            if row.text("SystemAccount") in CURRENCY_GAINS))
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
         journal.number = str(number)

@@ -1756,6 +1756,54 @@ def test_fx_revaluation_adjusts_exact_lines(tmp_path):
     assert _adjustments(book) == {on: [("091", Decimal("-37.21")), ("499", Decimal("37.21"))]}
 
 
+def _without_invoice(payload: dict, number: str) -> dict:
+    """*payload* as a read that missed invoice *number* (one moved between pages while the list
+    was read): the same records less that one, packed into full pages but the last."""
+    from celerp.importers.adapters.exports.xero import PAGE_SIZE
+    out = json.loads(json.dumps(payload))
+    pages = out["pages"]["Invoices"]
+    rows = [r for p in pages for r in p["body"]["Invoices"] if r.get("InvoiceNumber") != number]
+    assert len(rows) == sum(len(p["body"]["Invoices"]) for p in pages) - 1
+    chunks = [rows[i:i + PAGE_SIZE] for i in range(0, len(rows), PAGE_SIZE)]
+    if len(chunks[-1]) == PAGE_SIZE:
+        chunks.append([])
+    first = pages[0]
+    out["pages"]["Invoices"] = [{"params": {**first["params"], "page": str(n)}, "body": {**first["body"], "Invoices": chunk}}
+                                for n, chunk in enumerate(chunks, 1)]
+    out["progress"]["Invoices"] = len(chunks)
+    return out
+
+
+def _open_sales_invoice(payload: dict) -> dict:
+    return next(r for p in payload["pages"]["Invoices"] for r in p["body"]["Invoices"]
+                if r["Type"] == "ACCREC" and r["Status"] == "AUTHORISED" and not r.get("Payments")
+                and not r.get("CreditNotes") and r["CurrencyCode"] == build.BASE)
+
+
+def test_xero_invoice_missing_from_the_read_is_refused_not_adjusted(tmp_path):
+    """A read that missed an open invoice ties every customer to Xero (both lack it), so only
+    Xero's receivable balance shows the gap: the read is refused naming the account and both
+    balances, never carried by a contactless adjustment that leaves the customer owing less."""
+    books = build.simulate(transfers=False)
+    payload = build.snapshot(books)
+    invoice = _open_sales_invoice(payload)
+    refused = _refused(tmp_path, _without_invoice(payload, invoice["InvoiceNumber"]))
+    xero, read = re.search(r"610 Accounts Receivable at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused).groups()
+    assert Decimal(xero) - Decimal(read) == Decimal(str(invoice["Total"])), refused
+
+
+def test_xero_revaluation_of_receivables_is_adjusted_not_refused(tmp_path):
+    """A revaluation Xero keeps on the receivable account but does not list moves a currency
+    gains account the same day, so it is carried by the adjustment, not taken for a missed record."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate(transfers=False)
+    on = date(2024, 12, 31)
+    books.post(on, "Currency Revaluation", [build.Posting("610", Decimal("12.40"), "Unrealised currency gain"),
+                                            build.Posting("499", Decimal("-12.40"), "Unrealised currency gain")])
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert _adjustments(book) == {on: [("499", Decimal("-12.40")), ("610", Decimal("12.40"))]}
+
+
 def test_transfers_reconcile_by_adjustment(tmp_path, books):
     """Transfers between bank accounts are not readable as a whole: each year end's
     adjustment carries that year's per account, and the findings name every line."""
