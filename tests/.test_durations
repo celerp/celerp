@@ -33518,5 +33518,12 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_read_waits_while_its_store_cannot_be_read_for_a_moment[reservation]": 2.8624504790641367,
     "tests/test_migration_move_requests.py::test_a_send_while_the_scan_cannot_be_read_for_a_moment_says_so": 4.571317480877042,
     "tests/test_import_qbd.py::test_the_item_list_reads_in_time_linear_in_its_items": 0.199924036860466,
-    "tests/test_import_xero_snapshot.py::test_a_contact_archived_in_xero_is_read_with_its_details": 1.1819902129936963
+    "tests/test_import_xero_snapshot.py::test_a_contact_archived_in_xero_is_read_with_its_details": 1.1819902129936963,
+    "tests/test_company_reset_ui.py::test_the_confirm_step_says_when_open_xero_reads_could_not_be_checked": 0.23530246317386627,
+    "tests/test_import_xero_snapshot.py::test_an_invoice_edited_during_the_read_moves_no_other_across_pages": 1.2555225661490113,
+    "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_not_adjusted": 0.23886722302995622,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_of_receivables_is_adjusted_not_refused": 0.11697266390547156,
+    "tests/test_migration_scan_store.py::test_an_upload_still_being_written_is_kept_past_the_scan_ttl": 0.0033703530207276344,
+    "tests/test_setup_migration_ui.py::test_check_results_that_fail_to_load_are_named_not_hidden": 0.031973432982340455,
+    "tests/test_setup_migration_ui.py::test_choosing_another_source_when_the_upload_cannot_be_checked_says_so": 0.03620876115746796
 }
