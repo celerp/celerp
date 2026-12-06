@@ -414,7 +414,8 @@ def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row(
     assert peak < 4 * 1024 ** 2, f"{peak / 2 ** 20:.1f} MiB peak"
 
 
-@pytest.mark.parametrize("error", [ValueError("bad"), KeyError("x"), TypeError("y"), ArithmeticError("z")])
+@pytest.mark.parametrize("error", [ValueError("bad"), KeyError("x"), IndexError("i"), TypeError("y"),
+                                   ArithmeticError("z")])
 def test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged(tmp_path, error):
     from celerp.importers.adapters.base import SourceRevisionError
 

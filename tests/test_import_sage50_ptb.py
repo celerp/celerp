@@ -312,6 +312,21 @@ def test_ptb_bcd_bad_nibble_refused_with_field(tmp_path, raw):
         "migration.err_ptb_bcd", table="LineItem", record=2, field="SalesPrice")
 
 
+def test_ptb_bcd_field_of_no_bytes_refuses_the_backup_as_damaged(tmp_path):
+    """A dictionary that gives a packed decimal field no bytes at all describes a backup no Sage 50
+    wrote: the backup is refused as damaged, never a server error."""
+    from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers.adapters.sage50 import book as ptb
+
+    tables = build.company()
+    tables["Chart"].fields.append(build.Field("Rating", build.BCD, 0))
+    for r in tables["Chart"].records:
+        r["Rating"] = b""
+    with pytest.raises(SourceRevisionError) as refused:
+        _adapter().inspect([_artifact(tmp_path, build.ptb(tables))])
+    assert str(refused.value) == t(ptb.DAMAGED, source=ptb.SOURCE_NAME)
+
+
 def test_ddf_zero_date_empty_and_bad_date_refused(tmp_path):
     """All zero: no date (the general journal has no due date, periods 3 to 12 are not in use).
     Any other date that cannot be is refused, naming table, record and field."""
