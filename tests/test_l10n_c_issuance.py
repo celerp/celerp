@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import re
 import sys
 import uuid
@@ -381,7 +382,7 @@ async def test_clearance_accepted_posts_once(client, session, zz_modules, data_d
 
 
 async def test_module_off_while_pending_keeps_it_pending_then_sends(client, session, zz_modules, data_dir,
-                                                                      _authority):
+                                                                      _authority, caplog):
     """[F7] The company turns its compliance module off while an issue waits: a run records
     nothing as sent and calls nothing, and the operations list says why it waits; once the module
     is on again the next run sends it and the authority answers."""
@@ -396,8 +397,10 @@ async def test_module_off_while_pending_keeps_it_pending_then_sends(client, sess
     company.settings = disable_for_company(before, g["module"])
     await session.commit()
 
-    assert await _run() == 0
+    with caplog.at_level(logging.ERROR, logger="celerp.compliance.scheduler"):
+        assert await _run() == 0
     assert [r.state for r in await operations.history(session, op)] == ["pending"] and _authority.CALLS == []
+    assert not [r for r in caplog.records if r.name == "celerp.compliance.scheduler"], caplog.text  # a wait, not a failure
     (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
     assert row["state"] == "pending" and row["waiting"] == "module_off"
     page = await ui(auth, "GET", "/settings/tax-compliance/operations")
