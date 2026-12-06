@@ -224,11 +224,11 @@ async def _emit_doc(
 
 
 def _hashed_number(v) -> float | int:
-    """A number as the stored Woo hashes read it since they were first released: float(v), and
-    the int 0 for a missing, blank or unreadable value. Frozen: any change gives every stored
-    fingerprint and reconciliation signature a new meaning. Never a money reader."""
+    """A number as the stored Woo hashes read it since they were first released: to_float(v), which
+    reads like float(), and the int 0 for a missing, blank or unreadable value. Frozen: any change
+    gives every stored fingerprint and reconciliation signature a new meaning. Never a money figure."""
     try:
-        return 0 if v is None or v == "" else float(v)
+        return 0 if v is None or v == "" else to_float(v)
     except (TypeError, ValueError):
         return 0
 
