@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from tax_money_support import code, codes, every_path, ok, pay
-from test_l10n_tax_returns import _es, _file, _issued, _prepare, day, line, period
+from tax_money_support import ISSUE, code, codes, every_path, get, ok, pay, post
+from test_l10n_tax_returns import _es, _file, _issued, _path, _prepare, _return, day, line, period
+from test_receipt_accounting import _receive, _return as _return_goods
 
 OUTPUT = "2120"
 
@@ -96,11 +98,64 @@ async def test_cash_basis_paid_in_part_reconciles(client, session, zz_modules):
     assert ret["reconciliation"]["tax_output"]["boxes"] == ret["reconciliation"]["tax_output"]["ledger"] > 0
 
 
-async def test_every_posting_path_reconciles(client, session, zz_modules):
+@pytest.mark.parametrize("issue,quarters", [(ISSUE, ("2026-Q4",)), ("2026-07-10", ("2026-Q3", "2026-Q4"))],
+                         ids=["own_period", "later_period"])
+async def test_every_posting_path_reconciles(client, session, zz_modules, issue, quarters):
     """Bills, supplier notes, invoices and credit notes through finalize, apply, pay with
     withholding, void payment, void and unvoid, revert and re-finalize, and the re-post of
-    missing entries: the period of all of it reconciles."""
+    missing entries, with the notes and payments in the documents' own quarter or the next:
+    every quarter of it reconciles."""
     auth, c = await _ph(client, session)
-    await every_path(client, auth, sale=[c["vat"], c["wht"]], buy=[c["input"], c["rc"]], sale_wht=c["wht_pay"])
-    ret = await _prepare(client, auth, "2550Q", "2026-Q4")
+    await every_path(client, auth, sale=[c["vat"], c["wht"]], buy=[c["input"], c["rc"]], sale_wht=c["wht_pay"],
+                     issue=issue)
+    for quarter in quarters:
+        _balanced(await _prepare(client, auth, "2550Q", quarter))
+
+
+async def test_goods_returned_a_quarter_later_reconcile(client, session, zz_modules):
+    """Goods sent back to the supplier of a bill issued two quarters ago: the input tax the return
+    takes back counts this quarter as a row of that bill, its base in the same share, so the
+    quarter reconciles and the bill's own quarter stays as it was."""
+    auth, c = await _ph(client, session)
+    sku = f"RR-{uuid.uuid4().hex[:6]}"
+    bill = await _issued(client, auth, "bill", [{**line(140.0, c["input"]), "sku": sku, "name": "Beads",
+                                                 "quantity": 10, "unit_price": 14.0}], day(-2))
+    ok(await _receive(client, auth, bill["id"], {"po_line_index": 0, "sku": sku, "name": "Beads",
+                                                  "quantity_received": 10}))
+    received = (await get(client, auth, bill["id"]))["received_item_ids"][0]
+    ok(await _return_goods(client, auth, bill["id"], received, 4))
+    before = await _prepare(client, auth, "2550Q", period("zzPH", -2))
+    _balanced(before)
+    assert before["reconciliation"]["tax_input"]["boxes"] == 16.8, before["reconciliation"]
+    ret = await _prepare(client, auth, "2550Q", period("zzPH", 0))
     _balanced(ret)
+    assert ret["reconciliation"]["tax_input"]["boxes"] == ret["reconciliation"]["tax_input"]["ledger"] == -6.72
+    lines = [row for b in (await _return_box(client, auth, period("zzPH", 0), ret)) for row in b]
+    assert [(row["doc_id"], row["base"], row["tax"]) for row in lines] == [(bill["id"], -56.0, -6.72)], lines
+
+
+async def test_tax_a_journal_adds_with_no_document_is_a_line_to_mark(client, session, zz_modules):
+    """Output tax a journal adds with no document is a line of its own the user classifies or
+    excludes; excluded, the quarter reconciles and files."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Output tax found late", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": OUTPUT, "debit": 0.0, "credit": 5.0},
+                    {"account": "1111", "debit": 5.0, "credit": 0.0}]}))
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert [(row["ref_id"], row["tax"]) for row in ret["unclassified"]] == [("Output tax found late", 5.0)]
+    assert ret["fileable"] is False
+    row = ret["unclassified"][0]
+    ret = ok(await post(client, auth, _path("2550Q", period("zzPH"), "lines/exclude"), {
+        "doc_id": row["doc_id"], "line_index": row["line_index"], "digest": ret["digest"], "reason": "Found late"}))
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 5.0, "settled": 0.0, "ledger": 17.0}
+    ready = await _prepare(client, auth, "2550Q", period("zzPH"))
+    _balanced(ready)
+    assert ready["fileable"] is True
+    ok(await _file(client, auth, "2550Q", period("zzPH"), ready["digest"]))
+
+
+async def _return_box(client, auth, quarter: str, ret: dict) -> list[list[dict]]:
+    """The lines of every box of the quarter's return that holds tax."""
+    return [(await _return(client, auth, "2550Q", quarter, box=b["box"]))["lines"] for b in ret["boxes"] if b["tax"]]

@@ -10,6 +10,10 @@ negative; a cash-basis tax counts by the share of it that fell due in the period
 return classifies it with a company code (its report tags, amounts unchanged) or excludes it;
 those marks are the return's own events, so totals, snapshots and journal entries never change.
 
+The tax a row counts is what its document's entries moved on the tax accounts in the period, so
+the boxes, the excluded lines and the settlements add up to the accounts' movement; tax moved with
+no document to carry it is a line the return classifies or excludes like any other (_compute).
+
 Every figure a return shows comes from one function (``_compute``), and its digest covers the
 placed lines and the marks, so filing or amending is refused when anything moved since the
 return was prepared. Filing records the figures once and moves the lock date to the period end
@@ -48,6 +52,7 @@ _UNISSUED = (None, "draft", "void")
 _SUBMITTED = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
 _INTERNAL = ("roles", "posted")
+_BOX_LINE = ("doc_id", "ref_id", "line_index", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 
 def refuse(status: int, key: str, **params):
@@ -141,12 +146,17 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
     return Return(rtype, period, row["start"], row["end"], boxes, settings, stored, currency, authority)
 
 
-async def _docs(session, company_id) -> list[tuple[str, dict]]:
+async def _docs(session, company_id) -> dict[str, dict]:
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_DOC_TYPES)))).all()
-    return [(entity, state) for entity, state in rows
-            if state.get("status") not in _UNISSUED or (state.get("status") == "void" and state.get("reversed_on"))]
+    return dict(sorted(rows))
+
+
+def _issued(doc: dict) -> bool:
+    """Whether a document's taxes count on its tax day: issued, or voided out of a locked period
+    (its reversal posts on ``reversed_on`` and comes off then)."""
+    return doc.get("status") not in _UNISSUED or (doc.get("status") == "void" and bool(doc.get("reversed_on")))
 
 
 def _unclassified(tax: dict) -> bool:
@@ -174,71 +184,64 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
 async def _compute(session, company_id, ret: Return) -> dict:
     """The return's figures as the books stand: placed tax rows, box totals, unclassified and
     excluded lines, missing withholding certificates, the reconciliation to the tax accounts
-    and the digest of the placed rows and marks."""
+    and the digest of the placed rows and marks.
+
+    The tax figures come from the posted tax lines of the period (_movement), never beside them:
+    what a return document's entries moved on a tax role is spread over its rows there
+    (_to_books), and what is left (goods returned later, a correction) becomes rows of its own
+    lines (_adjustments); what moved with no document settles the account when it clears it,
+    else is a line the user classifies or excludes (_entry_rows). So boxes, excluded lines and
+    settlements add up to the movement."""
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
-    placed, unclassified, excluded, certificates = [], [], [], []
-    docs = await _docs(session, company_id)
-    ledger, moved, settled = await _movement(session, company_id, ret, {doc_id for doc_id, _ in docs})
-    for doc_id, doc in docs:
-        side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
-        dcur = str(doc.get("currency") or cur).upper()
-        mine, loose_rows, out_rows = len(placed), len(unclassified), len(excluded)
-        # Placed on its tax day; a document voided out of a locked period also comes off on the
-        # day its reversal posts (reversed_on), as its entries do.
-        accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
-            (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
-        share, side_role = None, (_OUT if side == "sales" else _IN,)
-        for index, source, source_base, taxes in _sources(doc, dcur):
-            mark = marks.get(f"{doc_id}:{index}")
-            loose = [t for t in taxes if _unclassified(t)]
-            if loose and accrual and (mark is None or mark["kind"] == "exclude"):
-                row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
-                       "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
-                if mark is None:
-                    unclassified.append({**row, "tax": _money(sign * accrual * sum(
-                        to_decimal(t.get("amount") or 0) for t in loose), dcur)})
-                else:
-                    excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * sum(
-                        to_decimal(t.get("amount") or 0) for t in loose if charged(t)), dcur)})
-            for tax in taxes:
-                tags = tax.get("report_tags") or []
-                if _unclassified(tax):
-                    if not (mark and mark["kind"] == "classify"):
-                        continue
-                    tags = mark["report_tags"]
-                if tax.get("cash_basis"):
-                    if share is None:
-                        share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
-                    factor = share
-                else:
-                    factor = accrual
-                if not factor:
-                    continue
-                base = source_base if tax.get("base") is None else to_decimal(tax["base"])
-                placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                               "source": source, "side": side,
-                               "tags": sorted(tags), "roles": _posts_to(side, tax, ret.settings),
-                               "base": _money(sign * base * factor, dcur),
-                               "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
-        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:] + excluded[out_rows:],
-                  moved.get(doc_id) or {})
-        if side == "sales":
+    out: tuple[list, list, list] = ([], [], [])
+    placed, unclassified, excluded = out
+    certificates = []
+    settled = {_OUT: Decimal(0), _IN: Decimal(0)}
+    ledger, records = await _movement(session, company_id, ret)
+    for doc_id, doc in (await _docs(session, company_id)).items():
+        record, issued = records.pop(doc_id, None), _issued(doc)
+        if not issued and record is None:
+            continue
+        accrual, share = Decimal(0), Decimal(0)
+        if issued:
+            # Placed on its tax day; a document voided out of a locked period also comes off on the
+            # day its reversal posts (reversed_on), as its entries do.
+            accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
+                (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
+            if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
+                share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
+        rows = _rows(doc_id, doc, ret, marks, accrual, share)
+        moved = record["moved"] if record else {}
+        left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
+        for group, mine in zip(out, rows):
+            group.extend(mine)
+        if any(left.values()):
+            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), Decimal(1)), left, record,
+                         marks, out)
+        if doc_side(doc.get("doc_type")) == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
             for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
                 row["amount"] = to_stored_float(value)
             certificates.extend(missing)
+    for key, record in records.items():
+        for role, amount in record["moved"].items():
+            amount = round_money(amount, cur)
+            if amount < 0:
+                settled[role] += amount
+            elif amount:
+                _entry_rows(key, record["memo"] or key, 0, None, {role: amount}, record, marks, out, kind="entry")
     boxes, in_box = [], set()
     for box in ret.boxes:
         lines: dict[tuple, dict] = {}
         for n, row in enumerate(placed):
             if set(row["tags"]) & set(box.get("tags") or []):
                 in_box.add(n)
-                key = (row["doc_id"], row["line_index"])
+                key = (row["doc_id"], row["line_index"], "entries" in row)
                 if key in lines:
                     lines[key]["tax"] = _money(to_decimal(lines[key]["tax"]) + to_decimal(row["tax"]), cur)
                 else:
-                    lines[key] = {k: row[k] for k in ("doc_id", "ref_id", "line_index", "source", "base", "tax")}
+                    lines[key] = {k: row[k] for k in _BOX_LINE if k in row}
         boxes.append({"box": box["box"], "label": box["label"], "lines": list(lines.values()),
                       "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
                       "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
@@ -251,6 +254,49 @@ async def _compute(session, company_id, ret: Return) -> dict:
             row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded,
             "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
+
+
+def _doc_currency(doc: dict, cur: str) -> str:
+    return str(doc.get("currency") or cur).upper()
+
+
+def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
+          share: Decimal) -> tuple[list[dict], list[dict], list[dict]]:
+    """One document's return rows in its own currency, as (placed, unclassified, excluded): each
+    tax at ``accrual`` (the weight of its tax day in the period, a credit or debit note signed
+    negative), a cash-basis tax at ``share`` (the share of it due in the period); a tax with no
+    code or category unclassified unless the line is marked."""
+    placed, unclassified, excluded = [], [], []
+    side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
+    dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
+    for index, source, source_base, taxes in _sources(doc, dcur):
+        mark = marks.get(f"{doc_id}:{index}")
+        loose = [t for t in taxes if _unclassified(t)]
+        if loose and accrual and (mark is None or mark["kind"] == "exclude"):
+            row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
+                   "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
+            if mark is None:
+                unclassified.append({**row, "tax": _money(sign * accrual * sum(
+                    to_decimal(t.get("amount") or 0) for t in loose), dcur)})
+            else:
+                excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * sum(
+                    to_decimal(t.get("amount") or 0) for t in loose if charged(t)), dcur)})
+        for tax in taxes:
+            tags = tax.get("report_tags") or []
+            if _unclassified(tax):
+                if not (mark and mark["kind"] == "classify"):
+                    continue
+                tags = mark["report_tags"]
+            factor = share if tax.get("cash_basis") else accrual
+            if not factor:
+                continue
+            base = source_base if tax.get("base") is None else to_decimal(tax["base"])
+            placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+                           "source": source, "side": side,
+                           "tags": sorted(tags), "roles": _posts_to(side, tax, ret.settings),
+                           "base": _money(sign * base * factor, dcur),
+                           "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
+    return placed, unclassified, excluded
 
 
 def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
@@ -280,16 +326,16 @@ def _converted(values: list, doc_id: str, doc: dict, cur: str) -> list[Decimal]:
     return split_to_base(values, rate, cur)
 
 
-def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[str, Decimal]) -> None:
-    """Put one document's return rows in the company's currency, in place. The tax a row's entries
-    move on a tax role (its ``roles``) is its share of what the document's own entries moved on that
-    role in the period (``moved``), split by the rows' tax (allocate_pro_rata), so the boxes hold
-    the tax as booked, at the posting's rate and rounding; ``posted`` keeps the share per role. A
-    role whose rows cannot take the movement (none moved, or rows of both signs) converts them at
-    the document's rate instead, and the reconciliation shows the gap. Bases and every other tax
-    (withholding) convert at the document's rate (_converted)."""
-    if not rows:
-        return
+def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Put one document's return rows in the company's currency, in place, and return what its
+    entries moved on each tax role in the period beyond them. The tax a row's entries move on a
+    tax role (its ``roles``) is its share of what the document's own entries moved on that role
+    in the period (``moved``), split by the rows' tax (allocate_pro_rata), so the boxes hold the
+    tax as booked, at the posting's rate and rounding; ``posted`` keeps the share per role. Rows
+    that cannot take the movement (none moved, or rows of both signs) convert at the document's
+    rate and the difference is left over. Bases and every other tax (withholding) convert at the
+    document's rate (_converted)."""
+    left = {role: round_money(moved.get(role) or 0, cur) for role in (_OUT, _IN)}
     own = [to_decimal(row["tax"]) for row in rows]
     for row, value in zip(rows, _converted([row["base"] for row in rows], doc_id, doc, cur)):
         row["base"], row["posted"] = to_stored_float(value), {}
@@ -300,16 +346,73 @@ def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[st
         group = [n for n, row in enumerate(rows) if role in row["roles"]]
         if not group:
             continue
-        weights, amount = [own[n] for n in group], round_money(moved.get(role) or 0, cur)
+        weights, amount = [own[n] for n in group], left[role]
         if amount and any(weights) and all(w * amount >= 0 for w in weights):
             shares = allocate_pro_rata(amount, [abs(w) for w in weights], cur)
         else:
             shares = _converted(weights, doc_id, doc, cur)
         for n, share in zip(group, shares):
             rows[n]["posted"][role] = to_stored_float(share)
+        left[role] -= sum(shares, Decimal(0))
     for row in rows:
         if row["roles"]:
             row["tax"] = row["posted"][row["roles"][0]]
+    return left
+
+
+def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list[dict], list[dict]],
+                 left: dict[str, Decimal], record: dict, marks: dict, out: tuple[list, list, list]) -> None:
+    """What a document's entries moved on a tax role in the period beyond its rows there (goods
+    returned to the supplier of an earlier bill, a correction dated later), as rows of the
+    document's own tax ``lines`` (its whole rows, kept in their own list): the movement spread
+    over the lines posting to the role by their tax, each base the same share of the line's
+    base, one row per line for both roles. A role no line posts to is an entry row (_entry_rows)."""
+    flat = [(group, row) for group, rows in zip(out, lines) for row in rows]
+    tax = _converted([row["tax"] for _, row in flat], doc_id, doc, cur)
+    base = _converted([row["base"] for _, row in flat], doc_id, doc, cur)
+    made: dict[int, dict] = {}
+    rest = {}
+    for role, amount in left.items():
+        takers = [n for n, (_, row) in enumerate(flat) if role in row["roles"] and tax[n]]
+        if not amount:
+            continue
+        if not takers:
+            rest[role] = amount
+            continue
+        for n, part in zip(takers, allocate_pro_rata(amount, [abs(tax[n]) for n in takers], cur)):
+            made.setdefault(n, {**flat[n][1], "date": record["day"], "memo": record["memo"],
+                                "entries": record["entries"], "posted": {}})["posted"][role] = to_stored_float(part)
+    for n, row in sorted(made.items()):
+        row["tax"] = next(row["posted"][role] for role in row["roles"] if role in row["posted"])
+        row["base"] = to_stored_float(round_money(base[n] * to_decimal(row["tax"]) / tax[n], cur))
+        flat[n][0].append(row)
+    if rest:
+        _entry_rows(doc_id, doc.get("ref_id") or doc_id, len(_sources(doc, _doc_currency(doc, cur))),
+                    doc_side(doc.get("doc_type")), rest, record, marks, out)
+
+
+def _entry_rows(key: str, ref: str, offset: int, side: str | None, amounts: dict[str, Decimal], record: dict,
+                marks: dict, out: tuple[list, list, list], kind: str | None = None) -> None:
+    """Tax a record's entries moved on a role with no line of a document to carry it, one row per
+    role at ``offset`` (output, then input), in the list its mark puts it: unclassified until the
+    user classifies it (placed under the code's report tags) or excludes it. ``side`` is the
+    document's, else the role's (output tax a sale's, input tax a purchase's)."""
+    placed, unclassified, excluded = out
+    for role, amount in amounts.items():
+        index = offset + (0 if role == _OUT else 1)
+        row = {"doc_id": key, "ref_id": ref, "line_index": index, "source": "entry",
+               "side": side or ("sales" if role == _OUT else "purchase"), "date": record["day"],
+               "memo": record["memo"], "entries": record["entries"], "base": 0.0,
+               "tax": to_stored_float(amount), "roles": (role,), "posted": {role: to_stored_float(amount)}}
+        if kind:
+            row["kind"] = kind
+        mark = marks.get(f"{key}:{index}")
+        if mark is None:
+            unclassified.append(row)
+        elif mark["kind"] == "exclude":
+            excluded.append({**row, "reason": mark["reason"]})
+        else:
+            placed.append({**row, "tags": sorted(mark["report_tags"])})
 
 
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
@@ -321,17 +424,14 @@ def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
             for held in payment.get("withheld") or [] if not held.get("certificate_file_id")]
 
 
-async def _movement(session, company_id, ret: Return,
-                    docs: set[str]) -> tuple[dict[str, Decimal], dict[str, dict[str, Decimal]], dict[str, Decimal]]:
+async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal], dict[str, dict]]:
     """The tax accounts' movement in the period by role, output as credits and input as debits:
-    the whole, each return document's own (its entries' ``record_id``), and what moved with no
-    such document to settle the account (output debited, input credited: VAT paid or refunded
-    by a journal, a bank line). Movement adding tax with no document is in the whole only."""
+    the whole, and each record's (its entries' ``record_id``, else the entry's own id) with its
+    entries, its last day and its first entry's memo, read in date order so the figures repeat."""
     ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
-    settled = dict(ledger)
-    moved: dict[str, dict[str, Decimal]] = {}
-    for _, entry, _day in await journal_rows(session, company_id, days=(ret.start, ret.end)):
-        record = entry.get("record_id")
+    records: dict[str, dict] = {}
+    for entity, entry, day in sorted(await journal_rows(session, company_id, days=(ret.start, ret.end)),
+                                     key=lambda found: (found[2], found[0])):
         for line in entry.get("entries") or []:
             net = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
             roles = line_roles(ret.settings, line)
@@ -339,12 +439,14 @@ async def _movement(session, company_id, ret: Return,
                 if role not in roles:
                     continue
                 ledger[role] += signed
-                if record in docs:
-                    mine = moved.setdefault(record, {_OUT: Decimal(0), _IN: Decimal(0)})
-                    mine[role] += signed
-                elif signed < 0:
-                    settled[role] += signed
-    return ledger, moved, settled
+                record = records.setdefault(str(entry.get("record_id") or entity), {
+                    "moved": {_OUT: Decimal(0), _IN: Decimal(0)}, "entries": [], "day": day,
+                    "memo": entry.get("memo")})
+                record["moved"][role] += signed
+                if entity not in record["entries"]:
+                    record["entries"].append(entity)
+                record["day"] = max(record["day"], day)
+    return ledger, records
 
 
 def _reconciliation(ret: Return, rows: list[dict], excluded: list[dict], ledger: dict[str, Decimal],
@@ -525,24 +627,30 @@ async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]
 
 async def mark(session, company, user_id, rtype: str, period: str, action: str, doc_id: str, line_index: int,
                digest: str, code_id: str | None = None, reason: str | None = None) -> dict:
-    """Classify, exclude or unmark one line of the return (``action``); the document stays as it is."""
+    """Classify, exclude or unmark one line of the return (``action``); the document stays as it is.
+    A line of tax a journal moved with no document (an entry row) is marked by its record id."""
     ret = await resolve(session, company, rtype, period)
-    row = await session.get(Projection, {"company_id": company.id, "entity_id": doc_id})
-    if row is None or row.entity_type != "doc" or row.state.get("doc_type") not in _DOC_TYPES:
-        refuse(404, "err_doc")
-    doc, key = row.state, f"{doc_id}:{line_index}"
     if ret.submitted:
         refuse(422, "err_filed", type=rtype, period=period)
     figures = await _compute(session, company.id, ret)
-    ref = doc.get("ref_id") or doc_id
+    found = await session.get(Projection, {"company_id": company.id, "entity_id": doc_id})
+    doc = found.state if found is not None and found.entity_type == "doc" and found.state.get(
+        "doc_type") in _DOC_TYPES else None
+    key = f"{doc_id}:{line_index}"
+    line = next((u for u in figures["unclassified"] if u["doc_id"] == doc_id and u["line_index"] == line_index), None)
+    marked = key in (ret.stored.get("marks") or {})
+    if doc is None and line is None and not marked:
+        refuse(404, "err_doc")
+    ref = (doc or {}).get("ref_id") or (line or {}).get("ref_id") or doc_id
     if action == "unmark":
-        if key not in (ret.stored.get("marks") or {}):
+        if not marked:
             refuse(422, "err_not_marked", line=line_index + 1, ref=ref)
         data: dict = {}
     else:
-        if not any(u["doc_id"] == doc_id and u["line_index"] == line_index for u in figures["unclassified"]):
+        if line is None:
             refuse(422, "err_line", line=line_index + 1, ref=ref)
-        data = {"reason": _reason(reason)} if action == "exclude" else _classified(ret, doc, code_id)
+        data = {"reason": _reason(reason)} if action == "exclude" else _classified(ret, doc or {
+            "doc_type": "invoice" if line["side"] == "sales" else "bill", "issue_date": line["date"]}, code_id)
     if digest != figures["digest"]:
         refuse(409, "err_stale")
     event = {"classify": "line_classified", "exclude": "line_excluded", "unmark": "line_unmarked"}[action]

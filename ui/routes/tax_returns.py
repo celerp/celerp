@@ -51,7 +51,10 @@ def _status(status: str | None) -> FT | str:
     return format_value(status, "badge", domain="tax_return_status") if status else t("tax_return.not_prepared")
 
 
-def _doc_link(row: dict) -> FT:
+def _doc_link(row: dict) -> FT | str:
+    """The line's document, linked; tax a journal moved with no document (an entry row) by its memo."""
+    if row.get("kind") == "entry":
+        return row.get("ref_id") or row["doc_id"]
     return A(row.get("ref_id") or row["doc_id"], href=safe_url(f"/docs/{row['doc_id']}"))
 
 
@@ -150,9 +153,10 @@ def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
 
 
 def _line_label(row: dict) -> str:
-    """Where a return line's tax sits on its document: the line number, the shipping or the
-    document's own taxes."""
-    return {"shipping": t("field.shipping"), "document": t("tax_return.line_document_tax")}.get(
+    """Where a return line's tax sits on its document: the line number, the shipping, the
+    document's own taxes, or a journal entry that moved it with no line to carry it."""
+    return {"shipping": t("field.shipping"), "document": t("tax_return.line_document_tax"),
+            "entry": t("acct.soa_kind_journal")}.get(
         row.get("source"), str(row["line_index"] + 1))
 
 

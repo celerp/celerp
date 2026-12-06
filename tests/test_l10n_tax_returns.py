@@ -319,9 +319,10 @@ async def test_return_places_shipping_and_document_tax(client, session, zz_modul
     assert await _lock(client, auth) == end()
 
 
-async def test_return_filing_refused_while_boxes_differ_from_ledger(client, session, zz_modules):
-    """Tax posted to the tax account outside a document's taxes is not in any box: the return
-    says so, is not fileable, and filing is refused before the lock date moves."""
+async def test_return_filing_refused_while_tax_with_no_document_is_unmarked(client, session, zz_modules):
+    """Tax posted to the tax account outside a document's taxes is a line of its own: the return
+    lists it to classify or exclude, is not fileable, and filing is refused naming it before the
+    lock date moves."""
     import uuid
 
     auth, c = await _ph(client, session)
@@ -333,11 +334,12 @@ async def test_return_filing_refused_while_boxes_differ_from_ledger(client, sess
                     {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
     ret = await _prepare(client, auth, "2550Q", per)
     assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 17.0}
+    assert [(row["ref_id"], row["tax"]) for row in ret["unclassified"]] == [("Tax adjustment", 5.0)]
     assert ret["fileable"] is False
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
-    assert t("tax_return.next_reconcile") in page.text, page.text
+    assert t("tax_return.next_classify") in page.text, page.text
     r = await _file(client, auth, "2550Q", per, ret["digest"])
-    assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text and "Tax adjustment" in r.text, r.text
     assert await _lock(client, auth) is None
 
 

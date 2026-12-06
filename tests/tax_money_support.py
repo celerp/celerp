@@ -96,34 +96,36 @@ def _key() -> str:
 
 
 async def every_path(client, auth, *, sale: list[str], buy: list[str], sale_wht: str | None = None,
-                     buy_wht: str | None = None) -> dict:
+                     buy_wht: str | None = None, issue: str = ISSUE, act: str = PAID) -> dict:
     """Post the documents through every posting path with the given codes on their lines:
     finalize a bill (PP1) and a supplier note that applies to it (PP2, PP11), finalize an
     invoice (PP3) and a credit note applied to it (PP4, PP11), pay both (PP5, withholding the
     payment-point code when one is given), void a payment (PP6), void and unvoid a document
     (PP7, PP8), revert and finalize again (PP9) and run the admin re-post of missing entries
-    (PP10). The ids of the documents by role."""
+    (PP10). The documents are issued on ``issue``; the notes and payments that follow fall on
+    ``act``, a later period when it is one. The ids of the documents by role."""
     def withheld(code_id: str | None, amount: float) -> list[dict] | None:
         return [{"code_id": code_id, "amount": amount}] if code_id else None
 
     ids = {}
     for kind, note, codes_, wht in (("bill", "debit_note", buy, buy_wht), ("invoice", "credit_note", sale, sale_wht)):
-        main = await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, *codes_)]))
+        main = await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, *codes_)], issue_date=issue))
         ids[kind] = main["id"]
         # A supplier note issued against its bill is applied to it on finalize (PP2); the credit
         # note is issued on its own and applied through the route (PP11).
         against = {"original_doc_id": main["id"]} if kind == "bill" else {}
-        note_doc = await finalized(client, auth, await doc(client, auth, note, [line(100.0, *codes_)], **against))
+        note_doc = await finalized(client, auth, await doc(client, auth, note, [line(100.0, *codes_)], issue_date=act,
+                                                            **against))
         ids[note] = note_doc["id"]
         if kind == "invoice":
             ok(await post(client, auth, f"/docs/{note_doc['id']}/apply-to-invoice", {
                 "target_doc_id": main["id"], "amount": note_doc["total"] - (note_doc.get("withheld") or 0),
-                "idempotency_key": _key()}))
-        ok(await pay(client, auth, main["id"], 200.0, withheld(wht, 10.0)))
+                "date": act, "idempotency_key": _key()}))
+        ok(await pay(client, auth, main["id"], 200.0, withheld(wht, 10.0), act))
         ok(await post(client, auth, f"/docs/{main['id']}/void-payment", {"payment_index": 0, "idempotency_key": _key()}))
-        ok(await pay(client, auth, main["id"], 200.0, withheld(wht, 10.0)))
+        ok(await pay(client, auth, main["id"], 200.0, withheld(wht, 10.0), act))
 
-        other = await finalized(client, auth, await doc(client, auth, kind, [line(500.0, *codes_)]))
+        other = await finalized(client, auth, await doc(client, auth, kind, [line(500.0, *codes_)], issue_date=issue))
         ids[f"{kind}_voided"] = other["id"]
         ok(await post(client, auth, f"/docs/{other['id']}/void", {"reason": "Entered twice", "idempotency_key": _key()}))
         ok(await post(client, auth, f"/docs/{other['id']}/unvoid", {"idempotency_key": _key()}))
