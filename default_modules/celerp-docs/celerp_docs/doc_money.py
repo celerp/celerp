@@ -120,8 +120,10 @@ def _definition(entry) -> LineTaxSnapshot | None:
 
 
 # The snapshot fields a line tax copies from its code and version (line_tax); a write never sets them.
+# ``base`` and ``amount`` are not among them: the server computes both from the line (compute_taxes),
+# so a sent one, as a document's taxes read back carry it, is no claim and is dropped.
 _FROM_CODE_FIELDS = ("code", "rate", "base_fraction", "category", "component", "report_tags", "version_from",
-                     "withholding_point", "cash_basis", "account", "base")
+                     "withholding_point", "cash_basis", "account")
 # Of those, the ones only a code decides: where the tax posts, whether it is withheld or self-assessed,
 # and how it is reported. A tax with no code_id is its name and rate, and carries none of them.
 CODE_ONLY_FIELDS = ("category", "component", "report_tags", "version_from", "withholding_point", "cash_basis",
@@ -160,8 +162,8 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     for the document's side. A tax sending any snapshot field keeps what the same line already
     stored for that code and version, so a code renamed or retagged since changes nothing on
     it; with nothing stored, it is built from the code. Only ``order``, ``is_compound`` and
-    ``label`` are the writer's; the amount is computed from the line (document_money), and a
-    sent one only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
+    ``label`` are the writer's; the amount and base are computed from the line (document_money); a
+    sent base is dropped and a sent amount only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
     document's tax list does not hold, a code with no rate in force on the day, a sent
     snapshot field, ``inclusive`` or amount sign that differs from what the code gives, and a tax
     with no ``code_id`` setting a field only a code decides (CODE_ONLY_FIELDS) other than as the

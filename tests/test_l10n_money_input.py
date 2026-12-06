@@ -111,6 +111,26 @@ async def test_company_tax_with_no_code_id_picked_on_a_page_is_accepted(client, 
     assert Decimal(str(document["tax"])) == (Decimal("1.20") if where == "shipping_taxes" else Decimal("12.00"))
 
 
+@pytest.mark.parametrize(("source", "note", "side"), [("invoice", "credit_note", "sales"),
+                                                       ("bill", "debit_note", "purchase")])
+async def test_note_carrying_its_documents_own_taxes_as_read_is_accepted(client, session, source, note, side):
+    """A credit note made from an issued document taxed as a whole carries that document's own
+    taxes as they were read back (the page's Create credit note): the write is accepted and the
+    note charges the same tax."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    stored = await codes(client, auth, [code("VAT 12", 12, side)], side)
+    did = await doc(client, auth, source, [{"description": "x", "quantity": 2, "unit_price": 100,
+                                            "receive_as": "expense"}],
+                    doc_taxes=[{"code": "VAT 12", "rate": 12, "code_id": stored["VAT 12"]["id"]}])
+    ok(await client.post(f"/docs/{did}/finalize", headers=auth["headers"], json={}))
+    read = await get(client, auth, did)
+    lines = [{"description": "x", "quantity": 2, "unit_price": 100, "receive_as": "expense"}]
+    created = ok(await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": note, "issue_date": ISSUE, "original_doc_id": did, "contact_id": read.get("contact_id"),
+        "line_items": lines, "doc_taxes": read["doc_taxes"]}))
+    assert Decimal(str((await get(client, auth, created["id"]))["tax"])) == Decimal("24.00")
+
+
 async def test_document_tax_naming_a_code_takes_the_codes_account(client, session):
     auth = await zz_company(client, session, "zzPH", "USD")
     stored = await codes(client, auth, [code("VAT 12", 12, "sales")])
