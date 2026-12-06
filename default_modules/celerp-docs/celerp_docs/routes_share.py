@@ -866,12 +866,12 @@ def _purchase_codes(document: dict, company_settings: dict) -> None:
     """Give each received line tax the company's purchase tax code at its rate on the issue
     date (matching_tax), so the bill books under that code; a rate no purchase code charges
     keeps its plain rate and no code. Only a code whose rate applies to the whole amount on that
-    date matches: a received line's rate already applies to all of it (a share is its own line)."""
-    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for, taxes_on
+    date matches (matching_tax): a received line's rate already applies to all of it (a share is
+    its own line)."""
+    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for
 
     day = tax_day(document, company_settings.get("timezone"))
-    codes = [code for code in taxes_on(taxes_for(side_taxes(company_settings, "bill"), "bill"), day)
-             if line_tax(code, day, "purchase").get("base_fraction") is None]
+    codes = taxes_for(side_taxes(company_settings, "bill"), "bill")
     for line in document.get("line_items") or []:
         taxes = line.get("taxes") or []
         for i, tax in enumerate(taxes):

@@ -297,9 +297,18 @@ def item_line_taxes(item: dict, taxes: list[dict], doc_type: str | None, day: dt
 def matching_tax(taxes: list[dict], code: str, rate: float, day: dt.date) -> dict | None:
     """The company tax a line charging *rate* under *code* is: the first in *taxes* whose rate in
     force on *day* is *rate* named *code*, or with no code the first at that rate when it is not
-    zero."""
+    zero and the version in force charges it on the whole amount (no base fraction below 1): a
+    line with only a rate charges it on all of its amount, so a tax on part of it is another tax."""
     return next((tax for tax in taxes_on(taxes, day) if tax["rate"] == rate
-                 and (tax.get("name", "") == code if code else rate != 0)), None)
+                 and (tax.get("name", "") == code if code else rate != 0 and _on_whole_amount(tax, day))), None)
+
+
+def _on_whole_amount(row: dict, day: dt.date) -> bool:
+    """Whether the version of a stored tax list row in force on ``day`` charges its rate on the
+    whole amount: its base fraction is None or 1."""
+    from celerp.localization.taxcodes import tax_share, version_on
+    code = _tax_code(row)
+    return tax_share(code.versions[version_on(code, day)].base_fraction) == 1
 
 
 def legacy_line_taxes(line: dict, taxes: list[dict], doc_type: str | None, day: dt.date) -> list[dict] | None:

@@ -8736,7 +8736,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 current_code = "" if stored else (li.get("tax_code", "") or "")
                 current_label = ""
             # A configured tax shows by name when the line carries exactly it: the same code
-            # (or, with no code, the same rate) at the same rate.
+            # (or, with no code, the same rate on the whole amount: matching_tax) at the same rate.
             selected_val = "|0"
             is_custom = False
             stored_option = None

@@ -184,3 +184,24 @@ def test_a_rate_on_prices_that_include_tax_is_the_part_of_the_price_that_is_tax(
     line = {"description": "Service", "quantity": 1, "unit_price": 107.0, "tax_rate": line_rate}
     money = document_money(state, [line], "USD", keep_unrated_tax=True)
     assert (money["subtotal"], money["tax"], money["total"]) == (100.0, 7.0, 107.0)
+
+
+_HALF = {"name": "Half base 10", "versions": [{"rate": 10.0, "base_fraction": 0.5}], "tax_type": "both",
+         "is_default": False}
+_PLAIN = {"name": "Levy 10%", "versions": [{"rate": 10.0}], "tax_type": "both", "is_default": False}
+
+
+@pytest.mark.parametrize(("taxes", "expected"), [
+    ([_HALF], None), ([_HALF, _PLAIN], _PLAIN["name"]), ([_PLAIN, _HALF], _PLAIN["name"]),
+], ids=["only-part-of-the-amount", "part-then-whole", "whole-then-part"])
+def test_a_rate_with_no_code_matches_only_a_tax_on_the_whole_amount(taxes, expected):
+    """A line saved with only a rate charges it on its whole amount: it is a company tax only when
+    that tax charges the rate on the whole amount too, never one taxing part of it (base_fraction),
+    which would tax the line differently from what it was saved with."""
+    from celerp.tax_regimes import legacy_line_taxes, matching_tax
+
+    match = matching_tax(taxes, "", 10.0, _DAY)
+    assert (match and match["name"]) == expected
+    assert [tax["code"] for tax in legacy_line_taxes(_legacy(10), taxes, "invoice", _DAY)] == [expected or ""]
+    named = matching_tax(taxes, _HALF["name"], 10.0, _DAY)
+    assert named is not None and named["name"] == _HALF["name"]
