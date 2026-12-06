@@ -454,7 +454,8 @@ async def test_return_amend_never_edits_filed(client, session, zz_modules):
     nothing = period("zzPH", -2)
     other = await _prepare(client, auth, "2550Q", nothing)
     r = await post(client, auth, _path("2550Q", nothing, "amend"), {"reason": "Late", "digest": other["digest"]})
-    assert r.status_code == 409 and "Nothing filed for this period" in r.text, r.text
+    # The refusal names the way out: file it first.
+    assert r.status_code == 409 and "nothing to amend" in r.text and "Use Mark filed to file it" in r.text, r.text
     assert len(await _events(session, auth, "tax_return.amended")) == 1
 
 
@@ -494,7 +495,8 @@ async def test_return_overlap_refused(client, session, zz_modules):
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
     again = await _prepare(client, auth, "2550Q", per)
     r = await _file(client, auth, "2550Q", per, again["digest"])
-    assert r.status_code == 409 and per in r.text, r.text
+    # The refusal names the filed return holding these dates and the way out: amend that one.
+    assert r.status_code == 409 and per in r.text and "open that return and amend it" in r.text, r.text
     assert len(await _events(session, auth, "tax_return.filed")) == 1
 
 
@@ -526,7 +528,7 @@ async def test_return_export_through_module(client, session, zz_modules):
     for action, payload in (("prepare", None), ("export", None), ("amend", {"reason": "x", "digest": ret["digest"]})):
         r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
              else await post(client, auth, _path("2550Q", per, action), payload))
-        assert r.status_code == 409 and "zzPH compliance" in r.text, (action, r.text)
+        assert r.status_code == 409 and "zzPH compliance" in r.text and "Modules page" in r.text, (action, r.text)
 
 
 async def test_return_periods_from_module_ethiopian(client, session, zz_modules):
@@ -580,6 +582,8 @@ async def test_classify_and_exclude_lines(client, session, zz_modules):
             ("classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"], "digest": "0" * 64}, 409)):
         r = await post(client, auth, f"{lines}/{action}", body)
         assert r.status_code == status, (action, body, r.text)
+        if body.get("code_id") == c["later"]:  # no rate in force that day: names the way out
+            assert "Pick another code, or add a rate" in r.text and "Settings > Taxes" in r.text, r.text
 
     ok(await post(client, auth, f"{lines}/classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"],
                                                       "digest": digest}))
