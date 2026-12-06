@@ -33244,9 +33244,5 @@
     "tests/test_split_payment_import.py::test_a_reversal_of_a_delivered_refund_the_invoice_refuses_is_delivered_again[True]": 1.696569869061932,
     "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[delivered_again]": 1.3803741140291095,
     "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_applies_elsewhere]": 1.326032889308408,
-    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_unapplies]": 1.3957834979519248,
-    "tests/test_zz_audit17_lifecycle.py::test_disconnect_then_reconnect_same_account_posts_nothing_twice": 14.707840094342828,
-    "tests/test_zz_audit17_lifecycle.py::test_replace_same_company_restoring_its_backup_then_sync_posts_nothing_twice": 15.349217348964885,
-    "tests/test_zz_audit17_lifecycle.py::test_replay_every_stream_twice_posts_nothing_again": 12.116148362867534,
-    "tests/test_zz_audit17_lifecycle.py::test_reset_then_another_company_connects_the_account_and_records_each_payment_once": 14.450257413089275
+    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_unapplies]": 1.3957834979519248
 }
