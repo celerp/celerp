@@ -33225,5 +33225,19 @@
     "tests/test_stripe_contact_import.py::test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_merged_or_deleted_one[live-agreement]": 0.7509608122054487,
     "tests/test_stripe_contact_import.py::test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_merged_or_deleted_one[live-invoice]": 0.9641833934001625,
     "tests/test_stripe_contact_import.py::test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_merged_or_deleted_one[merged-agreement]": 0.8416495192795992,
-    "tests/test_stripe_contact_import.py::test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_merged_or_deleted_one[merged-invoice]": 0.9052049200981855
+    "tests/test_stripe_contact_import.py::test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_merged_or_deleted_one[merged-invoice]": 0.9052049200981855,
+    "tests/test_migrations/test_s4t5u6v7w8x9_drop_user_company_id_role.py::test_a_user_with_no_company_stops_the_downgrade_by_id": 0.3688610550016165,
+    "tests/test_migrations/test_s4t5u6v7w8x9_drop_user_company_id_role.py::test_every_user_with_a_company_downgrades_with_it": 0.513273571850732,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[delivered]": 2.199257977074012,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[goods]": 0.9482679429929703,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[hand_invoice]": 0.7514055271167308,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[import]": 1.0674744602292776,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[payout_and_mark]": 1.017101579112932,
+    "tests/test_stripe_one_write.py::test_no_operation_but_a_change_of_who_bills_writes_to_stripe[woocommerce]": 0.3624265673570335,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[delivered]": 1.4920064881443977,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[goods]": 1.025151208974421,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[hand_invoice]": 0.7622485803440213,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[import]": 1.0856838491745293,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[payout_and_mark]": 1.158150358358398,
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[woocommerce]": 0.3458716683089733
 }

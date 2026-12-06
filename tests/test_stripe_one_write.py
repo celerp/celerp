@@ -190,3 +190,53 @@ async def test_no_operation_but_a_change_of_who_bills_writes_to_stripe(
     writes = [f"{r.method} {r.url.path}" for r in co.relay.requests
               if r.method != "GET" and not r.url.path.endswith("/connectors/stripe/adopt")]
     assert (writes, co.relay.cancels) == ([], [])
+
+
+# The census rows of a contact write: each function emits only on its own record. A contact is
+# written by the contact resolve alone (one rule follows a merge to the live contact and refuses
+# a deleted one), so no other function on these paths writes onto a contact, merged or not.
+RESOLVERS = {"import_contact_records", "_emit_contact"}
+ROWS = {
+    "import": {"link_stripe_invoice", "upsert_agreement_from_stripe", "write_agreement"},
+    "delivered": {"apply_doc_payment", "apply_payment_refund", "reverse_payment_refund", "record_stripe_dispute",
+                  "record_stripe_release"},
+    "payout_and_mark": {"post_transfer", "ask_about_fee", "withdraw_fee_ask"},
+    "hand_invoice": {"finalize_document", "apply_doc_payment", "apply_payment_refund", "void_payment",
+                     "remove_doc_payment", "void_document"},
+    "goods": {"_apply_split_plan", "_write_draw", "return_consignment_items"},
+    "woocommerce": {"set_woocommerce_order_reconciled"},
+}
+
+
+def _emits(monkeypatch) -> list:
+    """Record every event the app emits as (entity_id, entity_type, the functions on its call stack)."""
+    from celerp.events import engine
+    real, seen = engine.emit_event, []
+
+    async def recorded(*a, **k):
+        frames, f = [], sys._getframe(1)
+        while f is not None:
+            frames.append(f.f_code.co_name)
+            f = f.f_back
+        seen.append((str(k.get("entity_id")), str(k.get("entity_type")), frames))
+        return await real(*a, **k)
+    for mod in list(sys.modules.values()):
+        for attr, value in list(getattr(mod, "__dict__", {}).items()):
+            if value is real:
+                monkeypatch.setattr(mod, attr, recorded)
+    return seen
+
+
+@pytest.mark.parametrize("operation", list(OPERATIONS))
+async def test_no_operation_writes_a_contact_but_the_one_contact_resolve(
+        stripe_company, accounting_running, monkeypatch, operation):
+    co = stripe_company
+    seen = _emits(monkeypatch)
+    await OPERATIONS[operation](co, monkeypatch)
+    # The innermost census function that emitted each event, and whether a resolve sits under it.
+    emitted = [(entity, kind, next((n for n in frames if n in ROWS[operation] | RESOLVERS), None))
+               for entity, kind, frames in seen]
+    assert ROWS[operation] - {fn for _e, _k, fn in emitted} == set(), "the cell no longer emits from these"
+    onto_contact = [(fn, entity) for entity, kind, fn in emitted
+                    if (kind == "contact" or entity.startswith("contact:")) and fn not in RESOLVERS]
+    assert onto_contact == []
