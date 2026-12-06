@@ -28,6 +28,7 @@ from celerp.events.engine import find_event_by_idempotency, refuse_other_request
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings, line_roles, resolve_many
 from celerp.services.business_time import company_today
+from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
 from celerp.services.money import allocate_pro_rata, round_money, to_decimal, to_stored_float
@@ -221,7 +222,10 @@ async def preview(session, company_id) -> dict:
 async def confirm(session, company_id, user_id, binding: str, idempotency_key: str) -> list[str]:
     """Post each listed document's pending remainder on its cut-off date, as the preview showed;
     the entry ids. A retry with the same key answers the first; 409 on a stale preview, 422
-    when nothing is due or a cut-off falls in a locked period."""
+    when nothing is due or a cut-off falls in a locked period. Takes the company lock every
+    payment, credit and void takes before it reads what is pending, so it reads what the last of
+    them committed and none of them moves the same pending tax beside it."""
+    await locked_company(session, company_id)
     key = f"{CUTOFF}:{idempotency_key}"
     done = await find_event_by_idempotency(session, company_id, f"{key}:0")
     if done is not None:
