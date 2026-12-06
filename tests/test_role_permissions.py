@@ -1650,7 +1650,8 @@ async def test_sell_by_change_allowed_with_amount_permission(client, session):
     await grant_permission(client, ctx["admin_h"], "edit_inventory_amounts", "operator")
     r = await client.patch(
         f"/items/{ctx['item_id']}",
-        json={"fields_changed": {"sell_by": {"old": "piece", "new": "gram"}}},
+        # A move onto a weight unit gives the quantity in that unit (units.sell_unit_needs_quantity).
+        json={"fields_changed": {"sell_by": {"old": "piece", "new": "gram"}, "quantity": {"old": 5, "new": 12.5}}},
         headers=ctx["operator_h"],
     )
     assert r.status_code == 200, r.text

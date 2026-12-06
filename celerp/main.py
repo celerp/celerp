@@ -793,7 +793,7 @@ app.add_middleware(RecoveryMaintenanceMiddleware)
 app.add_middleware(ModuleStartupMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(SlidingTokenRefreshMiddleware)
-app.add_middleware(MaxBodySizeMiddleware, max_body_size_bytes=10 * 1024 * 1024)
+app.add_middleware(MaxBodySizeMiddleware)
 # Outermost, so every message the API returns, the other middleware's included,
 # reads in the language the request asks for.
 app.add_middleware(I18nMiddleware)

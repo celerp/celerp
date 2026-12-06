@@ -605,6 +605,13 @@ async def _question(client, token, conv, qid) -> dict:
     return r.json()
 
 
+async def _until_promoted(client, token, conv, qid) -> None:
+    """Wait until the question reads as promoted (moved to the background past P)."""
+    async def _promoted() -> bool:
+        return (await _question(client, token, conv, qid))["promoted"] is True
+    await until(_promoted)
+
+
 async def test_a_question_past_p_is_promoted_notified_and_resumes_from_its_journal(
         client, owner, cloud, session, monkeypatch):
     """Promoted at P after its first model step took the gate; killed during its second
@@ -627,7 +634,7 @@ async def test_a_question_past_p_is_promoted_notified_and_resumes_from_its_journ
     r = await _ask(client, token, conv, qid)
     assert r.status_code == 202, r.text
     await until(lambda: second in cloud.arrived)
-    await asyncio.sleep(0.3)
+    await _until_promoted(client, token, conv, qid)
     state = await _question(client, token, conv, qid)
     assert (state["state"], state["promoted"]) == ("running", True)
     assert state["notice"] == ("This is taking longer than usual. It keeps working in the background, "
@@ -670,8 +677,7 @@ async def test_a_background_question_resumed_after_a_restart_answers_in_its_aske
                           json={"query": "How do I add a supplier?", "operation_id": str(qid)})
     assert r.status_code == 202, r.text
     await until(lambda: second in cloud.arrived)
-    await asyncio.sleep(0.3)
-    assert (await _question(client, token, conv, qid))["promoted"] is True
+    await _until_promoted(client, token, conv, qid)
 
     set_lang("en")
     await _kill_and_restart()
@@ -823,9 +829,16 @@ async def test_with_one_slot_a_question_goes_ahead_of_every_queued_file_and_says
 
     qconv = await _conversation(client, token)
     qid = uuid.uuid4()
+    asked = time.monotonic()
     assert (await _ask(client, token, qconv, qid)).status_code == 202
-    await asyncio.sleep(0.4)                # longer than P, all of it at the gate
-    state = await _question(client, token, qconv, qid)
+    seen: dict = {}
+
+    async def _at_the_gate_past_p() -> bool:
+        # Waiting on the documents job, read once more than twice P has passed: all of it at the gate.
+        seen.update(await _question(client, token, qconv, qid))
+        return seen["waiting"] == "documents" and time.monotonic() - asked > 2 * deadlines.PROMOTE_AFTER_S
+    await until(_at_the_gate_past_p)
+    state = seen
     assert (state["state"], state["waiting"], state["promoted"]) == ("running", "documents", False)
     assert state["notice"] == "Waiting for a document reading job to free up"
 
@@ -845,7 +858,10 @@ async def test_a_waiting_question_names_another_question(client, owner, cloud, m
     await until(lambda: str(a) in cloud.arrived)
     conv = await _conversation(client, token)
     await _ask(client, token, conv, b)
-    await asyncio.sleep(0.05)
+
+    async def _waiting() -> bool:
+        return (await _question(client, token, conv, b))["waiting"] == "questions"
+    await until(_waiting)
     state = await _question(client, token, conv, b)
     assert (state["waiting"], state["notice"]) == ("questions", "Waiting for another AI question to finish")
     cloud.release(str(a))

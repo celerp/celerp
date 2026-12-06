@@ -17,7 +17,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
@@ -77,7 +77,7 @@ from celerp.services.document_lines import (
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
-from celerp.services.attachments import attach_file, storing
+from celerp.services.attachments import attach_file, form_fields, storing, upload_body, uploaded_form
 from celerp.services.csv_export import csv_stream, resolve_export_cols
 from celerp.services.currencies import CURRENCY_CODES, require_currency_code
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
@@ -1976,8 +1976,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
             # The note degrades to nothing, as the memo labels do; the stored totals stand.
             doc.pop("memo_fixed_taken", None)
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
-    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
-                                                await read_company_units(session, company_id))).reasons
+    units = await read_company_units(session, company_id)
+    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state, units)).reasons
+    unit_map = build_unit_map(units)
     returnable = doc.get("status") in SUPPLIER_RETURN_STATUSES.get(doc.get("doc_type"), ())
     if doc.get("doc_type") in ("bill", "consignment_in", "purchase_order") and (
             returnable or doc.get("returned_items")):
@@ -2000,7 +2001,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                 line = {**lines[i]}
                 if returnable:
                     line["returnable_quantity"] = sum(q for _, q in lots)
-                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only)
+                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only, unit_map)
                                            for lot, q in lots if q > 1e-9]
                     if held.get(i):
                         line["return_held"] = held[i]
@@ -7480,12 +7481,13 @@ def _lot_label(state: dict) -> str:
     return str(state.get("barcode") or state.get("sku") or state.get("name") or "--")
 
 
-def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float]) -> dict:
+def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float], unit_map: dict[str, dict]) -> dict:
     """One lot a line can send goods back from, as its Return Goods row shows it: the units
-    on hand and free to go back, the lot's own measures, and whether it goes back only whole."""
+    on hand and free to go back, the lot's own measures (its net weight as the item shows it),
+    and whether it goes back only whole."""
     from celerp_inventory.routes import flatten_item
 
-    flat = flatten_item(state, lot)
+    flat = flatten_item(state, lot, unit_map=unit_map)
     return {"item_id": lot, "label": _lot_label(flat), "quantity": free, "weight": flat.get("weight"),
             "weight_unit": flat.get("weight_unit"), "pieces": flat.get("pieces"), "whole_only": lot in whole_only}
 
@@ -8326,6 +8328,7 @@ async def create_shipment_from_docs(
                 "country_of_origin": li.get("country_of_origin"),
                 "pieces": li.get("pieces"),
                 "weight": li.get("weight"),
+                "weight_unit": li.get("weight_unit"),
             }.items() if v is not None})
 
     first = states[0]
@@ -9170,7 +9173,7 @@ def _list_weight(lines: list, state: dict, items: dict, unit_map: dict) -> dict:
             weight, unit = line.get("weight"), line.get("weight_unit")
         else:
             try:
-                _, weight, unit, _, _ = resolve_line_measures(line, item_meta=item_measure_meta(item, unit_map))
+                _, weight, unit, _, _ = resolve_line_measures(line, unit_map=unit_map, item_meta=item_measure_meta(item, unit_map))
             except (TypeError, ValueError):
                 weight, unit = None, None
         try:
@@ -12974,36 +12977,44 @@ class ReceiveReturnPayload(BaseModel):
     idempotency_key: str | None = None
 
 
-def _returned_lot_origin(ref: dict, quantity: float) -> dict:
+def _returned_lot_origin(ref: dict) -> dict:
     """What a lot a customer returned keeps of the sold lot it came back from: the sold lot
     itself (``returned_from``, so the goods trace back to the receipt that brought them in),
-    and the inventory account its value goes back to, or for consigned goods the consignment
-    (still the consignor's, on the payable the sale was costed against)."""
+    and the inventory account the sold lot was valued in (every part of a valued lot, even one
+    whose share of its cost is 0.00), or for consigned goods the consignment (still the
+    consignor's, on the payable the sale was costed against)."""
+    from celerp.services import auto_je
+
     came_from = {"returned_from": ref["id"]} if ref.get("id") else {}
     if not is_consigned(ref):
         return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
-                                if _shipped_unit_cost(ref) * quantity > 0 else {})}
+                                if auto_je.lot_cost_of_sale(ref) > 0 else {})}
     return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _shipped_unit_cost(lot: dict) -> float:
-    """What one unit of a sold lot cost as it shipped (auto_je.lot_cost_of_sale): the
-    cost a return of it comes back at, never what its stock left behind costs now."""
+def _returned_cost(lot: dict, before: float, quantity: float, currency: str) -> float:
+    """What ``quantity`` units of a sold lot cost coming back, ``before`` of its units back
+    already: their share of what the lot cost as it shipped (auto_je.lot_cost_of_sale),
+    up to the last of them less what the units before took (received_share), so the parts
+    of a lot that comes back in pieces sum to the cent to what its sale booked. Never what
+    its stock left behind costs now. Every part _return_parts gives comes from a lot that
+    shipped units, so the lot's quantity is positive."""
     from celerp.services import auto_je
 
-    quantity = float(lot.get("quantity") or 0)
-    return auto_je.lot_cost_of_sale(lot) / quantity if quantity > 0 else float(lot.get("cost_price") or 0)
+    return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity,
+                                          float(lot["quantity"]), currency))
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
                         item_rows: list[Projection], item_by_id: dict[str, dict],
-                        ) -> list[tuple[ReturnReceivedItem, dict, float]]:
+                        ) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
     """Split a return on a credit note raised on invoice ``invoice_id`` over the lots the
     invoice shipped: the lot the item names when the invoice shipped it, else the shipped
     lots of its SKU, most recent first. Each takes at most what it shipped less what came
     back already on any credit note raised on the invoice (fulfill.returned_lots); a
-    return beyond that is refused with the numbers."""
+    return beyond that is refused with the numbers. Each part carries how many of its lot's
+    units came back before it, what its cost is netted against (_returned_cost)."""
     from celerp.services.fulfill import returned_lots
 
     shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, invoice_id)}
@@ -13015,19 +13026,19 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
         return sorted((lot for lot, flat in shipped.items() if str(flat.get("sku") or "").strip() == sku),
                       key=lambda lot: shipped[lot].get("created_at") or "", reverse=True)
 
-    def take(lots: list[str], qty: float) -> list[tuple[str, float]]:
+    def take(lots: list[str], qty: float) -> list[tuple[str, float, float]]:
         out = []
         for lot in lots:
             got = min(qty, left[lot])
             if got > 1e-9:
-                out.append((lot, got))
+                out.append((lot, got, sent[lot] - left[lot]))
                 left[lot] -= got
                 qty -= got
         return out
 
     for sold_from, sku, qty in (await returned_lots(session, company_id, [invoice_id])).get(invoice_id, []):
         take([sold_from] if sold_from in left else of_sku(sku), qty)
-    parts: list[tuple[ReturnReceivedItem, dict, float]] = []
+    parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     for it in items:
         lots = [it.item_id] if it.item_id in left else of_sku(it.sku)
         room = sum(left[lot] for lot in lots)
@@ -13035,7 +13046,7 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
             went = sum(sent[lot] for lot in lots)
             raise HTTPException(status_code=422, detail=(
                 t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')))
-        parts += [(it, shipped[lot], got) for lot, got in take(lots, it.quantity)]
+        parts += [(it, shipped[lot], got, before) for lot, got, before in take(lots, it.quantity)]
     return parts
 
 
@@ -13124,8 +13135,9 @@ async def receive_return(
     for it in payload.items:
         if it.quantity <= 0:
             raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
-    # Each part of the return: the item, the sold lot it comes back from, and how many.
-    parts: list[tuple[ReturnReceivedItem, dict, float]] = []
+    # Each part of the return: the item, the sold lot it comes back from, how many, and how
+    # many of that lot's units came back before.
+    parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     if invoice_found:
         parts = await _return_parts(session, company_id, original_doc_id, payload.items, item_rows, item_by_id)
     else:
@@ -13145,7 +13157,7 @@ async def receive_return(
                 ref = sold_map[it.sku][0]
             else:
                 ref = {}
-            parts.append((it, ref, it.quantity))
+            parts.append((it, ref, it.quantity, 0.0))
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
@@ -13167,7 +13179,8 @@ async def receive_return(
         "location_id", "location_name", "source_doc_id",
     })
 
-    for _ridx, (it, ref, quantity) in enumerate(parts):
+    currency = await auto_je.company_currency(session, company_id)
+    for _ridx, (it, ref, quantity, before) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku, {})
 
         # Collect any extra dynamic price keys from ref (e.g. wholesale_price, retail_price, vip_price, ...)
@@ -13175,6 +13188,7 @@ async def receive_return(
             "cost_price", "unit_price",
         )}
 
+        cost = _returned_cost(ref, before, quantity, currency)
         resolved_name = ref.get("name") or li_fallback.get("name") or ""
         resolved_sell_by = ref.get("sell_by") or li_fallback.get("sell_by") or ""
 
@@ -13195,7 +13209,8 @@ async def receive_return(
             "name": resolved_name,
             "quantity": quantity,
             "sell_by": resolved_sell_by,
-            "cost_price": _shipped_unit_cost(ref),
+            "cost_price": cost / quantity,
+            "cost_total": cost,
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
             "unit_price": float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
@@ -13209,7 +13224,7 @@ async def receive_return(
             "description": ref.get("description") or li_fallback.get("description") or "",
             # Returned goods go back onto the account the sold lot was valued in, and
             # consigned goods go back on consignment, owed to no one again.
-            **(_returned_lot_origin(ref, quantity) if ref else {}),
+            **(_returned_lot_origin(ref) if ref else {}),
             "category": ref.get("category") or li_fallback.get("category") or "",
             "attributes": ref.get("attributes") or li_fallback.get("attributes") or {},
             **extra_prices,
@@ -13244,8 +13259,11 @@ async def receive_return(
                        **({VALUED_FROM_KEY: ref["id"]} if ref.get("id") else {})},
         )
         cost_price = item_data["cost_price"]
-        total_cogs += cost_price * quantity
-        lot_costs[item_id] = cost_price * quantity
+        # The cost the new lot records (lot_cost_of_sale of its state), the amount an undo reverses.
+        created = await session.get(Projection, {"company_id": company_id, "entity_id": item_id},
+                                    populate_existing=True)
+        lot_costs[item_id] = auto_je.lot_cost_of_sale(created.state)
+        total_cogs += lot_costs[item_id]
         received_items.append({
             "item_id": item_id,
             "sku": it.sku,
@@ -13844,28 +13862,39 @@ def _get_doc_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
-@router.post("/{entity_id}/files", name="doc_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
+# The text parts of a document or list file upload, beside its file.
+class DocFileForm(BaseModel):
+    source_file_id: str | None = Field(default=None, min_length=1, max_length=255)
+    sha256_hex: str | None = Field(default=None, min_length=64, max_length=64)
+    document_tag: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=4096)
+
+
+@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
+@router.post("/{entity_id}/files", name="doc_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
 async def upload_doc_file(
     entity_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
     session: AsyncSession = Depends(get_session),
     auth: AuthContext = Depends(get_auth_context),
-    source_file_id: str | None = Form(default=None, min_length=1, max_length=255),
-    sha256_hex: str | None = Form(default=None, min_length=64, max_length=64),
-    document_tag: str | None = Form(default=None, max_length=128),
-    description: str | None = Form(default=None, max_length=4096),
 ) -> dict:
     """Attach a file to a document or a list, with its tag and description. A connected
     company's key names the document and the file by its own ids, with the file's checksum
     (peer_import.receive_file); a signed-in user may not send those ids."""
+    async with uploaded_form(request, session) as form:
+        return await _attach_doc_file(form["file"], form_fields(form, DocFileForm), entity_id, company_id,
+                                      user, entity_type, session, auth)
+
+
+async def _attach_doc_file(file, fields: DocFileForm, entity_id: str, company_id: str, user, entity_type: str,
+                           session: AsyncSession, auth: AuthContext) -> dict:
     if (peer := await receive_file(auth, session, entity_id, file, entity_type,
-                                   source_file_id=source_file_id, sha256_hex=sha256_hex,
-                                   document_tag=document_tag, description=description)) is not None:
+                                   source_file_id=fields.source_file_id, sha256_hex=fields.sha256_hex,
+                                   document_tag=fields.document_tag, description=fields.description)) is not None:
         return peer
     await _get_file_owner(session, company_id, entity_id, entity_type)
     async with storing(session, company_id) as store:
@@ -13877,7 +13906,7 @@ async def upload_doc_file(
         # lost access, leaves no file behind.
         row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
         entry = await attach_file(session, company_id, row.entity_type, entity_id, meta, user.id,
-                                  document_tag=document_tag, description=description)
+                                  document_tag=fields.document_tag, description=fields.description)
     return {"event_id": entry.id, **meta}
 
 

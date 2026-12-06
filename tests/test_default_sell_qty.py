@@ -1255,11 +1255,11 @@ async def test_a_unit_items_are_weighed_in_cannot_be_removed(client, session, au
 @pytest.mark.parametrize("change", list(_CARAT_CHANGES))
 async def test_the_way_out_named_gives_the_items_another_unit_then_the_change_goes_through(
         client, session, auth, change):
-    """Selling by gram takes the quantity from the lot's weight in grams."""
-    lot = await _lot(client, auth, qty=3.5, weight=0.7, weight_unit="gram")
+    """Selling by gram, with the lot's quantity given in grams."""
+    lot = await _lot(client, auth, qty=3.5)
     edit, _key = _CARAT_CHANGES[change]
     assert (await _put_units(client, auth, edit(await _units(client, auth)))).status_code == 422
-    assert (await _patch(client, auth, lot, sell_by="gram")).status_code == 200
+    assert (await _patch(client, auth, lot, sell_by="gram", quantity=0.7)).status_code == 200
     assert (await _put_units(client, auth, edit(await _units(client, auth)))).status_code == 200
     assert await _scanned(client, auth, await _sku(session, auth, lot)) == 0.7
 

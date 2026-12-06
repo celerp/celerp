@@ -457,7 +457,9 @@ def _fence_holder(url: str, version: str) -> int:
 
 
 def _kill_fence_backend(url: str, version: str) -> None:
-    """End only the holder's fence session; the process and its pool stay up."""
+    """End only the holder's fence session; the process and its pool stay up. The wait is
+    for that backend to be gone, never for no holder at all: a running API's background
+    jobs take a lost fence again at once, which is the behaviour under test."""
     pid = _fence_holder(url, version)
     engine = sa.create_engine(sync_url(url), poolclass=NullPool)
     try:
@@ -466,8 +468,8 @@ def _kill_fence_backend(url: str, version: str) -> None:
     finally:
         engine.dispose()
     deadline = time.monotonic() + 10
-    while _fence_backends(url, version):
-        assert time.monotonic() < deadline
+    while pid in _fence_backends(url, version):
+        assert time.monotonic() < deadline, pid
         time.sleep(0.1)
 
 

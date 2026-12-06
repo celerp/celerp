@@ -25,7 +25,8 @@ _REFUSED = "celerp_authority_refused"
 # that took it: "locked" (lock_company held its row, company id), "loaded" (locked_company,
 # company id), "deleting" (lock_company_for_deletion holds its row, company id), "judged"
 # (the authority judged again, company id as text), "modules" (the modules judged,
-# (company id as text, names)) and "locked_state" (each document lock_projections locked, as
+# (company id as text, names)), "held" (hold_company, company id), "wrote" (a flush wrote rows,
+# None) and "locked_state" (each document lock_projections locked, as
 # it stood then: (entity id, its state as JSON), read back by locked_state). PostgreSQL releases a lock taken in a
 # savepoint when that savepoint rolls back, so what it proved goes with it (_proofs_released).
 _PROOFS = "celerp_lock_proofs"
@@ -177,6 +178,7 @@ async def hold_company(session: AsyncSession, company_id) -> bool:
     FOR KEY SHARE, so holders never wait for each other or for ordinary company writers."""
     held = await session.scalar(
         select(Company.id).where(Company.id == company_id).with_for_update(read=True, key_share=True))
+    note(session, "held", company_id)
     return held is not None
 
 
@@ -243,9 +245,20 @@ async def locked_company(session: AsyncSession, company_id) -> Company | None:
     Document numbering keeps its counters in the settings and follows the same rule.
     """
     await lock_company(session, company_id)
+    return await held_company(session, company_id)
+
+
+async def held_company(session: AsyncSession, company_id) -> Company | None:
+    """The company as the previous lock holder committed it, for a caller whose transaction
+    already holds its lock (holds_company_lock): the event engine, which observes the lock and
+    never takes it. A copy the session loaded before the lock is read again. None when the
+    company is gone (lock_company found no row to lock)."""
     company = await session.get(Company, company_id, populate_existing=True)
-    if company is not None:
-        note(session, "loaded", company.id)
+    if company is None:
+        return None
+    if not holds_company_lock(session, company_id):
+        raise RuntimeError(f"company {company_id} is read as locked without its lock")
+    note(session, "loaded", company.id)
     return company
 
 
@@ -341,6 +354,43 @@ def refuse_held_transaction(what: str) -> None:
     the network, and every writer of the company would wait on the locks held through it."""
     if holds_transaction():
         raise RuntimeError(f"{what} while a database transaction is open: commit before sending")
+
+
+def holds_work(session) -> bool:
+    """Whether *session*'s transaction wrote (flushed or pending) or holds its company
+    (hold_company): ending it would commit a write early or drop a hold its caller still counts
+    on. A lock taken only to check (locked_company) is not counted: its proof ends with the
+    transaction, so the next writer takes it again."""
+    return bool(session.new or session.dirty or session.deleted
+                or noted(session, "wrote") or noted(session, "held"))
+
+
+def _wrote(session: Session) -> None:
+    taken_in = session.get_nested_transaction() or session.get_transaction()
+    if not any(k == "wrote" and t is taken_in for k, _, t in session.info.get(_PROOFS, ())):
+        note(session, "wrote", None)
+
+
+@event.listens_for(Session, "after_flush")
+def _flushed(session: Session, flush_context) -> None:
+    _wrote(session)
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _executed(state) -> None:
+    if state.is_insert or state.is_update or state.is_delete:
+        _wrote(state.session)
+
+
+async def end_before_waiting(session: AsyncSession, what: str) -> None:
+    """End *session*'s transaction before ``what`` waits on the client, so no lock or pool slot
+    is held through the wait (refuse_held_transaction then checks every other session). Only
+    reads end here: a transaction that holds_work is refused, as ending it would drop what its
+    caller still counts on (a company hold, a write not yet committed)."""
+    if holds_work(session):
+        raise RuntimeError(f"{what} after the transaction wrote or held its company: wait before writing")
+    await session.commit()
+    refuse_held_transaction(what)
 
 
 @event.listens_for(Session, "after_transaction_end")

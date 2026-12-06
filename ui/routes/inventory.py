@@ -46,7 +46,7 @@ from ui.components.table import fmt_money, data_table, search_bar, pagination, p
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
-from ui.security import not_permitted_redirect
+from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from celerp.accounting_roles import INCOME_ACCOUNT_FIELD, RECOGNIZE_FIELD
 from ui.components.posting_accounts import income_account_view
@@ -2398,6 +2398,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return P(t("error.session_expired"), cls="cell-error")
             return Div(P(e.detail, cls="cell-error"), id="workflow-section")
 
+    attachment_sender("/api/items/{entity_id}/workflow-section", "edit_inventory")
     @app.post("/api/items/{entity_id}/workflow-section")
     async def workflow_section_edit(request: Request, entity_id: str):
         """Structural workflow change (add / remove / reorder / set or upload a step reference)."""
@@ -2705,6 +2706,18 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         cell.attrs["class"] = f'{cell.attrs.get("class", "")} cell--error'.strip()
         return cell(P(detail, cls="cell-error"))
 
+    def _quantity_in_unit_cell(entity_id: str, unit: str, detail: str, typed: str = ""):
+        """The Qty cell asking for the quantity in the sell unit just picked (``unit``) when the
+        move onto it needs one (units.sell_unit_needs_quantity, the API's refusal): the quantity
+        and the unit save together, and Esc leaves both as they were."""
+        from ui.components.table import editable_cell
+        cell = editable_cell(entity_id=entity_id, field="quantity", value=typed, cell_type="number",
+                             restore_url=f"/api/items/{entity_id}/field/quantity/paired-display",
+                             placeholder=display_unit(unit), extra_vals={"sell_by": unit})
+        cell.attrs["data-col"] = "quantity"
+        cell.attrs["class"] = f'{cell.attrs.get("class", "")} cell--error'.strip()
+        return cell(P(detail, cls="cell-error"))
+
     async def _write_cost_cell(request: Request, entity_id: str, field: str, old_item: dict, form,
                                corrections: list[dict]):
         """Write the cost a cost cell sent back, or the cell's refusal: a stale edit (409) reopens
@@ -2741,6 +2754,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         value: str | float | bool = str(form.get("value", ""))
+        # A quantity given in the sell unit just picked saves with it (_quantity_in_unit_cell).
+        new_unit = str(form.get("sell_by") or "").strip() if field == "quantity" else ""
 
         # Workflow cells (field = workflow__{idx}__{name}): patch one value on the persisted
         # workflow and swap ONLY that cell back. No section reload — the running total is
@@ -2855,6 +2870,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     value = float(value)
                 except (ValueError, TypeError):
                     # Return editable cell with error so user can correct without a page reload.
+                    if new_unit:
+                        return _quantity_in_unit_cell(entity_id, new_unit, t("error.invalid_input"), raw_str)
                     cell_type = "number" if field == "quantity" else "money"
                     patch_url = f"/api/items/{entity_id}/field/{field}"
                     restore_url = (
@@ -2963,7 +2980,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         return refused
                 else:
                     old_val = old_item.get(field)
-                    await api.patch_item(token, entity_id, {field: {"old": old_val, "new": value}})
+                    changes = {field: {"old": old_val, "new": value}}
+                    if new_unit:
+                        changes["sell_by"] = {"old": old_item.get("sell_by"), "new": new_unit}
+                    await api.patch_item(token, entity_id, changes)
             schema, item, cat_schemas, locs_data = await asyncio.gather(
                 api.get_item_schema(token),
                 api.get_item(token, entity_id),
@@ -2973,6 +2993,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         except APIError as e:
             if e.status == 401:
                 return P(t("error.session_expired"), cls="cell-error")
+            if field == "sell_by" and (e.data or {}).get("message_key") == "inventory.err_sell_unit_needs_quantity":
+                return _quantity_in_unit_cell(entity_id, str(value), e.detail)
+            if new_unit:
+                return _quantity_in_unit_cell(entity_id, new_unit, e.detail, str(form.get("value", "")))
             return await _refused_cell(request, entity_id, field, e.detail, str(form.get("value", "")))
 
         locations = locs_data.get("items", [])
@@ -3069,7 +3093,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     except Exception:
                         _umap2, unit_names2 = {}, []
                     cell_renderers2 = _inventory_cell_renderers(schema, unit_names2, _umap2)
-                    for derive_field in ("weight", "pieces"):
+                    for derive_field in ("weight", "pieces", *(("default_sell_qty",) if new_unit else ())):
                         if derive_field not in cell_renderers2:
                             continue
                         rendered = cell_renderers2[derive_field](entity_id, flat)
@@ -3081,7 +3105,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 # sell_by change: re-render weight and pieces cells via shared renderers so
                 # they correctly switch between derived (read-only) and paired/editable display,
                 # and the Default Sell Qty cell, whose unset default follows the unit.
-                if field == "sell_by":
+                if field == "sell_by" or new_unit:
                     safe_id = entity_id.replace(":", "-")
                     try:
                         units_resp2 = await api.get_units(token)
@@ -3634,12 +3658,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if not target_sku_from:
             return Div(P(t("inv.target_item_selection_is_required"), cls="flash flash--warning"), id="bulk-action-result")
         # Fetch items to name the merged SKU in the post-merge filter.
-        items = []
-        for eid in entity_ids:
-            try:
-                items.append(await api.get_item(token, eid))
-            except APIError as e:
-                return Div(P(str(e.detail), cls="flash flash--error"), id="bulk-action-result")
+        try:
+            items = await api.get_items(token, entity_ids)
+        except APIError as e:
+            return Div(P(str(e.detail), cls="flash flash--error"), id="bulk-action-result")
         # Attribute conflict resolution lives entirely in the merge endpoint (schema-aware: dropdowns
         # and custom attributes collapse to the "Mixed" system value, numeric fields drop). The UI
         # must not duplicate that logic.
@@ -4237,10 +4259,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     from celerp.services.reorder import group_by_supplier
                     # A failed read reaches the outer handler before anything is created, never
                     # an item silently left out of every supplier group.
-                    items = []
-                    for eid in entity_ids:
-                        it = await api.get_item(token, eid)
-                        items.append({"entity_id": eid, "preferred_supplier": it.get("preferred_supplier")})
+                    items = [{"entity_id": eid, "preferred_supplier": it.get("preferred_supplier")}
+                             for eid, it in zip(entity_ids, await api.get_items(token, entity_ids))]
                     groups = group_by_supplier(items)
                     created: list[tuple[str, str, str]] = []
                     failed: list[str] = []
@@ -4820,6 +4840,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     # ── Item file routes (unified file system) ───────────────────────────────
 
+    attachment_sender("/items/{entity_id}/files", "edit_inventory")
     @app.post("/items/{entity_id}/files")
     async def item_upload_file(request: Request, entity_id: str):
         token = _token(request)
@@ -4924,6 +4945,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     # ── List thumbnail column: upload into the cell, serve the preview ─────────
 
+    attachment_sender("/api/items/{entity_id}/thumbnail", "edit_inventory")
     @app.post("/api/items/{entity_id}/thumbnail")
     async def item_upload_thumbnail(request: Request, entity_id: str):
         """Drop or pick an image in the list image cell; returns the re-rendered cell."""

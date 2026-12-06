@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.components.icons import icon, import_icon
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
@@ -1418,6 +1419,7 @@ def setup_routes(app):
     # Company files live as the first tab on the Company Details page (loaded via the _section route
     # below + the POST upload route), so there is no standalone page.
 
+    attachment_sender("/finance/company-files", "manage_company_settings")
     @app.post("/finance/company-files")
     async def company_files_upload(request: Request):
         """Dropzone upload from the Company Files page: store the file on the self-contact so it appears
@@ -2038,6 +2040,7 @@ def setup_routes(app):
 
     # ── File routes ───────────────────────────────────────────────────────
 
+    attachment_sender("/contacts/{contact_id}/files", "edit_contacts")
     @app.post("/contacts/{contact_id}/files")
     async def contact_upload_file(request: Request, contact_id: str):
         token = _token(request)

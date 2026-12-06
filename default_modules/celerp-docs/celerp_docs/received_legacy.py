@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 
 LEGACY_RECEIVED_KEY = "received_legacy_imports"
 LEGACY_INSTALLATION = "legacy"
+_NOTICE = "notice.received_legacy"
 _LEGACY_ONLY_FIELDS = ("source_share_token", "source_origin", "status")
 
 
@@ -129,7 +130,7 @@ async def move_legacy_imports(session: AsyncSession) -> dict:
 
     # Each company's lock before its first record (company_lock.lock_company).
     await lock_company(session, *by_company)
-    moved = 0
+    moved: dict = {}
     for entry in imported:
         if (entry.company_id, entry.entity_id) in kept:
             continue
@@ -146,12 +147,27 @@ async def move_legacy_imports(session: AsyncSession) -> dict:
             await session.delete(old)
         await session.flush()
         await ProjectionEngine.apply_event(session, entry)
-        moved += 1
+        moved[entry.company_id] = moved.get(entry.company_id, 0) + 1
 
+    for company_id, count in moved.items():
+        await _notify(session, company_id, count)
     await conn.run_sync(lambda c: set_meta(c, LEGACY_RECEIVED_KEY, "done"))
-    if moved:
-        log.info("Moved %d earlier import(s) into Received", moved)
-    return {"changed": True, "moved": moved}
+    total = sum(moved.values())
+    if total:
+        log.info("Moved %d earlier import(s) into Received", total)
+    return {"changed": True, "moved": total}
+
+
+async def _notify(session: AsyncSession, company_id, count: int) -> None:
+    """Tell the company once how many of its documents the move took out of Documents, and
+    link to Shared Documents, where they are now (same notice primitive as customs_freeze)."""
+    from celerp.notifications.service import notify_once
+    from ui.i18n import t
+
+    body = f"{_NOTICE}.body_{'one' if count == 1 else 'many'}"
+    await notify_once(session, company_id, "system", t(f"{_NOTICE}.title", "en"), t(body, "en", count=count),
+                      action_url="/docs/received",
+                      i18n={"title": f"{_NOTICE}.title", "body": body, "params": {"count": count}})
 
 
 async def move_legacy_imports_hook(session: AsyncSession) -> None:
