@@ -6,7 +6,7 @@
   "routes": ["/settings/tax-compliance", "/settings/tax-compliance/credentials", "/settings/tax-compliance/approval", "/settings/tax-compliance/operations"],
   "permission": "manage_company_settings",
   "order": 13,
-  "checked": "c6f97c768a2ccf378e58ea55437fd0b1b424b2350b738bfb931bdc76e4693b7e",
+  "checked": "48f6c451e419d9ed052e1c5a4a316ddaf9fb10875cac918df419d57071209093",
   "steps": [
     {
       "text": "Open {settings} and choose {title}. {summary}",

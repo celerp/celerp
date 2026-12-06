@@ -62,12 +62,14 @@ async def test_undo_reloads_and_names_the_codes_it_kept(ui_client):
     assert r.status_code == 204 and r.headers.get("HX-Refresh") == "true" and "HX-Trigger" not in r.headers
 
 
-async def test_panel_shows_a_session_the_api_ended_and_a_refusal(ui_client):
+async def test_panel_sends_an_ended_session_to_sign_in_and_shows_a_refusal(ui_client):
     ui_client.cookies.update(_authed())
-    for status, detail in ((401, "expired"), (422, "No pack for this country")):
-        r = await _post(ui_client, "preview", localization_preview=AsyncMock(side_effect=APIError(status, detail)))
-        assert "cell-error" in r.text
-        assert ("You were signed out" if status == 401 else detail) in r.text
+    r = await _post(ui_client, "preview", localization_preview=AsyncMock(side_effect=APIError(401, "expired")))
+    assert r.status_code == 302 and r.headers["location"].startswith("/login?reason=expired")
+    assert "cell-error" not in r.text
+    r = await _post(ui_client, "preview",
+                    localization_preview=AsyncMock(side_effect=APIError(422, "No pack for this country")))
+    assert "cell-error" in r.text and "No pack for this country" in r.text
 
 
 async def test_close_empties_the_panel(ui_client):

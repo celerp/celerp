@@ -249,7 +249,10 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
 
     ret, exported, filed, lock_after, edit, amended, early_filed, lock_end = _run(api_server, returns)
     assert ret["unclassified"] == [] and [e["doc_id"] for e in ret["excluded"]] == [d["old"]]
-    assert all(r["boxes"] == r["ledger"] for r in ret["reconciliation"].values()), ret["reconciliation"]
+    # Every tax account's movement is placed: in the boxes, on the excluded line, or settled.
+    assert all(round(r["boxes"] + r["excluded"] + r["settled"], 2) == r["ledger"]
+               for r in ret["reconciliation"].values()), ret["reconciliation"]
+    assert ret["reconciliation"]["tax_output"]["excluded"] > 0, ret["reconciliation"]
     box = next(b for b in ret["boxes"] if b["box"] == "03")
     # The tagged invoice, less the credit note, plus the cash basis invoice's paid share.
     assert (box["base"], box["tax"]) == (250.0, 52.5), box

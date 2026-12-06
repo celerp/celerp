@@ -32,7 +32,6 @@ from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_na
 from celerp.events.engine import emit_event, write_period_lock
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_roles
-from celerp.services.auto_je import doc_tax_lists
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.ledger_rows import journal_rows
@@ -163,6 +162,8 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     entry books (doc_tax_lists): each line at its index, then the shipping and the document
     taxes at the two positions after the last line. A tax holding no base of its own applies to
     its line's amount, to the shipping, or (a document tax) to the lines' total."""
+    from celerp.services.auto_je import doc_tax_lists
+
     bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
     sources = ["line"] * len(bases) + ["shipping", "document"]
     bases += [to_decimal(doc.get("shipping") or 0), sum(bases, Decimal(0))]
