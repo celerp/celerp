@@ -755,7 +755,7 @@ def test_no_punctuation_only_translations():
 # URLs, the backup-file name) are code, not prose, and must survive verbatim in
 # every locale.
 _LITERAL_PATTERNS = [
-    re.compile(r"https?://[^\s]+"),                          # URLs
+    re.compile(r"https?://[^\s()]*[^\s().,;:!?]"),           # URLs, without the sentence punctuation after them
     re.compile(r"/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-{}]+)+"),  # multi-segment routes
     re.compile(r"--[a-z][a-z0-9-]+"),                        # long CLI flags
     re.compile(r"\b[a-z_]+\.[a-z_]+:[a-z_]+\b"),             # module:app targets
@@ -789,6 +789,26 @@ def test_technical_literals_preserved():
             if missing:
                 hits[f"{code}:{key}"] = missing
     assert not hits, f"Technical literals lost in translation: {hits}"
+
+
+# Import refusals whose source step may find nothing: each names what went wrong, a step the user
+# can take in that source, and GitHub Issues for when the step does not help. "Celerp does not read"
+# states the cause; it is not a step.
+_ISSUES = "https://github.com/celerp/celerp/issues"
+_STEP_VERBS = {"make", "ask", "report", "choose", "export", "correct", "upload", "change"}
+
+
+@pytest.mark.parametrize("key", [
+    "migration.err_express_dbf_type", "migration.err_express_dbf_text", "migration.err_express_dbf_date",
+    "migration.err_ptb_member_too_large", "migration.err_qbd_unknown_account",
+    "migration.err_xero_snapshot_total", "migration.err_xero_snapshot_contact_balance", "migration.err_source_currency", "migration.err_export_currency",
+    "migration.err_source_precision", "migration.err_source_tax_account", "migration.err_xero_damaged",
+])
+def test_import_refusal_gives_a_step_and_the_issues_route(key):
+    value = _load_locale("en")[key]
+    sentences = [re.sub(r"^(If|In)\b[^,]*,\s*", "", s) for s in re.split(r"(?<=[.!?])\s+", value)]
+    steps = [s for s in sentences if s.split(" ", 1)[0].lower() in _STEP_VERBS]
+    assert steps and _ISSUES in value, f"{key} gives no step the user can take: {value}"
 
 
 # Thai values that collapsed to a bare fragment (only "แล้ว" = "already/done",

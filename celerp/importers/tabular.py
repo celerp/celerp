@@ -17,13 +17,15 @@ import datetime
 import io
 import lzma
 import math
+import posixpath
 import re
+import sys
 import unicodedata
 import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Callable, Collection, Iterator, Mapping
+from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping
 
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
@@ -63,6 +65,14 @@ ZIP_ENTRY_BYTES = 600
 # dictionary its entry declares, up to 4 GB, outside any budget a reader counts.
 ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 ZIP_PASSWORD = 0x1  # the zip flag of a file packed with a password
+# What one uploaded file may make the server unpack and hold, for every reader of a packed file.
+# Books pack about ten to one; a far higher ratio is a file made to unpack large, not a book.
+MAX_RATIO = 100
+# Files up to this size are not held to MAX_RATIO: a database table of mostly empty pages (Sage 50,
+# 4 KB pages with a record or two) packs far past it, and so small a file cannot hold much.
+RATIO_FLOOR = 1024 ** 2
+MAX_HELD = 1024 ** 3  # bytes held in memory from one file
+MAX_UNPACKED = 20 * 1024 ** 3  # bytes written to disk from one file: ten times the largest upload
 
 
 class ZipMemberRefused(zipfile.BadZipFile):
@@ -92,6 +102,133 @@ def read_zip_member(archive: zipfile.ZipFile, member: str | zipfile.ZipInfo) -> 
     """One file of `archive`, read whole through open_zip_member."""
     with open_zip_member(archive, member) as file:
         return file.read()
+
+
+def member_limit(packed: int) -> int:
+    """The most one file packed into `packed` bytes may unpack to: MAX_RATIO times its packed
+    size, and never less than RATIO_FLOOR. Every reader of a packed file holds it to this."""
+    return max(MAX_RATIO * packed, RATIO_FLOOR)
+
+
+class MemberTooLarge(Exception):
+    """A file of an uploaded archive that unpacks past MAX_RATIO times its packed size (above
+    RATIO_FLOOR), or takes what one upload has streamed past MAX_UNPACKED. Not one of ZIP_ERRORS:
+    each reader refuses it with its own too-large reason. A file kept in memory past MAX_HELD is
+    refused by the read's Holding, with the reader's own refusal."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+class Unpacking:
+    """What one upload has unpacked so far. Every archive reader charges each file here by its
+    declared size before a byte of it is unpacked; the unpacking never goes past that size. What
+    is kept in memory is charged to `holding` (Holding), the read's one memory budget."""
+
+    def __init__(self, holding: Holding) -> None:
+        self.holding = holding
+        self.streamed = 0
+
+    def admit(self, name: str, size: int, packed: int, *, held: bool = True) -> None:
+        """Charges `size` bytes unpacked from `packed`, kept in memory when `held`, else streamed.
+        Raises MemberTooLarge past member_limit or MAX_UNPACKED, and the holding's refusal past
+        MAX_HELD."""
+        if size > member_limit(packed):
+            raise MemberTooLarge(name)
+        if held:
+            self.holding.hold(size)
+            return
+        self.streamed += size
+        if self.streamed > MAX_UNPACKED:
+            raise MemberTooLarge(name)
+
+
+_SHARED = frozenset(map(id, (None, True, False, "")))  # values Python holds once, however often read
+
+
+class Holding:
+    """What one read of an upload holds in memory: the one budget every reader that decodes an
+    upload charges, before each allocation it can size (hold for what it keeps, fits for what it
+    holds only for a moment) and row by row as it builds rows (charge: a list or tuple of values,
+    or a dict of them, costs its container and each value it holds). Raises `refusal` once the read
+    holds more than MAX_HELD, whatever the shape of the input: a row of many empty or short values
+    holds many times its bytes. A reader starts from the bytes it holds the file in."""
+
+    def __init__(self, held: int, refusal: Exception) -> None:
+        self.held = held
+        self.refusal = refusal
+
+    def hold(self, size: int) -> None:
+        """Charges `size` bytes more held."""
+        self.held += size
+        if self.held > MAX_HELD:
+            raise self.refusal
+
+    def fits(self, size: int) -> None:
+        """Raises `refusal` when `size` bytes more, held only for a moment, would take the read
+        past MAX_HELD; charges nothing."""
+        if self.held + size > MAX_HELD:
+            raise self.refusal
+
+    def charge(self, row: Collection) -> None:
+        """Charges one row read: its container and each value it holds."""
+        values = row.values() if isinstance(row, Mapping) else row
+        self.hold(sys.getsizeof(row) + sum(sys.getsizeof(v) for v in values if id(v) not in _SHARED))
+
+
+class DuplicateMember(zipfile.BadZipFile):
+    """A zip that lists two files at one path, once folders like `a/../` or `./` and letter case
+    are set aside. One of ZIP_ERRORS, so a reader refuses it as a zip it cannot read: no tool
+    that makes a backup or export writes one, and a reader could not tell which is meant."""
+
+
+def member_path(name: str) -> str:
+    """The path a file of a zip stands for: `a/../b` and `./b` are `b`, in any letter case."""
+    return posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/").casefold()
+
+
+class BoundedZip:
+    """Every read of a file from a zip an importer makes, so no upload makes it hold more than
+    MAX_HELD or unpack more than MAX_UNPACKED, whatever the zip declares. Each file of the zip is
+    one entry of its own directory, found by path (DuplicateMember refuses a zip where two share
+    one), and is charged at the size the zip lists for it before a byte of it is unpacked: on
+    every read that keeps it, once for the reads that stream through it. A name or ZipInfo a
+    caller passes only says which entry to read; the zip's own entry is what is charged and read.
+    What it keeps is charged to `holding`, the read's one Holding."""
+
+    def __init__(self, archive: zipfile.ZipFile, holding: Holding) -> None:
+        self.archive = archive
+        self.unpacking = Unpacking(holding)
+        self.entries: dict[str, zipfile.ZipInfo] = {}
+        for info in archive.infolist():
+            if not info.is_dir() and self.entries.setdefault(member_path(info.filename), info) is not info:
+                raise DuplicateMember(info.filename)
+        self.streamed: set[str] = set()
+
+    def _admit(self, member: str | zipfile.ZipInfo, held: bool) -> zipfile.ZipInfo:
+        path = member_path(member.filename if isinstance(member, zipfile.ZipInfo) else member)
+        info = self.entries.get(path)
+        if info is None:
+            raise KeyError(path)
+        if held or path not in self.streamed:
+            self.unpacking.admit(info.filename, info.file_size, info.compress_size, held=held)
+        if not held:
+            self.streamed.add(path)
+        return info
+
+    def read(self, member: str | zipfile.ZipInfo) -> bytes:
+        """One file, read whole and kept: charged to what the upload holds."""
+        return read_zip_member(self.archive, self._admit(member, held=True))
+
+    def read_all(self, members: Iterable[str | zipfile.ZipInfo]) -> dict[str, bytes]:
+        """Each of `members` by file name, all charged before any is read."""
+        infos = [self._admit(member, held=True) for member in members]
+        return {info.filename: read_zip_member(self.archive, info) for info in infos}
+
+    def open(self, member: str | zipfile.ZipInfo) -> IO[bytes]:
+        """One file, open to be read through and let go: charged to what the upload streams."""
+        return open_zip_member(self.archive, self._admit(member, held=False))
 
 
 def zip_directory_fits(file: IO[bytes]) -> bool:
@@ -704,11 +841,21 @@ async def read_upload_bytes(upload: Any, limit: int = MAX_TABLE_BYTES) -> bytes:
     return b"".join(chunks)
 
 
-def _csv_lines(text: str, delimiter: str = ",") -> list[list[str]]:
-    """Every line of CSV text as cells, BOM stripped."""
+def _csv_lines(text: str, holding: Holding, delimiter: str = ",") -> list[list[str]]:
+    """Every line of CSV text as cells, BOM stripped, each charged to `holding` (which the caller
+    has charged the text)."""
     if text.startswith("\ufeff"):
         text = text[1:]
-    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    lines = []
+    for line in csv.reader(io.StringIO(text), delimiter=delimiter):
+        holding.charge(line)
+        lines.append(line)
+    return lines
+
+
+def _too_large() -> TabularError:
+    """The refusal of a table that would hold more than MAX_HELD once read."""
+    return TabularError(catalog_refusal("import.err_file_too_large"))
 
 
 def _text_lines(text: str) -> Iterator[str]:
@@ -721,23 +868,26 @@ def _text_lines(text: str) -> Iterator[str]:
         start = end
 
 
-def delimited_lines(text: str, delimiter: str, limits: Limits) -> list[list[str]]:
+def delimited_lines(text: str, delimiter: str, limits: Limits, holding: Holding) -> list[list[str]]:
     """Every line of comma or tab separated text as cells, within ``limits``: checked line by
-    line as they are parsed, so text past the bounds is refused before its lines are held."""
+    line as they are parsed, so text past the bounds is refused before its lines are held. Each
+    line is charged to `holding`, which the caller has charged the text."""
     if text.startswith("\ufeff"):
         text = text[1:]
     lines: list[list[str]] = []
     width = 0
     for line in csv.reader(_text_lines(text), delimiter=delimiter):
         width = max(width, _filled_width(line))
+        holding.charge(line)
         lines.append(line)
         _enforce_bounds(width, len(lines), limits)
     return lines
 
 
-def workbook_lines(data: bytes, limits: Limits) -> list[list[str]]:
-    """Every row of a workbook's only filled sheet as cells, within ``limits``."""
-    return _xlsx_lines(data, sheet=None, limits=limits)
+def workbook_lines(data: bytes, limits: Limits, holding: Holding) -> list[list[str]]:
+    """Every row of a workbook's only filled sheet as cells, within ``limits``, each charged to
+    `holding` (which the caller has charged the workbook's bytes)."""
+    return _xlsx_lines(data, sheet=None, holding=holding, limits=limits)
 
 
 def _table(lines: list[list[str]], header_row: int) -> tuple[list[str], list[dict]]:
@@ -760,7 +910,7 @@ def read_csv(text: str, *, header_row: int = 0) -> tuple[list[str], list[dict]]:
     Rows form the same grid a workbook sheet does (``_grid``). Line
     ``header_row`` (the first by default) is the header, even when blank.
     """
-    return _table(_csv_lines(text), header_row)
+    return _table(_csv_lines(text, Holding(sys.getsizeof(text), _too_large())), header_row)
 
 
 def _column_letter(index: int) -> str:
@@ -840,7 +990,8 @@ def _sheet_is_empty(ws) -> bool:
     return True
 
 
-def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None) -> list[list[str]]:
+def _xlsx_lines(data: bytes, *, sheet: str | None, holding: Holding,
+                limits: Limits | None = None) -> list[list[str]]:
     """Every row of one workbook sheet as cells.
 
     A zipfile pre-check bounds the directory, entry count and total uncompressed
@@ -915,6 +1066,7 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
             # so a ragged row wider than the header counts in full.
             width = max(width, _filled_width(values))
             _enforce_bounds(width, len(lines), bounds)
+            holding.charge(values)
             lines.append(values)
         return lines
     finally:
@@ -923,7 +1075,7 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
 
 def read_xlsx(data: bytes, *, sheet: str | None, header_row: int = 0) -> tuple[list[str], list[dict]]:
     """Parse an .xlsx workbook into (header, rows), row ``header_row`` as the header."""
-    return _table(_xlsx_lines(data, sheet=sheet), header_row)
+    return _table(_xlsx_lines(data, sheet=sheet, holding=Holding(len(data), _too_large())), header_row)
 
 
 def _lines(data: bytes, filename: str, *, sheet: str | None) -> list[list[str]]:
@@ -933,9 +1085,10 @@ def _lines(data: bytes, filename: str, *, sheet: str | None) -> list[list[str]]:
         raise TabularError(catalog_refusal("import.err_file_too_large"))
     suffix = Path(filename).suffix.lower()
     if suffix == ".csv":
-        return _csv_lines(data.decode("utf-8-sig"))
+        text = data.decode("utf-8-sig")
+        return _csv_lines(text, Holding(sys.getsizeof(text), _too_large()))
     if suffix == ".xlsx":
-        return _xlsx_lines(data, sheet=sheet)
+        return _xlsx_lines(data, sheet=sheet, holding=Holding(len(data), _too_large()))
     raise TabularError(catalog_refusal("import.err_unsupported_type", type=suffix or repr(filename)), code="unsupported_type")
 
 

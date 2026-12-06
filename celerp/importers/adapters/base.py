@@ -21,6 +21,7 @@ from celerp.importers.schema import (
     CIFMode,
     ReconciliationExpectations,
 )
+from ui.i18n import t
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,13 @@ class ScanError(Exception):
     """A source cannot be read. The message is shown to the user as written."""
 
 
+def single(artifacts: ArtifactSet, message_key: str) -> Artifact:
+    """The one file a source is read from; any other count is refused with the source's message."""
+    if len(artifacts) != 1:
+        raise ScanError(t(message_key))
+    return artifacts[0]
+
+
 class SourceRevisionError(Exception):
     """A source is recognised but cannot be read as it is: saved at a file format revision
     this adapter does not read, or damaged. Not a ScanError: detection must refuse it with its own message rather than
@@ -56,10 +64,11 @@ class SourceRevisionError(Exception):
 
 # What converting a damaged source value raises, in any reader: a number that is not one
 # (decimal's ArithmeticError), a date, text or structure that does not parse, a value of another
-# shape than the source writes, a reference to a record that is not there, an empty value where
-# the source requires one, or a value nested past the parser's depth. A reader that meets one
-# refuses the source as damaged, and nothing read from it is kept.
-CONVERSION_ERRORS = (ArithmeticError, ValueError, TypeError, KeyError, AttributeError, RecursionError)
+# shape than the source writes, a reference to a record or a position that is not there (a key or
+# an index: LookupError), an empty value where the source requires one, or a value nested past
+# the parser's depth. A reader that meets one refuses the source as damaged, and nothing read
+# from it is kept.
+CONVERSION_ERRORS = (ArithmeticError, ValueError, TypeError, LookupError, AttributeError, RecursionError)
 
 
 @dataclass(frozen=True)

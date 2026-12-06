@@ -229,7 +229,7 @@ class ProjectionEngine:
         it was given."""
         projection = await ProjectionEngine._locked_projection(session, entry)
         ProjectionEngine._refuse_other_kind(entry, projection)
-        return await ProjectionEngine._write(session, entry, projection)
+        return (await ProjectionEngine._write(session, entry, projection))[1]
 
     @staticmethod
     def _refuse_other_kind(entry: LedgerEntry, projection: Projection | None) -> None:
@@ -243,25 +243,25 @@ class ProjectionEngine:
         return projection is None and entry.entity_type == "item" and entry.event_type not in ITEM_BIRTHS
 
     @staticmethod
-    async def _write(session, entry: LedgerEntry, projection: Projection | None) -> Transition:
+    async def _write(session, entry: LedgerEntry, projection: Projection | None) -> tuple[Projection, Transition]:
+        """Write the event onto its row; returns the row and what the event did to it."""
         if projection is None:
             fields = ProjectionEngine._next_fields({}, entry, 0)
             try:
                 # SAVEPOINT so losing a concurrent first-event insert race rolls
                 # back only this insert (same shape as the idempotency dedup in
                 # emit_event), then retries as an update on the winner's row.
+                born = Projection(
+                    company_id=entry.company_id,
+                    entity_id=entry.entity_id,
+                    entity_type=entry.entity_type,
+                    created_at=fields["updated_at"],
+                    **fields,
+                )
                 async with session.begin_nested():
-                    session.add(
-                        Projection(
-                            company_id=entry.company_id,
-                            entity_id=entry.entity_id,
-                            entity_type=entry.entity_type,
-                            created_at=fields["updated_at"],
-                            **fields,
-                        )
-                    )
+                    session.add(born)
                     await session.flush()
-                return Transition(before=None, after=fields["state"])
+                return born, Transition(before=None, after=fields["state"])
             except IntegrityError as exc:
                 # Only the (company_id, entity_id) primary-key race is a benign
                 # concurrent-first-insert to retry as an update on the winner's row.
@@ -296,7 +296,7 @@ class ProjectionEngine:
             if is_rfid_epc_unique_violation(exc):
                 raise RfidEpcConflictError((fields.get("state") or {}).get("rfid_epc")) from exc
             raise
-        return Transition(before=before, after=fields["state"])
+        return projection, Transition(before=before, after=fields["state"])
 
     @staticmethod
     async def rebuild(session, company_id=None) -> None:
@@ -322,11 +322,15 @@ class ProjectionEngine:
         total = len(entries)
         # The desktop app reads these lines to show progress while a large company replays.
         log.info("Rebuilding records: %d of %d ledger entries", 0, total)
+        # The replayed companies' rows were deleted above under their locks, so every row
+        # there is one this loop wrote: it is read from here, never re-selected per entry.
+        written: dict[tuple, Projection] = {}
         for done, entry in enumerate(entries, start=1):
-            projection = await ProjectionEngine._locked_projection(session, entry)
+            key = (entry.company_id, entry.entity_id)
+            projection = written.get(key)
             # A change to an item with no birth before it is skipped, as a live write refuses
             # it live: replaying it would bring back a removed item as a ghost.
             if not ProjectionEngine._changes_missing_item(entry, projection):
-                await ProjectionEngine._write(session, entry, projection)
+                written[key] = (await ProjectionEngine._write(session, entry, projection))[0]
             if done % 1000 == 0 or done == total:
                 log.info("Rebuilding records: %d of %d ledger entries", done, total)

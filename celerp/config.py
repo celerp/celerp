@@ -750,12 +750,18 @@ def resolve_install_order(names: list[str], module_dir: Path) -> list[str]:
     return ordered
 
 
+def is_supervised() -> bool:
+    """Whether a launcher that starts Celerp again is there (``celerp start`` or the desktop
+    app): only then can Celerp stop itself to restart or update."""
+    return os.environ.get("CELERP_SUPERVISED") == "1"
+
+
 def pinned_modules() -> list[str] | None:
     """The module list a set ENABLED_MODULES pins (a server deployment), or None when the
     config file's list governs: the desktop supervisor rebuilds ENABLED_MODULES from that
     list on every restart."""
     pinned = os.environ.get("ENABLED_MODULES", "")
-    if not pinned or os.environ.get("CELERP_SUPERVISED") == "1":
+    if not pinned or is_supervised():
         return None
     return [n.strip() for n in pinned.split(",") if n.strip()]
 

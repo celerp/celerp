@@ -28,6 +28,7 @@ import uuid
 from pathlib import Path
 
 from celerp.config import settings
+from celerp.file_lock import lock_exclusive
 
 logger = logging.getLogger(__name__)
 
@@ -125,17 +126,6 @@ def read_draft(company_id: str, ref: str, kind: str = "table") -> tuple[str, dic
     return content, dict(meta.get("draft") or {}), int(meta.get("revision") or 1)
 
 
-def _lock(fd: int) -> None:
-    """An exclusive lock on ``fd``, held until it is closed. Windows has no flock; it
-    locks the file's first byte instead."""
-    if os.name == "nt":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_EX)
-
-
 def update_draft(company_id: str, ref: str, csv_text: str, draft: dict, revision: int) -> int | None:
     """Replace a stage's content and draft if it is still at ``revision``; return the new revision.
 
@@ -149,7 +139,7 @@ def update_draft(company_id: str, ref: str, csv_text: str, draft: dict, revision
     csv_path, meta_path = paths
     fd = os.open(stage_dir() / f"{ref}.lock", os.O_RDWR | os.O_CREAT, _FILE_MODE)
     try:
-        _lock(fd)
+        lock_exclusive(fd)
         meta = stage_meta(company_id, ref)
         if meta is None or int(meta.get("revision") or 1) != revision:
             return None

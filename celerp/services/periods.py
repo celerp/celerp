@@ -36,6 +36,10 @@ def fiscal_year_start_index(index: int, fiscal_year_start: int) -> int:
 
 # The valid ``fiscal_year_start`` settings, January first: the first day of each month.
 FISCAL_YEAR_STARTS = tuple(f"{m:02d}-01" for m in range(1, 13))
+# Each setting's catalog label, as Settings shows it.
+FISCAL_YEAR_START_LABELS = dict(zip(FISCAL_YEAR_STARTS, (
+    f"settings.fiscal_month_{m}" for m in ("jan", "feb", "mar", "apr", "may", "jun",
+                                           "jul", "aug", "sep", "oct", "nov", "dec"))))
 
 
 def fiscal_year_start_month(value) -> int:

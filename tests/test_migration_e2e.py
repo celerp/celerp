@@ -7,6 +7,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+import uuid
 
 import httpx
 import pytest
@@ -24,9 +25,11 @@ async def migrate(engine, data: bytes, name: str, decisions: dict, monkeypatch, 
     return await migrate_set(engine, [(name, data)], decisions, monkeypatch, tmp_path)
 
 
-async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, monkeypatch, tmp_path):
+async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, monkeypatch, tmp_path, *,
+                      fetched: bool = False):
     """Scan, decide and run one upload of source files into a staged company named as the
-    source names itself, as the wizard proposes.
+    source names itself, as the wizard proposes. With *fetched*, the one file is scanned as a
+    fetch writes it (a Xero snapshot), into a reserved scan rather than from an upload.
 
     Returns the finished run and every record a sink rejected, as
     (source_type, source_external_id, message).
@@ -49,8 +52,14 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         user = User(email=OWNER_EMAIL, name="Owner", is_install_owner=True)
         s.add(user)
         await s.flush()
-        owner = ("user", user.id)
-        scan = await store.create_scan(upload_parts(*files), owner=owner)
+        owner = store.company_owner(user.id, uuid.uuid4())
+        if fetched:
+            ((name, data),) = files
+            token = store.reserve(owner)
+            store.write_part(token, name, [data], owner=owner)
+            scan = await store.scan_reserved(token, name, owner=owner)
+        else:
+            scan = await store.create_scan(upload_parts(*files), owner=owner)
         chosen = migrations.validate_decisions(scan, decisions)
         scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name=scan.scan.company_name)
@@ -244,7 +253,7 @@ async def test_source_financial_effect_has_exactly_one_representation(
         assert ((m.source_type, "mapped_with_loss") in coverage
                 or (f"{m.source_type} (journal fallback)", "mapped_with_loss") in coverage), m.source_type
     if fixture == "basic" and decisions["mode"] == "full_history":
-        assert {m.source_type for m in fallbacks} == {"DebitNote", "Receipt"}
+        assert {m.source_type for m in fallbacks} == {"Receipt"}
 
 
 async def test_manager_full_history_reconciles_synthetic_fixture(real_engine, monkeypatch, tmp_path, caplog, outbound):
@@ -426,7 +435,7 @@ async def test_manager_on_account_money_reaches_the_customer_statement(real_engi
 
 
 async def test_manager_attachments_land_on_contacts_documents_and_items(real_engine, monkeypatch, tmp_path):
-    """Files on an invoice, a customer and an item are stored on those records; files on
+    """Files on an invoice, a debit note, a customer and an item are stored on those records; files on
     records Celerp cannot attach to are reported and the financial migration still completes."""
     from fixtures.manager_io import specs
     from fixtures.manager_io.support import ref
@@ -439,12 +448,13 @@ async def test_manager_attachments_land_on_contacts_documents_and_items(real_eng
     maps = {(m.source_type, m.source_external_id): m for m in await _maps(real_engine, run)}
     for label, target, entity_type, file_name in (("ATT1", "INV1", "doc", "receipt-scan.png"),
                                                   ("ACON", "CA", "contact", "acon.png"),
-                                                  ("AITEM", "WID", "item", "aitem.png")):
+                                                  ("AITEM", "WID", "item", "aitem.png"),
+                                                  ("ADN", "DN1", "doc", "adn.png")):
         owner = next(m for (_, key), m in maps.items() if key == ref(target) and m.target_entity_type == entity_type)
         files = (await _projections(real_engine, run, entity_type))[owner.target_entity_id]["files"]
         assert [f["id"] for f in files if f["filename"] == file_name] == [
             maps[("Attachment", ref(label))].target_entity_id]
-    for label in ("AREC", "AFALL", "ATRF", "AJE", "ADN"):
+    for label in ("AREC", "AFALL", "ATRF", "AJE"):
         assert ("Attachment", ref(label)) not in maps
 
 
@@ -580,6 +590,43 @@ async def test_sample_migration_finalizes_and_reconciles(real_engine, monkeypatc
     page = to_xml(await _complete_page(request, view))
     assert "That&#x27;s the whole migration." in page or "That's the whole migration." in page
     assert "Move your first company" in page
+
+
+async def test_a_connection_lost_inside_one_settlement_fails_the_step_with_that_error(
+        real_engine, monkeypatch, tmp_path):
+    """The database connection dies while one settlement is written: the step stops with the
+    disconnect, not one record marked failed and a later unrelated rollback error, and none of
+    the step's payments land."""
+    from sqlalchemy import func, text
+
+    import celerp_docs.migration_sink as docs_sink
+    from celerp.importers.sample import SAMPLE_ARTIFACT
+    from celerp.models.ledger import LedgerEntry
+
+    real_settle = docs_sink._settle
+    killed: list[int] = []
+
+    async def settle_on_a_lost_connection(context, *args):
+        if not killed:
+            pid = (await context.session.execute(text("select pg_backend_pid()"))).scalar_one()
+            async with real_engine.connect() as other:
+                await other.execute(text("select pg_terminate_backend(:pid)"), {"pid": pid})
+            killed.append(pid)
+        return await real_settle(context, *args)
+
+    monkeypatch.setattr(docs_sink, "_settle", settle_on_a_lost_connection)
+    run, _rejected = await migrate(real_engine, SAMPLE_ARTIFACT.read_bytes(), SAMPLE_ARTIFACT.name,
+                                   {"mode": "full_history"}, monkeypatch, tmp_path)
+    assert killed, "the sample has no settlement, so no connection was lost"
+    assert run.status == "failed"
+    assert run.error_summary["phase"] == "settlements"
+    assert run.error_summary["error_class"] not in ("PendingRollbackError", "Mismatch"), run.error_summary
+    async with maker(real_engine)() as s:
+        settled = (await s.execute(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == run.company_id, LedgerEntry.event_type == "doc.payment.received",
+            LedgerEntry.data["method"].as_string() == "migration",
+        ))).scalar_one()
+    assert settled == 0
 
 
 @pytest.mark.parametrize("source, decisions", [

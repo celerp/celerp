@@ -858,6 +858,8 @@ function initCombobox(wrap) {
     }
     // Clear the summary so typing searches rather than filtering against "3 selected".
     if (isMulti) input.value = '';
+    // Select the shown choice, so typing replaces it and the list filters on the typed text only.
+    else input.select();
     filterOpts('');
     showList();
   }

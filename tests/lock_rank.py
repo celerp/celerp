@@ -42,6 +42,7 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from pathlib import Path
 
 # CI runs this file as a script (python tests/lock_rank.py ...), which puts tests/ on the path, not the
@@ -102,7 +103,7 @@ RANKS: dict[str, int] = {
     # Bookkeeping rows written last.
     "row:migration_runs": 70, "row:migration_cleanup_tasks": 71, "row:migration_templates": 72,
     # A fetch's start takes its key before its row, which may not exist yet.
-    "adv:xero-attachments": 73, "row:migration_attachment_fetches": 74, "adv:xero-attachments-round": 75,
+    "adv:xero-attachments": 73, "row:migration_attachment_fetches": 74, "adv:xero-fetch-round": 75,
     "row:migration_batch_files": 76, "row:migration_entity_maps": 77,
     "row:ai_conversations": 78, "row:ai_messages": 79,
     "row:ai_batch_jobs": 80, "row:instance_meta": 81,
@@ -112,6 +113,9 @@ RANKS: dict[str, int] = {
     "row:connector_media_tokens": 82,
     "row:marketplace_configs": 87, "row:work_centers": 88, "row:supporter_badges": 89, "row:ai_usage": 90,
     "row:ai_job_steps": 91, "row:subscription_email_attempts": 92,
+    # A relay close owed is forgotten in a transaction of its own once the relay confirms it
+    # (migration_xero_attachments close_owed); its insert waits on no row (HELD_KEYED).
+    "row:migration_relay_closes": 94,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,
@@ -208,7 +212,7 @@ def _own_connection(lock: Lock) -> bool:
 
 # Keys every taker only tries (pg_try_advisory_lock): no one waits on them, so holding one
 # closes no cycle, on its own connection or another. A waiting take of one fails ("try-only").
-_TRY_ONLY = ("adv:migration-run", "adv:xero-attachments-round", "adv:restore-landing")
+_TRY_ONLY = ("adv:migration-run", "adv:xero-fetch-round", "adv:restore-landing")
 # Keys every taker takes shared: a version's fence (compatibility.py; versions are kept apart by
 # polling under the admit lock, never by an exclusive take). No one waits on them, so holding one
 # closes no cycle either. An exclusive take of one fails ("shared-only").
@@ -237,6 +241,14 @@ _FLOW_IDS = itertools.count(1)
 # The block sessions the running task has open on a shared connection, outermost first
 # (Recorder.block).
 _BLOCKS: contextvars.ContextVar[tuple[int, ...]] = contextvars.ContextVar("lock_rank_blocks", default=())
+
+
+class Leaf(NamedTuple):
+    """One pending R4 leaf take (Recorder.leaves): read by field, never unpacked by position."""
+    info: dict
+    take: str
+    sites: set[str]
+    table: str
 
 
 @dataclass
@@ -283,7 +295,7 @@ class Recorder:
     # retook it) after which no lock that can wait has been taken (on any connection). Its
     # transaction never waits holding that row, so at its end the take is proof-neutral; one
     # still open when the graph is read counts as ungated.
-    leaves: dict[int, list[tuple[dict, str, set[str], str]]] = field(default_factory=lambda: defaultdict(list))
+    leaves: dict[int, list[Leaf]] = field(default_factory=lambda: defaultdict(list))
     # Per transaction: the strengths it holds of each class, whatever the key (``taken`` by class).
     taken_classes: dict[int, dict[str, set[str]]] = field(default_factory=lambda: defaultdict(dict))
     # Per transaction: the thread its statements run on. A test boundary forgets only the
@@ -369,8 +381,8 @@ class Recorder:
     def _end(self, key) -> None:
         for state in (*self._transaction_state(), self.savepoints, self.flow_sessions, self.threads):
             state.pop(key, None)
-        for info, _, sites, _table in self.leaves.pop(key, ()):
-            info.setdefault("leaf_sites", set()).update(sites)
+        for leaf in self.leaves.pop(key, ()):
+            leaf.info.setdefault("leaf_sites", set()).update(leaf.sites)
 
     def clear_transactions(self) -> None:
         """A test boundary: the calling thread's transactions are no longer followed. Another
@@ -423,12 +435,12 @@ class Recorder:
         spoils every pending leaf regardless of connection, renewal or not."""
         for key in list(self.leaves) if keys is None else [k for k in keys if k in self.leaves]:
             kept = []
-            for info, take, sites, table in self.leaves.pop(key):
-                if own is not None and key not in own and _declared_renewal(table, sites):
-                    kept.append((info, take, sites, table))
+            for leaf in self.leaves.pop(key):
+                if own is not None and key not in own and _declared_renewal(leaf.table, leaf.sites):
+                    kept.append(leaf)
                     continue
-                _ungated(info, take)
-                info.setdefault("counted_sites", set()).update(sites)
+                _ungated(leaf.info, leaf.take)
+                leaf.info.setdefault("counted_sites", set()).update(leaf.sites)
             if kept:
                 self.leaves[key] = kept
 
@@ -617,11 +629,11 @@ class Recorder:
         take, site = f"{_strength(lock)}|{company}", f"{lock.site} [{_strength(lock)}|{company}]"
         info.setdefault("ungated_sites", set()).add(site)
         if not retake:
-            self.leaves[conn_key].append((info, take, {site}, table))
+            self.leaves[conn_key].append(Leaf(info, take, {site}, table))
             return
         for leaf in self.leaves.get(conn_key, ()):
-            if leaf[0] is info:
-                leaf[2].add(site)
+            if leaf.info is info:
+                leaf.sites.add(site)
 
     def _table_held_exclusively(self, conn_key: int, table: str) -> bool:
         """R4t: whether this transaction holds ``table`` EXCLUSIVE or stronger (a migration's
@@ -945,7 +957,7 @@ def ungated_takes(classes=None, *paths: str):
         yield found
     finally:
         # A take whose transaction is still open when the block ends is not yet a leaf.
-        open_sites = {s for leaves in recorder.leaves.values() for _, _, sites in leaves for s in sites}
+        open_sites = {s for leaves in recorder.leaves.values() for leaf in leaves for s in leaf.sites}
         for c, info in recorder.classes.items():
             if classes is not None and c not in classes:
                 continue
@@ -1124,7 +1136,7 @@ def _site() -> str:
     frames = []
     for frame in _frames(sys._getframe(2)):
         path = frame.f_code.co_filename
-        if path.startswith(_ROOT) and "/.venv/" not in path and not path.endswith("lock_rank.py"):
+        if path.startswith(_ROOT + os.sep) and "/.venv/" not in path and not path.endswith("lock_rank.py"):
             frames.append((path, path.rsplit("/", 1)[-1], frame))
     for chosen in ((f for p, n, f in frames if "/tests/" not in p and not n.startswith("test_") and n != "conftest.py"),
                    (f for p, n, f in frames if n != "conftest.py"),
@@ -1139,7 +1151,7 @@ def _origin() -> str:
     while frame is not None:
         path = frame.f_code.co_filename
         name = path.rsplit("/", 1)[-1]
-        if path.startswith(_ROOT) and (name.startswith("test_") or "/tests/" in path) and "/.venv/" not in path:
+        if path.startswith(_ROOT + os.sep) and (name.startswith("test_") or "/tests/" in path) and "/.venv/" not in path:
             return f"{name}:{frame.f_lineno}"
         frame = frame.f_back
     return ""
@@ -1323,11 +1335,14 @@ def _has_company(table: str) -> bool:
 
 
 # Tables whose rows belong to no one company: the installation's users, their sign-in state,
-# password resets and badges, a user's own import files and templates, the runtime state, and
-# the payments and refunds the installation holds for whichever company it matches them to.
+# password resets and badges, a user's own import files and templates, the runtime state, the
+# Xero fetches (a login's snapshot fetch names no company; an attachment fetch names its run),
+# the Xero access closes still owed to the relay, and the payments and refunds the installation
+# holds for whichever company it matches them to.
 # The census judges no take of them under a company's lock.
 INSTALLATION_TABLES = frozenset({
-    "migration_batch_files", "migration_templates", "password_reset_notices", "password_resets",
+    "migration_attachment_fetches", "migration_batch_files", "migration_relay_closes", "migration_templates",
+    "password_reset_notices", "password_resets",
     "payment_closures", "payment_recoveries", "supporter_badges", "system_runtime_state",
     "unmatched_payments", "unmatched_refunds", "user_auth_state", "users"})
 
@@ -1398,6 +1413,14 @@ FRESH_KEYED = frozenset({"migration_cleanup_tasks", "notifications", "password_r
 # tests/test_lock_rank_checker.py proves each table's writers do.
 FRESH_PARENTED = {"password_reset_notices": ("reset_id", "password_resets")}
 
+# Tables whose only unique key is one column naming a row of another table that every writer
+# holds (FOR UPDATE, UPDATE or DELETE) before it inserts, or a value the relay has just issued:
+# two inserts of one key are serialised by that row, so an insert waits on no row of its own
+# table. migration_relay_closes: a Xero read's relay fetch is owed a close only by the
+# transaction holding the read's row (or the start that was just issued it and kept nothing).
+# tests/test_lock_rank_checker.py proves each table's writers do.
+HELD_KEYED = {"migration_relay_closes": ("cloud_id", "migration_attachment_fetches")}
+
 
 # Company tables whose rows have a gate of their own in place of the company's lock: a login's
 # sessions are taken only under the login's session generation (its user_auth_state row FOR
@@ -1409,7 +1432,7 @@ ROW_GATES = {"session_registry": "row:user_auth_state"}
 
 def _insert_waits_on_no_key(table: str) -> bool:
     """Whether an insert into *table* can wait on no other transaction's row of it."""
-    return table in FRESH_KEYED or table in FRESH_PARENTED
+    return table in FRESH_KEYED or table in FRESH_PARENTED or table in HELD_KEYED
 
 # Tables whose unique keys, those holding the company aside, are one column the writer draws
 # from ``secrets`` (stored as is or as its hash): no two inserts carry one value, so that key
@@ -1951,7 +1974,7 @@ def _scan_writers(files) -> dict[str, set[tuple[str, str, str]]]:
 def static_writers() -> dict[str, list[str]]:
     """class -> sorted "path function" of every production function that takes a row lock of a
     company's table the recorder counts: updates, deletes and locking reads, and inserts into a
-    table whose insert waits on a key of its own (not FRESH_KEYED or FRESH_PARENTED, not serial-keyed)."""
+    table whose insert waits on a key of its own (not FRESH_KEYED, FRESH_PARENTED or HELD_KEYED, not serial-keyed)."""
     out: dict[str, set[str]] = defaultdict(set)
     for table, found in _scan_writers(_production_files()).items():
         if table not in _app_tables() or not _company_owned(table):

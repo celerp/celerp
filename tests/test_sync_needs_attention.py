@@ -19,7 +19,7 @@ from test_peer_sync_end_to_end import FIRM, _route_to_app
 from test_peer_two_way_sync import ADJUSTED, _from_firm, _journals, _lock, _pair_journals, _post_journal
 from ui.i18n import date_text, t
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 
 async def _connect(client_company: str, credential: str, monkeypatch) -> None:

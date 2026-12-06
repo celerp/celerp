@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """The same fictitious company's books written as a QuickBooks Online export set.
 
-The trading is the Xero fixture's three years (`xero_export.build.simulate`), so both
+The trading is the Xero fixture's three years (`xero_snapshot.build.simulate`), so both
 sources are checked against one set of books. Here they are written the way QuickBooks
 Online's export menus and reports write them: workbooks headed by the company name,
 the report title and its period; accounts shown as number and name; a Journal report
@@ -17,12 +17,13 @@ voided invoice is one zero row.
 from __future__ import annotations
 
 import io
+import zipfile
 from collections import defaultdict
 from datetime import date
 
 import openpyxl
 
-from fixtures.xero_export.build import (
+from fixtures.xero_snapshot.build import (
     BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books, Document, simulate,
     to_base,
 )
@@ -258,3 +259,14 @@ def files(books: Books | None = None) -> dict[str, bytes]:
     for on in TRIAL_BALANCE_DATES:
         out[f"Trial Balance {on.isoformat()}.xlsx"] = trial_balance(books, on)
     return out
+
+
+def export_zip(books: Books | None = None, *, omit: tuple[str, ...] = (), folder: str = COMPANY) -> bytes:
+    """The one zip Settings > Export data downloads: every file above under one folder,
+    less the files named in `omit`."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files(books).items():
+            if name not in omit:
+                z.writestr(f"{folder}/{name}", data)
+    return out.getvalue()

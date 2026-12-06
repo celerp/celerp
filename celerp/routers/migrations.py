@@ -9,8 +9,8 @@ Two entry modes share one flow (scan, decide, start, watch, verify, finish):
   Start creates the first owner and the staged company in one transaction.
 - company: an authenticated company owner moves another company in. Their session stays
   on the company they are working in; they open the new company only after finishing.
-  The owner can also email a client the export checklist of a source and add the files
-  the client uploads to the scan (``migration_export_requests``).
+  The owner can also email a client how to export a source's one file and scan the file
+  the client uploads (``migration_export_requests``).
 
 Run routes belong to the run's creator while they own its company, whichever company
 their current token is scoped to (``migrations.get_owned_migration_run``); to anyone
@@ -99,6 +99,12 @@ class StartFromScanIn(BaseModel):
     scan_token: str
     company_name: str
     timezone: str = ""  # unset is the default business timezone, as at setup
+
+
+class XeroFetchActionIn(BaseModel):
+    """The operation of the Xero fetch the person reviewed, as its view gave it: confirm and
+    stop act on that operation only (migration_xero_attachments._reviewed)."""
+    operation_id: uuid.UUID
 
 
 class StartCompanyStartIn(BaseModel):
@@ -291,16 +297,17 @@ async def _start_errors(session: AsyncSession) -> AsyncIterator[None]:
 async def _claim(session: AsyncSession, run_id: uuid.UUID, user_id: uuid.UUID, scan_token: str, *,
                  awaiting: bool) -> None:
     """Start, phase two, after phase one committed: move the source into the run and start
-    it, or, while it waits for its modules, restart Celerp to load them; startup then
-    starts the same run. Only the call that started the run schedules the runner. The
+    it, or, while it waits for its modules, restart Celerp to load them (or, with nothing to
+    restart it, mark the run for the owner to restart it by hand); startup then starts the
+    same run. Only the call that started the run schedules the runner. The
     request acts for the run's company, so a creator who no longer controls it is refused."""
     async with _start_errors(session):
         await migrations.get_owned_migration_run(session, run_id, user_id)
         started = await migrations.claim_source(session, run_id, token=scan_token, start=not awaiting)
     if started:
         migrations.schedule_run(run_id)
-    elif awaiting:
-        requirements.schedule_restart()
+    elif awaiting and not requirements.schedule_restart():
+        await migrations.mark_restart_by_hand(session, run_id)
 
 
 async def _owned_run(session: AsyncSession, run_id: uuid.UUID, ctx: AuthContext) -> MigrationRun:
@@ -312,17 +319,14 @@ async def _owned_run(session: AsyncSession, run_id: uuid.UUID, ctx: AuthContext)
 @router.get("/sources", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": "the systems any company can move its data in from"}, summary="List the systems the company can move its data in from, such as Xero, QuickBooks or a spreadsheet.")
 async def sources() -> list[dict]:
     return [{
-        "key": a.key, "display_name": a.display_name, "accepts": a.accepts,
+        "key": a.key, "display_name": a.display_name, "accepts": a.accepts, "fetched": store.is_fetched(a.key),
         "artifacts": [{"key": s.key, "label": s.label, "extensions": list(s.extensions), "max_bytes": s.max_bytes}
                       for s in a.artifact_specs],
-        "checklist": a.checklist().view() if hasattr(a, "checklist") else None,
     } for a in list_adapters()]
 
 
-def _scan_result(result: store.ScanSession | store.DraftSession) -> dict:
-    """An upload's answer: the scan to review, or the export set still being brought in."""
-    if isinstance(result, store.DraftSession):
-        return {"draft_token": result.token, "checklist": result.view()}
+def _scan_result(result: store.ScanSession) -> dict:
+    """An upload's answer: the scan to review."""
     return {"scan_token": result.token, "scan": migrations.scan_view(result)}
 
 
@@ -394,14 +398,19 @@ async def bootstrap_start(payload: BootstrapStartIn, session: AsyncSession = Dep
 
 @router.post("/scan", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Scan uploaded export files from another system to see what they hold before moving anything.")
 async def scan(request: Request, ctx: AuthContext = Depends(user_owner)) -> dict:
-    return _scan_result(await store.create_scan(_upload_parts(request), owner=("user", ctx.user.id)))
+    return _scan_result(await store.create_scan(_upload_parts(request), owner=_owner(ctx)))
+
+
+def _owner(ctx: AuthContext) -> store.ScanOwner:
+    """The owner of a scan or Xero read started here: the caller in this company."""
+    return store.company_owner(ctx.user.id, ctx.company_id)
 
 
 def _user_scan_owner(scan_token: str, ctx: AuthContext) -> store.ScanOwner:
-    """The caller's own scan: its one-company upload, or one file of its Move several
-    companies upload. Anyone else's reads as expired."""
+    """The caller's own scan: its upload or Xero read in this company, or one file of its
+    Move several companies upload. Anyone else's, or another company's, reads as expired."""
     owner = store.scan_owner(scan_token)
-    if owner not in (("user", ctx.user.id), (store.SEVERAL, ctx.user.id)):
+    if owner not in (_owner(ctx), (store.SEVERAL, ctx.user.id)):
         raise store.ScanStoreError(410, t(store.EXPIRED))
     return owner
 
@@ -545,27 +554,22 @@ class ExportRequestIn(BaseModel):
     source: str
 
 
-class AddExportFilesIn(BaseModel):
-    draft_token: str | None = None
-
-
-@router.get("/export-requests", openapi_extra={"x-celerp-agent": True}, summary="List the export checklists sent to clients and whether they uploaded their files.")
+@router.get("/export-requests", openapi_extra={"x-celerp-agent": True}, summary="List the export requests sent to clients and whether they uploaded their file.")
 async def export_requests(ctx: AuthContext = Depends(user_owner)) -> dict:
     return {"items": await sender.as_http(export_requests_service.list_requests())}
 
 
-@router.post("/export-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Email a client the checklist of files to export from their old system, with a link to upload them.")
+@router.post("/export-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Email a client how to export their books file from their old system, with a link to upload it.")
 async def send_export_request(payload: ExportRequestIn, ctx: AuthContext = Depends(user_owner)) -> dict:
-    """Email a client the export checklist of a source; the files they upload are added here."""
+    """Email a client how to export a source's one file; the file they upload is scanned here."""
     return await sender.as_http(export_requests_service.send_request(**payload.model_dump()))
 
 
-@router.post("/export-requests/{request_id}/add", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Add the files a client uploaded for an export request to the migration.")
-async def add_export_files(request_id: uuid.UUID, payload: AddExportFilesIn,
-                           ctx: AuthContext = Depends(user_owner)) -> dict:
-    """The client's files, read and added to the upload or to the open draft."""
+@router.post("/export-requests/{request_id}/add", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Scan the file a client uploaded for an export request.")
+async def add_export_files(request_id: uuid.UUID, ctx: AuthContext = Depends(user_owner)) -> dict:
+    """The client's file, read and scanned as if it had been chosen on the page."""
     return _scan_result(await sender.as_http(export_requests_service.add_files(
-        request_id, payload.draft_token, owner=("user", ctx.user.id))))
+        request_id, owner=_owner(ctx))))
 
 
 @router.post("/export-requests/{request_id}/revoke", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Cancel an export request so its upload link stops working.")
@@ -580,7 +584,7 @@ class MoveRequestIn(BaseModel):
     firm_name: str
     client_name: str
     reply_to: str
-    draft_token: str = ""
+    scan_token: str = ""
 
 
 @router.get("/move-requests", openapi_extra={"x-celerp-agent": True}, summary="List the requests sent to the Celerp team to move a client's data, with their status.")
@@ -588,10 +592,10 @@ async def move_requests(ctx: AuthContext = Depends(user_owner)) -> dict:
     return {"items": await sender.as_http(move_requests_service.list_requests())}
 
 
-@router.post("/move-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Ask the Celerp team to move a client's data in from the export files collected so far.")
+@router.post("/move-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Ask the Celerp team to move a client's data in from the file scanned on the upload page.")
 async def send_move_request(payload: MoveRequestIn, ctx: AuthContext = Depends(user_owner)) -> dict:
-    """Send the open export set to Celerp's team, who move the client and send back a company copy."""
-    return await sender.as_http(move_requests_service.send(**payload.model_dump(), owner=("user", ctx.user.id)))
+    """Send the open scan's file to Celerp's team, who move the client and send back a company copy."""
+    return await sender.as_http(move_requests_service.send(**payload.model_dump(), owner=_owner(ctx)))
 
 
 @router.post("/move-requests/{request_id}/withdraw", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Withdraw a request sent to the Celerp team to move a client's data.")
@@ -742,13 +746,11 @@ async def finalize_run(run_id: uuid.UUID, body: FinalizeIn | None = None,
 async def discard_run(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
                       session: AsyncSession = Depends(get_session)) -> dict:
     run = await _owned_run(session, run_id, ctx)
-    open_fetch = await xero_attachments.discarded_cloud_id(session, run.id)
     try:
         redirect = await migrations.discard(session, run)
     except BaseException:
         await session.rollback()
         raise
-    await xero_attachments.close_at_relay(open_fetch)
     return {"redirect": redirect}
 
 
@@ -774,14 +776,93 @@ async def start_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(g
 
 
 @router.post("/{run_id}/xero-attachments/confirm", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company", "x-celerp-agent-any-role": OWN_RUNS, "x-celerp-agent-result-permissions": ["manage_company_lifecycle"]}, summary="Confirm which Xero organisation to fetch the attached files from.")
-async def confirm_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
+async def confirm_xero_attachments(run_id: uuid.UUID, body: XeroFetchActionIn,
+                                   ctx: AuthContext = Depends(get_auth_context),
                                    session: AsyncSession = Depends(get_session)) -> dict:
     """Fetch from the organisation the Xero sign-in chose, as the owner saw it."""
-    return await xero_attachments.confirm(session, await _owned_run(session, run_id, ctx))
+    return await xero_attachments.confirm(session, await _owned_run(session, run_id, ctx), body.operation_id)
 
 
 @router.post("/{run_id}/xero-attachments/stop", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company", "x-celerp-agent-any-role": OWN_RUNS, "x-celerp-agent-result-permissions": ["manage_company_lifecycle"]}, summary="Stop fetching files from Xero for a migration, keeping the files already attached.")
-async def stop_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
+async def stop_xero_attachments(run_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(get_auth_context),
                                 session: AsyncSession = Depends(get_session)) -> dict:
     """End the fetch and close its Xero access; files already attached stay."""
-    return await xero_attachments.stop(session, await _owned_run(session, run_id, ctx))
+    return await xero_attachments.stop(session, await _owned_run(session, run_id, ctx), body.operation_id)
+
+
+# ── Xero snapshot ────────────────────────────────────────────────────────────
+# Xero is read by signing in, not from a file: the owner of a company, or a login with no
+# company left, starts a fetch that reads the books into a scan. Bootstrap and several
+# mode offer none: no user exists yet to own it, and several mode moves one file per client.
+
+_XERO_SNAPSHOT_AGENT = {"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}
+
+
+async def _start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_id: uuid.UUID | None) -> dict:
+    try:
+        return await sender.as_http(xero_attachments.start_snapshot(session, owner, company_id))
+    except BaseException:
+        await session.rollback()
+        raise
+
+
+@router.post("/xero-snapshot", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Start reading the books from Xero by signing in, or show the read already under way.")
+async def start_xero_snapshot(ctx: AuthContext = Depends(user_owner), session: AsyncSession = Depends(get_session)) -> dict:
+    """Start the read with its Xero sign-in link, or return the read already open."""
+    return await _start_snapshot(session, _owner(ctx), ctx.company_id)
+
+
+@router.get("/xero-snapshot/{fetch_id}", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Show the progress of reading the books from Xero.")
+async def get_xero_snapshot(fetch_id: uuid.UUID, ctx: AuthContext = Depends(user_owner),
+                            session: AsyncSession = Depends(get_session)) -> dict:
+    return await xero_attachments.snapshot_view(session, fetch_id, _owner(ctx), ctx.company_id)
+
+
+@router.post("/xero-snapshot/{fetch_id}/confirm", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Confirm which Xero organisation to read the books from.")
+async def confirm_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(user_owner),
+                                session: AsyncSession = Depends(get_session)) -> dict:
+    return await xero_attachments.confirm_snapshot(session, fetch_id, _owner(ctx), ctx.company_id, body.operation_id)
+
+
+@router.post("/xero-snapshot/{fetch_id}/stop", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Stop reading the books from Xero and delete what was read.")
+async def stop_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(user_owner),
+                             session: AsyncSession = Depends(get_session)) -> dict:
+    return await xero_attachments.stop_snapshot(session, fetch_id, _owner(ctx), ctx.company_id, body.operation_id)
+
+
+async def _companyless_owner(request: Request, credentials: HTTPBasicCredentials | None,
+                             session: AsyncSession) -> store.ScanOwner:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail=t("auth.invalid_credentials"))
+    user = await companyless_login(session, credentials.username, credentials.password, request_caller(request))
+    return (START_COMPANY, user.id)
+
+
+@router.post("/start-company/xero-snapshot", openapi_extra=agent_excluded("no_company"))
+async def start_company_xero_snapshot(request: Request, credentials: HTTPBasicCredentials | None = Depends(_basic),
+                                      session: AsyncSession = Depends(get_session)) -> dict:
+    return await _start_snapshot(session, await _companyless_owner(request, credentials, session), None)
+
+
+@router.get("/start-company/xero-snapshot/{fetch_id}", openapi_extra=agent_excluded("no_company"))
+async def get_start_company_xero_snapshot(fetch_id: uuid.UUID, request: Request,
+                                          credentials: HTTPBasicCredentials | None = Depends(_basic),
+                                          session: AsyncSession = Depends(get_session)) -> dict:
+    owner = await _companyless_owner(request, credentials, session)
+    return await xero_attachments.snapshot_view(session, fetch_id, owner, None)
+
+
+@router.post("/start-company/xero-snapshot/{fetch_id}/confirm", openapi_extra=agent_excluded("no_company"))
+async def confirm_start_company_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, request: Request,
+                                              credentials: HTTPBasicCredentials | None = Depends(_basic),
+                                              session: AsyncSession = Depends(get_session)) -> dict:
+    owner = await _companyless_owner(request, credentials, session)
+    return await xero_attachments.confirm_snapshot(session, fetch_id, owner, None, body.operation_id)
+
+
+@router.post("/start-company/xero-snapshot/{fetch_id}/stop", openapi_extra=agent_excluded("no_company"))
+async def stop_start_company_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, request: Request,
+                                           credentials: HTTPBasicCredentials | None = Depends(_basic),
+                                           session: AsyncSession = Depends(get_session)) -> dict:
+    owner = await _companyless_owner(request, credentials, session)
+    return await xero_attachments.stop_snapshot(session, fetch_id, owner, None, body.operation_id)

@@ -225,6 +225,7 @@ def _refused_calls(cap: dict) -> tuple[dict, list[tuple[object, str]]]:
     return good, refused
 
 
+@pytest.mark.timeout(120)  # every tool of every module, each refused through the real executor
 async def test_every_tool_refuses_without_reaching_the_route_and_never_reports_a_failed_answer_done(monkeypatch):
     """Over every tool the assistant has (read from the live app, so a new tool is covered
     the day it is added): each call the executor refuses is answered with its own code and

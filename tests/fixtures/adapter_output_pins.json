@@ -1,0 +1,12 @@
+{
+  "express": {"2": "222aebcbd87a27b34d4a3c1e4636327deabcf8c9724403ee6c97ee60eedbc808"},
+  "manager_io": {"2": "4d8588ce3956559a74ab6e8e41cba2ccb92c4a4a2aee2f26a688345a32189e4b",
+                 "3": "c549b2b77c808024f93ebb648c886abbe06d9b25136db994a548717e2d57f417"},
+  "odoo": {"1": "3c524821701ece78b5a12d24d765334def400002f8332e1644f269215e24fc15",
+           "2": "eff97254667a56df93cabe8f294960b566d5c6a59ea1649e5098a78a18824bc8"},
+  "qbd": {"2": "d3bf682509922e39964a52bcc895ae6da74752b76d96c3afef79beac193c7a1a"},
+  "quickbooks_online": {"1": "dbbedc50888ccc5e6121cb37b66849b1e6811a5d5fdc6267eb814d71a532ab1e",
+                        "2": "fa96efb61b25f96df90f4a34d4b7b2a560485fde8413da2d1bd01caae12567ad"},
+  "sage50": {"2": "431c231f17b7ce40cb32cd66e096fab36dc9989ed3015107da2dba290a3a57b5"},
+  "xero": {"2": "5eaa6c308a1a4d8c12bad8a84a631fd332cb951e7b4477fffe32dc953ffc6d97"}
+}

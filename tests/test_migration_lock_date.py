@@ -75,8 +75,8 @@ async def _staged_migration(engine, path, entry: str, monkeypatch, tmp_path):
             user = User(email=OWNER_EMAIL, name="Owner", is_install_owner=True)
             s.add(user)
             await s.flush()
-            await provisioning.provision_additional_company(s, user=user, company_name="Existing Co")
-            owner = ("user", user.id)
+            existing = await provisioning.provision_additional_company(s, user=user, company_name="Existing Co")
+            owner = store.company_owner(user.id, existing.id)
         scan = await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=owner)
         chosen = migrations.validate_decisions(scan, {"mode": "full_history"})
         scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
@@ -254,7 +254,7 @@ async def test_migration_preview_and_summary_show_lock_date(real_engine, monkeyp
         user = User(email="preview@example.com", name="Owner")
         s.add(user)
         await s.commit()
-    owner = ("user", user.id)
+    owner = store.company_owner(user.id, uuid.uuid4())
     scan = await store.create_scan(upload_parts((locked.name, locked.read_bytes())), owner=owner)
     assert scan.scan.lock_date == LOCKED_THROUGH
     assert store.load_scan(scan.token, owner=owner).scan.lock_date == LOCKED_THROUGH

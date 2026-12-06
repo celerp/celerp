@@ -17,13 +17,16 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
+from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.manager_io import fields
 from celerp.importers.adapters.manager_io.protobuf import DecodeError, Message, decode
 from celerp.importers.adapters.manager_io.sqlite_reader import ManagerReader
 from celerp.importers.adapters.manager_io.types import CONTENT_TYPES, GUIDS, NOTES, TARGETS, TYPE_NAMES
 from celerp.importers.schema import CIFCoverageEntry, CoverageClass
+from celerp.importers.tabular import Holding
 from celerp.services.money import checked_exchange_rate, currency_dp, round_money, split_to_base
 from celerp.services.provisioning import DEFAULT_LOCATION_NAME
+from ui.i18n import t
 
 MAX_NOTE = 300
 
@@ -143,8 +146,6 @@ ORDER_TYPES = {
 SALES_TYPES = frozenset({"SalesInvoice", "CreditNote", "SalesQuote", "SalesOrder"})
 # The document a note settles: a credit note reduces a sales invoice, a debit note a purchase invoice.
 NOTE_OF = {"CreditNote": "SalesInvoice", "DebitNote": "PurchaseInvoice"}
-# Documents Celerp has no document type for: each posts as a journal on the document it notes.
-JOURNAL_DOCUMENTS = frozenset({"DebitNote"})
 # The document each physical stock record moves goods for.
 MOVEMENT_OF = {"DeliveryNote": "SalesInvoice", "GoodsReceipt": "PurchaseInvoice"}
 INBOUND = frozenset({"GoodsReceipt", "PurchaseInvoice"})
@@ -1361,8 +1362,6 @@ def _resolve_document(book: Book, doc: Document) -> None:
             _place(book, line.account, None)
         if line.tax_code:
             _check(line.tax_code in book.tax_codes, "a tax code")
-    if doc.source_type in JOURNAL_DOCUMENTS and not doc.applies_to:
-        raise Blocked("not applied", "A debit note is carried only as applied to the bill it notes.")
     if doc.applies_to:
         target = book.documents.get(doc.applies_to)
         _check(target is not None and target.source_type == NOTE_OF[doc.source_type], "the invoice it settles")
@@ -2037,8 +2036,11 @@ FORM_DEFAULTS_NOTE = "The values Manager fills a new form with. They are not a r
 
 
 def read_book(reader: ManagerReader) -> Book:
-    """Decode and classify every object in an open Manager file."""
+    """Decode and classify every object in an open Manager file. Each object is decoded within its
+    own DecodeLimits, and what it decodes to is charged to the read's Holding as it is decoded, so
+    the read is refused once it holds more than MAX_HELD, however many objects the file has."""
     book = Book(schema_version=reader.schema_version)
+    holding = Holding(0, ScanError(t("migration.err_file_too_large")))
     for row in reader.objects():
         key, ctype = row.key.lower(), row.content_type.lower()
         name = TYPE_NAMES.get(ctype)
@@ -2060,6 +2062,9 @@ def read_book(reader: ManagerReader) -> Book:
             if row.content is None:
                 raise DecodeError(f"Object payload larger than {reader.max_object_bytes} bytes.")
             message = decode(row.content)
+            holding.charge(message.fields)
+            for values in message.fields.values():
+                holding.charge(values)
             unknown, lost = fields.check(name, message)
             if unknown:
                 raise Blocked("unknown field", f"Field {unknown} is not one Celerp reads or has classified, so "

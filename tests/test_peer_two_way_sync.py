@@ -22,7 +22,7 @@ from test_peer_sync_end_to_end import FIRM, _company_of, _paired, _route_to_app
 from ui.routes.settings_connectors import _attention_list
 from ui.i18n import date_text, refusal_text, t
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 ADJUSTED = "2026-03-31"
 PERIOD_LOCK = "/settings/accounting?tab=period-lock"

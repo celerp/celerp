@@ -27,8 +27,6 @@ from celerp.importers.schema import (
 from celerp.services.money import round_money
 
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
-# Document types Celerp carries as a journal on the document they apply to, not as documents.
-JOURNAL_DOCUMENTS = frozenset({"debit_note"})
 # Sign of a document's amount due in the open balance of its side.
 OPEN_SIGN = {"invoice": 1, "credit_note": -1, "bill": 1, "debit_note": -1}
 
@@ -39,32 +37,44 @@ def _status(doc: Document) -> str:
     return "paid" if doc.amount_due == 0 else "awaiting_payment"
 
 
+def _total(balances) -> Decimal | None:
+    """The sum of trial balance figures, or None when the source does not state one of them."""
+    balances = list(balances)
+    return None if None in balances else sum(balances, ZERO)
+
+
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     """Every figure the source's reports state about the books after the migration."""
     exact = CIFTolerance(kind="exact")
     base = book.base
     rows: list[ReconciliationExpectation] = []
 
-    def add(measure: M, key: str, currency: str | None, expected: Decimal, label: str = "",
+    def add(measure: M, key: str, currency: str | None, expected: Decimal | None, label: str = "",
             credit_normal: bool = False) -> None:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
-    end = book.trial_balances[max(book.trial_balances)] if book.trial_balances else {}
-    add(M.DEBITS_EQUAL_CREDITS, "", base, sum(end.values(), ZERO))
-    for code, account in sorted(book.accounts.items()):
-        balance = end.get(code, ZERO)
+    # A day with no evidence of its balances (book.unevidenced) states no figure: it is checked as
+    # history not read (Book.unread_history), a failure the person may accept, never as zeros.
+    stated = {on: balances for on, balances in book.trial_balances.items() if on not in book.unevidenced}
+    last = max(book.trial_balances, default=None)
+    evidenced = last not in book.unevidenced
+    end = stated.get(last, {})
+    if evidenced:
+        add(M.DEBITS_EQUAL_CREDITS, "", base, _total(end.values()))
+    for code, account in sorted(book.accounts.items()) if evidenced else ():
+        balance = end.get(code)
         credit = account.account_type in CREDIT_TYPES
         add(M.TRIAL_BALANCE, code, base, balance, account.label, credit)
         if account.control in CONTROL_MEASURES:
             add(CONTROL_MEASURES[account.control], code, base, balance, account.label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, code, base, balance, account.label, credit)
-    for on, balances in sorted(book.trial_balances.items()):
+    for on, balances in sorted(stated.items()):
         if ledger.cutover is not None and on < ledger.cutover:
             continue
         for code, account in sorted(book.accounts.items()):
-            add(M.TRIAL_BALANCE_AT, f"{code}@{on.isoformat()}", base, balances.get(code, ZERO),
+            add(M.TRIAL_BALANCE_AT, f"{code}@{on.isoformat()}", base, balances.get(code),
                 f"{account.label}, {on.isoformat()}", account.account_type in CREDIT_TYPES)
 
     for side, measure, role in (("receivable", M.AR_BY_CUSTOMER, "customer"),
@@ -92,17 +102,16 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         doc = book.documents[key]
         if doc.status == "posted":
             open_side[doc.sales] += OPEN_SIGN[doc.doc_type] * round_money(doc.amount_due * (doc.rate or 1), base)
-        if doc.doc_type in JOURNAL_DOCUMENTS:
-            continue
         counts[(doc.doc_type, doc.currency)] += 1
         totals[(doc.doc_type, doc.currency)] += doc.total
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1
         if doc.status == "posted":
             owed.append(doc)
-    ar = sum((end.get(code, ZERO) for code in book.control("receivable")), ZERO)
-    ap = sum((end.get(code, ZERO) for code in book.control("payable")), ZERO)
-    add(M.AR_DOCUMENT_RESIDUAL, "", base, ar - open_side[True])
-    add(M.AP_DOCUMENT_RESIDUAL, "", base, ap + open_side[False])
+    if evidenced:
+        ar = _total(end.get(code) for code in book.control("receivable"))
+        ap = _total(end.get(code) for code in book.control("payable"))
+        add(M.AR_DOCUMENT_RESIDUAL, "", base, None if ar is None else ar - open_side[True])
+        add(M.AP_DOCUMENT_RESIDUAL, "", base, None if ap is None else ap + open_side[False])
     for (doc_type, currency), count in sorted(counts.items()):
         add(M.DOCUMENT_COUNT, doc_type, currency, Decimal(count))
         add(M.DOCUMENT_TOTAL, doc_type, currency, totals[(doc_type, currency)])
@@ -111,4 +120,4 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     # Each document on its own, so a wrong open amount on one cannot hide in the totals.
     for doc in owed:
         add(M.DOCUMENT_RESIDUAL, doc.key, doc.currency, doc.amount_due, doc.number)
-    return ReconciliationExpectations(expectations=rows)
+    return ReconciliationExpectations(expectations=rows, unread=book.unread_history())

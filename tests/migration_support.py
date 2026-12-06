@@ -10,10 +10,13 @@ JSON description of the source it pretends to be.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import io
 import json
 import tracemalloc
 import uuid
+import zipfile
 from collections.abc import AsyncIterator, Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -54,6 +57,13 @@ from ui.i18n import t
 RUN_ROUTES = (("get", ""), ("get", "/reconciliation"), ("get", "/reconciliation/pack"),
               ("post", "/start"), ("post", "/cancel"), ("post", "/finalize"), ("post", "/discard"),
               ("get", "/xero-attachments"), ("post", "/xero-attachments"), ("post", "/xero-attachments/stop"))
+
+
+def run_route(client, method: str, url: str, headers: dict):
+    """Call a RUN_ROUTES endpoint with the body it needs to reach its owner check: a stop
+    names the operation it acts on."""
+    body = {"json": {"operation_id": str(uuid.uuid4())}} if url.endswith("/xero-attachments/stop") else {}
+    return getattr(client, method)(url, headers=headers, **body)
 
 FAKE_MAGIC = b"FAKESRC1\n"
 FAKE_KEY = "fake_source"
@@ -168,7 +178,7 @@ class FakeAdapter:
                 measure=extra["measure"], key=extra.get("key", ""), expected=Decimal(extra["expected"]),
                 tolerance=CIFTolerance(kind="exact"),
             ))
-        return ReconciliationExpectations(expectations=rows)
+        return ReconciliationExpectations(expectations=rows, unread=spec.get("unread", {}))
 
     def read_attachment(self, artifacts, decisions, key: str) -> bytes:
         raise ScanError("The fake source carries no attachments.")
@@ -232,6 +242,16 @@ class FakeSink:
 async def _chunks(data: bytes, size: int = 1024) -> AsyncIterator[bytes]:
     for i in range(0, len(data), size):
         yield data[i:i + size]
+
+
+def zipped(files: Sequence[tuple[str, bytes]], folder: str = "export") -> bytes:
+    """Several exported files packed as the one zip an upload takes, the same bytes on
+    every call (each entry dated 1980-01-01, not the time it was packed)."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in files:
+            z.writestr(zipfile.ZipInfo(f"{folder}/{name}"), data)
+    return out.getvalue()
 
 
 async def upload_parts(*files: tuple[str, bytes], source: str | None = None):
@@ -322,6 +342,26 @@ def maker(engine):
     return lambda: AsyncSession(bind=engine, expire_on_commit=False)
 
 
+async def assert_rebuilds_from_ledger(engine, company_id) -> None:
+    """Replaying the company's ledger gives back exactly the records the import stored."""
+    from celerp.models.projections import Projection
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    async def stored() -> dict:
+        async with maker(engine)() as s:
+            rows = (await s.scalars(select(Projection).where(Projection.company_id == company_id))).all()
+            return {(p.entity_type, p.entity_id): p.state for p in rows}
+
+    before = await stored()
+    assert before
+    async with maker(engine)() as s:
+        await lock_company(s, company_id)
+        await ProjectionEngine.rebuild(s, company_id)
+        await s.commit()
+    assert await stored() == before
+
+
 async def count(engine, table: str, where: str = "", **params) -> int:
     async with engine.connect() as conn:
         sql = f"SELECT count(*) FROM {table}" + (f" WHERE {where}" if where else "")
@@ -384,7 +424,7 @@ async def staged_run(engine, *, spec: dict | None = None, decisions: dict | None
         user = User(email=email, name="Owner", is_install_owner=first)
         s.add(user)
         await s.flush()
-        owner = ("user", user.id)
+        owner = store.company_owner(user.id, uuid.uuid4())
         scan = await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=owner)
         chosen = migrations.validate_decisions(scan, decisions or {"mode": "full_history"})
         scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
@@ -511,10 +551,10 @@ def recognition_peak(monkeypatch) -> list[int]:
     peaks: list[int] = []
     recognise = store._recognise
 
-    def traced(*args):
+    def traced(*args, **kwargs):
         tracemalloc.start()
         try:
-            return recognise(*args)
+            return recognise(*args, **kwargs)
         finally:
             peaks.append(tracemalloc.get_traced_memory()[1])
             tracemalloc.stop()
@@ -542,3 +582,36 @@ async def migrate_as_owner(client, owner_token: str, spec: dict | None = None,
                           json={"scan_token": scan_token, "company_name": company_name, "timezone": "UTC"})
     assert r.status_code == 201, r.text
     return r.json()["run_id"]
+
+
+class Interrupted(BaseException):
+    """The process stopping mid-step (a shutdown, a crash): not a refusal."""
+
+
+def interrupt_after(monkeypatch, module, name: str, when=lambda *a, **k: True, before: bool = False) -> None:
+    """Stop the process once, right after (or before) `module.name` runs with arguments `when` accepts."""
+    real, fired = getattr(module, name), []
+
+    def hit(*args, **kwargs) -> bool:
+        if fired or not when(*args, **kwargs):
+            return False
+        fired.append(name)
+        return True
+
+    if asyncio.iscoroutinefunction(real):
+        async def wrapped(*args, **kwargs):
+            if before and hit(*args, **kwargs):
+                raise Interrupted
+            out = await real(*args, **kwargs)
+            if not before and hit(*args, **kwargs):
+                raise Interrupted
+            return out
+    else:
+        def wrapped(*args, **kwargs):
+            if before and hit(*args, **kwargs):
+                raise Interrupted
+            out = real(*args, **kwargs)
+            if not before and hit(*args, **kwargs):
+                raise Interrupted
+            return out
+    monkeypatch.setattr(module, name, wrapped)

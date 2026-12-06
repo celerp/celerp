@@ -368,7 +368,7 @@ async def test_every_change_to_an_existing_item_takes_the_company_lock(client, s
 # projection the ledger does not record (as the category rename once did) is lost on the
 # next rebuild, so it becomes an event instead.
 _WRITERS = {
-    ("celerp/projections/engine.py", "Projection("): "the apply core every event goes through",
+    ("celerp/projections/engine.py", "born = Projection("): "the apply core every event goes through",
     ("celerp/projections/engine.py", "await session.execute(delete(Projection).where(Projection.company_id == company))"):
         "rebuild from the ledger, whose events were each judged when written",
     ("celerp/events/engine.py", "transition = await ProjectionEngine.apply_event(session, entry)"): "emit_event, the hold check itself",
