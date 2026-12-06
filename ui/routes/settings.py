@@ -867,15 +867,18 @@ def setup_routes(app):
 
     @app.get("/settings/company/reset-preview")
     async def company_reset_preview(request: Request):
-        """HTMX fragment in the reset dialog: the open Xero reads the reset ends, by who started them."""
+        """HTMX fragment in the reset dialog: the open Xero reads the reset ends, by who started them,
+        or that they could not be checked (never shown as none open)."""
         token = _token(request)
+        lang = get_lang(request)
         try:
             reads = (await api.reset_preview(token)).get("open_xero_reads", []) if token else []
-        except APIError:
-            reads = []
+        except APIError as e:
+            if e.status == 401:
+                raise
+            return P(t("settings.company_reset_xero_reads_unchecked", lang), cls="flash flash--warning")
         if not reads:
             return Response(content="", media_type="text/html")
-        lang = get_lang(request)
         count = sum(r["count"] for r in reads)
         key = "settings.company_reset_ends_xero_reads_one" if count == 1 else "settings.company_reset_ends_xero_reads"
         return P(t(key, lang, count=count, users=", ".join(r["started_by"] for r in reads)), cls="flash flash--warning")

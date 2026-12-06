@@ -488,8 +488,11 @@ async def _choose_source(request: Request, mode: WizardMode):
     elif source and token:
         try:
             entry = await _read_scan(request, mode, token)
-        except APIError:
-            entry = None  # no readable scan: nothing to replace
+        except APIError as e:
+            if e.status not in (404, 410):  # unknown, not gone: the confirm step cannot be shown, so say why
+                return await _source_page(request, mode, selected=source, prepared_by=prepared_by,
+                                          error=str(e.detail), back=back)
+            entry = None  # the scan is gone: nothing to replace
         if entry is not None and "scan" in entry and source != entry["scan"].get("source_system"):
             if q.get("confirm") != "1":
                 return _change_source_page(request, mode, entry, source)
@@ -1922,10 +1925,12 @@ async def _complete_page(request: Request, run: dict):
             A(t("migration.move_first_company"), href=safe_url(COMPANY.base), cls="btn btn--primary btn--full"),
             A(t("migration.open_sample"), href=open_href, cls="btn btn--secondary btn--full mt-sm"),
         )
+    unchecked = ""
     try:
         recon = await api.migration_reconciliation(get_token(request), run_id)
     except APIError:
         recon = {}
+        unchecked = P(t("migration.done_checks_unchecked"), cls="flash flash--warning")
     totals = [row for row in recon.get("rows") or [] if row.get("check") in _TOTAL_CHECKS]
 
     def option(label: str, href: str, hint: str = ""):
@@ -1941,6 +1946,7 @@ async def _complete_page(request: Request, run: dict):
                     for row in totals]),
         ) if totals else "",
         P(t("migration.history_incomplete_done"), cls="form-hint") if _history_incomplete(recon.get("rows")) else "",
+        unchecked,
         _xero_attachments_slot(run),
         await _saved_answers(run),
         pack,

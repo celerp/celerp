@@ -1317,6 +1317,38 @@ async def test_finishing_asks_for_each_posting_account_the_company_needs(ui, rou
 
 
 @pytest.mark.asyncio
+async def test_check_results_that_fail_to_load_are_named_not_hidden(ui, router, fake_api, monkeypatch):
+    """A finished import whose check results cannot be loaded says so on the finished page,
+    instead of dropping the warnings those results would carry."""
+    import ui.api_client as api
+    _owner(ui)
+    run_id = fake_api.add_run("ready_to_finalize")
+    fake_api.runs[run_id]["status"] = "completed"
+
+    async def unavailable(*_args, **_kwargs):
+        raise api.APIError(503, "unavailable")
+    monkeypatch.setattr(api, "migration_reconciliation", unavailable)
+    assert t("migration.done_checks_unchecked") in _visible(await ui.get(f"/migrations/{run_id}/complete"))
+
+
+@pytest.mark.asyncio
+async def test_choosing_another_source_when_the_upload_cannot_be_checked_says_so(ui, router, fake_api, monkeypatch):
+    """Choosing another source while the current upload cannot be read (not expired, not gone)
+    names that failure, since the confirm step that would warn the upload is replaced cannot be
+    shown; an upload that is gone has nothing to replace and the page says nothing extra."""
+    import ui.api_client as api
+    ui.cookies.set(SCAN_COOKIE, "tok")
+    status = {"code": 503}
+
+    async def unreadable(*_args, **_kwargs):
+        raise api.APIError(status["code"], "scan store unavailable")
+    monkeypatch.setattr(api, "migration_scan_read", unreadable)
+    assert "scan store unavailable" in _page(await ui.get("/setup/migrate?source=ledgerly"))
+    status["code"] = 410
+    assert "scan store unavailable" not in _page(await ui.get("/setup/migrate?source=ledgerly"))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("lang", ["en", "de"])
 async def test_finishing_names_accounts_the_source_gave_no_code_by_their_name(ui, router, fake_api, lang):
     """Manager books carry accounts without a code; Celerp gives each an internal code

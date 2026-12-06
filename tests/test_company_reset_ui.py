@@ -187,3 +187,17 @@ async def test_the_confirm_step_names_the_open_xero_reads_the_reset_ends(ui, rea
     monkeypatch.setattr(api, "reset_preview", two)
     assert t("settings.company_reset_ends_xero_reads", count=2, users="Ann, Ben") in (
         await ui.get("/settings/company/reset-preview")).text
+
+
+async def test_the_confirm_step_says_when_open_xero_reads_could_not_be_checked(ui, real_engine, monkeypatch):
+    """A check for open Xero reads that fails is named in the dialog, never shown as none open."""
+    import ui.api_client as api
+    shared = await owner(real_engine)
+    a = await company(real_engine, shared, "Harbor Goods Ltd", "alpha")
+    ui.cookies.set("celerp_token", await token(real_engine, shared, a))
+
+    async def failed(_token):
+        raise api.APIError(503, "unavailable")
+    monkeypatch.setattr(api, "reset_preview", failed)
+    page = (await ui.get("/settings/company/reset-preview")).text
+    assert t("settings.company_reset_xero_reads_unchecked") in page and "flash--warning" in page
