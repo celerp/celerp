@@ -88,6 +88,7 @@ _ENTRY_ID_TEXT_ALLOWED = {
     ("celerp/services/auto_je.py", "_finalize_doc"): "a Document's finalize entries",
     ("celerp/services/auto_je.py", "_recognitions"): "a Document's finalize entries",
     ("celerp/services/auto_je.py", "_open_invoices"): "a Document's finalize entries",
+    ("celerp/services/auto_je.py", "_posted_doc_entries"): "a Document's entries",
     ("celerp/services/cogs_backfill.py", "_je_doc_id"): "a Document's entries, checked against real Documents",
     ("default_modules/celerp-admin/celerp_admin/routes.py", "_check_posting_origins"): "every automatic entry, no record",
     ("default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py", "_posted_entry"): "a credit note's entries",

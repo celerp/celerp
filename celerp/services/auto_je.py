@@ -5085,11 +5085,7 @@ async def reconcile_doc_cogs(
     settings = await current_settings(session, company_id)
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     doc_state = (doc.state or {}) if doc is not None else {}
-    prefix = f"je:auto:{doc_id}:"
-    jes = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
-    live = [r for r in jes if (r.state or {}).get("status") == "posted"]
+    live = await _posted_doc_entries(session, company_id, doc_id)
     standing = any(_finalize_root(doc_id, r.entity_id) for r in live)
     truth: dict[str, _Dec] = {}
     if standing:
@@ -5112,6 +5108,14 @@ async def reconcile_doc_cogs(
         cycle_tag=cycle_tag, doc_number=doc_state.get("doc_number") or doc_state.get("ref_id") or doc_id,
         ts=ts, trigger=trigger, memo=memo, context=context, family="cogs-adj" if standing else "cost-settle",
     )
+
+
+async def _posted_doc_entries(session, company_id, doc_id: str) -> list:
+    """The posted automatic entries of Document ``doc_id``, the ones its cost of sales stands on."""
+    return (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True),
+        Projection.state["status"].as_string() == "posted"))).scalars().all()
 
 
 async def _standing_cogs(session, company_id, doc_id: str, live, settings: dict, survivors) -> dict[str, _Dec]:
@@ -5157,10 +5161,7 @@ async def sale_relief(session, company_id, doc_id: str) -> dict[str, _Dec] | Non
     doc_state = doc.state or {}
     settings = await current_settings(session, company_id)
     survivors = await merge_survivors(session, company_id)
-    live = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True),
-        Projection.state["status"].as_string() == "posted"))).scalars().all()
+    live = await _posted_doc_entries(session, company_id, doc_id)
     standing = await _standing_cogs(session, company_id, doc_id, live, settings, survivors)
     books = await _read_books(session, company_id, [doc_id], pending=True)
     held: dict[str, _Dec] = {}
