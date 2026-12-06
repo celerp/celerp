@@ -271,7 +271,7 @@ async def test_a_value_too_large_to_record_is_refused(client, session, auth):
     before = await snapshot(session, auth, raw, order, lot)
 
     r = await reconcile(client, auth, order, [(raw, 1e300)], p, key="huge")
-    assert r.status_code == 422 and r.json()["detail"][0]["loc"][-1] == "value", r.text
+    assert refusal(r, 422, "money.err_amount_too_large")["params"]["amount"] == "1E+300"
 
     assert await snapshot(session, auth, raw, order, lot) == before
 
