@@ -86,10 +86,10 @@ def _document_fields(settings: dict, state: dict) -> dict:
 def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
     """``legal_fields`` and each ``invoice_serializer`` of the module refused when the module
     could not check the document (X7, X10) or names a field it does not accept, and a document
-    the serializers would get as an EN 16931 file with an out-of-scope group beside another
-    (BR-O-11), which no serializer may be handed."""
+    the serializers would get as an EN 16931 file EN 16931 cannot state (exported), which no
+    serializer may be handed."""
     from celerp.exchange import ubl
-    from celerp.exchange.en16931 import from_document, mixes_out_of_scope
+    from celerp.exchange.en16931 import Unexportable, exported
 
     country = (settings.get("localization") or {}).get("country") or ""
     answer = entries.ask("legal_fields", country, settings, None, "document", _document_fields(settings, state))
@@ -101,9 +101,10 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
     profiles = entries.keys_of(module, "invoice_serializer")
     if not profiles:
         return None
-    invoice = from_document(state)
-    if mixes_out_of_scope(invoice):
-        return _refuse("exchange.err_out_of_scope_mixed", "out_of_scope_mixed", doc_id=entity_id)
+    try:
+        invoice = exported(state, entity_id)
+    except Unexportable as exc:
+        return _reasoned(exc.refusal, exc.key.removeprefix("err_"))
     xml = ubl.write(invoice)
     for profile in profiles:
         if entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"}) is entries.NOT_CHECKED:

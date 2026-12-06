@@ -2151,10 +2151,10 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
                      suffix: str):
     """An issued invoice or credit note as EN 16931 XML from ``writer``, a profile serializer's
     rules over it when ``profile`` names one. Another type is refused naming it, then a draft, then
-    an invoice stating an out-of-scope group beside another (BR-O-11)."""
+    a document EN 16931 cannot state (exported)."""
     from fastapi.responses import Response as _Resp
     from celerp.compliance.entries import NOT_CHECKED, ask, module_name
-    from celerp.exchange.en16931 import TYPE_CODES, from_document, mixes_out_of_scope
+    from celerp.exchange.en16931 import TYPE_CODES, Unexportable, exported
     from ui.i18n import doc_type_label
 
     doc, company = await _output_doc(session, company_id, entity_id)
@@ -2163,9 +2163,10 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
             "exchange.err_type", type=doc_type_label(doc.get("doc_type") or "", lang="en")))
     if doc.get("status") in UNISSUED_STATUSES:
         raise HTTPException(status_code=409, detail=catalog_refusal("exchange.err_issue_first"))
-    invoice = from_document(doc)
-    if mixes_out_of_scope(invoice):
-        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_out_of_scope_mixed", doc_id=entity_id))
+    try:
+        invoice = exported(doc, entity_id)
+    except Unexportable as exc:
+        raise HTTPException(status_code=422, detail=exc.refusal) from exc
     xml = writer(invoice)
     if profile:
         xml = ask("invoice_serializer", profile, company.get("settings"), None, {"xml": xml, "format": suffix})

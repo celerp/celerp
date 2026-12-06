@@ -39,6 +39,22 @@ class Unreadable(ValueError):
         super().__init__(self.refusal["message"])
 
 
+class Unexportable(ValueError):
+    """An issued document EN 16931 cannot state. ``key`` names the catalog message
+    (exchange.<key>) with ``params``; ``refusal`` is that message, read in each reader's language
+    (exported adds the document's id it links to)."""
+
+    def __init__(self, key: str, /, **params):
+        self.key, self.params = key, params
+        super().__init__(key)
+
+    @property
+    def refusal(self) -> dict:
+        from celerp.accounting_roles import catalog_refusal
+
+        return catalog_refusal(f"exchange.{self.key}", **self.params)
+
+
 def _what(key: str, **params) -> dict:
     """The computed side of a total that does not add up, as a nested catalog message."""
     from celerp.accounting_roles import catalog_refusal
@@ -106,22 +122,32 @@ class Invoice:
     customization: str = CUSTOMIZATION  # BT-24
 
 
-def _vat(taxes, untaxed: str = "Z") -> tuple[str, Decimal, Decimal, Decimal]:
-    """A line's VAT category, rate, charged amount and the share of its amount the rate applies to
-    (tax_share) from its tax snapshots: the first one that is not withheld; a
-    self-assessed tax is not charged, so it has rate and amount 0. With no tax at all the
-    category is ``untaxed`` at 0%."""
+def _vat(taxes, untaxed: str = "Z", line: int | None = None) -> tuple[str, Decimal, Decimal, Decimal]:
+    """A line's VAT group from its tax snapshots: category, rate, charged amount and the share of
+    its amount the rate applies to (tax_share). Every charged tax counts, withholding aside: their
+    rates and amounts add up into one group, as EN 16931 gives a line one VAT category and rate. A
+    self-assessed tax is not charged, so a line with only such taxes has rate and amount 0 in its
+    category; with no tax at all the category is ``untaxed`` at 0%. Charged taxes with a rate in
+    two categories or on two shares of the amount are no single group: Unexportable naming the
+    ``line`` (the shipping when None)."""
     from celerp.localization.taxcodes import tax_share
     from celerp.services.money import to_decimal
     from celerp.tax_regimes import charged, tax_entries
 
-    tax = next((tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")), None)
-    if tax is None:
+    taxes = [tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")]
+    if not taxes:
         return untaxed, ZERO, ZERO, Decimal(1)
-    category = _CATEGORY_CODES.get(tax.get("category") or "standard", "S")
-    if not charged(tax):
-        return category, ZERO, ZERO, Decimal(1)
-    return category, to_decimal(tax.get("rate") or 0), to_decimal(tax.get("amount") or 0), tax_share(tax.get("base_fraction"))
+    code = lambda tx: _CATEGORY_CODES.get(tx.get("category") or "standard", "S")  # noqa: E731
+    billed = [tx for tx in taxes if charged(tx)]
+    if not billed:
+        return code(taxes[0]), ZERO, ZERO, Decimal(1)
+    rated = [tx for tx in billed if to_decimal(tx.get("rate") or 0)] or billed[:1]
+    groups = {(code(tx), tax_share(tx.get("base_fraction"))) for tx in rated}
+    if len(groups) > 1:
+        raise Unexportable("err_shipping_taxes") if line is None else Unexportable("err_line_taxes", line=line)
+    (category, share), = groups
+    return (category, sum((to_decimal(tx.get("rate") or 0) for tx in billed), ZERO),
+            sum((to_decimal(tx.get("amount") or 0) for tx in billed), ZERO), share)
 
 
 def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -> Decimal:
@@ -140,6 +166,25 @@ def mixes_out_of_scope(invoice: Invoice) -> bool:
     read and booked group by group, since the receiver cannot correct the sender's file."""
     categories = {s.category for s in invoice.tax_subtotals}
     return "O" in categories and len(categories) > 1
+
+
+def exported(doc: dict, doc_id: str) -> Invoice:
+    """The EN 16931 invoice the document ``doc_id`` is sent as (from_document), or Unexportable
+    naming it when EN 16931 cannot state it: a line or the shipping whose taxes are no single VAT
+    group, an out-of-scope group beside another (BR-O-11), or a breakdown that does not add up to
+    the document's tax (BR-CO-14), as a file our own import refuses is never sent."""
+    try:
+        invoice = from_document(doc)
+    except Unexportable as exc:
+        raise Unexportable(exc.key, doc_id=doc_id, **exc.params) from exc
+    if mixes_out_of_scope(invoice):
+        raise Unexportable("err_out_of_scope_mixed", doc_id=doc_id)
+    try:
+        _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), ZERO,
+               _what("breakdown"))
+    except Unreadable as exc:
+        raise Unexportable("err_unexportable", doc_id=doc_id, reason=exc.refusal) from exc
+    return invoice
 
 
 def from_document(doc: dict) -> Invoice:
@@ -169,7 +214,7 @@ def from_document(doc: dict) -> Invoice:
     shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
-        category, rate, tax, fraction = _vat(li.get("taxes"))
+        category, rate, tax, fraction = _vat(li.get("taxes"), line=n)
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
         net, taxable = amount, amount - share
         included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]

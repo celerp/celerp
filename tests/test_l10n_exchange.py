@@ -255,6 +255,59 @@ def test_self_assessed_tax_exports_with_no_rate_or_amount():
     assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"), 1)
 
 
+def test_every_charged_tax_of_a_line_and_the_shipping_exports():
+    """GST 5% and PST 7% on one line (a withholding beside them) and on the shipping: the line's
+    VAT group is their combined 12%, so the breakdown adds up to the document's tax (BR-CO-14), the
+    file passes the checks our own import applies and reads back to the same model."""
+    from celerp.exchange import cii, ubl
+    from celerp.exchange.en16931 import check, exported
+
+    gst, pst = {"code": "GST", "rate": 5, "category": "standard"}, {"code": "PST", "rate": 7, "category": "standard"}
+    wht = {"code": "WHT", "rate": 3, "amount": "3.00", "category": "withholding"}
+    doc = {"doc_type": "invoice", "currency": "CAD", "ref_id": "I1", "issue_date": "2026-10-01", "status": "final",
+           "company_name": "Seller", "contact_company_name": "Buyer",
+           "subtotal": 100, "tax": "13.20", "total": "123.20", "withheld": "3.00", "shipping": 10,
+           "shipping_taxes": [{**gst, "amount": "0.50"}, {**pst, "amount": "0.70"}],
+           "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
+                           "taxes": [{**gst, "amount": "5.00"}, wht, {**pst, "amount": "7.00"}]}]}
+    inv = exported(doc, "d1")
+    assert {(s.category, s.rate): (s.taxable, s.tax) for s in inv.tax_subtotals} == {
+        ("S", Decimal(12)): (Decimal(110), Decimal("13.20"))}
+    assert inv.lines[0].rate == 12 and sum(s.tax for s in inv.tax_subtotals) == inv.tax_total
+    check(inv)
+    assert ubl.read(ubl.write(inv)) == inv and cii.read(cii.write(inv)) == inv
+
+
+@pytest.mark.parametrize("second", [
+    {"code": "PST", "rate": 7, "amount": "3.50", "category": "standard", "base_fraction": 0.5},
+    {"code": "EX", "rate": 7, "amount": "7.00", "category": "exempt"},
+])
+def test_line_taxes_no_single_vat_group_states_are_refused(second):
+    """Charged taxes on one line that EN 16931 cannot state as one VAT group (another share of the
+    amount, another category) are refused naming the line, never exported as the first tax only."""
+    from celerp.exchange.en16931 import Unexportable, exported
+
+    doc = {"doc_type": "invoice", "currency": "CAD", "ref_id": "I1", "issue_date": "2026-10-01", "tax": "12.00",
+           "total": "112.00", "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
+                                              "taxes": [{"code": "GST", "rate": 5, "amount": "5.00", "category": "standard"}, second]}]}
+    with pytest.raises(Unexportable) as refused:
+        exported(doc, "d1")
+    assert refused.value.key == "err_line_taxes" and refused.value.params == {"doc_id": "d1", "line": 1}
+
+
+def test_export_refuses_a_file_its_own_checks_refuse():
+    """A document whose file would break the EN 16931 totals rules (a stored tax the lines do not
+    hold) is refused with the rule's reason instead of served."""
+    from celerp.exchange.en16931 import Unexportable, exported
+
+    doc = {"doc_type": "invoice", "currency": "EUR", "ref_id": "I1", "issue_date": "2026-10-01", "tax": "30.00",
+           "total": "130.00", "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
+                                              "taxes": [{"code": "S", "rate": 21, "amount": "21.00", "category": "standard"}]}]}
+    with pytest.raises(Unexportable) as refused:
+        exported(doc, "d1")
+    assert refused.value.key == "err_unexportable" and "BT-110" in refused.value.params["reason"]["message"]
+
+
 def test_discount_and_shipping_export_as_allowance_and_charge():
     from celerp.exchange.en16931 import AllowanceCharge, from_document
 

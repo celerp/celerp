@@ -405,7 +405,8 @@ REFUSAL_FIXES = {
     "tax.withholding_correction_first": ("/settings/taxes/withholding-corrections", "page.withholding_corrections",
                                          "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
-    "exchange.err_out_of_scope_mixed": ("/docs/{doc_id}", "compliance.open_document", "edit_documents"),
+    **{f"exchange.err_{reason}": ("/docs/{doc_id}", "compliance.open_document", "edit_documents")
+       for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "unexportable")},
     "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
                                           "manage_company_settings"),
     **{f"compliance.issue_{reason}": fix for reasons, fix in (
