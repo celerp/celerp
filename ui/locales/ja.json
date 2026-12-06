@@ -9912,7 +9912,12 @@
   "settings_sales.numbering_confirmed_on": "{date} に確認済み",
   "settings_sales.numbering_unconfirmed": "未確認",
   "settings_sales.numbering_branch_series": "支店の系列 {pattern}",
-  "tax_return.err_unreconciled": "ボックス、除外した明細、精算の合計は {boxes} ですが、この期間に税勘定は {ledger} 動いています。ある書類の税コードの申告タグがこの申告のどのボックスにも当たりません。その書類にクレジットメモを発行し、この申告にボックスがある税コードで発行し直してから、もう一度申告してください。",
-  "tax_return.next_reconcile": "次へ: 申告項目と税勘定が一致しません（申告項目と税勘定 を参照）。ある書類の税コードがこの申告のどの申告項目にも当たりません。その書類にクレジットメモを発行し、この申告に申告項目がある税コードで発行し直してから、提出済みとして記録 を押してください。",
+  "tax_return.err_unreconciled": "ボックス、除外した明細、精算の合計は {boxes} ですが、この期間に税勘定は {ledger} 動いています。",
+  "tax_return.next_reconcile": "次へ: この申告のどのボックスにも当たらない明細があります（どのボックスにも当たらない明細 を参照）。各明細の横にある手順を行ってから、提出済みとして記録 を押してください。",
+  "tax_return.no_box_hint": "これらの明細の税額は税勘定に計上されていますが、税コードがこの申告のどのボックスにも当たりません。すべて直すまで申告できません。",
+  "tax_return.no_box_title": "どのボックスにも当たらない明細",
+  "tax_return.no_box_step_unmark": "その明細の設定を解除し、この申告にボックスがある税コードで分類してから、もう一度申告してください。",
+  "tax_return.no_box_step_credit": "その書類にクレジットメモを発行し、この申告にボックスがある税コードで発行し直してから、もう一度申告してください。",
+  "tax_return.err_no_box": "{refs} の税額はこの申告のどのボックスにも当たりません。{step}",
   "tax_return.line_document_tax": "書類の税"
 }

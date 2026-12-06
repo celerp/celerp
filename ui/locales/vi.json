@@ -9912,7 +9912,12 @@
   "settings_sales.numbering_confirmed_on": "Đã xác nhận ngày {date}",
   "settings_sales.numbering_unconfirmed": "Chưa xác nhận",
   "settings_sales.numbering_branch_series": "Dãy số của chi nhánh {pattern}",
-  "tax_return.err_unreconciled": "Các chỉ tiêu, các dòng bị loại trừ và các khoản quyết toán cộng lại là {boxes}, nhưng tài khoản thuế biến động {ledger} trong kỳ này. Mã thuế của một chứng từ có nhãn báo cáo không thuộc chỉ tiêu nào của tờ khai này: hãy lập phiếu ghi có cho chứng từ đó, phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
-  "tax_return.next_reconcile": "Tiếp theo: các chỉ tiêu và tài khoản thuế chênh lệch (xem Các chỉ tiêu và tài khoản thuế). Mã thuế của một chứng từ không thuộc chỉ tiêu nào của tờ khai này: hãy lập phiếu ghi có cho chứng từ đó, phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi Đánh dấu đã nộp.",
+  "tax_return.err_unreconciled": "Các chỉ tiêu, các dòng bị loại trừ và các khoản quyết toán cộng lại là {boxes}, nhưng tài khoản thuế biến động {ledger} trong kỳ này.",
+  "tax_return.next_reconcile": "Tiếp theo: một số dòng không thuộc chỉ tiêu nào của tờ khai này (xem Các dòng không thuộc chỉ tiêu nào). Thực hiện bước hiển thị bên cạnh từng dòng, rồi Đánh dấu đã nộp.",
+  "tax_return.no_box_hint": "Thuế của các dòng này đã được ghi vào tài khoản thuế, nhưng mã thuế của chúng không thuộc chỉ tiêu nào của tờ khai này, nên chưa thể nộp tờ khai cho đến khi sửa xong từng dòng.",
+  "tax_return.no_box_title": "Các dòng không thuộc chỉ tiêu nào",
+  "tax_return.no_box_step_unmark": "Bỏ đánh dấu dòng đó, phân loại lại bằng mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
+  "tax_return.no_box_step_credit": "Lập phiếu ghi có cho chứng từ đó, phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
+  "tax_return.err_no_box": "Thuế của {refs} không thuộc chỉ tiêu nào của tờ khai này. {step}",
   "tax_return.line_document_tax": "Thuế chứng từ"
 }

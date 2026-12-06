@@ -52,6 +52,8 @@ _UNISSUED = (None, "draft", "void")
 _SUBMITTED = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
 _INTERNAL = ("roles", "posted")
+# The way out of tax in no box (_compute ``unboxed``), by what put it there.
+_NO_BOX_STEPS = {"credit": "tax_return.no_box_step_credit", "unmark": "tax_return.no_box_step_unmark"}
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 
@@ -246,13 +248,18 @@ async def _compute(session, company_id, ret: Return) -> dict:
                       "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
                       "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
     reconciliation = _reconciliation(ret, [placed[n] for n in sorted(in_box)], excluded, ledger, settled)
+    # Tax booked on a tax account by a row whose report tags reach no box: listed with its way out
+    # (a code the user classified it with comes off by unmarking it, a document's own code by a
+    # credit note), as these rows are what the boxes fall short of the tax accounts by.
+    unboxed = [{**{k: row[k] for k in _BOX_LINE if k in row}, "step": "unmark" if row.get("classified") else "credit"}
+               for n, row in enumerate(placed) if n not in in_box and any(row["posted"].values())]
     digest = hashlib.sha256(json.dumps(
         {"type": ret.type, "period": ret.period, "placed": placed, "unclassified": unclassified, "marks": marks},
         sort_keys=True, default=str).encode()).hexdigest()
     for row in (*unclassified, *excluded):
         for key in _INTERNAL:
             row.pop(key, None)
-    return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded,
+    return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded, "unboxed": unboxed,
             "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
 
 
@@ -282,11 +289,11 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * sum(
                     to_decimal(t.get("amount") or 0) for t in loose if charged(t)), dcur)})
         for tax in taxes:
-            tags = tax.get("report_tags") or []
+            tags, marked = tax.get("report_tags") or [], {}
             if _unclassified(tax):
                 if not (mark and mark["kind"] == "classify"):
                     continue
-                tags = mark["report_tags"]
+                tags, marked = mark["report_tags"], {"classified": True}
             factor = share if tax.get("cash_basis") else accrual
             if not factor:
                 continue
@@ -295,7 +302,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                            "source": source, "side": side,
                            "tags": sorted(tags), "roles": _posts_to(side, tax, ret.settings),
                            "base": _money(sign * base * factor, dcur),
-                           "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
+                           "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur), **marked})
     return placed, unclassified, excluded
 
 
@@ -412,7 +419,7 @@ def _entry_rows(key: str, ref: str, offset: int, side: str | None, amounts: dict
         elif mark["kind"] == "exclude":
             excluded.append({**row, "reason": mark["reason"]})
         else:
-            placed.append({**row, "tags": sorted(mark["report_tags"])})
+            placed.append({**row, "tags": sorted(mark["report_tags"]), "classified": True})
 
 
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
@@ -477,13 +484,22 @@ def _unreconciled(figures: dict) -> dict | None:
 
 def _refuse_unfileable(figures: dict) -> None:
     """409 while the figures cannot be filed: a line left unclassified, or boxes that do not add
-    up to the tax accounts (_unreconciled)."""
+    up to the tax accounts (_unreconciled), naming each record whose tax reaches no box and its
+    way out."""
     if figures["unclassified"]:
         refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
     gap = _unreconciled(figures)
     if gap:
-        refuse(409, "err_unreconciled", **gap)
+        detail = catalog_refusal("tax_return.err_unreconciled", **gap)
+        steps: dict[str, list[str]] = {}
+        for row in figures["unboxed"]:
+            steps.setdefault(row["step"], []).append(str(row["ref_id"] or row["doc_id"]))
+        if steps:
+            detail["also"] = [catalog_refusal("tax_return.err_no_box", refs=", ".join(dict.fromkeys(refs)),
+                                              step=catalog_refusal(_NO_BOX_STEPS[step]))
+                              for step, refs in steps.items()]
+        raise HTTPException(status_code=409, detail=detail)
 
 
 def _view(ret: Return, figures: dict | None, today) -> dict:
@@ -497,7 +513,7 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
     if figures is None:
         boxes = (stored.get("amendments") or [stored.get("filed") or stored])[-1].get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
-                "excluded": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
+                "excluded": [], "unboxed": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
     gap = _unreconciled(figures)
     fileable = ret.end < today.isoformat() and not figures["unclassified"] and not gap and not ret.submitted
     return {**base, **figures, "fileable": fileable, "unreconciled": gap,

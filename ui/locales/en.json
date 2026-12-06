@@ -9912,7 +9912,12 @@
   "settings_sales.numbering_confirmed_on": "Confirmed on {date}",
   "settings_sales.numbering_unconfirmed": "Not confirmed",
   "settings_sales.numbering_branch_series": "Branch series {pattern}",
-  "tax_return.err_unreconciled": "The boxes, excluded lines and settlements add up to {boxes}, but the tax accounts moved {ledger} in this period. A document's tax code has report tags that reach no box of this return: credit that document and issue it again with a tax code that has a box of this return, then file again.",
-  "tax_return.next_reconcile": "Next: the boxes and the tax accounts differ (see Boxes and tax accounts). A document's tax code reaches no box of this return: credit that document and issue it again with a tax code that has a box of this return, then Mark filed.",
+  "tax_return.err_unreconciled": "The boxes, excluded lines and settlements add up to {boxes}, but the tax accounts moved {ledger} in this period.",
+  "tax_return.next_reconcile": "Next: some lines reach no box of this return (see Lines in no box). Take the step shown beside each one, then Mark filed.",
+  "tax_return.no_box_hint": "The tax on these lines was booked to the tax accounts, but their tax code reaches no box of this return, so the return cannot be filed until each is put right.",
+  "tax_return.no_box_title": "Lines in no box",
+  "tax_return.no_box_step_unmark": "Unmark the line, then classify it with a tax code that has a box of this return, then file again.",
+  "tax_return.no_box_step_credit": "Credit the document and issue it again with a tax code that has a box of this return, then file again.",
+  "tax_return.err_no_box": "The tax on {refs} reaches no box of this return. {step}",
   "tax_return.line_document_tax": "Document tax"
 }

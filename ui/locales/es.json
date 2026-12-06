@@ -9912,7 +9912,12 @@
   "settings_sales.numbering_confirmed_on": "Confirmada el {date}",
   "settings_sales.numbering_unconfirmed": "Sin confirmar",
   "settings_sales.numbering_branch_series": "Serie de la sucursal {pattern}",
-  "tax_return.err_unreconciled": "Las casillas, las líneas excluidas y las liquidaciones suman {boxes}, pero las cuentas tributarias se movieron {ledger} en este periodo. El código de impuesto de un documento tiene etiquetas de informe que no llegan a ninguna casilla de esta declaración: emita una nota de crédito para ese documento, vuelva a emitirlo con un código de impuesto que tenga una casilla de esta declaración y vuelva a presentar.",
-  "tax_return.next_reconcile": "Siguiente: las casillas y las cuentas tributarias no coinciden (vea Casillas y cuentas tributarias). El código de impuesto de un documento no llega a ninguna casilla de esta declaración: emita una nota de crédito para ese documento, vuelva a emitirlo con un código de impuesto que tenga una casilla de esta declaración y luego use Marcar como presentada.",
+  "tax_return.err_unreconciled": "Las casillas, las líneas excluidas y las liquidaciones suman {boxes}, pero las cuentas tributarias se movieron {ledger} en este periodo.",
+  "tax_return.next_reconcile": "Siguiente: algunas líneas no llegan a ninguna casilla de esta declaración (ver Líneas sin casilla). Sigue el paso indicado junto a cada una y luego Marcar como presentada.",
+  "tax_return.no_box_hint": "El impuesto de estas líneas se registró en las cuentas tributarias, pero su código de impuesto no llega a ninguna casilla de esta declaración, así que no se puede presentar hasta corregir cada una.",
+  "tax_return.no_box_title": "Líneas sin casilla",
+  "tax_return.no_box_step_unmark": "Quita la marca de la línea y clasifícala con un código de impuesto que tenga una casilla en esta declaración; después presenta de nuevo.",
+  "tax_return.no_box_step_credit": "Emite una nota de crédito para el documento y vuelve a emitirlo con un código de impuesto que tenga una casilla en esta declaración; después presenta de nuevo.",
+  "tax_return.err_no_box": "El impuesto de {refs} no llega a ninguna casilla de esta declaración. {step}",
   "tax_return.line_document_tax": "Impuesto del documento"
 }

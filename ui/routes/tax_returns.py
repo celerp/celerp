@@ -198,14 +198,22 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
                                           format_value(r["tax"], "money", cur)], head, {2, 3})]
     else:
         parts.append(P(t("tax_return.all_classified"), cls="text-muted"))
+    unmark = [{"value": "unmark", "label": t("tax_return.btn_unmark"), "method": "post",
+               "url": f"{path}/lines/unmark", "target": "#tax-return", "swap": "outerHTML"}]
     if ret["excluded"]:
-        unmark = [{"value": "unmark", "label": t("tax_return.btn_unmark"), "method": "post",
-                   "url": f"{path}/lines/unmark", "target": "#tax-return", "swap": "outerHTML"}]
         parts += [H3(t("tax_return.excluded_title")),
                   bulk_toolbar("tax-return-excluded", unmark, [digest]),
                   _lines_table("tax-return-excluded", ret["excluded"],
                                lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
                                [t("th.document"), t("th.line"), t("label.reason")], set())]
+    if ret["unboxed"]:
+        parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint"), cls="text-muted"),
+                  bulk_toolbar("tax-return-no-box", unmark, [digest]),
+                  _lines_table("tax-return-no-box", ret["unboxed"],
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["tax"], "money", cur),
+                                          {"credit": t("tax_return.no_box_step_credit"),
+                                           "unmark": t("tax_return.no_box_step_unmark")}[r["step"]]],
+                               [t("th.document"), t("th.line"), t("tax_return.th_tax"), t("th.step")], {2})]
     return Div(*parts)
 
 

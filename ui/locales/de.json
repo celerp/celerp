@@ -9912,7 +9912,12 @@
   "settings_sales.numbering_confirmed_on": "Bestätigt am {date}",
   "settings_sales.numbering_unconfirmed": "Nicht bestätigt",
   "settings_sales.numbering_branch_series": "Filialserie {pattern}",
-  "tax_return.err_unreconciled": "Die Felder, die ausgeschlossenen Zeilen und die Ausgleiche ergeben zusammen {boxes}, die Steuerkonten haben sich in diesem Zeitraum aber um {ledger} bewegt. Der Steuercode eines Belegs hat Meldekennzeichen, die kein Feld dieser Erklärung erreichen: Erstellen Sie eine Gutschrift zu diesem Beleg, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und reichen Sie dann erneut ein.",
-  "tax_return.next_reconcile": "Weiter: Die Felder und die Steuerkonten weichen voneinander ab (siehe Erklärungsfelder und Steuerkonten). Der Steuercode eines Belegs erreicht kein Feld dieser Erklärung: Erstellen Sie eine Gutschrift zu diesem Beleg, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus, dann Als eingereicht markieren.",
+  "tax_return.err_unreconciled": "Die Felder, die ausgeschlossenen Zeilen und die Ausgleiche ergeben zusammen {boxes}, die Steuerkonten haben sich in diesem Zeitraum aber um {ledger} bewegt.",
+  "tax_return.next_reconcile": "Weiter: Einige Positionen erreichen kein Feld dieser Erklärung (siehe Positionen in keinem Feld). Führen Sie den Schritt neben jeder Position aus, dann Als eingereicht markieren.",
+  "tax_return.no_box_hint": "Die Steuer dieser Positionen wurde auf die Steuerkonten gebucht, ihr Steuercode erreicht aber kein Feld dieser Erklärung. Die Erklärung kann erst eingereicht werden, wenn jede Position berichtigt ist.",
+  "tax_return.no_box_title": "Positionen in keinem Feld",
+  "tax_return.no_box_step_unmark": "Heben Sie die Markierung der Position auf, klassifizieren Sie sie mit einem Steuercode mit einem Feld dieser Erklärung und reichen Sie dann erneut ein.",
+  "tax_return.no_box_step_credit": "Erstellen Sie eine Gutschrift zu dem Beleg, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und reichen Sie dann erneut ein.",
+  "tax_return.err_no_box": "Die Steuer auf {refs} erreicht kein Feld dieser Erklärung. {step}",
   "tax_return.line_document_tax": "Belegsteuer"
 }

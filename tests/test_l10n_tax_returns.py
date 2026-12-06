@@ -344,21 +344,47 @@ async def test_return_filing_refused_while_tax_with_no_document_is_unmarked(clie
 
 
 async def test_return_filing_refused_while_a_tax_code_reaches_no_box(client, session, zz_modules):
-    """A document's tax whose code carries report tags of no box of this return is in no box: the
-    boxes fall short of the tax account, the page and the refusal say how to put it right (credit
-    the document and issue it again with a code that has a box), and the lock date stays."""
+    """Tax whose code carries report tags of no box of this return is in no box: the boxes fall
+    short of the tax account, the page lists each such line with its way out, and the refusal
+    names the records holding the filing: a document (credit it and issue it again with a code
+    that has a box) and a journal entry with no document classified with such a code (unmark it,
+    then classify it with a code that has a box). The lock date stays."""
     auth = await zz_company(client, session, "zzPH", "USD")
-    stray = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["es_303_03"])])
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Stray 12", 12, "sales", report_tags=["es_303_03"]),
+                                   code("WHT 2", 2, "sales", "withholding", withholding_point="document",
+                                        report_tags=["es_303_03"])])
+    vat, stray, wht = (c[name]["id"] for name in ("VAT 12", "Stray 12", "WHT 2"))
     per = period("zzPH")
-    await _issued(client, auth, "invoice", [line(100.0, stray["VAT 12"]["id"])], day())
+    first = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    second = await _issued(client, auth, "invoice", [line(50.0, stray, wht)], day())
+    boxed = await _issued(client, auth, "invoice", [line(100.0, vat)], day(), doc_taxes=[{"code": "Levy 2", "rate": 2.0}])
+    levy = sum(t["amount"] for t in boxed["doc_taxes"])
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Tax adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
     ret = await _prepare(client, auth, "2550Q", per)
+    for row in sorted(ret["unclassified"], key=lambda row: row["ref_id"] != "Tax adjustment"):
+        ok(await post(client, auth, _path("2550Q", per, "lines/classify"),
+                      {"doc_id": row["doc_id"], "line_index": row["line_index"], "code_id": stray, "digest": ret["digest"]}))
+        ret = await _prepare(client, auth, "2550Q", per)
     assert ret["unclassified"] == []
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 0.0, "excluded": 0.0, "settled": 0.0, "ledger": 12.0}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 35.0 + levy}
+    assert sorted((row["ref_id"], row["tax"], row["step"]) for row in ret["unboxed"]) == sorted([
+        (first["ref_id"], 12.0, "credit"), (second["ref_id"], 6.0, "credit"), (boxed["ref_id"], levy, "unmark"),
+        ("Tax adjustment", 5.0, "unmark")])
     assert ret["fileable"] is False
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
-    assert t("tax_return.next_reconcile") in page.text, page.text
+    assert t("tax_return.next_reconcile") in page.text and t("tax_return.no_box_title") in page.text, page.text
+    rows = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0].split("<tr")
+    for ref, step in ((first["ref_id"], "credit"), ("Tax adjustment", "unmark")):
+        assert any(ref in row and t(f"tax_return.no_box_step_{step}") in row for row in rows), (ref, page.text)
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
+    also = {a["params"]["step"]["message_key"]: sorted(a["params"]["refs"].split(", ")) for a in r.json()["detail"]["also"]}
+    assert also == {"tax_return.no_box_step_credit": sorted([first["ref_id"], second["ref_id"]]),
+                    "tax_return.no_box_step_unmark": sorted([boxed["ref_id"], "Tax adjustment"])}, r.text
     assert await _lock(client, auth) is None
 
 
