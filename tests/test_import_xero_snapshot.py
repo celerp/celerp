@@ -420,7 +420,7 @@ async def test_xero_snapshot_fetch_pages_and_resumes_on_429(real_engine, real_cl
                                                        json={"Title": "Rate limit exceeded"})
     now = datetime.now(timezone.utc)
     await _advance(fetch_id, now)
-    assert relay.reads[-1] == ("Invoices", {"page": "2"})
+    assert relay.reads[-1] == ("Invoices", {"page": "2", **build.READ_PARAMS["Invoices"]})
     assert (await _view(real_client, fetch_id, headers))["status"] == "fetching"
     # Nothing is asked of Xero again before Retry-After runs out.
     reads = len(relay.reads)
@@ -747,7 +747,7 @@ async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client,
     relay.body_for["Prepayments"] = lambda body: {**body, "Prepayments": None}
     fetch_id = await _confirmed(real_client, relay, headers)
     await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
-    assert [p for r, p in relay.reads if r == "Prepayments"] == [{"page": "1"}]
+    assert [p for r, p in relay.reads if r == "Prepayments"] == [{"page": "1", **build.READ_PARAMS["Prepayments"]}]
     assert relay.reads[-1][0] == "Reports/TrialBalance"
 
 
@@ -827,6 +827,28 @@ async def test_a_contact_archived_in_xero_is_read_with_its_details(real_engine, 
     contact = book.contacts["Old Supplier"]
     assert (contact.email, contact.tax_id, contact.currency, contact.roles) == (
         "ap@old-supplier.example", "EU123", "EUR", {"supplier"})
+
+
+async def test_an_invoice_edited_during_the_read_moves_no_other_across_pages(real_engine, real_client, relay,
+                                                                             data_dir):
+    """Each list is read in the order of its records' ids: an invoice already read and edited in
+    Xero before the next page keeps its place, so no invoice slides onto a page already read and
+    the read imports every invoice."""
+    from celerp.importers.adapters.exports.xero import document_key, read_xero
+    from celerp.services import migration_scan_store as store
+
+    async def edit_first_read():  # an invoice on the first page in either order
+        held = relay.held["Invoices"]
+        first_ids = sorted(r["InvoiceID"] for r in held)[:build.PAGE_SIZE]
+        build.edit(relay.held, "Invoices", next(n for n in range(build.PAGE_SIZE) if held[n]["InvoiceID"] in first_ids))
+    relay.on_read[("Invoices", "2")] = edit_first_read
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done", done
+    book = read_xero(store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).artifacts)
+    assert {k for k in book.documents if k.startswith(document_key("Invoices", ""))} == {
+        document_key("Invoices", r["InvoiceID"]) for r in relay.held["Invoices"] if r["Status"] != "DELETED"}
 
 
 async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_client, relay, data_dir):
@@ -1756,21 +1778,22 @@ def test_fx_revaluation_adjusts_exact_lines(tmp_path):
     assert _adjustments(book) == {on: [("091", Decimal("-37.21")), ("499", Decimal("37.21"))]}
 
 
-def _without_invoice(payload: dict, number: str) -> dict:
-    """*payload* as a read that missed invoice *number* (one moved between pages while the list
-    was read): the same records less that one, packed into full pages but the last."""
+def _without_record(payload: dict, resource: str, missed) -> dict:
+    """*payload* as a read of *resource* that missed the one record *missed* is true of (it moved
+    between pages while the list was read): the same records less that one, packed into full
+    pages but the last."""
     from celerp.importers.adapters.exports.xero import PAGE_SIZE
     out = json.loads(json.dumps(payload))
-    pages = out["pages"]["Invoices"]
-    rows = [r for p in pages for r in p["body"]["Invoices"] if r.get("InvoiceNumber") != number]
-    assert len(rows) == sum(len(p["body"]["Invoices"]) for p in pages) - 1
+    pages = out["pages"][resource]
+    rows = [r for p in pages for r in p["body"][resource] if not missed(r)]
+    assert len(rows) == sum(len(p["body"][resource]) for p in pages) - 1
     chunks = [rows[i:i + PAGE_SIZE] for i in range(0, len(rows), PAGE_SIZE)]
     if len(chunks[-1]) == PAGE_SIZE:
         chunks.append([])
     first = pages[0]
-    out["pages"]["Invoices"] = [{"params": {**first["params"], "page": str(n)}, "body": {**first["body"], "Invoices": chunk}}
-                                for n, chunk in enumerate(chunks, 1)]
-    out["progress"]["Invoices"] = len(chunks)
+    out["pages"][resource] = [{"params": {**first["params"], "page": str(n)}, "body": {**first["body"], resource: chunk}}
+                              for n, chunk in enumerate(chunks, 1)]
+    out["progress"][resource] = len(chunks)
     return out
 
 
@@ -1787,7 +1810,7 @@ def test_xero_invoice_missing_from_the_read_is_refused_not_adjusted(tmp_path):
     books = build.simulate(transfers=False)
     payload = build.snapshot(books)
     invoice = _open_sales_invoice(payload)
-    refused = _refused(tmp_path, _without_invoice(payload, invoice["InvoiceNumber"]))
+    refused = _refused(tmp_path, _without_record(payload, "Invoices", lambda r: r.get("InvoiceNumber") == invoice["InvoiceNumber"]))
     xero, read = re.search(r"610 Accounts Receivable at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused).groups()
     assert Decimal(xero) - Decimal(read) == Decimal(str(invoice["Total"])), refused
 
@@ -2039,7 +2062,8 @@ def test_xero_snapshot_one_contact_two_documents_of_one_number_each_kept(tmp_pat
     from celerp.importers.schema import CIFMode
     payload = build.snapshot(books)
     rows = payload["pages"]["Invoices"][0]["body"]["Invoices"]
-    first = next(r for r in rows if r["Status"] == "AUTHORISED" and r["Type"] == "ACCREC" and r["LineItems"])
+    first = next(r for r in rows if r["Status"] == "AUTHORISED" and r["Type"] == "ACCREC" and r["LineItems"]
+                 and not r["AmountPaid"] and r["CurrencyCode"] == build.BASE)
     second = copy.deepcopy(first)
     second["InvoiceID"] = "repeat-number-id"
     for ln in second["LineItems"]:
@@ -2050,6 +2074,11 @@ def test_xero_snapshot_one_contact_two_documents_of_one_number_each_kept(tmp_pat
         if second.get(name):
             second[name] *= 2
     rows.append(second)
+    # Xero's trial balance carries the second invoice too.
+    moved = defaultdict(Decimal, {"610": Decimal(str(second["Total"])), "820": -Decimal(str(second["TotalTax"]))})
+    for ln in second["LineItems"]:
+        moved[ln["AccountCode"]] -= Decimal(str(ln["LineAmount"]))
+    _restate_trial_balances(payload, datetime.fromtimestamp(int(second["Date"][6:16]), timezone.utc).date(), moved)
     book = read_xero(_artifacts(tmp_path, payload))
     docs = [d for d in book.documents.values() if d.number == first["InvoiceNumber"] and d.sales]
     assert sorted(d.total for d in docs) == sorted(Decimal(str(r["Total"])) for r in (first, second))
@@ -2273,7 +2302,7 @@ async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_clien
     _, _, headers = await _company_owner(real_engine)
 
     def bad_id(body):
-        body["Invoices"][0]["InvoiceID"] = 5
+        body["Invoices"][0] = {**body["Invoices"][0], "InvoiceID": 5}
         return body
     relay.body_for["Invoices"] = bad_id
     fetch_id = await _confirmed(real_client, relay, headers)
@@ -2975,10 +3004,8 @@ def test_xero_record_celerp_does_not_read_is_refused_naming_the_contact(tmp_path
     refund = next(p for page in payload["pages"]["Payments"] for p in page["body"]["Payments"]
                   if p["PaymentType"] == "ARPREPAYMENTPAYMENT")
     contact = next(j.contact for j in books.journals if j.source == "Receivable Prepayment")
-    for page in payload["pages"]["Payments"]:
-        page["body"]["Payments"] = [p for p in page["body"]["Payments"] if p is not refund]
     owed = _owed_in_fixture(books)["receivable"].get(contact, Decimal(0))
-    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_contact_balance", contact=contact,
+    assert _refused(tmp_path, _without_record(payload, "Payments", lambda p: p == refund)) == t("migration.err_xero_snapshot_contact_balance", contact=contact,
                                              currency=build.BASE, xero=owed, read=owed - Decimal("25.00"))
     payload = build.snapshot(books)
     for page in payload["pages"]["Prepayments"]:
@@ -3108,11 +3135,13 @@ def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_alloca
 
     def refunded(drop_allocations: bool) -> tuple[dict, dict, int]:
         payload = build.snapshot(books)
-        index, note = next((i, n) for i, n in enumerate(_notes(payload), 1) if n["Allocations"])
-        payments = payload["pages"]["Payments"][0]["body"]["Payments"]
+        index, note = next((i, n) for i, n in enumerate(_notes(payload), 1)
+                           if n["Allocations"] and n["Type"] == "ACCPAYCREDIT" and n["CurrencyCode"] == build.BASE)
+        payments = payload["pages"]["Payments"][-1]["body"]["Payments"]
+        bill_payment = next(p for p in payments if p["PaymentType"] == "ACCPAYPAYMENT" and p["Account"]["Code"] == "090")
         total = Decimal(str(note["Total"]))
         for n, amount in enumerate((Decimal("0.10"), total - Decimal("0.10"))):
-            payments.append({**payments[0], "PaymentID": f"refund-{n}", "Date": note["Date"], "Amount": float(amount),
+            payments.append({**bill_payment, "PaymentID": f"refund-{n}", "Date": note["Date"], "Amount": float(amount),
                              "CurrencyRate": note.get("CurrencyRate", 1), "Invoice": None,
                              "CreditNote": {"CreditNoteID": note["CreditNoteID"],
                                             "CreditNoteNumber": note["CreditNoteNumber"]}})
@@ -3123,7 +3152,7 @@ def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_alloca
                     invoice.update(AmountDue=invoice["AmountDue"] + note["Total"], Status="AUTHORISED")
         # Xero's trial balance shows the bill open again and the refunds received in the bank.
         refunded_on = datetime.fromtimestamp(int(note["Date"][6:16]), timezone.utc).date()
-        _restate_trial_balances(payload, refunded_on, {"800": -total, payments[0]["Account"]["Code"]: total})
+        _restate_trial_balances(payload, refunded_on, {"800": -total, "090": total})
         if drop_allocations:
             note.pop("Allocations")
         else:

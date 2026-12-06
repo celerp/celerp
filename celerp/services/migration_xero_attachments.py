@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
 from celerp.importers.adapters.exports import xero
-from celerp.importers.adapters.exports.xero import (ARCHIVED_TOO, PAGE_SIZE, PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE,
+from celerp.importers.adapters.exports.xero import (PAGE_SIZE, PAGED, READ_PARAMS, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE,
                                                      collection, document_key, year_end, year_ends)
 from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
@@ -831,7 +831,7 @@ class _Fetch:
     def _params(self, resource: str, value) -> dict | None:
         """The parameters of the read at cursor *value*, or None when the resource is read."""
         if resource in PAGED:
-            return {"page": str(value or 1), **ARCHIVED_TOO.get(resource, {})}
+            return {"page": str(value or 1), **READ_PARAMS[resource]}
         if resource == TRIAL_BALANCE:
             dates = self._balance_dates()
             return {"date": dates[value or 0].isoformat()} if (value or 0) < len(dates) else None

@@ -686,14 +686,21 @@ def records(books: Books | None = None) -> dict[str, list[dict]]:
             "Prepayments": _credits(books, "Prepayment")}
 
 
-# What a fetch adds to a list's read so the list carries every record, archived ones too.
-ARCHIVED_TOO = {"Contacts": {"includeArchived": "true"}}
+# What a fetch adds to a list's page number: each list in the order of its records' ids, so a
+# record edited during the read moves no other across pages, and archived contacts too.
+READ_PARAMS = {"Contacts": {"order": "ContactID ASC", "includeArchived": "true"}, "Invoices": {"order": "InvoiceID ASC"},
+               "CreditNotes": {"order": "CreditNoteID ASC"}, "Payments": {"order": "PaymentID ASC"},
+               "BankTransactions": {"order": "BankTransactionID ASC"},
+               "ManualJournals": {"order": "ManualJournalID ASC"}, "Overpayments": {"order": "OverpaymentID ASC"},
+               "Prepayments": {"order": "PrepaymentID ASC"}}
 
 
 def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None,
           year_end: tuple[int, int] = (12, 31)) -> dict:
     """The body of one read, as Xero gives it: `page` (from 1) on the paged lists (contacts
-    archived in Xero only with `includeArchived=true`), `date` on the trial balance, its year
+    archived in Xero only with `includeArchived=true`; `order=<field> ASC` sorts by that field,
+    otherwise the list is in `held`'s order, where an edit moves a record to the end: see
+    `edit`), `date` on the trial balance, its year
     to date ending on the organisation's `year_end`. `held` is `records(books)`, passed in to
     save rebuilding it on every read."""
     books = books or simulate()
@@ -705,10 +712,21 @@ def serve(resource: str, params: dict, books: Books | None = None, held: dict | 
         # Xero leaves archived contacts out of the list unless asked for them.
         rows = [r for r in rows if r.get("ContactStatus") != "ARCHIVED"]
     if resource in PAGED:
+        if order := params.get("order"):
+            field, _, direction = order.partition(" ")
+            assert direction == "ASC", order
+            rows = sorted(rows, key=lambda r: r[field])
         page = int(params.get("page", 1))
         rows = rows[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     key = "Organisations" if resource == "Organisation" else resource
     return {key: rows}
+
+
+def edit(held: dict, resource: str, index: int) -> None:
+    """Edit record *index* of a held list in Xero: its update time moves on, and it moves to
+    the end of the list's unordered reads."""
+    row = {**held[resource].pop(index), "UpdatedDateUTC": "/Date(4102444800000+0000)/"}
+    held[resource].append(row)
 
 
 def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, list[dict]]:
@@ -727,7 +745,7 @@ def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, 
         elif resource in PAGED:
             reads, page = [], 1
             while True:
-                params = {"page": str(page), **ARCHIVED_TOO.get(resource, {})}
+                params = {"page": str(page), **READ_PARAMS[resource]}
                 reads.append(params)
                 if len(serve(resource, params, books, held)[resource]) < PAGE_SIZE:
                     break

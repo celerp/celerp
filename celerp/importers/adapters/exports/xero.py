@@ -91,16 +91,19 @@ SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items
                       "Reports/TrialBalance")
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
-# What a read adds so the list carries every record the books can name: Xero leaves archived
-# contacts out of GET Contacts unless asked. Its other lists document no such default filter.
-ARCHIVED_TOO = {"Contacts": {"includeArchived": "true"}}
 PAGE_SIZE = 100  # Xero's page size for its paged lists: a read short of it is the list's last
-# Each record's Xero id. A paged read can return a record on two pages (edited between the reads,
-# it moves): read twice unchanged it is one record; changed between the reads the snapshot is refused.
+# Each record's Xero id. Should a record still come back on two pages, read twice unchanged it is
+# one record; changed between the reads the snapshot is refused.
 RECORD_IDS = {"Organisation": "OrganisationID", "Accounts": "AccountID", "TaxRates": "TaxType",
               "Contacts": "ContactID", "Items": "ItemID", "Invoices": "InvoiceID", "CreditNotes": "CreditNoteID",
               "Payments": "PaymentID", "BankTransactions": "BankTransactionID", "ManualJournals": "ManualJournalID",
               "Overpayments": "OverpaymentID", "Prepayments": "PrepaymentID"}
+# What each read of a paged list adds to its page number. The list comes in the order of its
+# records' ids, which never change, so a record edited in Xero during the read keeps its place and
+# moves no other across pages. Xero leaves archived contacts out of GET Contacts unless asked; its
+# other lists document no such default filter.
+READ_PARAMS = {resource: {"order": f"{RECORD_IDS[resource]} ASC", **({"includeArchived": "true"} if resource == "Contacts"
+                                                                      else {})} for resource in PAGED}
 # Xero may refuse these under the granted access; the trial balance adjustment then covers them.
 REFUSABLE = ("Overpayments", "Prepayments")
 TRIAL_BALANCE = "Reports/TrialBalance"
@@ -337,7 +340,7 @@ def unreadable(snapshot: dict) -> list[str]:
 def _check_pages(snapshot: dict) -> None:
     """Every part of a snapshot was read, one stored page per read its progress counted, in the
     order the fetch reads them, unless Xero refused one it may refuse and nothing of it is stored.
-    A paged list holds pages 1 to n, each asked with ARCHIVED_TOO's parameters, each full but the
+    A paged list holds pages 1 to n, each asked with READ_PARAMS, each full but the
     last, none the same as another; the trial balance one read per date, the dates rising; any
     other part one read. A part never read,
     read out of order or twice, or refused when Xero must share it, is not evidence of its
@@ -359,7 +362,7 @@ def _in_sequence(resource: str, stored: list) -> bool:
         bodies = [page.get("body") for page in stored]
         # A page without its list is refused by the read naming it (_Records), so it counts here as any size.
         sizes = [len(rows) if (rows := collection(resource, body)) is not None else None for body in bodies]
-        return params == [{"page": str(n), **ARCHIVED_TOO.get(resource, {})} for n in range(1, len(stored) + 1)] \
+        return params == [{"page": str(n), **READ_PARAMS[resource]} for n in range(1, len(stored) + 1)] \
             and all(size is None or size >= PAGE_SIZE for size in sizes[:-1]) \
             and (sizes[-1] is None or sizes[-1] < PAGE_SIZE) \
             and not any(body in bodies[:n] for n, body in enumerate(bodies))
