@@ -3,17 +3,19 @@
 
 import functools
 import hashlib
+import inspect
 import json
 import logging
 import math
 import re
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -3577,10 +3579,12 @@ async def build_import_records(
         price_errors: list[dict] = []
         for col_key in row:
             if col_key.endswith("_price") and _flt(col_key) is not None:
-                data[col_key] = _flt(col_key)
+                data[col_key] = await _row_money(col_key, lambda: import_price(str(row[col_key])), price_errors, row=i + 1)
             elif col_key.endswith("_price_total") and _flt(col_key) is not None:
                 unit_key = col_key[: -len("_total")]
-                total_val = _flt(col_key)
+                total_val = await _row_money(col_key, lambda: import_price(str(row[col_key])), price_errors, row=i + 1)
+                if total_val is None:
+                    continue
                 if _flt(unit_key) is not None:
                     price_errors.append({
                         "row": i + 1, "field": col_key, "code": "price_unit_total_conflict",
@@ -3594,7 +3598,8 @@ async def build_import_records(
                 elif unit_key == "cost_price":
                     data["cost_total"] = total_val
                 else:
-                    data[unit_key] = to_stored_float(unit_price_from_total(total_val, price_qty, currency))
+                    data[unit_key] = await _row_money(col_key, lambda: to_stored_float(
+                        unit_price_from_total(total_val, price_qty, currency)), price_errors, row=i + 1)
         for col_key in sorted(COST_SCHEMA_KEYS):
             cost_refusal = negative_cost_error(sku or name or f"Row {i + 1}", _flt(col_key))
             if cost_refusal:
@@ -3787,6 +3792,21 @@ def import_operation_key(
     return f"import:{hashlib.sha256(canonical.encode()).hexdigest()}"
 
 
+async def _row_money(col: str, read: Callable[[], Any], errors: list[dict], **where) -> Any:
+    """The one way an import row's money check runs: ``read`` (a figure through money's storage
+    check, or a step that holds one to it; awaited when it returns an awaitable). A figure the
+    check refuses becomes the row's error on ``col`` (``where`` names the row), worded as the
+    cell check words it, and None is returned: one figure never refuses the whole file, and no
+    later rule of the row (prices, permissions, costs) reads it."""
+    try:
+        value = read()
+        return await value if inspect.isawaitable(value) else value
+    except HTTPException as exc:
+        errors.append({**where, "field": col, "code": "amount_unstorable",
+                       "message": _CELL_ERROR_MESSAGES["amount_unstorable"].format(col=col, refusal=exc.detail["message"])})
+        return None
+
+
 def _source_field(row: dict, key: str) -> str:
     """The row column a record field was read from."""
     if key in row:
@@ -3879,26 +3899,36 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
         return None, None
     given = "cost_price" if data.get("cost_total") in (None, "") and data.get("cost_price") not in (None, "") else "cost_total"
 
+    field = _source_field(row, given)
+    unstorable: list[dict] = []
+
     def _refused(code: str, exc: Exception) -> dict:
-        return {"field": _source_field(row, given), "code": code, "message": str(exc)}
+        return {"field": field, "code": code, "message": str(exc)}
 
     try:
-        cost_change = _pop_cost_change(data, stored.state or {})
+        cost_change = await _row_money(field, lambda: _pop_cost_change(data, stored.state or {}), unstorable)
     except CostRefused as exc:
         return _refused("cost_below_landed" if isinstance(exc, CostTotalBelowLanded) else "cost_not_number", exc), None
     if cost_change is None:
-        return None, None
+        return (unstorable or [None])[0], None
+    landed = money_total(((stored.state or {}).get("landed_costs") or {}).values())
+    value = to_decimal(cost_change["cost_total"]["new"]) + landed
+    # The lot's new value is booked as a value change when the patch is written: past what the
+    # books store, it is this row's error here, as the writer would refuse the row.
+    if await _row_money(field, lambda: to_stored_float(value, what="field.cost_total"), unstorable) is None:
+        return unstorable[0], None
     patched = SimpleNamespace(entity_type=stored.entity_type,
                               state=apply_item_event(stored.state or {}, "item.patched", data))
     try:
-        await _restatement(session, company_id, entity_id, "item.updated",
-                           final_cost_event("item.updated", {"fields_changed": cost_change}, patched.state),
-                           {entity_id: patched})
+        await _row_money(field, lambda: _restatement(
+            session, company_id, entity_id, "item.updated",
+            final_cost_event("item.updated", {"fields_changed": cost_change}, patched.state),
+            {entity_id: patched}), unstorable)
     except CostRestatementConflict as exc:
         return _refused("cost_not_carried", exc), None
-    landed = money_total(((stored.state or {}).get("landed_costs") or {}).values())
-    return None, {"old": exported_cost_text(stored.state or {}),
-                  "new": figure_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed, refuse=False))}
+    if unstorable:
+        return unstorable[0], None
+    return None, {"old": exported_cost_text(stored.state or {}), "new": figure_text(round_basis(value, refuse=False))}
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:
@@ -4072,7 +4102,7 @@ async def build_import_plan(
     )
     # A refused cost cell is not read, so nothing the cell holds is reported about it.
     errors = [e for e in errors if (e["row"], e["field"]) not in build.cost_refused]
-    errors.extend(build.errors)
+    errors.extend(e for e in build.errors if e not in errors)  # a cell the cell check refused is named once
 
     # A SKU shared by rows the import creates is either several lots of one
     # product, kept apart only on the user's say-so, or rows that disagree

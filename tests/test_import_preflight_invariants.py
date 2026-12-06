@@ -286,6 +286,37 @@ async def test_preview_reports_price_permission_before_commit(client, session, p
         client, session, perm, monkeypatch, perm["manager_h"], rows, [("retail_price", "permission_denied")])
 
 
+@pytest.mark.parametrize("field", ["retail_price", "retail_price_total"])
+async def test_a_price_past_what_the_books_store_is_the_same_row_error_for_every_role(
+        client, session, perm, monkeypatch, field):
+    # The permission rule reads a price only after the cell check: a role without
+    # set_inventory_prices gets the owner's row error, never a refusal of the whole file.
+    from test_helpers import grant_permission
+    await grant_permission(client, perm["admin_h"], "set_inventory_prices", "admin")
+    rows = [{"name": "Ok", "sell_by": "piece", "quantity": "1"},
+            {"name": "Huge", "sell_by": "piece", "quantity": "1", field: "5000000000000000"}]
+    expected = [(field, "amount_unstorable")]
+    for h in (perm["admin_h"], perm["manager_h"]):
+        await _assert_preview_and_commits_reject(client, session, perm, monkeypatch, h, rows, expected)
+    owner, manager = [
+        [e for e in (await _rows_preview(client, h, rows, key="op-big"))["errors"] if e["code"] == "amount_unstorable"]
+        for h in (perm["admin_h"], perm["manager_h"])]
+    assert owner == manager and [e["row"] for e in owner] == [2], (owner, manager)
+
+
+async def test_a_lot_value_past_what_the_books_store_is_that_rows_error_in_preview_and_commit(
+        client, session, perm, monkeypatch):
+    # A unit cost times the lot's quantity is the value the patch books: past the storage
+    # ceiling it is that row's error in the preview, as the writer refuses it at commit.
+    await _seed_items(client, perm["admin_h"], [{"name": "Lot", "sku": "LC-1", "sell_by": "piece", "quantity": "2"}],
+                      key="seed-lc")
+    rows = [{"name": "Lot", "sku": "LC-1", "sell_by": "piece", "quantity": "2", "cost_price": "600000000000000"}]
+    await _assert_preview_and_commits_reject(
+        client, session, perm, monkeypatch, perm["admin_h"], rows, [("cost_price", "amount_unstorable")], upsert=True)
+    state = await _item_state_by_sku(session, perm["company_id"], "LC-1")
+    assert state.get("cost_total") is None, state
+
+
 async def test_preview_reports_amount_permission_before_commit(client, session, perm, monkeypatch):
     from test_helpers import grant_permission
     await _seed_items(client, perm["admin_h"], [{"name": "Amount", "sku": "AM-1", "sell_by": "piece", "quantity": "1"}], key="seed-am")
