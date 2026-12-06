@@ -36535,5 +36535,11 @@
     "tests/test_import_preflight_invariants.py::test_a_lot_value_past_what_the_books_store_is_that_rows_error_in_preview_and_commit": 0.7238063521217555,
     "tests/test_import_preflight_invariants.py::test_a_price_past_what_the_books_store_is_the_same_row_error_for_every_role[retail_price]": 0.7854709008242935,
     "tests/test_import_preflight_invariants.py::test_a_price_past_what_the_books_store_is_the_same_row_error_for_every_role[retail_price_total]": 0.687458491884172,
-    "tests/test_python310_floor.py::test_every_tracked_module_compiles_on_the_declared_floor": 6.782831746852025
+    "tests/test_python310_floor.py::test_every_tracked_module_compiles_on_the_declared_floor": 6.782831746852025,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[admin_h-merge]": 1.2655885489657521,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[admin_h-receive]": 1.0030046061147004,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[admin_h-split]": 0.5401676760520786,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[operator_h-merge]": 0.6342968137469143,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[operator_h-receive]": 0.6963963459711522,
+    "tests/test_role_permissions.py::test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words[operator_h-split]": 0.6636942569166422
 }
