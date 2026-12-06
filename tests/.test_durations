@@ -33531,5 +33531,8 @@
     "tests/test_import_xero_snapshot.py::test_xero_record_naming_a_contact_the_read_lacks_is_refused[Invoices]": 0.06545025482773781,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_item": 0.1185895788948983,
     "tests/test_export_set_adapters.py::test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged[error4]": 1.0291026409249753,
-    "tests/test_import_sage50_ptb.py::test_ptb_bcd_field_of_no_bytes_refuses_the_backup_as_damaged": 0.007427729666233063
+    "tests/test_import_sage50_ptb.py::test_ptb_bcd_field_of_no_bytes_refuses_the_backup_as_damaged": 0.007427729666233063,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[read-record-moves-on]": 0.1261643699835986,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[unread-record-moves-back]": 0.03969753114506602,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_records_saved_through_every_read_stop_the_sync_by_name_saving_nothing": 0.045050579123198986
 }
