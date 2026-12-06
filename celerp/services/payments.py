@@ -1455,7 +1455,8 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
     (a refund a person applied is taken back from that invoice first, in the company
     *destination* the caller locked, _lock_refund_destination; raises _Moved when a person
     applied it elsewhere meanwhile), or that invoice refusing the take-back for good
-    (_refusal_waits): the reversal is kept beside the refund, unfollowed. False, nothing
+    (_refusal_waits: the payment no longer linked to Stripe): the refund stays recorded
+    there, both close and the company is told once what to record by hand. False, nothing
     changed, when it must be kept: the refund arriving first (a person applies it) or the
     reversal arriving before its refund. None when the invoice cannot take the refund back
     yet (a refusal a person can clear): the reversal is kept beside it, unfollowed, so the
@@ -1492,14 +1493,17 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
                 await _person_refund(session, uuid.UUID(applied.applied_company), applied, applied.applied_document,
                                      "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
             except UnmatchedRefused as exc:
-                return None if _refusal_waits(exc) else True
+                if _refusal_waits(exc):
+                    return None
+                await _notify_kept_reversal(session, applied, refund)
     await _close_refund_cycle(session, refund["refund_id"], refund["cycle"])
     return True
 
 
 async def _close_refund_cycle(session, refund_id: str, cycle: int) -> None:
-    """Close the kept rows of the refund *refund_id* in *cycle* for good: its reversal and
-    the refund met, so nothing of it is given back and nothing waits."""
+    """Close the kept rows of the refund *refund_id* in *cycle* for good, so nothing of it
+    waits: its reversal and the refund met (nothing of it is given back), or the invoice a
+    person applied it to can never take it back (_follow_kept_refund)."""
     await session.execute(update(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle).values(
         closed_at=datetime.now(timezone.utc), applied_document=None, applied_company=None).execution_options(synchronize_session="fetch"))
@@ -1511,6 +1515,23 @@ async def _waiting_reversal(session, kept: UnmatchedRefund) -> UnmatchedRefund |
     return await session.scalar(select(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == kept.refund_id, UnmatchedRefund.cycle == kept.cycle,
         UnmatchedRefund.transition == "reversed", REFUND_OPEN))
+
+
+async def _notify_kept_reversal(session, kept: UnmatchedRefund, refund: dict) -> None:
+    """Tell the company the kept refund *kept* is applied in, once, that Stripe reported it
+    failed but its invoice can never take it back, so it stays recorded there and a person
+    records by hand what the customer kept."""
+    from celerp.models.projections import Projection
+    from celerp.notifications import service as notification_service
+    company = uuid.UUID(kept.applied_company)
+    row = await session.get(Projection, (company, kept.applied_document))
+    params = {"reference": kept.reference, "amount": dispute_amount(kept.amount_minor, kept.currency),
+              "invoice": ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number") if row else None)
+              or kept.applied_document}
+    await notification_service.notify_once(
+        session, company, "accounting", t("notice.refund_reversal_kept.title", "en", **params),
+        t("notice.refund_reversal_kept.body", "en", **params), action_url=f"/docs/{kept.applied_document}",
+        i18n={"title": "notice.refund_reversal_kept.title", "body": "notice.refund_reversal_kept.body", "params": params})
 
 
 async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict) -> None:
@@ -1947,7 +1968,9 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     payment the invoice holds in turn (_person_refund_pieces), on the books each part was
     recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
     "refund_refused" with nothing changed when the invoice is gone or cannot take it (with the
-    invoice's own refusal when it names a way out, a period lock over the date)."""
+    invoice's own refusal when it names a way out, a period lock over the date), "released"
+    when the payment is no longer linked to Stripe: the refund stays recorded as it is, and a
+    person records any change on the invoice by hand."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
@@ -1972,6 +1995,8 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
         if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
             raise
         log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
+        if getattr(exc.detail, "key", None) == "pay.err_refund_not_linked_to_stripe":
+            raise UnmatchedRefused("released") from None
         raise UnmatchedRefused("refund_refused", named_refusal(exc)) from None
 
 

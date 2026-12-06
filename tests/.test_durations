@@ -33245,5 +33245,6 @@
     "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[delivered_again]": 1.3803741140291095,
     "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_applies_elsewhere]": 1.326032889308408,
     "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_unapplies]": 1.3957834979519248,
-    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_for_good_is_kept_and_acknowledged_once": 1.8575623917859048
+    "tests/test_split_payment_import.py::test_a_reversal_after_the_payment_was_released_names_recording_it_by_hand_and_clears": 2.2079593827947974,
+    "tests/test_split_payment_import.py::test_undoing_a_kept_refund_after_the_payment_was_released_names_recording_it_by_hand": 1.4003900189418346
 }
