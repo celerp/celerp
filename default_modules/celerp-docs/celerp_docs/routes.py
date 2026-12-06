@@ -2166,7 +2166,7 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
     try:
         invoice = exported(doc, entity_id)
     except Unexportable as exc:
-        raise HTTPException(status_code=422, detail=exc.refusal) from exc
+        raise HTTPException(status_code=422, detail=exc.detail) from exc
     xml = writer(invoice)
     if profile:
         xml = ask("invoice_serializer", profile, company.get("settings"), None, {"xml": xml, "format": suffix})

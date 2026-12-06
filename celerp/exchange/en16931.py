@@ -39,20 +39,25 @@ class Unreadable(ValueError):
         super().__init__(self.refusal["message"])
 
 
-class Unexportable(ValueError):
-    """An issued document EN 16931 cannot state. ``key`` names the catalog message
-    (exchange.<key>) with ``params``; ``refusal`` is that message, read in each reader's language
-    (exported adds the document's id it links to)."""
+class _Unstated(ValueError):
+    """What from_document cannot state (``key`` and ``params`` of an exchange.<key> message), before
+    exported names the document it belongs to."""
 
     def __init__(self, key: str, /, **params):
         self.key, self.params = key, params
         super().__init__(key)
 
-    @property
-    def refusal(self) -> dict:
+
+class Unexportable(ValueError):
+    """An issued document EN 16931 cannot state: ``detail`` is the catalog message exchange.<key>
+    with ``params``, linking to the document ``doc_id``, read in each reader's language."""
+
+    def __init__(self, key: str, /, doc_id: str, **params):
         from celerp.accounting_roles import catalog_refusal
 
-        return catalog_refusal(f"exchange.{self.key}", **self.params)
+        self.key, self.params = key, {"doc_id": doc_id, **params}
+        self.detail = catalog_refusal(f"exchange.{key}", doc_id=doc_id, **params)
+        super().__init__(key)
 
 
 def _what(key: str, **params) -> dict:
@@ -128,7 +133,7 @@ def _vat(taxes, untaxed: str = "Z", line: int | None = None) -> tuple[str, Decim
     rates and amounts add up into one group, as EN 16931 gives a line one VAT category and rate. A
     self-assessed tax is not charged, so a line with only such taxes has rate and amount 0 in its
     category; with no tax at all the category is ``untaxed`` at 0%. Charged taxes with a rate in
-    two categories or on two shares of the amount are no single group: Unexportable naming the
+    two categories or on two shares of the amount are no single group: _Unstated naming the
     ``line`` (the shipping when None)."""
     from celerp.localization.taxcodes import tax_share
     from celerp.services.money import to_decimal
@@ -144,7 +149,7 @@ def _vat(taxes, untaxed: str = "Z", line: int | None = None) -> tuple[str, Decim
     rated = [tx for tx in billed if to_decimal(tx.get("rate") or 0)] or billed[:1]
     groups = {(code(tx), tax_share(tx.get("base_fraction"))) for tx in rated}
     if len(groups) > 1:
-        raise Unexportable("err_shipping_taxes") if line is None else Unexportable("err_line_taxes", line=line)
+        raise _Unstated("err_shipping_taxes") if line is None else _Unstated("err_line_taxes", line=line)
     (category, share), = groups
     return (category, sum((to_decimal(tx.get("rate") or 0) for tx in billed), ZERO),
             sum((to_decimal(tx.get("amount") or 0) for tx in billed), ZERO), share)
@@ -175,7 +180,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     the document's tax (BR-CO-14), as a file our own import refuses is never sent."""
     try:
         invoice = from_document(doc)
-    except Unexportable as exc:
+    except _Unstated as exc:
         raise Unexportable(exc.key, doc_id=doc_id, **exc.params) from exc
     if mixes_out_of_scope(invoice):
         raise Unexportable("err_out_of_scope_mixed", doc_id=doc_id)

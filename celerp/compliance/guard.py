@@ -104,7 +104,7 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
     try:
         invoice = exported(state, entity_id)
     except Unexportable as exc:
-        return _reasoned(exc.refusal, exc.key.removeprefix("err_"))
+        return _reasoned(exc.detail, exc.key.removeprefix("err_"))
     xml = ubl.write(invoice)
     for profile in profiles:
         if entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"}) is entries.NOT_CHECKED:
