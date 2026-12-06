@@ -949,7 +949,7 @@ def _summary_table(rows: list[dict], subs: dict[str, dict]) -> FT:
         way_out = refusal_fix(r.get("refusal"))
         fix = (A(t("doc.send_relay_error_link"), href="/settings/cloud")
                if r.get("error_key") in _FIXED_IN_WEB_ACCESS else
-               A(way_out["label"], href=way_out["href"]) if way_out else "")
+               A(way_out["label"], href=safe_url(way_out["href"])) if way_out else "")
         return Tr(Td(format_timestamp(r.get("at") or "") or "--"),
                   Td(A(template_label(subs.get(eid) or {}, eid), href=f"/subscriptions/{eid}")),
                   _sentence_cell(r.get("message") or "", " " if fix else "", fix,

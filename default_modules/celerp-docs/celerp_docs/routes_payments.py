@@ -621,7 +621,7 @@ _UNMATCHED_RECORDERS = [Depends(require_install_owner), require_permission("reco
 def _unmatched_refused(refused: pay.UnmatchedRefused) -> HTTPException:
     """The answer to ``refused``: the invoice's own refusal when it names a way out, else the
     unmatched list's message for its reason."""
-    named = refused.named or catalog_refusal(UNMATCHED_REFUSALS[refused.reason])
+    named = refused.detail or catalog_refusal(UNMATCHED_REFUSALS[refused.reason])
     return HTTPException(status_code=409, detail={**named, "reason": refused.reason})
 
 

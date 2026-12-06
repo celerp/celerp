@@ -1607,13 +1607,14 @@ async def unmatched_payments(session) -> list[UnmatchedPayment]:
 
 class UnmatchedRefused(Exception):
     """Why an unmatched payment cannot be recorded on the chosen invoice: the *reason*
-    names the message ``pay.unmatched_refused_<reason>``; *named* is the refusal the invoice
+    names the message ``pay.unmatched_refused_<reason>``; *detail* is the refusal the invoice
     answered with when it names its own way out (named_refusal), which the person reads
-    instead."""
+    instead, else None."""
 
-    def __init__(self, reason: str, named: dict | None = None):
+    def __init__(self, reason: str, detail: dict | None = None):
         super().__init__(reason)
-        self.reason, self.named = reason, named
+        self.reason = reason
+        self.detail = detail
 
 
 async def unmatched_payment(session, reference: str) -> UnmatchedPayment | None:

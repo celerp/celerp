@@ -23,7 +23,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from celerp.accounting_roles import Refused, catalog_refusal, refusal, refusal_detail
+from celerp.accounting_roles import Refused, catalog_refusal, named_refusal, refusal, refusal_detail
 from celerp.ai.tools import _api_routes, keyed_error
 from celerp.error_body import error_response
 from ui import i18n
@@ -518,6 +518,8 @@ class _Walk:
                 return False
             if callee is i18n.t and node.args:
                 return _catalog_key(node.args[0], scope, tree)
+            if callee is named_refusal:
+                return True  # a caught refusal's own detail only when it carries its key, else None
             if callee is refusal_detail and len(node.args) == 1 and isinstance(node.args[0], ast.Name):
                 # A caught exception's detail when it has one, else its text: each class
                 # it may be keys its detail, or every raise of it is keyed.
