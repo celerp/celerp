@@ -33176,5 +33176,6 @@
     "tests/test_session_end_redirects.py::test_an_htmx_or_editor_request_with_an_ended_session_goes_to_sign_in[tax-upgrade-undo]": 0.009988577105104923,
     "tests/test_session_end_redirects.py::test_an_htmx_or_editor_request_with_an_ended_session_goes_to_sign_in[withholding-corrections-post]": 0.009225238813087344,
     "tests/test_tax_cash_basis_race_pg.py::test_cutoff_confirm_waits_for_a_payment_holding_the_company": 0.8654884079005569,
-    "tests/test_tax_money_withholding.py::test_withheld_at_payment_under_a_zero_rate_code_refused": 0.2835960101801902
+    "tests/test_tax_money_withholding.py::test_withheld_at_payment_under_a_zero_rate_code_refused": 0.2835960101801902,
+    "tests/test_session_end_redirects.py::test_every_api_refusal_caught_on_a_tax_surface_lets_an_ended_session_through": 9.745705289999023
 }
