@@ -81,6 +81,8 @@ READ_SAFE = {
                                     "the company only so a company reset waits for the files, then rolls back",
     "celerp.routers.auth.authenticate": "upgrades the login's stored password hash in users, not company data: no "
                                         "request through it can make a company write",
+    "celerp.services.company_lock.end_before_waiting": "commits only a transaction that read: it refuses one that "
+                                                       "wrote or holds its company (holds_work) before the commit",
     "celerp.credentials.issue_upload_ticket": "creates the login's session nonce row in user_auth_state when it has "
                                               "none, not company data: the ticket itself is not stored",
 }
