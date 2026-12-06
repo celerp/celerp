@@ -217,7 +217,10 @@ class XeroConnector(ConnectorBase):
         record saved while the pages are read can shift others across pages. The read is checked
         by one closing pass of the records modified since it began: a record saved after its own
         page was read may have pushed an unread one onto a page already read, so the whole read
-        starts over; one only seen by the closing pass moved back onto a read page and is added."""
+        starts over; one only seen by the closing pass moved back onto a read page and is added.
+        A record that leaves the list (a contact archived, an invoice moved out of *where*) is in
+        neither pass, but it shrinks the list, so a read whose pages report different list sizes
+        starts over too (_pages)."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             if not paginated:
                 return await self._pages(client, path, key, since, where, paginated=False)
@@ -225,10 +228,13 @@ class XeroConnector(ConnectorBase):
             for _ in range(_READS):
                 began = datetime.now(timezone.utc) - _CLOCK_MARGIN
                 records: dict[str, dict[str, Any]] = {}
-                settled = True
-                for row in await self._pages(client, path, key, since, where):
+                rows = await self._pages(client, path, key, since, where)
+                settled = rows is not None
+                for row in rows or ():
                     settled &= records.setdefault(row[id_field], row) == row
-                for row in await self._pages(client, path, key, began, where) if settled else ():
+                rows = await self._pages(client, path, key, began, where) if settled else None
+                settled = rows is not None
+                for row in rows or ():
                     settled &= records.setdefault(row[id_field], row) == row
                 if settled:
                     return list(records.values())
@@ -237,9 +243,13 @@ class XeroConnector(ConnectorBase):
         raise XeroReadUnsettled(t("connectors.xero_read_unsettled"))
 
     async def _pages(self, client, path: str, key: str, since: datetime | None, where: str | None,
-                     paginated: bool = True) -> list[dict[str, Any]]:
-        """Every page of one read of *path*, modified since *since* when given."""
+                     paginated: bool = True) -> list[dict[str, Any]] | None:
+        """Every page of one read of *path*, modified since *since* when given. None when the
+        read spans pages whose answers do not all report the same list size
+        (pagination.itemCount): the list changed between them, so a record may have moved
+        onto a page already read, and a size left unreported cannot show it did not."""
         results: list[dict[str, Any]] = []
+        sizes: set = set()
         page = 1
         headers = _headers()
         if since:
@@ -250,10 +260,12 @@ class XeroConnector(ConnectorBase):
                 params["where"] = where
             resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
             resp.raise_for_status()
-            items = resp.json().get(key, [])
+            body = resp.json()
+            items = body.get(key, [])
             results.extend(items)
+            sizes.add((body.get("pagination") or {}).get("itemCount"))
             if not paginated or len(items) < _PAGE_SIZE:
-                return results
+                return results if page == 1 or (len(sizes) == 1 and None not in sizes) else None
             page += 1
 
     # -- Products (Items in Xero) ----------------------------------------------
