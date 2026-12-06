@@ -446,7 +446,7 @@ def _draw_value(state: dict, take: float, currency: str) -> _Dec:
     if own < qty:
         after = {**state, "quantity": float(qty - own)}
         if state.get("cost_total") is not None:
-            after["cost_total"] = to_decimal(state["cost_total"]) * (qty - own) / qty
+            after["cost_total"] = received_share(state["cost_total"], 0, qty - own, qty, currency)
     return value_moved(state, after, currency) + beyond
 
 
