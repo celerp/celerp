@@ -25,7 +25,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.permissions import require_permission
 from celerp_docs.doc_constants import NO_SEND_DOC_TYPES
-from celerp_subscriptions import billing, collect, members, metrics, migration, summary
+from celerp_subscriptions import billing, collect, members, metrics, migration, summary, takeover
 from celerp_subscriptions.periods import (
     AUTO_MODES, BILLED, CLAIMED_STATES, KINDS, RELEASED, SKIPPED, Schedule, ScheduleError, UNRESOLVED, shown,
 )
@@ -43,7 +43,7 @@ def next_bill_date(state: dict) -> str | None:
     """The derived next bill date of an active or paused agreement on a schedule."""
     if state.get("status") not in ("active", "paused") or not billing.on_schedule(state):
         return None
-    nxt = Schedule.from_state(state).next_bill_date(floor=billing.review_floor(state))
+    nxt = Schedule.from_state(state).next_bill_date(floor=billing.billing_floor(state))
     return nxt.isoformat() if nxt else None
 
 
@@ -63,6 +63,19 @@ async def refused_period(session, company_id, entity_id: str, k: int | None) -> 
         return {}
     schedule = Schedule.from_state(state)
     return {"service_start": schedule.start(k).isoformat(), "service_end": schedule.service_end(k).isoformat()}
+
+
+class BillingOwnerBody(BaseModel):
+    owner: Literal["celerp", "stripe"]
+    mode: str | None = None
+    request_key: str = Field(..., min_length=1, max_length=200)
+    dry_run: bool = False
+    binding: str | None = None
+
+
+class SettleOwnerBody(BaseModel):
+    decided: Literal["celerp", "stripe"] | None = None  # who bills it, said by a person; None asks Stripe
+    shown: str | None = Field(None, max_length=600)  # the change and refusal the person decided after
 
 
 class AckBody(BaseModel):
@@ -499,6 +512,7 @@ def _build_router() -> APIRouter:
         if not reason:
             raise HTTPException(status_code=422, detail=t("subscriptions.err_skip_reason"))
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state, k)
         billing.refuse_ended(proj.state, entity_id)
         periods = _periods(proj.state)
         entry = periods.get(str(k)) or {}
@@ -516,6 +530,7 @@ def _build_router() -> APIRouter:
 
     async def _hand_back(entity_id: str, k: int, company_id, user, session, *, after_void: bool) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state, k)
         billing.refuse_ended(proj.state, entity_id)
         periods = _periods(proj.state)
         entry = periods.get(str(k)) or {}
@@ -635,6 +650,7 @@ def _build_router() -> APIRouter:
             changes["anchor_date"] = changes["trial_end"]  # the first period starts when the trial ends
         company = await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if migration.is_legacy(proj.state):
             return await _move_with(session, company_id, proj, sent, user)
         state = proj.state
@@ -795,6 +811,36 @@ def _build_router() -> APIRouter:
                      user, drop=("history_set_aside",) if set_aside is not None and not aside else ())
         return {"ok": True}
 
+    @router.post("/{entity_id}/billing-owner", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "request_key", "x-celerp-agent-result-permissions": "*"}, summary="Preview or confirm who bills an agreement imported from Stripe: Celerp from Stripe's next period, or Stripe again.")
+    async def billing_owner(
+        entity_id: str,
+        body: BillingOwnerBody,
+        company_id: uuid.UUID = Depends(get_current_company_id),
+        _: None = require_permission("edit_documents"),
+        user=Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> dict:
+        """Bill from Celerp instead, or hand billing back to Stripe before that day
+        (takeover.change_billing_owner, which commits the confirm): ``dry_run`` previews, the
+        confirm sends its ``binding``."""
+        return await takeover.change_billing_owner(
+            session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
+            dry_run=body.dry_run, binding=body.binding, actor=user)
+
+    @router.post("/{entity_id}/billing-owner/settle", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions/{entity_id}", "x-celerp-agent-result-permissions": "*"}, summary="Settle a change of who bills an agreement still being confirmed with Stripe: ask Stripe again, or, while Stripe refuses to be asked, say who bills it.")
+    async def billing_owner_settle(
+        entity_id: str,
+        body: SettleOwnerBody,
+        company_id: uuid.UUID = Depends(get_current_company_id),
+        _: None = require_permission("edit_documents"),
+        user=Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> dict:
+        """Check with Stripe again, or Stripe bills it / Celerp bills it (takeover.settle_now,
+        which commits)."""
+        return await takeover.settle_now(session, company_id, entity_id, decided=body.decided, shown=body.shown,
+                                         actor=user)
+
     @router.post("/{entity_id}/pause", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions", "x-celerp-agent-result-permissions": "*"}, summary="Pause billing of a subscription agreement.")
     async def pause_subscription(
         entity_id: str,
@@ -804,6 +850,7 @@ def _build_router() -> APIRouter:
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if proj.state.get("status") != "active":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_pause_not_active"))
         await _write(session, company_id, entity_id, {"status": "paused"}, user)
@@ -826,6 +873,7 @@ def _build_router() -> APIRouter:
         (billing.bill_refusal)."""
         company = await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state)
         state = proj.state
         if state.get("status") != "paused":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_resume_not_paused"))
@@ -836,7 +884,7 @@ def _build_router() -> APIRouter:
             today = await company_today(session, company_id)
             periods = _periods(state)
             try:
-                started = schedule.started_open(today, floor=billing.review_floor(state))
+                started = schedule.started_open(today, floor=billing.billing_floor(state))
             except ScheduleError as exc:
                 raise billing.schedule_refusal(409, exc) from exc
             for k in started:
@@ -861,6 +909,7 @@ def _build_router() -> APIRouter:
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if proj.state.get("status") == "cancelled":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_already_cancelled"))
         await _write(session, company_id, entity_id, {"status": "cancelled"}, user)

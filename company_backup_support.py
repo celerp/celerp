@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """Shared helpers for the company backup tests: owners, companies, tokens, backup files
-and a whole-database snapshot for proving an operation changed nothing."""
+a company's files kept under the test's own directory, backing up and restoring as a new
+company, and a whole-database snapshot for proving an operation changed nothing."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import struct
 import uuid
 import zipfile
 
+import pytest
 from sqlalchemy import text
 
 from celerp.projections.engine import ProjectionEngine
@@ -19,6 +21,16 @@ from celerp.services.company_lock import lock_company
 
 from migration_support import OWNER_EMAIL, auth, maker
 from test_helpers import make_authed_token
+
+
+@pytest.fixture(autouse=True)
+def _data_dir(tmp_path, monkeypatch):
+    """Keep the company's files (backups, uploads, attachments) under the test's own directory."""
+    from celerp.config import settings
+    from celerp.services import attachments
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
+    return tmp_path
 
 
 async def owner(engine, email: str = OWNER_EMAIL, name: str = "Owner"):
@@ -103,6 +115,30 @@ def confirm(preview, mode: str = "settings") -> dict:
     """The restore request confirming a preview response as shown."""
     body = preview.json()
     return {"upload_token": body["upload_token"], "mode": mode, "plan_fingerprint": body.get("plan_fingerprint")}
+
+
+async def released_backup(co, connector: str = "stripe") -> bytes:
+    """Let go of the company's ``connector`` account, then download its backup."""
+    from celerp.connectors.ownership import release_connector_ownership
+    async with maker(co.engine)() as s:
+        await release_connector_ownership(s, co.cid, connector)
+        await s.commit()
+    return await download(co.api, co.tok)
+
+
+async def work_in(co, cid) -> None:
+    """Point the test company's id, token and headers at company ``cid``."""
+    co.cid, co.tok = str(cid), await token(co.engine, co.user, cid)
+    co.headers = {"Authorization": f"Bearer {co.tok}"}
+
+
+async def restore_as_new(co, data: bytes) -> str:
+    """Restore a backup as a new company; returns the new company's id."""
+    preview = await read(co.api, co.tok, data, mode="new_company")
+    assert preview.status_code == 200, preview.text
+    r = await co.api.post("/company-backups/restore", json=confirm(preview, "new_company"), headers=co.headers)
+    assert r.status_code == 201, r.text
+    return r.json()["company_id"]
 
 
 async def restore(client, tok: str, data: bytes, mode: str = "settings"):

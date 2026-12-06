@@ -209,8 +209,14 @@ def test_the_first_sync_backfill_names_every_reviewed_connector():
 
     from celerp import connectors
 
+    # Stripe arrived after this migration shipped, so no database can hold a Stripe
+    # connection for it to backfill; a new Stripe connection gets its pending first sync
+    # when it connects.
+    added_after = {"stripe"}
     mig = importlib.import_module(f"celerp.migrations.versions.{FIRST_SYNC_MODULE}")
-    assert set(mig._REVIEWED) == {c.name for c in connectors.all_connectors() if c.reviewed_first_sync}
+    reviewed = {c.name for c in connectors.all_connectors() if c.reviewed_first_sync}
+    assert added_after <= reviewed
+    assert set(mig._REVIEWED) == reviewed - added_after
 
 
 def test_downgrade_restores_a_single_direction(cfg_db):

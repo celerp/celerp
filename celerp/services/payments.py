@@ -13,18 +13,22 @@ refused before anything is written (``needs_modules``) and not acknowledged.
 """
 from __future__ import annotations
 
+import functools
+import itertools
+from dataclasses import dataclass
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select, update
 
-from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
+from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
+from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
 from celerp.services.money import round_money, to_decimal
 from ui.i18n import t
-from celerp.accounting_roles import Refused
+from celerp.accounting_roles import Refused, named_refusal
 
 log = logging.getLogger(__name__)
 
@@ -240,13 +244,38 @@ def _reached(answer: tuple[int, dict] | None, closure: PaymentClosure, states: t
         for state in states]
 
 
+class _Moved(Exception):
+    """A person recorded the unmatched payment on an invoice, or applied its kept refund,
+    while it was being delivered; delivered again, it goes there."""
+
+
+_MOVED_ATTEMPTS = 3
+
+
+def _again_when_moved(receive):
+    """Take a delivery again at once, re-read under its locks, when a person moved its
+    payment or refund while it ran (_Moved), as Cloud would deliver it again; still moving
+    after _MOVED_ATTEMPTS, it raises, so Cloud delivers it again."""
+    @functools.wraps(receive)
+    async def again(payload: dict) -> bool:
+        for _ in range(_MOVED_ATTEMPTS - 1):
+            try:
+                return await receive(payload)
+            except _Moved:
+                pass
+        return await receive(payload)
+    return again
+
+
 @_on_invoices
+@_again_when_moved
 async def receive_payment(payload: dict) -> bool:
     """Record an online payment delivered by Celerp Connect: on its invoice, on the
     books its payment page opened with and the day it was paid (``managed``: Stripe
     manages it; one paid on a page opened before pages carried their books is the
     company's, see ``record_stripe_payment``), when the invoice can
-    take the whole charge, otherwise among the unmatched payments, whole (the company
+    take the whole charge, otherwise among the unmatched payments, whole (it names no
+    invoice, as a Stripe payment adopted without one does, the company
     or the invoice no longer exists, the invoice is already paid, it owes less than
     the charge, or it refuses it, as it does a delivery without usable books). True once recorded
     either way (Cloud is then told it arrived), False for a delivery that names no
@@ -263,11 +292,11 @@ async def receive_payment(payload: dict) -> bool:
     from fastapi import HTTPException
     from celerp.models.projections import Projection
     from celerp_docs.routes_payments import record_stripe_payment
-    company_id, entity_id, reference = (str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference"))
+    named = _delivered_for(payload)
     amount_minor, currency = payload.get("amount_minor"), payload.get("currency")
-    if not (company_id and entity_id and reference and _counted(amount_minor)
-            and isinstance(currency, str) and currency.strip()):
+    if not (named and _counted(amount_minor) and isinstance(currency, str) and currency.strip()):
         return False
+    company_id, entity_id, reference = named
     managed = payload.get("managed") is True
     currency = currency.strip().upper()
     try:
@@ -277,8 +306,14 @@ async def receive_payment(payload: dict) -> bool:
     if paid_at is not None and paid_at.utcoffset() is None:
         paid_at = None  # no zone, so no business day it can be placed on
     cid = _company(company_id)
+    if "shares" in payload:
+        parts = _split_parts(payload.get("shares"), amount_minor)
+        if parts is None:
+            return False
+        await _receive_split(payload, cid, reference, parts, amount_minor, currency, paid_at, managed)
+        return True
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
             await _deliver_to_recorded(session, home, reference, origin=(company_id, entity_id))
@@ -286,21 +321,25 @@ async def receive_payment(payload: dict) -> bool:
             return True
         # A reset waits for this lock; once it has deleted the company, the payment is unmatched.
         live = bool(cid) and await _lock_company_of(session, cid)
-        row = await session.get(Projection, (cid, entity_id)) if live else None
+        row = await session.get(Projection, (cid, entity_id)) if live and entity_id else None
         document = ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number")) if row is not None else None
         if row is not None:
-            kept = (await session.execute(delete(UnmatchedPayment).where(
-                UnmatchedPayment.reference == reference).returning(
-                    UnmatchedPayment.released_at, UnmatchedPayment.recorded_company))).first()
+            rows = await _lock_receipt(session, reference)
+            kept = rows.get(reference)
             if kept is not None and kept.recorded_company is not None:
                 raise _Moved(reference)
+            allowed, _ = await _allocate(session, rows, reference, company_id, amount_minor, currency, paid_at,
+                                         home=cid, posting=[(reference, amount_minor, None)], kept=[],
+                                         rest=(reference, None))
             await _lock_kept_refunds(session, reference)
             released_at = kept.released_at if kept is not None else None
             try:
-                await record_stripe_payment(session, cid, entity_id, dict(row.state), reference=reference,
-                                            amount_minor=amount_minor, currency=currency, paid_at=paid_at,
-                                            context=payload.get("context"), managed=managed,
-                                            request_key=payload.get("request_key"))
+                if allowed:
+                    await record_stripe_payment(session, cid, entity_id, dict(row.state), reference=reference,
+                                                amount_minor=amount_minor, currency=currency, paid_at=paid_at,
+                                                context=payload.get("context"), managed=managed,
+                                                request_key=payload.get("request_key"))
+                await conserve_receipt(session, cid, reference, amount_minor)
                 if released_at is None:
                     await _apply_parked_refunds(session, cid, entity_id, reference)
                 else:
@@ -313,18 +352,367 @@ async def receive_payment(payload: dict) -> bool:
                 await session.rollback()
                 log.error("Invoice %s refused online payment %s: %s", entity_id, reference, exc.detail)
                 live = await _lock_company_of(session, cid)  # the rollback let the company lock go
-        from sqlalchemy.dialects.postgresql import insert
-        await session.execute(insert(UnmatchedPayment).values(
-            reference=reference, amount_minor=amount_minor, currency=currency,
-            former_company=company_id, document=entity_id, paid_at=paid_at).on_conflict_do_nothing())
+        await _allocate(session, await _lock_receipt(session, reference), reference, company_id, amount_minor,
+                        currency, paid_at, home=cid if live else None, posting=[], kept=[],
+                        rest=(reference, entity_id or None))
+        await conserve_receipt(session, cid if live else None, reference, amount_minor)
         if live:
             if row is not None:
                 from celerp.services import collection
                 await collection.charge_kept(session, cid, entity_id, reference)
-            await _notify_unmatched(session, cid, document or entity_id, reference,
+            await _notify_unmatched(session, cid, document or entity_id or reference, reference,
                                     dispute_amount(amount_minor, currency))
         await session.commit()
     return True
+
+
+async def _detached_shares(session, home: uuid.UUID, reference: str, shares: dict[str, int],
+                           keep: set[str]) -> dict[str, str]:
+    """The shares of the split payment *reference* posted on invoices of *home* that Stripe's
+    allocation *shares* (invoice, amount) no longer gives the amount they hold: detached
+    from their invoice, or attached again for another amount. By share key, the document
+    holding each; none of *keep* (recorded by a person, or kept because something followed
+    on it)."""
+    out = {}
+    for doc_id, p in await _receipt_entries(session, home, reference):
+        key = allocation_of(p)
+        invoice = key.removeprefix(reference + ":")
+        if (p.get("method") == ONLINE_METHOD and p.get("status") == "active" and key not in keep
+                and invoice != key and invoice != "balance"
+                and to_stripe_amount(p["amount"], p.get("currency") or "USD") != shares.get(invoice)):
+            out[key] = doc_id
+    return out
+
+
+def _split_parts(shares, amount_minor: int) -> list[tuple[str, int]] | None:
+    """Stripe's allocation of a split payment as delivered: (Stripe invoice id, amount
+    applied to it) for each invoice, at most the amount received in all; none once Stripe
+    has detached it from every invoice (all of it on the customer's balance). None for an
+    allocation in another shape, which names no payment."""
+    if not isinstance(shares, list):
+        return None
+    parts = [(s.get("invoice"), s.get("amount_minor")) for s in shares if isinstance(s, dict)]
+    if (len(parts) != len(shares) or len({i for i, _ in parts}) != len(parts)
+            or not all(isinstance(i, str) and i.startswith("in_") and len(i) <= 128 and _counted(a)
+                       for i, a in parts)
+            or sum(a for _, a in parts) > amount_minor):
+        return None
+    return parts
+
+
+def _share_key(reference: str, part: str) -> str:
+    """The unmatched payment holding the *part* of the split payment *reference* that
+    could not be recorded on its invoice: a Stripe invoice id, or "balance" for what
+    Stripe left on the customer's balance."""
+    return f"{reference}:{part}"
+
+
+def _parts_of(receipt: str):
+    """The clause matching every unmatched payment of the provider payment *receipt*: the
+    whole payment and each share of it (_share_key)."""
+    return (UnmatchedPayment.reference == receipt) | UnmatchedPayment.reference.startswith(
+        _share_key(receipt, ""), autoescape=True)
+
+
+def receipt_of(key: str) -> str:
+    """The provider payment the unmatched payment *key* belongs to: the key itself, or
+    the payment its share key (_share_key) splits. Stripe ids hold no colon."""
+    return key.split(":", 1)[0]
+
+
+def refundable(payment: dict, currency: str) -> Decimal:
+    """What is left of a payment entry to give back."""
+    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
+
+
+def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:
+    """The ledger name of one change to a Stripe refund, in the *cycle* Stripe put
+    the refund through: the key of the document's refund event and the source key of
+    the journal entry it posts (``refund_postings`` reads them back)."""
+    return f"stripe-refund:{refund_id}:{cycle}:{transition}"
+
+
+def allocation_of(payment: dict) -> str | None:
+    """The part of its online payment a payment entry on a document records: a share of
+    a split payment, or an unmatched payment a person recorded, under its key
+    (``allocation``), otherwise the whole payment, its reference."""
+    return payment.get("allocation") or payment.get("reference")
+
+
+ONLINE_METHOD = "stripe"
+
+
+def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
+    """Whether the document holds the part *allocation* of an online payment
+    (``allocation_of``): the same part is recorded once, while one payment's other
+    shares may sit on the same document. A deleted payment does not hold it."""
+    return bool(allocation) and any(
+        p.get("method") == ONLINE_METHOD and allocation_of(p) == allocation and p.get("status") != "deleted"
+        for p in doc_state.get("payments", []))
+
+
+async def _lock_receipt(session, receipt: str) -> dict:
+    """Lock every unmatched payment of the provider payment *receipt* (the whole payment
+    and each share of it), in key order, after its company (_lock_company_of): the rows
+    _allocate makes match the payment's current allocation."""
+    return {r.reference: r for r in (await session.execute(select(
+        UnmatchedPayment.reference, UnmatchedPayment.amount_minor, UnmatchedPayment.released_at,
+        UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document).where(
+            _parts_of(receipt))
+        .order_by(UnmatchedPayment.reference).with_for_update())).all()}
+
+
+class ReceiptUnconserved(Exception):
+    """The postings and unmatched payments of a provider payment would not add up to the
+    amount it received: nothing is committed, so Cloud delivers it again."""
+
+
+async def _receipt_entries(session, home: uuid.UUID | None, receipt: str) -> list[tuple[str, dict]]:
+    """Every (document, payment entry) of the provider payment *receipt* on the documents of
+    the company *home*, in document order: the one reader of where a company holds it."""
+    if home is None:
+        return []
+    from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
+    from celerp.models.projections import Projection
+    entries = []
+    for doc_id in (await session.execute(select(LedgerEntry.entity_id).distinct().where(
+            LedgerEntry.company_id == home, LedgerEntry.event_type == "doc.payment.received",
+            ledger_field(PAYMENT_REFERENCE) == receipt).order_by(LedgerEntry.entity_id))).scalars():
+        row = await session.get(Projection, (home, doc_id))
+        entries += [(doc_id, p) for p in ((row.state or {}) if row is not None else {}).get("payments") or []
+                    if p.get("reference") == receipt]
+    return entries
+
+
+async def _posted_parts(session, home: uuid.UUID | None, receipt: str, recorded: set[str]) -> dict[str, int]:
+    """What the provider payment *receipt* holds on the documents of the company *home*
+    that received it, by part (allocation_of), in Stripe's minor units: every payment
+    entry of it not deleted (holds_allocation), less the parts a person recorded from the
+    unmatched payments (*recorded*), which their unmatched payment counts."""
+    parts: dict[str, int] = {}
+    for _, p in await _receipt_entries(session, home, receipt):
+        key = allocation_of(p)
+        if p.get("status") != "deleted" and key not in recorded:
+            parts[key] = parts.get(key, 0) + to_stripe_amount(p["amount"], p.get("currency") or "USD")
+    return parts
+
+
+@dataclass(frozen=True)
+class Holding:
+    """Where one part of a provider payment is now, under its allocation *key* (the whole
+    payment, or a share, _share_key): on the invoice *document* of *company*, or kept among
+    the unmatched payments (both None). *origin* is the company and invoice Stripe delivered
+    it for when a person recorded it on another invoice, where its kept refunds wait."""
+    key: str
+    company: uuid.UUID | None
+    document: str | None
+    origin: tuple[str, str] | None
+
+
+async def receipt_holdings(session, receipt: str, home: uuid.UUID | None) -> dict[str, Holding]:
+    """Every part of the provider payment *receipt* where it is now, by allocation key: each
+    of its unmatched payments, kept or recorded by a person, and each part posted on an
+    invoice of *home*, the company that received it. Every later delivery of the payment
+    (release, dispute) finds the parts it follows here, never from the payment's reference
+    or the allocation Stripe first sent."""
+    out = {}
+    for r in (await session.execute(select(UnmatchedPayment).where(
+            _parts_of(receipt)))).scalars():
+        out[r.reference] = (Holding(r.reference, uuid.UUID(r.recorded_company), r.recorded_document,
+                                    (r.former_company, r.document or ""))
+                            if r.recorded_company is not None else Holding(r.reference, None, None, None))
+    for doc_id, p in await _receipt_entries(session, home, receipt):
+        key = allocation_of(p)
+        if key not in out and p.get("method") == ONLINE_METHOD and p.get("status") == "active":
+            out[key] = Holding(key, home, doc_id, None)
+    return out
+
+
+async def _held_by_receipt(session, home: uuid.UUID | None, receipt: str, rows: dict) -> int:
+    """What the provider payment *receipt* holds now: its postings on the documents of
+    *home* and every unmatched payment of it, kept or recorded by a person (*rows*)."""
+    recorded = {k for k, r in rows.items() if r.recorded_company is not None}
+    return (sum((await _posted_parts(session, home, receipt, recorded)).values())
+            + sum(r.amount_minor for r in rows.values()))
+
+
+async def conserve_receipt(session, home: uuid.UUID | None, receipt: str, amount_minor: int) -> None:
+    """Raise ReceiptUnconserved unless what the provider payment *receipt* holds, posted
+    and unmatched (_held_by_receipt), is the *amount_minor* it received. Every writer of
+    its postings or unmatched payments calls it, under its lock (_lock_receipt), before it
+    commits."""
+    held = await _held_by_receipt(session, home, receipt, await _lock_receipt(session, receipt))
+    if held != amount_minor:
+        raise ReceiptUnconserved(f"Online payment {receipt} would hold {held} of the {amount_minor} received")
+
+
+async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
+                    paid_at: datetime | None, *, home: uuid.UUID | None, posting: list[tuple[str, int, str | None]],
+                    kept: list[tuple[str, int, str | None]], rest: tuple[str, str | None],
+                    leaving: frozenset[str] = frozenset(),
+                    ) -> tuple[set[str], list[tuple[str, int, str | None]]]:
+    """Allocate what the provider payment *receipt* received (*amount_minor*; its unmatched
+    payments *rows*, locked by _lock_receipt) over its current allocation, against what it
+    already holds: each part a person recorded on an invoice stays theirs, and each part
+    already posted on a document of the company *home* stays at what it posted, except the
+    parts *leaving* names, which the caller takes off their invoice. Of what is
+    left, in order: each (key, amount, invoice) of *posting* this delivery may record on
+    its invoice, each *kept* (key, amount, invoice) part, then the rest under *rest* (key,
+    invoice), or under the first of key:2, key:3... no person recorded when one recorded
+    the key. A part the allocation names for more than is left gets what is left, kept
+    unmatched (a *posting* one too); one with nothing left gets nothing. Returns the keys
+    of *posting* the caller records and the unmatched parts written.
+
+    Every delivery of a payment allocates here, so what is posted plus what is unmatched
+    equals the amount received at every step: a share already posted is never posted
+    again; a share Stripe detached from its invoice or changed is taken off it and
+    allocated anew (_receive_split), and one something followed on (unfollowed_payments)
+    stays at what it posted with the difference unmatched for a person to record; a part
+    whose invoice does not exist is kept, never only acknowledged; a part the allocation
+    no longer names is taken off. More already held than received raises
+    ReceiptUnconserved."""
+    from sqlalchemy.dialects.postgresql import insert
+    recorded = {k for k, r in rows.items() if r.recorded_company is not None}
+    posted = {k: a for k, a in (await _posted_parts(session, home, receipt, recorded)).items() if k not in leaving}
+    left = amount_minor - sum(posted.values()) - sum(rows[k].amount_minor for k in recorded)
+    if left < 0:
+        raise ReceiptUnconserved(f"Online payment {receipt} holds {-left} more than the {amount_minor} received")
+    allowed: set[str] = set()
+    short = []
+    for key, amount, document in posting:
+        if key in posted or key in recorded:
+            continue
+        if amount > left:
+            short.append((key, amount, document))
+            continue
+        allowed.add(key)
+        left -= amount
+    rest_key = next(k for k in itertools.chain([rest[0]], (f"{rest[0]}:{n}" for n in itertools.count(2)))
+                    if k not in recorded)
+    parts = []
+    for key, amount, document in short + kept + [(rest_key, amount_minor, rest[1])]:
+        if key in recorded or key in posted or key in allowed or left <= 0:
+            continue
+        parts.append((key, min(amount, left), document))
+        left -= parts[-1][1]
+    written = {k for k, _, _ in parts}
+    if drop := [k for k in rows if k not in recorded and k not in written]:
+        await session.execute(delete(UnmatchedPayment).where(UnmatchedPayment.reference.in_(drop)))
+    # Kept before Stripe reported when it settled: a later delivery that names it dates it,
+    # replacing a day a person set (set_unmatched_paid_date), so a person can record it on an
+    # invoice (record_unmatched_payment). A time Stripe already reported is kept.
+    dated = {} if paid_at is None else {
+        "paid_at": case((UnmatchedPayment.paid_at_set_by.is_not(None), paid_at),
+                        else_=func.coalesce(UnmatchedPayment.paid_at, paid_at)),
+        "paid_at_set_by": None}
+    for key, amount, document in sorted(parts):
+        await session.execute(insert(UnmatchedPayment).values(
+            reference=key, amount_minor=amount, currency=currency, former_company=former_company,
+            document=document, paid_at=paid_at).on_conflict_do_update(
+                index_elements=[UnmatchedPayment.reference],
+                set_={"amount_minor": amount, "currency": currency, "document": document, **dated}))
+    return allowed, sorted(parts)
+
+
+async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, parts: list[tuple[str, int]],
+                         amount_minor: int, currency: str, paid_at: datetime | None, managed: bool) -> None:
+    """Record a payment Stripe split over several invoices (and the customer's balance):
+    each share on the imported invoice it pays, under the payment's reference, once per
+    share (``record_stripe_payment`` with the share's key as its allocation), with the
+    refunds kept for that invoice applied after it, and Stripe's release, made while the share was
+    kept unmatched, recorded on it (_apply_release). A share whose invoice is not
+    imported, a share its invoice refuses, and what Stripe left on the customer's
+    balance are kept among the unmatched payments under their own key (_share_key) for
+    a person to record (_allocate); the whole payment, less what a person recorded,
+    when its company is gone. A share kept for an invoice not imported yet is recorded
+    on it, and leaves the unmatched payments, when the relay delivers the payment again
+    once that invoice is adopted. A share a person recorded on an invoice stays there. A
+    share posted on an invoice that Stripe's allocation no longer gives that amount (Stripe
+    detached it, or attached it again for another amount) is taken off the invoice, which
+    owes it again (record_stripe_detach), and allocated anew; one something followed on
+    stays posted and the difference is kept unmatched.
+
+    Locks follow every payment writer's order (company, unmatched payments, kept refunds,
+    documents), so the unmatched rows are written before any document is locked: a share
+    its invoice refuses rolls the attempt back and the next attempt keeps it unmatched."""
+    from fastapi import HTTPException
+    from celerp.models.projections import Projection
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.doc_service import stripe_invoice_doc
+    from celerp_docs.routes_payments import record_stripe_detach, record_stripe_payment
+    former = str(payload["company_id"])
+    refused: set[str] = set()
+    stuck: set[str] = set()
+    while True:
+        async with _own_session() as session:
+            live = bool(cid) and await _lock_company_of(session, cid)
+            rows = await _lock_receipt(session, reference)
+            if not live:
+                await _allocate(session, rows, reference, former, amount_minor, currency, paid_at,
+                                home=None, posting=[], kept=[], rest=(reference, None))
+                await conserve_receipt(session, None, reference, amount_minor)
+                await session.commit()
+                return
+            moved = {k for k, r in rows.items() if r.recorded_company is not None}
+            docs = {i: stripe_invoice_doc(i) for i, _ in parts}
+            imported = {i for i, d in docs.items()
+                        if (row := await session.get(Projection, (cid, d))) is not None and row.entity_type == "doc"}
+            open_parts = [(i, a) for i, a in parts if _share_key(reference, i) not in moved]
+            todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
+            kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
+            leaving = await _detached_shares(session, cid, reference, dict(parts), moved | stuck)
+            allowed, written = await _allocate(
+                session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
+                posting=[(_share_key(reference, i), a, docs[i]) for i, a in todo], kept=kept,
+                rest=(_share_key(reference, "balance"), None), leaving=frozenset(leaving))
+            todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
+            for key, amount, document in written:
+                await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
+            await _lock_kept_refunds(session, reference)
+            docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
+            for key, doc_id in sorted(leaving.items()):
+                # Taken off whole or not at all: a share something followed on stays posted,
+                # and the next attempt allocates around it.
+                try:
+                    detached = await record_stripe_detach(session, cid, docrows[doc_id], key)
+                except HTTPException as exc:
+                    if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+                        raise
+                    log.error("Invoice %s refused taking off share %s Stripe detached: %s", doc_id, key, exc.detail)
+                    detached = False
+                if not detached:
+                    stuck.add(key)
+                    break
+            if stuck & leaving.keys():
+                await session.rollback()
+                continue
+            for invoice_id, share in todo:
+                doc_id = docs[invoice_id]
+                try:
+                    async with session.begin_nested():
+                        await record_stripe_payment(
+                            session, cid, doc_id, dict(docrows[doc_id].state), reference=reference,
+                            amount_minor=share, currency=currency, paid_at=paid_at,
+                            context=payload.get("context"), managed=managed,
+                            allocation=_share_key(reference, invoice_id))
+                except HTTPException as exc:
+                    if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+                        raise
+                    log.error("Invoice %s refused its share of online payment %s: %s", doc_id, reference, exc.detail)
+                    refused.add(invoice_id)
+                    break
+                # The share follows on under its own key: Stripe's release, made while it was
+                # kept unmatched, and the refunds kept for its invoice.
+                key = _share_key(reference, invoice_id)
+                if key in rows and rows[key].released_at is not None:
+                    await _apply_release(session, cid, doc_id, key, rows[key].released_at)
+                else:
+                    await _apply_parked_refunds(session, cid, doc_id, key)
+            else:
+                await conserve_receipt(session, cid, reference, amount_minor)
+                await session.commit()
+                return
+            await session.rollback()
 
 
 async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: str, amount: str) -> None:
@@ -340,29 +728,29 @@ async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: s
 
 @_on_invoices
 async def receive_fees(payload: dict) -> bool:
-    """Record actual online-fee transactions on the books holding their gross receipt.
+    """Record actual online-fee transactions on the books holding their gross receipt, and
+    a fee already posted on the books that posted it (posting_home), wherever the payment's
+    parts are recorded since.
 
     A fee delivered before its payment is left pending, not silently lost. A fee that can
     never be recorded is acknowledged: with a notice to record it by hand when its
     document or payment was deleted, its payment is among the unmatched payments, or the
     payment's recorded books cannot take it, and silently when its company no longer
-    exists (nobody is left to tell).
+    exists (nobody is left to tell). The notice is the ask auto_je.ask_about_fee records: a
+    fee the Stripe balance sync already posted is in the books, and a fee its listing already
+    asked the person to record is theirs from there, so either is acknowledged silently; a
+    told fee the sync, whenever it judges the transaction, names as the notice's and never
+    posts.
     """
-    from datetime import timezone
-    from celerp.events.engine import find_event_by_idempotency
     from celerp.models.projections import Projection
     from celerp.services import auto_je
 
-    if not isinstance(payload, dict):
+    named = _delivered_for(payload)
+    if named is None:
         return False
-    reference = payload.get("reference")
-    doc_id = payload.get("entity_id")
-    origin = payload.get("company_id")
+    origin, doc_id, reference = named
     fees = payload.get("fees")
-    if (not isinstance(reference, str) or not reference or len(reference) > 255
-            or not isinstance(doc_id, str) or not doc_id or len(doc_id) > 512
-            or not isinstance(origin, str) or not _company(origin)
-            or not isinstance(fees, dict) or fees.get("version") != 1):
+    if not _company(origin) or not isinstance(fees, dict) or fees.get("version") != 1:
         return False
     tx = fees.get("transaction_id")
     currency = fees.get("currency")
@@ -382,7 +770,7 @@ async def receive_fees(payload: dict) -> bool:
         return False
     home = None
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await posting_home(session, reference, _company(origin), [auto_je.online_fees_key(tx)])
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home if home is not None else (_company(origin), doc_id)
@@ -395,19 +783,19 @@ async def receive_fees(payload: dict) -> bool:
         ).with_for_update())).scalar_one_or_none()
         state = (row.state or {}) if row is not None else {}
         entries = [p for p in state.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == "stripe"]
+                   if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
         payment = next((p for p in entries if p.get("status") != "deleted"), None)
-        if row is not None and not entries:
-            parked = await session.scalar(select(UnmatchedPayment.reference).where(
-                UnmatchedPayment.reference == reference))
-            if parked is None:
-                return False
+        # No invoice named (adopted without one) reads like an invoice not holding it yet.
+        named_unheld = (row is not None or not target_doc) and not entries
+        if named_unheld and await session.scalar(select(UnmatchedPayment.reference).where(
+                _parts_of(reference)).limit(1)) is None:
+            return False
         books = (payment or {}).get("books") or {}
         settled_currency = str((payment or {}).get("currency") or state.get("currency") or "").lower()
         base_currency = str(books.get("base_currency") or "").lower()
-        document = state.get("ref_id") or state.get("doc_number") or target_doc
+        document = state.get("ref_id") or state.get("doc_number") or target_doc or reference
         if not entries:
-            problem = "unmatched" if row is not None else "deleted"
+            problem = "unmatched" if named_unheld else "deleted"
         elif payment is None:
             problem = "deleted"
         elif currency.lower() not in (settled_currency, base_currency):
@@ -443,6 +831,9 @@ async def receive_fees(payload: dict) -> bool:
                 await _fee_recorded(session, cid, target_doc, document, fees, account)
             await session.commit()
             return True
+        if await auto_je.ask_about_fee(session, cid, tx, "notice") != "notice":
+            return True
+        await session.commit()
     told = await _fee_not_recorded(cid, target_doc if row is not None else None, document, fees, problem,
                                    reference=reference)
     return problem in _FEE_UNRECORDABLE and told
@@ -507,6 +898,44 @@ async def _fee_not_recorded(cid, doc_id: str | None, document: str, fees: dict, 
     return True
 
 
+async def tell_stripe_sync_parked(session, company_id) -> None:
+    """A card payment page just opened for ``company_id`` on the installation's one Connect
+    account. While another company syncs that account with the Stripe connector, its sync is
+    parked from now on (relay_token.account_shared), so this company is told once per syncing
+    company, unmissably, whose sync stopped and why. Written on the caller's ``session``, which
+    already holds the company lock the page opened under, and committed; never raises: the page
+    opens either way."""
+    from celerp.models.company import Company
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.notifications import service as notification_service
+
+    try:
+        held = (await session.scalars(select(ConnectorConfig.company_id).where(
+            ConnectorConfig.connector == "stripe", ConnectorConfig.company_id != str(company_id)))).all()
+        ids = []
+        for value in held:
+            try:
+                ids.append(uuid.UUID(value))
+            except ValueError:
+                pass
+        names = (await session.scalars(select(Company.name).where(
+            Company.id.in_(ids), Company.is_active.is_(True)).order_by(Company.name))).all() if ids else []
+        if not names or not await _lock_company_of(session, company_id):
+            return
+        for name in names:
+            await notification_service.notify_once(
+                session, uuid.UUID(str(company_id)), "settings",
+                t("notice.stripe_sync_parked.title", "en", company=name),
+                t("notice.stripe_sync_parked.body", "en", company=name),
+                action_url="/settings/payments",
+                i18n={"title": "notice.stripe_sync_parked.title", "body": "notice.stripe_sync_parked.body",
+                      "params": {"company": name}})
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        log.exception("Could not record the notice that Stripe sync in another company is parked")
+
+
 # The steps of a card dispute Celerp Connect delivers, in order, and the decisions a closed
 # one carries.
 DISPUTE_STATES = ("created", "funds_withdrawn", "funds_reinstated", "closed")
@@ -528,27 +957,32 @@ def dispute_amount(amount_minor: int, currency: str) -> str:
 @_on_invoices
 async def receive_dispute(payload: dict) -> bool:
     """Record a step of a customer's card dispute on the online payment it disputes
-    (``record_stripe_dispute``), on the invoice holding the payment. True once recorded,
+    (``record_stripe_dispute``), on the invoice holding the payment. Stripe disputes a
+    payment it split over invoices whole: the step goes to the invoice holding the share
+    the payment was delivered for, or the first invoice holding a share when that one is
+    kept unmatched (_split_dispute_holder), checked against the whole amount the payment
+    received; no invoice's balance changes. Once a step of the dispute is recorded, every
+    later step goes to the company and invoice that recorded it (posting_home). True once recorded,
     or when it can never be: its company is gone (nobody to tell), or its invoice is gone,
     does not hold the payment, or names another currency or more than the payment (the
     company is told of each step, and nothing is written). False for a delivery without its
-    fields, a payment not received yet, or a posting account the company has not chosen
-    (raised in Posting accounts), so Cloud delivers it again."""
-    from datetime import timezone
+    fields, a payment not received yet, a payment kept among the unmatched payments (the
+    company is told of each step once; recorded when a person records the payment), or a
+    posting account the company has not chosen (raised in Posting accounts), so Cloud
+    delivers it again."""
     from celerp.models.projections import Projection
     from celerp.services.account_roles import PostingRoleError
     from celerp.services.posting_readiness import notify_unmapped
     from celerp_docs.routes_payments import record_stripe_dispute
 
-    if not isinstance(payload, dict):
+    named = _delivered_for(payload)
+    if named is None:
         return False
-    origin, doc_id, reference, dispute_id, state, outcome, amount_minor, currency = (
-        payload.get(k) for k in ("company_id", "entity_id", "reference", "dispute_id", "state", "outcome",
-                                 "amount_minor", "currency"))
+    origin, doc_id, reference = named
+    dispute_id, state, outcome, amount_minor, currency = (
+        payload.get(k) for k in ("dispute_id", "state", "outcome", "amount_minor", "currency"))
     occurred_at = _instant(payload.get("occurred_at"))
-    if (not isinstance(origin, str) or not _company(origin)
-            or not isinstance(doc_id, str) or not doc_id or len(doc_id) > 512
-            or not isinstance(reference, str) or not reference or len(reference) > 255
+    if (not _company(origin)
             or not isinstance(dispute_id, str) or not 1 <= len(dispute_id) <= 128 or not dispute_id.isascii()
             or not all(c.isalnum() or c in "_-" for c in dispute_id)
             or state not in DISPUTE_STATES or outcome not in (*DISPUTE_OUTCOMES, None)
@@ -557,29 +991,54 @@ async def receive_dispute(payload: dict) -> bool:
             or not isinstance(currency, str) or len(currency) != 3 or not currency.isascii() or not currency.isalpha()
             or (payload.get("occurred_at") is not None and occurred_at is None)):
         return False
+    parts = None
+    if "shares" in payload:
+        received = payload.get("amount_received")
+        parts = _split_parts(payload.get("shares"), received) if _counted(received) else None
+        if parts is None:
+            return False
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await posting_home(session, reference, _company(origin),
+                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES])
         if home is not None:
             await _home_uses_documents(session, home)
-        cid, target_doc = home if home is not None else (_company(origin), doc_id)
+        cid, target_doc = home or (_company(origin), doc_id)
         if not await _lock_company_of(session, cid):
             log.warning("Card dispute %s names a company that is not here", dispute_id)
             return True
-        row = (await session.execute(select(Projection).where(
-            Projection.company_id == cid, Projection.entity_id == target_doc,
-            Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
+        if parts is not None:
+            held = await _split_dispute_holder(session, cid, target_doc, reference, parts)
+            if held is None:
+                # No invoice holds a share: told when a part of it is kept unmatched (a share
+                # its invoice refused, or what Stripe left on the customer's balance),
+                # otherwise its shares are not here yet.
+                if not await _kept_unmatched(session, reference):
+                    return False
+                row, payment, parked = None, None, True
+            else:
+                target_doc, row, payment = held
+                parked = False
+            limit = stripe_amount(payload["amount_received"], currency)
+        else:
+            row = (await session.execute(select(Projection).where(
+                Projection.company_id == cid, Projection.entity_id == target_doc,
+                Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
+            entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
+                       if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
+            payment = next((p for p in entries if p.get("status") == "active"), None)
+            # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
+            # a part of it is kept unmatched (whether or not the invoice it was delivered for is
+            # here); otherwise, with its invoice here or none named (adopted without one), it is
+            # not here yet.
+            parked = payment is None and await _kept_unmatched(session, reference)
+            if not entries and not parked and (row is not None or not target_doc):
+                return False  # its payment is not here yet
+            limit = to_decimal(payment.get("amount") or 0) if payment is not None else None
         state_of = (row.state or {}) if row is not None else {}
-        entries = [p for p in state_of.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == "stripe"]
-        payment = next((p for p in entries if p.get("status") == "active"), None)
-        parked = row is not None and not entries and await session.scalar(
-            select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference)) is not None
-        if row is not None and not entries and not parked:
-            return False  # its payment is not here yet
-        problem = ("document" if row is None else "unmatched" if parked else "payment" if payment is None
+        problem = ("unmatched" if parked else "document" if row is None else "payment" if payment is None
                    else "currency" if currency.upper() != str(payment.get("currency") or state_of.get("currency")
                                                              or "").upper()
-                   else "amount" if stripe_amount(amount_minor, currency) > to_decimal(payment.get("amount") or 0)
+                   else "amount" if stripe_amount(amount_minor, currency) > limit
                    else None)
         if problem is None:
             try:
@@ -594,29 +1053,81 @@ async def receive_dispute(payload: dict) -> bool:
                 return False
             await session.commit()
             return True
-        document = state_of.get("ref_id") or state_of.get("doc_number") or target_doc
+        document = state_of.get("ref_id") or state_of.get("doc_number") or target_doc or reference
         log.warning("Card dispute %s on %s not recorded: %s", dispute_id, document, problem)
         from celerp.notifications import service as notification_service
         # The step is in the notice, so each step of a dispute that cannot be recorded is told.
         status = dispute_status_key({"state": state, "outcome": outcome})
-        params = {"document": document, "amount": dispute_amount(amount_minor, currency), "dispute": dispute_id,
-                  "reason": t(f"notice.payment_dispute_not_recorded.{problem}", "en"), "status": t(status, "en")}
-        keyed = {**params, "reason": {"message": params["reason"],
-                                      "message_key": f"notice.payment_dispute_not_recorded.{problem}"},
-                 "status": {"message": params["status"], "message_key": status}}
+        params = {"document": document, "reference": reference, "dispute": dispute_id,
+                  "amount": dispute_amount(amount_minor, currency), "status": t(status, "en")}
+        keyed = {**params, "status": {"message": params["status"], "message_key": status}}
+        if problem == "unmatched":
+            # Not a dead end: recorded once a person records the payment, so no journal entry.
+            notice, action_url = "notice.payment_dispute_unmatched", "/settings/payments"
+        else:
+            notice, action_url = "notice.payment_dispute_not_recorded", f"/docs/{target_doc}" if row is not None else None
+            reason = f"notice.payment_dispute_not_recorded.{problem}"
+            params["reason"] = t(reason, "en")
+            keyed["reason"] = {"message": params["reason"], "message_key": reason}
         await notification_service.notify_once(
-            session, cid, "accounting", t("notice.payment_dispute_not_recorded.title", "en", **params),
-            t("notice.payment_dispute_not_recorded.body", "en", **params),
-            action_url=f"/docs/{target_doc}" if row is not None else None,
-            i18n={"title": "notice.payment_dispute_not_recorded.title",
-                  "body": "notice.payment_dispute_not_recorded.body", "params": keyed})
+            session, cid, "accounting", t(f"{notice}.title", "en", **params), t(f"{notice}.body", "en", **params),
+            action_url=action_url, i18n={"title": f"{notice}.title", "body": f"{notice}.body", "params": keyed})
         await session.commit()
-    return True
+    # A payment still unmatched is one a person can record: the step stays with Cloud and
+    # is recorded on the invoice holding the payment once they do.
+    return problem != "unmatched"
 
 
-class _Moved(Exception):
-    """A person recorded the unmatched payment on an invoice while it was being
-    delivered; delivered again, it goes there."""
+async def _kept_unmatched(session, receipt: str) -> bool:
+    """Whether a part of the provider payment *receipt* (the whole payment, a share of it,
+    or what Stripe left on the customer's balance) is kept among the unmatched payments
+    for a person to record. Read without a lock: a dispute reads it after locking its
+    document."""
+    return await session.scalar(select(UnmatchedPayment.reference).where(
+        _parts_of(receipt), UnmatchedPayment.recorded_company.is_(None)).limit(1)) is not None
+
+
+async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
+                                parts: list[tuple[str, int]]) -> tuple[str, "Projection", dict] | None:
+    """The invoice a dispute of the split payment *reference* is recorded on, locked, with
+    the share it holds: of the parts of the payment where they are now in *cid*
+    (receipt_holdings), the invoice the payment was delivered for (*doc_id*) first, then
+    each invoice in Stripe's allocation order, whether it holds its share as delivered or
+    as a person recorded it from the unmatched payments (on the invoice they chose). None
+    when no invoice holds an active share. Locks the payment's unmatched payments, then
+    the documents, in every payment writer's order."""
+    from celerp.services.company_lock import lock_projections
+    await _lock_receipt(session, reference)
+    order = {_share_key(reference, i): n for n, (i, _) in enumerate(parts)}
+    places = sorted(((h.document, key) for key, h in (await receipt_holdings(session, reference, cid)).items()
+                     if h.company == cid and h.document),
+                    key=lambda p: (p[0] != doc_id, order.get(p[1], len(order)), p[1]))
+    rows = await lock_projections(session, cid, sorted({d for d, _ in places}))
+    for document, ref in places:
+        row = rows.get(document)
+        if row is None or row.entity_type != "doc":
+            continue
+        payment = next((p for p in (row.state or {}).get("payments", []) if allocation_of(p) == ref
+                        and p.get("method") == ONLINE_METHOD and p.get("status") == "active"), None)
+        if payment is not None:
+            return document, row, payment
+    return None
+
+
+def _delivered_for(payload) -> tuple[str, str, str] | None:
+    """The company, invoice and payment a Celerp Connect delivery names, read one way
+    for the payment and every later delivery of it (refund, release, dispute, fees), so a
+    later delivery is taken wherever its payment was: the invoice is "" for a payment
+    adopted without one (sent with none). None for a delivery that names no company or
+    payment, or names them in another shape."""
+    if not isinstance(payload, dict):
+        return None
+    company, document, reference = (payload.get(k) for k in ("company_id", "entity_id", "reference"))
+    document = "" if document is None else document
+    if not (isinstance(company, str) and company and isinstance(document, str) and len(document) <= 512
+            and isinstance(reference, str) and reference and len(reference) <= 255):
+        return None
+    return company, document, reference
 
 
 def _company(company_id: str) -> uuid.UUID | None:
@@ -626,30 +1137,80 @@ def _company(company_id: str) -> uuid.UUID | None:
         return None
 
 
-async def _recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
-    """The company and invoice a person recorded the unmatched payment *reference* on
-    (``record_unmatched_payment``), or None."""
-    found = (await session.execute(select(UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document)
-                                   .where(UnmatchedPayment.reference == reference,
-                                          UnmatchedPayment.recorded_company.is_not(None)))).first()
-    return (uuid.UUID(found.recorded_company), found.recorded_document) if found else None
+async def recorded_homes(session, reference: str) -> dict[str, tuple[uuid.UUID, str]]:
+    """The company and invoice a person recorded each part of the payment *reference* on
+    from the unmatched payments (``record_unmatched_payment``), keyed by the part's key:
+    the whole payment, or each share of a payment Stripe split (_share_key)."""
+    rows = (await session.execute(select(UnmatchedPayment.reference, UnmatchedPayment.recorded_company,
+                                         UnmatchedPayment.recorded_document)
+                                  .where(_parts_of(reference),
+                                         UnmatchedPayment.recorded_company.is_not(None)))).all()
+    return {r.reference: (uuid.UUID(r.recorded_company), r.recorded_document) for r in rows}
+
+
+async def recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
+    """The company and invoice a person recorded the unmatched payment (or share)
+    *reference* on, or None."""
+    return (await recorded_homes(session, reference)).get(reference)
+
+
+def dispute_step_key(dispute_id: str, state: str) -> str:
+    """The ledger name of one step of a card dispute: the key of the event recording it."""
+    return f"stripe-dispute:{dispute_id}:{state}"
+
+
+async def posting_home(session, receipt: str, origin: uuid.UUID | None,
+                       keys: list[str]) -> tuple[uuid.UUID, str] | None:
+    """The company and document a payment-level step of the provider payment *receipt* (a
+    fee transaction, a card dispute) posts on, *keys* being the ledger names that step
+    writes. Once any of them is posted, its company and document own every later delivery
+    and step of it, wherever the payment's parts are recorded since: the owner is the
+    ledger entry itself, so it changes only when that company is gone (its entries go with
+    it). Before that: the company and invoice a person recorded the whole payment on, else
+    the first part by its key a person of a company other than *origin* recorded (a part
+    kept unmatched is recorded in another company only once the company it was made to
+    is gone). None when the payment is where Stripe delivered it."""
+    from celerp.models.ledger import LedgerEntry
+    holdings = await receipt_holdings(session, receipt, origin)
+    companies = {h.company for h in holdings.values() if h.company is not None} | {origin} - {None}
+    owner = (await session.execute(
+        select(LedgerEntry.company_id, LedgerEntry.entity_type, LedgerEntry.entity_id, LedgerEntry.data)
+        .where(LedgerEntry.company_id.in_(companies), LedgerEntry.idempotency_key.in_(keys))
+        .order_by(LedgerEntry.id).limit(1))).first() if companies else None
+    if owner is not None:
+        return owner.company_id, (owner.entity_id if owner.entity_type == "doc"
+                                  else (owner.data or {}).get("record_id") or "")
+    recorded = {k: h for k, h in holdings.items() if h.origin is not None}
+    whole = recorded.get(receipt)
+    if whole is not None:
+        return whole.company, whole.document
+    return next(((recorded[k].company, recorded[k].document) for k in sorted(recorded)
+                 if recorded[k].company != origin), None)
 
 
 async def _lock_company_of(session, company_id) -> bool:
     """Lock the company a payment is delivered to or recorded on, before its unmatched
     payment and its documents: the order every writer of a payment takes (the company,
     then unmatched_payments, then Projection rows), so a payment deleted from an invoice
-    under the company lock never waits on a delivery that waits on it. A reset waits for
-    the lock; False once a reset has deleted the company."""
+    under the company lock never waits on a delivery that waits on it. With funds on, its
+    fund lock is held (shared) right after the company lock, before any of those rows, as
+    every posting holds it (lock_fund_ledger's order). A reset waits for the lock; False
+    once a reset has deleted the company."""
     from celerp.services.company_lock import locked_company
-    return await locked_company(session, company_id) is not None
+    from celerp.services.journal_accounts import held_fund_ledger
+    if await locked_company(session, company_id) is None:
+        return False
+    await held_fund_ledger(session, company_id)
+    return True
 
 
-async def _lock_kept_refunds(session, reference: str) -> None:
-    """Lock every refund kept for the payment *reference*, after its unmatched payment
-    and before any document (_lock_company_of): an apply deletes the refunds it
-    applies while it holds their document."""
-    await session.execute(select(UnmatchedRefund.refund_id).where(UnmatchedRefund.reference == reference).order_by(
+async def _lock_kept_refunds(session, key: str) -> None:
+    """Lock every refund kept for the payment the allocation *key* belongs to
+    (receipt_of), after its unmatched payment and before any document
+    (_lock_company_of): an apply deletes the refunds it applies while it holds their
+    document."""
+    await session.execute(select(UnmatchedRefund.refund_id).where(
+        UnmatchedRefund.reference == receipt_of(key)).order_by(
         UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
 
 
@@ -669,9 +1230,10 @@ async def _lock_recorded(session, reference: str, home: tuple[uuid.UUID, str]) -
 
 async def _deliver_to_recorded(session, home: tuple[uuid.UUID, str], reference: str, *,
                                origin: tuple[str, str]) -> None:
-    """A delivery of a payment a person recorded on the invoice *home*: it is already
-    there, so only the refunds kept for it under the *origin* company and document it
-    was delivered for apply, and its release when it has one."""
+    """A delivery of a payment (or share, by its allocation key *reference*) a person
+    recorded on the invoice *home*: it is already there, so only the refunds kept for
+    it under the *origin* company and document it was delivered for apply, and its
+    release when it has one."""
     kept = await _lock_recorded(session, reference, home)
     if kept is None:
         return
@@ -694,13 +1256,17 @@ def _instant(value) -> datetime | None:
     return instant if instant.utcoffset() is not None else None
 
 
-async def _apply_refund(session, cid, entity_id: str, refund: dict, *, recorded: bool = False) -> bool:
+async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
+                        recorded: bool = False) -> bool | None:
     """Apply one change to a refund on its document, under the document's lock and in a
     savepoint, its kept refunds locked first (_lock_kept_refunds): True once applied (or applied before), and then no longer kept. False,
-    with nothing applied, when the document is gone or refuses it (logged). A 5xx
-    raises. A refund of a payment a person *recorded* on the document from the
-    unmatched payments gives the money back on the books that payment was recorded on,
-    not the ones its payment page opened with."""
+    with nothing applied, when the document is gone or refuses it (logged); None when its
+    refusal names a way out a person can clear (named_refusal: a period lock over the day). A 5xx
+    raises. The refund is taken from the payment entry holding the allocation *key*
+    (the whole payment, or the share of a split payment it gives money back on). A
+    refund of a payment a person *recorded* on the document from the unmatched
+    payments gives the money back on the books that payment was recorded on, not the
+    ones its payment page opened with."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
@@ -711,11 +1277,12 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, *, recorded:
             if row is None or row.entity_type != "doc":
                 raise _NoDocument
             if recorded:
-                refund = {**refund, "context": await recorded_payment_books(session, cid, row, refund["reference"])}
+                refund = {**refund, "context": await recorded_payment_books(session, cid, row, refund["reference"], key)}
             await record_stripe_refund(
                 session, cid, row, refund_id=refund["refund_id"], cycle=refund["cycle"],
                 transition=refund["transition"], reference=refund["reference"], amount_minor=refund["amount_minor"],
-                currency=refund["currency"], occurred_at=refund["occurred_at"], context=refund["context"])
+                currency=refund["currency"], occurred_at=refund["occurred_at"], context=refund["context"],
+                allocation=key)
     except _NoDocument:
         return False
     except HTTPException as exc:
@@ -723,25 +1290,32 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, *, recorded:
             raise
         log.error("Invoice %s refused refund %s (%s %s): %s", entity_id, refund["refund_id"],
                   refund["transition"], refund["cycle"], exc.detail)
-        return False
+        return None if named_refusal(exc) else False
     await session.execute(delete(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"],
-        UnmatchedRefund.transition == refund["transition"]))
+        UnmatchedRefund.transition == refund["transition"], REFUND_OPEN))
     return True
 
 
-async def _apply_parked_refunds(session, cid, entity_id: str, reference: str, *,
+async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
                                 origin: tuple[str, str] | None = None) -> None:
-    """Apply the kept refunds of the payment *reference*, now on its document, in the
-    order Stripe reported them: those delivered for this company and this document
-    only, or for the *origin* company and document the payment was delivered for
-    when a person recorded it on another invoice. One the document still refuses
-    stays kept: one Stripe made after the payment stopped being linked to it, for good."""
+    """Apply the kept refunds of the payment or share with the allocation *key*, now on
+    its document, in the order Stripe reported them: those delivered for this company
+    and this document only, or for the *origin* company and document the payment was
+    delivered for when a person recorded it on another invoice. One the document still
+    refuses stays kept: one Stripe made after the payment stopped being linked to it,
+    for good. A share of a split payment with no invoice of its own (what Stripe left
+    on the customer's balance) takes none: a refund naming no invoice waits for a
+    person to apply it (``apply_unmatched_refund``)."""
     former_company, document = origin or (str(cid), entity_id)
+    document = document or ""  # a payment adopted without an invoice keeps its refunds under ""
+    if key != receipt_of(key) and not document:
+        return
     recorded = origin is not None
-    query = select(UnmatchedRefund).where(UnmatchedRefund.reference == reference,
+    query = select(UnmatchedRefund).where(UnmatchedRefund.reference == receipt_of(key),
                                           UnmatchedRefund.former_company == former_company,
-                                          UnmatchedRefund.document == document)
+                                          UnmatchedRefund.document == document,
+                                          UnmatchedRefund.applied_document.is_(None), REFUND_OPEN)
     parked = (await session.scalars(query.order_by(
         UnmatchedRefund.occurred_at.asc().nulls_last(), UnmatchedRefund.refund_id, UnmatchedRefund.cycle,
         UnmatchedRefund.transition))).all()
@@ -749,83 +1323,249 @@ async def _apply_parked_refunds(session, cid, entity_id: str, reference: str, *,
         await _apply_refund(session, cid, entity_id, {
             "refund_id": p.refund_id, "cycle": p.cycle, "transition": p.transition, "reference": p.reference,
             "amount_minor": p.amount_minor, "currency": p.currency, "occurred_at": p.occurred_at,
-            "context": p.context}, recorded=recorded)
+            "context": p.context}, key, recorded=recorded)
 
 
 @_on_invoices
+@_again_when_moved
 async def receive_refund(payload: dict) -> bool:
     """Apply a change to a refund of an online payment delivered by Celerp Connect
     (``record_stripe_refund``), or keep it with the unmatched payments, whole, when it
     cannot be applied yet: the company, invoice or payment is not there, or the
     invoice refuses it. A kept refund applies when its payment is recorded on its
     invoice (``receive_payment``). True once applied or kept (Cloud is then told it
-    arrived), False for a delivery that names no refund. Raises when nothing could be
-    recorded, so Cloud delivers it again. Recording the same change twice changes
-    nothing."""
+    arrived), False for a delivery that names no refund, or for a reversal the invoice
+    cannot take back yet: one refused for a reason a person can clear (a period lock
+    over the day), or of a kept refund a person applied (it waits beside the refund,
+    which can no longer be applied elsewhere). Such a reversal is kept and Cloud
+    delivers it again. Raises when nothing could be recorded, so
+    Cloud delivers it again. Recording the same change twice changes nothing."""
     from celerp_docs.routes_payments import REFUND_TRANSITIONS
-    company_id, entity_id, reference, refund_id, transition = (
-        str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference", "refund_id", "transition"))
-    amount_minor, cycle = payload.get("amount_minor"), payload.get("cycle")
-    if not (company_id and entity_id and reference and refund_id and transition in REFUND_TRANSITIONS
-            and _counted(amount_minor) and _counted(cycle)):
+    named = _delivered_for(payload)
+    refund_id, transition = (str(payload.get(k) or "") for k in ("refund_id", "transition")) if named else ("", "")
+    amount_minor, cycle = (payload.get("amount_minor"), payload.get("cycle")) if named else (None, None)
+    if not (named and refund_id and transition in REFUND_TRANSITIONS and _counted(amount_minor) and _counted(cycle, INTEGER_MAX)):
         return False
+    company_id, entity_id, reference = named
+    key = reference
+    if "shares" in payload:
+        # A refund of a split payment goes to the share of the invoice its Stripe credit note
+        # names, wherever that share is held; with none it is kept until a person applies it.
+        from celerp_docs.doc_service import stripe_invoice_doc
+        if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
+            return False
+        invoice = payload.get("stripe_invoice")
+        named_share = isinstance(invoice, str) and invoice.startswith("in_")
+        entity_id = stripe_invoice_doc(invoice) if named_share else ""
+        key = _share_key(reference, invoice) if named_share else reference
     refund = {"refund_id": refund_id, "cycle": cycle, "transition": transition, "reference": reference,
               "amount_minor": amount_minor, "currency": str(payload.get("currency") or "USD").upper(),
               "occurred_at": _instant(payload.get("occurred_at")), "context": payload.get("context")}
     cid = _company(company_id)
+    # A refund naming no invoice is one cycle kept with the unmatched refunds once it arrived:
+    # every later delivery of it is followed against that cycle (_follow_kept_refund).
+    unnamed = not entity_id and "shares" in payload
+    taken = False
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        if transition == "reversed" and (applied := await refund_applied_on(session, refund_id, cycle, reference)):
+            # A failure takes back the refund where Stripe's delivery applied it, whatever
+            # invoice (or none) this delivery names now.
+            company_id, entity_id, key = str(applied[0]), applied[1], applied[2]
+            cid, unnamed = applied[0], False
+        home = await recorded_on(session, key)
+        if home is None and key != reference and (home := await recorded_on(session, reference)) is not None:
+            key = reference  # the whole payment, kept once its company was gone, recorded by a person
         if home is not None:
-            # A person recorded the payment on another invoice: the refund goes there.
+            # A person recorded the payment (or the share) on another invoice: the refund goes there.
             await _home_uses_documents(session, home)
-            if (await _lock_recorded(session, reference, home) is not None
-                    and await _apply_refund(session, home[0], home[1], refund, recorded=True)):
-                await _apply_parked_refunds(session, home[0], home[1], reference, origin=(company_id, entity_id))
-                await session.commit()
-                return True
+        destination = await _lock_refund_destination(session, refund, home[0] if home else cid) if unnamed else None
+        if home is not None:
+            if await _lock_recorded(session, key, home) is not None:
+                if unnamed and await _cycle_kept(session, refund):
+                    if (followed := await _follow_kept_refund(session, refund, destination)) is not False:
+                        await session.commit()
+                        return followed is True
+                elif taken := await _apply_refund(session, home[0], home[1], refund, key, recorded=True):
+                    await _apply_parked_refunds(session, home[0], home[1], key, origin=(company_id, entity_id))
+                    await session.commit()
+                    return True
         else:
             # A reset waits for this lock; once it has deleted the company, the refund is kept.
             held = bool(cid and await _lock_company_of(session, cid))
-            if (await session.scalar(select(UnmatchedPayment.recorded_company).where(
-                    UnmatchedPayment.reference == reference).with_for_update(key_share=True))) is not None:
+            if any(c is not None for c in (await session.scalars(select(UnmatchedPayment.recorded_company).where(
+                    UnmatchedPayment.reference.in_(sorted({key, reference}))).order_by(UnmatchedPayment.reference)
+                    .with_for_update(key_share=True))).all()):
                 raise _Moved(reference)  # recorded on an invoice meanwhile
             await _lock_kept_refunds(session, reference)
-            if held and await _apply_refund(session, cid, entity_id, refund):
+            if unnamed and (followed := await _follow_kept_refund(session, refund, destination)) is not False:
+                await session.commit()
+                return followed is True
+            if held and entity_id and (taken := await _apply_refund(session, cid, entity_id, refund, key)):
                 # A reversal that arrived before its refund was applied follows it now.
-                await _apply_parked_refunds(session, cid, entity_id, reference)
+                await _apply_parked_refunds(session, cid, entity_id, key)
                 await session.commit()
                 return True
         # Kept under the same locks, so a payment recorded meanwhile cannot miss it.
         from sqlalchemy.dialects.postgresql import insert
         await session.execute(insert(UnmatchedRefund).values(
             **refund, former_company=company_id, document=entity_id).on_conflict_do_nothing())
+        if home is None and held and unnamed and transition == "applied":
+            await _notify_unmatched_refund(session, cid, refund)
         await session.commit()
+    # A reversal the invoice refuses for now (a period lock) is kept and delivered again, as no
+    # person can follow it; a kept refund a person can apply, so its delivery is acknowledged.
+    return not (taken is None and transition == "reversed")
+
+
+async def _lock_refund_destination(session, refund: dict, company_id) -> str | None:
+    """The company a person applied the kept refund (its refund id and cycle) to, read
+    without a lock and locked with *company_id*, the company the delivery locks next, in
+    one order, before any unmatched row (_lock_company_of): Stripe's reversal of it is taken
+    back there, refused first while that company has Documents turned off. None while it waits or was never kept."""
+    destination = await session.scalar(select(UnmatchedRefund.applied_company).where(
+        UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"],
+        UnmatchedRefund.transition == "applied"))
+    if destination is not None:
+        await _home_uses_documents(session, (uuid.UUID(destination), ""))
+        for company in sorted({destination, str(company_id) if company_id else destination}):
+            await _lock_company_of(session, company)
+    return destination
+
+
+async def _cycle_kept(session, refund: dict) -> bool:
+    """Whether a change to the refund (its refund id and cycle) is kept with the unmatched
+    refunds, waiting, applied by a person or closed."""
+    return await session.scalar(select(UnmatchedRefund.refund_id).where(
+        UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"]).limit(1)) is not None
+
+
+async def _follow_kept_refund(session, refund: dict, destination: str | None) -> bool | None:
+    """Follow a change Stripe reports to a split payment's refund that names no invoice
+    against the rows kept for the same refund and cycle, locked: one refund cycle, kept
+    and never deleted. True when nothing more waits for it: delivered before (kept,
+    applied by a person or closed), or its reversal and the refund met, which closes both
+    (a refund a person applied is taken back from that invoice first, in the company
+    *destination* the caller locked, _lock_refund_destination; raises _Moved when a person
+    applied it elsewhere meanwhile). False, nothing changed, when it must be kept: the
+    refund arriving first (a person applies it) or the reversal arriving before its
+    refund. None when the invoice cannot take the refund back yet: the reversal is kept
+    beside it, unfollowed, so the caller does not acknowledge it and it is followed when
+    delivered again, or when a person undoes the refund (unapply_unmatched_refund)."""
+    from sqlalchemy.dialects.postgresql import insert
+    cycle = (UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"])
+    rows = {r.transition: r for r in (await session.scalars(select(UnmatchedRefund).where(*cycle).order_by(
+        UnmatchedRefund.transition).with_for_update())).all()}
+    applied, reversal = rows.get("applied"), rows.get("reversed")
+    if refund["transition"] == "applied":
+        if applied is not None:
+            return True
+        if reversal is None:
+            return False
+        await session.execute(insert(UnmatchedRefund).values(
+            **refund, former_company=reversal.former_company, document=reversal.document))
+    else:
+        if reversal is not None and reversal.closed_at is not None:
+            return True
+        if applied is None:
+            return False
+        if applied.applied_company is not None and applied.applied_company != destination:
+            raise _Moved(applied.reference)
+        # The reversal is kept before the invoice is locked, the order every payment writer takes.
+        # It names the application its failure takes back (none when none stands), so
+        # refund_postings tells that undo from a person's.
+        await session.execute(insert(UnmatchedRefund).values(
+            **refund, former_company=applied.former_company, document=applied.document,
+            applications=applied.applications if applied.applied_document is not None else 0,
+        ).on_conflict_do_nothing())
+        if applied.applied_document is not None:
+            try:
+                await _person_refund(session, uuid.UUID(applied.applied_company), applied, applied.applied_document,
+                                     "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
+            except UnmatchedRefused:
+                return None
+    await _close_refund_cycle(session, refund["refund_id"], refund["cycle"])
     return True
 
 
-def _counted(value) -> bool:
-    """A whole number of at least one, as delivered (not a string or a boolean)."""
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+async def _close_refund_cycle(session, refund_id: str, cycle: int) -> None:
+    """Close the kept rows of the refund *refund_id* in *cycle* for good: its reversal and
+    the refund met, so nothing of it is given back and nothing waits."""
+    await session.execute(update(UnmatchedRefund).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle).values(
+        closed_at=datetime.now(timezone.utc), applied_document=None, applied_company=None).execution_options(synchronize_session="fetch"))
 
 
-async def _apply_release(session, cid, entity_id: str, reference: str, released_at: datetime, *,
+async def _waiting_reversal(session, kept: UnmatchedRefund) -> UnmatchedRefund | None:
+    """Stripe's reversal of the kept refund *kept* (locked by the caller) that its invoice
+    could not take back when delivered (_follow_kept_refund), or None."""
+    return await session.scalar(select(UnmatchedRefund).where(
+        UnmatchedRefund.refund_id == kept.refund_id, UnmatchedRefund.cycle == kept.cycle,
+        UnmatchedRefund.transition == "reversed", REFUND_OPEN))
+
+
+async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict) -> None:
+    """Tell the company once that a refund of a payment split over invoices names none of
+    them, so a person applies it to the invoice it gives money back on."""
+    from celerp.notifications import service as notification_service
+    params = {"reference": refund["reference"],
+              "amount": dispute_amount(refund["amount_minor"], refund["currency"])}
+    await notification_service.notify_once(
+        session, cid, "accounting", t("notice.refund_unmatched.title", "en", **params),
+        t("notice.refund_unmatched.body", "en", **params), action_url="/settings/payments",
+        i18n={"title": "notice.refund_unmatched.title", "body": "notice.refund_unmatched.body", "params": params})
+
+
+def _counted(value, most: int = BIGINTEGER_MAX) -> bool:
+    """A whole number from one to *most* (by default the largest a BigInteger column
+    stores), as delivered (not a string or a boolean)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most
+
+
+async def _apply_release(session, cid, entity_id: str, key: str, released_at: datetime, *,
                          origin: tuple[str, str] | None = None) -> bool:
-    """Record that the payment *reference* on the document is no longer linked to
-    Stripe, then apply its kept refunds Stripe made before that, whenever they
-    arrived (``_apply_parked_refunds``). False when the document or the payment is
-    not there."""
+    """Record that the payment or share with the allocation *key* on the document is no
+    longer linked to Stripe, then apply its kept refunds Stripe made before that,
+    whenever they arrived (``_apply_parked_refunds``). False when the document or the
+    payment is not there."""
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_release
     row = (await lock_projections(session, cid, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
         return False
-    if not await record_stripe_release(session, cid, row, reference=reference, released_at=released_at):
+    if not await record_stripe_release(session, cid, row, reference=receipt_of(key), allocation=key,
+                                       released_at=released_at):
         return False
-    await _apply_parked_refunds(session, cid, entity_id, reference, origin=origin)
+    await _apply_parked_refunds(session, cid, entity_id, key, origin=origin)
     return True
 
 
+async def _release_split(cid: uuid.UUID | None, reference: str, released_at: datetime) -> None:
+    """A split payment no longer linked to Stripe: released on every part of it where it is
+    now (receipt_holdings): each kept among the unmatched payments, the whole payment kept
+    once its company was gone too, and every invoice holding a part, the one Stripe
+    delivered it for or the one a person recorded it on, in whichever company they recorded
+    it, one company per transaction."""
+    from sqlalchemy import update
+    async with _own_session() as session:
+        companies = {h.company for h in (await receipt_holdings(session, reference, cid)).values() if h.company}
+    for company in sorted(companies | ({cid} if cid else set()), key=str) or [None]:
+        async with _own_session() as session:
+            if company != cid:
+                await _home_uses_documents(session, (company, ""))
+            held = bool(company) and await _lock_company_of(session, company)
+            rows = await _lock_receipt(session, reference)
+            await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.reference.in_(sorted(rows))).values(
+                released_at=func.coalesce(UnmatchedPayment.released_at, released_at)))
+            await _lock_kept_refunds(session, reference)
+            if held:
+                for key, h in sorted((await receipt_holdings(session, reference, cid)).items()):
+                    if h.company == company and h.document:
+                        await _apply_release(session, company, h.document, key, released_at, origin=h.origin)
+            await session.commit()
+
+
 @_on_invoices
+@_again_when_moved
 async def receive_release(payload: dict) -> bool:
     """Record that an online payment delivered by Celerp Connect is no longer linked to
     Stripe (Stripe was disconnected): on its invoice (``record_stripe_release``), or on
@@ -835,13 +1575,19 @@ async def receive_release(payload: dict) -> bool:
     yet, so Cloud delivers it again after the payment. Recording it twice changes
     nothing."""
     from sqlalchemy import update
-    company_id, entity_id, reference = (str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference"))
-    released_at = _instant(payload.get("released_at"))
-    if not (company_id and entity_id and reference and released_at):
+    named = _delivered_for(payload)
+    released_at = _instant(payload.get("released_at")) if named else None
+    if not (named and released_at):
         return False
+    company_id, entity_id, reference = named
     cid = _company(company_id)
+    if "shares" in payload:
+        if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
+            return False
+        await _release_split(cid, reference, released_at)
+        return True
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
         held = bool(await _lock_company_of(session, home[0]) if home else cid and await _lock_company_of(session, cid))
@@ -861,7 +1607,7 @@ async def receive_release(payload: dict) -> bool:
                                      origin=(company_id, entity_id))
             recorded = True
         else:
-            recorded = kept is not None or (held and await _apply_release(session, cid, entity_id, reference,
+            recorded = kept is not None or (held and bool(entity_id) and await _apply_release(session, cid, entity_id, reference,
                                                                           released_at))
         await session.commit()
     return recorded
@@ -871,7 +1617,7 @@ async def unmatched_refunds(session) -> list[UnmatchedRefund]:
     """Every refund of an online payment kept until its payment is on its invoice,
     newest first."""
     return list((await session.scalars(
-        select(UnmatchedRefund).order_by(UnmatchedRefund.received_at.desc()))).all())
+        select(UnmatchedRefund).where(REFUND_OPEN).order_by(UnmatchedRefund.received_at.desc()))).all())
 
 
 async def unmatched_payments(session) -> list[UnmatchedPayment]:
@@ -884,11 +1630,14 @@ async def unmatched_payments(session) -> list[UnmatchedPayment]:
 
 class UnmatchedRefused(Exception):
     """Why an unmatched payment cannot be recorded on the chosen invoice: the *reason*
-    names the message ``pay.unmatched_refused_<reason>``."""
+    names the message ``pay.unmatched_refused_<reason>``; *detail* is the refusal the invoice
+    answered with when it names its own way out (named_refusal), which the person reads
+    instead, else None."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, detail: dict | None = None):
         super().__init__(reason)
         self.reason = reason
+        self.detail = detail
 
 
 async def unmatched_payment(session, reference: str) -> UnmatchedPayment | None:
@@ -901,13 +1650,31 @@ def unmatched_amount(payment: UnmatchedPayment) -> Decimal:
     return from_stripe_amount(payment.amount_minor, payment.currency)
 
 
+async def _made_to_other(session, former_company: str | None, company_id, gone=None) -> bool:
+    """Whether the payment was made to a company other than *company_id* that still exists
+    (*gone*, a company being deleted, no longer counts): its people record and apply it."""
+    from celerp.models.company import Company
+    owner = _company(former_company)
+    return (owner is not None and owner not in (_company(str(company_id)), _company(str(gone)))
+            and await session.get(Company, owner) is not None)
+
+
 async def refuse_other_company(session, payment: UnmatchedPayment, company_id: uuid.UUID) -> None:
     """UnmatchedRefused when *payment* was made to a company other than *company_id*
     that still exists: it is recorded there, by someone working in that company."""
-    from celerp.models.company import Company
-    owner = _company(payment.former_company)
-    if owner is not None and owner != company_id and await session.get(Company, owner) is not None:
+    if await _made_to_other(session, payment.former_company, company_id):
         raise UnmatchedRefused("other_company")
+
+
+async def refuse_in_opening(session, company_id: uuid.UUID, paid_at: datetime) -> None:
+    """UnmatchedRefused("paid_in_opening") when *paid_at* is on or before the company's
+    opening balance date: the opening balances hold it already, as they hold Stripe's
+    balance (first_sync.settled_from), so recording it would count it twice. Checked by
+    record_stripe_payment, which every door posting a Stripe payment goes through, and
+    on a day a person sets (set_unmatched_paid_date)."""
+    from celerp.connectors.first_sync import settled_from
+    if (cut := await settled_from(session, company_id, None)) is not None and paid_at < cut:
+        raise UnmatchedRefused("paid_in_opening")
 
 
 async def record_unmatched_payment(session, company_id: uuid.UUID, reference: str, entity_id: str) -> None:
@@ -918,7 +1685,10 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     in the caller's transaction; every later delivery of it, its refunds and its
     release goes to this invoice. Raises UnmatchedRefused, with nothing recorded,
     when the payment is no longer on the list, belongs to another company that still
-    exists, or the invoice cannot take it whole. Recording it on the same invoice
+    exists, carries no time it was paid (the day it counts from is never the day it
+    arrived; a person sets it first, ``set_unmatched_paid_date``), or the invoice
+    cannot take it whole, or was paid on or before the opening balance date
+    (``refuse_in_opening``). Recording it on the same invoice
     twice changes nothing. Deleting the payment from the invoice puts it back
     (``return_unmatched``)."""
     from fastapi import HTTPException
@@ -935,6 +1705,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
             return
         raise UnmatchedRefused("gone")
     await refuse_other_company(session, kept, company_id)
+    if kept.paid_at is None:
+        raise UnmatchedRefused("no_paid_time")
     await _lock_kept_refunds(session, reference)
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
@@ -944,16 +1716,18 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         raise UnmatchedRefused(reason)
     try:
         books = await payment_books(session, company_id, state)
-        await record_stripe_payment(session, company_id, entity_id, state, reference=reference,
+        await record_stripe_payment(session, company_id, entity_id, state, reference=receipt_of(reference),
                                     amount_minor=kept.amount_minor, currency=kept.currency,
-                                    paid_at=kept.paid_at or kept.received_at, context=books, managed=True,
-                                    idempotency_key=f"{reference}:{uuid.uuid4().hex}")
+                                    paid_at=kept.paid_at, context=books, managed=True,
+                                    allocation=reference, idempotency_key=f"{reference}:{uuid.uuid4().hex}")
     except (ValueError, HTTPException) as exc:
         if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):
             raise
         log.error("Invoice %s refused unmatched payment %s: %s", entity_id, reference,
                   getattr(exc, "detail", exc))
-        raise UnmatchedRefused("refused") from None
+        detail = getattr(exc, "detail", None)
+        raise UnmatchedRefused(detail.get("reason") or "refused" if isinstance(detail, dict)
+                               else "refused", named_refusal(exc)) from None
     kept.recorded_company, kept.recorded_document = str(company_id), entity_id
     await session.flush()
     origin = (kept.former_company, kept.document)
@@ -961,6 +1735,287 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         await _apply_parked_refunds(session, company_id, entity_id, reference, origin=origin)
     else:
         await _apply_release(session, company_id, entity_id, reference, kept.released_at, origin=origin)
+
+
+async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str, paid_on: date | None,
+                                  user_id: str) -> None:
+    """Set the day the unmatched payment *reference* was paid, for one Stripe never
+    dated: the start of *paid_on* in the business timezone of *company_id*, which
+    recording it from there books it in, set by *user_id*. None clears a day a person
+    set. The list shows the day as a person's, and a time Stripe reports later
+    replaces it (_allocate). Raises UnmatchedRefused, with nothing changed, when the
+    payment is no longer on the list, belongs to another company that still exists,
+    carries a time Stripe reported ("paid_time_reported"), or *paid_on* is after today
+    there ("paid_in_future") or on or before the opening balance date ("paid_in_opening")."""
+    from celerp.services.business_time import company_timezone
+    if not await _lock_company_of(session, company_id):
+        raise UnmatchedRefused("gone")
+    kept = await session.scalar(select(UnmatchedPayment).where(
+        UnmatchedPayment.reference == reference).with_for_update())
+    if kept is None or kept.recorded_company is not None:
+        raise UnmatchedRefused("gone")
+    await refuse_other_company(session, kept, company_id)
+    if kept.paid_at is not None and kept.paid_at_set_by is None:
+        raise UnmatchedRefused("paid_time_reported")
+    if paid_on is None:
+        kept.paid_at = kept.paid_at_set_by = None
+        return
+    zone = await company_timezone(session, company_id)
+    if paid_on > datetime.now(timezone.utc).astimezone(zone).date():
+        raise UnmatchedRefused("paid_in_future")
+    paid_at = datetime.combine(paid_on, time(), zone)
+    await refuse_in_opening(session, company_id, paid_at)
+    kept.paid_at, kept.paid_at_set_by = paid_at, str(user_id)
+
+
+def _person_refund_id(refund_id: str, application: int, allocation: str) -> str:
+    """The refund id the part of a person's *application*-th application of the kept
+    refund *refund_id* given back from the payment entry holding *allocation*
+    (``allocation_of``) is recorded under on an invoice, so undoing it and applying it
+    again (on the same invoice or another) are entries of their own, and each part of
+    the payment the invoice holds gives back its own piece."""
+    return f"{refund_id}:person:{application}:{allocation}"
+
+
+@dataclass(frozen=True)
+class RefundPosting:
+    """One journal entry a change to a Stripe refund posted: its ledger name (*key*,
+    stripe_refund_key), the entry, the cycle and its own transition, and for a person's
+    application of a kept refund (_person_refund_id) the application and the part of the
+    payment it gave back from; None for both when Stripe's delivery posted it."""
+    key: str
+    entry_id: str
+    cycle: int
+    transition: str
+    application: int | None
+    allocation: str | None
+
+
+_REFUND_EVENTS = ("doc.payment.refunded", "doc.payment.refund_reversed")
+
+
+async def _entry_of_refund_event(session, event):
+    """The journal entry the refund event *event* (one of _REFUND_EVENTS) posted, by its
+    creation key: the first variant of the refund's entry key (unminted_payment_key) created
+    after the event; None when it posted none."""
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.services.je_keys import je_idempotency_key
+    data = event.data or {}
+    base = f"{event.event_type.removeprefix('doc.')}:refund_{data.get('payment_index')}_{data.get('refund_number')}"
+    for n in itertools.count():
+        entry = await find_event_by_idempotency(
+            session, event.company_id, je_idempotency_key(event.entity_id, f"{base}~{n}" if n else base, "c"))
+        if entry is None or entry.id > event.id:
+            return entry
+
+
+async def refund_postings(session, company_id, refund_id: str, transition: str) -> list[RefundPosting]:
+    """The journal entries of *company_id* that hold Stripe's refund *refund_id* now, for
+    one of its provider transitions in any cycle: "applied", the money it gives back (what
+    Stripe's delivery applied and each piece of a person's application still standing; an
+    application a person undid is gone with its undo); "reversed", what its failure took
+    back (Stripe's reversal, and the undo of the person's application standing when the
+    failure arrived, which the reversal's kept row names, _follow_kept_refund). Every
+    reader of a refund's postings reads them here.
+
+    An entry is found by the source key it carries; one the released build posted carries
+    none (an upgraded or restored company keeps it so), and is found from its refund event
+    instead (_entry_of_refund_event)."""
+    from celerp.models.ledger import SOURCE_KEY, LedgerEntry, ledger_field
+    prefix, key = f"stripe-refund:{refund_id}:", ledger_field(SOURCE_KEY)
+    rows = (await session.execute(select(LedgerEntry.id, key, LedgerEntry.entity_id).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+        key.startswith(prefix, autoescape=True)))).all()
+    keyed = {source_key for _id, source_key, _entry in rows}
+    for event in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type.in_(_REFUND_EVENTS),
+            LedgerEntry.idempotency_key.startswith(prefix, autoescape=True)))).scalars():
+        if event.idempotency_key not in keyed and (entry := await _entry_of_refund_event(session, event)):
+            rows.append((entry.id, event.idempotency_key, entry.entity_id))
+    postings = []
+    for _id, source_key, entry_id in sorted(rows):
+        *head, cycle, own = source_key[len(prefix):].rsplit(":", 2)
+        application = allocation = None
+        if head:  # person:{application}:{allocation}
+            number, allocation = head[0].removeprefix("person:").split(":", 1)
+            application = int(number)
+        postings.append(RefundPosting(source_key, entry_id, int(cycle), own, application, allocation))
+    failed = dict((await session.execute(select(UnmatchedRefund.cycle, UnmatchedRefund.applications).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.transition == "reversed"))).all())
+    undone = {(p.cycle, p.application) for p in postings
+              if p.application is not None and p.transition == "reversed" and failed.get(p.cycle) != p.application}
+    if transition == "applied":
+        return [p for p in postings if p.transition == "applied" and (p.cycle, p.application) not in undone]
+    return [p for p in postings if p.transition == "reversed" and (p.cycle, p.application) not in undone]
+
+
+async def refund_applied_on(session, refund_id: str, cycle: int,
+                            reference: str) -> tuple[uuid.UUID, str, str] | None:
+    """Where Stripe's delivery applied the refund *refund_id* of the payment *reference* in
+    *cycle*: (company, document, allocation of the payment entry it gave back from), read
+    from the refund event under its ledger name (stripe_refund_key), or None when no
+    delivery applied it (kept, applied by a person, or not yet arrived). Its failure is
+    taken back there, whatever a later delivery names."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+    entry = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.idempotency_key == stripe_refund_key(refund_id, cycle, "applied"),
+        LedgerEntry.event_type == "doc.payment.refunded").order_by(LedgerEntry.id))).scalars().first()
+    if entry is None or (entry.data or {}).get("reference") != reference:
+        return None
+    row = await session.get(Projection, {"company_id": entry.company_id, "entity_id": entry.entity_id})
+    index = (entry.data or {}).get("payment_index")
+    payment = next((p for p in ((row.state or {}).get("payments") or []) if p.get("index") == index), None) if row else None
+    if payment is None:
+        return None
+    return entry.company_id, entry.entity_id, allocation_of(payment) or reference
+
+
+async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
+                                transition: str) -> list[tuple[str, int]] | None:
+    """The (allocation, amount) pieces the kept refund gives back from (or, "reversed",
+    takes back from) the parts of its payment the invoice *row* holds: applied, each live
+    part in turn up to what is left of it to give back; reversed, each piece the person's
+    current application recorded. None when the parts cannot give the whole refund back
+    in amounts Stripe can hold, or nothing was recorded to take back."""
+    from celerp.events.engine import find_event_by_idempotency
+    held = [p for p in (row.state or {}).get("payments", [])
+            if p.get("reference") == kept.reference and p.get("method") == ONLINE_METHOD and p.get("status") != "deleted"]
+    allocations = list(dict.fromkeys(allocation_of(p) for p in held))
+    if transition == "reversed":
+        pieces = []
+        for posting in await refund_postings(session, company_id, kept.refund_id, "applied"):
+            if (posting.cycle, posting.application) == (kept.cycle, kept.applications) and posting.allocation in allocations:
+                applied = await find_event_by_idempotency(session, company_id, posting.key)
+                pieces.append((posting.allocation, to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
+        return pieces or None
+    left, pieces = from_stripe_amount(kept.amount_minor, kept.currency), []
+    for allocation in allocations:
+        part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
+        room = min(left, refundable(part, kept.currency)) if part is not None and left > 0 else 0
+        if room > 0:
+            try:
+                pieces.append((allocation, to_stripe_amount(room, kept.currency)))
+            except ValueError:
+                return None
+            left -= room
+    return pieces if left == 0 and pieces else None
+
+
+async def _kept_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> UnmatchedRefund:
+    """The kept refund (*refund_id*, *cycle*) of a payment made to *company_id*, locked in
+    every payment writer's order (company, kept refunds), or UnmatchedRefused: "gone"
+    when it no longer waits, "other_company" when another company that still exists
+    received its payment."""
+    if not await _lock_company_of(session, company_id):
+        raise UnmatchedRefused("gone")
+    await session.execute(select(UnmatchedRefund.refund_id).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
+        UnmatchedRefund.transition == "applied").with_for_update())
+    return await unmatched_refund(session, company_id, refund_id, cycle)
+
+
+async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> UnmatchedRefund:
+    """The kept refund (*refund_id*, *cycle*) a person of *company_id* can apply, read
+    without a lock, or UnmatchedRefused as ``_kept_refund`` names it."""
+    kept = await session.scalar(select(UnmatchedRefund).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
+        UnmatchedRefund.transition == "applied", REFUND_OPEN))
+    if kept is None:
+        raise UnmatchedRefused("gone")
+    if kept.applied_company is not None and kept.applied_company != str(company_id):
+        raise UnmatchedRefused("other_company")  # applied in another company, which still exists
+    if await _made_to_other(session, kept.former_company, company_id):
+        raise UnmatchedRefused("other_company")
+    return kept
+
+
+async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, entity_id: str,
+                         transition: str, occurred_at: datetime | None) -> None:
+    """Give the kept refund's money back on (or, "reversed", take it back from) the
+    invoice *entity_id* under the person's current application, from each part of its
+    payment the invoice holds in turn (_person_refund_pieces), on the books each part was
+    recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
+    "refund_refused" with nothing changed when the invoice is gone or cannot take it (with the
+    invoice's own refusal when it names a way out, a period lock over the date)."""
+    from fastapi import HTTPException
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
+    row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
+    if row is None or row.entity_type != "doc":
+        raise UnmatchedRefused("missing")
+    pieces = await _person_refund_pieces(session, company_id, row, kept, transition)
+    if pieces is None:
+        log.error("Invoice %s cannot take kept refund %s (%s) from the parts of its payment it holds",
+                  entity_id, kept.refund_id, transition)
+        raise UnmatchedRefused("refund_refused")
+    try:
+        async with session.begin_nested():
+            for allocation, amount_minor in pieces:
+                await record_stripe_refund(
+                    session, company_id, row, refund_id=_person_refund_id(kept.refund_id, kept.applications, allocation),
+                    cycle=kept.cycle, transition=transition, reference=kept.reference,
+                    amount_minor=amount_minor, currency=kept.currency, occurred_at=occurred_at,
+                    context=await recorded_payment_books(session, company_id, row, kept.reference, allocation),
+                    allocation=allocation)
+    except HTTPException as exc:
+        if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+            raise
+        log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
+        raise UnmatchedRefused("refund_refused", named_refusal(exc)) from None
+
+
+async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int,
+                                 entity_id: str) -> None:
+    """Apply the kept refund (*refund_id*, *cycle*) to the invoice *entity_id* a person
+    chose, one holding its payment, in the caller's transaction: Stripe named no
+    invoice for it (a refund of a payment split over several invoices with no credit
+    note). Applied to another invoice before, it moves (undone there first). It stays
+    with the unmatched refunds, named applied, so a person can undo it
+    (``unapply_unmatched_refund``); a reversal Stripe reports of it follows it. Applying
+    it to the invoice holding it changes nothing. UnmatchedRefused, nothing changed,
+    when it no longer waits, belongs to another company, or the invoice is gone, does
+    not hold its payment ("not_held") or cannot take it, or Stripe reported it failed
+    ("reversed": the reversal waits to take it back from where it is applied)."""
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.routes import holds_online_payment
+    kept = await _kept_refund(session, company_id, refund_id, cycle)
+    if kept.applied_document == entity_id:
+        return
+    if await _waiting_reversal(session, kept) is not None:
+        raise UnmatchedRefused("reversed")
+    row = (await lock_projections(session, company_id, sorted({entity_id, kept.applied_document} - {None}))).get(entity_id)
+    if row is None or row.entity_type != "doc":
+        raise UnmatchedRefused("missing")
+    if not holds_online_payment(row.state or {}, kept.reference):
+        raise UnmatchedRefused("not_held")
+    if kept.applied_document is not None:
+        await unapply_unmatched_refund(session, company_id, refund_id, cycle)
+    kept.applications += 1
+    await _person_refund(session, company_id, kept, entity_id, "applied", kept.occurred_at)
+    kept.applied_document, kept.applied_company = entity_id, str(company_id)
+    await session.flush()
+
+
+async def unapply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> None:
+    """Undo a person's application of the kept refund (*refund_id*, *cycle*): the money
+    is taken back from the invoice it was applied to, which shows both in its history,
+    and the refund waits with the unmatched refunds again. With Stripe's reversal of it
+    waiting (_waiting_reversal), the undo is that reversal, on its day: the refund's cycle
+    closes for good. Undoing one that waits changes nothing. UnmatchedRefused, nothing
+    changed, when it is gone, belongs to another company, or the invoice can no longer
+    take the undo."""
+    kept = await _kept_refund(session, company_id, refund_id, cycle)
+    if kept.applied_document is None:
+        return
+    reversal = await _waiting_reversal(session, kept)
+    await _person_refund(session, company_id, kept, kept.applied_document, "reversed",
+                         (reversal and reversal.occurred_at) or datetime.now(timezone.utc))
+    if reversal is not None:
+        await _close_refund_cycle(session, refund_id, cycle)
+    else:
+        kept.applied_document = kept.applied_company = None
+    await session.flush()
 
 
 async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
@@ -971,17 +2026,50 @@ async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
         UnmatchedPayment.recorded_document == entity_id))).all())
 
 
+async def returnable_payments(session, company_id, entity_id: str, payments: list[dict]) -> set[int]:
+    """Indexes of the payments on the document *entity_id* that deleting puts back with
+    the unmatched payments (return_unmatched): a person recorded it there from them
+    (recorded_unmatched) and nothing has followed on it since (unfollowed_payments).
+    The one reading of this, for deleting a payment, the document's Stripe-held changes
+    and what the document shows."""
+    recorded = await recorded_unmatched(session, company_id, entity_id)
+    return await unfollowed_payments(session, company_id, entity_id,
+                                     [p for p in payments if allocation_of(p) in recorded])
+
+
+async def unfollowed_payments(session, company_id, entity_id: str, payments: list[dict]) -> set[int]:
+    """Indexes of the *payments* on the document *entity_id* nothing has followed on: no
+    refund, no step of a card dispute, and no online fee posted for it on the document.
+    Once anything has, the books hold what followed on the payment, so taking it off the
+    document would leave that behind with no payment under it: Stripe gives the money
+    back, never a deletion. The one reading of this, for a person deleting a payment they
+    recorded (returnable_payments) and for Stripe detaching a share (_receive_split)."""
+    from celerp.models.ledger import LedgerEntry
+    open_ = [p for p in payments if not p.get("refunded") and not p.get("disputes")]
+    if not open_:
+        return set()
+    fees = set((await session.scalars(select(LedgerEntry.metadata_["reference"].as_string()).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.entity_id.startswith(f"je:auto:{entity_id}:online-fees:", autoescape=True)))).all())
+    return {p.get("index") for p in open_ if p.get("reference") not in fees}
+
+
 async def lock_recorded_unmatched(session, company_id, entity_id: str | None = None) -> None:
     """Lock the company, then the payments a person recorded from the unmatched payments
-    on its documents (on the document *entity_id* when given), before a caller locks
-    the documents to delete one of their payments (``return_unmatched``) or the company
-    (``unrecord_company``): the order every writer of a payment takes (_lock_company_of)."""
+    on its documents and the kept refunds a person applied to them (on the document
+    *entity_id* when given), before a caller locks the documents to delete one of their
+    payments (``return_unmatched``) or the company (``unrecord_company``): the order every
+    writer of a payment takes (_lock_company_of)."""
     await _lock_company_of(session, company_id)
     recorded = UnmatchedPayment.recorded_company == str(company_id)
+    applied = UnmatchedRefund.applied_company == str(company_id)
     if entity_id is not None:
         recorded &= UnmatchedPayment.recorded_document == entity_id
+        applied &= UnmatchedRefund.applied_document == entity_id
     await session.execute(select(UnmatchedPayment.reference).where(recorded)
                           .order_by(UnmatchedPayment.reference).with_for_update())
+    await session.execute(select(UnmatchedRefund.refund_id).where(applied).order_by(
+        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
 
 
 async def return_unmatched(session, company_id, entity_id: str, reference: str | None) -> None:
@@ -997,11 +2085,123 @@ async def return_unmatched(session, company_id, entity_id: str, reference: str |
 
 
 async def unrecord_company(session, company_id) -> None:
-    """Put back on the unmatched list every payment a person recorded on an invoice of
-    the company being reset, in the reset's transaction: the invoice is gone."""
-    from sqlalchemy import update
-    await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.recorded_company == str(company_id))
-                          .values(recorded_company=None, recorded_document=None))
+    """The company is being reset: every payment a person recorded on one of its invoices,
+    and every kept refund a person applied to one, follows the posting to the live
+    invoice of another company whose books hold it (a copy restored from a backup,
+    _relink_held), else goes back on the unmatched list, waiting, in the reset's
+    transaction, which locked them first (``lock_recorded_unmatched``)."""
+    recorded = (await session.scalars(select(UnmatchedPayment).where(
+        UnmatchedPayment.recorded_company == str(company_id)).order_by(UnmatchedPayment.reference)
+        .with_for_update())).all()
+    applied = (await session.scalars(select(UnmatchedRefund).where(
+        UnmatchedRefund.applied_company == str(company_id)).order_by(
+        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())).all()
+    for payment in recorded:
+        payment.recorded_company = payment.recorded_document = None
+    for kept in applied:
+        kept.applied_company = kept.applied_document = None
+    others = await _live_companies(session, exclude=company_id)
+    await _relink_held(session, recorded, applied,
+                       await _recorded_holders(session, {p.reference for p in recorded}, others),
+                       await _applied_holders(session, {k.refund_id for k in applied}, others),
+                       gone=company_id)
+
+
+async def relink_restored(session, company_id) -> None:
+    """The company was just restored from a backup: each waiting payment a person
+    recorded, and each waiting kept refund a person applied, that one of its invoices
+    holds is named recorded or applied there (_relink_held), so recording or applying it
+    again never posts it twice and a later delivery or reversal follows it. Its own
+    transaction, committed here, locked in every payment writer's order (the company,
+    unmatched payments, kept refunds) before anything is read."""
+    if not await _lock_company_of(session, company_id):
+        return
+    waiting = set((await session.scalars(select(UnmatchedRefund.refund_id).where(
+        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN))).all())
+    recorded = await _recorded_holders(session, None, [company_id])
+    applied = await _applied_holders(session, waiting, [company_id])
+    payments = (await session.scalars(select(UnmatchedPayment).where(
+        UnmatchedPayment.reference.in_(sorted(recorded)), UnmatchedPayment.recorded_company.is_(None))
+        .order_by(UnmatchedPayment.reference).with_for_update())).all() if recorded else []
+    kept = (await session.scalars(select(UnmatchedRefund).where(
+        func.row(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).in_(sorted(applied)),
+        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN)
+        .order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).with_for_update())).all() if applied else []
+    await _relink_held(session, payments, kept, recorded, applied)
+    await session.commit()
+
+
+async def _relink_held(session, payments, kept, recorded: dict, applied: dict, gone=None) -> None:
+    """Name each of the locked waiting *payments* recorded, and each of the *kept* refunds
+    applied, on the invoice that holds it (*recorded*, *applied*: _recorded_holders,
+    _applied_holders), when the company holding it is one whose people may record or
+    apply it (_made_to_other). A refund names the application that invoice holds, so a
+    person's undo and Stripe's reversal take back that posting."""
+    for payment in payments:
+        home = recorded.get(payment.reference)
+        if home is not None and not await _made_to_other(session, payment.former_company, home[0], gone):
+            payment.recorded_company, payment.recorded_document = str(home[0]), home[1]
+    for refund in kept:
+        home = applied.get((refund.refund_id, refund.cycle))
+        if home is not None and not await _made_to_other(session, refund.former_company, home[0], gone):
+            refund.applied_company, refund.applied_document, refund.applications = str(home[0]), home[1], home[2]
+    await session.flush()
+
+
+async def _live_companies(session, *, exclude=None) -> list[uuid.UUID]:
+    """The live companies but *exclude* (one being deleted), oldest first: the copy a
+    holding is read from when several companies hold it."""
+    from celerp.models.company import Company
+    return list((await session.scalars(select(Company.id).where(Company.id != exclude).order_by(
+        Company.created_at, Company.id) if exclude is not None else select(Company.id).order_by(
+        Company.created_at, Company.id))).all())
+
+
+async def _recorded_holders(session, references: set[str] | None,
+                            companies: list) -> dict[str, tuple[uuid.UUID, str]]:
+    """The invoice holding each part of an online payment (allocation_of) among
+    *references* (None: every part they hold) in the first of *companies* (oldest
+    first) that holds it: its company and document."""
+    from sqlalchemy import cast, or_
+    from sqlalchemy.dialects.postgresql import JSONB
+    from celerp.models.projections import Projection
+    if references is not None and not references or not companies:
+        return {}
+    payments = cast(Projection.state["payments"], JSONB)
+    held = (payments.contains([{"method": ONLINE_METHOD}]) if references is None else
+            or_(*(payments.contains([{"reference": r}]) for r in sorted({receipt_of(r) for r in references}))))
+    rows = (await session.execute(select(Projection.company_id, Projection.entity_id, Projection.state).where(
+        Projection.entity_type == "doc", Projection.company_id.in_(companies), held)
+        .order_by(Projection.entity_id))).all()
+    rank = {c: n for n, c in enumerate(companies)}
+    found: dict[str, tuple[uuid.UUID, str]] = {}
+    for company_id, entity_id, state in sorted(rows, key=lambda r: rank[r[0]]):
+        for part in {allocation_of(p) for p in (state or {}).get("payments", [])} - found.keys():
+            if (references is None or part in references) and holds_allocation(state, part):
+                found[part] = (company_id, entity_id)
+    return found
+
+
+async def _applied_holders(session, refund_ids: set[str],
+                           companies: list) -> dict[tuple[str, int], tuple[uuid.UUID, str, int]]:
+    """The invoice holding a person's standing application (_person_refund_id) of each
+    kept refund (refund id, cycle) among *refund_ids* in the first of *companies* (oldest
+    first) that holds one: its company, document and application. Standing: its posting
+    is held now (refund_postings) and no failure took it back; its invoice is the document
+    whose refund event carries the posting's ledger name (stripe_refund_key)."""
+    from celerp.events.engine import find_event_by_idempotency
+    found: dict[tuple[str, int], tuple[uuid.UUID, str, int]] = {}
+    for company_id in companies:
+        for refund_id in sorted(refund_ids):
+            taken = {(p.cycle, p.application) for p in await refund_postings(session, company_id, refund_id, "reversed")}
+            for posting in await refund_postings(session, company_id, refund_id, "applied"):
+                if posting.application is None or (posting.cycle, posting.application) in taken \
+                        or (refund_id, posting.cycle) in found:
+                    continue
+                event = await find_event_by_idempotency(session, company_id, posting.key)
+                if event is not None and event.entity_type == "doc":
+                    found[(refund_id, posting.cycle)] = (company_id, event.entity_id, posting.application)
+    return found
 
 
 async def report_recoveries(session) -> int | None:
@@ -1020,7 +2220,7 @@ async def report_recoveries(session) -> int | None:
         if answer is not None and answer[0] == 409 and answer[1].get("detail") in _REFUSED:
             raise PaymentsNotClosed(answer[1]["detail"])
         generation = answer[1].get("generation") if answer is not None and answer[0] == 200 else None
-        if (type(generation) is not int or generation < 1
+        if (not _counted(generation, INTEGER_MAX)
                 or answer[1].get("recovery_id") != str(recovery.recovery_id)):
             return None
         recovery.generation = generation

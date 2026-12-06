@@ -28,7 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.events.engine import (emit_event, find_event_by_idempotency, is_stripe_receipt,
-                                  refuse_stripe_payment_removal, stripe_payment_indexes, stripe_receipt_references)
+                                  refuse_stripe_payment_removal, stripe_held_refusal, stripe_payment_indexes,
+                                  stripe_receipt_references)
 from celerp.importers.results import BatchImportResult, record_refused, row_refusal
 from celerp.models.company import Company, Location
 from celerp.modules.slots import fire_lifecycle
@@ -59,9 +60,10 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
+from celerp.services.payments import ONLINE_METHOD, allocation_of, holds_allocation, refundable
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
-from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
+from celerp.services.payments import lock_recorded_unmatched, return_unmatched, returnable_payments
 from celerp.tax_regimes import default_line_taxes, set_new_line_taxes, side_taxes
 from celerp.services.business_time import business_date_at, business_date_of, company_timezone, company_today
 from celerp.services.landed_cost import compute_bill_landed_allocation
@@ -1944,9 +1946,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
     # Recorded by a person from the unmatched payments: deleting it puts it back there.
-    if recorded := await recorded_unmatched(session, company_id, entity_id):
-        doc["payments"] = [p | {"unmatched": True} if p.get("reference") in recorded and p.get("status") == "active"
-                           and not p.get("refunded") else p for p in doc.get("payments") or []]
+    if returnable := await returnable_payments(session, company_id, entity_id, doc.get("payments") or []):
+        doc["payments"] = [p | {"unmatched": True} if p.get("index") in returnable and p.get("status") == "active"
+                           else p for p in doc.get("payments") or []]
     if doc.get("doc_type") == "memo":
         try:
             labels = await _derive_shipped_labels(session, company_id, entity_id, doc.get("line_items") or [])
@@ -2953,8 +2955,11 @@ async def finalize_document(
     session: AsyncSession,
     *,
     commit: bool = True,
+    keep_number: bool = False,
 ) -> dict:
-    """Finalize with caller-owned transaction support for domain integrations."""
+    """Finalize with caller-owned transaction support for domain integrations.
+    ``keep_number``: an invoice imported with the number its own system issued keeps that
+    number instead of drawing the next one."""
     from celerp.services import auto_je
 
     # Company before the doc row: finalizing may draw the next invoice or bill number, and an
@@ -3015,7 +3020,7 @@ async def finalize_document(
     if doc_type == "invoice":
         existing_inv_ref = _initial_doc_state.get("ref_id", "")
         is_re_finalize = bool(_initial_doc_state.get("revert_count", 0))
-        if is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-"):
+        if keep_number or (is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-")):
             # Reuse existing INV ref; keep existing source_proforma_ref untouched.
             finalize_data["ref_id"] = existing_inv_ref
         else:
@@ -3181,7 +3186,9 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
         raise refused
     current_status = row.state.get("status")
     if current_status in ("paid", "partial") and not settled_by_credit_only(row.state):
-        raise HTTPException(status_code=409, detail=t("documents.err_cannot_void_document_with_payments_void"))
+        raise HTTPException(status_code=409, detail=await stripe_held_refusal(
+            session, company_id, entity_id, row.state.get("payments") or [])
+            or t("documents.err_cannot_void_document_with_payments_void"))
     if delivered is not None:
         raise delivered
     # Goods the document was imported with are opening stock: no receipt here brought them in,
@@ -3293,9 +3300,9 @@ async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: d
 async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: dict, invoice: Projection,
                             tag: str, trigger: str) -> None:
     """Only an issued credit note reduces what its invoice is owed: issued (or restored
-    from void to an issued status) it settles what the invoice still owes, up to what the
-    credit note is worth, and that amount is ``credited`` on both: owed by neither, so a
-    later payment or refund recomputes around it and the credit note cannot spend it
+    from void to an issued status) it settles what the invoice still owes (or what its
+    source says it settled, ``settles_invoice``), up to what the credit note is worth,
+    and that amount is ``credited`` on both: owed by neither, so a later payment or refund recomputes around it and the credit note cannot spend it
     again. What is left of the credit note stays its balance, to apply or refund. Voided
     or sent back to draft it puts back what it settled. A draft has no accounting effect.
     Each effect is a doc.updated on the invoice naming the credit note, and the last one
@@ -3320,8 +3327,13 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
     inv = invoice.state or {}
     currency = str(inv.get("currency") or "USD").upper()
     if taking:
-        amount = min(_payable_balance(inv), _payable_balance(cn_now),
-                     round_money(cn_now.get("total") or 0, currency))
+        # A note whose source says how much of it went to its invoice (``settles_invoice``: a
+        # Stripe credit note's pre-payment part plus what it refunded) settles that much,
+        # even where a refund it made has not reached the invoice yet; any other settles as
+        # far as the invoice still owes.
+        settles = cn_now.get("settles_invoice")
+        amount = min(_payable_balance(inv) if settles is None else round_money(to_decimal(settles), currency),
+                     _payable_balance(cn_now), round_money(cn_now.get("total") or 0, currency))
     elif "credit_amount" in (last.metadata_ or {}):
         amount = round_money(to_decimal(last.metadata_["credit_amount"]), currency)
     else:
@@ -3986,7 +3998,10 @@ async def revert_check(session, company_id, entity_id: str, state: dict, units: 
             "documents.err_revert_status",
             "Only a finalized, sent or awaiting-payment document can go back to Draft. This one is already "
             "a draft, paid or void."))
-    if paid:
+    # Payments Stripe holds are taken off only by a refund in Stripe, never voided here.
+    if paid and (held := await stripe_held_refusal(session, company_id, entity_id, state.get("payments") or [])):
+        _refuse(refusals, "stripe_payments", held)
+    elif paid:
         _refuse(refusals, "payments", refusal(
             "documents.err_revert_has_payments",
             "This document has payments, so it can't go back to Draft. Void the payments first."))
@@ -4446,6 +4461,16 @@ def _fund_allocation(given: dict | None, amount: Decimal, currency: str) -> list
     return [(fund, to_stored_float(share)) for fund, share in shares]
 
 
+def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
+    """Whether the document holds the online payment *reference*: a payment's identity is
+    its provider's charge id, never the free text a manual payment carries. A deleted
+    payment does not hold it: deleting a mistaken payment frees its charge to be recorded
+    again."""
+    return bool(reference) and any(
+        p.get("method") == ONLINE_METHOD and p.get("reference") == reference and p.get("status") != "deleted"
+        for p in doc_state.get("payments", []))
+
+
 async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
                             *, source: str, actor_id, idempotency_key: str,
                             request: str | None = None, commit: bool = True, moves_cash: bool = True,
@@ -4496,13 +4521,9 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_no_money_doc"))
     if doc_state.get("status") not in PAYABLE_STATUSES:
         raise HTTPException(status_code=409, detail=not_payable(doc_state))
-    # Replay guard for referenced (online) payments: the same Stripe intent
-    # delivered twice records exactly once.
-    reference = body.get("reference")
-    # Deleted tombstones do not hold the reference: deleting a mistaken
-    # payment frees its charge to be re-recorded, as removal always did.
-    if reference and any(p.get("reference") == reference and p.get("status") != "deleted"
-                         for p in doc_state.get("payments", [])):
+    # Replay guard for online payments: the same Stripe charge delivered twice records
+    # exactly once. A manual payment's reference is free text two instalments may share.
+    if body.get("method") == ONLINE_METHOD and holds_allocation(doc_state, allocation_of(body)):
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_payment_recorded"))
     doc_currency = str(doc_state.get("currency") or "USD").upper()
     payment_currency = str(body.get("currency") or doc_currency).upper()
@@ -4650,11 +4671,6 @@ class RefundBody(BaseModel):
     _real_date = field_validator("payment_date")(_calendar_date)
 
 
-def _refundable(payment: dict, currency: str):
-    """What is left of a payment to give back."""
-    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
-
-
 @dataclass(frozen=True)
 class PaymentBooks:
     """The books a payment posted on, which every refund and void of it reverses: the
@@ -4770,7 +4786,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
     amount_d = round_money(amount, currency)
     if amount_d <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_refund_amount_positive"))
-    left = min(_refundable(payment, currency), round_money(row.state.get("amount_paid", 0) or 0, currency))
+    left = min(refundable(payment, currency), round_money(row.state.get("amount_paid", 0) or 0, currency))
     if amount_d > left:
         raise HTTPException(
             status_code=422,
@@ -4796,7 +4812,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
         bank_account_code=books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
         refund_date=refund_date, base_currency=books.base_currency,
         doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
-        refund_number=refund_number, already_given_back=given_back,
+        refund_number=refund_number, already_given_back=given_back, source_key=idempotency_key,
     )
     return entry
 
@@ -4843,7 +4859,8 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
         memo=f"Auto JE for {entity_id} payment refund reversed (index {index})",
         ts=reversal_date, currency=books.base_currency.upper(),
         entries=[{**e, "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0} for e in lines],
-        metadata_={"trigger": "doc.payment.refund_reversed", "doc_id": entity_id, "payment_index": index},
+        metadata_={"trigger": "doc.payment.refund_reversed", "doc_id": entity_id, "payment_index": index,
+                   "source_key": idempotency_key},
     )
     return entry
 
@@ -4919,7 +4936,7 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
     if payment.get("status") != "active":
         raise HTTPException(status_code=409, detail=t("documents.err_payment_already_void"))
     # A refund already gave back part of the payment; the void reverses the rest.
-    remaining = _refundable(payment, str(row.state.get("currency") or "USD").upper())
+    remaining = refundable(payment, str(row.state.get("currency") or "USD").upper())
     if payment.get("refunded") and remaining <= 0:
         raise HTTPException(status_code=409, detail=t("documents.err_payment_has_been_refunded_full_so"))
     given_back = float(payment.get("refunded") or 0)
@@ -5096,8 +5113,6 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     the delete route and by a bank reconciliation undoing the payment it recorded.
     ``recorded_locked``: the caller already holds lock_recorded_unmatched for the company,
     taken before its own rows."""
-    from celerp.services import auto_je
-
     if not recorded_locked:
         await lock_recorded_unmatched(session, company_id, entity_id)  # a deleted one goes back to them
     row = await _get_doc(session, company_id, entity_id, for_update=True)
@@ -5130,6 +5145,20 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
             status_code=422,
             detail=t("documents.err_credit_note_applications_cannot_deleted_void"),
         )
+    entry = await remove_doc_payment(session, company_id, entity_id, row, payment, actor_id=actor_id,
+                                     reason=reason, key=key, digest=digest, source=source)
+    await return_unmatched(session, company_id, entity_id, allocation_of(payment))
+    return {"event_id": entry.id}
+
+
+async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, row: Projection, payment: dict, *,
+                             actor_id, reason: str | None, key: str, digest: str | None, source: str):
+    """Tombstone the active *payment* on the document *row* (locked by the caller) and void
+    its entry, in the caller's transaction: what a person's deletion does once it is allowed
+    (delete_doc_payment), and what Stripe detaching a share from its invoice does
+    (payments._receive_split). Returns the deletion event."""
+    from celerp.services import auto_je
+    payment_index = payment.get("index")
 
     # Determine the JE for this payment. The exact-index id covers every
     # payment recorded since indices became stable, but on docs compacted by
@@ -5205,16 +5234,14 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     if imported_books is not None:
         await auto_je.void_for_doc_payment(
             session, company_id=company_id, user_id=actor_id, doc_id=entity_id, payment_index=payment_index,
-            amount=to_stored_float(_refundable(payment, str(row.state.get("currency") or "USD").upper())),
+            amount=to_stored_float(refundable(payment, str(row.state.get("currency") or "USD").upper())),
             bank_account_code=imported_books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
             refund_date=payment.get("payment_date"), base_currency=imported_books.base_currency,
             doc_rate=imported_books.doc_rate, settlement_rate=imported_books.settlement_rate)
     if row.state.get("doc_type") == "credit_note":
         await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=actor_id,
                                                     doc_id=entity_id, payment_index=payment_index)
-
-    await return_unmatched(session, company_id, entity_id, payment.get("reference"))
-    return {"event_id": entry.id}
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -8055,8 +8082,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 await session.rollback()
                 if isinstance(exc, HTTPException):
                     raise
-                raise HTTPException(status_code=409, detail=refusal(
-                    "lines.cannot_split", f"Cannot split {sku}: {exc}", sku=sku, reason=str(exc)))
+                raise HTTPException(status_code=409, detail=catalog_refusal(
+                    "lines.cannot_split", sku=sku, reason=refusal_detail(exc)))
             returned[-1]["returned_lot_id"] = gone
         for pool, extra in gone_extra.items():
             # The goods carry what they took of the lineage's landed cost, so taking the bill
@@ -11103,8 +11130,8 @@ async def _apply_split_plan(
             )
         except ValueError as exc:
             sku = str(lot.state.get("sku") or "")
-            raise HTTPException(status_code=409, detail=refusal(
-                "lines.cannot_split", f"Cannot split {sku}: {exc}", sku=sku, reason=str(exc)))
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "lines.cannot_split", sku=sku, reason=refusal_detail(exc)))
         children.append(child_eid)
         if split.get("line") is not None:
             li = new_lines[split["line"]]
@@ -12109,9 +12136,8 @@ async def _revert_lines_impl(row: Projection, body: RevertLinesRequest, indices:
             except ValueError as exc:
                 raise HTTPException(
                     status_code=409,
-                    detail=refusal("docs.return_partial_failed",
-                                   f"Cannot return part of {_sku_p}: {exc}",
-                                   sku=_sku_p, reason=str(exc)),
+                    detail=catalog_refusal("docs.return_partial_failed",
+                                           sku=_sku_p, reason=refusal_detail(exc)),
                 )
             returned_brief.append({"item_id": child_eid, "sku": _sku_p, "quantity": qty_back})
 
@@ -12526,8 +12552,8 @@ async def _write_draw(session, company_id, role: str, settings: dict, user, comp
                     action="invoice")
             except ValueError as exc:
                 sku = str(part.state.get("sku") or "")
-                raise HTTPException(status_code=409, detail=refusal(
-                    "docs.draw_partial_failed", f"Cannot invoice part of {sku}: {exc}", sku=sku, reason=str(exc)))
+                raise HTTPException(status_code=409, detail=catalog_refusal(
+                    "docs.draw_partial_failed", sku=sku, reason=refusal_detail(exc)))
             lot_ids.append(child)
         line["item_id"] = lot_ids[0]
         take_line["lot_ids"] = lot_ids

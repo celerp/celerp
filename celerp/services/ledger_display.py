@@ -31,6 +31,10 @@ SYSTEM_EVENT_TYPES = frozenset({
     "sys.migration.applied",
     "sys.older_stock.placed",
     "sys.older_stock.corrected",
+    "sys.online_fee.noticed",
+    "sys.online_fee.withdrawn",
+    "sys.reconciled_mark.marked",
+    "sys.reconciled_mark.unmarked",
     # Fixed assets bookkeeping: the movement each one belongs to is the feed entry.
     "fa.op.recorded",
     "fa.op.undone",

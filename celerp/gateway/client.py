@@ -623,6 +623,11 @@ class GatewayClient:
         "collection.attempt": "_handle_collection_attempt",
         "collection.binding": "_handle_collection_binding",
     }
+    # Payload forms this install reads, declared beside the delivery types: Cloud holds
+    # a delivery of a payment Stripe split over invoices (its "shares") from a version
+    # that does not declare it, since that version would read the whole payment as one
+    # invoice's.
+    _READS = ("payment.shares",)
 
     def _build_hello_payload(self, tos_version: str, app_version: str) -> dict:
         """Build the hello frame payload.
@@ -638,7 +643,7 @@ class GatewayClient:
             "instance_id": self._instance_id,
             "tos_version": tos_version,
             "version": app_version,
-            "delivery_types": sorted(self._DELIVERIES),
+            "delivery_types": sorted([*self._DELIVERIES, *self._READS]),
             "tunnel": {"chunked": 1},
         }
 

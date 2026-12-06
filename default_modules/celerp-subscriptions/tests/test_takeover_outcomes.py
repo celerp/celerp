@@ -1,0 +1,854 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: MIT
+"""Bill from Celerp when the confirm's own world moves under it: Stripe now bills the agreement on
+terms Celerp cannot schedule, Stripe's terms change between the confirm's read and its write, or
+the final commit lands while both its answer and the look-up of it are lost, or Stripe does not
+apply the confirm's change. Each case states what Stripe was asked (the relay stand-in's writes), what
+Stripe holds, the agreement's owner and the recorded change of who bills."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import uuid
+from datetime import date
+
+import httpx
+import pytest
+
+from migration_support import maker, real_client, real_engine  # noqa: F401
+from stripe_connector_support import agreement_of, epoch, stripe_company, stripe_relay, subscription, sync  # noqa: F401
+from test_stripe_subscriptions import (  # noqa: F401
+    _owner_of, _until, _code, _imported, _on_day, _owner, _preview, _reprice, subscriptions_running,
+    _cut_off_after_stripe, _hand_back, _left_as, _take_over,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+def _asked(co) -> list[tuple[bool, bool]]:
+    """(cancel, undo) of every write the confirm made to Stripe, in order."""
+    return [(w["cancel"], w["undo"]) for w in co.relay.writes()]
+
+
+async def test_stripe_terms_celerp_cannot_schedule_refuse_the_takeover_before_stripe_is_asked(
+        stripe_company, subscriptions_running, monkeypatch):
+    """The subscription's price is metered in Stripe since the import: Celerp has no schedule for
+    it, so the preview refuses with the schedule's way out (409), never a server error, and
+    nothing is asked of Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["items"]["data"][0]["price"]["recurring"]["usage_type"] = "metered"
+    co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
+
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_schedule_differs"
+    assert _asked(co) == []
+    assert _owner_of(await agreement_of(co, "sub_1")) == "stripe"
+
+
+async def test_terms_stripe_changed_between_the_confirms_read_and_its_write_refuse_and_undo(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe's quantity changes after the confirm read it and before its write lands: the write's
+    answer carries the new terms, so the confirm refuses (409), undoes its Stripe write, and Stripe
+    keeps billing the agreement."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = co.relay._cancel
+
+    def cancel(request, sub_id):
+        body = json.loads(request.content)
+        if not body["preview"] and not body["undo"]:
+            _reprice(co, quantity=3)
+        return real(request, sub_id)
+    monkeypatch.setattr(co.relay, "_cancel", cancel)
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_terms_differ"
+    assert _asked(co) == [(True, False), (False, True)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    ag = await agreement_of(co, "sub_1")
+    assert not _until(ag) and _owner_of(ag) == "stripe"
+
+
+@pytest.mark.parametrize("edit, refused", [({"notes": "edited meanwhile"}, False), ({"shipping": 5.0}, True)])
+async def test_an_agreement_changed_by_someone_else_while_stripe_wrote_is_checked_against_the_approved_preview(
+        stripe_company, subscriptions_running, monkeypatch, edit, refused):
+    """Someone else edits the agreement while Stripe applies the confirm's write: Stripe's terms
+    still match, so the move settles on the preview it approved. An edit that changes the first
+    bill Celerp would send refuses the confirm (409), undoes its Stripe write and leaves Stripe
+    billing; one that does not (its notes) is kept and the takeover is made."""
+    from celerp_subscriptions import billing, takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = takeover._stripe
+
+    async def stripe(*args, preview, undo=False, **kwargs):
+        answer = await real(*args, preview=preview, undo=undo, **kwargs)
+        if not preview and not undo:
+            async with maker(co.engine)() as s:
+                await billing.write_agreement(s, uuid.UUID(co.cid), eid, edit, None)
+                await s.commit()
+        return answer
+    monkeypatch.setattr(takeover, "_stripe", stripe)
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+
+    ag = await agreement_of(co, "sub_1")
+    assert all(ag[k] == v for k, v in edit.items())
+    if not refused:
+        assert r.status_code == 200 and _owner_of(ag) == "celerp" and _asked(co) == [(True, False)], r.text
+        return
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_preview_differs"
+    assert _asked(co) == [(True, False), (False, True)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    assert not _until(ag) and _owner_of(ag) == "stripe"
+
+
+async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_and_answered_on_retry(
+        stripe_company, subscriptions_running, monkeypatch):
+    """The final commit lands, its answer is lost, and the look-up of it fails too: Stripe is not
+    undone, the change stands as done, and the retry under the same key answers the takeover
+    without asking Stripe again."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from celerp_subscriptions import takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real_commit, real_find, real_final = AsyncSession.commit, takeover.find_event_by_idempotency, takeover._write_made
+
+    async def lost(self):
+        await real_commit(self)
+        if co.relay.writes():
+            monkeypatch.setattr(AsyncSession, "commit", real_commit)
+            raise ConnectionResetError("the commit's answer was lost")
+
+    async def find_fails(*a, **k):
+        monkeypatch.setattr(takeover, "find_event_by_idempotency", real_find)
+        raise ConnectionResetError("the database went away")
+
+    async def final(*a, **k):
+        monkeypatch.setattr(takeover, "find_event_by_idempotency", find_fails)
+        return await real_final(*a, **k)
+    monkeypatch.setattr(AsyncSession, "commit", lost)
+    monkeypatch.setattr(takeover, "_write_made", final)
+    key = str(uuid.uuid4())
+
+    with pytest.raises(ConnectionResetError):
+        await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    monkeypatch.setattr(takeover, "_write_made", real_final)
+
+    assert _asked(co) == [(True, False)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
+    ag = await agreement_of(co, "sub_1")
+    assert _until(ag) and _owner_of(ag) == "celerp"
+
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["stripe_until"] == _until(ag) and again.json()["owner"] == "celerp"
+    assert _asked(co) == [(True, False)]
+
+
+async def test_a_takeover_stripe_already_held_whose_commit_was_cut_off_is_answered_as_made_on_retry(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe already ends the subscription at the period end when the takeover is previewed; the
+    confirm's write is made and the request is cut off before its commit. The retry under the same
+    key finds Stripe holding what was asked and answers the takeover as made, never that Stripe did
+    not apply it, and Stripe is asked nothing more."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import AsyncSession
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["cancel_at_period_end"] = True
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real_commit = AsyncSession.commit
+
+    async def cut_off(self):
+        if co.relay.writes():
+            monkeypatch.setattr(AsyncSession, "commit", real_commit)
+            raise asyncio.CancelledError("the request was cut off before its commit")
+        await real_commit(self)
+    monkeypatch.setattr(AsyncSession, "commit", cut_off)
+    key = str(uuid.uuid4())
+
+    with pytest.raises(asyncio.CancelledError):
+        await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert _asked(co) == [(True, False)]
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving"
+
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["owner"] == "celerp" and again.json()["stripe_until"]
+    assert _asked(co) == [(True, False)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
+    ag = await agreement_of(co, "sub_1")
+    assert _until(ag) == again.json()["stripe_until"] and _owner_of(ag) == "celerp"
+
+
+async def test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_made_from_stripe(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe already ends the subscription at the period end; the confirm's write reaches Stripe
+    and its answer is lost. Stripe is read again and holds what the preview approved, so the
+    takeover is made (never answered that Stripe did not apply it), and a retry under the same key
+    answers the same without asking Stripe again."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["cancel_at_period_end"] = True
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = co.relay._cancel
+
+    def answer_lost(request, sub_id):
+        made = real(request, sub_id)
+        if not json.loads(request.content)["preview"]:
+            monkeypatch.setattr(co.relay, "_cancel", real)
+            return httpx.Response(502, json={"detail": "Stripe did not answer in time."})
+        return made
+    monkeypatch.setattr(co.relay, "_cancel", answer_lost)
+    key = str(uuid.uuid4())
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 200, r.text
+    assert r.json()["owner"] == "celerp" and r.json()["stripe_until"]
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert again.status_code == 200 and again.json() == r.json(), again.text
+    assert [undo for _, undo in _asked(co)] == [False]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
+    ag = await agreement_of(co, "sub_1")
+    assert _until(ag) == r.json()["stripe_until"] and _owner_of(ag) == "celerp"
+
+
+NOT_APPLIED = "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again."
+
+
+def _write_not_applied_once(co, monkeypatch) -> None:
+    """The relay answers the confirm's first write that Stripe does not hold the change (502
+    change_not_applied); every later request reaches the relay stand-in as it is."""
+    real = co.relay._cancel
+
+    def cancel(request, sub_id):
+        body = json.loads(request.content)
+        if not body["preview"] and not body["undo"]:
+            monkeypatch.setattr(co.relay, "_cancel", real)
+            co.relay.cancels.append({"sub_id": sub_id, **body})
+            return httpx.Response(502, json={"detail": {
+                "code": "change_not_applied",
+                "message": "Stripe does not hold the change. Try again with a new request."}})
+        return real(request, sub_id)
+    monkeypatch.setattr(co.relay, "_cancel", cancel)
+
+
+async def test_a_change_stripe_did_not_apply_is_refused_with_its_own_way_out(
+        stripe_company, subscriptions_running, monkeypatch):
+    """The relay says Stripe does not hold the confirm's change: the confirm answers 409 naming it
+    (never the generic 502), takes its Stripe write back, and the agreement stays billed by
+    Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    _write_not_applied_once(co, monkeypatch)
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_stripe_change_not_applied"
+    assert _asked(co) == [(True, False), (False, True)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    ag = await agreement_of(co, "sub_1")
+    assert not _until(ag) and _owner_of(ag) == "stripe"
+
+
+async def test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply(
+        stripe_company, subscriptions_running, monkeypatch):
+    """From the page, a change Stripe did not apply answers with its sentence and the new preview to
+    confirm again, and confirming that preview under a new request key takes the agreement over."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    def binding_of(html: str) -> str:
+        return re.search(r'name="binding" value="([^"]+)"', html).group(1)
+
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    form = {"owner": "celerp", "mode": "manual_due"}
+    _write_not_applied_once(co, monkeypatch)
+
+    again = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
+                             data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(panel.text)})
+
+    assert again.status_code == 200, again.text
+    assert json.loads(again.headers["HX-Trigger"])["celerpToast"]["message"] == NOT_APPLIED
+    assert 'id="sub-billing-owner"' in again.text and "1 Apr 2026" in again.text
+    done = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
+                            data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(again.text)})
+    assert done.status_code == 204 and done.headers["HX-Redirect"] == f"/subscriptions/{eid}"
+    assert _until(await agreement_of(co, "sub_1")) == "2026-04-01"
+
+
+# -- A change of who bills left moving ---------------------------------------------------------
+
+
+async def _left_moving(co, monkeypatch, eid: str, *, applied: bool, **body) -> tuple[str, str]:
+    """Confirm ``body``'s change and cut it off while Stripe is asked (after Stripe applied it, or
+    before it reached Stripe): the agreement is left moving. Returns the confirm's request key and binding, which its retry
+    sends again."""
+    shown = await _preview(co, eid, **body)
+    real = _cut_off_after_stripe(co, monkeypatch, applied=applied)
+    key = str(uuid.uuid4())
+    with pytest.raises(asyncio.CancelledError):
+        await _owner(co, eid, binding=shown["binding"], request_key=key, **body)
+    monkeypatch.setattr(co.relay, "_cancel", real)
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving"
+    return key, shown["binding"]
+
+
+async def _run_due(co, day: str):
+    from celerp_subscriptions import billing
+    async with maker(co.engine)() as s:
+        await billing.run_due(session=s, company_id=uuid.UUID(co.cid), today=date.fromisoformat(day), budget=10)
+        await s.commit()
+
+
+async def test_stripe_period_advanced_before_a_moving_takeover_is_settled_undoes_it(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe applied the cut-off takeover, then renewed into its next period before the change was
+    settled: Stripe no longer holds the boundary the preview approved, so the retry undoes the
+    write in Stripe, refuses (409) and Stripe keeps billing."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    body = {"owner": "celerp", "mode": "manual_due"}
+    key, binding = await _left_moving(co, monkeypatch, eid, applied=True, **body)
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+
+    r = await _owner(co, eid, binding=binding, request_key=key, **body)
+
+    assert r.status_code == 409, r.text
+    assert [w["undo"] for w in co.relay.writes()] == [False, True]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    _left_as(before, await agreement_of(co, "sub_1"), "stripe")
+
+
+async def test_a_hand_back_moving_on_celerps_billing_day_bills_nothing_until_it_is_settled(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A hand-back asked the day before Celerp's first billing day is cut off before it reaches
+    Stripe: on the billing day the agreement bills nothing (no periods billed, no billing allowed)
+    while it is moving. The sync settles it back to Celerp, which then bills its first period."""
+    from celerp_subscriptions import billing
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    assert (await _take_over(co, eid, "auto_invoice")).status_code == 200
+    _on_day(monkeypatch, "2026-03-31")
+    await _left_moving(co, monkeypatch, eid, applied=False, owner="stripe")
+    _on_day(monkeypatch, "2026-04-01")
+    moving = await agreement_of(co, "sub_1")
+    assert not billing.billable(moving) and billing.unattended_due(moving, date(2026, 4, 1)) is None
+
+    await _run_due(co, "2026-04-01")
+    assert (await agreement_of(co, "sub_1")).get("periods") == moving.get("periods")
+
+    assert (await sync(co, "subscriptions")).ok
+    settled = await agreement_of(co, "sub_1")
+    assert _owner_of(settled) == "celerp" and _until(settled) == "2026-04-01"
+    await _run_due(co, "2026-04-01")
+    assert (await agreement_of(co, "sub_1")).get("periods") != moving.get("periods")
+
+
+async def test_a_hand_back_recovered_on_celerps_billing_day_finds_no_bill_made_by_celerp(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe applied a cut-off hand-back; on Celerp's first billing day a person asks to bill the
+    due period and the unattended biller runs: both bill nothing while it is moving (409 naming
+    it). The retry settles it from Stripe as handed back, with no Celerp bill in Stripe's period."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    assert (await _take_over(co, eid, "auto_invoice")).status_code == 200
+    _on_day(monkeypatch, "2026-03-31")
+    taken = await agreement_of(co, "sub_1")
+    key, binding = await _left_moving(co, monkeypatch, eid, applied=True, owner="stripe")
+    _on_day(monkeypatch, "2026-04-01")
+
+    r = await co.api.post(f"/subscriptions/{eid}/generate-due", headers=co.headers,
+                          json={"request_key": str(uuid.uuid4())})
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_moving", r.text
+    await _run_due(co, "2026-04-01")
+
+    r = await _owner(co, eid, owner="stripe", binding=binding, request_key=key)
+    assert r.status_code == 200, r.text
+    ag = await agreement_of(co, "sub_1")
+    assert _owner_of(ag) == "stripe" and ag.get("periods") == taken.get("periods")
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+
+
+@pytest.mark.parametrize("applied", [False, True])
+async def test_a_moving_change_nobody_retries_is_settled_by_an_incremental_sync_that_does_not_list_it(
+        stripe_company, subscriptions_running, monkeypatch, applied):
+    """Nobody retries a cut-off takeover, and Stripe reports no change to its subscription (a write
+    that never reached Stripe changes nothing there): the next incremental subscriptions sync,
+    which does not list the subscription, settles it all the same: made when Stripe applied it
+    (in the unattended mode its approver consented to, with no person signed in to the sync),
+    otherwise undone in Stripe and billed by Stripe as before."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    await _left_moving(co, monkeypatch, eid, applied=applied, owner="celerp", mode="auto_invoice")
+    listed = len(co.relay.asked("/subscriptions"))
+
+    assert (await sync(co, "subscriptions")).ok
+
+    assert co.relay.event_since() and co.relay.event_since()[-1] > 0
+    assert not [e for e in co.relay.events if e["data"]["object"].get("id") == "sub_1"
+                and e["type"] != "customer.subscription.created"]
+    assert len(co.relay.asked("/subscriptions")) >= listed
+    ag = await agreement_of(co, "sub_1")
+    if applied:
+        assert _owner_of(ag) == "celerp" and [w["undo"] for w in co.relay.writes()] == [False]
+        assert ag["generation_mode"] == "auto_invoice" and "generation" in ag["consents"]
+        return
+    assert [w["undo"] for w in co.relay.writes()] == [False, True]
+    _left_as(before, ag, "stripe")
+
+
+# When Stripe's billing stopped, against the takeover's approved day 2026-04-01 (UTC company).
+ENDED_AT = {"mid_period": epoch("2026-03-20"), "at_boundary": epoch("2026-04-01"),
+            "after_renewal": epoch("2026-04-20"), "not_named": None}
+
+@pytest.mark.parametrize("ended", list(ENDED_AT))
+@pytest.mark.parametrize("way", ["take_over", "hand_back"])
+async def test_a_subscription_ended_in_stripe_before_a_moving_change_is_settled_ends_honestly(
+        stripe_company, subscriptions_running, monkeypatch, way, ended):
+    """Stripe ended the subscription after a cut-off change and before it was settled: Stripe bills
+    no more, so a takeover is made from its boundary day (Celerp bills from there) and a hand-back
+    is refused naming the ended subscription, Celerp keeping it. Nothing is undone in Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    if way == "hand_back":
+        assert (await _take_over(co, eid)).status_code == 200
+    body = {"owner": "celerp", "mode": "manual_due"} if way == "take_over" else {"owner": "stripe"}
+    key, binding = await _left_moving(co, monkeypatch, eid, applied=True, **body)
+    writes = len(co.relay.writes())
+    co.relay.objects["sub_1"]["status"] = "canceled"
+    co.relay.cancel_answer = httpx.Response(409, json={"detail": {
+        "code": "subscription_ended", "message": "The subscription has ended in Stripe.",
+        "ended_at": ENDED_AT[ended]}})
+
+    r = await _owner(co, eid, binding=binding, request_key=key, **body)
+    co.relay.cancel_answer = None
+
+    assert not [w for w in co.relay.writes()[writes:] if w.get("undo")]
+    ag = await agreement_of(co, "sub_1")
+    if way == "take_over" and ended in ("mid_period", "at_boundary"):
+        assert r.status_code == 200, r.text
+        assert _owner_of(ag) == "celerp" and _until(ag) == "2026-04-01"
+        return
+    # A hand-back stays with Celerp. A takeover is made from the approved day only when Stripe's
+    # billing stopped by then: Stripe renewed past it and ended later (or named no end), so it
+    # goes back to Stripe, never billing a period Stripe billed.
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_stripe_subscription_ended", r.text
+    assert _owner_of(ag) == ("celerp" if way == "hand_back" else "stripe")
+
+
+async def test_a_new_preview_or_confirm_while_a_change_is_moving_is_refused_by_name(
+        stripe_company, subscriptions_running, monkeypatch):
+    """While a cut-off takeover is moving, a new preview, a confirm under another key and a
+    hand-back preview are each refused (409 naming the change being settled) and nothing more is
+    asked of Stripe; the retry under the first key settles it."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    body = {"owner": "celerp", "mode": "manual_due"}
+    key, binding = await _left_moving(co, monkeypatch, eid, applied=True, **body)
+    asked = len(co.relay.cancels)
+
+    for r in (await _owner(co, eid, dry_run=True, **body), await _owner(co, eid, binding=binding, **body),
+              await _owner(co, eid, dry_run=True, owner="stripe")):
+        assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_moving", r.text
+    assert len(co.relay.cancels) == asked
+
+    r = await _owner(co, eid, binding=binding, request_key=key, **body)
+    assert r.status_code == 200 and _owner_of(await agreement_of(co, "sub_1")) == "celerp", r.text
+
+
+async def test_takeover_refuses_a_stripe_period_ending_off_the_agreements_period_start(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe moved the subscription's billing date: its current period ends on April 15 while the
+    agreement's next period starts on May 1. Taking over from May 1 would leave April 15 to 30
+    unbilled, so the preview refuses (409) naming both days, and nothing is asked of Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-04-15T00:00:00")
+
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_anchor_differs"
+    assert "2026-04-15" in r.text and "2026-05-01" in r.text
+    assert _asked(co) == []
+    assert _owner_of(await agreement_of(co, "sub_1")) == "stripe"
+
+
+async def test_takeover_from_the_day_stripes_period_ends_shows_and_binds_that_period(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe's period (March 1 to April 1) ends on the day the agreement's next period starts:
+    the preview proceeds and shows Stripe's period it was checked against."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    assert shown["terms"]["period"] == {"start": "2026-03-01", "end": "2026-04-01"}
+    assert shown["first_period"]["start"] == "2026-04-01"
+
+
+@pytest.mark.parametrize(("held", "key"), [
+    ({"discounts": ["di_1"]}, "discount"),
+    ({"discount": {"id": "di_1", "coupon": {"id": "SAVE10"}}}, "discount"),
+    ({"items": "discounts"}, "discount"),
+    ({"customer": {"id": "di_cus", "coupon": {"id": "co_25", "percent_off": 25}}}, "discount"),
+    ({"default_tax_rates": [{"id": "txr_1"}]}, "tax"),
+    ({"automatic_tax": {"enabled": True}}, "tax"),
+    ({"items": "tax_rates"}, "tax"),
+    ({"trial_end": "2026-04-10T00:00:00"}, "trial"),
+    ({"pending_update": {"expires_at": 1}}, "pending_update"),
+    ({"schedule": "sub_sched_1"}, "stripe_schedule"),
+])
+async def test_takeover_refuses_every_commercial_modifier_stripe_applies(
+        stripe_company, subscriptions_running, monkeypatch, held, key):
+    """Stripe applies something Celerp does not mirror (a coupon, tax, a trial still running, an
+    update waiting for payment, a subscription schedule): Celerp would not charge what Stripe
+    does, so the preview refuses it by name (409) and nothing is asked of Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    sub = co.relay.objects["sub_1"]
+    if "items" in held:
+        sub["items"]["data"][0][held["items"]] = [{"id": "x_1"}]
+    elif "trial_end" in held:
+        sub["trial_end"] = epoch(held["trial_end"])
+    elif "customer" in held:  # a coupon on the customer discounts every invoice of the subscription
+        sub["customer"]["discount"] = held["customer"]
+    else:
+        sub.update(held)
+
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == f"subscriptions.err_takeover_{key}"
+    if key == "trial":
+        assert "2026-04-10" in r.text
+    assert _asked(co) == []
+
+
+async def test_a_package_price_is_taken_over_at_what_stripe_charges_per_package(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A package price (5.00 per package of 10, rounded up) for 25 units: Stripe charges 3
+    packages, 15.00 a period. The agreement reads the same, so Celerp bills 15.00 from the
+    boundary, never 25 x 5.00; once the quantity in Stripe changes the preview refuses until a
+    sync brings it in."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription(amount=500)
+    sub["items"]["data"][0].update(quantity=25)
+    sub["items"]["data"][0]["price"]["transform_quantity"] = {"divide_by": 10, "round": "up"}
+    eid = (await _imported(co, sub))["entity_id"]
+
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    assert shown["terms"]["lines"] == [[3.0, 5.0]]
+    co.relay.objects["sub_1"]["items"]["data"][0]["quantity"] = 31  # 4 packages in Stripe now
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_terms_differ", r.text
+
+
+async def test_takeover_ignores_a_trial_that_ended_before_the_current_period(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A trial that ended when the current period began changes nothing Celerp would bill."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["trial_end"] = epoch("2026-03-01T00:00:00")
+
+    assert (await _preview(co, eid, owner="celerp", mode="manual_due"))["first_period"]["start"] == "2026-04-01"
+
+
+LASTING = {
+    "subscriptions.err_stripe_period_ends_differ": httpx.Response(409, json={"detail": {
+        "code": "period_ends_differ", "message": "The items of this Stripe subscription run on different periods."}}),
+    "connectors.connect_lapsed": httpx.Response(402, json={"detail": "Celerp Connect subscription lapsed"}),
+    "connectors.fail_not_connected": httpx.Response(404, json={
+        "detail": "No Stripe account is connected. Connect Stripe first."}),
+    "error.relay_signed_out": httpx.Response(401, json={"detail": "Not signed in"}),
+    # Stripe reconnected as another account, or access to it lost: Stripe has no such subscription.
+    "subscriptions.err_stripe_subscription_missing": httpx.Response(404, json={"detail": {
+        "code": "object_missing", "message": "Stripe has no such object."}}),
+}
+
+
+async def _shown(co) -> str:
+    """What the agreement page shows a person saying who bills its moving change."""
+    from celerp_subscriptions.billing import decision_shown
+    return decision_shown((await agreement_of(co, "sub_1"))["billing_owner"])
+
+
+async def _settle(co, eid: str, headers=None, **body):
+    if body.get("decided") and "shown" not in body:
+        body["shown"] = await _shown(co)
+    return await co.api.post(f"/subscriptions/{eid}/billing-owner/settle", headers=headers or co.headers, json=body)
+
+
+async def _refused_moving(co, monkeypatch, way: str, answer: str) -> tuple[str, dict, int]:
+    """A cut-off change Stripe applied, then three syncs whose settle read Stripe refuses for
+    good (``answer``). Returns the agreement id, the change's body and Stripe's writes so far."""
+    from celerp_subscriptions import takeover
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    if way == "hand_back":
+        assert (await _take_over(co, eid)).status_code == 200
+    body = {"owner": "celerp", "mode": "manual_due"} if way == "take_over" else {"owner": "stripe"}
+    await _left_moving(co, monkeypatch, eid, applied=True, **body)
+    writes = len(co.relay.writes())
+    co.relay.cancel_answer = LASTING[answer]
+    for _ in range(3):
+        await takeover.settle_moving(uuid.UUID(co.cid))
+    return eid, body, writes
+
+
+async def _owner_events(co, eid: str) -> list[dict]:
+    """The billing_owner each write of the agreement recorded, oldest first."""
+    import sqlalchemy as sa
+    from celerp.models.ledger import LedgerEntry
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(sa.select(LedgerEntry).where(
+            LedgerEntry.company_id == uuid.UUID(co.cid), LedgerEntry.entity_id == eid).order_by(LedgerEntry.id))).scalars()
+        changed = [((r.data or {}).get("fields_changed") or {}, r.metadata_ or {}, r.actor_id) for r in rows]
+        return [{"owner": fields["billing_owner"]["new"], "metadata": metadata, "actor": str(actor)}
+                for fields, metadata, actor in changed if "billing_owner" in fields]
+
+
+@pytest.mark.parametrize("answer", list(LASTING))
+@pytest.mark.parametrize("way", ["take_over", "hand_back"])
+async def test_a_lasting_refusal_of_the_settle_read_is_recorded_on_the_change_and_check_again_settles_it(
+        stripe_company, subscriptions_running, monkeypatch, way, answer):
+    """Stripe cannot be asked about a moving change (its items on different periods, Connect
+    lapsed, no Stripe account connected, signed out of Connect): every sync leaves it moving,
+    writes nothing in Stripe, and records the refusal on the change once, so the agreement names
+    it. Once the relay answers again, Check with Stripe again settles it at once (made: Stripe
+    holds it), with no sync."""
+    co = stripe_company
+    eid, body, writes = await _refused_moving(co, monkeypatch, way, answer)
+
+    ag = await agreement_of(co, "sub_1")
+    assert _owner_of(ag) == "moving" and ag["billing_owner"]["refused"]["key"] == answer
+    assert len(co.relay.writes()) == writes
+    assert [e["owner"].get("refused", {}).get("key") for e in await _owner_events(co, eid)].count(answer) == 1
+
+    r = await _settle(co, eid)
+    assert r.status_code in (402, 409) and _code(r) == answer, r.text
+    co.relay.cancel_answer = None
+
+    r = await _settle(co, eid)
+    assert r.status_code == 200 and r.json()["owner"] == body["owner"], r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == body["owner"]
+    assert len(co.relay.writes()) == writes
+
+
+@pytest.mark.parametrize("decided", ["stripe", "celerp"])
+@pytest.mark.parametrize("way", ["take_over", "hand_back"])
+async def test_while_stripe_refuses_a_person_says_who_bills_it_recorded_as_theirs_and_undone_as_any_change(
+        stripe_company, subscriptions_running, monkeypatch, way, decided):
+    """While a lasting refusal is recorded on a moving change, Stripe bills it / Celerp bills it
+    settles it as the person says, Stripe not asked: written with who decided and the refusal, and
+    a later hand-back or takeover changes it as any other. Before Stripe refused, saying who bills
+    is refused naming Check with Stripe again; nothing is moving afterwards, so a settle is
+    refused by name."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    if way == "hand_back":
+        assert (await _take_over(co, eid)).status_code == 200
+    body = {"owner": "celerp", "mode": "manual_due"} if way == "take_over" else {"owner": "stripe"}
+    await _left_moving(co, monkeypatch, eid, applied=True, **body)
+    r = await _settle(co, eid, decided=decided)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_stripe_answers", r.text
+
+    from celerp_subscriptions import takeover
+    co.relay.cancel_answer = LASTING["connectors.connect_lapsed"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    asked = len(co.relay.cancels)
+
+    r = await _settle(co, eid, decided=decided)
+    assert r.status_code == 200 and r.json()["owner"] == decided, r.text
+    assert len(co.relay.cancels) == asked
+    ag = await agreement_of(co, "sub_1")
+    assert _owner_of(ag) == decided and (_until(ag) == "2026-04-01") == (decided == "celerp")
+    events = await _owner_events(co, eid)
+    person = next(e["owner"]["by"] for e in events if e["owner"]["owner"] == "moving")  # the only person here
+    assert events[-1]["metadata"]["decided"] == {"owner": decided, "by": person,
+                    "refused": {"key": "connectors.connect_lapsed", "params": {"service": "Stripe"}}}
+
+    r = await _settle(co, eid)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_settled", r.text
+    co.relay.cancel_answer = None
+    r = await (_hand_back(co, eid) if decided == "celerp" else _take_over(co, eid))
+    assert r.status_code == 200, r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == ("stripe" if decided == "celerp" else "celerp")
+
+
+async def _refused_takeover(co, monkeypatch, mode: str) -> str:
+    """A takeover in ``mode`` Stripe applied, then a settle read Stripe refuses for good."""
+    from celerp_subscriptions import takeover
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode=mode)
+    co.relay.cancel_answer = LASTING["connectors.connect_lapsed"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    return eid
+
+
+async def test_celerp_bills_it_asks_the_person_deciding_for_the_modes_permission(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Celerp bills it brings the takeover's mode into force: a role without that mode's
+    permission is refused (403) and the change stays moving; a role with it settles it."""
+    from test_helpers import invite_user
+    from agreement_kit import revoke
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "auto_invoice")
+    async with maker(co.engine)() as s:
+        manager = {"Authorization": "Bearer " + await invite_user(co.api, s, co.headers,
+                                                                  f"m-{uuid.uuid4().hex[:6]}@test.test", "manager")}
+    await revoke(co.api, co.headers, "automate_billing", "manager")
+
+    r = await _settle(co, eid, headers=manager, decided="celerp")
+    assert r.status_code == 403, r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving"
+    r = await _settle(co, eid, decided="celerp")
+    assert r.status_code == 200 and r.json()["generation_mode"] == "auto_invoice", r.text
+
+
+async def test_celerp_bills_it_is_refused_when_its_first_bill_would_be(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Celerp bills it asks the bill path as every door that makes an agreement bill: a line
+    whose tax is unset refuses it by name (409), Stripe not asked, and the change stays moving."""
+    from celerp_subscriptions.billing import write_agreement
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "auto_invoice")
+    lines = [{**line, "taxes": None} for line in (await agreement_of(co, "sub_1"))["line_items"]]
+    async with maker(co.engine)() as s:
+        await write_agreement(s, uuid.UUID(co.cid), eid, {"line_items": lines}, None)
+        await s.commit()
+    asked = len(co.relay.cancels)
+
+    r = await _settle(co, eid, decided="celerp")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_bill_refused", r.text
+    assert r.json()["detail"]["params"]["reason"]["message_key"] == "documents.err_line_tax_unset"
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving" and len(co.relay.cancels) == asked
+
+
+async def test_the_agreement_page_offers_stripe_bills_it_and_celerp_bills_it_only_once_stripe_refused(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A moving change shows Check with Stripe again; Stripe bills it / Celerp bills it appear only
+    once a lasting refusal is recorded, beside that refusal, and each opens a confirm that posts who
+    bills to the settle and names what to check in Stripe first."""
+    from celerp_subscriptions import takeover
+    from ui.i18n import sentence, t
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
+    page = (await co.ui.get(f"/subscriptions/{eid}")).text
+    assert f'hx-post="/subscriptions/{eid}/billing-owner/settle"' in page
+    assert "billing-owner/decide?" not in page
+
+    co.relay.cancel_answer = LASTING["connectors.connect_lapsed"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    page = (await co.ui.get(f"/subscriptions/{eid}")).text
+    assert f'hx-post="/subscriptions/{eid}/billing-owner/settle"' in page
+    assert t("subscriptions.btn_stripe_bills_it") in page and t("subscriptions.btn_celerp_bills_it") in page
+    for owner in ("stripe", "celerp"):
+        assert f"/subscriptions/{eid}/billing-owner/decide?owner={owner}&amp;date=2026-04-01" in page
+        panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/decide?owner={owner}&date=2026-04-01")
+        assert panel.status_code == 200 and f'name="decided" value="{owner}"' in panel.text
+        assert sentence(f"subscriptions.billing_owner_decide_{owner}", date="2026-04-01").split(".")[0] in panel.text
+
+
+async def test_a_person_who_says_stripe_bills_it_while_stripe_ends_it_is_shown_the_disagreement(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe applied the takeover (the subscription ends at its period end) and then could not be
+    asked; the person says Stripe bills it. Once Stripe can be read again, the sync shows that
+    Stripe stops billing it and names Bill from Celerp instead: never a silent flip either way."""
+    co = stripe_company
+    eid, _, _ = await _refused_moving(co, monkeypatch, "take_over", "connectors.connect_lapsed")
+    assert (await _settle(co, eid, decided="stripe")).status_code == 200
+    co.relay.cancel_answer = None
+    co.relay.change("customer.subscription.updated", dict(co.relay.objects["sub_1"]))
+
+    result = await sync(co, "subscriptions")
+    ag = await agreement_of(co, "sub_1")
+    assert result.ok and _owner_of(ag) == "stripe"
+    assert any(f"Stripe stops billing agreement {ag['ref_id']} on " in str(a)
+               and "Bill from Celerp instead" in str(a) for a in result.attention), result.attention
+
+
+async def test_a_decision_confirmed_for_a_change_no_longer_shown_is_refused(stripe_company, subscriptions_running,
+                                                                            monkeypatch):
+    """Stripe bills it / Celerp bills it settles only the change and refusal its confirm was shown:
+    once Stripe refused differently, or the change was settled and another started, the stale
+    confirm is refused by name (Try again) and nothing is written; a fresh one settles it."""
+    from celerp_subscriptions import takeover
+    co = stripe_company
+    eid, _, _ = await _refused_moving(co, monkeypatch, "take_over", "connectors.connect_lapsed")
+    stale = await _shown(co)
+    co.relay.cancel_answer = LASTING["subscriptions.err_stripe_subscription_missing"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    events = len(await _owner_events(co, eid))
+    r = await _settle(co, eid, decided="stripe", shown=stale)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_settled", r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving" and len(await _owner_events(co, eid)) == events
+    page = (await co.ui.get(f"/subscriptions/{eid}")).text
+    assert "shown=" in page and stale.split("|")[0] in page.replace("%3A", ":").replace("%7C", "|")
+
+    co.relay.cancel_answer = None
+    assert (await _settle(co, eid)).status_code == 200  # Check with Stripe again: made
+    r = await _settle(co, eid, decided="stripe", shown=stale)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_billing_owner_settled", r.text
+
+
+async def test_a_decision_is_written_as_the_person_deciding_under_their_permissions_now(
+        stripe_company, subscriptions_running, monkeypatch):
+    """The person who says who bills it is the one the settlement is written as, and their
+    permissions now are the ones asked, whatever the confirming person could do."""
+    from test_helpers import invite_user
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "manual_due")
+    import sqlalchemy as sa
+    from celerp.models.company import User
+    email = f"d-{uuid.uuid4().hex[:6]}@test.test"
+    async with maker(co.engine)() as s:
+        manager = {"Authorization": "Bearer " + await invite_user(co.api, s, co.headers, email, "manager")}
+        decider = str(await s.scalar(sa.select(User.id).where(User.email == email)))
+    r = await _settle(co, eid, headers=manager, decided="celerp")
+    assert r.status_code == 200, r.text
+    events = await _owner_events(co, eid)
+    assert events[-1]["actor"] == decider == events[-1]["metadata"]["decided"]["by"]
+    assert events[-2]["actor"] != decider  # the confirm was another person's

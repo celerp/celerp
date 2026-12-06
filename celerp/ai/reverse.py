@@ -191,6 +191,12 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
+    ('DELETE', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:POST /connectors/stripe/balance-moves/{txn_id}/reconciled',
+    ('POST', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled',
+    ('DELETE', '/connectors/stripe/payments/{payment_id}/reconciled'): 'tool:POST /connectors/stripe/payments/{payment_id}/reconciled',
+    ('POST', '/connectors/stripe/payments/{payment_id}/reconciled'): 'tool:DELETE /connectors/stripe/payments/{payment_id}/reconciled',
+    # Turning Stripe sync off releases the claim; the card payments link stays.
+    ('POST', '/connectors/stripe/connect'): 'tool:DELETE /connectors/{connector_name}/credentials',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
     ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',
     ('POST', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/woocommerce/orders/{order_id}/reconciled',
@@ -494,7 +500,11 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/payments/connect'): 'reason:no_record_change',
     # Reconnecting restores the payment link.
     ('POST', '/payments/disconnect'): 'tool:POST /payments/connect',
+    # Setting it again, or to null, undoes a day a person set.
+    ('POST', '/payments/unmatched/paid-date'): 'tool:POST /payments/unmatched/paid-date',
     ('POST', '/payments/unmatched/record'): 'reason:counter_document',
+    ('POST', '/payments/unmatched/refunds/apply'): 'tool:POST /payments/unmatched/refunds/unapply',
+    ('POST', '/payments/unmatched/refunds/unapply'): 'tool:POST /payments/unmatched/refunds/apply',
     ('POST', '/settings/cloud-accept-tos'): 'tool:POST /settings/cloud-accept-tos',
     ('POST', '/settings/cloud-activate'): 'tool:POST /settings/cloud-activate',
     ('POST', '/settings/cloud-disconnect'): 'tool:POST /settings/cloud-disconnect',
@@ -509,6 +519,9 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # An active subscription is paused or cancelled; invoices already issued stay.
     ('POST', '/subscriptions/{entity_id}/activate'): 'tool:POST /subscriptions/{entity_id}/pause',
     ('POST', '/subscriptions/{entity_id}/amend'): 'tool:POST /subscriptions/{entity_id}/amend',
+    # Who bills is chosen again the same way; once Stripe's last period has ended the subscription there cannot restart.
+    ('POST', '/subscriptions/{entity_id}/billing-owner'): 'tool:POST /subscriptions/{entity_id}/billing-owner',
+    ('POST', '/subscriptions/{entity_id}/billing-owner/settle'): 'tool:POST /subscriptions/{entity_id}/billing-owner',
     ('POST', '/subscriptions/{entity_id}/bill-early'): 'reason:counter_document',
     ('POST', '/subscriptions/{entity_id}/cancel'): 'reason:is_undo',
     ('POST', '/subscriptions/{entity_id}/collection/revoke'): 'reason:is_undo',

@@ -9,7 +9,8 @@ settings per user; the summary hides those rows and nothing else, and a key leav
 its row. An unattended mode whose authorizer no longer holds its permission, an email waiting
 to go out on its own, and a billing failure (one current fact on its agreement, which run_due
 writes and drops) are shown while they last, whatever their age; an email that will not go on
-its own is a row like any other. A failed send keeps its reason as a catalog key and a failed
+its own is a row like any other. A change of who bills the period lock holds is shown while the
+lock lasts, with the lock's way out. A failed send keeps its reason as a catalog key and a failed
 bill the keyed refusal it met, each worded in the reader's language when read.
 """
 from __future__ import annotations
@@ -24,7 +25,7 @@ from celerp.models.company import Company, User
 from celerp.models.projections import Projection
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
-from celerp_subscriptions import billing
+from celerp_subscriptions import billing, takeover
 from ui.i18n import refusal_text, t
 
 ACK_SETTING = "subscription_summary_ack"
@@ -32,7 +33,7 @@ ACK_SETTING = "subscription_summary_ack"
 # storage on the next Mark as read, so what one user stores stays bounded.
 SUMMARY_WINDOW = timedelta(days=90)
 KINDS = ("generated", "generation_failed", "sent", "send_failed", "send_sending", "send_unconfirmed",
-         "send_pending", "billing_lapsed", "sending_lapsed")
+         "send_pending", "billing_lapsed", "sending_lapsed", "owner_change_held")
 # Each billing.send_status and its summary kind. An email that waits to go out on its own is
 # shown until it goes; every other row is shown until the page showing it is marked read. A row's
 # key holds the time its reading began (the since of billing.send_state), so a send that turns
@@ -43,7 +44,10 @@ _SEND_KINDS = {"sent": "sent", "failed": "send_failed", "sending": "send_sending
 TO_CHECK = tuple(dict.fromkeys(kind for kind in _SEND_KINDS.values() if kind != "sent"))
 _LAPSED = {"generation": "billing_lapsed", "sending": "sending_lapsed"}
 # The kinds someone may need to act on (counted "to check"), and those that only say what ran.
-NEEDS_YOU = (*TO_CHECK, "generation_failed", *_LAPSED.values())
+NEEDS_YOU = (*TO_CHECK, "generation_failed", *_LAPSED.values(), "owner_change_held")
+# A row that names why (its keyed refusal) and the sentence it is shown in.
+_BECAUSE = {"generation_failed": "subscriptions.summary_generation_failed_because",
+            "owner_change_held": "subscriptions.summary_owner_change_held"}
 INFORMATIONAL = ("generated", "sent")
 
 
@@ -139,17 +143,21 @@ async def modes_answer(session: AsyncSession, company_id, entity_id: str) -> dic
 
 async def _rows(session: AsyncSession, company_id, settings: dict) -> list[dict]:
     """Every row the summary can show, each with its ``key`` (None for one shown while it lasts:
-    an email waiting to go out on its own, a mode whose authorization lapsed, a billing failure).
+    an email waiting to go out on its own, a mode whose authorization lapsed, a billing failure,
+    a change of who bills the period lock holds).
     A keyed row whose time is older than SUMMARY_WINDOW is left out (one whose time cannot be
     read stays)."""
     attempts = await billing.attempt_times(session, company_id)
     today = await company_today(session, company_id)
-    # One whose stored schedule can't be read reports nothing here; the list and its page name it.
+    held = await takeover.held_by_lock(session, company_id)
     rows = await billing.agreements(session, company_id)
+    found = [{"entity_id": row.entity_id, "doc_id": row.entity_id, "period_index": None,
+              "kind": "owner_change_held", "at": None, "reason": held, "lasts": True}
+             for row in rows if held and billing.ownership(row.state or {}).owner == billing.MOVING]
+    # One whose stored schedule can't be read reports nothing more here; the list and its page name it.
     agreement_rows = [row for row in rows if billing.unscheduled(row.state) is None]
     docs = await _states(session, company_id, {e["doc_id"] for row in agreement_rows
                                                for e in billing.periods_of(row.state).values() if e.get("doc_id")})
-    found = []
     for row in agreement_rows:
         state = row.state
         for k, entry in (state.get("periods") or {}).items():
@@ -183,11 +191,13 @@ async def _rows(session: AsyncSession, company_id, settings: dict) -> list[dict]
         if not lasts and (at := billing.stamp_time(r["at"])) is not None and at < since:
             continue
         ref = (named.get(r["doc_id"]) or {}).get("ref_id") or r["doc_id"]
-        reason = refusal_text(r.pop("reason", None))
-        message = (t("subscriptions.summary_generation_failed_because", ref=ref, error=reason) if reason
+        refusal = r.pop("reason", None)
+        reason = refusal_text(refusal)
+        message = (t(_BECAUSE[r["kind"]], ref=ref, error=reason) if reason
                    else _message(r["kind"], ref, r.get("error_key")))
         out.append({"retry_url": None, "again": False, **r, "ref_id": ref if r["doc_id"] else None,
-                    "message": message, "key": None if lasts else _key(r)})
+                    "message": message, "key": None if lasts else _key(r),
+                    **({"refusal": refusal} if reason else {})})
     return out
 
 
