@@ -3432,14 +3432,17 @@ async def _cogs_entries(session, company_id, by_account: dict[str, float], *, ex
 
 async def lots_by_account(session, company_id, amounts: dict[str, float]) -> dict[str, float]:
     """{lot entity id: amount} summed onto the account each lot is costed against
-    (sold_lot_key)."""
+    (sold_lot_key), each lot's amount rounded to the cent before the sum, as the books
+    carry every lot."""
     out: dict[str, float] = {}
+    currency = await company_currency(session, company_id)
     for lot_id, amount in amounts.items():
-        if not amount:
+        cost = to_stored_float(round_money(amount, currency))
+        if not cost:
             continue
         row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
         code = await sold_lot_key(session, company_id, lot_id, (row.state or {}) if row is not None else {})
-        out[code] = out.get(code, 0.0) + amount
+        out[code] = out.get(code, 0.0) + cost
     return out
 
 

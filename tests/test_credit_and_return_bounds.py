@@ -229,6 +229,28 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     await assert_settled(client, session, auth)
 
 
+async def test_lots_returned_together_go_back_on_the_books_each_at_its_cost(client, session, auth):
+    sku = f"RET-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 3, 1.0)
+    inv = await _invoice(client, auth, [(lot, sku, 3)])
+    cn = await _cn(client, auth, inv, [{"sku": sku, "lot": lot, "qty": 3}], finalize=False)
+    await _ship(client, auth, inv, lot)
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    # Two lots of one unit come back on one return, each at a third of 1.00: each is on the
+    # books at 0.33, its cost to the cent, so the stock account carries 0.66, not 0.67.
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 1, "item_id": lot}, {"sku": sku, "quantity": 1, "item_id": lot}],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["received_items"]) == 2, r.text
+    assert await _net(session, auth, "1130-OB") == 0.66
+    await assert_settled(client, session, auth)
+    r = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _net(session, auth, "1130-OB") == 0.0
+    await assert_settled(client, session, auth)
+
+
 # Credit note lines that name no lot
 
 

@@ -722,7 +722,7 @@ class _Restatement:
     resold: dict[str, dict[str, float]]      # invoice without allocations -> COGS change per inventory account
     unposted: list[str]                      # lots sold by hand, whose cost no entry carries
     sold: list[tuple[str, str, float]]       # (lot id, inventory account, change in its cost of sale)
-    writeoffs: list[tuple[str, str, str, str, float]]  # (lot, list, destination, origin, delta)
+    writeoffs: list[tuple[str, str, str, str, float]]  # (lot, list, destination, origin, change in its booked cost)
     lists: list[str]                        # write-off lists the correction reads
 
 
@@ -848,13 +848,21 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     writeoffs: list[tuple[str, str, str, str, float]] = []
     lists: list[str] = []
     if cost_changed:
+        # Every booking of a lot's cost moves it to the cent (round_money of
+        # lot_cost_of_sale, as the invoice's recognized cost does), so a lot's change is
+        # the difference of its two booked costs, never its raw change rounded.
+        currency = await auto_je.company_currency(session, company_id)
+
+        def booked(state: dict):
+            return auto_je.round_money(auto_je.lot_cost_of_sale(state), currency)
+
         for lot_id, before, after in restated:
             lot_status = str(before.get("status") or "").lower()
             if lot_status in ("merged", "memo_out"):
                 continue
             records: list[dict] = []
             sale = _Sale()
-            change = auto_je.lot_cost_of_sale(after) - auto_je.lot_cost_of_sale(before)
+            change = to_stored_float(booked(after) - booked(before))
             if lot_status == "disposed":
                 # Only a still-closed write-off of this exact lot has a known
                 # destination account and can be reversed by Undo write-off.
@@ -1020,9 +1028,8 @@ async def restate_item_cost(
                 session, company_id, actor_id, account, Decimal(str(change)),
                 je_id=f"je:auto:{lot_id}:cost-restated:{identity}", idem=f"cost-restate-value:{identity}:{lot_id}",
                 day=day, metadata={"trigger": "item.cost_restated", "item_id": entity_id, "restatement": identity})
-        for lot_id, list_id, destination, origin, raw_delta in plan.writeoffs:
-            currency = await auto_je.company_currency(session, company_id)
-            delta = auto_je.round_money(raw_delta, currency)
+        for lot_id, list_id, destination, origin, change in plan.writeoffs:
+            delta = to_decimal(change)
             if not delta:
                 continue
             amount = float(abs(delta))
