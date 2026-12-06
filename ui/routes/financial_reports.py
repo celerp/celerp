@@ -643,7 +643,7 @@ def _balance_sheet_view(data: dict, currency: str | None = None, as_of: str = ""
         _section(t("acct.section_equity"), data.get("equity", {})),
         Div(
             P(
-                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(data.get("total_liabilities_equity"), currency)}"),
+                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(data.get('total_liabilities_equity'), currency)}"),
                 cls="section-total",
             ),
             Span(t("acct.balance_checks_out") if balanced else t("acct.imbalance_detected"),
