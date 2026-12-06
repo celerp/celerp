@@ -223,8 +223,23 @@ async def _emit_doc(
     return outcome
 
 
+def _hashed_number(v) -> float | int:
+    """A number as the stored Woo hashes read it since they were first released: float(v), and
+    the int 0 for a missing, blank or unreadable value. Frozen: any change gives every stored
+    fingerprint and reconciliation signature a new meaning. Never a money reader."""
+    try:
+        return 0 if v is None or v == "" else float(v)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _woocommerce_commercial_fingerprint(order: dict) -> str:
-    """Stable financial identity of a Woo order, excluding lifecycle status metadata."""
+    """Stable financial identity of a Woo order, excluding lifecycle status metadata.
+
+    The hash is stored (woocommerce_source_fingerprint) and compared on every later sync, so its
+    input keeps the meaning released builds gave it: every number is read by _hashed_number and
+    the lines of one product are summed as floats in line order. This is an identity, never a
+    figure: summing them exactly would give an unchanged order a new identity after upgrade."""
     import hashlib
     import json
 
@@ -235,25 +250,23 @@ def _woocommerce_commercial_fingerprint(order: dict) -> str:
             str(li.get("variation_id") or ""),
             str(li.get("sku") or "").strip().casefold(),
         )
-        entry = lines.setdefault(key, {"quantity": [], "total": [], "total_tax": []})
-        for field, parts in entry.items():
-            parts.append(to_decimal(li.get(field), tolerant=True) or 0)
+        entry = lines.setdefault(key, {"quantity": 0.0, "total": 0.0, "total_tax": 0.0})
+        for field in entry:
+            entry[field] += _hashed_number(li.get(field))
     payload = {
         "currency": order.get("currency"),
-        "lines": sorted(((*k, *(to_float(fingerprint_part) for fingerprint_part in
-                                (money_total(v[f]) for f in ("quantity", "total", "total_tax"))))
-                         for k, v in lines.items())),
+        "lines": sorted(((*k, *v.values()) for k, v in lines.items())),
         "shipping": sorted(
             (str(x.get("method_id") or ""), str(x.get("method_title") or ""),
-             (to_float(x.get("total"), tolerant=True) or 0.0), (to_float(x.get("total_tax"), tolerant=True) or 0.0))
+             _hashed_number(x.get("total")), _hashed_number(x.get("total_tax")))
             for x in order.get("shipping_lines", [])
         ),
         "fees": sorted(
-            (str(x.get("name") or ""), (to_float(x.get("total"), tolerant=True) or 0.0), (to_float(x.get("total_tax"), tolerant=True) or 0.0))
+            (str(x.get("name") or ""), _hashed_number(x.get("total")), _hashed_number(x.get("total_tax")))
             for x in order.get("fee_lines", [])
         ),
-        "total_tax": (to_float(order.get("total_tax"), tolerant=True) or 0.0),
-        "total": (to_float(order.get("total"), tolerant=True) or 0.0),
+        "total_tax": _hashed_number(order.get("total_tax")),
+        "total": _hashed_number(order.get("total")),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
@@ -270,7 +283,7 @@ def woocommerce_reconciliation_signature(order: dict) -> str:
         "fingerprint": _woocommerce_commercial_fingerprint(order),
         "status": str(order.get("status") or "").lower(),
         "refunds": sorted(
-            (str(r.get("id") or ""), (to_float(r.get("total"), tolerant=True) or 0.0))
+            (str(r.get("id") or ""), _hashed_number(r.get("total")))
             for r in order.get("refunds") or []
         ),
     }
