@@ -163,6 +163,29 @@ def _item_change(state: dict, settings: dict) -> dict:
     return {"tax_codes": new} if new != old else {}
 
 
+def _doc_held(state: dict, settings: dict) -> bool:
+    """Whether a document holds what an older release misreads: it adds every tax snapshot it
+    reads to the tax, so a tax that is not charged (withheld or self-assessed) or an amount
+    withheld would be read as tax added."""
+    from celerp.tax_regimes import charged
+    taxes = [tax for line in state.get("line_items") or () if isinstance(line, dict) for tax in line.get("taxes") or ()]
+    taxes += [*(state.get("doc_taxes") or ()), *(state.get("shipping_taxes") or ())]
+    return bool(state.get("withheld")) or any(isinstance(tax, dict) and not charged(tax) for tax in taxes)
+
+
+def _item_held(state: dict, settings: dict) -> bool:
+    """Whether an item names a tax code by its id, which an older release reads as a name."""
+    ids = {c.get("id") for c in (*(settings.get("taxes") or ()), *(settings.get("purchasing_taxes") or ()))}
+    return any(v in ids for v in state.get("tax_codes") or ())
+
+
+# Every projection the upgrade moves, by entity type: how it moves one (its change) and whether one
+# holds the shape an older release cannot read (held). upgrade_connection moves through this table
+# and codes_downgrade_refusal reads the same table, so a holder the upgrade gains is refused by
+# construction; the company's own tax lists are the one other holder.
+_HOLDERS = {"doc": (_doc_change, _doc_held), "item": (_item_change, _item_held)}
+
+
 def _unmatched(state: dict, settings: dict) -> int:
     known = {c["id"] for c in (*(settings.get("taxes") or ()), *(settings.get("purchasing_taxes") or ()))}
     return sum(1 for v in state.get("tax_codes") or () if v not in known)
@@ -212,16 +235,14 @@ def upgrade_connection(conn, company_id) -> dict:
     if "upgrade_notice" in raw:
         return raw["upgrade_notice"]
     settings = _settings(conn, company_id, raw)
-    awaiting = 0
-    for entity_id, state in _projections(conn, company_id, "doc"):
-        if change := _doc_change(state, settings):
-            _write_event(conn, company_id, entity_id, "doc", "doc.updated", state, change)
-            awaiting += bool(change.get("legacy_wht_entry"))
-    unmatched = 0
-    for entity_id, state in _projections(conn, company_id, "item"):
-        if change := _item_change(state, settings):
-            _write_event(conn, company_id, entity_id, "item", "item.updated", state, change)
-        unmatched += _unmatched({**state, **change}, settings)
+    moved: dict[str, list[tuple[dict, dict]]] = {}
+    for entity_type, (change_of, _held) in _HOLDERS.items():
+        for entity_id, state in _projections(conn, company_id, entity_type):
+            if change := change_of(state, settings):
+                _write_event(conn, company_id, entity_id, entity_type, f"{entity_type}.updated", state, change)
+            moved.setdefault(entity_type, []).append((state, change))
+    awaiting = sum(bool(change.get("legacy_wht_entry")) for _state, change in moved.get("doc", ()))
+    unmatched = sum(_unmatched({**state, **change}, settings) for state, change in moved.get("item", ()))
     lists = (*settings["taxes"], *settings["purchasing_taxes"])
     settings["upgrade_notice"] = notice = {
         "country_missing": not settings.get("country"),
@@ -320,20 +341,23 @@ async def upgrade_identities(session, company_id) -> dict:
 
 
 def _company_settings(conn):
-    for (text,) in conn.execute(sa.text("SELECT CAST(settings AS text) FROM companies ORDER BY id")).all():
-        yield decode_json_value(text) or {}
+    """(company id, settings) of every company."""
+    for company_id, text in conn.execute(sa.text("SELECT id, CAST(settings AS text) FROM companies ORDER BY id")).all():
+        yield company_id, decode_json_value(text) or {}
 
 
 def codes_downgrade_refusal(conn) -> str | None:
     """Why a release from before tax codes cannot read this database, or None: it reads a code's
-    rate at the top of the row, so a list row holding rate versions, or a document or item this
-    upgrade moved, would lose its rate or its withholding there."""
-    for settings in _company_settings(conn):
+    rate at the top of the row, so a list row holding rate versions would lose its rate, and a
+    record of every type the upgrade moves (_HOLDERS) holding the new shape, whoever wrote it,
+    would be misread there."""
+    for company_id, settings in _company_settings(conn):
         if any(isinstance(row, dict) and "versions" in row
                for key in _LIST_KEYS.values() for row in settings.get(key) or ()):
             return "Cannot downgrade while a company's tax codes hold rate versions"
-    if conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM ledger WHERE idempotency_key LIKE 'tax-upgrade:%')")).scalar():
-        return "Cannot downgrade while documents or items hold what the tax code upgrade moved"
+        for entity_type, (_change, held) in _HOLDERS.items():
+            if any(held(state, settings) for _id, state in _projections(conn, company_id, entity_type)):
+                return "Cannot downgrade while documents or items hold withholding or tax code ids"
     return None
 
 
@@ -342,7 +366,7 @@ def identities_downgrade_refusal(conn) -> str | None:
     the single free-text ``tax_id``, so a company or contact holding identity rows would lose its
     tax number there."""
     message = "Cannot downgrade while a company or contact holds tax identity rows"
-    if any(settings.get("tax_ids") for settings in _company_settings(conn)):
+    if any(settings.get("tax_ids") for _id, settings in _company_settings(conn)):
         return message
     for (text,) in conn.execute(sa.text(
             "SELECT CAST(state AS text) FROM projections WHERE entity_type = 'contact' "

@@ -156,7 +156,44 @@ def test_downgrade_below_tax_codes_refused_while_the_new_shape_is_held():
             alembic_run(sync_url, "downgrade", RELEASED_HEAD)
         for cid in (old, pt):
             put(cid, {**_settings(sync_url, cid), "taxes": [], "purchasing_taxes": []})
-        with pytest.raises(RuntimeError, match="tax code upgrade moved"):
+        with pytest.raises(RuntimeError, match="withholding or tax code ids"):  # OLD-BILL now withholds
             alembic_run(sync_url, "downgrade", RELEASED_HEAD)
-        _sql(sync_url, "DELETE FROM ledger WHERE idempotency_key LIKE 'tax-upgrade:%'")
+        _sql(sync_url, "DELETE FROM projections WHERE entity_type IN ('doc', 'item')")
+        alembic_run(sync_url, "downgrade", RELEASED_HEAD)
+
+
+@pytest.mark.parametrize("held", ["line", "doc_taxes", "shipping_taxes", "withheld", "item"])
+def test_downgrade_below_tax_codes_refused_while_a_record_made_since_holds_the_new_shape(held):
+    """A document or item this release wrote itself, never touched by the upgrade, holds what an
+    older release misreads: a withholding tax (read as tax added), an amount withheld, or an item
+    naming its tax code by id. Going back is refused until no such record is left."""
+    from alembic_support import alembic_run
+
+    with throwaway_db("taxheld") as (_async_url, sync_url):
+        upgrade_to(sync_url, "head")
+        codes = [{"id": "u-vat", "name": "VAT 7%", "tax_type": "sales", "category": None}]
+        cid = str(_sql(sync_url, "INSERT INTO companies (id, name, slug, settings, created_at) VALUES "
+                                 "(gen_random_uuid(), :n, :n, CAST(:s AS json), now()) RETURNING id",
+                       {"n": f"held-{uuid.uuid4().hex[:6]}",
+                        "s": json.dumps({"taxes": codes, "purchasing_taxes": []})})[0][0])
+        wht = {"code_id": "u-wht", "code": "WHT 15", "rate": 15.0, "category": "withholding", "amount": 15.0}
+        line = {"quantity": 1, "unit_price": 100.0, "line_total": 100.0, "taxes": []}
+        state = {"doc": {"doc_type": "invoice", "status": "final", "total": 100.0, "line_items": [line]}}
+        kind = "item" if held == "item" else "doc"
+        if held == "line":
+            state["doc"]["line_items"] = [{**line, "taxes": [wht]}]
+        elif held in ("doc_taxes", "shipping_taxes"):
+            state["doc"][held] = [wht]
+        elif held == "withheld":
+            state["doc"]["withheld"] = 15.0
+        else:
+            state["item"] = {"sku": "S", "name": "S", "tax_codes": ["u-vat"]}
+        _sql(sync_url, "INSERT INTO projections (company_id, entity_id, entity_type, state, version, updated_at) "
+                       "VALUES (CAST(:c AS uuid), :e, :t, CAST(:s AS json), 1, now())",
+             {"c": cid, "e": f"{kind}:HELD", "t": kind, "s": dump_json(state[kind])})
+        with pytest.raises(RuntimeError, match="withholding or tax code ids"):
+            alembic_run(sync_url, "downgrade", RELEASED_HEAD)
+        _sql(sync_url, "DELETE FROM projections WHERE entity_id = :e", {"e": f"{kind}:HELD"})
+        _sql(sync_url, "UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)",
+             {"s": json.dumps({"taxes": [], "purchasing_taxes": []}), "c": cid})
         alembic_run(sync_url, "downgrade", RELEASED_HEAD)
