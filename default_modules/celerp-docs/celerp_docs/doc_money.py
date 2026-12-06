@@ -164,8 +164,9 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     sent one only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
     document's tax list does not hold, a code with no rate in force on the day, a sent
     snapshot field, ``inclusive`` or amount sign that differs from what the code gives, and a tax
-    with no ``code_id`` sending a field only a code decides (CODE_ONLY_FIELDS) other than as the
-    same line already stored it for that name."""
+    with no ``code_id`` setting a field only a code decides (CODE_ONLY_FIELDS) other than as the
+    same line already stored it for that name. A field left empty (no report tags, no cash basis)
+    sets nothing, so a company tax without a code id, as a page sends it (line_tax), is kept."""
     from celerp.tax_regimes import doc_side, tax_day
 
     doc_type = doc.get("doc_type")
@@ -175,7 +176,7 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     stored = {line["line_id"]: line for line in stored_lines or [] if isinstance(line, dict) and line.get("line_id")}
 
     def _uncoded_as_stored(entry: dict, line: dict) -> bool:
-        claimed = {field: entry[field] for field in CODE_ONLY_FIELDS if entry.get(field) is not None}
+        claimed = {field: entry[field] for field in CODE_ONLY_FIELDS if entry.get(field)}
         return not claimed or any(
             not tax.get("code_id") and tax.get("code") == entry.get("code")
             and all(tax.get(field) == value for field, value in claimed.items())

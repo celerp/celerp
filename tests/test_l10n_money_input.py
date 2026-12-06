@@ -90,6 +90,27 @@ async def test_tax_with_no_code_cannot_carry_what_only_a_code_decides(client, se
     assert Decimal(str(document["tax"])) == (Decimal("1.20") if where == "shipping_taxes" else Decimal("12.00"))
 
 
+@pytest.mark.parametrize("where", ["line", "doc_taxes", "shipping_taxes"])
+async def test_company_tax_with_no_code_id_picked_on_a_page_is_accepted(client, session, where):
+    """A company whose taxes are the starting list (no country, so no code ids) picks one on a
+    document page: the page sends it as a line carries it (line_tax), with no report tags and no
+    cash basis, which name nothing only a code decides, so the write is accepted."""
+    import datetime as dt
+
+    from celerp.tax_regimes import DEFAULT_REGIME, line_tax
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    picked = line_tax({**DEFAULT_REGIME["taxes"][0], "versions": [{"rate": 12.0}]}, dt.date.today(), "sales")
+    assert picked["code_id"] is None and picked["report_tags"] == [] and picked["cash_basis"] is False
+    item = {"description": "x", "quantity": 1, "unit_price": 100}
+    fields = {"line": {"line_items": [{**item, "taxes": [picked]}]},
+              "doc_taxes": {"line_items": [item], "doc_taxes": [picked]},
+              "shipping_taxes": {"line_items": [item], "shipping": 10, "shipping_taxes": [picked]}}[where]
+    created = ok(await _sale(client, auth, **fields))
+    document = await get(client, auth, created["id"])
+    assert Decimal(str(document["tax"])) == (Decimal("1.20") if where == "shipping_taxes" else Decimal("12.00"))
+
+
 async def test_document_tax_naming_a_code_takes_the_codes_account(client, session):
     auth = await zz_company(client, session, "zzPH", "USD")
     stored = await codes(client, auth, [code("VAT 12", 12, "sales")])
