@@ -1,6 +1,10 @@
 """The module update card's text, run in the browser."""
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.browser
+
 
 def test_update_card_text_for_a_held_update(browser):
     """[S8] The update card's failure text, run in the browser with the shell's English strings,
