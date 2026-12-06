@@ -319,14 +319,15 @@ async def test_reverting_the_invoice_to_draft_ends_its_recognition(client, sessi
 
 
 @pytest.mark.asyncio
-async def test_small_corrections_on_two_lines_round_once_for_the_invoice(client, session, auth):
+async def test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost(client, session, auth):
     a, b = await _item(client, auth, 1.0), await _item(client, auth, 1.0)
     doc = await _sell(client, session, auth, a, b)
     assert await _doc_cogs(session, auth, doc) == 2.0
     assert (await _set_cost(client, auth, a, 1.004)).status_code == 200
     assert (await _set_cost(client, auth, b, 1.004)).status_code == 200
-    # 2.008 recognized in total rounds to 2.01, not 2.00 + 0.00 + 0.00.
-    assert await _doc_cogs(session, auth, doc) == 2.01
+    # Each lot is booked at 1.00 to the cent, so cost of sales stays 2.00: a total of the raw
+    # costs rounded once (2.01) would take a cent off stock that no lot carries.
+    assert await _doc_cogs(session, auth, doc) == 2.0
 
 
 # -- Fail closed: nothing changes when the consequence is not exact ---------

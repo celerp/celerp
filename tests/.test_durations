@@ -6334,7 +6334,7 @@
     "tests/test_cost_restatement.py::test_sale_billed_from_a_converted_memo_is_corrected_on_its_invoice": 0.991,
     "tests/test_cost_restatement.py::test_sale_with_no_document_saves_the_cost_and_posts_nothing": 0.179,
     "tests/test_cost_restatement.py::test_sale_without_an_exact_invoice_line_refuses_correction": 0.328,
-    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_round_once_for_the_invoice": 0.508,
+    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost": 0.508,
     "tests/test_cost_restatement.py::test_sold_item_correction_is_dated_today_in_business_time": 0.463,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[120.0-20.0]": 0.693,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[90.0--10.0]": 0.655,
