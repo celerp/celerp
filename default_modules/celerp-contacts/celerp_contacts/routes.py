@@ -217,10 +217,11 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
     if {"attributes", "tax_ids"} & set(payload.fields_changed):
         settings = await current_settings(session, company_id)
     if (change := payload.fields_changed.get("attributes")) is not None:
+        refuse_stale((row.state or {}).get("attributes") or {}, change.get("old_fingerprint"), "pack_fields.err_changed")
         out["field_messages"] = pack_field_messages("contact", change.get("new") or {}, settings)
     if (change := payload.fields_changed.get("tax_ids")) is not None:
         held = (row.state or {}).get("tax_ids") or []
-        refuse_stale(held, change.get("old_fingerprint"))
+        refuse_stale(held, change.get("old_fingerprint"), "tax_id.err_stale")
         change["new"] = checked_rows(change.get("new"), held, settings)
         out["tax_id_messages"] = identity_messages(change["new"], settings)
     entry = await emit_event(

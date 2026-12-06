@@ -1924,8 +1924,12 @@ async def _pack_fields_state(request: Request, token: str, entity_id: str) -> tu
             not role_has_permission(settings, _get_role(request), "edit_documents"))
 
 
-async def _save_pack_fields(token: str, entity_id: str, attributes: dict) -> dict:
+async def _save_pack_fields(token: str, entity_id: str, edited_from: dict, attributes: dict) -> dict:
+    """Save ``attributes`` only while the document still holds ``edited_from``, pinned to the version
+    of the copy compared, so another admin's change made since is never overwritten."""
     doc = await api.get_doc(token, entity_id)
+    if (doc.get("attributes") or {}) != edited_from:
+        raise api.APIError(409, t("pack_fields.err_changed"))
     return await api.patch_doc(token, entity_id, {"attributes": attributes}, expected_version=doc.get("version"))
 
 

@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Riga {row}: l'etichetta può contenere al massimo 64 caratteri.",
   "tax_id.err_row_date": "Riga {row}: {value} non è una data valida. Inserisci la data da cui il numero è applicabile nel formato YYYY-MM-DD oppure lascia vuoto.",
   "tax_id.err_row_duplicate": "Riga {row}: un altro numero di tipo {scheme} decorre dalla stessa data. Modifica la data o elimina una delle righe.",
+  "pack_fields.err_changed": "Qualcun altro ha modificato questi campi mentre li stavi modificando. Fai di nuovo clic sul campo per vedere la sua modifica, poi fai la tua.",
   "tax_id.err_stale": "I numeri fiscali sono cambiati da quando questa pagina è stata caricata. Seleziona Riprova, poi rifai la modifica.",
   "tax_id.not_checked": "Non verificato",
   "field.contact_tax_ids": "Tutti i numeri fiscali",

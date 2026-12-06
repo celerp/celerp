@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Baris {row}: label maksimal 64 karakter.",
   "tax_id.err_row_date": "Baris {row}: {value} bukan tanggal yang valid. Masukkan tanggal mulai berlakunya nomor dengan format YYYY-MM-DD, atau kosongkan.",
   "tax_id.err_row_duplicate": "Baris {row}: nomor {scheme} lain mulai berlaku pada tanggal yang sama. Ubah tanggal atau hapus salah satu baris.",
+  "pack_fields.err_changed": "Orang lain mengubah kolom ini saat Anda sedang mengedit. Klik kolom itu lagi untuk melihat perubahannya, lalu buat perubahan Anda.",
   "tax_id.err_stale": "Nomor pajak berubah sejak halaman ini dimuat. Pilih Coba lagi, lalu buat lagi perubahannya.",
   "tax_id.not_checked": "Belum diperiksa",
   "field.contact_tax_ids": "Semua nomor pajak",

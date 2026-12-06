@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Ligne {row} : le libellé ne doit pas dépasser 64 caractères.",
   "tax_id.err_row_date": "Ligne {row} : {value} n'est pas une date valide. Saisissez la date d'entrée en vigueur de cet identifiant au format YYYY-MM-DD, ou laissez le champ vide.",
   "tax_id.err_row_duplicate": "Ligne {row} : un autre identifiant de type {scheme} prend effet à la même date. Modifiez la date ou supprimez l'une des lignes.",
+  "pack_fields.err_changed": "Quelqu'un d'autre a modifié ces champs pendant que vous les modifiiez. Cliquez à nouveau sur le champ pour voir sa modification, puis faites la vôtre.",
   "tax_id.err_stale": "Les numéros fiscaux ont changé depuis le chargement de cette page. Sélectionnez « Réessayer », puis refaites la modification.",
   "tax_id.not_checked": "Non vérifié",
   "field.contact_tax_ids": "Tous les identifiants fiscaux",

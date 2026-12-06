@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Zeile {row}: Die Bezeichnung darf höchstens 64 Zeichen lang sein.",
   "tax_id.err_row_date": "Zeile {row}: {value} ist kein gültiges Datum. Geben Sie das Gültigkeitsbeginn-Datum der Nummer im Format YYYY-MM-DD ein oder lassen Sie das Feld leer.",
   "tax_id.err_row_duplicate": "Zeile {row}: Eine weitere Nummer des Typs {scheme} beginnt am selben Datum. Ändern Sie das Datum oder entfernen Sie eine der Zeilen.",
+  "pack_fields.err_changed": "Jemand anderes hat diese Felder geändert, während Sie sie bearbeitet haben. Klicken Sie erneut auf das Feld, um die Änderung zu sehen, und nehmen Sie dann Ihre vor.",
   "tax_id.err_stale": "Die Steuernummern wurden geändert, seit diese Seite geladen wurde. Wählen Sie „Erneut versuchen“ und nehmen Sie die Änderung dann erneut vor.",
   "tax_id.not_checked": "Nicht geprüft",
   "field.contact_tax_ids": "Alle Steuernummern",

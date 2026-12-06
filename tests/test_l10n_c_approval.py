@@ -221,6 +221,7 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
     running; Modules names the taxpayers not yet authorized; the pinned version keeps issuing
     until the last authorization activates it; a fault in the second rename restores the
     previous copy."""
+    from celerp.compliance import gate
     from celerp.modules import importer, marketplace_stage
     from celerp.modules.importer import ModuleImportError, install_from_folder, install_from_zip
 
@@ -285,6 +286,18 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         es_doc = await doc(client, es, "invoice", [line(50.0)])
         assert (await finalized(client, es, es_doc))["status"] == "final"
 
+        # A newer candidate stored while the evidence of 0.2.0 is read refuses the record of 0.2.0.
+        evidence = gate.candidate_evidence
+
+        with monkeypatch.context() as m:
+            async def replaced(*args):
+                await evidence(*args)
+                m.setattr(importer, "candidates", lambda: {"celerp_l10n_zzph": "0.3.0"})
+
+            m.setattr(gate, "candidate_evidence", replaced)
+            moved = await record(client, auth, "classification", module_version="0.2.0",
+                                 body={"classification": "non_material"})
+        assert moved.status_code == 422 and moved.json()["detail"]["params"]["field"] == "module_version", moved.text
         early = await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7")
         assert early.status_code == 422 and early.json()["detail"]["params"]["field"] == "classification"
         ok(await record(client, auth, "classification", module_version="0.2.0",
@@ -297,8 +310,25 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
                         body={"key": "cas_notification", "state": "required"}))
         ok(await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7"))
         assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
+        # The version swaps in only once the record completing its authorization is committed,
+        # and by the version authorized.
+        from sqlalchemy.ext.asyncio import AsyncSession
+        steps, commit, activate = [], AsyncSession.commit, importer.activate_candidate
+
+        async def committed(self):
+            steps.append("commit")
+            await commit(self)
+
+        def activated(*args):
+            steps.append(("activate", *args))
+            activate(*args)
+
+        monkeypatch.setattr(AsyncSession, "commit", committed)
+        monkeypatch.setattr(importer, "activate_candidate", activated)
         ok(await record(client, auth, "submission", module_version="0.2.0",
                         body={"key": "cas_notification", "state": "approved"}))
+        swapped = ("activate", "celerp_l10n_zzph", "0.2.0")
+        assert swapped in steps and "commit" in steps[:steps.index(swapped)], steps
         assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.2.0"
         assert importer.candidates() == {}
 
@@ -383,6 +413,7 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
 
     from celerp.compliance import gate, records
     from celerp.models.company import User
+    from celerp.compliance import gate
     from celerp.modules import importer, marketplace_stage
 
     module = "celerp_l10n_zzph"
@@ -432,6 +463,21 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
         monkeypatch.setattr(gate, "run_fixtures", stopped)
         await gate.candidate_evidence(session, module, folder, "0.2.3")
         assert ("0.2.3", [gate.COULD_NOT_COMPARE]) in await evidence()
+
+
+def test_candidate_activates_only_as_the_version_authorized(module_dir, data_dir):
+    """A candidate replaced by a newer version after a version was authorized is not swapped in
+    by that authorization: the running copy and the newer candidate both stay as they are."""
+    from celerp.modules import importer
+
+    for root, version in ((module_dir, "0.1.0"), (importer.candidates_dir(), "0.3.0")):
+        (root / "zzmod").mkdir(parents=True)
+        (root / "zzmod" / "__init__.py").write_text(f'PLUGIN_MANIFEST = {{"name": "zzmod", "version": "{version}"}}\n')
+    assert importer.candidates() == {"zzmod": "0.3.0"}
+    assert importer.activate_candidate("zzmod", "0.2.0") is False
+    assert _installed_version(module_dir / "zzmod") == "0.1.0" and importer.candidates() == {"zzmod": "0.3.0"}
+    assert importer.activate_candidate("zzmod", "0.3.0") is True
+    assert _installed_version(module_dir / "zzmod") == "0.3.0" and importer.candidates() == {}
 
 
 def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):

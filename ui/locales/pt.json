@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Linha {row}: a descrição pode ter no máximo 64 caracteres.",
   "tax_id.err_row_date": "Linha {row}: {value} não é uma data válida. Informe a data a partir da qual o número é aplicável, no formato YYYY-MM-DD, ou deixe em branco.",
   "tax_id.err_row_duplicate": "Linha {row}: outro número do tipo {scheme} começa na mesma data. Altere a data ou remova uma das linhas.",
+  "pack_fields.err_changed": "Outra pessoa alterou estes campos enquanto você editava. Clique no campo novamente para ver a alteração e depois faça a sua.",
   "tax_id.err_stale": "Os números fiscais mudaram desde que esta página foi carregada. Selecione Tentar novamente e depois refaça a alteração.",
   "tax_id.not_checked": "Não verificado",
   "field.contact_tax_ids": "Todos os números fiscais",

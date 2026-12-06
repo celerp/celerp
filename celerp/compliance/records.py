@@ -225,11 +225,12 @@ async def state(session: AsyncSession, company: Company) -> dict:
             "submissions_unreadable": kinds is entries.NOT_CHECKED}
 
 
-async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> dict:
+async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> tuple[dict, bool]:
     """Record what a person sends for the company's compliance module (V7): ``approval``
     pins the running install; ``classification``, ``submission`` and ``authorization`` name
-    the approved version or the candidate waiting. The record that completes every approved
-    taxpayer's authorization of the candidate activates it."""
+    the approved version or the candidate waiting. Returns the record and whether it completes
+    every approved taxpayer's authorization of the candidate, which the caller then activates
+    with ``activate`` once the record is committed."""
     from celerp.compliance import gate
     from celerp.modules import importer
 
@@ -267,13 +268,21 @@ async def submit(session: AsyncSession, company: Company, raw: dict, actor: str 
             _refuse("compliance.err_record_version", "module_version", version=version or "--")
         if version == candidate:
             await gate.candidate_evidence(session, module, importer.candidates_dir() / module, version)
+            if importer.candidates().get(module) != version:
+                _refuse("compliance.err_record_version", "module_version", version=version)
             found = await rows(session, company.id, module)
         body = await _checked(kind, body, reference, version, found, settings, module)
     row = await append(session, company.id, kind=kind, module=module, module_version=version, body=body,
                        reference=reference, actor=actor)
-    if candidate and version == candidate and await ready(session, module, version):
-        await asyncio.to_thread(importer.activate_candidate, module)
-    return as_json(row)
+    return as_json(row), bool(candidate and version == candidate and await ready(session, module, version))
+
+
+async def activate(record: dict) -> None:
+    """Swap in the candidate a committed ``submit`` record completed the authorization of, by
+    the version it authorized."""
+    from celerp.modules import importer
+
+    await asyncio.to_thread(importer.activate_candidate, record["module"], record["module_version"])
 
 
 async def _checked(kind: str, body: dict, reference: str | None, version: str,

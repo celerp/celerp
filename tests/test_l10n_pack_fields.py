@@ -6,6 +6,7 @@ carries the pack's contact and document fields, which save in ``attributes`` wit
 beside a value that breaks the pack rule or the country module's check."""
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -172,6 +173,35 @@ async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
     assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0002"
 
 
+async def test_pack_field_save_from_a_stale_read_keeps_the_other_edit(client, session, zz_modules, monkeypatch):
+    """A pack field cell saved from attributes read before another admin changed them is refused
+    in the cell, and the other admin's change is kept, on a contact and on a document."""
+    import ui.api_client as api
+
+    auth = await zz_company(client, session)
+    cid = await contact(client, auth, "Buyer PH", "customer")
+    inv = await doc(client, auth, "invoice", [{"description": "Service", "quantity": 1, "unit_price": 10.0}],
+                    contact_id=cid)
+    for getter, path, read, write in (
+            ("get_contact", f"/contacts/{cid}/pack-fields/ph_rdo", lambda: contact_state(client, auth, cid),
+             lambda attrs: patch_contact(client, auth, cid, {"attributes": {"new": attrs}})),
+            ("get_doc", f"/docs/{inv}/pack-fields/ph_or_number", lambda: get(client, auth, inv),
+             lambda attrs: patch_doc(client, auth, inv, "attributes", attrs))):
+        stale = await read()
+        assert (await write({"other_admin": "kept"})).status_code == 200
+        real, reads = getattr(api, getter), iter([stale])
+
+        async def first_stale(token, entity_id, _real=real, _reads=reads):
+            return next(_reads, None) or await _real(token, entity_id)
+
+        monkeypatch.setattr(api, getter, first_stale)
+        saved = await ui(auth, "PATCH", path, data={"value": "123"})
+        monkeypatch.setattr(api, getter, real)
+        toast = json.loads(saved.headers.get("HX-Trigger") or "{}")
+        assert saved.status_code == 200 and "Someone else changed these fields" in json.dumps(toast), saved.headers
+        assert (await read()).get("attributes") == {"other_admin": "kept"}, path
+
+
 def test_pack_fields_card_is_nothing_without_pack_fields():
     """A company whose country pack declares no fields for the entity shows no pack field card."""
     from ui.components.pack_fields import pack_fields_card
@@ -221,7 +251,7 @@ def test_pack_field_save_refused(monkeypatch, status):
     async def read(request, tok, entity_id):
         return {"ph_rdo": "123"}, {}, {}, False
 
-    async def save(tok, entity_id, attributes):
+    async def save(tok, entity_id, edited_from, attributes):
         raise APIError(status, "Value refused")
 
     app = FastHTML()

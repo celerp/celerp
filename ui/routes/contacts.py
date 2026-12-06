@@ -1074,8 +1074,9 @@ async def _pack_fields_state(request: Request, token: str, contact_id: str) -> t
             not role_has_permission(settings, _get_role(request), "edit_contacts"))
 
 
-async def _save_pack_fields(token: str, contact_id: str, attributes: dict) -> dict:
-    return await api.patch_contact(token, contact_id, {"attributes": attributes})
+async def _save_pack_fields(token: str, contact_id: str, edited_from: dict, attributes: dict) -> dict:
+    return await api.patch_contact(token, contact_id, {"attributes": {
+        "old": edited_from, "new": attributes, "old_fingerprint": list_fingerprint(edited_from)}})
 
 
 def setup_routes(app):

@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Row {row}: the label can be at most 64 characters.",
   "tax_id.err_row_date": "Row {row}: {value} is not a date. Enter the date the number applies from as YYYY-MM-DD, or leave it empty.",
   "tax_id.err_row_duplicate": "Row {row}: another {scheme} number starts on the same date. Change the date or remove one of the rows.",
+  "pack_fields.err_changed": "Someone else changed these fields while you were editing. Click the field again to see their change, then make yours.",
   "tax_id.err_stale": "Tax numbers changed since this page loaded. Select Try again, then make the change again.",
   "tax_id.not_checked": "Not checked",
   "field.contact_tax_ids": "All tax numbers",

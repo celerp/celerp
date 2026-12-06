@@ -704,12 +704,16 @@ def _activate(name: str) -> None:
     shutil.rmtree(previous, ignore_errors=True)
 
 
-def activate_candidate(name: str) -> None:
-    """Install the stored candidate of ``name`` in place of the running copy; it runs from
-    the next restart."""
+def activate_candidate(name: str, version: str) -> bool:
+    """Install the stored candidate of ``name`` in place of the running copy when it is still
+    ``version``, the version authorized; it runs from the next restart. A newer candidate
+    stored since waits for its own authorization. Returns whether it was swapped in."""
     _validate_name_chars(name)
     with _one_install_at_a_time():
+        if _version_of(candidates_dir() / name) != version:
+            return False
         _activate(name)
+        return True
 
 
 def recover_candidates() -> None:

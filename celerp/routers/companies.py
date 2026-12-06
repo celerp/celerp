@@ -556,7 +556,7 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
         merged = {**(company.settings or {}), **values}
         if "tax_ids" in values:
             current = (company.settings or {}).get("tax_ids") or []
-            refuse_stale(current, fingerprint)
+            refuse_stale(current, fingerprint, "tax_id.err_stale")
             merged["tax_ids"] = checked_rows(values["tax_ids"], current, merged)
             merged.pop("tax_id", None)
             out["tax_id_messages"] = identity_messages(merged["tax_ids"], merged)

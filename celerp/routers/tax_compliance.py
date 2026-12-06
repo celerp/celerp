@@ -195,8 +195,10 @@ async def approval_state(company_id=Depends(get_current_company_id),
 async def add_record(body: dict = Body(...), company_id=Depends(get_current_company_id),
                      user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
                      session: AsyncSession = Depends(get_session)) -> dict:
-    stored = await records.submit(session, await _locked(session, company_id), body, str(user.id))
+    stored, completes = await records.submit(session, await _locked(session, company_id), body, str(user.id))
     await session.commit()
+    if completes:
+        await records.activate(stored)
     return stored
 
 

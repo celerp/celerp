@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "行 {row}: ラベルは64文字以内にしてください。",
   "tax_id.err_row_date": "行 {row}: {value} は有効な日付ではありません。番号の適用開始日を YYYY-MM-DD 形式で入力するか、空欄にしてください。",
   "tax_id.err_row_duplicate": "行 {row}: 同じ日に適用が始まる別の {scheme} 番号があります。日付を変更するか、一方の行を削除してください。",
+  "pack_fields.err_changed": "編集中に他のユーザーがこれらの項目を変更しました。項目をもう一度クリックして変更内容を確認してから、変更し直してください。",
   "tax_id.err_stale": "このページの読み込み後に税番号が変更されました。「再試行」を選んでから、変更をもう一度行ってください。",
   "tax_id.not_checked": "未確認",
   "field.contact_tax_ids": "すべての税務登録番号",

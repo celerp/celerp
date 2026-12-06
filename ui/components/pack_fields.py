@@ -23,8 +23,9 @@ from ui.i18n import t
 
 # read(request, token, entity_id) -> (attributes, field messages, company settings, read only)
 Read = Callable[[Request, str, str], Awaitable[tuple[dict, dict, dict, bool]]]
-# save(token, entity_id, attributes) -> the API's reply
-Save = Callable[[str, str, dict], Awaitable[dict]]
+# save(token, entity_id, edited_from, attributes) -> the API's reply; refused while the entity no
+# longer holds ``edited_from``, the attributes the edit was made on
+Save = Callable[[str, str, dict, dict], Awaitable[dict]]
 
 
 def pack_field_cell(base_url: str, key: str, value, message: str | None, *, read_only: bool = False) -> FT:
@@ -107,7 +108,7 @@ def add_pack_field_routes(app, base: str, entity: str, read: Read, save: Save, t
         if _field(settings, key) is None:
             return P(t("label.not_editable"), cls="cell-error")
         try:
-            await save(token, entity_id, {**attributes, key: value})
+            await save(token, entity_id, attributes, {**attributes, key: value})
         except APIError as e:
             raise_if_signed_out(e)
             return await _display(request, entity_id, key, refused=str(e.detail))

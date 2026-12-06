@@ -9534,6 +9534,7 @@
   "tax_id.err_row_label": "Dòng {row}: nhãn không được dài quá 64 ký tự.",
   "tax_id.err_row_date": "Dòng {row}: {value} không phải ngày hợp lệ. Nhập ngày mã số bắt đầu có hiệu lực theo dạng YYYY-MM-DD hoặc để trống.",
   "tax_id.err_row_duplicate": "Dòng {row}: một mã số {scheme} khác có cùng ngày bắt đầu. Hãy đổi ngày hoặc xóa một trong hai dòng.",
+  "pack_fields.err_changed": "Người khác đã thay đổi các trường này trong lúc bạn đang chỉnh sửa. Nhấp lại vào trường để xem thay đổi của họ, rồi thực hiện thay đổi của bạn.",
   "tax_id.err_stale": "Mã số thuế đã thay đổi kể từ khi trang này được tải. Hãy chọn Thử lại, rồi thực hiện lại thay đổi.",
   "tax_id.not_checked": "Chưa kiểm tra",
   "field.contact_tax_ids": "Tất cả mã số thuế",

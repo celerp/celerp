@@ -82,10 +82,11 @@ def checked_rows(rows, current: list[dict], settings: dict) -> list[dict]:
     return stored
 
 
-def refuse_stale(current: list[dict], fingerprint: str | None) -> None:
-    """409 when the list was edited from one that has changed since (no fingerprint: written)."""
+def refuse_stale(current: list[dict] | dict, fingerprint: str | None, key: str) -> None:
+    """409 (``key``) when the value was edited from one that has changed since (no fingerprint:
+    written)."""
     if fingerprint is not None and list_fingerprint(current) != fingerprint:
-        raise HTTPException(status_code=409, detail=catalog_refusal("tax_id.err_stale"))
+        raise HTTPException(status_code=409, detail=catalog_refusal(key))
 
 
 def identity_messages(rows: list[dict], settings: dict) -> list[str | None]:
