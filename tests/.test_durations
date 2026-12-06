@@ -32458,7 +32458,6 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_amount_past_the_money_limit_refused": 0.13382018613629043,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account": 0.2496561270672828,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_consent_declined_or_expired": 0.7585590330418199,
-    "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_contact_and_item": 0.2860121240373701,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_fetch_pages_and_resumes_on_429": 1.4759625871665776,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_finish_opens_scan_and_notifies": 2.872633246006444,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_invalid_content_fails_fetch": 1.2103465220425278,
@@ -33525,5 +33524,10 @@
     "tests/test_import_xero_snapshot.py::test_xero_revaluation_of_receivables_is_adjusted_not_refused": 0.11697266390547156,
     "tests/test_migration_scan_store.py::test_an_upload_still_being_written_is_kept_past_the_scan_ttl": 0.0033703530207276344,
     "tests/test_setup_migration_ui.py::test_check_results_that_fail_to_load_are_named_not_hidden": 0.031973432982340455,
-    "tests/test_setup_migration_ui.py::test_choosing_another_source_when_the_upload_cannot_be_checked_says_so": 0.03620876115746796
+    "tests/test_setup_migration_ui.py::test_choosing_another_source_when_the_upload_cannot_be_checked_says_so": 0.03620876115746796,
+    "tests/test_import_xero_snapshot.py::test_a_record_the_read_missed_that_another_names_is_refused_naming_that_one[contact-named-by-an-invoice]": 0.12473839079029858,
+    "tests/test_import_xero_snapshot.py::test_a_record_the_read_missed_that_another_names_is_refused_naming_that_one[invoice-named-by-a-payment]": 0.20297152386046946,
+    "tests/test_import_xero_snapshot.py::test_xero_record_naming_a_contact_the_read_lacks_is_refused[BankTransactions]": 0.10968974302522838,
+    "tests/test_import_xero_snapshot.py::test_xero_record_naming_a_contact_the_read_lacks_is_refused[Invoices]": 0.06545025482773781,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_item": 0.1185895788948983
 }
