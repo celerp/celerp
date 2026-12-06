@@ -377,6 +377,65 @@ async def test_a_refund_stripe_reversed_stays_reversed_when_its_refund_comes_aga
     assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
 
 
+async def _period_lock(co, day: str | None) -> None:
+    r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": day})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("then", ["delivered_again", "person_unapplies", "person_applies_elsewhere"])
+async def test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again(stripe_company, then):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+
+    # A period lock over the reversal day refuses the take-back: Cloud must deliver it again.
+    await _period_lock(co, "2099-12-31")
+    assert await receive_refund(_reversal(co)) is False
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
+    assert sorted(r["transition"] for r in (await _unmatched(co))["refunds"]) == ["applied", "reversed"]
+    await _period_lock(co, None)
+
+    if then == "delivered_again":
+        assert await receive_refund(_reversal(co)) is True
+    elif then == "person_unapplies":
+        assert (await _apply(co, "re_open", None)).status_code == 200
+        assert await receive_refund(_reversal(co)) is True  # already followed
+    else:
+        r = await _apply(co, "re_open", "doc:stripe:invoice:in_b")
+        assert r.status_code == 409 and r.json()["detail"]["reason"] == "reversed", r.text
+        assert (await _apply(co, "re_open", None)).status_code == 200
+
+    # Stripe's net for the refund is nil: nothing given back anywhere, the cycle closed for good.
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+    assert (await _unmatched(co))["refunds"] == []
+    r = await _apply(co, "re_open", "doc:stripe:invoice:in_b")
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "gone", r.text
+
+
+@pytest.mark.parametrize("locked", [True, False])
+async def test_a_reversal_of_a_delivered_refund_the_invoice_refuses_is_delivered_again(stripe_company, locked):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_b", "in_b")) is True
+    reversal = {**_refund(co, "re_b", "in_b"), "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}
+
+    if locked:
+        await _period_lock(co, "2099-12-31")
+        assert await receive_refund(reversal) is False
+        assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 100.0
+        assert [(r["refund_id"], r["transition"]) for r in (await _unmatched(co))["refunds"]] == [("re_b", "reversed")]
+        await _period_lock(co, None)
+    assert await receive_refund(reversal) is True
+
+    assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 0
+    assert (await _unmatched(co))["refunds"] == []
+
+
 async def test_a_reversal_that_arrives_before_its_refund_cancels_it_when_it_comes(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company

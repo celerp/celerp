@@ -4512,6 +4512,7 @@
   "pay.unmatched_refund_undo": "Deshacer",
   "pay.unmatched_refund_not_held": "Esta factura no contiene el pago del que este reembolso devuelve dinero.",
   "pay.unmatched_refund_refused": "Esta factura no puede aceptar este reembolso.",
+  "pay.unmatched_refund_reversed": "Stripe informó que este reembolso falló, así que no se puede aplicar a otra factura. Deshágalo en la factura a la que está aplicado y el dinero se recupera allí.",
   "pay.unmatched_refunds_apply_hint": "Un reembolso de un pago repartido entre varias facturas espera aquí cuando Stripe no indica ninguna. Haga doble clic en Aplicado a y elija la factura sobre la que devuelve el dinero. Puede deshacerlo.",
   "pay.unmatched_refund_no_holder": "Ninguna factura de esta empresa contiene el pago al que pertenece este reembolso. Registre el pago en una factura en Pagos sin asignar, o cambie a la empresa donde se registró, y luego aplique el reembolso aquí.",
   "documents.return_to_unmatched": "Quitar este pago de la factura y devolverlo a los pagos sin asignar",

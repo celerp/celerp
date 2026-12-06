@@ -4512,6 +4512,7 @@
   "pay.unmatched_refund_undo": "元に戻す",
   "pay.unmatched_refund_not_held": "この請求書には、この返金が返す元の支払いが含まれていません。",
   "pay.unmatched_refund_refused": "この請求書はこの返金を受け付けられません。",
+  "pay.unmatched_refund_reversed": "Stripe からこの返金は失敗したと報告されたため、別の請求書には適用できません。適用先の請求書で取り消すと、そこで金額が戻されます。",
   "pay.unmatched_refunds_apply_hint": "複数の請求書に分割された支払いの返金は、Stripe がどの請求書も指定しない場合ここで待機します。「適用先」をダブルクリックし、返金する請求書を選んでください。元に戻すこともできます。",
   "pay.unmatched_refund_no_holder": "この会社には、この返金の元になった支払いを保持する請求書がありません。「未照合の支払い」で支払いを請求書に記録するか、記録された会社に切り替えてから、ここで返金を適用してください。",
   "documents.return_to_unmatched": "この支払いを請求書から外し、未照合の支払いに戻す",

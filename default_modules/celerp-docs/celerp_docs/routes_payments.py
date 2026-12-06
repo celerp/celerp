@@ -607,6 +607,7 @@ UNMATCHED_REFUSALS = {
     "refused": "pay.unmatched_refused_refused",
     "not_held": "pay.unmatched_refund_not_held",
     "refund_refused": "pay.unmatched_refund_refused",
+    "reversed": "pay.unmatched_refund_reversed",
 }
 
 
