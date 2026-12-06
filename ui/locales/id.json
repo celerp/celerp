@@ -3740,6 +3740,7 @@
   "connectors.sync_app_stopped": "Sinkronisasi {service} tidak selesai karena Celerp berhenti saat sinkronisasi berjalan. Gunakan Sinkronkan sekarang untuk menjalankannya lagi.",
   "connectors.sync_stopped": "Sinkronisasi {service} berhenti di tengah jalan karena masalah di dalam Celerp ({detail}). Gunakan Sinkronkan sekarang untuk mencoba lagi; jika berhenti dengan cara yang sama, hubungi dukungan.",
   "connectors.fail_connection_changed": "Koneksi {service} berubah saat sinkronisasi berjalan, jadi sinkronisasi berhenti. Gunakan Sinkronkan sekarang untuk menyinkronkan lagi.",
+  "connectors.xero_read_unsettled": "Catatan di Xero terus berubah saat Celerp membacanya, jadi sinkronisasi ini berhenti tanpa menyimpannya. Gunakan Sinkronkan sekarang untuk menyinkronkan lagi.",
   "connectors.fail_direction": "Arah sinkronisasi di atas tidak mencakup ini. Ubah arahnya, lalu gunakan Sinkronkan sekarang.",
   "connectors.fail_unsupported": "{service} tidak dapat menyinkronkan jenis data ini.",
   "connectors.fail_upgrade": "Versi Celerp ini tidak bisa lagi menyinkronkan {service}. Perbarui Celerp, lalu gunakan Sinkronkan sekarang.",

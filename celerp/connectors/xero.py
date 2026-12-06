@@ -41,6 +41,7 @@ from celerp.connectors.base import (
     SyncResult,
 )
 import celerp.connectors.upsert as _upsert
+from celerp.importers.adapters.exports.xero import RECORD_IDS
 from celerp.modules.boundary import needs_modules
 
 if TYPE_CHECKING:
@@ -49,6 +50,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _PAGE_SIZE = 100
+_READS = 3  # whole reads of a paged list tried before a sync whose records keep changing stops
+# How far before its first page a read's closing pass looks back, so a clock ahead of Xero's
+# never hides a record saved during the read; a record re-sent unchanged costs nothing.
+_CLOCK_MARGIN = timedelta(minutes=5)
+
+
+class XeroReadUnsettled(Exception):
+    """Xero records kept being saved while their list was read, so no complete read was had."""
 
 
 def _api_base() -> str:
@@ -200,28 +209,51 @@ class XeroConnector(ConnectorBase):
         paginated: bool = True,
         where: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch a resource. Paginating endpoints (Invoices, Contacts) use Xero's
-        page-based paging; endpoints that return the full set in one response
-        (Items) pass paginated=False and are fetched in a single request."""
+        """Fetch a resource, each record once. Endpoints that return the full set in one
+        response (Items) pass paginated=False and are fetched in a single request.
+
+        Xero pages Invoices and Contacts in no fixed order, and saving a record moves it, so a
+        record saved while the pages are read can shift others across pages. The read is checked
+        by one closing pass of the records modified since it began: a record saved after its own
+        page was read may have pushed an unread one onto a page already read, so the whole read
+        starts over; one only seen by the closing pass moved back onto a read page and is added."""
+        async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
+            if not paginated:
+                return await self._pages(client, path, key, since, where, paginated=False)
+            id_field = RECORD_IDS[key]
+            for _ in range(_READS):
+                began = datetime.now(timezone.utc) - _CLOCK_MARGIN
+                records: dict[str, dict[str, Any]] = {}
+                settled = True
+                for row in await self._pages(client, path, key, since, where):
+                    settled &= records.setdefault(row[id_field], row) == row
+                for row in await self._pages(client, path, key, began, where) if settled else ():
+                    settled &= records.setdefault(row[id_field], row) == row
+                if settled:
+                    return list(records.values())
+        from ui.i18n import t
+
+        raise XeroReadUnsettled(t("connectors.xero_read_unsettled"))
+
+    async def _pages(self, client, path: str, key: str, since: datetime | None, where: str | None,
+                     paginated: bool = True) -> list[dict[str, Any]]:
+        """Every page of one read of *path*, modified since *since* when given."""
         results: list[dict[str, Any]] = []
         page = 1
         headers = _headers()
         if since:
             headers["If-Modified-Since"] = since.strftime("%a, %d %b %Y %H:%M:%S GMT")
-        async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-            while True:
-                params = {"page": page, "pageSize": _PAGE_SIZE} if paginated else {}
-                if where:
-                    params["where"] = where
-                resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
-                resp.raise_for_status()
-                data = resp.json()
-                items = data.get(key, [])
-                results.extend(items)
-                if not paginated or len(items) < _PAGE_SIZE:
-                    break
-                page += 1
-        return results
+        while True:
+            params = {"page": page, "pageSize": _PAGE_SIZE} if paginated else {}
+            if where:
+                params["where"] = where
+            resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
+            resp.raise_for_status()
+            items = resp.json().get(key, [])
+            results.extend(items)
+            if not paginated or len(items) < _PAGE_SIZE:
+                return results
+            page += 1
 
     # -- Products (Items in Xero) ----------------------------------------------
 
@@ -309,6 +341,9 @@ class XeroConnector(ConnectorBase):
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result
+        except XeroReadUnsettled as exc:
+            result.errors = [str(exc)]
+            return result
 
         # An invoice Celerp may have created but not yet confirmed is left to the
         # outbound sync to link, so it is never imported as a second invoice.
@@ -364,6 +399,9 @@ class XeroConnector(ConnectorBase):
             contacts = await self._paginate(ctx, "/Contacts", "Contacts", since=since)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
+            return result
+        except XeroReadUnsettled as exc:
+            result.errors = [str(exc)]
             return result
 
         for contact in contacts:

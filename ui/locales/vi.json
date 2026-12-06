@@ -3740,6 +3740,7 @@
   "connectors.sync_app_stopped": "Quá trình đồng bộ {service} chưa hoàn tất vì Celerp đã dừng trong khi đang chạy. Dùng Đồng bộ ngay để chạy lại.",
   "connectors.sync_stopped": "Đồng bộ {service} đã dừng giữa chừng do sự cố bên trong Celerp ({detail}). Dùng Đồng bộ ngay để thử lại; nếu vẫn dừng như vậy, hãy liên hệ bộ phận hỗ trợ.",
   "connectors.fail_connection_changed": "Kết nối {service} đã thay đổi trong khi đồng bộ nên quá trình đã dừng. Dùng Đồng bộ ngay để đồng bộ lại.",
+  "connectors.xero_read_unsettled": "Các bản ghi trong Xero liên tục thay đổi trong khi Celerp đọc chúng, nên lần đồng bộ này đã dừng mà không lưu. Dùng Đồng bộ ngay để đồng bộ lại.",
   "connectors.fail_direction": "Hướng đồng bộ ở trên không bao gồm mục này. Đổi hướng, sau đó dùng Đồng bộ ngay.",
   "connectors.fail_unsupported": "{service} không thể đồng bộ loại bản ghi này.",
   "connectors.fail_upgrade": "Phiên bản Celerp này không thể đồng bộ {service} nữa. Hãy cập nhật Celerp, sau đó dùng Đồng bộ ngay.",

@@ -3809,6 +3809,7 @@
   "connectors.sync_app_stopped": "The {service} sync did not finish because Celerp stopped while it was running. Use Sync now to run it again.",
   "connectors.sync_stopped": "The {service} sync stopped part-way because of a problem inside Celerp ({detail}). Use Sync now to try again; if it stops the same way, contact support.",
   "connectors.fail_connection_changed": "The {service} connection changed while this sync was running, so it stopped. Use Sync now to sync again.",
+  "connectors.xero_read_unsettled": "Records in Xero kept changing while Celerp read them, so this sync stopped without saving them. Use Sync now to sync again.",
   "connectors.fail_direction": "The sync direction above leaves this out. Change the direction, then use Sync now.",
   "connectors.fail_unsupported": "{service} can't sync this kind of record.",
   "connectors.fail_upgrade": "This version of Celerp can no longer sync {service}. Update Celerp, then use Sync now.",

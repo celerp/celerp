@@ -3740,6 +3740,7 @@
   "connectors.sync_app_stopped": "La sincronizzazione di {service} non è terminata perché Celerp si è fermato durante l'esecuzione. Usa Sincronizza ora per eseguirla di nuovo.",
   "connectors.sync_stopped": "La sincronizzazione di {service} si è interrotta a metà per un problema interno a Celerp ({detail}). Usa Sincronizza ora per riprovare; se si interrompe allo stesso modo, contatta l'assistenza.",
   "connectors.fail_connection_changed": "La connessione {service} è cambiata durante la sincronizzazione, quindi si è fermata. Usa Sincronizza ora per sincronizzare di nuovo.",
+  "connectors.xero_read_unsettled": "I record in Xero hanno continuato a cambiare mentre Celerp li leggeva, quindi questa sincronizzazione si è fermata senza salvarli. Usa Sincronizza ora per sincronizzare di nuovo.",
   "connectors.fail_direction": "La direzione di sincronizzazione qui sopra esclude questo. Cambia la direzione, poi usa Sincronizza ora.",
   "connectors.fail_unsupported": "{service} non può sincronizzare questo tipo di record.",
   "connectors.fail_upgrade": "Questa versione di Celerp non può più sincronizzare {service}. Aggiorna Celerp, poi usa Sincronizza ora.",
