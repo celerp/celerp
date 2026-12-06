@@ -6,7 +6,7 @@
   "routes": ["/setup/new-company/migrate", "/setup/new-company", "/setup/new-company/fresh", "/migrations/{run_id}", "/migrations/{run_id}/verify", "/migrations/{run_id}/complete", "/migrations/{run_id}/discard"],
   "permission": "manage_company_settings",
   "order": 6,
-  "checked": "ab0ac72256e811956b491025dc3a27d374c1e7dc26b66a8cbc8f35915aaf2585",
+  "checked": "f25046d60a54a57def50ae5b024997b12b893d6217bfceaf03da372dad03d1bb",
   "steps": [
     {
       "text": "To add a company, open {title}: {fresh} creates an empty company you set up step by step, and {move} brings a company's books over from another accounting system.",
@@ -21,7 +21,7 @@
       "capture": {"route": "/setup/new-company/fresh", "selector": ".auth-container", "actions": []}
     },
     {
-      "text": "Under {src}, choose {sys}, upload the file it gives you and click {analyze}. For Xero there is no file to upload: choose {connect} and Celerp reads the books from Xero itself. Nothing is created yet.",
+      "text": "Under {src}, choose {sys}, upload the file it gives you and click {analyze}. For Xero there is no file to upload: choose {connect} and Celerp reads the books from Xero itself; a finished read is kept for you to continue with or discard. Nothing is created yet.",
       "labels": {"src": "migration.step_source", "sys": "migration.source_label", "analyze": "migration.analyze", "connect": "migration.xero_snapshot_connect"},
       "image": null,
       "capture": {"route": "/setup/new-company/migrate", "selector": ".migration-wizard", "actions": []}
