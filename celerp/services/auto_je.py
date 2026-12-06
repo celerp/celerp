@@ -1222,11 +1222,14 @@ async def release_credit_note_open(session, *, company_id, user_id, doc_id: str,
     if not built:
         return
     entries = built[0]
+    # It takes back part of the issue entry, so it posts on that entry's day while it is open.
+    issued_on = finalized_entry_day(doc)
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=f"je:auto:{doc_id}:release", record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, "credit_note.release", "c"),
         idem_posted=je_idempotency_key(doc_id, "credit_note.release", "p"),
         memo=f"Credit left open on {doc_id} released: its invoice is void",
+        ts=await correction_day(session, company_id, issued_on) or issued_on,
         entries=entries,
         metadata_={"trigger": "doc.voided", "doc_id": doc_id},
     )
