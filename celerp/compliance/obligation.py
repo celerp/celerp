@@ -210,14 +210,18 @@ async def add_branch(session: AsyncSession, company: Company, raw) -> dict:
 
 
 async def change_branch(session: AsyncSession, company: Company, branch_id: str, raw) -> dict:
-    """Change one branch's point of sale or permit; 404 for a branch the company does not have."""
+    """Change one branch's point of sale or the permit fields ``raw`` names, keeping every field
+    it does not name; 404 for a branch the company does not have."""
     rows = branches(company.settings)
     at = next((n for n, b in enumerate(rows) if b["branch_id"] == branch_id), None)
     if at is None:
         raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_branch_not_found"))
     if not isinstance(raw, dict):
         _refuse("compliance.err_permit_reference", "permit.reference")
-    rows[at] = await _branch(session, company.id, {**rows[at], **raw}, branch_id)
+    permit = raw.get("permit", {})
+    if isinstance(permit, dict):
+        permit = {**rows[at]["permit"], **permit}
+    rows[at] = await _branch(session, company.id, {**rows[at], **raw, "permit": permit}, branch_id)
     _unique(rows)
     _store(company, {"obligation": named(company.settings), "branches": rows})
     return rows[at]

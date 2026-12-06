@@ -108,6 +108,20 @@ async def test_obligation_and_branch_permits(client, session, zz_modules, data_d
     rows = (await obligation(client, auth))["tax_compliance"]["branches"]
     assert [(b["branch_id"], b["location_id"], b["pos"], b["permit"]["to"]) for b in rows] == [
         (branch, location, "POS-1", "2030-12-31")]
+    # A permit edit changes only the fields it names: a second admin's edit of another field,
+    # made on what they read before the first edit, keeps both.
+    scoped = await client.patch(f"/compliance/branches/{branch}", headers=h, json={"permit": {"scope": "goods"}})
+    assert scoped.status_code == 200, scoped.text
+    [row] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    assert row["permit"] == {**permit, "scope": "goods", "to": "2030-12-31"}, row
+    cleared = await client.patch(f"/compliance/branches/{branch}", headers=h, json={"permit": {"to": None}})
+    assert cleared.status_code == 200, cleared.text
+    [row] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    assert row["permit"] == {**permit, "scope": "goods", "to": None}, row
+    _field(await client.patch(f"/compliance/branches/{branch}", headers=h, json={"permit": {"reference": ""}}),
+           "permit.reference")
+    reset = await client.patch(f"/compliance/branches/{branch}", headers=h, json={"permit": {**permit, "to": "2030-12-31"}})
+    assert reset.status_code == 200, reset.text
 
     # A second branch with nothing issued under it can be removed by writing the key without it.
     spare = ok(await client.post("/compliance/branches", headers=h,
@@ -128,6 +142,22 @@ async def test_obligation_and_branch_permits(client, session, zz_modules, data_d
     assert gone.status_code == 409 and "End it on a date instead" in gone.text, gone.text
     dated = await put_obligation(client, auth, {**current, "obligation": {**current["obligation"], "to": "2030-12-31"}})
     assert dated.status_code == 200, dated.text
+
+
+async def test_branch_permit_cell_sends_only_its_field(client, session, zz_modules, data_dir, monkeypatch):
+    """Editing one permit cell sends that field alone, so an edit another admin made to a
+    different field of the same permit since this page read it is kept."""
+    auth = await zz_company(client, session, "zzPH")
+    location = await first_location(client, auth)
+    await ui(auth, "POST", "/settings/tax-compliance/branches", data={
+        "location_id": location, "pos": "POS-1", "reference": "PTU-0001", "scope": "invoices", "from": FROM})
+    [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    sent = AsyncMock(return_value={})
+    monkeypatch.setattr("ui.api_client.compliance_branch_update", sent)
+    saved = await ui(auth, "PATCH", f"/settings/tax-compliance/branches/{branch['branch_id']}/to",
+                     data={"value": "2031-06-30"})
+    assert saved.status_code == 200, saved.text
+    assert sent.await_args.args[1:] == (branch["branch_id"], {"permit": {"to": "2031-06-30"}}), sent.await_args
 
 
 async def test_clearing_unused_obligation_stores_nothing(client, session, zz_modules, data_dir):

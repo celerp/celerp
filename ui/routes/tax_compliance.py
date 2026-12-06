@@ -408,8 +408,7 @@ def setup_routes(app):
                 ob = {**(stored.get("obligation") or {}), field: typed or None}
                 await api.compliance_obligation_save(token, {**stored, "obligation": ob}, read["digest"])
             else:
-                branch = next((b for b in stored.get("branches") or [] if b["branch_id"] == branch_id), {})
-                body = {"pos": typed} if field == "pos" else {"permit": {**branch.get("permit", {}), field: typed or None}}
+                body = {"pos": typed} if field == "pos" else {"permit": {field: typed or None}}
                 await api.compliance_branch_update(token, branch_id, body)
         except APIError as e:
             api.raise_if_signed_out(e)
