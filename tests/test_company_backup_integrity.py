@@ -211,6 +211,54 @@ async def test_a_backup_made_by_a_released_version_restores(real_engine, real_cl
     assert held[1], "a demo company holds items"
 
 
+def _with_settings(data: bytes, **settings) -> bytes:
+    """The backup with ``settings`` laid over its company settings."""
+    parts = members(data)
+    meta = json.loads(parts["manifest.json"])
+    meta["company"]["settings"].update(settings)
+    parts["manifest.json"] = json.dumps(meta).encode()
+    return rezip(parts)
+
+
+_OLD_TAXES = {"tax_id": "123456789",
+              "taxes": [{"name": "VAT 7%", "rate": 7.0, "tax_type": "sales", "is_default": True, "description": ""}],
+              "purchasing_taxes": [{"name": "WHT 3%", "rate": -3.0, "tax_type": "purchase", "is_default": False,
+                                    "description": ""}]}
+
+
+async def test_a_released_backup_restores_with_its_taxes_upgraded(real_engine, real_client, tmp_path, monkeypatch):
+    """A backup a released Celerp made holds tax codes and the company's tax number in the shape
+    that release kept; restored at head they go through the same upgrade the database migrations
+    run (code ids, rate versions, a negative purchase rate as withholding, the tax number as an
+    identity row). A backup this Celerp made is restored as it is, never upgraded again."""
+    import celerp
+    from packaging.version import Version
+
+    path = next(p for p in RELEASED if p.stem == "blank")
+    made_by = Version(path.parent.name)
+    monkeypatch.setattr(celerp, "__version__", f"{made_by.major}.{made_by.minor}.{made_by.micro + 1}")
+    _r_env(tmp_path, monkeypatch)
+    _, source, tok = await _r_source(real_engine)
+    body = _r_created(await restore(real_client, tok, _with_settings(path.read_bytes(), **_OLD_TAXES),
+                                    mode="new_company"))
+    settings = await _settings_of(real_engine, body["company_id"])
+    assert [(c["name"], bool(c["id"]), c["versions"][-1]["rate"]) for c in settings["taxes"]] == [("VAT 7%", True, 7.0)]
+    (wht,) = settings["purchasing_taxes"]
+    assert (wht["category"], wht["versions"][-1]["rate"]) == ("withholding", 3.0)
+    assert "tax_id" not in settings
+    assert [row["number"] for row in settings["tax_ids"]] == ["123456789"]
+
+    assert "upgrade_notice" not in await _settings_of(real_engine, source)
+    copy = _r_created(await restore(real_client, tok, await download(real_client, tok), mode="new_company"))
+    assert "upgrade_notice" not in await _settings_of(real_engine, copy["company_id"])
+
+
+async def _settings_of(engine, company_id) -> dict:
+    async with engine.connect() as conn:
+        return json.loads((await conn.execute(text("SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid)"),
+                                              {"c": str(company_id)})).scalar())
+
+
 @pytest.mark.parametrize("rules", [-1, "3", True, 1.5, "PROJECTION_SEMANTICS + 1"])
 async def test_a_backup_with_unreadable_or_newer_projection_rules_is_refused(
         real_engine, real_client, tmp_path, monkeypatch, rules):

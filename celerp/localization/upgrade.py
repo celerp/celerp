@@ -239,6 +239,27 @@ async def upgrade_company(session, company_id) -> dict:
     return await session.run_sync(lambda s: upgrade_connection(s.connection(), company_id))
 
 
+# The projection rules (dev_release_guard.PROJECTION_SEMANTICS) of the first Celerp holding tax
+# codes and identity rows: a company backup recorded under older rules holds the earlier shape.
+TAX_CODES_RULES = 4
+
+
+async def upgrade_restored(session, company_id, rules: int) -> bool:
+    """Run on a company just restored from a backup recorded under projection ``rules`` the two
+    upgrades the database migrations run (upgrade_connection, then upgrade_identities_connection);
+    returns whether they ran. A backup this Celerp's rules wrote is already in the new shape."""
+    if rules >= TAX_CODES_RULES:
+        return False
+    await session.flush()
+
+    def run(sync_session) -> None:
+        conn = sync_session.connection()
+        upgrade_connection(conn, company_id)
+        upgrade_identities_connection(conn, company_id)
+    await session.run_sync(run)
+    return True
+
+
 def _contact_country(state: dict) -> str | None:
     """The country of a contact's default billing address (its first billing address when none is
     marked default), or None."""

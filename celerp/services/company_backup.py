@@ -61,6 +61,7 @@ import celerp.db
 from celerp import db_catalog
 from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
+from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 from celerp.models.accounting import UserCompany
@@ -2038,6 +2039,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await _as_replayed(session, new_id)
             await _check_replay(session, new_id,
                                 rebuild=m.get("projection_semantics", 0) < PROJECTION_SEMANTICS)
+            if await upgrade_restored(session, new_id, m.get("projection_semantics", 0)):
+                await session.refresh(company)
             if retain_peer_identities:
                 from celerp.services.peer_identity import seed_restored_identities
                 await seed_restored_identities(
