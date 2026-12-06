@@ -179,6 +179,36 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
     assert state["attributes"] == {"country_of_origin": "Sri Lanka"}
 
 
+async def test_steps_after_the_tax_upgrade_of_a_restore_read_the_upgraded_company(real_engine, real_client,
+                                                                                 tmp_path, monkeypatch):
+    """A backup recorded before tax identity rows holds the company's single free-text tax id:
+    the restore moves it to an identity row, and every step after that upgrade reads the company
+    as upgraded, never as the backup held it."""
+    from celerp.models.company import Company
+    from celerp.services import company_backup
+
+    _r_env(tmp_path, monkeypatch)
+    _, cid, tok = await _r_source(real_engine)
+    parts = members(_rules_of(await download(real_client, tok), None))
+    meta = json.loads(parts["manifest.json"])
+    settings = {k: v for k, v in meta["company"]["settings"].items() if k != "tax_ids"}
+    meta["company"]["settings"] = {**settings, "tax_id": "TIN-OLD"}
+    parts["manifest.json"] = json.dumps(meta).encode()
+    seen, turn_off = [], company_backup._turn_off_shop_sync
+
+    async def reading(session, company_id, actor_id):
+        seen.append((await session.get(Company, company_id)).settings)
+        await turn_off(session, company_id, actor_id)
+
+    monkeypatch.setattr(company_backup, "_turn_off_shop_sync", reading)
+    body = _r_created(await restore(real_client, tok, rezip(parts), mode="new_company"))
+    async with real_engine.connect() as conn:
+        stored = (await conn.execute(text("SELECT settings FROM companies WHERE id = CAST(:c AS uuid)"),
+                                     {"c": body["company_id"]})).scalar_one()
+    assert [row["number"] for row in stored["tax_ids"]] == ["TIN-OLD"] and "tax_id" not in stored
+    assert [(s.get("tax_ids"), "tax_id" in s) for s in seen] == [(stored["tax_ids"], False)]
+
+
 RELEASED = sorted((Path(__file__).parent / "fixtures" / "released_backups").glob("*/*.zip"))
 
 

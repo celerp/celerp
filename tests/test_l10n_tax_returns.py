@@ -16,6 +16,7 @@ from l10n_b_support import ui, zz_company
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import _emit_doc, _old_tax
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post, upload
+from ui.i18n import t
 
 TODAY = dt.date.today()
 _SUFFIX = {"zzPH": "{y}-Q{q}", "zzES": "{y}-{q}T"}
@@ -311,6 +312,9 @@ async def test_return_places_shipping_and_document_tax(client, session, zz_modul
     assert ret["unclassified"] == [] and _box(ret, "31A")[1] == inv["tax"]
     assert ret["reconciliation"]["tax_output"] == {"boxes": inv["tax"], "excluded": 0.0, "settled": 0.0, "ledger": inv["tax"]}
     assert ret["fileable"] is True
+    drill = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}", params={"box": "31A"})
+    for label in ("1", t("field.shipping"), t("tax_return.line_document_tax")):
+        assert f"<td>{label}</td>" in drill.text, (label, drill.text)
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
     assert await _lock(client, auth) == end()
 
@@ -330,6 +334,8 @@ async def test_return_filing_refused_while_boxes_differ_from_ledger(client, sess
     ret = await _prepare(client, auth, "2550Q", per)
     assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 17.0}
     assert ret["fileable"] is False
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert t("tax_return.next_reconcile") in page.text, page.text
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
     assert await _lock(client, auth) is None
@@ -585,7 +591,6 @@ async def test_return_for_a_company_that_is_gone_is_refused(session, lock):
     from fastapi import HTTPException
 
     from celerp.routers.tax_returns import _company
-    from ui.i18n import t
 
     with pytest.raises(HTTPException) as exc:
         await _company(session, uuid.uuid4(), lock=lock)
