@@ -10,7 +10,6 @@ every batch.
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import hashlib
 import mimetypes
 import uuid
@@ -42,7 +41,7 @@ from celerp.importers.sinks import (
     SinkError,
 )
 from celerp.models.company import Company, Location, User
-from celerp.tax_regimes import tax_name_key, taxes_on, with_taxes
+from celerp.tax_regimes import tax_name_key, with_taxes
 from celerp.models.migration import MigrationCleanupTask, MigrationEntityMap
 from celerp.models.projections import Projection
 from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, item_file_role, store_file
@@ -313,16 +312,17 @@ def _apply_company_profile(company: Company, profile: CIFCompanyProfile) -> dict
 
 def _apply_tax_code(company: Company, tax: CIFTaxCode) -> dict | None:
     """Add an imported tax code to the company's tax list with its category and side. A code
-    already there by name is the same code when its rate in force today matches."""
+    already there by name is the same code when one of its rate versions has the imported rate,
+    whichever dates it covers: a source states a code at one rate, and a migrated history reaches
+    back past rate changes."""
     if tax.category is None:
         return catalog_refusal("migration.record.tax_no_category", name=tax.name, type=tax.source_tax_type)
     rate = float(tax.rate_percent)
     settings = dict(company.settings or {})
     taxes = list(settings.get("taxes") or [])
-    for existing in taxes_on(taxes, dt.date.today()):
+    for existing in taxes:
         if tax_name_key(existing["name"]) == tax_name_key(tax.name):
-            # taxes_on gives a withholding rate as a line carries it, below zero.
-            if abs(existing["rate"]) != rate:
+            if all(float(version["rate"]) != rate for version in existing.get("versions") or []):
                 return catalog_refusal("migration.record.tax_rate_differs", name=tax.name)
             return None
     taxes.append({

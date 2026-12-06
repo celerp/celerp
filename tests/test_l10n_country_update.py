@@ -337,3 +337,30 @@ async def test_rate_review_offered_never_applied(client, auth):
     r = await client.get(f"/settings/taxes/rate-review/{again['operation_id']}", headers=auth["headers"])
     assert r.status_code == 200 and r.json()["items"] == [], r.text
     assert (await client.get(f"/items/{items[0]}", headers=auth["headers"])).json()["tax_codes"] == ["old-code"]
+
+
+@pytest.mark.parametrize("starts, offered", [("2026-10-01", True), ("2026-10-02", False)])
+async def test_rate_review_reads_the_company_business_day(client, session, auth, monkeypatch, starts, offered):
+    """The rate review offers a moved row from the company's business day, not the server's: at
+    02:00 UTC on 2 October a New York company is still on 1 October, so a row from 2 October is
+    not yet in force there, while a row from 1 October is."""
+    from datetime import date, datetime, timezone
+    from types import SimpleNamespace
+
+    from celerp.localization.rate_review import _candidates
+    from celerp.services.company_lock import locked_company
+    from test_posting_roles_older_stock import _clock
+
+    company = await locked_company(session, auth["company_id"])
+    company.settings = {**company.settings, "timezone": "America/New_York"}
+    await session.commit()
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": "HS-TZ", "name": "Item", "sell_by": "piece", "hs_code": "84710000", "tax_codes": ["old-code"]})
+    assert r.status_code == 200, r.text
+    was = [{"hs_prefix": "8471", "code_id": "old-code", "valid_from": "2020-01-01"}]
+    target = SimpleNamespace(data={"before": {"localization": {"country": "IN", "item_rate_table": was}},
+                                   "after": {"localization": {"country": "IN", "item_rate_table": [
+                                       *was, {"hs_prefix": "8471", "code_id": "new-code", "valid_from": starts}]}}})
+    _clock(monkeypatch, datetime(2026, 10, 2, 2, 0, tzinfo=timezone.utc), date(2026, 10, 2))
+    found = await _candidates(session, auth["company_id"], target)
+    assert (r.json()["id"] in found) is offered

@@ -115,3 +115,78 @@ def test_importer_tax_code_the_tax_list_refuses_is_reported_and_not_added():
     error = _apply_tax_code(company, _cif("Zero", 0, category="zero", tax_type="sales"))
     assert error and "VAT on receipt" in message_text(error)
     assert _all_taxes(company) == before
+
+
+# A code whose rate changed: 7% until 2026-01-31, 10% from 2026-02-01; and one that has ended.
+_VAT = {"id": "u-vat000000001", "name": "VAT", "tax_type": "both", "category": "standard", "is_default": False,
+        "is_compound": False, "description": "",
+        "versions": [{"rate": 7.0, "valid_to": "2026-01-31"}, {"rate": 10.0, "valid_from": "2026-02-01"}]}
+_OLD = {**_VAT, "id": "u-old000000001", "name": "Old VAT", "versions": [{"rate": 5.0, "valid_to": "2025-12-31"}]}
+
+
+def test_importer_code_matches_any_rate_version_whatever_today_is():
+    """A migrated code is the stored code of its name when one of its rate versions has the
+    imported rate, whichever dates it covers: a 7% code from a source that predates the change
+    to 10% is the same code, as is a code that has since ended; another rate is a conflict."""
+    company = Company(settings={"taxes": [dict(_VAT), dict(_OLD)]})
+    before = _all_taxes(company)
+    assert _apply_tax_code(company, _cif("VAT", 7, category="standard")) is None
+    assert _apply_tax_code(company, _cif("VAT", 10, category="standard")) is None
+    assert _apply_tax_code(company, _cif("Old VAT", 5, category="standard")) is None
+    assert _all_taxes(company) == before
+    error = _apply_tax_code(company, _cif("VAT", 9, category="standard"))
+    assert error and error["message_key"] == "migration.record.tax_rate_differs"
+    assert _all_taxes(company) == before
+
+
+def _migrated_line_taxes(monkeypatch, issue_date: str | None):
+    """The line taxes the docs migration sink stores for one invoice charging VAT and Old VAT."""
+    import asyncio
+    import datetime as dt
+    import uuid
+    from types import SimpleNamespace
+
+    import celerp_docs.migration_sink as sink
+    from celerp.importers.schema import CIFDocument, CIFLineItem, CIFLineTax
+
+    company = Company(settings={"taxes": [_VAT, _OLD], "currency": "USD"})
+
+    async def get(_cls, _id):
+        return company
+
+    async def mapped(_context, _kind, codes):
+        return {"T-VAT": "VAT", "T-OLD": "Old VAT"}
+
+    monkeypatch.setattr(sink, "mapped_targets", mapped)
+    context = SimpleNamespace(run_id=uuid.uuid4(), company_id=uuid.uuid4(), session=SimpleNamespace(get=get),
+                              idempotency_key=lambda r, op: f"k:{op}")
+    record = CIFDocument(
+        source_system="xero", source_type="Invoice", source_external_id="inv-1", doc_type="invoice",
+        status="awaiting_payment", ref="INV-1", issue_date=issue_date, total=D("112.00"),
+        amount_paid=D("0"), amount_outstanding=D("112.00"),
+        line_items=[CIFLineItem(account_external_id="4000", description="Service", quantity=D("1"),
+                                unit_price=D("100.00"), total_price=D("100.00"),
+                                taxes=[CIFLineTax(tax_code_external_id="T-VAT", tax_account_external_id="2100",
+                                                        amount=D("7.00")),
+                                       CIFLineTax(tax_code_external_id="T-OLD", tax_account_external_id="2100",
+                                                  amount=D("5.00"))])])
+    taxes, today = asyncio.run(sink._tax_codes(context, [record]))
+    assert isinstance(today, dt.date)
+    out = sink._doc_record(context, record, "USD", {}, {}, {}, {"4000": "4000", "2100": "2100"}, taxes, today, {})
+    return out if isinstance(out, dict) else out.data["line_items"][0]["taxes"]
+
+
+def test_migrated_document_charges_each_code_at_its_own_issue_date(monkeypatch):
+    """A migrated invoice charges each tax at the rate in force on its issue date, not the
+    server's today: a 2025 invoice keeps VAT at 7% though the code is 10% now, and a code that
+    has since ended still resolves for a document of its own time."""
+    taxes = _migrated_line_taxes(monkeypatch, "2025-06-01")
+    assert [(tax["code"], tax["rate"]) for tax in taxes] == [("VAT", 7.0), ("Old VAT", 5.0)]
+
+
+def test_migrated_document_on_a_day_a_code_has_no_rate_is_refused_naming_it(monkeypatch):
+    """A document dated after its code ended is refused naming the code and the day, never
+    charged at a rate of another day nor reported as a code that was not imported."""
+    refusal = _migrated_line_taxes(monkeypatch, "2026-03-01")
+    assert refusal["message_key"] == "settings.no_rate_in_force"
+    assert refusal["params"] == {"name": "Old VAT", "date": "2026-03-01"}

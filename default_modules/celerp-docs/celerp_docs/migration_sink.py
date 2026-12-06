@@ -29,7 +29,7 @@ from decimal import Decimal
 
 from celerp.accounting_roles import AccountRole, catalog_refusal
 from celerp.importers.results import RecordOutcome, row_refusal
-from celerp.tax_regimes import taxes_on
+from celerp.tax_regimes import tax_name_key, taxes_on
 from celerp.importers.schema import (
     CIFDocument,
     CIFSettlement,
@@ -43,6 +43,7 @@ from celerp.importers.sinks import DestinationMeasurement, SinkBatchResult, Sink
 from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings, source_control
+from celerp.services.business_time import business_today
 from celerp.services.doc_balance import outstanding_balance
 from celerp.services.migration_core_sink import (
     acting_member,
@@ -154,14 +155,16 @@ class DocsMigrationSink:
         return out
 
 
-async def _tax_rates(context: SinkContext, docs: Sequence[CIFDocument]) -> dict[str, tuple[str, float]]:
-    """Source tax code -> (Celerp tax name, rate) for the tax codes this run imported."""
+async def _tax_codes(context: SinkContext, docs: Sequence[CIFDocument]) -> tuple[dict[str, dict], dt.date]:
+    """Source tax code -> the company's stored tax list row this run imported it as (by name), and
+    the company's business today, the day a document with no issue date charges on."""
     names = await mapped_targets(context, TAX, [x.tax_code_external_id for d in docs for li in d.line_items
                                                 for x in li.taxes])
     company = await context.session.get(Company, context.company_id)
-    rates = {str(t["name"]).strip().lower(): (t["name"], t["rate"])
-             for t in taxes_on((company.settings or {}).get("taxes") or [], dt.date.today())}
-    return {code: rates[name.strip().lower()] for code, name in names.items() if name.strip().lower() in rates}
+    settings = company.settings or {}
+    rows = {tax_name_key(t["name"]): t for t in settings.get("taxes") or []}
+    return ({code: rows[tax_name_key(name)] for code, name in names.items() if tax_name_key(name) in rows},
+            business_today(settings.get("timezone")))
 
 
 async def _base_currency(context: SinkContext) -> str:
@@ -188,7 +191,7 @@ async def _import_documents(context: SinkContext, records: Sequence[CIFSourceRec
         *(a for d in docs for a in d.metadata.get("withheld") or {}),
         *(a for d in docs for a in (d.metadata.get("cost_of_sales") or {}).values()),
     ])
-    taxes = await _tax_rates(context, docs)
+    taxes, today = await _tax_codes(context, docs)
     names = {}
     for contact_id in contacts.values():
         row = await context.session.get(Projection, (context.company_id, contact_id))
@@ -202,7 +205,7 @@ async def _import_documents(context: SinkContext, records: Sequence[CIFSourceRec
         identities[item_id] = {k: state[k] for k in ("sku", "name") if state.get(k)}
     prepared = [
         "" if isinstance(r, CIFDocument) and r.doc_type == DocumentType.DEBIT_NOTE
-        else _doc_record(context, r, base, contacts, items, identities, accounts, taxes, names)
+        else _doc_record(context, r, base, contacts, items, identities, accounts, taxes, today, names)
         for r in records
     ]
 
@@ -237,13 +240,15 @@ def _doc_record(
     items: dict[str, str],
     identities: dict[str, dict],
     accounts: dict[str, str],
-    taxes: dict[str, tuple[str, float]],
+    taxes: dict[str, dict],
+    today: dt.date,
     names: dict[str, str | None],
 ) -> DocImportRecord | dict:
     """The document import record for one source document, or why there is none.
 
     Lines take the normal Celerp shape: quantity, the source unit price, a percentage
-    discount, the line's tax by code and rate, and the line total, which is exact."""
+    discount, the line's tax by code and its rate on the document's issue date (``today``
+    without one), and the line total, which is exact."""
     if not isinstance(record, CIFDocument):
         return catalog_refusal("migration.record.wrong_group", record_type=type(record).__name__)
     label = catalog_refusal("migration.label.document", ref=record.ref or record.source_external_id)
@@ -257,6 +262,7 @@ def _doc_record(
     if currency != base and record.exchange_rate is None:
         return catalog_refusal("migration.record.no_exchange_rate", label=label, currency=currency)
     contact_id = contacts.get(record.contact_external_id) if record.contact_external_id else None
+    day = record.issue_date or today
     lines = []
     for line in record.line_items:
         item_id = None
@@ -271,8 +277,11 @@ def _doc_record(
             if tax.tax_code_external_id not in taxes:
                 return catalog_refusal("migration.record.tax_code_not_imported", label=label,
                                        tax_code=tax.tax_code_external_id)
-            code, rate = taxes[tax.tax_code_external_id]
-            line_taxes.append({"code": code, "rate": rate, "amount": _money(tax.amount, currency)})
+            row = taxes[tax.tax_code_external_id]
+            charged = taxes_on([row], day)
+            if not charged:
+                return catalog_refusal("settings.no_rate_in_force", name=row["name"], date=day.isoformat())
+            line_taxes.append({"code": row["name"], "rate": charged[0]["rate"], "amount": _money(tax.amount, currency)})
         lines.append({k: v for k, v in {
             **identities.get(item_id, {}),
             "item_id": item_id,

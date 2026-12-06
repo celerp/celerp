@@ -12,7 +12,6 @@ this module never imports the inventory module.
 """
 from __future__ import annotations
 
-import datetime as dt
 import re
 
 from fastapi import HTTPException
@@ -22,6 +21,7 @@ from celerp.accounting_roles import catalog_refusal
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.business_time import company_today
 from celerp.tax_regimes import get_regime
 
 SOURCE = "rate_review"
@@ -58,13 +58,14 @@ async def _review_target(session, company_id, operation_id: str) -> LedgerEntry:
 
 
 async def _candidates(session, company_id, target: LedgerEntry) -> dict[str, dict]:
-    """``{item_id: proposal row}`` for every item the operation's moved rows reach today."""
+    """``{item_id: proposal row}`` for every item the operation's moved rows reach on the company's
+    business today."""
     before, after, country = _tables(target)
     changed = moved(before, after)
     if not changed:
         return {}
     names = {code.get("id"): code["name"] for code in get_regime(country)["taxes"]}
-    today = dt.date.today().isoformat()
+    today = (await company_today(session, company_id)).isoformat()
     items = (await session.execute(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item",
     ).order_by(Projection.entity_id))).scalars().all()
