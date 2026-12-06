@@ -381,7 +381,7 @@ async def test_line_snapshot_fields_server_built(client):
     line = draft["line_items"][0]
     [snap] = line["taxes"]
     for field, value in (("rate", 9.0), ("category", "zero"), ("account", "2130"), ("inclusive", True),
-                         ("base", 1.0), ("amount", -1.0), ("code", "Other"), ("version_from", "2020-01-01")):
+                         ("amount", -1.0), ("code", "Other"), ("version_from", "2020-01-01")):
         r = await _patch_doc(client, h, draft["id"], "line_items", [{**line, "taxes": [{**snap, field: value}]}])
         _refused(r, _FROM_CODE)
         assert (await _doc(client, h, draft["id"]))["line_items"][0]["taxes"] == [snap], field
@@ -392,9 +392,10 @@ async def test_line_snapshot_fields_server_built(client):
     r = await _patch_doc(client, h, draft["id"], "line_items", [{**line, "taxes": [snap]}])
     assert r.status_code == 200, r.text
     assert (await _doc(client, h, draft["id"]))["line_items"][0]["taxes"] == [snap]
-    r = await _patch_doc(client, h, draft["id"], "line_items", [{**line, "taxes": [{**snap, "amount": 3.5}]}])
-    assert r.status_code == 200, r.text
-    assert (await _doc(client, h, draft["id"]))["line_items"][0]["taxes"] == [snap]
+    for field, value in (("amount", 3.5), ("base", 1.0)):  # the server computes both from the line
+        r = await _patch_doc(client, h, draft["id"], "line_items", [{**line, "taxes": [{**snap, field: value}]}])
+        assert r.status_code == 200, r.text
+        assert (await _doc(client, h, draft["id"]))["line_items"][0]["taxes"] == [snap], field
 
     def _new(tax: dict) -> dict:
         return {"doc_type": "invoice", "issue_date": "2026-10-01", "line_items": [
