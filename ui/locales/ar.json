@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "لا ينطبق",
   "migration.success_title": "شركتك جاهزة الآن.",
   "migration.history_incomplete_done": "السجل المنقول غير مكتمل: تعذّرت قراءة جزء من المصدر. تسرد حزمة التسوية ما هو مفقود.",
-  "migration.done_checks_unchecked": "تعذّر على Celerp تحميل نتائج فحوص الاستيراد، لذلك لا تظهر تحذيراتها هنا. أعد تحميل الصفحة لرؤيتها.",
+  "migration.done_checks_unchecked": "تعذّر على Celerp تحميل نتائج فحوصات الاستيراد، لذلك لا تظهر هنا أي تحذيرات تحملها. غادر هذه الصفحة ثم افتحها مرة أخرى لعرضها.",
   "migration.open_company": "فتح الشركة",
   "migration.move_another": "نقل شركة أخرى",
   "migration.correcting_entry": "تسجيل قيد تصحيحي",

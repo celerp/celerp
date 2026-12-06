@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "Non applicable",
   "migration.success_title": "Votre société est prête.",
   "migration.history_incomplete_done": "L'historique transféré est incomplet : une partie de la source n'a pas pu être lue. Le dossier de rapprochement indique ce qui manque.",
-  "migration.done_checks_unchecked": "Celerp n'a pas pu charger les résultats des contrôles de l'import, ses avertissements ne sont donc pas affichés ici. Rechargez la page pour les voir.",
+  "migration.done_checks_unchecked": "Celerp n'a pas pu charger les résultats des contrôles de l'import, donc les avertissements qu'ils contiennent ne s'affichent pas ici. Quittez cette page et rouvrez-la pour les voir.",
   "migration.open_company": "Ouvrir la société",
   "migration.move_another": "Transférer une autre société",
   "migration.correcting_entry": "Saisir une écriture de correction",

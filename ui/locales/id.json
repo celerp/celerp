@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "Tidak berlaku",
   "migration.success_title": "Perusahaan Anda sudah siap.",
   "migration.history_incomplete_done": "Riwayat yang dipindahkan tidak lengkap: sebagian sumber tidak dapat dibaca. Paket rekonsiliasi mencantumkan apa yang hilang.",
-  "migration.done_checks_unchecked": "Celerp tidak dapat memuat hasil pemeriksaan impor, jadi peringatannya tidak ditampilkan di sini. Muat ulang halaman untuk melihatnya.",
+  "migration.done_checks_unchecked": "Celerp tidak dapat memuat hasil pemeriksaan impor, sehingga peringatan di dalamnya tidak ditampilkan di sini. Tinggalkan halaman ini lalu buka lagi untuk melihatnya.",
   "migration.open_company": "Buka perusahaan",
   "migration.move_another": "Pindahkan perusahaan lain",
   "migration.correcting_entry": "Catat jurnal koreksi",

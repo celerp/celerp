@@ -4090,7 +4090,7 @@
   "migration.result.n_a": "Not applicable",
   "migration.success_title": "Your company is ready.",
   "migration.history_incomplete_done": "The history moved is incomplete: part of the source could not be read. The reconciliation pack lists what is missing.",
-  "migration.done_checks_unchecked": "Celerp could not load the results of the import's checks, so any warnings they carry are not shown here. Reload the page to see them.",
+  "migration.done_checks_unchecked": "Celerp could not load the results of the import's checks, so any warnings they carry are not shown here. Leave this page and open it again to see them.",
   "migration.open_company": "Open company",
   "migration.move_another": "Move another company",
   "migration.correcting_entry": "Record a correcting journal entry",

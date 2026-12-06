@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "አይመለከትም",
   "migration.success_title": "ኩባንያዎ ዝግጁ ነው።",
   "migration.history_incomplete_done": "የተዛወረው ታሪክ ያልተሟላ ነው፦ የምንጩ ክፍል ሊነበብ አልቻለም። የማስታረቂያ ጥቅሉ የጎደለውን ይዘረዝራል።",
-  "migration.done_checks_unchecked": "Celerp የማስመጣቱን ፍተሻ ውጤቶች መጫን አልቻለም፣ ስለዚህ ማስጠንቀቂያዎቻቸው እዚህ አይታዩም። ለማየት ገጹን እንደገና ይጫኑ።",
+  "migration.done_checks_unchecked": "Celerp የማስመጣቱን ፍተሻዎች ውጤት መጫን አልቻለም፤ ስለዚህ የያዙት ማስጠንቀቂያዎች እዚህ አይታዩም። እነሱን ለማየት ይህን ገጽ ትተው እንደገና ይክፈቱት።",
   "migration.open_company": "ኩባንያ ክፈት",
   "migration.move_another": "ሌላ ኩባንያ ያዛውሩ",
   "migration.correcting_entry": "የማስተካከያ ጆርናል ግቤት መዝግብ",

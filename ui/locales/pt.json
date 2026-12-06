@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "Não aplicável",
   "migration.success_title": "Sua empresa está pronta.",
   "migration.history_incomplete_done": "O histórico transferido está incompleto: não foi possível ler parte da origem. O pacote de conciliação lista o que falta.",
-  "migration.done_checks_unchecked": "O Celerp não conseguiu carregar os resultados das verificações da importação, por isso os avisos não aparecem aqui. Recarregue a página para vê-los.",
+  "migration.done_checks_unchecked": "O Celerp não conseguiu carregar os resultados das verificações da importação, por isso os avisos que elas contêm não aparecem aqui. Saia desta página e abra-a novamente para vê-los.",
   "migration.open_company": "Abrir empresa",
   "migration.move_another": "Transferir outra empresa",
   "migration.correcting_entry": "Registrar um lançamento de correção",

@@ -4021,7 +4021,7 @@
   "migration.result.n_a": "Nicht zutreffend",
   "migration.success_title": "Ihre Firma ist bereit.",
   "migration.history_incomplete_done": "Die übernommene Historie ist unvollständig: Ein Teil der Quelle konnte nicht gelesen werden. Das Abstimmungspaket führt auf, was fehlt.",
-  "migration.done_checks_unchecked": "Celerp konnte die Ergebnisse der Importprüfungen nicht laden, daher werden ihre Warnungen hier nicht angezeigt. Laden Sie die Seite neu, um sie zu sehen.",
+  "migration.done_checks_unchecked": "Celerp konnte die Ergebnisse der Prüfungen des Imports nicht laden, daher werden Warnungen daraus hier nicht angezeigt. Verlassen Sie diese Seite und öffnen Sie sie erneut, um sie zu sehen.",
   "migration.open_company": "Firma öffnen",
   "migration.move_another": "Weitere Firma übertragen",
   "migration.correcting_entry": "Korrekturbuchung erfassen",
