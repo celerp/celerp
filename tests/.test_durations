@@ -12160,7 +12160,6 @@
     "tests/test_cost_restatement.py::test_sale_billed_from_a_converted_memo_is_corrected_on_its_invoice": 0.991,
     "tests/test_cost_restatement.py::test_sale_with_no_document_saves_the_cost_and_posts_nothing": 0.179,
     "tests/test_cost_restatement.py::test_sale_without_an_exact_invoice_line_refuses_correction": 0.328,
-    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_round_once_for_the_invoice": 0.508,
     "tests/test_cost_restatement.py::test_sold_item_correction_is_dated_today_in_business_time": 0.463,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[120.0-20.0]": 0.693,
     "tests/test_cost_restatement.py::test_sold_merge_result_posts_cogs_adjustment[90.0--10.0]": 0.655,
@@ -36528,5 +36527,13 @@
     "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line0]": 0.14032404264435172,
     "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line1]": 0.12608347414061427,
     "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_past_the_ceiling_is_refused_in_moneys_words[line2]": 0.14294465095736086,
-    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_with_unreadable_text_keeps_its_field_errors": 0.1518213851377368
+    "tests/test_money_ceiling_item_contact_writes.py::test_a_typed_request_body_with_unreadable_text_keeps_its_field_errors": 0.1518213851377368,
+    "tests/test_connector_item_cost_rule.py::test_a_store_order_a_released_build_finalized_resyncs_unchanged_after_upgrade": 0.7040805388242006,
+    "tests/test_connector_item_cost_rule.py::test_stored_store_order_identities_keep_their_released_values[blank-fields]": 0.00823143613524735,
+    "tests/test_connector_item_cost_rule.py::test_stored_store_order_identities_keep_their_released_values[three-lines]": 0.006534314947202802,
+    "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_what_the_lots_are_booked_at": 1.905396785121411,
+    "tests/test_import_preflight_invariants.py::test_a_lot_value_past_what_the_books_store_is_that_rows_error_in_preview_and_commit": 0.7238063521217555,
+    "tests/test_import_preflight_invariants.py::test_a_price_past_what_the_books_store_is_the_same_row_error_for_every_role[retail_price]": 0.7854709008242935,
+    "tests/test_import_preflight_invariants.py::test_a_price_past_what_the_books_store_is_the_same_row_error_for_every_role[retail_price_total]": 0.687458491884172,
+    "tests/test_python310_floor.py::test_every_tracked_module_compiles_on_the_declared_floor": 6.782831746852025
 }
