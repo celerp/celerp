@@ -157,6 +157,7 @@ _SPREADERS = {
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     ("celerp/services/cash_basis.py", "_move_lines"): "a document's cash-basis tax as it falls due over the accounts it is due to",
     ("celerp/compliance/returns.py", "_to_books"): "a document's booked tax on each tax account over the return rows that post to it",
+    ("celerp/compliance/returns.py", "_adjustments"): "a document's later tax movement on a tax account over its own tax lines that post to it",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
