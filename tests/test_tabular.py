@@ -239,3 +239,20 @@ def test_number_and_date_stringification():
         "date": "2026-01-02",
         "stamp": "2026-03-04T09:30:00",
     }]
+
+
+def test_a_workbook_fraction_reads_as_its_digits_written_out():
+    """A float cell is read as the figure it holds written out (0.00001), never the float's
+    exponent form (1e-05), which money's reader refuses as typed text."""
+    data = _xlsx_bytes({"Only": [["sku", "price"], ["A1", 0.00001], ["B2", 12.5]]})
+    lines = tabular.workbook_lines(data, tabular.Limits(rows=10, cells=100, file_bytes=10**6, uncompressed=10**7))
+    assert lines[1:] == [["A1", "0.00001"], ["B2", "12.5"]]
+
+
+@pytest.mark.parametrize("text", ["12_50", "1_234.56", "nan", "NaN", "inf", "-Infinity", "1e3", "12 50", "12,50"])
+def test_a_number_cell_is_read_through_money_reader(text):
+    """A typed number cell is read through money's one reader: text that is no money number is
+    invalid, never read as another number; a grouped figure is read."""
+    spec = tabular.CsvImportSpec(cols=["n"], required=set(), type_map={"n": tabular.finite_float})
+    assert tabular.cell_error_code(spec, "n", text) in ("invalid_value", "not_finite")
+    assert tabular.finite_float("1,234.56") == 1234.56

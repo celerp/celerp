@@ -330,3 +330,28 @@ async def test_a_credit_note_after_sales_move_to_another_account_reverses_where_
     await session.flush()
     assert await _credit_note_revenue(context, on_role, 100.0) == {"400": 100.0}
     assert await _credit_note_revenue(context, split, 100.0) == {"4000": 60.0, "4010": 40.0}
+
+
+@pytest.mark.asyncio
+async def test_a_migrated_transfer_whose_amounts_imply_no_usable_rate_is_refused_alone(session):
+    """A transfer into a foreign bank carries no rate of its own: the journal's posting step reads
+    the one both amounts imply, and refuses that record (not the batch) when they imply none."""
+    from datetime import date
+
+    from celerp.importers.schema import CIFBankTransfer
+
+    context = await _staged_context(session)
+    await _import_chart(context, [*_SOURCE_CHART, ("bank", "110", "Bank", "asset", "bank")])
+    result = await _via(context, "accounts", [
+        _account("eur", "111", "Euro bank", "asset", "bank").model_copy(update={"currency": "EUR"})])
+    assert result.errors == [], result.errors
+
+    def transfer(ext: str, to_amount: str):
+        return CIFBankTransfer(**_PROVENANCE, source_type="BankTransfer", source_external_id=ext,
+                               transfer_date=date(2026, 9, 10), from_account_external_id="bank",
+                               to_account_external_id="eur", amount=Decimal("10"), to_amount=Decimal(to_amount))
+
+    result = await _via(context, "bank_transfers", [transfer("t-ok", "8.60"), transfer("t-huge", "999000000000000")])
+    assert result.created == 1
+    [refused] = result.errors
+    assert "acct.err_fx_rate_invalid" in refusal_keys([refused.message]), refused.message

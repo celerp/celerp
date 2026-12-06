@@ -89,7 +89,8 @@ def _prepared(statement) -> tuple[str, list]:
 
     sql = re.sub(r"%\((\w+)\)s", number, compiled.string).replace("%%", "%")
     types = ["uuid" if isinstance(compiled.params[n], uuid.UUID) else
-             "jsonb" if isinstance(compiled.params[n], dict) else "text" for n in order]
+             "jsonb" if isinstance(compiled.params[n], dict) else
+             "integer" if isinstance(compiled.params[n], int) else "text" for n in order]
     return f"PREPARE lookup ({', '.join(types)}) AS {sql}", [compiled.params[n] for n in order]
 
 

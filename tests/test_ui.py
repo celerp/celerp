@@ -65,6 +65,12 @@ def _delete_answer(n: int, moved: list[dict] | None = None) -> dict:
     return {"deleted": n, "moved_to_deleted": len(moved or []), "items": items}
 
 
+def _bulk_toast(r) -> dict:
+    """The toast a bulk action that worked answers with: the outcome that stays on screen once
+    the selection is cleared and the bar hides."""
+    return json.loads(r.headers["hx-trigger"])["celerpToast"]
+
+
 def _authed(token: str | None = None, role: str = "owner") -> dict:
     """Return cookies dict with a properly-formed test token."""
     return {"celerp_token": token or make_test_token(role=role)}
@@ -796,8 +802,9 @@ class TestClickToEdit:
         edit_inventory_amounts, returns the read-only paired display: no <input> and
         no <select>, so the sell unit cannot enter edit state from its paired entry
         point either (it server-syncs quantity, so it is amount-gated like the
-        single-field cell)."""
-        schema = [{"key": "sell_by", "label": "Sell by", "type": "text", "editable": True}]
+        single-field cell). Both halves come back read-only, the quantity included."""
+        schema = [{"key": "quantity", "label": "Quantity", "type": "number", "editable": True},
+                  {"key": "sell_by", "label": "Sell by", "type": "text", "editable": True}]
         item = {"entity_id": "gc:123", "sell_by": "piece", "quantity": 5}
         # Operator holds edit_inventory (default); edit_inventory_amounts is granted
         # only to manager and up, so the paired sell_by cell must render read-only.
@@ -818,6 +825,7 @@ class TestClickToEdit:
         assert r.status_code == 200
         assert b"<input" not in r.content
         assert b"<select" not in r.content
+        assert b"paired-primary--readonly" in r.content and b"paired-secondary--readonly" in r.content
 
     @pytest.mark.parametrize("field, route, hint", [
         ("sell_by", "edit", True),
@@ -1911,6 +1919,26 @@ class TestAccountingPage:
         page = r.content.decode()
         assert page.count(f'value="{shown}"') == 2
         assert 'value="45.0"' not in page
+
+    @pytest.mark.asyncio
+    async def test_post_again_keeps_a_foreign_line_in_its_currency(self, ui_client):
+        """A copied line kept in euros fills the form with its currency, its rate and its
+        amount at the euro's precision, in books kept in yen."""
+        copied = {"ts": "2026-10-18", "source_ts": "2026-09-30", "memo": "Rent", "entries": [
+            {"account": "1000", "debit": 100.5, "credit": 0, "contact": None, "currency": "EUR", "rate": 160.25},
+            {"account": "1000", "debit": 0, "credit": 16105.0, "contact": None}]}
+        ui_client.cookies.update(_authed())
+        with patch("ui.api_client.journal_prefill", new=AsyncMock(return_value=copied)), \
+             patch("ui.api_client.get_chart",
+                   new=AsyncMock(return_value={"items": _CHART, "total": len(_CHART)})), \
+             patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "JPY"})), \
+             patch("ui.api_client.list_contacts",
+                   new=AsyncMock(return_value={"items": [], "total": 0})):
+            r = await ui_client.get("/accounting/journal/new?from=je-1")
+        page = r.content.decode()
+        assert 'name="debit_0" value="100.50"' in page and 'name="rate_0" value="160.25"' in page, page
+        assert 'name="credit_1" value="16105"' in page
+        assert 'value="EUR" selected' in page or 'name="currency_0" value="EUR"' in page
 
     @pytest.mark.asyncio
     async def test_post_again_says_why_the_date_differs_from_the_copied_entry(self, ui_client):
@@ -4535,8 +4563,7 @@ class TestColumnDefaults:
             patch("ui.api_client.get_valuation", new=AsyncMock(return_value={"item_count": 1, "cost_total": 0, "retail_total": 0, "wholesale_total": 0, "active_item_count": 1, "category_counts": {}})),
         ):
             r = await ui_client.get("/inventory")
-        assert b"localStorage" in r.content
-        assert b"celerp_cols_" in r.content
+        assert b"celerpColumns(" in r.content
 
     @pytest.mark.asyncio
     async def test_col_resize_handle_css_exists(self):
@@ -5830,6 +5857,23 @@ class TestItemActionRouteCompleteness:
         assert "Wholesale" not in price_types
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("typed,words", [("abc", b"is not a number"), ("1e3", b"is not a number"), ("99999999999999999999", b"99999999999999999999 can't be stored")])
+    async def test_a_price_that_is_no_storable_number_is_refused_in_words(self, ui_client, typed, words):
+        """A typed price that is no number, or one no stored float keeps, is refused in the save
+        status naming it; no price is set."""
+        set_price = AsyncMock(return_value={"event_id": "e1"})
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[{"name": "Retail"}])),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value={**_ITEM, "quantity": 1.0})),
+            patch("ui.api_client.set_item_price", new=set_price),
+        ):
+            r = await ui_client.post("/api/items/gc:123/price", data={"retail_price": typed})
+        assert r.status_code == 200
+        assert b"pricing-save-status" in r.content and words in r.content
+        set_price.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_price_api_error_shown(self, ui_client):
         from ui.api_client import APIError
         ui_client.cookies.update(_authed())
@@ -6500,7 +6544,7 @@ class TestItemReturnToVendor:
             data={"quantity": "notanumber"},
         )
         assert r.status_code == 200
-        assert b"greater than 0" in r.content.lower() or b"quantity" in r.content.lower()
+        assert b"enter a number" in r.content.lower()
 
     @pytest.mark.asyncio
     async def test_rtv_api_error_shown(self, ui_client):
@@ -6611,7 +6655,7 @@ class TestBulkTransferRoute:
                 data={"selected": ["item:a", "item:b"], "bulk_location_id": "loc:1"},
             )
         assert r.status_code == 200
-        assert b"Transferred: 2." in r.content
+        assert _bulk_toast(r) == {"message": "Transferred: 2.", "type": "success"}
 
     @pytest.mark.asyncio
     async def test_bulk_transfer_no_items_selected(self, ui_client):
@@ -7041,7 +7085,7 @@ class TestInventoryBulkActions:
                 content=b"selected=item%3Aa&selected=item%3Ab&bulk_status=inactive", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Updated to 'Inactive': 2." in r.content
+        assert _bulk_toast(r) == {"message": "Updated to 'Inactive': 2.", "type": "success"}
 
     @pytest.mark.asyncio
     async def test_bulk_status_passes_ids_and_status(self, ui_client):
@@ -7101,7 +7145,7 @@ class TestInventoryBulkActions:
                 content=b"selected=item%3Aa&selected=item%3Ab&selected=item%3Ac&bulk_location_id=loc%3A1", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Transferred: 3." in r.content
+        assert _bulk_toast(r) == {"message": "Transferred: 3.", "type": "success"}
 
     @pytest.mark.asyncio
     async def test_bulk_transfer_passes_ids_and_location(self, ui_client):
@@ -7161,7 +7205,7 @@ class TestInventoryBulkActions:
                 content=b"selected=item%3Aa&selected=item%3Ab", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Deleted: 2." in r.content
+        assert _bulk_toast(r) == {"message": "Deleted: 2.", "type": "success"}
 
     @pytest.mark.asyncio
     async def test_bulk_delete_names_each_item_moved_to_deleted(self, ui_client):
@@ -7175,7 +7219,7 @@ class TestInventoryBulkActions:
                 headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Deleted: 1. Moved to Deleted: 2." in r.content
+        assert _bulk_toast(r)["message"].startswith("Deleted: 1. Moved to Deleted: 2.")
         toast = json.loads(r.headers["hx-trigger"])["celerpToast"]
         assert "REF-1 moved to Deleted, still referenced by QUO-7." in toast["message"]
         assert "FILE-1 moved to Deleted, it still holds files." in toast["message"]
@@ -7202,7 +7246,7 @@ class TestInventoryBulkActions:
                 headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Restored to draft: 2." in r.content
+        assert _bulk_toast(r) == {"message": "Restored to draft: 2.", "type": "success"}
         assert restore.await_args.args[1] == ["item:a", "item:b"]
 
     @pytest.mark.asyncio
@@ -7291,7 +7335,7 @@ class TestBulkDuplicate:
                 content=b"selected=gc%3A123&selected=gc%3A456", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Duplicated: 2." in r.content
+        assert _bulk_toast(r) == {"message": "Duplicated: 2.", "type": "success"}
         assert create.call_count == 2
 
     @pytest.mark.asyncio
@@ -7330,8 +7374,8 @@ class TestBulkDuplicate:
                 content=b"selected=gc%3A123&selected=gc%3A456", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert t("inventory.bulk_duplicated_partial", ok=1, failed=1).encode() in r.content
-        assert b"flash--warning" in r.content
+        assert _bulk_toast(r)["message"].startswith(t("inventory.bulk_duplicated_partial", ok=1, failed=1))
+        assert _bulk_toast(r)["type"] == "warning" and _bulk_toast(r)["persist"] is True
         assert create.call_count == 2
 
     @pytest.mark.asyncio
@@ -7384,7 +7428,7 @@ class TestBulkDuplicate:
                 content=b"selected=gc%3A123&selected=gc%3A123", headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Duplicated: 1." in r.content
+        assert _bulk_toast(r) == {"message": "Duplicated: 1.", "type": "success"}
         assert create.call_count == 1
 
     @pytest.mark.asyncio
@@ -7571,7 +7615,7 @@ class TestBulkActionsPhase1to5:
                 headers={"content-type": "application/x-www-form-urlencoded"},
             )
         assert r.status_code == 200
-        assert b"Expired: 2." in r.content
+        assert _bulk_toast(r) == {"message": "Expired: 2.", "type": "success"}
 
     @pytest.mark.asyncio
     async def test_bulk_expire_no_selection(self, ui_client):
@@ -7834,7 +7878,7 @@ class TestBulkSelectionClear:
         assert "celerpSelectionClear" in trigger, (
             f"Merge success must send HX-Trigger: celerpSelectionClear; got: {trigger!r}"
         )
-        assert b"merged successfully" in r.content.lower() or b"merged" in r.content.lower()
+        assert "merged" in _bulk_toast(r)["message"].lower()
 
     @pytest.mark.asyncio
     async def test_bulk_delete_success_sends_selection_clear_trigger(self, ui_client):
@@ -13397,7 +13441,7 @@ class TestReorderPurchaseLineConversion:
         item = {"entity_id": "item:x", "sku": "W", "name": "Widget", "sell_by": "piece",
                 "purchase_unit": "box", "purchase_conversion_factor": 12,
                 "reorder_qty": 24, "cost_price": 10}
-        line = _reorder_po_line(item, unit_decimals=0)
+        line = _reorder_po_line(item, "USD", unit_decimals=0)
         assert line["quantity"] == 2          # 24 sell / 12 = 2 boxes
         assert line["unit_price"] == 120       # cost 10/sell-unit x 12 = 120/box
         assert line["unit"] == "box"
@@ -13409,7 +13453,7 @@ class TestReorderPurchaseLineConversion:
     def test_reorder_po_line_blank_when_unset(self):
         from ui.routes.documents import _reorder_po_line
         line = _reorder_po_line({"entity_id": "item:y", "sku": "Z", "name": "Z",
-                                 "purchase_conversion_factor": 12, "cost_price": 10}, unit_decimals=0)
+                                 "purchase_conversion_factor": 12, "cost_price": 10}, "USD", unit_decimals=0)
         assert line["quantity"] == 0  # never fabricated; placeholder shows the suggestion
 
     @pytest.mark.asyncio
@@ -14979,7 +15023,7 @@ class TestDocumentsOverhaul:
             r = await ui_client.get("/lists/list:L-001/print?layout=commercial_invoice")
         assert r.status_code == 422
         content = r.content.decode()
-        assert "layout is only valid for shipping documents" in content
+        assert "This print layout is for delivery notes only." in content
         assert "Error:" not in content
 
     @pytest.mark.asyncio
@@ -16124,27 +16168,27 @@ class TestInventoryUXFixes:
         from fasthtml.common import to_xml
         from ui.routes.inventory import _column_manager
         schema = [{"key": "name", "label": "Name", "show_in_table": True}]
-        html = to_xml(_column_manager(schema, {}))
+        html = to_xml(_column_manager(schema))
         assert "col-mgr-btn" in html
         assert "col-mgr-menu" in html
         # No <details> element
         assert "<details" not in html
 
-    def test_column_manager_has_localstorage_js(self):
-        """Column manager JS must save to localStorage."""
+    def test_column_manager_saves_to_the_users_server_setup(self):
+        """Column manager JS saves to the user's server-side column setup, never a browser copy."""
         from fasthtml.common import to_xml
         from ui.routes.inventory import _column_manager
         schema = [{"key": "name", "label": "Name", "show_in_table": True}]
-        html = to_xml(_column_manager(schema, {}))
-        assert "localStorage" in html
-        assert "saveVis" in html
+        html = to_xml(_column_manager(schema))
+        assert "celerpColumns('inventory', CFG.layout)" in html and "saveVis" in html
+        assert "localStorage" not in html
 
     def test_column_manager_closes_on_outside_click(self):
         """Column manager JS must have click-outside-to-close handler."""
         from fasthtml.common import to_xml
         from ui.routes.inventory import _column_manager
         schema = [{"key": "name", "label": "Name", "show_in_table": True}]
-        html = to_xml(_column_manager(schema, {}))
+        html = to_xml(_column_manager(schema))
         assert "document.addEventListener" in html
         assert "menu.style.display" in html
 
@@ -16169,7 +16213,7 @@ class TestInventoryUXFixes:
         assert "dragstart" in html
         assert "dragover" in html
         assert "drop" in html
-        assert "ORDER_KEY" in html
+        assert "COLS.set('order', newOrder)" in html
 
     def test_column_manager_has_drag_reorder_on_labels(self):
         """Column manager checkboxes must have draggable=true for menu reorder."""
@@ -16179,14 +16223,14 @@ class TestInventoryUXFixes:
             {"key": "name", "label": "Name", "show_in_table": True},
             {"key": "sku", "label": "SKU", "show_in_table": True},
         ]
-        html = to_xml(_column_manager(schema, {}))
+        html = to_xml(_column_manager(schema))
         assert 'draggable="true"' in html
 
     def test_data_table_js_no_force_hide_branch(self):
         """data_table IIFE must NOT contain the force-hide branch (Bug 2 fix).
 
-        The else-if (SCHEMA_DEFAULTS[key] === false) branch overwrites user
-        localStorage prefs when a column's schema default is false, causing
+        The else-if (SCHEMA_DEFAULTS[key] === false) branch overwrites the user's
+        saved column prefs when a column's schema default is false, causing
         user-visible columns (e.g. created_at) to disappear after sort.
         """
         from fasthtml.common import to_xml
@@ -16446,6 +16490,28 @@ class TestInventoryUXFixes:
         assert captured_params.get("status") == "available"
         assert captured_params.get("category") == "gemstones"
         assert int(captured_params.get("limit", 0)) <= 100
+
+    @pytest.mark.asyncio
+    async def test_print_list_names_the_items_not_their_ids(self, ui_client):
+        """The print screen lists the items by name (SKU when unnamed), never by record id."""
+        items = {"item:1a2b": {"entity_id": "item:1a2b", "name": "Whiteboard 90x60", "sku": "WB-90"},
+                 "item:3c4d": {"entity_id": "item:3c4d", "name": "", "sku": "PEN-BLK"}}
+
+        async def fake_get(url, params=None, headers=None, **kw):
+            resp = MagicMock(status_code=200)
+            eid = url.rsplit("/", 1)[-1]
+            resp.json.return_value = (items[eid] if eid in items
+                                      else {"items": list(items.values())} if url.endswith("/items") else {"items": []})
+            return resp
+
+        ui_client.cookies.update(_authed())
+        with patch("celerp_labels.ui_routes.httpx.AsyncClient") as mock_cls:
+            mock_cls.return_value.__aenter__ = AsyncMock(return_value=AsyncMock(get=fake_get))
+            mock_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+            r = await ui_client.get("/labels/print-list", follow_redirects=False)
+        assert r.status_code == 200
+        assert "Whiteboard 90x60, PEN-BLK" in r.text
+        assert "item:1a2b" not in r.text.replace('value="item:1a2b"', "")
 
     @pytest.mark.asyncio
     async def test_print_bulk_form_appears_when_labels_loaded(self, ui_client):
@@ -20786,10 +20852,10 @@ async def test_transform_handler_raises_a_setting_not_carried_over_as_a_toast_th
     assert r.status_code == 200
     toast = _json.loads(r.headers["HX-Trigger"])["celerpToast"]
     assert "Default Sell Qty 0.5 was not carried over: piece cannot hold it." in toast["message"], toast
-    assert toast["persist"] is True and "flash--warning" in r.text
+    assert toast["persist"] is True and toast["type"] == "warning"
     with patch("ui.api_client.transform_item", new=AsyncMock(return_value={**result, "notices": []})):
         r = await ui_client.post("/api/items/bulk/transform", data=base)
-    assert "celerpToast" not in r.headers["HX-Trigger"] and "flash--success" in r.text
+    assert _bulk_toast(r) == {"message": t("inventory.transformed", parent="P-1", child="C-1"), "type": "success"}
 
 
 def test_reserved_badge_renders():

@@ -1151,10 +1151,8 @@ def _connect_refused(platform: str, reason: str | FT) -> Response:
 def _connect_required(platform: str, exc: Exception, lang: str) -> FT | None:
     """Accountant Sync's answer when this installation has no Connect session: what
     it needs and the way to get it, in place of the session gate's own advice."""
-    from ui.api_client import APIError
-    if platform != "celerp" or not (
-        isinstance(exc, APIError) and exc.status == 401 and "Connect" in str(exc.detail)
-    ):
+    from ui.api_client import APIError, connect_refused
+    if platform != "celerp" or not (isinstance(exc, APIError) and connect_refused(exc)):
         return None
     from ui.components.cloud_gate import commercial_cta
     href, label = commercial_cta("subscribe", "cloud", t("btn.get_connect", lang), lang)

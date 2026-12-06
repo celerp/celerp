@@ -28,7 +28,8 @@ PLUGIN_MANIFEST = {
             {"group": "Inventory", "key": "audits", "href": "/lists?type=audit", "help": "inventory.stock-views", "label": "Stock Counts", "label_key": "nav.audits", "order": 34, "permission": "view_inventory"},
         ],
         "projection_handler": [
-            {"prefix": "item.", "handler": "celerp_inventory.projections:apply_item_event", "permission": "view_inventory"},
+            {"prefix": "item.", "handler": "celerp_inventory.projections:apply_item_event", "permission": "view_inventory",
+             "booked_fields": ["cost_base", "cost_landed", "cost_total", "cost_price", "landed_costs", "landed_contributions"]},
         ],
         "search_provider": {
             "handler": "celerp_inventory.search:global_search",

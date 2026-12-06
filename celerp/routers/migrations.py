@@ -87,7 +87,7 @@ class ScanTokenIn(BaseModel):
 
 
 class DecisionsIn(BaseModel):
-    """Values are checked by ``migrations.validate_decisions`` so every problem is explained."""
+    """Values are checked by ``migrations.decide`` so every problem is explained."""
     scan_token: str
     mode: Any = None
     cutover_date: Any = None
@@ -248,8 +248,8 @@ async def _prepare(scan: store.ScanSession):
 
 async def _save_decisions(owner: store.ScanOwner, payload: DecisionsIn) -> dict:
     scan = store.load_scan(payload.scan_token, owner=owner)
-    decisions = await asyncio.to_thread(migrations.validate_decisions, scan, payload.model_dump(exclude={"scan_token"}))
-    saved = await asyncio.to_thread(store.save_decisions, payload.scan_token, owner=owner, decisions=decisions)
+    scan, decisions = await asyncio.to_thread(migrations.decide, scan, payload.model_dump(exclude={"scan_token"}))
+    saved = await asyncio.to_thread(store.save_decisions, scan, decisions)
     return {"scan": migrations.scan_view(saved)}
 
 

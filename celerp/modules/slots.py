@@ -34,7 +34,10 @@ projection_handler Maps event-type prefixes to a handler function. Each event ty
                    core handles itself (KERNEL_PROJECTION_PREFIXES). Its optional
                    "permission" names the one its events are read with: every
                    ledger reader leaves them out for a role without it, and
-                   without one they are read by company admins only
+                   without one they are read by company admins only. Its optional
+                   "booked_fields" names the state fields that hold amounts the
+                   books carry: a rebuild under older projection rules keeps them
+                   as each record held them (ProjectionEngine.rebuild keep_booked)
 on_company_created Async callback(session, company_id) fired after a new company is persisted
 on_company_restored
                    First-party callback(session, company_id) after backup rows are restored,
@@ -260,6 +263,9 @@ def check(slot: str, contribution: dict) -> None:
 
         if "permission" in contribution and not is_permission_key(contribution["permission"]):
             raise ValueError("Slot 'projection_handler' \"permission\" must be a permission key, or left out.")
+        booked = contribution.get("booked_fields", [])
+        if not isinstance(booked, list) or not all(isinstance(f, str) and f for f in booked):
+            raise ValueError("Slot 'projection_handler' \"booked_fields\" must be a list of state field names, or left out.")
     if slot in FIRST_PARTY_SLOTS and contribution.get("_first_party") is not True:
         raise ValueError(f"Slot {slot!r} is filled by Celerp's own modules only.")
 

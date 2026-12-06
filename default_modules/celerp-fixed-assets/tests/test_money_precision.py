@@ -39,16 +39,16 @@ async def _acquisition(fa: FA, asset_id: str) -> dict:
 
 
 def test_money_text_keeps_currency_precision():
-    from celerp_fixed_assets.projections import money
+    from celerp.services.money import money_text
 
-    assert money(D("100.125"), "KWD") == "100.125"
-    assert money("1000003", "JPY") == "1000003"
-    assert money(D("100.12345"), "CLF") == "100.1235"
-    assert money(D("100.005"), "USD") == "100.01"
-    assert money(None, "USD") == "0.00"
+    assert money_text(D("100.125"), "KWD") == "100.125"
+    assert money_text("1000003", "JPY") == "1000003"
+    assert money_text(D("100.12345"), "CLF") == "100.1235"
+    assert money_text(D("100.005"), "USD") == "100.01"
+    assert money_text(None, "USD") == "0.00"
     # What is stored reads back as the same amount.
     for value, currency in (("100.125", "KWD"), ("1000003", "JPY"), ("100.1235", "CLF"), ("0.10", "USD")):
-        assert D(json.loads(json.dumps({"v": money(value, currency)}))["v"]) == D(value)
+        assert D(json.loads(json.dumps({"v": money_text(value, currency)}))["v"]) == D(value)
 
 
 @pytest.mark.parametrize("currency", ["KWD", "JPY"])
@@ -66,31 +66,64 @@ async def test_f01_sample_bills_follow_the_books_currency(client, session, curre
     assert len(bills) == 4 and {b["currency"] for b in bills} == {"USD"}
 
 
-@pytest.mark.parametrize("currency,cost,stored", [
-    ("USD", "100.005", "100.01"),
-    ("JPY", "1000003.4", "1000003"),
-    ("KWD", "100.1255", "100.126"),
-])
-async def test_f01_contributed_cost_equals_journal(client, session, currency, cost, stored):
-    """A cost entered with more places than the currency has is rounded once, and the
-    asset, its movement and its journal all hold that one amount."""
+@pytest.mark.parametrize("currency,cost", [("USD", "100.01"), ("JPY", "1000003"), ("KWD", "100.126")])
+async def test_f01_contributed_cost_equals_journal(client, session, currency, cost):
+    """A cost entered at the currency's precision is kept as typed, and the asset, its
+    movement and its journal all hold that one amount."""
     fa = await _demo(client, session, currency)
     await _managed_from(fa)
     class_id = (await fa.classes())["Vehicles"]["id"]
     body = {"kind": "contributed", "class_id": class_id, "name": "Car", "available_date": "2026-01-15",
             "cost": cost, "credit_account": "3100"}
     preview = await fa.ok(await fa.post("/assets", {**body, "preview": True, "op_key": "c-1"}))
-    assert preview["assets"][0]["cost"] == stored
-    assert preview["journals"][0]["lines"][0]["debit"] == stored
+    assert preview["assets"][0]["cost"] == cost
+    assert preview["journals"][0]["lines"][0]["debit"] == cost
     done = await fa.operate("/assets", body, key="c-2")
     car = done["assets"][0]["id"]
     (mv,) = await _movements(fa, car)
-    assert mv["amounts"]["cost"] == stored
+    assert mv["amounts"]["cost"] == cost
     je = await _acquisition(fa, car)
-    assert D(str(je["entries"][0]["debit"])) == D(stored)
+    assert D(str(je["entries"][0]["debit"])) == D(cost)
     asset = await fa.asset(car)
-    assert D(asset["cost"]) == D(stored) and D(asset["nbv"]) == D(stored)
+    assert D(asset["cost"]) == D(cost) and D(asset["nbv"]) == D(cost)
     await fa.fold_matches(car)
+
+
+def _minor_unit(r) -> bool:
+    return r.status_code == 422 and r.json()["detail"].get("message_key") == "acct.err_amount_minor_unit"
+
+
+@pytest.mark.parametrize("currency,finer", [("USD", "1000.005"), ("JPY", "1000.5"), ("KWD", "1000.0005")])
+async def test_an_amount_finer_than_the_currency_is_refused_at_every_door_never_rounded(client, session, currency,
+                                                                                         finer):
+    """A cost, a fair value, a replaced part's estimate, an insured value and a sale price typed
+    finer than the books' currency are refused by name, never rounded into another figure, and
+    nothing is recorded."""
+    fa = await _demo(client, session, currency)
+    await _managed_from(fa)
+    classes = await fa.classes()
+    car = await _contributed(fa)
+    land = await _contributed(fa, "Plot", cls="Land", cost="600")
+    before = await _movements(fa, car), await _movements(fa, land)
+    doors = [
+        ("/assets", {"kind": "contributed", "class_id": classes["Vehicles"]["id"], "name": "Car",
+                     "available_date": "2026-01-15", "cost": finer, "credit_account": "3100", "preview": True}),
+        (f"/classes/{classes['Land']['id']}/revalue", {"date": "2026-03-31", "preview": True,
+                                                       "rows": [{"asset_id": land, "fair_value": finer,
+                                                                 "basis": "Valuer report"}]}),
+        (f"/assets/{car}/add", {"kind": "replacement", "date": "2026-06-30", "amount": "4000",
+                                "credit_account": "3100", "name": "Engine", "life_months": 36,
+                                "replaced": {"estimate": finer}, "preview": True}),
+        (f"/assets/{car}/reminders", {"kind": "insurance", "insurer": "Mutual", "policy": "P-1",
+                                      "insured_value": finer, "due": "2026-12-31"}),
+        (f"/assets/{car}/sell", {"date": "2026-05-20", "price": finer, "contact_id": await fa.buyer(),
+                                 "preview": True}),
+    ]
+    for i, (path, body) in enumerate(doors):
+        r = await fa.post(path, {**body, "op_key": f"m-{i}"})
+        assert _minor_unit(r), (path, r.status_code, r.text[:300])
+    assert (await _movements(fa, car), await _movements(fa, land)) == before
+    assert not (await fa.asset(car)).get("sale")
 
 
 async def test_f01_jpy_run_and_sale_have_no_fraction(client, session):
@@ -156,3 +189,79 @@ async def test_f01_kwd_sale_credit_return_and_refinalize_keep_three_places(clien
     await _assert_clearing(fa, car, "100.125")
     await fa.fold_matches(car)
     assert D(await fa.balance("1160")) == 0
+
+
+UNKEPT = "99999999999999.99"  # a float reads it back as 99999999999999.98
+KEPT = "99999999999999.97"  # sixteen digits a float keeps
+
+
+async def _refused_naming(fa: FA, path: str, body: dict, figure: str) -> None:
+    from ui.i18n import refusal_text
+
+    got = await fa.post(path, {**body, "preview": True, "op_key": f"r-{len(figure)}"})
+    assert got.status_code == 422 and figure in refusal_text(got.json()["detail"]), got.text[:300]
+    assert "worked out" not in refusal_text(got.json()["detail"])
+
+
+@pytest.mark.parametrize("figure", [UNKEPT, "1000000000000000"])
+async def test_a_typed_figure_the_books_cannot_store_is_refused_naming_it_at_every_door(fa, figure):
+    """A sale price, a credit of part of it and a contributed cost are stored exactly as typed or
+    refused naming the figure as typed, never stored a cent short."""
+    await _managed_from(fa)
+    class_id = (await fa.classes())["Vehicles"]["id"]
+    await _refused_naming(fa, "/assets", {"kind": "contributed", "class_id": class_id, "name": "Car",
+                                          "available_date": "2026-01-15", "cost": figure,
+                                          "credit_account": "3100"}, figure)
+    car = await _contributed(fa)
+    await _refused_naming(fa, f"/assets/{car}/sell", {"date": "2026-05-20", "price": figure,
+                                                      "contact_id": await fa.buyer()}, figure)
+    assert not (await fa.asset(car)).get("sale")
+    inv = await _sell(fa, car, price="99999999999999.9")
+    await _finalize(fa, inv)
+    await _refused_naming(fa, f"/assets/{car}/sale/credit", {"kind": "adjust", "amount": figure,
+                                                             "date": "2026-06-10"}, figure)
+
+
+async def test_a_kept_sixteen_digit_price_reaches_the_invoice_as_typed(fa):
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    shown = await fa.ok(await fa.post(f"/assets/{car}/sell", {"date": "2026-05-20", "price": KEPT,
+                                                              "contact_id": await fa.buyer(), "preview": True,
+                                                              "op_key": "k-p"}))
+    # The gain worked out from it is the price less what the asset carries, as before.
+    assert D(shown["gain_or_loss"]) == D(KEPT) - D(shown["carrying_amount"])
+    inv = await _sell(fa, car, price=KEPT)
+    (line,) = (await fa.state(inv))["line_items"]
+    assert repr(line["unit_price"]) == KEPT and (await fa.asset(car))["sale"]["price"] == KEPT
+    await _finalize(fa, inv)
+    assert (await fa.asset(car))["disposal"]["gain_or_loss"] == shown["gain_or_loss"]
+
+
+async def test_a_reissued_sale_price_the_books_cannot_store_is_refused_naming_it(fa):
+    """A sale price read back for a new draft goes through the same storage check."""
+    from celerp.models.projections import Projection
+    from ui.i18n import refusal_text
+
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    inv = await _sell(fa, car)
+    assert (await fa.client.delete(f"/docs/{inv}", headers=fa.h)).status_code == 200
+    row = await fa.session.get(Projection, {"company_id": fa.auth["company_id"], "entity_id": car})
+    row.state = {**row.state, "sale": {**row.state["sale"], "price": UNKEPT}}
+    await fa.session.commit()
+    got = await fa.post(f"/assets/{car}/sale/reissue", {"preview": True, "op_key": "re-p"})
+    assert got.status_code == 422 and UNKEPT in refusal_text(got.json()["detail"]), got.text[:300]
+
+
+@pytest.mark.parametrize("text", ["12_50", "1_234.56", "nan", "-Infinity", "1e3", "12 50", "12,50"])
+def test_a_typed_figure_that_is_no_money_number_is_refused_naming_its_field(text):
+    """setup.number reads typed text through money's one reader: it never reads another number."""
+    from fastapi import HTTPException
+
+    from celerp_fixed_assets.setup import number
+
+    with pytest.raises(HTTPException) as refused:
+        number(text, "Price")
+    assert refused.value.detail["message_key"] == "fixed_assets.err_not_number"
+    assert refused.value.detail["params"]["field"] == "Price"
+    assert number("1,234.56", "Price") == Decimal("1234.56") and number(12.5, "Price") == Decimal("12.5")

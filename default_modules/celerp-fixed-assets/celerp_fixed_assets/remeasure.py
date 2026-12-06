@@ -28,14 +28,13 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from celerp.services.money import books_currency
+from celerp.services.money import books_currency, money_text, money_net, money_total, to_decimal
 from celerp_fixed_assets import disposal, notices, projections, runs, setup
 from celerp.services.periods import month_index, parse_period, period_label
-from celerp_fixed_assets.projections import money, said
+from celerp_fixed_assets.projections import said
 from celerp_fixed_assets.operations import (
     _continued,
     _date,
-    _dec,
     _effects,
     _journal_view,
     _lines,
@@ -57,14 +56,14 @@ REVIEWS_URL = "/fixed-assets/reviews"
 
 
 def _money(value, field: str, currency: str) -> Decimal:
-    from celerp.services.money import round_money
+    from celerp.services.money import money_value
 
     if value in (None, ""):
         raise setup.refuse("fixed_assets.err_enter_field", field=field)
     amount = setup.number(value, f"The {field}")
     if amount < 0:
         raise setup.refuse("fixed_assets.err_field_must_zero_more", field=field)
-    return round_money(amount, currency)
+    return money_value(amount, currency, zero_ok=True)
 
 
 def _basis(body: dict) -> str | None:
@@ -81,9 +80,9 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
     depreciates = asset["policy"]["method"] != "none"
     restated: dict[int, Decimal] = {}
     base = [m for m in live if m.get("operation") not in projections.REMEASUREMENTS]
-    cost_base = sum((_dec((m.get("amounts") or {}).get("cost")) for m in base), _ZERO)
-    opening = sum((_dec((m.get("amounts") or {}).get(k)) for m in base if m.get("operation") in runs.OPENING_OPERATIONS
-                   for k in (_AD, _IMP)), _ZERO)
+    cost_base = money_total((m.get("amounts") or {}).get("cost") for m in base)
+    opening = money_total(to_decimal((m.get("amounts") or {}).get(k)) for m in base if m.get("operation") in runs.OPENING_OPERATIONS
+                   for k in (_AD, _IMP))
     shadow = cost_base - opening
     if depreciates:
         planned = runs.full_schedule(asset, movements, books.settings, month)
@@ -92,13 +91,12 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
             raise setup.refuse("fixed_assets.err_enter_reading_value_number_first", value=missing[0], number=asset['number'])
         restated = {parse_period(p.period): p.amount for p in planned.periods}
         never = runs.full_schedule(asset, base, books.settings, month)
-        shadow -= sum((p.amount for p in never.periods), _ZERO)
-    caught_up = sum((restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month),
-                    _ZERO)
-    later = sum((v for k, v in charged.items() if k > month), _ZERO)
-    accumulated = _dec(asset.get(_AD)) + caught_up - later
-    carrying = _dec(asset.get("cost")) - accumulated - _dec(asset.get(_IMP))
-    losses = sum((_dec(m.get("pnl")) for m in live if m.get("operation") in projections.REMEASUREMENTS), _ZERO)
+        shadow = money_total((shadow, to_decimal(money_total(p.amount for p in never.periods)).copy_negate()))
+    caught_up = money_total(restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month)
+    later = money_total(v for k, v in charged.items() if k > month)
+    accumulated = to_decimal(asset.get(_AD)) + caught_up - later
+    carrying = to_decimal(asset.get("cost")) - accumulated - to_decimal(asset.get(_IMP))
+    losses = money_total(to_decimal(m.get("pnl")) for m in live if m.get("operation") in projections.REMEASUREMENTS)
     return {"month": month, "accumulated": accumulated, "carrying": carrying, "shadow": max(shadow, _ZERO),
             "losses": max(losses, _ZERO), "charged": charged}
 
@@ -128,7 +126,7 @@ def _plan(books: runs.Books, asset_id: str, asset: dict, cls: dict, movements: l
     disposal.check_date(books, asset, projections.live(movements), day, what="measurement")
     currency = books.currency
     at = _position(books, asset, movements, day)
-    carrying, impairment, surplus = at["carrying"], _dec(asset.get(_IMP)), _dec(asset.get(_SURPLUS))
+    carrying, impairment, surplus = at["carrying"], to_decimal(asset.get(_IMP)), to_decimal(asset.get(_SURPLUS))
     roles = disposal.accounts(books)
     revalues = setup.measurement(cls) == "revaluation"
     accumulated_account = cls["accumulated_depreciation_account"]
@@ -183,18 +181,18 @@ def _plan(books: runs.Books, asset_id: str, asset: dict, cls: dict, movements: l
         amounts = {"cost": _ZERO, _IMP: -reversal, _SURPLUS: to_surplus}
         new_carrying = carrying + reversal
         accumulated_after = _ZERO
-        extra = {"reversal": money(reversal, currency), "limit": money(at["shadow"], currency)}
+        extra = {"reversal": money_text(reversal, currency), "limit": money_text(at["shadow"], currency)}
     to_pnl, to_surplus = to_pnl + 0, to_surplus + 0  # no negative zero
     diff = _depreciation(books, asset, movements, day, operation, new_carrying, at["month"], at["charged"])
-    depreciation = sum(diff.values(), _ZERO)
+    depreciation = money_total(diff.values())
     if depreciation:
         expense = asset.get("depreciation_account") or cls["depreciation_account"]
         lines = _lines(expense, accumulated_account, depreciation) + lines
     amounts[_AD] = accumulated_after
-    shown = {"number": asset["number"], "name": asset["name"], "depreciation": money(depreciation, currency),
-             "carrying_amount": money(carrying, currency), "measured": money(value, currency),
-             "new_carrying_amount": money(new_carrying, currency), "surplus": money(to_surplus, currency),
-             "profit_or_loss": money(-to_pnl, currency), **extra}
+    shown = {"number": asset["number"], "name": asset["name"], "depreciation": money_text(depreciation, currency),
+             "carrying_amount": money_text(carrying, currency), "measured": money_text(value, currency),
+             "new_carrying_amount": money_text(new_carrying, currency), "surplus": money_text(to_surplus, currency),
+             "profit_or_loss": money_text(-to_pnl, currency), **extra}
     return {"asset_id": asset_id, "asset": asset, "shown": shown, "lines": lines, "amounts": amounts,
             "periods": {period_label(k): str(v) for k, v in diff.items()}, "pnl": to_pnl,
             "carrying_amount": new_carrying, "value": value, "basis": basis}
@@ -323,7 +321,7 @@ async def revalue_class(session, company_id, user_id, class_id: str, body: dict)
             items.append(_plan(books, asset_id, locked[asset_id].state, cls,
                                await asset_movements(session, company_id, asset_id), day, "revaluation", value,
                                _basis(row)))
-        totals = {k: money(sum((_dec(i["shown"][field]) for i in items), _ZERO), currency)
+        totals = {k: money_text(money_total(to_decimal(i["shown"][field]) for i in items), currency)
                   for k, field in (("carrying_amount", "carrying_amount"), ("fair_value", "measured"),
                                    ("surplus", "surplus"), ("profit_or_loss", "profit_or_loss"))}
         shown = {"date": day, "class": cls["name"], "missing": missing, "totals": totals,
@@ -462,8 +460,8 @@ async def record_review(session, company_id, user_id, asset_id: str, body: dict)
             "recoverable_amount": None if recoverable is None else str(recoverable), "status": "active"}
     await _emit(session, company_id, user_id, review_id, "fa_review", "fa.review.recorded", data)
     await session.flush()
-    carrying = _dec(asset.get("cost")) - _dec(asset.get(_AD)) - _dec(asset.get(_IMP))
-    impairment = ({"date": day, "recoverable_amount": money(recoverable, currency), "basis": basis}
+    carrying = money_net(money_net(asset.get("cost"), asset.get(_AD)), asset.get(_IMP))
+    impairment = ({"date": day, "recoverable_amount": money_text(recoverable, currency), "basis": basis}
                   if recoverable is not None and recoverable < carrying else None)
     found = await reviews(session, company_id, asset_id)
     return {"id": review_id, **data, "review_due": _due(asset, found), "impairment": impairment}

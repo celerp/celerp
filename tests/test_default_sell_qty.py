@@ -221,6 +221,19 @@ async def test_edit_refuses_a_value_that_is_not_full_or_above_zero(client, sessi
     assert await _sell_qty(session, auth, lot) == 2
 
 
+@pytest.mark.parametrize("value", ["1.00000000000000000001", 10 ** 400, "1" + "0" * 400])
+async def test_a_number_no_float_keeps_exactly_is_refused_before_its_unit_is_judged(client, session, auth, value):
+    """A figure the stored float would change (more digits than it keeps, or past its range) is
+    refused on create and on edit, never stored as a nearby figure or failed as a server error."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"DSQ-{uuid.uuid4().hex[:6]}", "name": "Parcel", "quantity": 1, "sell_by": "carat",
+        "default_sell_qty": value})
+    assert r.status_code == 422, r.text
+    lot = await _lot(client, auth, default_sell_qty=2)
+    assert (await _patch(client, auth, lot, default_sell_qty=value)).status_code == 422
+    assert await _sell_qty(session, auth, lot) == 2
+
+
 async def test_a_fraction_on_a_piece_item_is_refused(client, auth):
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"DSQ-{uuid.uuid4().hex[:6]}", "name": "Screws", "quantity": 10, "sell_by": "piece",
@@ -410,8 +423,11 @@ async def test_a_paid_invoice_blocking_fewer_decimals_is_finished_by_shipping_it
     assert r.status_code == 200, r.text
     r = await _set_carat_decimals(client, auth, 2)
     assert r.json()["detail"]["params"]["examples"] == sku, r.text
-    assert (await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 0.27})).status_code == 200
-    assert (await _set_carat_decimals(client, auth, 2)).status_code == 200
+    # Shipped, the invoice holds nothing; the lot it sold still does, since it comes back if the sale
+    # is reversed. What was sold is never rewritten to fit fewer places, so the unit keeps its 3.
+    r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 0.27})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "inventory.err_left_books_sold", r.text
+    assert (await _set_carat_decimals(client, auth, 2)).json()["detail"]["params"]["current"] == 3
 
 
 @pytest.mark.parametrize("doc_type", ["purchase_order", "bill"])

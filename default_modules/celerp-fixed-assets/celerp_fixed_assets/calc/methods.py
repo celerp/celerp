@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from decimal import Decimal
+from celerp.services.money import money_total
 
 _ZERO = Decimal(0)
 
@@ -69,7 +70,7 @@ class SumOfYearsDigits:
         years = inputs.life / 12
         count = math.ceil(years)
         digits = [years - k for k in range(count)]
-        total = sum(digits, _ZERO)
+        total = money_total(digits)
 
         def curve(t: Decimal) -> Decimal:
             t = min(max(t, _ZERO), inputs.life)

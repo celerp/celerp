@@ -313,8 +313,8 @@ async def test_a_statement_of_account_totals_every_receivable_era_including_the_
     r = await client.get(f"/accounting/soa/{contact}", headers=auth["headers"])
     assert r.status_code == 200, r.text
     soa = r.json()
-    assert [row["debit"] for row in soa["rows"]] == [100.0, 40.0, 25.0]
-    assert soa["closing_balance"] == pytest.approx(165.0)
+    assert [row["debit"] for row in soa["rows"]] == ["100.00", "40.00", "25.00"]
+    assert soa["closing_balance"] == "165.00"
 
 
 @pytest.mark.asyncio

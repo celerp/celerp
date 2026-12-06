@@ -259,7 +259,9 @@ async def test_split_of_split_sold_then_bill_then_return_all(client, session, au
 
 @pytest.mark.parametrize("currency, rate", [("EUR", 36.123457), ("JPY", 0.0067)], ids=["EUR", "JPY"])
 async def test_fx_bill_after_split_and_sale_then_return_all(client, session, auth, currency, rate):
-    doc, lot = await _po_received(client, session, auth, 7, 3.33, 11.11, currency=currency, conversion_rate=rate)
+    unit = 100 if currency == "JPY" else 1  # yen have no decimal places
+    doc, lot = await _po_received(client, session, auth, 7, 3.33 * unit, 11.11 * unit, currency=currency,
+                                  conversion_rate=rate)
     [kid] = await _split(client, auth, lot, 3)
     await _sell(client, auth, kid, 2)
     await _finalize(client, auth, doc)

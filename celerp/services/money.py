@@ -13,8 +13,15 @@ Usage pattern:
 """
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Union
+import functools
+import math
+import re
+import sys
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
+from typing import TypeVar, Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
 # as ISO 4217 states them. All other currencies use DEFAULT_DP.
@@ -28,6 +35,8 @@ CURRENCY_DP: dict[str, int] = {
     "CLF": 4,
 }
 DEFAULT_DP: int = 2
+# The places of every minor unit, finest last: a stored cost keeps each (round_basis).
+_MINOR_UNITS: tuple[int, ...] = tuple(sorted({DEFAULT_DP, *CURRENCY_DP.values()}))
 
 _MoneyInput = Union[float, str, int, Decimal, None]
 
@@ -37,27 +46,215 @@ _MoneyInput = Union[float, str, int, Decimal, None]
 BASIS_DP: int = 10
 
 
-def round_basis(v: _MoneyInput) -> float:
-    """Round an internal cost basis, only enough to drop float noise."""
-    return round(float(v or 0), BASIS_DP)
+# The books' currency of the company whose new event is being projected (live_write), None on a
+# replay of stored history: round_basis(refuse="live") refuses on the first and keeps on the second.
+_LIVE_WRITE: ContextVar[tuple[int, ...] | None] = ContextVar("live_write", default=None)
+
+
+@contextmanager
+def live_write(books: str | None) -> Iterator[None]:
+    """The scope of a new event's projection (ProjectionEngine.apply_event) for a company keeping
+    its books in ``books`` (None: no company known, so the minor unit of every currency): every lot
+    value the projection forms in it (round_basis with refuse="live") is checked exactly as
+    computed, before it becomes the stored float. Replay (rebuild, restore) runs outside it and
+    keeps the history it was given."""
+    token = _LIVE_WRITE.set(_MINOR_UNITS if books is None else (currency_dp(books),))
+    try:
+        yield
+    finally:
+        _LIVE_WRITE.reset(token)
+
+
+# Set while an operation works only from figures the books already hold: a projection folding a
+# ledger entry (ProjectionEngine.replay), whose amounts sum figures that each passed their input
+# boundary or were stored by a release with its own bound, or the reversal of a stored payment.
+# The ceiling (MAX_AMOUNT) judges new amounts where they come in, so it is not applied in it.
+_T = TypeVar("_T")
+_HELD: ContextVar[bool] = ContextVar("held", default=False)
+
+
+@contextmanager
+def held() -> Iterator[None]:
+    """The scope of an operation that works only from figures the books already hold (no
+    amount comes in): what it works out is kept whatever its size (to_stored_float,
+    money_value), still refused when it is not finite or a float would not keep it."""
+    token = _HELD.set(True)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def holding(operation: Callable[..., Awaitable[_T]]) -> Callable[..., Awaitable[_T]]:
+    """``operation`` (async, such as a route) run in held()."""
+    @functools.wraps(operation)
+    async def run(*args, **kwargs) -> _T:
+        with held():
+            return await operation(*args, **kwargs)
+    return run
+
+
+def _past_ceiling(d: Decimal) -> bool:
+    """A new amount at or past MAX_AMOUNT; never one an operation in held() works out."""
+    return not _HELD.get() and d.copy_abs() >= MAX_AMOUNT
+
+
+def round_basis(v: _MoneyInput, *, refuse: bool | str = True) -> float:
+    """An internal cost basis rounded to BASIS_DP as a Decimal (round_places), then the float
+    that stores it: the value is never made a float before it is rounded. The one storage
+    check of a cost the books carry: the float must keep the figure to the minor unit of every
+    currency, so a lot's value never changes by a cent on its way into storage and the journal
+    booked beside it stays equal to the stock. A figure it would not keep (more significant
+    digits than a float holds) is refused by name (unstorable_refusal), never stored short.
+    The check judges ``v`` exactly as computed (a unit cost times a quantity, a share of a
+    lot's cost), never a figure already converted.
+
+    A lot's value is kept in the books' currency, so the float must keep that currency's minor
+    unit: the company's whose event is projected (live_write), else the company the request acts
+    in (REQUEST_COMPANY_SETTINGS); with neither known, the finest minor unit of any currency.
+
+    ``refuse="live"`` is a lot value a projection forms from other figures (a goods basis from
+    a unit cost, the share of a cost that units keep): checked on a live write (live_write),
+    kept as it comes on a replay of stored history. ``refuse=False`` rounds without the check,
+    for a figure that is no stored value of a lot: a unit cost or quantity worked out from one,
+    a figure shown, and a total the projection adds from stored parts (the live write judges
+    that sum: lot_origin.value_boundary)."""
+    d = round_places(v, BASIS_DP)
+    stored = float(d)
+    if refuse == "live":
+        refuse = _LIVE_WRITE.get() is not None
+    if refuse and d.is_finite() and (back := to_decimal(stored)) != d and any(
+            round_places(back, p) != round_places(d, p) for p in _stored_places()):
+        raise unstorable_refusal(d.normalize(), "field.cost_total")
+    return stored
+
+
+def _stored_places() -> tuple[int, ...]:
+    """The places a stored lot value must keep (round_basis): the minor unit of the books' currency
+    of the company being written, or every currency's when no company is known."""
+    from celerp.accounting_roles import REQUEST_COMPANY_SETTINGS  # imports fastapi
+
+    if (places := _LIVE_WRITE.get()) is not None:
+        return places
+    settings = REQUEST_COMPANY_SETTINGS.get()
+    return _MINOR_UNITS if settings is None else (currency_dp(books_currency(settings)),)
+
+
+# Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant
+# digits exactly, and some longer ones. to_stored_float is the one storage check: an amount is
+# stored when it is a finite number below MAX_AMOUNT that the float reads back as exactly; anything
+# else is refused, never stored short. A typed amount reaches it as typed (typed_float reads a
+# request's numbers from their text), a computed one rounded to its currency (round_money), so
+# neither is changed on the way in. Rounding (round_money) and reading never refuse: a total or
+# balance of stored amounts is shown whatever its size. Request bodies take their bound from here
+# (celerp.schemas.numbers).
+MONEY_DIGITS: int = 15
+MAX_AMOUNT: Decimal = Decimal(10) ** MONEY_DIGITS
+
+
+def unstorable_refusal(shown: _MoneyInput, what: str | tuple[str, dict] | None = None):
+    """The refusal of an amount the books cannot store. A figure entered is named as entered
+    (``shown``); a figure Celerp worked out is named by ``what``, its label (a catalog key, or a
+    key and its params) beside the figure. The reason given is the one that holds: past
+    MAX_AMOUNT, or more significant digits than a float keeps (an amount of up to MONEY_DIGITS
+    is always kept, so that reason only ever stands beside a longer figure). Not a number at
+    all is invalid input."""
+    from celerp.accounting_roles import catalog_refusal, refused  # imports ui.i18n, which reads prices
+
+    d = money_number(shown) if isinstance(shown, str) else to_decimal(shown)
+    if d is None or not d.is_finite():
+        return refused(422, "error.invalid_input")
+    past = d.copy_abs() >= MAX_AMOUNT
+    reason = {"bound": format(MAX_AMOUNT, "f")} if past else {"digits": MONEY_DIGITS}
+    if what is None:
+        return refused(422, "money.err_amount_too_large" if past else "money.err_amount_unstorable",
+                       amount=figure_text(d), **reason)
+    key, params = (what, {}) if isinstance(what, str) else what
+    return refused(422, "money.err_total_too_large" if past else "money.err_total_unstorable",
+                   what=catalog_refusal(key, **params), amount=figure_text(d), **reason)
+
+
+# How long a refused figure is written out. Written in plain digits, a short exponent text
+# (1e999999999) is a billion characters, so a figure past this many places either side of the
+# point, or with more digits than this, is written in exponent form instead.
+_SHOWN = 2 * MONEY_DIGITS
+
+
+def figure_text(v: _MoneyInput) -> str:
+    """A figure exactly as it is, as a refusal names it and a file writes it: in plain digits when
+    it is within _SHOWN places of the point and digits, else in exponent form with its first
+    MONEY_DIGITS digits ("..." when any digit after them is not zero), never spelled out."""
+    d = to_decimal(v)
+    sign, digits, _ = d.as_tuple()
+    if not d.is_finite() or (-_SHOWN <= d.adjusted() < _SHOWN and len(digits) <= _SHOWN):
+        return format(d, "f")
+    lead = "".join(str(digit) for digit in digits[:MONEY_DIGITS]).rstrip("0") or "0"
+    cut = "..." if any(digits[MONEY_DIGITS:]) else ""
+    point = "." if len(lead) > 1 else ""
+    return f"{'-' if sign else ''}{lead[0]}{point}{lead[1:]}{cut}E{d.adjusted():+d}"
+
+
+def round_places(v: _MoneyInput, places: int) -> Decimal:
+    """``d`` rounded HALF_UP to ``places`` decimals, exactly at any size: the decimal context
+    holds 28 digits, so the product of two amounts near MAX_AMOUNT (about 1e30) could not be
+    quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
+    needs, so every finite figure a stored float holds (any figure an earlier release could
+    write) rounds. A figure past the largest float (only text that was never a stored amount)
+    raises InvalidOperation: readers count it as not a number, and it is never written out. A
+    figure that is not finite keeps the decimal rule: NaN stays NaN, an infinity raises
+    InvalidOperation."""
+    d = to_decimal(v)
+    digits = d.adjusted() + 1 + places
+    if d.is_finite() and d.adjusted() > sys.float_info.max_10_exp:
+        raise InvalidOperation(f"{figure_text(d)} is past every figure a stored float holds")
+    return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP,
+                      context=Context(prec=max(getcontext().prec, digits + 1)))
 
 
 def currency_dp(currency: str) -> int:
     """Return ISO 4217 decimal places for a currency code. Unknown codes default to 2."""
-    return CURRENCY_DP.get((currency or "").upper(), DEFAULT_DP)
+    return CURRENCY_DP.get(currency.upper(), DEFAULT_DP) if isinstance(currency, str) else DEFAULT_DP
 
 
-def to_decimal(v: _MoneyInput) -> Decimal:
-    """Safely coerce any numeric input to Decimal.
+def to_decimal(v: _MoneyInput, *, tolerant: bool = False) -> Decimal | None:
+    """Safely coerce any numeric input to Decimal: the one reader of a money value.
 
     Always use str() conversion for float inputs to avoid IEEE 754 representation
     errors (e.g. Decimal(38.6) produces 38.5999999... but Decimal('38.6') is exact).
+    A missing or blank amount (None, "") reads as zero.
+
+    ``tolerant`` reads a stored value of any age that may be no number at all: None when it is
+    none (None, a bool, text that is no MONEY_NUMBER, a value that is no number type, or a
+    figure that is not finite), never an error.
     """
-    if v is None:
-        return Decimal(0)
+    if tolerant:
+        if isinstance(v, bool) or not isinstance(v, (str, int, float, Decimal)):
+            return None
+        try:
+            d = money_number(v) if isinstance(v, str) else to_decimal(v)
+        except (ArithmeticError, TypeError, ValueError):
+            return None
+        return d if d is not None and d.is_finite() else None
     if isinstance(v, Decimal):
         return v
+    if not v:
+        return Decimal(0)
     return Decimal(str(v))
+
+
+def to_float(v: _MoneyInput, *, tolerant: bool = False) -> float | None:
+    """A money value as a float, for showing it or handing it to code that works in floats: the
+    one place a money value becomes a float outside storage (to_stored_float stores one). Never
+    work money out in the floats it returns; that is to_decimal's.
+
+    It reads like float(), raising TypeError or ValueError on what is no number. ``tolerant``
+    reads like to_decimal's tolerant mode: None for no number, and for a figure past the float
+    range."""
+    if not tolerant:
+        return float(v)
+    d = to_decimal(v, tolerant=True)
+    f = None if d is None else float(d)
+    return f if f is not None and math.isfinite(f) else None
 
 
 def round_money(v: _MoneyInput, currency: str) -> Decimal:
@@ -65,26 +262,221 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
 
     This is the only function allowed to round monetary values.
     Call at every computation boundary before storing.
+
+    It rounds whatever it is given: whether the result can be stored is to_stored_float's
+    check, made where it is stored. A value that is not a number cannot be rounded and is
+    refused like an amount that cannot be stored.
     """
-    dp = currency_dp(currency)
-    quant = Decimal(10) ** -dp
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    d = to_decimal(v)
+    if not d.is_finite():
+        raise unstorable_refusal(v)
+    return round_places(d, currency_dp(currency))
 
 
-def to_stored_float(v: Decimal) -> float:
-    """Convert a rounded Decimal to float for JSON storage.
+def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> Decimal:
+    """The one sum of amounts: each read exactly (to_decimal), added as Decimals, and rounded
+    once to ``currency`` when one is given. Every total, balance and difference of stored
+    amounts is taken here, never as a sum of floats or of separately rounded parts, so two
+    readers of the same rows always show the same figure.
 
-    Only call this AFTER round_money() - never on raw computed values.
-    The explicit wrapper makes every storage boundary searchable in code.
+    The sum is exact in any order at any size an earlier release could store: it is added in a
+    context holding every digit from the largest operand's first to the smallest one's last (the
+    ambient context holds 28, so 1E+28 + 1 - 1E+28 came to 0 or 1 by order)."""
+    ds = [to_decimal(v) for v in values]
+    finite = [d for d in ds if d.is_finite()]
+    digits = max((d.adjusted() for d in finite), default=0) - min((d.as_tuple().exponent for d in finite), default=0)
+    exact = Context(prec=max(getcontext().prec, digits + len(str(len(ds))) + 2))
+    total = Decimal(0)
+    for d in ds:
+        total = exact.add(total, d)
+    return total if currency is None else round_money(total, currency)
+
+
+def money_net(debit: _MoneyInput, credit: _MoneyInput) -> Decimal:
+    """``debit`` less ``credit``, exact at any size as money_total adds (the credit negated
+    exactly): the one signed difference of stored amounts, so a line's net or a change in what
+    an account holds is never cut to the ambient 28 digits (1E+30 less 1 came to 1E+30)."""
+    return money_total((debit, to_decimal(credit).copy_negate()))
+
+
+def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> Decimal:
+    """An amount typed at a money door (a bank's opening balance, a transfer, a payment, a
+    fund movement) as money in ``currency``: refused when it is zero (unless ``zero_ok``),
+    larger than the books can hold, or finer than the currency's minor unit, never rounded
+    into another figure. Handed back at the currency's places, as round_money gives it."""
+    from fastapi import HTTPException
+
+    from celerp.accounting_roles import catalog_refusal
+
+    amount = to_decimal(value)
+    if not amount.is_finite():
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "acct.err_not_a_number", where=catalog_refusal("label.amount"), value=str(value)))
+    if _past_ceiling(amount):
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
+    if amount == 0 and not zero_ok:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
+    kept = round_money(amount, currency)
+    if kept != amount:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_minor_unit", currency=currency))
+    return kept
+
+
+def money_text(v: _MoneyInput, currency: str | None) -> str:
+    """An amount as stored and as an API answers it: rounded once to ``currency``'s precision,
+    in plain digits, exact at any size (a JSON float would lose the cents above about 9e13)."""
+    return format(round_money(v, currency), "f")
+
+
+def money_display(v: _MoneyInput, currency: str | None) -> str:
+    """An amount as a screen or a notice shows it: money_text grouped in thousands (1,234.50)."""
+    return format(round_money(v, currency), ",f")
+
+
+def _float_keeps(d: Decimal) -> bool:
+    """Whether the float of ``d`` reads back (to_decimal) as exactly ``d``."""
+    return Decimal(repr(float(d))) == d
+
+
+# A typed money figure once its currency marks are removed: digits grouped in threes by commas or
+# by spaces (one separator throughout), or not grouped, with a point decimal ("7." and ".5" too),
+# optionally negative. A decimal comma ("12,50", "1.234,56") or any other grouping ("12 50") is
+# not this shape, so it is never read as another number. Digits are ASCII only: a full-width,
+# Thai or Arabic-Indic digit is refused, never read as the figure it resembles.
+MONEY_NUMBER = re.compile(r"-?\s*(?:(?:[0-9]{1,3}([,\s])[0-9]{3}(?:\1[0-9]{3})*|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)")
+
+
+def money_number(text: str) -> Decimal | None:
+    """The figure a money text states (its grouping dropped), or None when it is not a
+    MONEY_NUMBER: the caller refuses it naming its cell or field."""
+    s = text.strip()
+    return Decimal(re.sub(r"[,\s]", "", s)) if MONEY_NUMBER.fullmatch(s) else None
+
+
+def typed_float(text: str | Decimal) -> float:
+    """A number as the float that keeps it: a JSON number token (the JSON grammar judged its text)
+    or the figure money_number read from typed text, never raw typed text itself. A figure no
+    float reads back as exactly, or one that is not finite (a NaN or Infinity token), is refused
+    naming it, never changed on the way in."""
+    d = Decimal(text)
+    if not d.is_finite() or not _float_keeps(d):
+        raise unstorable_refusal(d)
+    return float(d)
+
+
+def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str, dict] = "label.amount", *,
+                    posted: bool = False) -> float:
+    """Convert an amount to float for JSON storage: the one storage check.
+
+    Call it on a typed amount as typed or on a computed amount rounded by round_money(). The
+    explicit wrapper makes every storage boundary searchable in code. A value that is not finite,
+    not below MAX_AMOUNT, or that the float would not read back as exactly is refused: a typed
+    amount naming ``shown`` (the figure as entered, when ``v`` was converted from it), a computed
+    one naming ``v`` with ``what`` it is (unstorable_refusal). The ceiling judges new amounts at
+    their input boundary: a *posted* one (a line copying a posted entry,
+    journal_accounts.posted_copies) and one worked out from held figures only (held) are kept
+    as stored, whatever the ceiling was when their figures came in.
     """
-    return float(v)
+    d = to_decimal(v)
+    if not d.is_finite() or (not posted and _past_ceiling(d)) or not _float_keeps(d):
+        raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
+    return float(d)
+
+
+def check_typed_amount(v: _MoneyInput) -> None:
+    """A figure a write takes in as typed (a number, or text money_number reads) held to the one
+    storage check (to_stored_float): one past MAX_AMOUNT, or one no float keeps exactly, is
+    refused naming it, so nothing is stored. A value that is no number is left to the caller's
+    own check of its field."""
+    if (d := to_decimal(v, tolerant=True)) is not None:
+        to_stored_float(d, v)
+
+
+def stored_parts(v: _MoneyInput, what: str | tuple[str, dict] = "label.amount") -> list[float]:
+    """An amount as the stored floats that together hold it exactly: itself when a float keeps
+    it (to_stored_float), else its whole units and its fraction, each a figure a float keeps.
+    A sum of keepable amounts (two lots' costs) need not be keepable itself; written as these
+    parts it is posted to its last unit instead of refused. Anything to_stored_float refuses
+    for another reason (not finite, not below MAX_AMOUNT) is still refused."""
+    d = to_decimal(v)
+    if not d.is_finite() or d.copy_abs() >= MAX_AMOUNT or _float_keeps(d):
+        return [to_stored_float(d, what=what)]
+    whole = d.to_integral_value(rounding=ROUND_DOWN)
+    return [to_stored_float(part, what=what) for part in (whole, d - whole) if part]
+
+
+# A journal line's sides, and its amount keys: the books' own (``debit``) and its own
+# currency's (``fx_debit``), as one (debit, credit) pair per prefix and all four together.
+SIDES = ("debit", "credit")
+AMOUNT_PREFIXES = ("", "fx_")
+SIDE_PAIRS = tuple(tuple(prefix + side for side in SIDES) for prefix in AMOUNT_PREFIXES)
+LINE_AMOUNT_KEYS = tuple(key for pair in SIDE_PAIRS for key in pair)
 
 
 def line_moves(line: dict) -> bool:
     """Whether a journal line moves money. A line is empty only when its books-currency
     and its foreign amounts are all zero: a foreign amount too small to show in the
     books' currency (VND 100 at USD 0.000039) still moves that much of its currency."""
-    return any(to_decimal(line.get(key) or 0) for key in ("debit", "credit", "fx_debit", "fx_credit"))
+    return any(to_decimal(line.get(key) or 0) for key in LINE_AMOUNT_KEYS)
+
+
+def line_sides(line: Mapping) -> list[Mapping]:
+    """A posted journal line as the lines that move what it moved, each amount on its own side.
+    An older release's batch import could store a signed amount (a credit as a negative debit);
+    such a pair, in the books' currency or the line's own, is read as its net on the side it
+    falls, so a copy of it (a reversal, a void, a fund change, a sync) moves exactly what it
+    posted. When a net is not an amount a stored float keeps (two stored figures can add to
+    one it does not), the line is kept as its two legs instead, the debit's and the credit's,
+    each a figure that was stored, so nothing it moved is rounded or refused. A line with no
+    negative amount is returned as it is."""
+    signed = [prefix for prefix in AMOUNT_PREFIXES
+              if to_decimal(line.get(prefix + "debit") or 0) < 0 or to_decimal(line.get(prefix + "credit") or 0) < 0]
+    if not signed:
+        return [line]
+    nets = {prefix: money_net(line.get(prefix + "debit"), line.get(prefix + "credit")) for prefix in signed}
+    if all(_float_keeps(net) for net in nets.values()):
+        return [{**line, **{key: to_stored_float(max(amount, Decimal(0)), posted=True)
+                            for prefix, net in nets.items()
+                            for key, amount in ((prefix + "debit", net), (prefix + "credit", net.copy_negate()))}}]
+    return [leg for leg in (_leg(line, "debit", "credit"), _leg(line, "credit", "debit")) if line_moves(leg)]
+
+
+# A journal line's number: which line of its entry it is, kept by every part the line is
+# written as (stored_parts, line_sides) and every copy of it (peer_lines.copy_posted_lines),
+# so a reference to a line (a fixed asset's contribution) names it whatever its layout.
+LINE_NO = "line_no"
+
+
+def line_no(line: Mapping, position: int) -> int:
+    """The number of the line at ``position`` of its entry: the one it carries, else its position
+    (an entry written line for line as given carries none)."""
+    number = line.get(LINE_NO)
+    return position if number is None else int(number)
+
+
+def numbered(lines: list[dict]) -> list[dict]:
+    """``lines`` as an entry stores them: each carries its number only when some line stands
+    elsewhere than its number (a line written as parts, one not written), else none does."""
+    if all(line_no(line, k) == k for k, line in enumerate(lines)):
+        return [{key: v for key, v in line.items() if key != LINE_NO} for line in lines]
+    return [{**line, LINE_NO: line_no(line, k)} for k, line in enumerate(lines)]
+
+
+def line_parts(entries: list, number: int) -> list[int]:
+    """The positions in a stored entry of the parts of its line ``number``."""
+    return [k for k, line in enumerate(entries or []) if line_no(line, k) == number]
+
+
+def _leg(line: Mapping, side: str, other: str) -> dict:
+    """The part of a signed line its ``side`` figures move (line_sides): each figure on ``side``
+    kept on it when positive, moved to ``other`` when negative, as stored."""
+    leg = dict(line)
+    for prefix in AMOUNT_PREFIXES:
+        if prefix + side in line or prefix + other in line:
+            figure = to_decimal(line.get(prefix + side) or 0)
+            leg[prefix + side] = to_stored_float(max(figure, Decimal(0)), posted=True)
+            leg[prefix + other] = to_stored_float(max(figure.copy_negate(), Decimal(0)), posted=True)
+    return leg
 
 
 # ---------------------------------------------------------------------------
@@ -108,8 +500,7 @@ def rate_dp(currency: str) -> int:
 def round_rate(v: _MoneyInput, currency: str) -> Decimal:
     """Round a unit price/rate to the rate ceiling. Use for storing any directly entered or derived
     unit price. Amounts (totals, tax) must use round_money instead."""
-    quant = Decimal(10) ** -rate_dp(currency)
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    return round_places(to_decimal(v), rate_dp(currency))
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +514,9 @@ def round_rate(v: _MoneyInput, currency: str) -> Decimal:
 # from rather than one that rounds to what they were shown.
 # ---------------------------------------------------------------------------
 EXCHANGE_RATE_DP: int = 12
+# A stored rate is written out in at most this many digits (places included), so a rate times
+# any amount the books take stays a figure every reader rounds and shows (1e300 x 1e15 would not).
+_RATE_DIGITS = 4 * _SHOWN
 
 
 def round_exchange_rate(v: _MoneyInput) -> Decimal:
@@ -131,16 +525,17 @@ def round_exchange_rate(v: _MoneyInput) -> Decimal:
     Use for storing any entered or derived exchange rate. Amounts converted with it
     still go through round_money at the currency they land in.
     """
-    quant = Decimal(10) ** -EXCHANGE_RATE_DP
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    return round_places(to_decimal(v), EXCHANGE_RATE_DP)
 
 
 def checked_exchange_rate(v: _MoneyInput) -> Decimal:
-    """A rate ready to store, or ValueError if the value is not a usable rate.
+    """A rate ready to store (as its float), or ValueError if the value is not a usable rate.
 
     Every door that accepts a rate goes through here, so one rate is one stored
     fact whichever way it arrived: entered on a document, on a payment, or on a
-    manual journal line.
+    manual journal line. A rate is a ratio, not an amount: to_stored_float does not
+    judge it, as twelve places on a rate of a thousand or more are more digits than
+    any float keeps.
 
     A rate multiplies every amount it converts, so zero, negative and non-finite
     are not slow paths, they are wrong answers. A zero rate posts a foreign
@@ -148,14 +543,22 @@ def checked_exchange_rate(v: _MoneyInput) -> Decimal:
     the mirror image of the document. ValueError rather than HTTPException so the
     free-form doors (a patch envelope, a form field) can phrase the 422 in the
     caller's own words, and so an unparseable value comes back as one failure
-    rather than as an ArithmeticError nobody expected.
+    rather than as an ArithmeticError nobody expected (rounding one too large to write out
+    is that failure too). A rate sent as text is read by
+    money_number, as every typed figure is: "12_50", "1e3" or "nan" is no rate. A writer
+    that passes a rate on as text writes it out in plain digits (format(rate, "f")).
     """
+    number = money_number(v) if isinstance(v, str) else v
+    if number is None and v is not None:
+        raise ValueError(f"must be a number, not {v!r}")
     try:
-        rate = to_decimal(v)
+        rate = to_decimal(number)
     except (ArithmeticError, TypeError) as exc:
         raise ValueError(f"must be a number, not {v!r}") from exc
     if not rate.is_finite() or rate <= 0:
         raise ValueError(f"must be greater than zero, not {v}")
+    if rate.adjusted() + 1 + EXCHANGE_RATE_DP > _RATE_DIGITS:
+        raise ValueError(f"must be a number rounding can write out, not {v}")
     stored = round_exchange_rate(rate)
     if stored <= 0:
         raise ValueError(
@@ -164,9 +567,21 @@ def checked_exchange_rate(v: _MoneyInput) -> Decimal:
     return stored
 
 
+def implied_rate(books: _MoneyInput, foreign: _MoneyInput) -> Decimal:
+    """The rate at which a nonzero *foreign* amount shows as *books* in the books' currency,
+    ready to store (``checked_exchange_rate``): what a line carrying both amounts and no
+    rate of its own means. ValueError when that rate is no usable rate."""
+    return checked_exchange_rate(abs(to_decimal(books)) / abs(to_decimal(foreign)))
+
+
 def books_currency(settings: dict) -> str:
     """The currency a company with *settings* keeps its books in."""
     return str(settings.get("currency") or "USD").upper()
+
+
+def own_currency(record: Mapping, books: str) -> str:
+    """The currency a record (an account, an agreement) is kept in: its own, else the books'."""
+    return str(record.get("currency") or books).upper()
 
 
 def doc_rate(doc: dict, base_currency: str) -> Decimal | None:
@@ -282,7 +697,8 @@ def to_base(amount: _MoneyInput, rate: _MoneyInput, base_currency: str) -> float
     that re-derives it can never land a unit apart. A rate of 1 returns the amount
     rounded at the base currency, which is what a base-currency document needs.
     """
-    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency))
+    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency),
+                           what=("opening_tie_out.col_base_amount", {"currency": base_currency}))
 
 
 def split_to_base(amounts: list[_MoneyInput], rate: _MoneyInput, base_currency: str) -> list[Decimal]:
@@ -328,17 +744,37 @@ def allocate_pro_rata(amount: _MoneyInput, weights: list[Decimal], currency: str
     return [n * quant for n in whole]
 
 
-def received_share(amount: _MoneyInput, before: _MoneyInput, after: _MoneyInput, whole: _MoneyInput,
+def received_share(amount: _MoneyInput, before: Decimal | int, after: Decimal | int, whole: Decimal | int,
                    currency: str) -> Decimal:
     """The share of amount that units ``before`` to ``after`` of ``whole`` take.
 
     Each part takes the rounded share of everything up to it less the rounded share of what
     came before it, so the parts of a whole that arrives in pieces always sum to the rounded
-    amount exactly: the last piece takes what rounding left. ``whole`` must be positive.
+    amount exactly: the part that reaches ``whole`` takes exactly what the parts before it left.
+
+    That holds only when the quantities are exact, so they arrive as Decimals (or whole
+    numbers), each read from its stored figure (to_decimal) and added as Decimals
+    (units.sum_quantities), never as a float sum: 0.1 + 0.2 in floating point is
+    0.30000000000000004, past a whole of 0.3, and 0.7 + 0.1 + 0.2 falls short of 1, so the
+    last part would leave a cent behind. A float is refused (TypeError, a caller's mistake), and
+    a part outside 0 <= before <= after <= whole, or a whole that is not positive, is refused by
+    name (money.err_share_outside_whole).
     """
-    total, w = to_decimal(amount), to_decimal(whole)
-    return (round_money(total * to_decimal(after) / w, currency)
-            - round_money(total * to_decimal(before) / w, currency))
+    b, a, w = (_exact_quantity(q) for q in (before, after, whole))
+    if not (0 <= b <= a <= w and w > 0):
+        from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+        from celerp.services.units import plain_number  # units imports money
+        raise refused(422, "money.err_share_outside_whole", before=plain_number(b), after=plain_number(a),
+                      whole=plain_number(w))
+    total = to_decimal(amount)
+    return round_money(total * a / w, currency) - round_money(total * b / w, currency)
+
+
+def _exact_quantity(q: Decimal | int) -> Decimal:
+    """A quantity received_share can share by: a Decimal or a whole number, never a float."""
+    if isinstance(q, bool) or not isinstance(q, (Decimal, int)):
+        raise TypeError(f"a quantity shared by must be exact (Decimal), not {type(q).__name__} {q!r}")
+    return Decimal(q)
 
 
 def unit_price_from_total(total: _MoneyInput, qty: _MoneyInput, currency: str) -> Decimal:
@@ -357,7 +793,7 @@ def unit_price_from_total(total: _MoneyInput, qty: _MoneyInput, currency: str) -
     exact = to_decimal(total) / q
     lo, hi = currency_dp(currency), rate_dp(currency)
     for d in range(lo, hi + 1):
-        cand = exact.quantize(Decimal(10) ** -d, rounding=ROUND_HALF_UP)
+        cand = round_places(exact, d)
         if round_money(cand * q, currency) == target:
             return cand
-    return exact.quantize(Decimal(10) ** -hi, rounding=ROUND_HALF_UP)
+    return round_places(exact, hi)

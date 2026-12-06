@@ -278,6 +278,51 @@ async def test_a_status_the_file_cannot_back_is_refused(client, session, auth, m
     assert await _doc(client, auth, number) == {}
 
 
+async def test_a_figure_no_float_keeps_refuses_its_document_naming_it_as_typed(client, session, auth, monkeypatch):
+    """A file's figures are read as typed (api.typed_amount): a total of 99999999999999.99 is
+    refused for its own document, named as written, never imported as 99999999999999.98; the
+    other documents of the file import."""
+    routes = _screen(monkeypatch, client, auth)
+    bad, good = f"U-{uuid.uuid4().hex[:6]}", f"U-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _HEAD + _row("invoice", bad, "draft", "", total="99999999999999.99")
+                          + _row("invoice", good, "draft", ""))
+    assert bad in html and "99999999999999.99" in html, html
+    assert await _doc(client, auth, bad) == {}
+    assert (await _doc(client, auth, good)).get("total") == 100
+
+
+async def test_a_paid_figure_no_float_keeps_refuses_its_document_naming_it(client, session, auth, monkeypatch):
+    """The paid figure of a part-paid document is worked out (total less outstanding), so it is
+    stored only as it is: 99999999999999.9 less 0.05 is 99999999999999.85, which no float keeps,
+    so its document is refused naming the paid figure, never stored as 99999999999999.84. An
+    ordinary part-paid invoice of the same file stores its paid figure exactly."""
+    routes = _screen(monkeypatch, client, auth)
+    bad, good = f"P-{uuid.uuid4().hex[:6]}", f"P-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _HEAD + _row("invoice", bad, "partial", "0.05", total="99999999999999.9")
+                          + _row("invoice", good, "partial", "234.56", total="1234.56"),
+                          **{f"treatment:invoice:{bad}": "opening_balances",
+                             f"treatment:invoice:{good}": "opening_balances"})
+    assert bad in html and "99999999999999.85" in html and t("label.paid") in html, html
+    assert await _doc(client, auth, bad) == {}
+    doc = await _doc(client, auth, good)
+    assert (doc["amount_paid"], doc["amount_outstanding"]) == (1000.0, 234.56), doc
+
+
+async def test_a_file_line_carries_every_column_it_names():
+    """Each line column of a row reaches its line, read as typed; a row naming only a line total
+    gets quantity 1 and nothing it did not name."""
+    from ui.routes import docs_import
+
+    full = {"doc_type": "invoice", "doc_number": "L-1", "line_sku": "SKU-1", "line_barcode": "B-1",
+            "line_stone_type": "Ruby", "line_weight_ct": "1.5", "line_qty": "2", "line_unit_price": "3.25",
+            "line_total_price": "6.5", "line_cost_basis": "4"}
+    bare = {"doc_type": "invoice", "doc_number": "L-1", "line_total_price": "7"}
+    lines = docs_import._group_documents([full, bare])[("invoice", "L-1")]["line_items"]
+    assert lines == [{"sku": "SKU-1", "barcode": "B-1", "description": "Ruby", "weight": 1.5, "quantity": 2.0,
+                      "unit_price": 3.25, "line_total": 6.5, "cost_basis": 4.0},
+                     {"quantity": 1.0, "line_total": 7.0}]
+
+
 # N4: other systems export an open document as "Unpaid" or "Overdue". Overdue is never a
 # stored status (it is read from the due date), and both mean the whole total is still owed,
 # so both import as awaiting_payment and are checked and booked exactly as it is.
@@ -386,3 +431,28 @@ async def test_no_importer_stores_a_line_amount_under_a_key_no_reader_takes():
                  for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
                  if written.search(line)]
     assert offenders == []
+
+
+@pytest.mark.parametrize("figure", ["12_50", "nan", "1e3", "12,50"])
+async def test_a_figure_in_the_file_that_is_no_number_refuses_its_document_naming_it(figure):
+    """A non-blank figure that is no money number refuses its document naming it, never read as
+    blank (a total of 0, or the whole total owed)."""
+    from ui.routes import docs_import
+
+    doc = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-1", "total": "100",
+                                         "amount_outstanding": figure}])[("invoice", "N-1")]
+    assert f'"{figure}"' in doc["refusal"]
+    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}])
+    assert kept[("invoice", "N-2")]["total"] == 1234.56
+
+
+@pytest.mark.parametrize("outstanding", [float("nan"), float("inf"), "nan"])
+async def test_a_part_paid_document_owing_no_finite_figure_is_refused_naming_it(outstanding):
+    """A non-finite amount outstanding, however it reached the grouped data, refuses the document
+    naming the amount outstanding, never a 5xx (a NaN cannot be compared)."""
+    from ui.routes import docs_import
+
+    data = {"doc_type": "invoice", "doc_number": "L1-2", "total": 100.0, "status": "partial",
+            "amount_outstanding": outstanding}
+    why = docs_import._status_refusal(data, "opening_balances")
+    assert "L1-2 was not imported" in why and "amount outstanding" in why, why

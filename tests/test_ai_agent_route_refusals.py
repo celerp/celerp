@@ -255,6 +255,11 @@ def _exception_handlers(app) -> list[tuple]:
     return found
 
 
+def _is_none(node) -> bool:
+    """A returned ``None``: no refusal."""
+    return isinstance(node, ast.Constant) and node.value is None
+
+
 class _Walk:
     """Every function an agent route runs, followed through every first-party name its
     body refers to (calls, callbacks, exception classes and their methods). A route's
@@ -576,22 +581,25 @@ class _Walk:
 
     def _unpacked(self, name: str, fn, tree, scope) -> bool | None:
         """For a local bound by unpacking what first-party helpers return (``a, b = f()``):
-        whether its entry of each is keyed; None when no such binding binds it."""
+        whether its entry of each is keyed; None when no such binding binds it. A coroutine
+        helper's (``a, b = await f()``) is read as what it returns."""
         found = None
         for n in ast.walk(tree):
-            if not (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)):
+            call = n.value.value if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await) else getattr(n, "value", None)
+            if not (isinstance(n, ast.Assign) and isinstance(call, ast.Call)):
                 continue
             for target in n.targets:
                 names = [e.id if isinstance(e, ast.Name) else None for e in getattr(target, "elts", [])]
                 if isinstance(target, ast.Tuple) and name in names:
-                    callee = _resolve(n.value.func, scope)
+                    callee = _resolve(call.func, scope)
                     keyed = lambda v: self._keyed(v, fn, scope, tree)  # noqa: E731
                     found = (found is not False and inspect.isfunction(callee) and _first_party(callee)
-                             and self._given_keyed(callee, n.value, keyed, at=names.index(name)))
+                             and self._given_keyed(callee, call, keyed, at=names.index(name)))
         return found
 
     def _returns_keyed_at(self, fn, at: int) -> bool:
-        """A helper returning tuples: the ``at`` entry of every tuple it returns is keyed."""
+        """A helper returning tuples: the ``at`` entry of every tuple it returns is keyed, or
+        None (no refusal), as for a helper returning one value (_returns_keyed)."""
         fn = inspect.unwrap(fn)
         if (fn, at) not in self._returns:
             self._returns[(fn, at)] = False
@@ -600,8 +608,9 @@ class _Walk:
             scope = _scope(fn, tree) if tree is not None else {}
             returns = [n.value for n in _own_returns(tree or ast.Module(body=[])) if n.value is not None]
             self._returns[(fn, at)] = bool(returns) and all(
-                isinstance(r, ast.Tuple) and len(r.elts) > at and self._keyed(r.elts[at], fn, scope, tree)
-                for r in returns)
+                isinstance(r, ast.Tuple) and len(r.elts) > at and (
+                    _is_none(r.elts[at]) or self._keyed(r.elts[at], fn, scope, tree))
+                for r in returns) and not all(_is_none(r.elts[at]) for r in returns)
         return self._returns[(fn, at)]
 
     def _local_classes(self, name: str, tree, scope) -> list | None:
@@ -668,7 +677,7 @@ class _Walk:
             tree = _tree(fn)
             scope = _scope(fn, tree) if tree is not None else {}
             returns = [n.value for n in _own_returns(tree or ast.Module(body=[]))
-                       if n.value is not None and not (isinstance(n.value, ast.Constant) and n.value.value is None)]
+                       if n.value is not None and not _is_none(n.value)]
             self._returns[fn] = bool(returns) and all(self._keyed(r, fn, scope, tree) for r in returns)
         return self._returns[fn]
 

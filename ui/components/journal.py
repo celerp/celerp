@@ -205,23 +205,23 @@ def _source_cell(row: dict):
     return row["source"]
 
 
-def _money(val, currency: str | None) -> str:
+def posting_money(val, currency: str | None) -> str:
     """A money cell, blank when that side of the posting is unused.
 
     A journal is read down one money column at a time, so the unused side is left
     empty rather than marked; the general ledger and the trial balance leave it the
     same way.
     """
-    return fmt_money(val, currency) if val else ""
+    return fmt_money(val, currency) if val and to_decimal(val, tolerant=True) else ""
 
 
-def _attr(val, currency: str | None) -> str:
+def money_or_empty(val, currency: str | None) -> str:
     """An item attribute cell, `--` when the item has no such figure.
 
     An attribute is not a posting: a row with no unit price has none to show, and
     saying so beats a blank cell that reads as one that failed to load.
     """
-    return fmt_money(val, currency) if val else EMPTY
+    return fmt_money(val, currency) if val and to_decimal(val, tolerant=True) else EMPTY
 
 
 def fmt_exchange_rate(rate) -> str:
@@ -348,15 +348,15 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
 
 def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting under its entry heading: the account, and the amount."""
-    debit = float(row.get("debit") or 0)
-    credit = float(row.get("credit") or 0)
+    debit = to_decimal(row.get("debit"))
+    credit = to_decimal(row.get("credit"))
     cells = [
         Td(""),
         Td(""),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip(),
            style="padding-left:2rem"),
-        Td(_money(debit, currency), cls="cell--number"),
-        Td(_money(credit, currency), cls="cell--number"),
+        Td(posting_money(debit, currency), cls="cell--number"),
+        Td(posting_money(credit, currency), cls="cell--number"),
     ]
     if has_fx:
         fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
@@ -404,11 +404,11 @@ def _item_or_note(row: dict) -> FT:
 
 def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting standing on its own, with what was sold on it."""
-    debit = float(row.get("debit") or 0)
-    credit = float(row.get("credit") or 0)
+    debit = to_decimal(row.get("debit"))
+    credit = to_decimal(row.get("credit"))
     fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
     fx_currency = row.get("fx_currency")
-    qty = row.get("quantity")
+    qty = to_decimal(row.get("quantity"), tolerant=True)
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
@@ -416,15 +416,15 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip()),
         Td(row.get("memo", ""), cls="cell--muted"),
         Td(fx_currency or currency or EMPTY, cls="cell--mono"),
-        Td(f"{to_decimal(qty).normalize():f}" if qty else EMPTY, cls="cell--number"),
-        Td(_attr(row.get("unit_price"), fx_currency or currency), cls="cell--number"),
-        Td(_money(debit, currency), cls="cell--number"),
-        Td(_money(credit, currency), cls="cell--number"),
+        Td(f"{qty.normalize():f}" if qty else EMPTY, cls="cell--number"),
+        Td(money_or_empty(row.get("unit_price"), fx_currency or currency), cls="cell--number"),
+        Td(posting_money(debit, currency), cls="cell--number"),
+        Td(posting_money(credit, currency), cls="cell--number"),
     ]
     if has_fx:
         cells += [
-            Td(_money(fx_debit, fx_currency), cls="cell--number"),
-            Td(_money(fx_credit, fx_currency), cls="cell--number"),
+            Td(posting_money(fx_debit, fx_currency), cls="cell--number"),
+            Td(posting_money(fx_credit, fx_currency), cls="cell--number"),
         ]
     return cells
 
@@ -546,8 +546,8 @@ def journal_csv_rows(data: dict, *, items: bool, currency: str = "") -> list[lis
     rows = [r for r in journal_rows(data, items=items, newest_first=items)
             if r["kind"] == "line"]
     for row in rows:
-        debit = float(row.get("debit") or 0)
-        credit = float(row.get("credit") or 0)
+        debit = to_decimal(row.get("debit"))
+        credit = to_decimal(row.get("credit"))
         fx_d, fx_c = fx_line_amounts(debit, credit, row)
         fx_debit = fx_d if fx_d else ""
         fx_credit = fx_c if fx_c else ""
@@ -562,7 +562,7 @@ def journal_csv_rows(data: dict, *, items: bool, currency: str = "") -> list[lis
                 debit, credit, fx_currency, fx_debit, fx_credit, row.get("status") or "",
             ])
         else:
-            rate = (row.get("fx_rate") or 0) if has_amount else ""
+            rate = (row.get("fx_rate") or "") if has_amount else ""
             out.append([
                 row["ts"], row.get("je_id", ""), row["source_csv"], row.get("memo", ""),
                 row.get("account", ""), row.get("name", ""), debit, credit, currency,

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pytest
+from decimal import Decimal
 
 
 # ---------------------------------------------------------------------------
@@ -313,8 +314,8 @@ async def test_trial_balance_empty(client):
     data = r.json()
     assert data["balanced"] is True
     assert data["lines"] == []
-    assert data["total_debit"] == 0.0
-    assert data["total_credit"] == 0.0
+    assert data["total_debit"] == "0.00"
+    assert data["total_credit"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -323,9 +324,9 @@ async def test_pnl_empty(client):
     r = await client.get("/accounting/pnl", headers=_auth(token))
     assert r.status_code == 200
     data = r.json()
-    assert data["net_profit"] == 0.0
-    assert data["revenue"]["total"] == 0.0
-    assert data["gross_profit"] == 0.0
+    assert data["net_profit"] == "0.00"
+    assert data["revenue"]["total"] == "0.00"
+    assert data["gross_profit"] == "0.00"
 
 
 @pytest.mark.asyncio

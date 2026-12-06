@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
 
 from fasthtml.common import *
@@ -23,6 +22,7 @@ from ui.components.icons import import_icon
 from ui.components.shell import flash
 from ui.components.table import EMPTY, PARTY_SEARCH_URL, display_enum, searchable_select
 from ui.i18n import t
+from celerp.services.money import money_display, to_decimal
 
 VIEWS = ("open", "suggested", "questions", "posted", "all")
 _STATUS_KEYS = {"unmatched": "bank.status_open", "posted": "bank.status_posted", "matched": "bank.status_matched",
@@ -47,9 +47,10 @@ def money(value, currency: str | None) -> str:
     """A figure as plain digits to the currency's minor unit, the currency named in the header."""
     if value is None or value == "":
         return EMPTY
+    d = to_decimal(value, tolerant=True)
     try:
-        return format(Decimal(str(value)).quantize(Decimal(money_step(currency))), ",f")
-    except InvalidOperation:
+        return str(value) if d is None else money_display(d, currency)
+    except ArithmeticError:
         return str(value)
 
 
@@ -67,12 +68,15 @@ def relabel_notice(bank: dict, back: str) -> FT | None:
     """The account is labelled in another currency than the books' while every entry on
     it carries a books-currency amount only, so none of its amounts can be read. Says so
     and offers the correction: setting the account to the books' currency changes no
-    amount, and setting it back in the account's settings undoes it."""
+    amount, and setting it back in the account's settings undoes it. Every other bank on its
+    ledger account is set with it, in one action, and the notice names them."""
     base = bank.get("relabel_to")
     if not base:
         return None
     return Div(
         Span(t("recon.relabel_notice", currency=bank.get("currency", ""), base=base)),
+        Span(" " + t("recon.relabel_together", banks=", ".join(bank["shares_with"]), base=base))
+        if bank.get("shares_with") else None,
         Form(
             Input(type="hidden", name="next", value=back),
             Button(t("recon.relabel_button", base=base), type="submit", cls="btn btn--primary btn--sm"),
@@ -115,6 +119,20 @@ def _statement_actions(bank: dict, statement: dict, view: str, q: str) -> tuple:
             action(t("bank.remove_statement"), "remove", t("bank.remove_statement_confirm")))
 
 
+def review_note(session: dict, currency: str | None) -> FT | None:
+    """The warning on a reconciliation that asks to be checked, naming each entry whose stated
+    amount contradicts its books' amount with both figures; None when nothing asks."""
+    if not session.get("needs_review"):
+        return None
+    stated = session.get("stated_entries") or []
+    if not stated:
+        return P(t("recon.needs_review"), cls="flash flash--warning")
+    entries = "; ".join(t("recon.stated_entry", date=(e.get("ts") or "")[:10], memo=e.get("memo") or EMPTY,
+                          stated=money(e["stated_amount"], currency), books=money(e["amount"], currency))
+                        for e in stated)
+    return P(t("recon.needs_review_stated", entries=entries), cls="flash flash--warning")
+
+
 def statements_strip(statements: list[dict], bank: dict, view: str = "open", q: str = "") -> FT | None:
     if not statements:
         return None
@@ -124,7 +142,7 @@ def statements_strip(statements: list[dict], bank: dict, view: str = "open", q: 
               Span(money(s["closing_balance"], currency), cls="bank-strip__closing"),
               Span(display_enum(s["status"], "recon_session_status"), cls=f"badge badge--recon-{s['status']}"),
               Span(*_statement_actions(bank, s, view, q), cls="bank-strip__actions screen-only"),
-              P(t("recon.needs_review"), cls="flash flash--warning") if s.get("needs_review") else None,
+              review_note(s, currency),
               cls="bank-strip__item", data_statement=s["id"])
           for s in statements],
         cls="bank-strip", aria_label=t("bank.statements_heading"))
@@ -226,13 +244,14 @@ def _thumbs(line: dict) -> list:
 
 # Each grid's columns: the heading key (None for a column with no heading) and its alignment.
 # The heading row and, on a phone where the cells stack, each cell's own label read from it.
+_BALANCE_HEAD = ("th.balance", "bank-cell--money")
+_AMOUNT_HEAD = ("label.amount", "bank-cell--money")
 _GROUP_HEAD = ((None, ""), ("bank.th_group", ""), ("bank.th_count", "bank-cell--num"), ("th.total", "bank-cell--money"),
                ("bank.th_suggestion", ""), (None, ""))
 _LINE_HEAD = ((None, ""), ("th.date", ""), ("th.description", ""), ("bank.th_counterparty", ""),
-              ("th.balance", "bank-cell--money"), ("label.amount", "bank-cell--money"), (None, ""),
+              _BALANCE_HEAD, _AMOUNT_HEAD, (None, ""),
               ("bank.th_suggestion", ""), ("th.status", ""), ("bank.th_answer", ""), (None, ""))
-_PREVIEW_HEAD = (("th.date", ""), ("th.description", ""), ("label.amount", "bank-cell--money"),
-                 ("th.balance", "bank-cell--money"), (None, ""))
+_PREVIEW_HEAD = (("th.date", ""), ("th.description", ""), _AMOUNT_HEAD, _BALANCE_HEAD, (None, ""))
 
 
 def _head(heads: tuple, grid: str) -> FT:
