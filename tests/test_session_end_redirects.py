@@ -195,3 +195,105 @@ def test_every_editor_request_follows_the_sign_in_redirect():
     source = inspect.getsource(documents)
     bare = [m.group(0) for m in re.finditer(r"(?<![\w.])fetch\(", source)]
     assert bare == [], f"{len(bare)} editor request(s) bypass celerpFetch"
+
+
+# The tax, localization and statutory surfaces and the document, settings and contact routes that
+# reach them: every API refusal they catch lets an ended session through to sign in.
+_SIGN_IN_GUARDED = {
+    "default_modules/celerp-docs/celerp_docs/routes_share.py": {"import_einvoice"},
+    "ui/components/pack_fields.py": {"pack_field_patch"},
+    "ui/routes/contacts.py": {"tax_id_patch", "tax_id_remove"},
+    "ui/routes/documents.py": {
+        "_apply_note", "_line_action_proxy", "_proxy_reprice", "add_items_to_doc", "add_items_to_list",
+        "bulk_accounting_sync_route", "bulk_delete_drafts_route", "bulk_payment_route", "bulk_shipment_route",
+        "create_doc_from_items", "create_list_from_items", "create_share_link_route", "delete_payment_route",
+        "doc_action", "doc_edit_note", "doc_items_import_csv", "doc_li_field_patch", "doc_receive_return",
+        "invoice_lines_preview_route", "invoice_lines_route", "list_action", "list_audit_set_count",
+        "list_create_audit", "list_edit_note", "list_field_patch", "list_set_scanned", "memo_tax_rate_preview",
+        "receive_po_route", "record_doc_payment", "refund_credit_route", "refund_payment_route",
+        "return_goods_route", "save_doc_lines", "save_list_lines", "void_payment_route"},
+    "ui/routes/settings.py": {
+        "add_version", "backup_import", "backup_import_continue", "cloud_activate", "cloud_send_otp",
+        "company_reset_ui", "create_tax", "invite_user_submit", "settings_category_create",
+        "tax_field_patch", "tc_field_patch", "version_field_patch"},
+    "ui/routes/settings_sales.py": {
+        "_corrections_bulk", "_localization_call", "line_identifier_patch", "numbering_confirm",
+        "numbering_field_patch"},
+    "ui/routes/tax_compliance.py": {
+        "_cell_save", "_upload", "compliance_outcome_record", "compliance_record_add",
+        "tax_compliance_branch_add", "tax_compliance_obligation_add"},
+    "ui/routes/tax_returns.py": {"tax_return_amend", "tax_return_file", "tax_return_lines"},
+}
+
+
+def _signed_out_helpers(root):
+    """{(module, function)} whose body raises an ended session again: raise_if_signed_out itself and every
+    function that calls one of these, resolved through each module's own imports (never by name alone)."""
+    import ast
+    from pathlib import Path
+
+    def modname(p):
+        rel = p.relative_to(root)
+        parts = rel.with_suffix("").parts
+        return ".".join(parts[2:] if parts[0] == "default_modules" else parts)
+
+    files = [*root.glob("ui/**/*.py"), *root.glob("default_modules/*/celerp_*/**/*.py")]
+    mods = {}
+    for p in files:
+        tree = ast.parse(Path(p).read_text())
+        names, aliases = {}, {}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
+                for a in n.names:
+                    names[a.asname or a.name] = (n.module, a.name)
+                    aliases[a.asname or a.name] = f"{n.module}.{a.name}"
+            elif isinstance(n, ast.Import):
+                for a in n.names:
+                    aliases[a.asname or a.name] = a.name
+        defs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        mods[modname(p)] = (defs, names, aliases, p)
+
+    def target(mod, call):
+        _, names, aliases, _ = mods[mod]
+        f = call.func
+        if isinstance(f, ast.Name):
+            return names.get(f.id, (mod, f.id))
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in aliases:
+            return aliases[f.value.id], f.attr
+        return None
+
+    sealed = {("ui.api_client", "raise_if_signed_out")}
+    while True:
+        new = {(m, name) for m, (defs, _, _, _) in mods.items() for name, fn in defs.items()
+               if (m, name) not in sealed
+               and any(isinstance(c, ast.Call) and target(m, c) in sealed for c in ast.walk(fn))}
+        if not new:
+            return sealed, mods, target
+        sealed |= new
+
+
+def test_every_api_refusal_caught_on_a_tax_surface_lets_an_ended_session_through():
+    """Class guard: each listed route catches an API refusal only to show it, never to swallow an ended
+    session. Every `except APIError` in it raises again or calls a helper that sends a 401 on to sign in."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sealed, mods, target = _signed_out_helpers(root)
+    by_path = {str(p.relative_to(root)): m for m, (_, _, _, p) in mods.items()}
+    swallowing, handlers = [], 0
+    for path, funcs in _SIGN_IN_GUARDED.items():
+        m = by_path[path]
+        defs = mods[m][0]
+        assert funcs <= set(defs), f"{path}: no longer defines {sorted(funcs - set(defs))}"
+        for name in sorted(funcs):
+            for h in ast.walk(defs[name]):
+                if not (isinstance(h, ast.ExceptHandler) and h.type is not None and "APIError" in ast.unparse(h.type)):
+                    continue
+                handlers += 1
+                reraises = any(isinstance(r, ast.Raise) and (r.exc is None or (isinstance(r.exc, ast.Name) and r.exc.id == h.name))
+                               for r in ast.walk(h))
+                if not (reraises or any(isinstance(c, ast.Call) and target(m, c) in sealed for c in ast.walk(h))):
+                    swallowing.append(f"{path}:{h.lineno} {name}")
+    assert handlers >= 40, handlers
+    assert swallowing == [], swallowing
