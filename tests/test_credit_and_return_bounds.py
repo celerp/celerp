@@ -274,6 +274,42 @@ async def test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked(client,
     await assert_settled(client, session, auth)
 
 
+# What the first k units of each lot back cost, of what its sale booked: one fixed curve per
+# lot (received_share), so the same units cost the same however and in whichever order
+# they came back.
+_BOOKED_BY_UNITS = {"A": [0.0, 0.33, 0.67, 1.0], "B": [0.0, 0.01, 0.01]}
+
+
+@pytest.mark.parametrize("calls", [
+    [[("A", 1), ("B", 1)], [("A", 2), ("B", 1)]],
+    [[("B", 1)], [("A", 2)], [("A", 1), ("B", 1)]],
+    [[("A", 1)], [("A", 1)], [("B", 2), ("A", 1)]]],
+    ids=["one-then-two", "two-then-one", "one-by-one"])
+async def test_lots_taken_back_in_any_order_give_back_the_same_shares(client, session, auth, calls):
+    skus = {name: f"RET-{name}-{uuid.uuid4().hex[:4]}" for name in _BOOKED_BY_UNITS}
+    lots = {"A": await _lot(client, auth, skus["A"], 3, 1.00), "B": await _lot(client, auth, skus["B"], 2, 0.01)}
+    inv = await _invoice(client, auth, [(lots["A"], skus["A"], 3), (lots["B"], skus["B"], 2)])
+    cn = await _cn(client, auth, inv, [{"sku": skus[n], "lot": lots[n], "qty": len(b) - 1}
+                                       for n, b in _BOOKED_BY_UNITS.items()], finalize=False)
+    await _ship(client, auth, inv, *lots.values())
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    assert await _net(session, auth, "5100") == 1.01
+    units, back = dict.fromkeys(lots, 0), dict.fromkeys(lots, 0.0)
+    for call in calls:
+        r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+            "items": [{"sku": skus[n], "quantity": q, "item_id": lots[n]} for n, q in call],
+            "idempotency_key": f"ret-{uuid.uuid4()}"})
+        assert r.status_code == 200, r.text
+        for (n, q), got in zip(call, r.json()["received_items"]):
+            units[n] += q
+            back[n] = round(back[n] + float((await _state(session, auth, got["item_id"]))["cost_total"]), 2)
+        # Within its own lot only: the units back so far cost the fixed prefix of its shares.
+        assert back == {n: _BOOKED_BY_UNITS[n][units[n]] for n in lots}, (call, back)
+    assert await _net(session, auth, "5100") == 0.0
+    assert await _net(session, auth, "1130-OB") == 1.01
+    await assert_settled(client, session, auth)
+
+
 # Credit note lines that name no lot
 
 

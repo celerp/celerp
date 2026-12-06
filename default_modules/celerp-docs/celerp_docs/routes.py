@@ -12998,13 +12998,12 @@ def _returned_cost(lot: dict, before: float, quantity: float, currency: str) -> 
     already: their share of what the lot cost as it shipped (auto_je.lot_cost_of_sale),
     up to the last of them less what the units before took (received_share), so the parts
     of a lot that comes back in pieces sum to the cent to what its sale booked. Never what
-    its stock left behind costs now."""
+    its stock left behind costs now. Every part _return_parts gives comes from a lot that
+    shipped units, so the lot's quantity is positive."""
     from celerp.services import auto_je
 
-    sold = float(lot.get("quantity") or 0)
-    if sold <= 0:
-        return to_stored_float(round_money(to_decimal(lot.get("cost_price") or 0) * to_decimal(quantity), currency))
-    return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity, sold, currency))
+    return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity,
+                                          float(lot["quantity"]), currency))
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
