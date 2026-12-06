@@ -405,6 +405,25 @@ async def test_a_scan_whose_record_cannot_be_read_for_a_moment_is_kept(migration
         assert store.purge_expired() == 1 and not directory.exists()
 
 
+def test_an_upload_still_being_written_is_kept_past_the_scan_ttl(migration_env):
+    """A directory with no record yet is an upload being received: one appended to for longer
+    than SCAN_TTL (a large file over a slow link) is kept while it is still written, though the
+    directory itself has not changed, and let go once nothing in it was written for SCAN_TTL."""
+    import os
+    from celerp.services import migration_scan_store as store
+
+    _, directory = store._new_directory()
+    upload = directory / "books.qbw"
+    upload.write_bytes(b"x" * 1024)
+    now = time.time()
+    began = now - 2 * store.SCAN_TTL_SECONDS
+    os.utime(directory, (began, began))
+    assert store.purge_expired() == 0 and upload.is_file()
+    os.utime(upload, (now - store.SCAN_TTL_SECONDS - 60,) * 2)
+    os.utime(directory, (began, began))
+    assert store.purge_expired() == 1 and not directory.exists()
+
+
 async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
     """One login, two companies: a scan recorded in one company, a Xero read finishing or a
     file uploaded, never reads, replaces or deletes the other company's scan, while in one

@@ -878,18 +878,24 @@ def delete_scan(token: str) -> None:
 
 
 def _older_than(directory: Path, seconds: int, now: float) -> bool:
-    """Whether *directory* was last written more than *seconds* ago; one that cannot be
-    looked at is not."""
+    """Whether nothing in *directory* was written for more than *seconds*: the directory and
+    every file in it, since an upload appended to over a slow link leaves the directory itself
+    unchanged. One that cannot be looked at is not."""
     try:
-        return directory.stat().st_mtime + seconds <= now
+        last = directory.stat().st_mtime
+        for path in directory.rglob("*"):
+            last = max(last, path.stat().st_mtime)
+        return last + seconds <= now
     except OSError:
         return False
 
 
 def purge_expired() -> int:
-    """Delete expired scans. A scan whose record cannot be read, or an upload still being
-    written, is let go only once its directory is older than any scan is kept
-    (``LONGEST_TTL_SECONDS``), so no kept scan is deleted for a record read that failed."""
+    """Delete expired scans. A scan whose record cannot be read is let go only once nothing in
+    its directory was written for as long as any scan is kept (``LONGEST_TTL_SECONDS``), so no
+    kept scan is deleted for a record read that failed. A directory with no record yet is an
+    upload being received: it is let go once nothing in it was written for ``SCAN_TTL_SECONDS``,
+    so an upload still streaming is never cut off and one that died does not stay."""
     root = _scans_root()
     if not root.exists():
         return 0
