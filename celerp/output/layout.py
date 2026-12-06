@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from functools import partial
 
+from celerp.services.doc_balance import amount_due
+from celerp.services.money import round_money
 from celerp.tax_regimes import tax_entries, tax_summary
 
 # The printed name of each document type. A type with no entry prints by doc_type_label.
@@ -109,13 +111,14 @@ def tax_row_label(row: dict, lang: str | None = None) -> str:
     return name if row.get("rate") is None else f"{name} ({float(row['rate']):g}%)"
 
 
-def withheld_amounts(doc: dict, total: float) -> dict | None:
-    """What is withheld on the document (its ``withheld``) and what is left to pay, the total
-    less it: ``{"withheld", "payable"}``; None when nothing is withheld (0.005 or less)."""
-    withheld = float(doc.get("withheld") or 0)
-    if withheld <= 0.005:
+def withheld_amounts(doc: dict, total, currency: str) -> dict | None:
+    """What is withheld on the document (its ``withheld``) and what is left to pay, its amount
+    due on ``total`` (``amount_due``), both as Decimals at ``currency``'s places:
+    ``{"withheld", "payable"}``; None when nothing is withheld at those places."""
+    withheld = round_money(doc.get("withheld") or 0, currency)
+    if withheld <= 0:
         return None
-    return {"withheld": withheld, "payable": float(total) - withheld}
+    return {"withheld": withheld, "payable": round_money(amount_due({**doc, "total": total}), currency)}
 
 
 def legal_notes(doc: dict) -> list[str]:
@@ -129,13 +132,13 @@ def legal_notes(doc: dict) -> list[str]:
     return [note for note in notes if note]
 
 
-def document_layout(doc: dict, total: float) -> dict:
+def document_layout(doc: dict, total: float, currency: str) -> dict:
     """The blocks every printed form of a document renders, in order: its title, its tax rows
     (``tax_summary`` with each row's label), what is withheld (``withheld_amounts``) and the
     pack's legal wording. ``doc`` is prepared (prepare_document_output); ``total`` is the
-    document total the withheld amount comes off."""
+    document total the withheld amount comes off, in ``currency``."""
     lang = doc.get("document_language")
     return {"title": doc_title(doc),
             "tax_rows": [{**row, "label": tax_row_label(row, lang)} for row in tax_summary(doc)],
-            "withheld": withheld_amounts(doc, total),
+            "withheld": withheld_amounts(doc, total, currency),
             "notes": legal_notes(doc)}

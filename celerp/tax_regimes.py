@@ -19,6 +19,7 @@ import datetime as dt
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
+from celerp.services.money import round_money
 
 # The sides a tax is for; a row stored without one, or with a blank one, is for both.
 TAX_TYPES = ("sales", "purchase", "both")
@@ -392,7 +393,7 @@ def tax_summary(doc: dict) -> list[dict]:
     ``{"name", "rate", "amount", "document"}`` per code and rate charged on the lines and the
     shipping (charged: a self-assessed or withheld tax is not), then one per document-level tax
     (``document`` True). When those rows do not add up to the stored tax (doc_tax: a line or
-    header rate with no per-line amounts), the stored tax is the one row, with no name and the
+    header rate with no per-line amounts; compared at the document currency's places), the stored tax is the one row, with no name and the
     rate when the lines share one; a document tax that cannot be read keeps the rows instead."""
     from celerp.services.doc_balance import doc_tax
 
@@ -410,7 +411,9 @@ def tax_summary(doc: dict) -> list[dict]:
          "amount": float(dtax.get("amount") or 0), "document": True}
         for dtax in tax_entries(doc.get("doc_taxes"))]
     stored = float(doc_tax(doc) or 0)
-    if abs(sum(row["amount"] for row in rows) - stored) <= 0.005 or unreadable_tax(doc.get("doc_taxes")) is not None:
+    cur = doc.get("currency") or ""
+    if (round_money(sum(row["amount"] for row in rows), cur) == round_money(stored, cur)
+            or unreadable_tax(doc.get("doc_taxes")) is not None):
         return rows
     rates = {float(li.get("tax_rate") or 0) for li in line_items if float(li.get("tax_rate") or 0)}
     return [{"name": None, "rate": next(iter(rates)) if len(rates) == 1 else None, "amount": stored,

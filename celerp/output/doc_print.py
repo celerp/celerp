@@ -505,7 +505,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             _dlabel = (f"{tr('label.discount')} ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw
                        else tr("label.discount"))
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
-        blocks = document_layout({**doc, "tax_amount": tax_total}, float(grand_total or 0))
+        blocks = document_layout({**doc, "tax_amount": tax_total}, grand_total or 0, currency)
         for tax_row in blocks["tax_rows"]:
             totals_rows.append(Tr(Td(tax_row["label"], cls="label"), Td(_money(tax_row["amount"]), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.

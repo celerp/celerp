@@ -172,6 +172,36 @@ async def test_withheld_amount_payable_on_print(client, session):
         assert t("documents.withheld") not in text and t("documents.amount_payable") not in text
 
 
+def test_withheld_and_payable_at_the_currency_places():
+    from decimal import Decimal
+
+    from celerp.output.layout import withheld_amounts
+    from celerp.services.doc_balance import amount_due
+
+    # A 3-place currency: 0.004 withheld off 1.000 is withheld and leaves 0.996 to pay.
+    kwd = {"currency": "KWD", "total": 1.0, "withheld": 0.004}
+    assert withheld_amounts(kwd, 1.0, "KWD") == {"withheld": Decimal("0.004"), "payable": Decimal("0.996")}
+    # The payable is the stored amount due exactly, not a float difference (0.3 - 0.1).
+    usd = {"currency": "USD", "total": 0.3, "withheld": 0.1}
+    assert withheld_amounts(usd, 0.3, "USD")["payable"] == amount_due(usd) == Decimal("0.2")
+    # Under the currency's smallest unit nothing is withheld: JPY 0.4 prints no rows.
+    assert withheld_amounts({"total": 100.0, "withheld": 0.4}, 100.0, "JPY") is None
+    assert withheld_amounts({"total": 100.0, "withheld": 0.004}, 100.0, "USD") is None
+
+
+def test_tax_rows_must_add_up_at_the_currency_places():
+    from celerp.tax_regimes import tax_summary
+
+    # KWD keeps 3 places: rows of 1.000 against a stored tax of 1.004 do not add up, so the
+    # stored tax is the one row; at 2 places (USD) the same 0.004 is under a cent and the rows stand.
+    def doc(currency):
+        return {"currency": currency, "tax": 1.004, "line_items": [
+            {"taxes": [{"code": "VAT", "rate": 5.0, "amount": 0.5}]},
+            {"taxes": [{"code": "VAT", "rate": 5.0, "amount": 0.5}]}]}
+    assert [r["amount"] for r in tax_summary(doc("KWD"))] == [1.004]
+    assert [(r["name"], r["amount"]) for r in tax_summary(doc("USD"))] == [("VAT", 1.0)]
+
+
 async def test_doc_email_in_document_language(client, session, monkeypatch):
     import asyncio
 

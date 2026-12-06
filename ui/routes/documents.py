@@ -7818,7 +7818,7 @@ def _header_discount_row(doc: dict, discount: float, currency: str):
 def _withheld_rows(doc: dict, total: float, currency: str) -> list:
     """The totals panel's rows for tax withheld on the document (its ``withheld``): what is
     withheld and what is left to pay, the total less it. None when nothing is withheld."""
-    amounts = withheld_amounts(doc, total)
+    amounts = withheld_amounts(doc, total, currency)
     if amounts is None:
         return []
     return [Div(Span(t("documents.withheld"), cls="total-label"),

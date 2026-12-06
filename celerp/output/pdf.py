@@ -418,7 +418,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     if discount_amount:
         totals_data.append([Paragraph(tr("label.discount"), s["total_label"]),
                             Paragraph("-" + _fmt_money(discount_amount, currency), s["total_value"])])
-    blocks = document_layout(doc, total)
+    blocks = document_layout(doc, total, currency)
     for row in blocks["tax_rows"]:
         totals_data.append([Paragraph(_xml_escape(row["label"]), s["total_label"]),
                             Paragraph(_fmt_money(row["amount"], currency), s["total_value"])])
