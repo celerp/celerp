@@ -32986,5 +32986,8 @@
     "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[0.335-0.68]": 0.8931985762901604,
     "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[1.004-2.0]": 0.6858150637708604,
     "tests/test_cost_restatement.py::test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost[1.005-2.02]": 0.8093141501303762,
-    "tests/test_credit_and_return_bounds.py::test_lots_returned_together_go_back_on_the_books_each_at_its_cost": 0.8138737580738962
+    "tests/test_credit_and_return_bounds.py::test_lots_returned_together_go_back_on_the_books_each_at_its_cost": 0.8138737580738962,
+    "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[2x0.01-part-then-rest]": 3.309049075935036,
+    "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[2x0.01-per-unit]": 1.3311323588714004,
+    "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[3x1.00-per-unit]": 1.692625243915245
 }
