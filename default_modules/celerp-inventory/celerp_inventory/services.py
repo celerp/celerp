@@ -856,13 +856,16 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     writeoffs: list[tuple[str, str, str, str, Decimal]] = []
     lists: list[str] = []
     if cost_changed:
+        currency = await auto_je.company_currency(session, company_id)
         for lot_id, before, after in restated:
             lot_status = str(before.get("status") or "").lower()
             if lot_status in ("merged", "memo_out"):
                 continue
             records: list[dict] = []
             sale = _Sale()
-            change = auto_je.lot_cost_of_sale(after) - auto_je.lot_cost_of_sale(before)
+            # Each lot is on the books to the cent, so its change is the change in its cent.
+            change = (auto_je.round_money(auto_je.lot_cost_of_sale(after), currency)
+                      - auto_je.round_money(auto_je.lot_cost_of_sale(before), currency))
             if lot_status == "disposed":
                 # Only a still-closed write-off of this exact lot has a known
                 # destination account and can be reversed by Undo write-off.

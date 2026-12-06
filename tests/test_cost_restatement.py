@@ -363,15 +363,31 @@ async def test_reverting_the_invoice_to_draft_ends_its_recognition(client, sessi
     assert await _doc_cogs(session, auth, doc) == 120.0
 
 
+async def _stock_left(session, auth) -> dict:
+    """What every account ever posted to as stock holds, from the posted entries."""
+    from celerp.services import lot_origin
+    from celerp.services.account_roles import current_settings
+    settings = await current_settings(session, auth["company_id"])
+    entries = await lot_origin._posted_entries(session, auth["company_id"])
+    return await lot_origin.stock_balances(session, auth["company_id"], settings,
+                                           lot_origin.stock_accounts(settings, entries))
+
+
 @pytest.mark.asyncio
-async def test_small_corrections_on_two_lines_round_once_for_the_invoice(client, session, auth):
+async def test_small_corrections_on_two_lines_move_what_the_lots_are_booked_at(client, session, auth):
     a, b = await _item(client, auth, 1.0), await _item(client, auth, 1.0)
     doc = await _sell(client, session, auth, a, b)
     assert await _doc_cogs(session, auth, doc) == 2.0
     assert (await _set_cost(client, auth, a, 1.004)).status_code == 200
     assert (await _set_cost(client, auth, b, 1.004)).status_code == 200
-    # 2.008 recognized in total rounds to 2.01, not 2.00 + 0.00 + 0.00.
+    # Each lot is on the books to the cent (1.00), so the sale's cost stays 2.00 and no cent
+    # is taken from a stock account no lot holds it on.
+    assert await _doc_cogs(session, auth, doc) == 2.0
+    assert set((await _stock_left(session, auth)).values()) == {0}
+    # A correction that moves a lot's booked cent reaches the invoice.
+    assert (await _set_cost(client, auth, a, 1.006)).status_code == 200
     assert await _doc_cogs(session, auth, doc) == 2.01
+    assert set((await _stock_left(session, auth)).values()) == {0}
 
 
 # Two stored costs near the largest amount the books take sit 0.125 apart as binary floats,
