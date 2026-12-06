@@ -9845,6 +9845,7 @@
   "compliance.operations_summary": "Every issue, void, return or delivery sent to the tax authority, newest first, with its answer.",
   "compliance.th_operation": "Operation",
   "compliance.th_answer": "Answer",
+  "compliance.waiting_module_off": "Not sent yet: the tax compliance module is off for this company. Turn it on in Modules and it goes out on the next run.",
   "page.tax_compliance_operations": "Operations",
   "enum.statutory_operation.pending": "Waiting to send",
   "enum.statutory_operation.sent": "Sent",

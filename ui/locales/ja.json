@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "税務当局に送信した発行、取消、申告、配送を回答とともに新しい順に表示します。",
   "compliance.th_operation": "処理",
   "compliance.th_answer": "回答",
+  "compliance.waiting_module_off": "未送信: この会社では税務コンプライアンスモジュールがオフです。モジュールでオンにすると、次回の実行で送信されます。",
   "page.tax_compliance_operations": "処理一覧",
   "enum.statutory_operation.pending": "送信待ち",
   "enum.statutory_operation.sent": "送信済み",

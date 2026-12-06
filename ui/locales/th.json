@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "รายการออกเอกสาร ยกเลิก ยื่นแบบ และส่งเอกสารไปยังหน่วยงานภาษีทั้งหมด เรียงล่าสุดก่อน พร้อมผลตอบกลับ",
   "compliance.th_operation": "การดำเนินการ",
   "compliance.th_answer": "คำตอบ",
+  "compliance.waiting_module_off": "ยังไม่ได้ส่ง: โมดูลการปฏิบัติตามภาษีปิดอยู่สำหรับบริษัทนี้ เปิดใช้งานในโมดูล แล้วจะส่งในรอบถัดไป",
   "page.tax_compliance_operations": "การดำเนินการ",
   "enum.statutory_operation.pending": "รอส่ง",
   "enum.statutory_operation.sent": "ส่งแล้ว",

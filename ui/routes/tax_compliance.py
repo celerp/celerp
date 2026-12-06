@@ -302,7 +302,8 @@ def _operations_section(rows: list[dict], breaks: list[dict], params: dict) -> F
     body = [Tr(Td(format_value(r["opened_at"], "date")),
                Td(A(r["number"], href=safe_url(f"/docs/{r['document_id']}")) if r["kind"] != "return" else r["number"]),
                Td(display_enum(r["kind"], "statutory_kind")), Td(display_enum(r["state"], "statutory_operation")),
-               Td(r.get("message") or ", ".join((r.get("authority_ref") or {}).values()) or EMPTY),
+               Td(r.get("message") or ", ".join((r.get("authority_ref") or {}).values())
+                  or (t("compliance.waiting_module_off") if r.get("waiting") == "module_off" else EMPTY)),
                Td(_outcome_form(r) if r["state"] == "outcome_unknown" else ""), cls="data-row") for r in rows]
     return Div(_operation_filters(params), chain,
                Div(Table(Thead(head), Tbody(*body), cls="data-table"), cls="table-scroll-wrap"), id=_OPERATIONS,

@@ -380,6 +380,40 @@ async def test_clearance_accepted_posts_once(client, session, zz_modules, data_d
     assert await _entries(session, auth, doc_id) == 1 and len(_authority.CALLS) == calls
 
 
+async def test_module_off_while_pending_keeps_it_pending_then_sends(client, session, zz_modules, data_dir,
+                                                                      _authority):
+    """[F7] The company turns its compliance module off while an issue waits: a run records
+    nothing as sent and calls nothing, and the operations list says why it waits; once the module
+    is on again the next run sends it and the authority answers."""
+    from celerp.compliance import operations
+    from celerp.modules.registry import disable_for_company
+    from celerp.services.company_lock import locked_company
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    company = await locked_company(session, uuid.UUID(str(auth["company_id"])))
+    before = dict(company.settings or {})
+    company.settings = disable_for_company(before, g["module"])
+    await session.commit()
+
+    assert await _run() == 0
+    assert [r.state for r in await operations.history(session, op)] == ["pending"] and _authority.CALLS == []
+    (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
+    assert row["state"] == "pending" and row["waiting"] == "module_off"
+    page = await ui(auth, "GET", "/settings/tax-compliance/operations")
+    assert "is off" in page.text
+
+    company = await locked_company(session, uuid.UUID(str(auth["company_id"])))
+    company.settings = before
+    await session.commit()
+    assert await _run() == 1
+    session.expire_all()
+    assert [r.state for r in await operations.history(session, op)] == ["pending", "sent", "accepted"]
+    assert [c[0] for c in _authority.CALLS] == ["send"]
+    (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
+    assert row["waiting"] is None
+
+
 async def test_clearance_rejected_back_to_draft(client, session, zz_modules, data_dir, _authority):
     """[X4] A rejection records the number void, clears legal_facts, shows the message on the
     draft and is never resubmitted; nothing is booked; while sending, payment, send, delete and

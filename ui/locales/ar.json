@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "جميع عمليات إصدار المستندات وإبطالها وتقديم الإقرارات وتسليمها المرسلة إلى السلطة الضريبية، من الأحدث إلى الأقدم، مع ردودها.",
   "compliance.th_operation": "العملية",
   "compliance.th_answer": "الرد",
+  "compliance.waiting_module_off": "لم يُرسل بعد: وحدة الامتثال الضريبي متوقفة لهذه الشركة. شغّلها من الوحدات وسيُرسل في التشغيل التالي.",
   "page.tax_compliance_operations": "العمليات",
   "enum.statutory_operation.pending": "بانتظار الإرسال",
   "enum.statutory_operation.sent": "أُرسل",

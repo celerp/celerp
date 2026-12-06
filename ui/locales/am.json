@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "ወደ ግብር ባለስልጣን የተላኩ ሁሉም የሰነድ ማውጣት፣ ስረዛ፣ የግብር መግለጫ እና ማድረስ ክዋኔዎች ከምላሻቸው ጋር፣ ከአዲሱ ጀምሮ።",
   "compliance.th_operation": "ክዋኔ",
   "compliance.th_answer": "ምላሽ",
+  "compliance.waiting_module_off": "ገና አልተላከም፦ የግብር ተገዢነት ሞጁሉ ለዚህ ኩባንያ ጠፍቷል። በሞጁሎች ውስጥ ያብሩት፣ በሚቀጥለው ዙር ይላካል።",
   "page.tax_compliance_operations": "ክዋኔዎች",
   "enum.statutory_operation.pending": "ለመላክ እየጠበቀ",
   "enum.statutory_operation.sent": "ተልኳል",

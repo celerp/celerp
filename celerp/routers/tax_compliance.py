@@ -216,7 +216,9 @@ async def list_operations(state: str | None = None, start: str | None = Query(No
                           session: AsyncSession = Depends(get_session)) -> list[dict]:
     if state and state not in operations.STATES:
         _invalid(catalog_refusal("compliance.err_operation_state", field="state"))
-    return await operations.listing(session, company_id, state=state, start=_day(start, "from"), end=_day(end, "to"))
+    rows = await operations.listing(session, company_id, state=state, start=_day(start, "from"), end=_day(end, "to"))
+    settings = (await session.get(Company, company_id)).settings
+    return [{**row, "waiting": scheduler.held(row["kind"], row["state"], settings)} for row in rows]
 
 
 @router.get("/operations/chain", openapi_extra=_READ, summary="Check the company's record chain of statutory operations: every record whose link to the record before it in its series is broken.")

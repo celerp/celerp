@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "Tutte le emissioni, gli annullamenti, le dichiarazioni e le trasmissioni inviate all'autorità fiscale, dalla più recente, con relativa risposta.",
   "compliance.th_operation": "Operazione",
   "compliance.th_answer": "Risposta",
+  "compliance.waiting_module_off": "Non ancora inviato: il modulo di conformità fiscale è disattivato per questa azienda. Attivalo in Moduli e verrà inviato alla prossima esecuzione.",
   "page.tax_compliance_operations": "Operazioni",
   "enum.statutory_operation.pending": "In attesa di invio",
   "enum.statutory_operation.sent": "Inviato",

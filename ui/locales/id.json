@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "Semua penerbitan, pembatalan, pelaporan, atau pengiriman ke otoritas pajak, diurutkan dari yang terbaru, beserta jawabannya.",
   "compliance.th_operation": "Operasi",
   "compliance.th_answer": "Jawaban",
+  "compliance.waiting_module_off": "Belum terkirim: modul kepatuhan pajak nonaktif untuk perusahaan ini. Aktifkan di Modul dan akan dikirim pada proses berikutnya.",
   "page.tax_compliance_operations": "Operasi",
   "enum.statutory_operation.pending": "Menunggu dikirim",
   "enum.statutory_operation.sent": "Terkirim",

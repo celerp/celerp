@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "Tất cả các lần phát hành, hủy, nộp tờ khai hoặc chuyển tài liệu cho cơ quan thuế, mới nhất trước, kèm phản hồi.",
   "compliance.th_operation": "Nghiệp vụ",
   "compliance.th_answer": "Phản hồi",
+  "compliance.waiting_module_off": "Chưa gửi: mô-đun tuân thủ thuế đang tắt cho công ty này. Bật nó trong Mô-đun và sẽ được gửi ở lần chạy tiếp theo.",
   "page.tax_compliance_operations": "Các nghiệp vụ",
   "enum.statutory_operation.pending": "Đang chờ gửi",
   "enum.statutory_operation.sent": "Đã gửi",

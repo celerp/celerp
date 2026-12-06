@@ -36,6 +36,14 @@ _running = False
 _DUE = ("pending", "cancel_pending", "sent")
 
 
+def held(kind: str, state: str, settings: dict | None) -> str | None:
+    """Why an operation of ``kind`` at ``state`` waits without a transport call, or None:
+    ``module_off`` while it is due and no module the company uses sends ``kind``."""
+    if state in _DUE and not entries.SLOT.is_available("authority_transport", kind, settings):
+        return "module_off"
+    return None
+
+
 def _step(rows: list[Row], now: datetime) -> str | None:
     """``send``, ``cancel``, ``query``, ``unknown`` or None (nothing due at ``now``) for an
     operation's rows."""
@@ -120,6 +128,9 @@ async def _attempt(operation_id: str, now: datetime) -> int:
             await _settle(operation_id, company_id, sent_seq, "outcome_unknown", None, now)
             return 0
         company = await session.get(Company, company_id)
+        if held(kind, rows[-1].state, company.settings):
+            await session.rollback()
+            return 0
         handle = await credentials.readable_handle(session, company_id, module)
         if handle is None:
             await session.rollback()

@@ -9814,6 +9814,7 @@
   "compliance.operations_summary": "Alle an die Steuerbehörde gesendeten Ausstellungen, Stornierungen, Steuererklärungen und Zustellungen, jeweils mit Antwort, neueste zuerst.",
   "compliance.th_operation": "Vorgang",
   "compliance.th_answer": "Antwort",
+  "compliance.waiting_module_off": "Noch nicht gesendet: Das Steuer-Compliance-Modul ist für dieses Unternehmen ausgeschaltet. Schalten Sie es unter Module ein, dann wird es beim nächsten Lauf gesendet.",
   "page.tax_compliance_operations": "Vorgänge",
   "enum.statutory_operation.pending": "Wartet auf Versand",
   "enum.statutory_operation.sent": "Gesendet",
