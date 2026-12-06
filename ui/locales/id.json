@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "Perusahaan ini dipulihkan dari cadangan. Periksa nomor terakhir yang diterima otoritas pajak di setiap seri, masukkan nomor berikutnya jika otoritas memegang nomor yang lebih baru, lalu konfirmasi. Untuk dokumen bertanggal di periode sebelumnya, masukkan juga tanggal dalam periode itu.",
   "settings_sales.numbering_confirmed_on": "Dikonfirmasi pada {date}",
   "settings_sales.numbering_unconfirmed": "Belum dikonfirmasi",
-  "settings_sales.numbering_branch_series": "Seri cabang {pattern}"
+  "settings_sales.numbering_branch_series": "Seri cabang {pattern}",
+  "tax_return.err_unreconciled": "Kolom dan baris yang dikecualikan berjumlah {boxes}, tetapi akun pajak bergerak {ledger} pada periode ini. Pajak yang dicatat ke akun pajak di luar pajak dokumen tidak masuk kolom mana pun: catat pada dokumen atau balik jurnal tersebut, lalu laporkan lagi.",
+  "tax_return.next_reconcile": "Berikutnya: kolom dan akun pajak berbeda (lihat Kolom laporan dan akun pajak). Catat pajak yang dibukukan di luar pajak dokumen pada sebuah dokumen atau balik jurnal tersebut, lalu Tandai sudah dilaporkan.",
+  "tax_return.line_document_tax": "Pajak dokumen"
 }

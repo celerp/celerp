@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "This company was restored from a backup. Check the last number the tax authority accepted in each series, enter the next number if the authority holds later ones, then confirm. For a document dated in an earlier period, also enter a date in that period.",
   "settings_sales.numbering_confirmed_on": "Confirmed on {date}",
   "settings_sales.numbering_unconfirmed": "Not confirmed",
-  "settings_sales.numbering_branch_series": "Branch series {pattern}"
+  "settings_sales.numbering_branch_series": "Branch series {pattern}",
+  "tax_return.err_unreconciled": "The boxes and excluded lines add up to {boxes}, but the tax accounts moved {ledger} in this period. Tax posted to a tax account outside a document's taxes is in no box: put it on a document or reverse that journal entry, then file again.",
+  "tax_return.next_reconcile": "Next: the boxes and the tax accounts differ (see Boxes and tax accounts). Put tax posted outside a document's taxes on a document or reverse that journal entry, then Mark filed.",
+  "tax_return.line_document_tax": "Document tax"
 }

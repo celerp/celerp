@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "Esta empresa foi restaurada a partir de um backup. Verifique o último número que a autoridade fiscal aceitou em cada série, informe o próximo número se a autoridade tiver números posteriores e confirme. Para um documento com data em um período anterior, informe também uma data desse período.",
   "settings_sales.numbering_confirmed_on": "Confirmada em {date}",
   "settings_sales.numbering_unconfirmed": "Não confirmada",
-  "settings_sales.numbering_branch_series": "Série da filial {pattern}"
+  "settings_sales.numbering_branch_series": "Série da filial {pattern}",
+  "tax_return.err_unreconciled": "Os campos e as linhas excluídas somam {boxes}, mas as contas de tributos movimentaram {ledger} neste período. O tributo lançado numa conta de tributos fora dos tributos de um documento não está em nenhum campo: coloque-o num documento ou estorne esse lançamento e apresente de novo.",
+  "tax_return.next_reconcile": "Próximo: os campos e as contas de tributos não coincidem (veja Campos e contas de tributos). Coloque num documento o tributo lançado fora dos tributos de um documento ou estorne esse lançamento e depois use Marcar como apresentada.",
+  "tax_return.line_document_tax": "Tributo do documento"
 }

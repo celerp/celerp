@@ -788,7 +788,7 @@ def _line_tax_basis(doc: dict):
     return basis or HEADER
 
 
-def _doc_tax_lists(doc: dict) -> list:
+def doc_tax_lists(doc: dict) -> list:
     """Every tax list a document holds: each line's taxes, then the shipping and document taxes."""
     return [*(li.get("taxes") for li in doc.get("line_items") or [] if isinstance(li, dict)),
             doc.get("shipping_taxes"), doc.get("doc_taxes")]
@@ -801,7 +801,7 @@ def _tax_by_target(doc: dict, pending: AccountRole) -> dict[str | AccountRole, _
     snapshot's ``account``, such as a perception credited to the authority's account) on that
     account. Every other tax posts to the side's tax role."""
     out: dict[str | AccountRole, _Dec] = {}
-    for tax in (tax for taxes in _doc_tax_lists(doc) for tax in tax_entries(taxes)):
+    for tax in (tax for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)):
         target = pending if tax.get("cash_basis") else tax.get("account")
         if charged(tax) and target:
             out[target] = out.get(target, _Dec(0)) + to_decimal(tax.get("amount") or 0)
@@ -811,7 +811,7 @@ def _tax_by_target(doc: dict, pending: AccountRole) -> dict[str | AccountRole, _
 def has_cash_basis_tax(doc: dict) -> bool:
     """Whether a document charges tax on a cash-basis code."""
     return any(charged(tax) and tax.get("cash_basis")
-               for taxes in _doc_tax_lists(doc) for tax in tax_entries(taxes))
+               for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes))
 
 
 def _sale_tax_lines(doc: dict, acc: dict, tax: float, base_currency: str) -> list[tuple[AccountRole, str, float]]:

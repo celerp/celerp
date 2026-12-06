@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "Cette société a été restaurée à partir d'une sauvegarde. Vérifiez le dernier numéro accepté par l'administration fiscale dans chaque série, saisissez le numéro suivant si l'administration en détient de plus récents, puis confirmez. Pour un document daté d'une période antérieure, saisissez aussi une date dans cette période.",
   "settings_sales.numbering_confirmed_on": "Confirmée le {date}",
   "settings_sales.numbering_unconfirmed": "Non confirmée",
-  "settings_sales.numbering_branch_series": "Série de l'établissement {pattern}"
+  "settings_sales.numbering_branch_series": "Série de l'établissement {pattern}",
+  "tax_return.err_unreconciled": "Les cases et les lignes exclues totalisent {boxes}, mais les comptes de taxe ont bougé de {ledger} sur cette période. Une taxe passée sur un compte de taxe hors des taxes d'un document n'est dans aucune case : portez-la sur un document ou contre-passez cette écriture, puis déposez à nouveau.",
+  "tax_return.next_reconcile": "Suite : les cases et les comptes de taxe diffèrent (voir Cases et comptes de taxe). Portez sur un document la taxe passée hors des taxes d'un document ou contre-passez cette écriture, puis Marquer comme déposée.",
+  "tax_return.line_document_tax": "Taxe du document"
 }

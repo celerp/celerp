@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "この会社はバックアップから復元されました。各系列で税務当局が受理した最後の番号を確認し、当局がそれより後の番号を保持している場合は次の番号を入力してから確認してください。以前の期間の日付の書類については、その期間内の日付も入力してください。",
   "settings_sales.numbering_confirmed_on": "{date} に確認済み",
   "settings_sales.numbering_unconfirmed": "未確認",
-  "settings_sales.numbering_branch_series": "支店の系列 {pattern}"
+  "settings_sales.numbering_branch_series": "支店の系列 {pattern}",
+  "tax_return.err_unreconciled": "申告項目と除外した明細の合計は {boxes} ですが、この期間の税勘定の動きは {ledger} です。書類の税以外で税勘定に計上された税はどの申告項目にも入りません。書類に計上するかその仕訳を取り消してから、もう一度申告してください。",
+  "tax_return.next_reconcile": "次へ: 申告項目と税勘定が一致しません（申告項目と税勘定 を参照）。書類の税以外で計上された税を書類に計上するかその仕訳を取り消してから、提出済みとして記録 を押してください。",
+  "tax_return.line_document_tax": "書類の税"
 }

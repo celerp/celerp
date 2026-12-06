@@ -32,6 +32,7 @@ from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_na
 from celerp.events.engine import emit_event, write_period_lock
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_roles
+from celerp.services.auto_je import doc_tax_lists
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.ledger_rows import journal_rows
@@ -154,6 +155,18 @@ def _money(value: Decimal, currency: str) -> float:
     return to_stored_float(round_money(value, currency))
 
 
+def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]:
+    """Every tax a document charges as (position, source, base, taxes), from the tax lists its
+    entry books (doc_tax_lists): each line at its index, then the shipping and the document
+    taxes at the two positions after the last line. A tax holding no base of its own applies to
+    its line's amount, to the shipping, or (a document tax) to the lines' total."""
+    bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
+    sources = ["line"] * len(bases) + ["shipping", "document"]
+    bases += [to_decimal(doc.get("shipping") or 0), sum(bases, Decimal(0))]
+    return [(n, source, base, tax_entries(taxes))
+            for n, (source, base, taxes) in enumerate(zip(sources, bases, doc_tax_lists(doc)))]
+
+
 async def _compute(session, company_id, ret: Return) -> dict:
     """The return's figures as the books stand: placed tax rows, box totals, unclassified and
     excluded lines, missing withholding certificates, the reconciliation to the tax accounts
@@ -164,25 +177,24 @@ async def _compute(session, company_id, ret: Return) -> dict:
     for doc_id, doc in await _docs(session, company_id):
         side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
         dcur = str(doc.get("currency") or cur).upper()
-        mine, loose_rows = len(placed), len(unclassified)
+        mine, loose_rows, out_rows = len(placed), len(unclassified), len(excluded)
         # Placed on its tax day; a document voided out of a locked period also comes off on the
         # day its reversal posts (reversed_on), as its entries do.
         accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
             (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
         share = None
-        for index, line in enumerate(doc.get("line_items") or []):
-            taxes = tax_entries(line.get("taxes"))
+        for index, source, source_base, taxes in _sources(doc, dcur):
             mark = marks.get(f"{doc_id}:{index}")
-            line_base = require_line_amount(line, dcur)
             loose = [t for t in taxes if _unclassified(t)]
-            if loose and accrual and mark is None:
-                unclassified.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                                     "base": _money(sign * accrual * line_base, dcur),
-                                     "tax": _money(sign * accrual * sum(to_decimal(t.get("amount") or 0) for t in loose),
-                                                   dcur)})
-            if loose and accrual and mark and mark["kind"] == "exclude":
-                excluded.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                                 "reason": mark["reason"]})
+            if loose and accrual and (mark is None or mark["kind"] == "exclude"):
+                row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
+                       "base": _money(sign * accrual * source_base, dcur)}
+                if mark is None:
+                    unclassified.append({**row, "tax": _money(sign * accrual * sum(
+                        to_decimal(t.get("amount") or 0) for t in loose), dcur)})
+                else:
+                    excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * sum(
+                        to_decimal(t.get("amount") or 0) for t in loose if charged(t)), dcur)})
             for tax in taxes:
                 tags = tax.get("report_tags") or []
                 if _unclassified(tax):
@@ -197,12 +209,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
                     factor = accrual
                 if not factor:
                     continue
-                base = line_base if tax.get("base") is None else to_decimal(tax["base"])
-                placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "side": side,
+                base = source_base if tax.get("base") is None else to_decimal(tax["base"])
+                placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+                               "source": source, "side": side,
                                "tags": sorted(tags), "charged": charged(tax),
                                "base": _money(sign * base * factor, dcur),
                                "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
-        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:])
+        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:] + excluded[out_rows:])
         if side == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
             _to_books(doc_id, doc, cur, missing, ("amount",))
@@ -217,11 +230,11 @@ async def _compute(session, company_id, ret: Return) -> dict:
                 if key in lines:
                     lines[key]["tax"] = _money(to_decimal(lines[key]["tax"]) + to_decimal(row["tax"]), cur)
                 else:
-                    lines[key] = {k: row[k] for k in ("doc_id", "ref_id", "line_index", "base", "tax")}
+                    lines[key] = {k: row[k] for k in ("doc_id", "ref_id", "line_index", "source", "base", "tax")}
         boxes.append({"box": box["box"], "label": box["label"], "lines": list(lines.values()),
                       "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
                       "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
-    reconciliation = await _reconciliation(session, company_id, ret, [placed[n] for n in sorted(in_box)])
+    reconciliation = await _reconciliation(session, company_id, ret, [placed[n] for n in sorted(in_box)], excluded)
     digest = hashlib.sha256(json.dumps(
         {"type": ret.type, "period": ret.period, "placed": placed, "unclassified": unclassified, "marks": marks},
         sort_keys=True, default=str).encode()).hexdigest()
@@ -253,8 +266,10 @@ def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
             for held in payment.get("withheld") or [] if not held.get("certificate_file_id")]
 
 
-async def _reconciliation(session, company_id, ret: Return, rows: list[dict]) -> dict:
-    """The boxes' charged tax by side beside the tax accounts' movement in the period."""
+async def _reconciliation(session, company_id, ret: Return, rows: list[dict],
+                          excluded: list[dict]) -> dict:
+    """The boxes' charged tax and the excluded lines' by side, beside the tax accounts' movement
+    in the period. The return files only while the two add up to the movement (_unreconciled)."""
     ledger = {R.TAX_OUTPUT.value: Decimal(0), R.TAX_INPUT.value: Decimal(0)}
     for _, entry, _day in await journal_rows(session, company_id, days=(ret.start, ret.end)):
         for line in entry.get("entries") or []:
@@ -264,11 +279,36 @@ async def _reconciliation(session, company_id, ret: Return, rows: list[dict]) ->
                 if role in roles:
                     ledger[role] += signed
     boxes = {"sales": Decimal(0), "purchase": Decimal(0)}
+    out = {"sales": Decimal(0), "purchase": Decimal(0)}
     for row in rows:
         if row["charged"]:
             boxes[row["side"]] += to_decimal(row["tax"])
-    return {name: {"boxes": _money(boxes[side], ret.currency), "ledger": _money(ledger[role.value], ret.currency)}
+    for row in excluded:
+        out[row["side"]] += to_decimal(row["tax"])
+    return {name: {"boxes": _money(boxes[side], ret.currency), "excluded": _money(out[side], ret.currency),
+                   "ledger": _money(ledger[role.value], ret.currency)}
             for name, side, role in (("tax_output", "sales", R.TAX_OUTPUT), ("tax_input", "purchase", R.TAX_INPUT))}
+
+
+def _unreconciled(figures: dict) -> dict | None:
+    """The first side (output, then input tax) whose boxes and excluded lines do not add up to
+    its tax account's movement in the period, as the refusal's figures; None when every side does."""
+    for side in figures["reconciliation"].values():
+        placed = to_decimal(side["boxes"]) + to_decimal(side["excluded"])
+        if placed != to_decimal(side["ledger"]):
+            return {"boxes": to_stored_float(placed), "ledger": side["ledger"]}
+    return None
+
+
+def _refuse_unfileable(figures: dict) -> None:
+    """409 while the figures cannot be filed: a line left unclassified, or boxes that do not add
+    up to the tax accounts (_unreconciled)."""
+    if figures["unclassified"]:
+        refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
+            str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
+    gap = _unreconciled(figures)
+    if gap:
+        refuse(409, "err_unreconciled", **gap)
 
 
 def _view(ret: Return, figures: dict | None, today) -> dict:
@@ -282,9 +322,10 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
     if figures is None:
         boxes = (stored.get("amendments") or [stored.get("filed") or stored])[-1].get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
-                "excluded": [], "certificates_missing": [], "reconciliation": None}
-    fileable = ret.end < today.isoformat() and not figures["unclassified"] and not ret.submitted
-    return {**base, **figures, "fileable": fileable,
+                "excluded": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
+    gap = _unreconciled(figures)
+    fileable = ret.end < today.isoformat() and not figures["unclassified"] and not gap and not ret.submitted
+    return {**base, **figures, "fileable": fileable, "unreconciled": gap,
             "boxes": [{k: b[k] for k in ("box", "label", "base", "tax")} for b in figures["boxes"]]}
 
 
@@ -357,9 +398,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
     if filed:
         refuse(409, "err_overlap", type=rtype, period=filed)
     figures = await _compute(session, company.id, ret)
-    if figures["unclassified"]:
-        refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
-            str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
+    _refuse_unfileable(figures)
     _current(ret, figures, digest)
     module = _module(rtype)
     version = module_version(module["module"]) if module["module"] else ""
@@ -392,6 +431,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     if not ret.submitted:
         refuse(409, "err_nothing_filed")
     figures = await _compute(session, company.id, ret)
+    _refuse_unfileable(figures)
     _current(ret, figures, digest)
     await _record(session, company, user_id, ret, "amended", {"reason": text, "boxes": _figures(figures),
                                                               "digest": digest})

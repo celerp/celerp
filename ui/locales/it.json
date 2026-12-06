@@ -9902,5 +9902,8 @@
   "settings_sales.numbering_confirm_hint": "Questa azienda è stata ripristinata da un backup. Controlla l'ultimo numero accettato dall'autorità fiscale in ogni serie, inserisci il numero successivo se l'autorità ne ha di più recenti, poi conferma. Per un documento datato in un periodo precedente, inserisci anche una data di quel periodo.",
   "settings_sales.numbering_confirmed_on": "Confermata il {date}",
   "settings_sales.numbering_unconfirmed": "Non confermata",
-  "settings_sales.numbering_branch_series": "Serie della filiale {pattern}"
+  "settings_sales.numbering_branch_series": "Serie della filiale {pattern}",
+  "tax_return.err_unreconciled": "I campi e le righe escluse sommano {boxes}, ma i conti fiscali si sono mossi di {ledger} in questo periodo. L'imposta registrata su un conto fiscale fuori dalle imposte di un documento non è in alcun campo: riportala su un documento o storna quella scrittura, poi presenta di nuovo.",
+  "tax_return.next_reconcile": "Avanti: i campi e i conti fiscali non coincidono (vedi Campi e conti fiscali). Riporta su un documento l'imposta registrata fuori dalle imposte di un documento o storna quella scrittura, poi Segna come presentata.",
+  "tax_return.line_document_tax": "Imposta del documento"
 }

@@ -105,6 +105,8 @@ def _next_line(ret: dict) -> str:
         return t("tax_return.next_amend")
     if ret.get("unclassified"):
         return t("tax_return.next_classify")
+    if ret.get("unreconciled"):
+        return t("tax_return.next_reconcile")
     if not ret.get("status"):
         return t("tax_return.next_prepare")
     return t("tax_return.next_file", end=ret["end"]) if ret.get("fileable") else t("tax_return.next_wait", end=ret["end"])
@@ -142,9 +144,16 @@ def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
     if box:
         parts += [H3(t("tax_return.box_lines", box=box["box"], label=box["label"])),
                   _table([t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")],
-                         [[_doc_link(r), str(r["line_index"] + 1), format_value(r["base"], "money", cur),
+                         [[_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
                            format_value(r["tax"], "money", cur)] for r in box["lines"]], {2, 3})]
     return Div(*parts)
+
+
+def _line_label(row: dict) -> str:
+    """Where a return line's tax sits on its document: the line number, the shipping or the
+    document's own taxes."""
+    return {"shipping": t("field.shipping"), "document": t("tax_return.line_document_tax")}.get(
+        row.get("source"), str(row["line_index"] + 1))
 
 
 def _line_box(row: dict) -> FT:
@@ -181,7 +190,7 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
         parts += [P(t("tax_return.unclassified_hint"), cls="text-muted"),
                   bulk_toolbar("tax-return-unclassified", actions, fields),
                   _lines_table("tax-return-unclassified", ret["unclassified"],
-                               lambda r: [_doc_link(r), str(r["line_index"] + 1), format_value(r["base"], "money", cur),
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
                                           format_value(r["tax"], "money", cur)], head, {2, 3})]
     else:
         parts.append(P(t("tax_return.all_classified"), cls="text-muted"))
@@ -191,7 +200,7 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
         parts += [H3(t("tax_return.excluded_title")),
                   bulk_toolbar("tax-return-excluded", unmark, [digest]),
                   _lines_table("tax-return-excluded", ret["excluded"],
-                               lambda r: [_doc_link(r), str(r["line_index"] + 1), r.get("reason") or EMPTY],
+                               lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
                                [t("th.document"), t("th.line"), t("label.reason")], set())]
     return Div(*parts)
 
@@ -212,10 +221,10 @@ def _reconciliation(ret: dict, cur: str) -> FT:
     if not rec:
         return Div()
     return Div(H3(t("tax_return.reconciliation_title")), _table(
-        ["", t("tax_return.th_boxes"), t("tax_return.th_ledger")],
-        [[label, format_value(rec[name]["boxes"], "money", cur), format_value(rec[name]["ledger"], "money", cur)]
+        ["", t("tax_return.th_boxes"), t("tax_return.excluded_title"), t("tax_return.th_ledger")],
+        [[label, *(format_value(rec[name][k], "money", cur) for k in ("boxes", "excluded", "ledger"))]
          for name, label in (("tax_output", t("tax_return.output_tax")), ("tax_input", t("tax_return.input_tax")))],
-        {1, 2}))
+        {1, 2, 3}))
 
 
 def _authority(ret: dict) -> FT | str:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import uuid
 
 import pytest
 from l10n_b_support import ui, zz_company
@@ -66,7 +67,10 @@ async def _issued(client, auth, doc_type: str, lines: list[dict], on: str, **fie
 
 
 async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str = "EUR") -> str:
-    """An issued invoice carried from before tax codes: its 7% tax has no code and no category."""
+    """An issued invoice carried from before tax codes: its 7% tax has no code and no category,
+    and the entry that version posted credits it to the output tax account on its issue day."""
+    from celerp.services.auto_je import _emit_auto_posted_je
+
     doc_id = f"doc:{ref}"
     await _emit_doc(session, auth, doc_id, {
         "doc_type": "invoice", "status": "final", "ref_id": ref, "contact_name": "Buyer", "issue_date": on,
@@ -74,6 +78,13 @@ async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str
         "amount_outstanding": 1070.0,
         "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
                         "taxes": [_old_tax("Old VAT 7%", 7.0, 0)]}]})
+    await _emit_auto_posted_je(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
+        record_id=doc_id, idem_create=uuid.uuid4().hex, idem_posted=uuid.uuid4().hex, memo=ref,
+        metadata_={"source_doc": doc_id}, ts=f"{on}T00:00:00+00:00",
+        entries=[{"account": "1120", "debit": 1070.0, "credit": 0.0},
+                 {"account": "4100", "debit": 0.0, "credit": 1000.0},
+                 {"account": "2120", "debit": 0.0, "credit": 70.0}])
     await session.commit()
     return doc_id
 
@@ -277,8 +288,51 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
     await _issued(client, auth, "invoice", [line(500.0, c["vat"])], day(-2))  # an earlier period
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "ledger": 12.0}
-    assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "ledger": 6.0}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "ledger": 12.0}
+    assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "ledger": 6.0}
+
+
+async def test_return_places_shipping_and_document_tax(client, session, zz_modules):
+    """Every tax a document charges reaches the boxes by the one placement path: the line's, the
+    shipping's (the main supply's code by default) and a document tax (listed to classify at the
+    position after the shipping), so the box equals the output tax the ledger posts."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    inv = await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day(), shipping=50.0,
+                        doc_taxes=[{"code": "Levy 2", "rate": 2.0}])
+    levy = sum(t["amount"] for t in inv["doc_taxes"])
+    assert levy > 0 and inv["tax"] == 18.0 + levy, inv
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(u["line_index"], u["tax"]) for u in ret["unclassified"]] == [(2, levy)]
+    assert _box(ret, "31A") == (150.0, 18.0)
+    ok(await post(client, auth, _path("2550Q", per, "lines/classify"),
+                  {"doc_id": inv["id"], "line_index": 2, "code_id": c["vat"], "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unclassified"] == [] and _box(ret, "31A")[1] == inv["tax"]
+    assert ret["reconciliation"]["tax_output"] == {"boxes": inv["tax"], "excluded": 0.0, "ledger": inv["tax"]}
+    assert ret["fileable"] is True
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    assert await _lock(client, auth) == end()
+
+
+async def test_return_filing_refused_while_boxes_differ_from_ledger(client, session, zz_modules):
+    """Tax posted to the tax account outside a document's taxes is not in any box: the return
+    says so, is not fileable, and filing is refused before the lock date moves."""
+    import uuid
+
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Tax adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "ledger": 17.0}
+    assert ret["fileable"] is False
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
+    assert await _lock(client, auth) is None
 
 
 async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, zz_modules):
@@ -296,7 +350,7 @@ async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, 
     assert filed["digest"] == ret["digest"]
     assert _box(filed, "31A") == (100.0, 12.0)
     nxt = await _prepare(client, auth, "2550Q", period("zzPH", 0))
-    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "ledger": -12.0}
+    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "excluded": 0.0, "ledger": -12.0}
     assert _box(nxt, "31A") == (-100.0, -12.0)
 
 
@@ -308,7 +362,7 @@ async def test_return_in_company_currency_at_each_document_rate(client, session,
                   currency="EUR", conversion_rate=2.5)
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "ledger": 42.03}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "excluded": 0.0, "ledger": 42.03}
     assert _box(ret, "31A") == (350.13, 42.03)
 
 
@@ -557,7 +611,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules):
     assert empty.status_code == 200, empty.text
     for text in ("Not prepared yet", "Next: Prepare records these figures.", "No documents in this period"):
         assert text in empty.text, text
-    for text in ("Withholding certificates", "Amendments", "Excluded lines"):
+    for text in ("Withholding certificates", "Amendments", 'id="tax-return-excluded"'):
         assert text not in empty.text, text
     listed = await ui(auth, "GET", base, params={"type": "303"})
     assert per in listed.text and "Not prepared yet" in listed.text
@@ -601,7 +655,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules):
     filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(ready)})
     assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
     assert f'hx-post="{page}/amend"' in filed.text
-    for text in ("Unclassified lines", "Excluded lines", f'hx-post="{page}/file"'):
+    for text in ("Unclassified lines", 'id="tax-return-excluded"', f'hx-post="{page}/file"'):
         assert text not in filed.text, text
 
     again = await ui(auth, "POST", f"{page}/prepare")
