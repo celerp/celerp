@@ -126,6 +126,9 @@ def test_upgrade_from_released_heads_sql_ascii_utf8(encoding, start):
         assert buyer["tax_ids"] == [{"scheme": "other", "number": "NIF-\u00d11", "label": "", "valid_from": None}]
 
 
+_IDENTITY_WAY_OUT = r"(company|contact) \S+ holds tax identity rows.*Stay on this release, or remove those"
+
+
 def test_downgrade_below_tax_codes_refused_while_the_new_shape_is_held():
     """A release from before tax codes reads a code's rate at the top of the row and the
     single free-text tax id: going back below either step is refused while the database
@@ -144,13 +147,14 @@ def test_downgrade_below_tax_codes_refused_while_the_new_shape_is_held():
         before = {cid: _settings(sync_url, cid) for cid in (old, pt)}
         contacts = _states(sync_url, old, "contact")
         for target in ("t8k3m5p7q9r2", RELEASED_HEAD):
-            with pytest.raises(RuntimeError, match="tax identity rows"):
+            with pytest.raises(RuntimeError, match=_IDENTITY_WAY_OUT):
                 alembic_run(sync_url, "downgrade", target)
         assert {cid: _settings(sync_url, cid) for cid in (old, pt)} == before
         assert _states(sync_url, old, "contact") == contacts
         # A record written after the run's first check: each revision asks again under its locks.
-        for name, match in (("u2n6p8r4s1t3_tax_ids_upgrade", "tax identity rows"),
-                            ("t8k3m5p7q9r2_tax_codes_upgrade", "rate versions")):
+        for name, match in (("u2n6p8r4s1t3_tax_ids_upgrade", _IDENTITY_WAY_OUT),
+                            ("t8k3m5p7q9r2_tax_codes_upgrade",
+                             r"tax codes of company \S+ hold rate versions.*Stay on this release, or keep one rate")):
             revision = import_module(f"celerp.migrations.versions.{name}")
             engine = create_engine(sync_url)
             try:
@@ -165,11 +169,11 @@ def test_downgrade_below_tax_codes_refused_while_the_new_shape_is_held():
                  {"s": json.dumps(settings), "c": cid})
 
         put(old, {k: v for k, v in before[old].items() if k != "tax_ids"})
-        with pytest.raises(RuntimeError, match="tax identity rows"):  # the contact still holds one
+        with pytest.raises(RuntimeError, match=_IDENTITY_WAY_OUT):  # the contact still holds one
             alembic_run(sync_url, "downgrade", "t8k3m5p7q9r2")
         _sql(sync_url, "DELETE FROM projections WHERE entity_type = 'contact'")
         put(old, before[old])
-        with pytest.raises(RuntimeError, match="tax identity rows"):  # the company alone holds one
+        with pytest.raises(RuntimeError, match=_IDENTITY_WAY_OUT):  # the company alone holds one
             alembic_run(sync_url, "downgrade", "t8k3m5p7q9r2")
         put(old, {k: v for k, v in before[old].items() if k != "tax_ids"})
         with pytest.raises(RuntimeError, match="rate versions"):

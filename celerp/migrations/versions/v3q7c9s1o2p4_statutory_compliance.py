@@ -118,7 +118,8 @@ def downgrade_refusal(bind) -> str | None:
     present = set(sa.inspect(bind).get_table_names())
     for table in TABLES:
         if table in present and bind.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table})")).scalar():
-            return "Cannot downgrade while tax compliance records exist"
+            return ("Cannot downgrade: tax compliance records exist, and the older release has nowhere to keep "
+                    "them. Stay on this release: these records are kept by law.")
     return downgrade_refusal_connection(bind)
 
 

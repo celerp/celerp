@@ -9912,7 +9912,7 @@
   "settings_sales.numbering_confirmed_on": "Confirmée le {date}",
   "settings_sales.numbering_unconfirmed": "Non confirmée",
   "settings_sales.numbering_branch_series": "Série de l'établissement {pattern}",
-  "tax_return.err_unreconciled": "Les cases, les lignes exclues et les règlements totalisent {boxes}, mais les comptes de taxe ont bougé de {ledger} sur cette période. Une taxe passée sur un compte de taxe hors des taxes d'un document n'est dans aucune case : portez-la sur un document ou contre-passez cette écriture, puis déposez à nouveau.",
-  "tax_return.next_reconcile": "Suite : les cases et les comptes de taxe diffèrent (voir Cases et comptes de taxe). Portez sur un document la taxe passée hors des taxes d'un document ou contre-passez cette écriture, puis Marquer comme déposée.",
+  "tax_return.err_unreconciled": "Les cases, les lignes exclues et les règlements totalisent {boxes}, mais les comptes de taxe ont bougé de {ledger} sur cette période. Le code de taxe d'un document porte des étiquettes de déclaration qui n'atteignent aucune case de cette déclaration : émettez un avoir pour ce document, émettez-le à nouveau avec un code de taxe qui a une case dans cette déclaration, puis déposez à nouveau.",
+  "tax_return.next_reconcile": "Suite : les cases et les comptes de taxe diffèrent (voir Cases et comptes de taxe). Le code de taxe d'un document n'atteint aucune case de cette déclaration : émettez un avoir pour ce document, émettez-le à nouveau avec un code de taxe qui a une case dans cette déclaration, puis Marquer comme déposée.",
   "tax_return.line_document_tax": "Taxe du document"
 }

@@ -190,7 +190,9 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
                     "INSERT INTO compliance_credentials (id, company_id, module, handle, label, fingerprint, "
                     "ciphertext, nonce) VALUES (gen_random_uuid(), CAST(:c AS uuid), 'm', 'h1', 'l', 'f', "
                     "'\\x00', '\\x00')"), {"c": cid})
-                assert downgrade_refusal(conn) == "Cannot downgrade while tax compliance records exist"
+                assert downgrade_refusal(conn) == (
+                    "Cannot downgrade: tax compliance records exist, and the older release has nowhere to keep "
+                    "them. Stay on this release: these records are kept by law.")
             with pytest.raises(RuntimeError, match="tax compliance records"):
                 alembic_run(sync_url, "downgrade", B_HEAD)
             # A record written after the run's first check: the revision asks again under its lock.
@@ -205,7 +207,9 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
                 sequences = {**OLD, "invoice": {**OLD["invoice"], "pattern": "{PREFIX}-{FY}-{####}"}}
                 conn.execute(text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
                              {"s": json.dumps({"sequences": sequences}), "c": cid})
-                assert "financial year" in downgrade_refusal(conn)
+                refusal = downgrade_refusal(conn)
+                assert f"company {cid} numbers documents by branch, authority range or financial year" in refusal
+                assert "Stay on this release, or change that numbering back" in refusal
             with pytest.raises(RuntimeError, match="financial year"):
                 alembic_run(sync_url, "downgrade", B_HEAD)
             assert set(TABLES) <= _tables(sync_url)

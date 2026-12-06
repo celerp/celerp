@@ -354,10 +354,16 @@ def codes_downgrade_refusal(conn) -> str | None:
     for company_id, settings in _company_settings(conn):
         if any(isinstance(row, dict) and "versions" in row
                for key in _LIST_KEYS.values() for row in settings.get(key) or ()):
-            return "Cannot downgrade while a company's tax codes hold rate versions"
-        for entity_type, (_change, held) in _HOLDERS.items():
-            if any(held(state, settings) for _id, state in _projections(conn, company_id, entity_type)):
-                return "Cannot downgrade while documents or items hold withholding or tax code ids"
+            return (f"Cannot downgrade: the tax codes of company {company_id} hold rate versions, which the "
+                    "older release cannot read. Stay on this release, or keep one rate on each of those tax "
+                    "codes and try again.")
+        holders = [entity_id for entity_type, (_change, held) in _HOLDERS.items()
+                   for entity_id, state in _projections(conn, company_id, entity_type) if held(state, settings)]
+        if holders:
+            return (f"Cannot downgrade: {len(holders)} documents or items of company {company_id} hold "
+                    f"withholding or tax code ids (first: {', '.join(holders[:5])}), which the older release "
+                    "would misread. Stay on this release, or remove the withholding and tax codes from them "
+                    "and try again.")
     return None
 
 
@@ -365,12 +371,16 @@ def identities_downgrade_refusal(conn) -> str | None:
     """Why a release from before tax identity rows cannot read this database, or None: it reads
     the single free-text ``tax_id``, so a company or contact holding identity rows would lose its
     tax number there."""
-    message = "Cannot downgrade while a company or contact holds tax identity rows"
-    if any(settings.get("tax_ids") for _id, settings in _company_settings(conn)):
-        return message
-    for (text,) in conn.execute(sa.text(
-            "SELECT CAST(state AS text) FROM projections WHERE entity_type = 'contact' "
-            "AND CAST(state AS text) LIKE '%tax_ids%'")).all():
+    def refused(holder: str) -> str:
+        return (f"Cannot downgrade: {holder} holds tax identity rows, which the older release would lose. "
+                "Stay on this release, or remove those tax identity rows and try again.")
+
+    for company_id, settings in _company_settings(conn):
+        if settings.get("tax_ids"):
+            return refused(f"company {company_id}")
+    for entity_id, text in conn.execute(sa.text(
+            "SELECT entity_id, CAST(state AS text) FROM projections WHERE entity_type = 'contact' "
+            "AND CAST(state AS text) LIKE '%tax_ids%' ORDER BY entity_id")).all():
         if (decode_json_value(text) or {}).get("tax_ids"):
-            return message
+            return refused(f"contact {entity_id}")
     return None

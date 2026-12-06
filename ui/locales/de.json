@@ -9912,7 +9912,7 @@
   "settings_sales.numbering_confirmed_on": "Bestätigt am {date}",
   "settings_sales.numbering_unconfirmed": "Nicht bestätigt",
   "settings_sales.numbering_branch_series": "Filialserie {pattern}",
-  "tax_return.err_unreconciled": "Die Felder, die ausgeschlossenen Zeilen und die Ausgleiche ergeben zusammen {boxes}, die Steuerkonten haben sich in diesem Zeitraum aber um {ledger} bewegt. Steuer, die außerhalb der Steuern eines Belegs auf ein Steuerkonto gebucht wurde, steht in keinem Feld: Erfassen Sie sie auf einem Beleg oder stornieren Sie diese Buchung und reichen Sie dann erneut ein.",
-  "tax_return.next_reconcile": "Weiter: Die Felder und die Steuerkonten weichen voneinander ab (siehe Erklärungsfelder und Steuerkonten). Erfassen Sie außerhalb der Steuern eines Belegs gebuchte Steuer auf einem Beleg oder stornieren Sie diese Journalbuchung, dann Als eingereicht markieren.",
+  "tax_return.err_unreconciled": "Die Felder, die ausgeschlossenen Zeilen und die Ausgleiche ergeben zusammen {boxes}, die Steuerkonten haben sich in diesem Zeitraum aber um {ledger} bewegt. Der Steuercode eines Belegs hat Meldekennzeichen, die kein Feld dieser Erklärung erreichen: Erstellen Sie eine Gutschrift zu diesem Beleg, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und reichen Sie dann erneut ein.",
+  "tax_return.next_reconcile": "Weiter: Die Felder und die Steuerkonten weichen voneinander ab (siehe Erklärungsfelder und Steuerkonten). Der Steuercode eines Belegs erreicht kein Feld dieser Erklärung: Erstellen Sie eine Gutschrift zu diesem Beleg, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus, dann Als eingereicht markieren.",
   "tax_return.line_document_tax": "Belegsteuer"
 }

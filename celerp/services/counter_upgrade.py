@@ -62,7 +62,9 @@ def downgrade_refusal_connection(conn) -> str | None:
     cannot_go_back = _numbering().cannot_go_back
     for company_id in _companies(conn):
         if cannot_go_back(_company(conn, company_id)):
-            return "Cannot downgrade while a company numbers documents by branch, authority range or financial year"
+            return (f"Cannot downgrade: company {company_id} numbers documents by branch, authority range or "
+                    "financial year, which the older release cannot do. Stay on this release, or change that "
+                    "numbering back to one sequence per document type and try again.")
     return None
 
 

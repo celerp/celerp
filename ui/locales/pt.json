@@ -9912,7 +9912,7 @@
   "settings_sales.numbering_confirmed_on": "Confirmada em {date}",
   "settings_sales.numbering_unconfirmed": "Não confirmada",
   "settings_sales.numbering_branch_series": "Série da filial {pattern}",
-  "tax_return.err_unreconciled": "Os campos, as linhas excluídas e as liquidações somam {boxes}, mas as contas de tributos movimentaram {ledger} neste período. O tributo lançado numa conta de tributos fora dos tributos de um documento não está em nenhum campo: coloque-o num documento ou estorne esse lançamento e entregue de novo.",
-  "tax_return.next_reconcile": "Próximo: os campos e as contas de tributos não coincidem (veja Campos e contas de tributos). Coloque num documento o tributo lançado fora dos tributos de um documento ou estorne esse lançamento e depois use Marcar como apresentada.",
+  "tax_return.err_unreconciled": "Os campos, as linhas excluídas e as liquidações somam {boxes}, mas as contas de tributos movimentaram {ledger} neste período. O código de imposto de um documento tem etiquetas de declaração que não chegam a nenhum campo desta declaração: emita uma nota de crédito para esse documento, emita-o de novo com um código de imposto que tenha um campo nesta declaração e entregue de novo.",
+  "tax_return.next_reconcile": "Próximo: os campos e as contas de tributos não coincidem (veja Campos e contas de tributos). O código de imposto de um documento não chega a nenhum campo desta declaração: emita uma nota de crédito para esse documento, emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois use Marcar como apresentada.",
   "tax_return.line_document_tax": "Tributo do documento"
 }

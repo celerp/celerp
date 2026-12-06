@@ -9912,7 +9912,7 @@
   "settings_sales.numbering_confirmed_on": "{date} に確認済み",
   "settings_sales.numbering_unconfirmed": "未確認",
   "settings_sales.numbering_branch_series": "支店の系列 {pattern}",
-  "tax_return.err_unreconciled": "ボックス、除外した明細、精算の合計は {boxes} ですが、この期間に税勘定は {ledger} 動いています。書類の税以外で税勘定に計上された税はどのボックスにも入りません。書類に計上するかその仕訳を取り消してから、もう一度申告してください。",
-  "tax_return.next_reconcile": "次へ: 申告項目と税勘定が一致しません（申告項目と税勘定 を参照）。書類の税以外で計上された税を書類に計上するかその仕訳を取り消してから、提出済みとして記録 を押してください。",
+  "tax_return.err_unreconciled": "ボックス、除外した明細、精算の合計は {boxes} ですが、この期間に税勘定は {ledger} 動いています。ある書類の税コードの申告タグがこの申告のどのボックスにも当たりません。その書類にクレジットメモを発行し、この申告にボックスがある税コードで発行し直してから、もう一度申告してください。",
+  "tax_return.next_reconcile": "次へ: 申告項目と税勘定が一致しません（申告項目と税勘定 を参照）。ある書類の税コードがこの申告のどの申告項目にも当たりません。その書類にクレジットメモを発行し、この申告に申告項目がある税コードで発行し直してから、提出済みとして記録 を押してください。",
   "tax_return.line_document_tax": "書類の税"
 }
