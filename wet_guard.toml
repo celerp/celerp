@@ -1,0 +1,51 @@
+# One job, one function: what scripts/wet_guard.py reads in this repository.
+# Roots are shipped_sources.APP_ROOTS (tests/test_wet_guard.py keeps the two equal).
+roots = ["celerp", "ui", "default_modules"]
+exclude = ["*/tests/*", "*/migrations/*", "*/build/*"]
+baseline = "tests/wet_baseline.json"
+threshold = 0.8
+min_tokens = 40
+shingle = 6
+approval_env = "WET_BASELINE_ADD"
+
+# Each job that has been written twice, its owner, and how to recognise another copy of it.
+# A function is filed under the first job it matches.
+
+[[jobs]]
+name = "lot cost division"
+owner = "default_modules/celerp-inventory/celerp_inventory/services.py::carve_cost"
+predicate = "share_split"
+vocabulary = ["round_money", "round_places", "currency_dp", "money_total"]
+strings = ["cost_total", "landed_costs", "cost_base"]
+remainder = false
+
+[[jobs]]
+name = "money split"
+owner = "celerp/services/money.py::booked_shares"
+predicate = "share_split"
+vocabulary = ["round_money", "round_places", "currency_dp", "money_total"]
+
+[[jobs]]
+name = "money rounding"
+owner = "celerp/services/money.py::round_places"
+predicate = "places_rounding"
+places = ["currency_dp", "cdp", "money_dp"]
+
+# No shared function yet: every page loop is one to collapse into the first one written.
+[[jobs]]
+name = "page following"
+predicate = "page_follow"
+
+[[jobs]]
+name = "refusal shape"
+owner = "celerp/accounting_roles.py::refusal"
+predicate = "dict_shape"
+keys = ["message", "message_key"]
+
+[[jobs]]
+name = "refusal exception"
+owner = "celerp/accounting_roles.py::refused"
+predicate = "returns_call"
+returns = "HTTPException"
+keyword = "detail"
+calls = ["refusal", "catalog_refusal"]

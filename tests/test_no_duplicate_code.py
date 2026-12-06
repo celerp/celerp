@@ -1,11 +1,9 @@
-"""One body, one definition; one fact, one writing. No two first-party functions
-(celerp/, ui/, default_modules/; tests and migrations aside) share a body once
-docstrings and local names are erased, and no string fact restates a named module
-constant or repeats an unowned string collection. A copy turns this module red; the
-shared owner is imported instead. ALLOWED_DUPLICATES names the groups that are
-explained, each with its reason; it only shrinks."""
+"""One fact, one writing. No string fact in first-party code (celerp/, ui/, default_modules/;
+tests and migrations aside) restates a named module constant or repeats an unowned string
+collection. A copy turns this module red; the named owner is imported instead.
+ALLOWED_DUPLICATES names the groups that are explained, each with its reason; it only shrinks.
+Copied functions are scripts/wet_guard.py's (tests/test_wet_guard.py)."""
 import ast
-import hashlib
 from collections import Counter
 from functools import lru_cache
 
@@ -23,171 +21,6 @@ def _group(*places):
 
 
 ALLOWED_DUPLICATES = {
-    _group('celerp/ai/jobs.py::Journal.admit',
-           'celerp/ai/jobs.py::Journal.on_wait',
-           'celerp/ai/jobs.py::Journal.sending',
-           'celerp/cli.py::module'): _QUEUED,
-    _group('celerp/ai/jobs.py::Journal.background',
-           'celerp/connectors/base.py::ConnectorBase.same_store'): _QUEUED,
-    _group('celerp/ai/jobs.py::Refused.__init__',
-           'ui/marketplace_catalog.py::DownloadRefused.__init__'): _QUEUED,
-    _group('celerp/ai/jobs.py::_now',
-           'celerp/services/backup_import.py::_now',
-           'default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::now'): _QUEUED,
-    _group('celerp/connectors/base.py::ConnectorBase.before_outbound',
-           'celerp/gateway/client.py::_SharedProxyTransport.__aexit__',
-           'celerp/gateway/client.py::_SharedProxyTransport.aclose',
-           'celerp/services/company_handoff_transfer.py::_silent',
-           'default_modules/celerp-subscriptions/celerp_subscriptions/collect.py::_wait',
-           'ui/api_client.py::_SharedTransport.__aexit__',
-           'ui/api_client.py::_SharedTransport.aclose'): 'an empty hook or a no-op close, nothing to share',
-    _group('celerp/connectors/base.py::ConnectorBase.create_webhook',
-           'celerp/connectors/base.py::ConnectorBase.delete_webhook',
-           'celerp/connectors/base.py::ConnectorBase.get_webhook',
-           'celerp/connectors/base.py::ConnectorBase.update_webhook'): _QUEUED,
-    _group('celerp/connectors/base.py::ConnectorBase.deregister_webhooks',
-           'default_modules/celerp-verticals/celerp_verticals/ui_routes.py::setup_ui_routes'): _QUEUED,
-    _group('celerp/connectors/base.py::ConnectorBase.list_webhooks',
-           'celerp/connectors/base.py::ConnectorBase.preview_orders',
-           'celerp/connectors/base.py::ConnectorBase.preview_products',
-           'celerp/connectors/base.py::ConnectorBase.webhook_topics',
-           'celerp/services/migration_core_sink.py::CoreMigrationSink.reconcile',
-           'default_modules/celerp-contacts/celerp_contacts/migration_sink.py::ContactsMigrationSink.reconcile'): _QUEUED,
-    _group('celerp/connectors/base.py::ConnectorBase.sync_orders',
-           'celerp/connectors/base.py::ConnectorBase.sync_products',
-           'celerp/importers/adapters/base.py::SourceAdapter.build_manifest',
-           'celerp/importers/adapters/base.py::SourceAdapter.detect',
-           'celerp/importers/adapters/base.py::SourceAdapter.inspect',
-           'celerp/importers/adapters/base.py::SourceAdapter.read_attachment',
-           'celerp/importers/adapters/base.py::SourceAdapter.source_expectations',
-           'celerp/importers/sinks.py::MigrationSink.import_batch',
-           'celerp/importers/sinks.py::MigrationSink.reconcile',
-           'celerp/services/attachments.py::StorageBackend.chunks',
-           'celerp/services/attachments.py::StorageBackend.delete',
-           'celerp/services/attachments.py::StorageBackend.delete_company',
-           'celerp/services/attachments.py::StorageBackend.read',
-           'celerp/services/attachments.py::StorageBackend.read_stored',
-           'celerp/services/attachments.py::StorageBackend.size',
-           'celerp/services/attachments.py::StorageBackend.store',
-           'celerp/services/update.py::Steps.dump',
-           'celerp/services/update.py::Steps.migrate',
-           'celerp/services/update.py::Steps.preflight',
-           'celerp/services/update.py::Steps.restore',
-           'celerp/services/update.py::Steps.stage',
-           'celerp/services/update.py::Steps.stop_children',
-           'celerp/services/update.py::Steps.verify',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::DepreciationMethod.amounts',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::StatutoryReport.render',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::TaxRegime.related_party_transfer',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::TaxRegime.tax_year',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::TimingConvention.disposal',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/rules.py::TimingConvention.start_weights'): _QUEUED,
-    _group('celerp/connectors/celerp.py::CelerpConnector.sync_orders',
-           'celerp/connectors/celerp.py::CelerpConnector.sync_products'): _QUEUED,
-    _group('celerp/connectors/http.py::RateLimitedClient.__aenter__',
-           'celerp/importers/adapters/odoo/dump.py::Backup.__enter__',
-           'ui/api_client.py::_OpenStream.__aiter__'): 'a context or iterator protocol method that returns itself',
-    _group('celerp/connectors/images.py::_is_image_mime',
-           'default_modules/celerp-inventory/celerp_inventory/projections.py::_is_image_mime'): _QUEUED,
-    _group('celerp/connectors/quickbooks.py::_qb_when',
-           'celerp/connectors/shopify.py::_when'): _QUEUED,
-    _group('celerp/connectors/woocommerce.py::_link_needs_rediscovery',
-           'default_modules/celerp-inventory/celerp_inventory/services.py::deleted_external_link_may_relink'): _QUEUED,
-    _group('celerp/db.py::get_session',
-           'celerp/db.py::get_session_ctx'): _QUEUED,
-    _group('celerp/gateway/client.py::_SharedProxyTransport.shutdown_pool',
-           'ui/api_client.py::_SharedTransport.shutdown_pool'): 'the app and the server each run their own pooled transport in their own process',
-    _group('celerp/gateway/client.py::_pieces',
-           'default_modules/celerp-accounting/celerp_accounting/routes.py::_id_chunks'): 'an async stream of body bytes and a list of id slices, alike only in shape',
-    _group('celerp/importers/adapters/exports/files.py::short_date',
-           'celerp/importers/adapters/exports/steps.py::show'): _QUEUED,
-    _group('celerp/importers/adapters/exports/ledger.py::Ledger.opening_key',
-           'celerp/importers/adapters/manager_io/ledger.py::Ledger.opening_key'): _QUEUED,
-    _group('celerp/importers/adapters/exports/qbo.py::check',
-           'celerp/importers/adapters/exports/xero.py::check'): _QUEUED,
-    _group('celerp/importers/adapters/exports/reconcile.py::expectations_from.add',
-           'celerp/importers/adapters/manager_io/reconcile.py::expectations_from.add'): _QUEUED,
-    _group('celerp/middleware.py::DrainMiddleware.__init__',
-           'celerp/middleware.py::ModuleStartupMiddleware.__init__',
-           'celerp/middleware.py::OlderStockMiddleware.__init__',
-           'celerp/middleware.py::RecoveryMaintenanceMiddleware.__init__',
-           'celerp/middleware.py::SecurityHeadersMiddleware.__init__',
-           'celerp/middleware.py::SlidingTokenRefreshMiddleware.__init__'): _QUEUED,
-    _group('celerp/notifications/sse.py::_key',
-           'celerp/services/peer_lines.py::default_key',
-           'default_modules/celerp-ai/celerp_ai/routes.py::_confirmed_action_identity',
-           'ui/routes/financial_reports.py::subject_token'): _QUEUED,
-    _group('celerp/projections/engine.py::_merge',
-           'celerp/projections/retired.py::_bom_updated'): _QUEUED,
-    _group('celerp/services/backup_import.py::_remove_staging',
-           'celerp/services/migration_scan_store.py::_discard'): _QUEUED,
-    _group('celerp/services/company_backup.py::_literal',
-           'celerp/services/password_reset.py::_powershell_quote'): _QUEUED,
-    _group('celerp/services/company_backup.py::_strings',
-           'default_modules/celerp-docs/celerp_docs/received_legacy.py::_strings'): _QUEUED,
-    _group('celerp/services/company_backup_files.py::private_file',
-           'celerp/services/migration_scan_store.py::_open_artifact'): _QUEUED,
-    _group('celerp/services/connector_media.py::_hash',
-           'celerp/services/migration_scan_store.py::scan_claim'): _QUEUED,
-    _group('celerp/services/lot_origin.py::_refused',
-           'celerp/services/module_journals.py::_refuse'): _QUEUED,
-    _group('celerp/services/migration_export_requests.py::_cloud',
-           'celerp/services/migration_move_requests.py::_cloud'): _QUEUED,
-    _group('celerp/services/migration_xero_attachments.py::_maker',
-           'celerp/services/migrations.py::_maker'): _QUEUED,
-    _group('celerp/services/payments.py::PaymentsNotClosed.__init__',
-           'celerp/services/payments.py::UnmatchedRefused.__init__'): _QUEUED,
-    _group('celerp/services/peer_journals.py::_day',
-           'default_modules/celerp-accounting/celerp_accounting/suggest.py::_d'): _QUEUED,
-    _group('celerp/tax_regimes.py::tax_name_key',
-           'default_modules/celerp-inventory/celerp_inventory/routes.py::_code_key',
-           'default_modules/celerp-inventory/celerp_inventory/services.py::normalize_sku'): _QUEUED,
-    _group('default_modules/celerp-accounting/celerp_accounting/bank_statements.py::bank_files',
-           'default_modules/celerp-ai/celerp_ai/routes.py::ai_upload'): 'two upload routes with their own guards and limits, both handing to the one keep_uploads',
-    _group('default_modules/celerp-accounting/celerp_accounting/recognition.py::_settings',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py::company_settings'): _QUEUED,
-    _group('default_modules/celerp-admin/celerp_admin/routes.py::_refusal_reason',
-           'ui/routes/settings_sales.py::_refusal'): _QUEUED,
-    _group('default_modules/celerp-contacts/celerp_contacts/routes.py::_get_contact_file',
-           'default_modules/celerp-docs/celerp_docs/routes.py::_get_doc_file'): _QUEUED,
-    _group('default_modules/celerp-docs/celerp_docs/received.py::_sender_number',
-           'default_modules/celerp-docs/celerp_docs/routes_payments.py::_doc_ref'): _QUEUED,
-    _group('default_modules/celerp-docs/celerp_docs/received.py::document_digest',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_hash'): _QUEUED,
-    _group('default_modules/celerp-docs/celerp_docs/routes.py::DocCreatePayload._rate_is_usable',
-           'default_modules/celerp-docs/celerp_docs/routes.py::DocPaymentBody._rate_is_usable'): _QUEUED,
-    _group('default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_date',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/upkeep.py::_day'): _QUEUED,
-    _group('default_modules/celerp-inventory/celerp_inventory/routes.py::BulkStatusBody._stored',
-           'default_modules/celerp-inventory/celerp_inventory/routes.py::StatusBody._stored'): _QUEUED,
-    _group('default_modules/celerp-inventory/celerp_inventory/routes.py::InventoryImportRows._check_rows',
-           'default_modules/celerp-inventory/celerp_inventory/routes.py::InventoryImportRowsPreviewRequest._check_rows'): _QUEUED,
-    _group('default_modules/celerp-subscriptions/celerp_subscriptions/members.py::_states',
-           'default_modules/celerp-subscriptions/celerp_subscriptions/summary.py::_states'): _QUEUED,
-    _group('ui/api_client.py::CallerMiddleware.__init__',
-           'ui/app.py::CloseFormMiddleware.__init__',
-           'ui/app.py::CommercialMirrorMiddleware.__init__',
-           'ui/app.py::ModuleGateMiddleware.__init__',
-           'ui/app.py::NoStorePagesMiddleware.__init__',
-           'ui/app.py::TokenRefreshMiddleware.__init__',
-           'ui/app.py::_UISlowMiddleware.__init__',
-           'ui/i18n.py::I18nMiddleware.__init__',
-           'ui/security.py::NoticeMiddleware.__init__'): "every middleware keeps the app it wraps, the framework's own shape",
-    _group('ui/components/funds.py::chosen_fund',
-           'ui/routes/settings_funds.py::_fund_value'): _QUEUED,
-    _group('ui/routes/contacts.py::setup_routes.contacts_landing',
-           'ui/routes/contacts.py::setup_routes.crm_new_redirect',
-           'ui/routes/contacts.py::setup_routes.crm_redirect'): 'old CRM addresses and the contacts landing each redirect to the customer list',
-    _group('ui/routes/documents.py::setup_routes.doc_items_export_csv',
-           'ui/routes/documents.py::setup_routes.list_items_export_csv'): 'two addresses, each a route that hands to the one shared export',
-    _group('ui/routes/financial_reports.py::_general_ledger_view._num_cell',
-           'ui/routes/financial_reports.py::_soa_table._bal_cell'): _QUEUED,
-    _group('ui/routes/financial_reports.py::_is_htmx',
-           'ui/routes/reports.py::_is_htmx'): _QUEUED,
-    _group('ui/routes/inventory.py::setup_routes.inventory_import_revalidate',
-           'ui/routes/inventory.py::setup_routes.inventory_import_review'): 'two addresses, each a route that hands to the one shared review',
-    _group('ui/routes/reports.py::_aging_view._th',
-           'ui/routes/reports.py::_sales_view._th'): _QUEUED,
     _group('celerp/__init__.py::<module>',
            'celerp/ai/service.py::agent_area',
            'celerp/ai/tools.py::_agent_route_owner x2',
@@ -5245,70 +5078,12 @@ ALLOWED_DUPLICATES = {
 }
 
 
-class _Normalise(ast.NodeTransformer):
-    """Parameter and assigned local names are erased, so a renamed copy still
-    matches; module names, attributes and called helpers are kept, so two bodies
-    over different facts differ."""
-
-    def __init__(self, local):
-        self.local = local
-
-    def visit_Name(self, node):
-        if node.id in self.local:
-            return ast.copy_location(ast.Name(id="_", ctx=node.ctx), node)
-        return node
-
-    def visit_arg(self, node):
-        return ast.copy_location(ast.arg(arg="_", annotation=None), node)
-
-
-def _body_hash(function):
-    """Hash of a function body with its docstring and local names removed. No
-    length threshold: two-line wrappers are compared like any other body."""
-    body = list(function.body)
-    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
-            and isinstance(body[0].value.value, str):
-        body = body[1:]
-    local = {arg.arg for arg in ast.walk(function.args) if isinstance(arg, ast.arg)}
-    local |= {node.id for statement in body for node in ast.walk(statement)
-              if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del))}
-    normalise = _Normalise(local)
-    module = ast.Module(body=[normalise.visit(ast.parse(ast.unparse(s)).body[0]) for s in body],
-                        type_ignores=[])
-    return hashlib.sha1(ast.dump(module).encode()).hexdigest()
-
-
-def _functions(node, prefix=""):
-    """(qualified name, node) of every function, methods and nested ones included."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            name = f"{prefix}{child.name}"
-            if not isinstance(child, ast.ClassDef):
-                yield name, child
-            yield from _functions(child, f"{name}.")
-        else:
-            yield from _functions(child, prefix)
-
-
 @lru_cache(maxsize=None)
 def _modules():
     """(repo-relative path, tree) of every first-party module."""
     return tuple((path.relative_to(REPO).as_posix(), ast.parse(path.read_text(encoding="utf-8")))
                  for root in APP_ROOTS for path in sorted((REPO / root).rglob("*.py"))
                  if not _SKIP.intersection(path.relative_to(REPO).parts))
-
-
-@lru_cache(maxsize=None)
-def _function_hashes():
-    hashes = {}
-    for rel, tree in _modules():
-        for name, node in _functions(tree):
-            hashes.setdefault(_body_hash(node), []).append(f"{rel}::{name}")
-    return hashes
-
-
-def _duplicates(groups):
-    return {frozenset(locations) for locations in groups.values() if len(locations) > 1}
 
 
 _COLLECTIONS = {"frozenset": "set", "set": "set", "tuple": "seq", "list": "seq"}
@@ -5462,29 +5237,14 @@ def _restated_literals():
     return frozenset(_restated_groups(named, written))
 
 
-def test_no_two_functions_share_a_body():
-    unexplained = _duplicates(_function_hashes()) - ALLOWED_DUPLICATES.keys()
-    assert not unexplained, f"one body, several definitions: {sorted(map(sorted, unexplained))}"
-
-
 def test_no_literal_restates_a_named_constant_or_an_unowned_collection():
     unexplained = _restated_literals() - ALLOWED_DUPLICATES.keys()
     assert not unexplained, f"one fact, written again: {sorted(map(sorted, unexplained))}"
 
 
 def test_every_allowed_duplicate_is_still_a_live_group():
-    stale = ALLOWED_DUPLICATES.keys() - (_duplicates(_function_hashes()) | _restated_literals())
+    stale = ALLOWED_DUPLICATES.keys() - _restated_literals()
     assert not stale, sorted(map(sorted, stale))
-
-
-@pytest.mark.parametrize("source, same", [
-    ("def a(x):\n    return x + LIMIT\ndef b(y):\n    return y + LIMIT\n", True),
-    ("def a(x):\n    return x + LIMIT\ndef b(y):\n    return y + FLOOR\n", False),
-    ("def a(x):\n    raise ValueError('a')\ndef b(x):\n    raise ValueError('b')\n", False),
-])
-def test_the_body_hash_erases_local_names_only(source, same):
-    first, second = ast.parse(source).body
-    assert (_body_hash(first) == _body_hash(second)) is same
 
 
 @pytest.mark.parametrize("first, second, same", [
