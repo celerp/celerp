@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Stellen Sie die Gutschrift fertig, bevor Sie retournierte Waren einbuchen.",
   "documents.err_items_required": "Fügen Sie mindestens einen Artikel hinzu und versuchen Sie es erneut.",
   "documents.err_return_lot_unknown": "{sku}: Charge {lot} ist nicht in Ihren Lagerdaten. Wählen Sie die Charge, aus der die Ware kam, oder lassen Sie die Charge leer, dann findet Celerp sie.",
+  "documents.err_return_not_goods": "{sku} ist eine Dienstleistung oder Gebühr, keine Ware, daher kommt nichts ins Lager zurück. Die Gutschrift erstattet den Betrag bereits.",
   "documents.err_return_lot_other_product": "Charge {lot} ist {lot_sku}, nicht {sku}. Wählen Sie eine Charge von {sku} oder nehmen Sie die Ware als {lot_sku} zurück.",
   "documents.err_return_value_needed": "{sku}: {quantity} kam ohne Verkauf oder Bestand zurück, aus dem ein Einstandswert hervorgeht. Geben Sie den Wert pro Einheit ein und nehmen Sie die Ware erneut zurück.",
   "documents.err_return_line_quantity": "{sku}: {quantity} kann nicht zurückkommen. Geben Sie ein, wie viele Einheiten zurückkamen, mehr als null.",

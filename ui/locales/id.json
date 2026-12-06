@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Selesaikan nota kredit sebelum menerima barang retur.",
   "documents.err_items_required": "Tambahkan setidaknya satu barang, lalu coba lagi.",
   "documents.err_return_lot_unknown": "{sku}: lot {lot} tidak ada di catatan stok Anda. Pilih lot asal barang, atau kosongkan lot dan Celerp akan menemukannya.",
+  "documents.err_return_not_goods": "{sku} adalah jasa atau biaya, bukan barang, jadi tidak ada yang kembali ke stok. Nota kredit sudah mengembalikan uangnya.",
   "documents.err_return_lot_other_product": "Lot {lot} adalah {lot_sku}, bukan {sku}. Pilih lot {sku}, atau terima barang sebagai {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: {quantity} kembali tanpa penjualan atau stok untuk diambil biayanya. Masukkan nilai tiap unit, lalu terima lagi.",
   "documents.err_return_line_quantity": "{sku}: {quantity} tidak dapat dikembalikan. Masukkan jumlah unit yang kembali, lebih dari nol.",

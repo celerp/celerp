@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Hoàn tất phiếu ghi có trước khi nhập hàng trả lại.",
   "documents.err_items_required": "Hãy thêm ít nhất một mặt hàng rồi thử lại.",
   "documents.err_return_lot_unknown": "{sku}: lô {lot} không có trong dữ liệu kho của bạn. Hãy chọn lô mà hàng đã xuất ra, hoặc để trống lô và Celerp sẽ tự tìm.",
+  "documents.err_return_not_goods": "{sku} là dịch vụ hoặc phí, không phải hàng hóa, nên không có gì nhập lại kho. Phiếu ghi có đã hoàn lại số tiền.",
   "documents.err_return_lot_other_product": "Lô {lot} là {lot_sku}, không phải {sku}. Hãy chọn một lô của {sku}, hoặc nhận hàng dưới dạng {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: {quantity} đã trả lại mà không có lần bán hay hàng tồn nào để lấy giá vốn. Hãy nhập giá trị mỗi đơn vị rồi nhận lại.",
   "documents.err_return_line_quantity": "{sku}: {quantity} không thể trả lại. Hãy nhập số đơn vị đã trả lại, lớn hơn 0.",

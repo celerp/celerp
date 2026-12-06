@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Finalisez l'avoir avant de réceptionner les marchandises retournées.",
   "documents.err_items_required": "Ajoutez au moins un article, puis réessayez.",
   "documents.err_return_lot_unknown": "{sku} : le lot {lot} ne figure pas dans vos stocks. Choisissez le lot d'où vient la marchandise, ou laissez le lot vide et Celerp le trouvera.",
+  "documents.err_return_not_goods": "{sku} est un service ou des frais, pas une marchandise : rien ne revient en stock. L'avoir rembourse déjà le montant.",
   "documents.err_return_lot_other_product": "Le lot {lot} est {lot_sku}, pas {sku}. Choisissez un lot de {sku}, ou réceptionnez la marchandise comme {lot_sku}.",
   "documents.err_return_value_needed": "{sku} : {quantity} est revenu sans vente ni stock dont reprendre un coût. Saisissez la valeur de chaque unité, puis réceptionnez de nouveau.",
   "documents.err_return_line_quantity": "{sku} : {quantity} ne peut pas revenir. Saisissez le nombre d'unités revenues, supérieur à zéro.",

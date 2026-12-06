@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "የተመለሱ እቃዎችን ከመቀበልዎ በፊት የክሬዲት ማስታወሻውን ያጠናቅቁ።",
   "documents.err_items_required": "ቢያንስ አንድ ዕቃ ያክሉና እንደገና ይሞክሩ።",
   "documents.err_return_lot_unknown": "{sku}: ሎት {lot} በክምችት መዝገብዎ ውስጥ የለም። ዕቃው የወጣበትን ሎት ይምረጡ፣ ወይም ሎቱን ባዶ ይተዉት እና Celerp ያገኘዋል።",
+  "documents.err_return_not_goods": "{sku} አገልግሎት ወይም ክፍያ ነው እንጂ ዕቃ አይደለም፤ ስለዚህ ወደ ክምችት የሚመለስ ነገር የለም። የክሬዲት ማስታወሻው ገንዘቡን አስቀድሞ ይመልሳል።",
   "documents.err_return_lot_other_product": "ሎት {lot} {lot_sku} ነው እንጂ {sku} አይደለም። የ{sku} ሎት ይምረጡ፣ ወይም ዕቃውን እንደ {lot_sku} ይቀበሉ።",
   "documents.err_return_value_needed": "{sku}: {quantity} ወጪ የሚወሰድበት ሽያጭ ወይም ክምችት ሳይኖር ተመልሷል። የእያንዳንዱን ክፍል ዋጋ ያስገቡ፣ ከዚያ እንደገና ይቀበሉ።",
   "documents.err_return_line_quantity": "{sku}: {quantity} መመለስ አይችልም። የተመለሱትን ክፍሎች ብዛት ከዜሮ በላይ ያስገቡ።",

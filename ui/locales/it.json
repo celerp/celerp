@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Finalizza la nota di credito prima di ricevere la merce restituita.",
   "documents.err_items_required": "Aggiungi almeno un articolo, poi riprova.",
   "documents.err_return_lot_unknown": "{sku}: il lotto {lot} non è nei tuoi dati di magazzino. Scegli il lotto da cui è uscita la merce, oppure lascia vuoto il lotto e Celerp lo troverà.",
+  "documents.err_return_not_goods": "{sku} è un servizio o un addebito, non merce, quindi nulla rientra in magazzino. La nota di credito restituisce già l'importo.",
   "documents.err_return_lot_other_product": "Il lotto {lot} è {lot_sku}, non {sku}. Scegli un lotto di {sku}, oppure ricevi la merce come {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: {quantity} è rientrato senza una vendita o una giacenza da cui prendere un costo. Inserisci il valore di ogni unità, poi ricevi di nuovo.",
   "documents.err_return_line_quantity": "{sku}: {quantity} non può rientrare. Inserisci quante unità sono rientrate, più di zero.",

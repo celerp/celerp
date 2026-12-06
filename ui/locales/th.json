@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "ยืนยันใบลดหนี้ก่อนรับสินค้าที่คืน",
   "documents.err_items_required": "เพิ่มสินค้าอย่างน้อยหนึ่งรายการ แล้วลองอีกครั้ง",
   "documents.err_return_lot_unknown": "{sku}: ไม่พบล็อต {lot} ในข้อมูลสต็อกของคุณ เลือกล็อตที่สินค้าออกไป หรือเว้นล็อตว่างไว้ให้ Celerp หาเอง",
+  "documents.err_return_not_goods": "{sku} เป็นบริการหรือค่าธรรมเนียม ไม่ใช่สินค้า จึงไม่มีอะไรกลับเข้าสต็อก ใบลดหนี้คืนเงินส่วนนี้ให้แล้ว",
   "documents.err_return_lot_other_product": "ล็อต {lot} เป็น {lot_sku} ไม่ใช่ {sku} เลือกล็อตของ {sku} หรือรับสินค้าเป็น {lot_sku}",
   "documents.err_return_value_needed": "{sku}: {quantity} ถูกส่งคืนโดยไม่มีการขายหรือสต็อกให้ใช้เป็นต้นทุน กรอกมูลค่าต่อหน่วย แล้วรับคืนอีกครั้ง",
   "documents.err_return_line_quantity": "{sku}: {quantity} รับคืนไม่ได้ กรอกจำนวนหน่วยที่ส่งคืนมา ซึ่งต้องมากกว่าศูนย์",

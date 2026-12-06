@@ -17,11 +17,11 @@ import functools
 import math
 import re
 import sys
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
-from typing import TypeVar, Union
+from typing import NamedTuple, TypeVar, Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
 # as ISO 4217 states them. All other currencies use DEFAULT_DP.
@@ -768,6 +768,102 @@ def received_share(amount: _MoneyInput, before: Decimal | int, after: Decimal | 
                       whole=plain_number(w))
     total = to_decimal(amount)
     return round_money(total * a / w, currency) - round_money(total * b / w, currency)
+
+
+class Booked(NamedTuple):
+    """One part of an amount the books already hold apart (booked_shares): a lot of a sale line,
+    a revenue account of an invoice, a line of a bill's charge. ``booked`` is what the books
+    hold for it, or None for a part they never booked apart (history that kept only a total);
+    ``whole`` is its units (or, for a part with nothing booked, the weight it shares by);
+    ``given`` and ``had`` are what earlier events already took from it, in money and in units;
+    ``scope`` is the account, consignor or fund it belongs to, outside which none of its money
+    may go."""
+    booked: Decimal | None
+    whole: Decimal
+    given: Decimal = Decimal(0)
+    had: Decimal = Decimal(0)
+    scope: Hashable = None
+
+
+def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping | _MoneyInput,
+                  currency: str) -> list[Decimal]:
+    """What each part of an amount booked apart gives up to one more event, so the books hand
+    back what they hold for each part and never a figure rebuilt from the total. The one reader
+    of a booked split: allocate_pro_rata makes a split once, this takes from it afterwards.
+
+    ``take`` in units (one quantity per part): each part gives its own booked value's share of
+    those units, rounded cumulatively over its whole (the share of everything up to them less
+    the share of what it had given), never more than it has left, and the units that reach its
+    whole take exactly what is left. ``take`` as an amount (one, or {scope: amount}): within each
+    scope, the parts booked apart take the running share of everything taken so far less what
+    the events before took (allocate_pro_rata over their booked values, so it does not matter
+    in which order or how many pieces the events came), each exactly its remainder once the
+    scope's booked total is reached; only what lies beyond that, or a scope nothing was booked
+    in, is shared pro rata, over the parts never booked (by ``whole``), else over the booked
+    values. Money never crosses a scope: an amount names one scope, or every part shares one."""
+    parts = [Booked(None if p.booked is None else to_decimal(p.booked), to_decimal(p.whole), to_decimal(p.given),
+                    to_decimal(p.had), p.scope) for p in parts]
+    if not isinstance(take, (Mapping, str, Decimal, int, float)) and take is not None:
+        return [_units_share(p, to_decimal(u), currency) for p, u in zip(parts, take, strict=True)]
+    if not isinstance(take, Mapping):
+        scopes = {p.scope for p in parts}
+        if len(scopes) > 1:
+            raise ValueError(f"an amount names one scope, not {len(scopes)}")
+        take = {next(iter(scopes), None): take}
+    out = [Decimal(0)] * len(parts)
+    for scope, amount in take.items():
+        mine = [i for i, p in enumerate(parts) if p.scope == scope]
+        if not mine:
+            raise ValueError(f"no part in scope {scope!r}")
+        for i, share in zip(mine, _amount_shares([parts[i] for i in mine], round_money(amount, currency), currency)):
+            out[i] = share
+    return out
+
+
+def _units_share(p: Booked, units: Decimal, currency: str) -> Decimal:
+    """booked_shares in units, for one part."""
+    booked = p.booked or Decimal(0)
+    left = max(booked - p.given, Decimal(0))
+    if units <= 0:
+        return Decimal(0)
+    if p.whole <= 0 or p.had + units >= p.whole:
+        return left
+    share = round_money(booked * (p.had + units) / p.whole, currency) - round_money(booked * p.had / p.whole, currency)
+    return min(max(share, Decimal(0)), left)
+
+
+def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[Decimal]:
+    """booked_shares of an amount within one scope."""
+    booked = [i for i, p in enumerate(parts) if p.booked is not None]
+    total = money_total(parts[i].booked for i in booked)
+    before = money_total(p.given for p in parts)
+    after = before + amount
+
+    def upto(x: Decimal) -> list[Decimal]:
+        """What every part holds once ``x`` of the scope is taken."""
+        held = [Decimal(0)] * len(parts)
+        within = min(max(x, Decimal(0)), total) if booked else Decimal(0)
+        if within and total:
+            for i, share in zip(booked, allocate_pro_rata(within, [parts[i].booked for i in booked], currency)):
+                held[i] = share
+        beyond = x - within
+        if beyond:
+            spread = [i for i, p in enumerate(parts) if p.booked is None] or booked
+            weights = [parts[i].whole if parts[i].booked is None else parts[i].booked for i in spread]
+            if not any(weights):
+                spread, weights = spread[:1], [Decimal(1)]
+            for i, share in zip(spread, allocate_pro_rata(beyond, weights, currency)):
+                held[i] += share
+        return held
+
+    now, then = upto(after), upto(before)
+    out = [a - b for a, b in zip(now, then)]
+    if booked and after >= total:
+        for i in booked:
+            out[i] = now[i] - parts[i].given
+    if out:
+        out[-1] += amount - money_total(out)
+    return out
 
 
 def _exact_quantity(q: Decimal | int) -> Decimal:

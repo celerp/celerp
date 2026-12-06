@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Hashable
 from decimal import Decimal
 
-from celerp.services.money import allocate_pro_rata, money_text, money_total, received_share, round_money, to_decimal
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, money_text, money_total, round_money, to_decimal
 
 
 def allocate_landed_cost(
@@ -115,38 +115,41 @@ def landed_received(allocation: dict[int, dict[str, Decimal]], lines: list[dict]
     """Per entry of a receipt (its line index, its purchase units, whether its goods take landed
     cost), the landed cost of each kind it takes of what is ``left`` of the bill's charge (the
     persisted remainder, auto_je.landed_left), ``before`` of each line's units received ahead
-    of the receipt. Each unit still to come is weighed by its line's landed cost per unit
-    (``allocation``); the receipt takes of the remainder what its units weigh of all those
-    still to come (received_share), so the receipt that brings the last of them takes the
-    whole remainder, whatever the receipts before it took under any release. Units whose goods
-    take none (received as an expense) use up their share of the units to come. A remainder below
-    zero is refused by name (landed.err_clearing_overdrawn) with what the receipt's units weigh."""
-    def weight(index: int | None, kind: str, units: Decimal) -> Decimal:
-        ordered = to_decimal(lines[index].get("quantity") or 0) if index is not None else Decimal(0)
-        landed = to_decimal(allocation.get(index, {}).get(kind) or 0)
-        return landed * units / ordered if ordered > 0 and landed else Decimal(0)
-
+    of the receipt. Each line takes from its own landed cost (``allocation``) by its units
+    (money.booked_shares), so what one line's receipts take never depends on when another
+    line's goods arrive, and the line's last units take exactly what is left of it. The receipt
+    never takes more than is left of the charge, and the receipt that brings the last of the
+    bill's goods takes the whole remainder, whatever the receipts before it took under any
+    release. Units whose goods take none (received as an expense) use up their line's share. A
+    remainder below zero is refused by name (landed.err_clearing_overdrawn) with what the
+    receipt's units take."""
     out: list[dict[str, Decimal]] = [{} for _ in received]
-    now_units: dict[int, Decimal] = {}
-    for index, units, takes in received:
-        if takes and index is not None:
-            now_units[index] = now_units.get(index, Decimal(0)) + units
+    ordered = {i: to_decimal(line.get("quantity") or 0) for i, line in enumerate(lines)}
     for kind in sorted({k for kinds in allocation.values() for k in kinds}):
-        to_come = sum((weight(i, kind, max(to_decimal(line.get("quantity") or 0) - before.get(i, Decimal(0)),
-                                           Decimal(0))) for i, line in enumerate(lines)), Decimal(0))
-        now = sum((weight(i, kind, units) for i, units in now_units.items()), Decimal(0))
+        booked = {i: to_decimal(kinds.get(kind) or 0) for i, kinds in allocation.items()
+                  if i is not None and kinds.get(kind) and ordered.get(i, Decimal(0)) > 0}
+        had = {i: min(before.get(i, Decimal(0)), ordered[i]) for i in booked}
+        given = {i: round_money(booked[i] * had[i] / ordered[i], currency) for i in booked}
+        shares: list[Decimal] = []
+        for index, units, takes in received:
+            if index not in booked:
+                shares.append(Decimal(0))
+                continue
+            share = booked_shares([Booked(booked[index], ordered[index], given[index], had[index])], [units], currency)[0]
+            had[index] += units
+            given[index] += share
+            shares.append(share if takes else Decimal(0))
+        now = money_total(shares)
         if now <= 0:
             continue
         remainder = to_decimal(left.get(kind) or 0)
         if remainder < 0:
             from celerp.accounting_roles import catalog_refusal, refused  # imports ui.i18n, which reads prices
             raise refused(422, "landed.err_clearing_overdrawn", kind=catalog_refusal(f"posting.role.landed_{kind}"),
-                          amount=money_text(round_money(now, currency), currency),
-                          left=money_text(remainder, currency))
-        take = received_share(remainder, 0, now, to_come, currency)
-        weights = [weight(index, kind, units) if takes else Decimal(0) for index, units, takes in received]
-        if take:
-            for part, entry in zip(allocate_pro_rata(take, weights, currency), out):
-                if part:
-                    entry[kind] = part
+                          amount=money_text(now, currency), left=money_text(remainder, currency))
+        last = all(had[i] >= ordered[i] for i in booked)
+        take = remainder if last else min(now, remainder)
+        for part, entry in zip(booked_shares([Booked(share, 1) for share in shares], take, currency), out):
+            if part:
+                entry[kind] = part
     return out

@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "اعتمد الإشعار الدائن قبل استلام البضائع المرتجعة.",
   "documents.err_items_required": "أضف صنفًا واحدًا على الأقل، ثم حاول مرة أخرى.",
   "documents.err_return_lot_unknown": "{sku}: الدفعة {lot} غير موجودة في سجلات مخزونك. اختر الدفعة التي خرجت منها البضاعة، أو اترك الدفعة فارغة وسيعثر عليها Celerp.",
+  "documents.err_return_not_goods": "{sku} خدمة أو رسم وليس بضاعة، لذلك لا يعود شيء إلى المخزون. إشعار الدائن يعيد المبلغ بالفعل.",
   "documents.err_return_lot_other_product": "الدفعة {lot} هي {lot_sku} وليست {sku}. اختر دفعة من {sku}، أو استلم البضاعة على أنها {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: عاد {quantity} بلا عملية بيع أو مخزون يُؤخذ منه التكلفة. أدخل قيمة كل وحدة، ثم استلم مرة أخرى.",
   "documents.err_return_line_quantity": "{sku}: لا يمكن أن يعود {quantity}. أدخل عدد الوحدات التي عادت، أكبر من صفر.",

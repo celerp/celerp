@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "Finalize a nota de crédito antes de receber os produtos devolvidos.",
   "documents.err_items_required": "Adicione pelo menos um item e tente novamente.",
   "documents.err_return_lot_unknown": "{sku}: o lote {lot} não está nos seus registos de stock. Escolha o lote de onde saíram as mercadorias, ou deixe o lote vazio e o Celerp encontra-o.",
+  "documents.err_return_not_goods": "{sku} é um serviço ou uma taxa, não mercadoria, por isso nada volta ao stock. A nota de crédito já devolve o valor.",
   "documents.err_return_lot_other_product": "O lote {lot} é {lot_sku}, não {sku}. Escolha um lote de {sku}, ou receba as mercadorias como {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: {quantity} voltou sem venda nem stock de onde tirar um custo. Indique quanto vale cada unidade e receba de novo.",
   "documents.err_return_line_quantity": "{sku}: {quantity} não pode voltar. Indique quantas unidades voltaram, acima de zero.",

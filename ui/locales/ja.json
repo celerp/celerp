@@ -4691,6 +4691,7 @@
   "documents.err_return_cn_finalize": "返品された商品を入庫する前に、クレジットメモを確定してください。",
   "documents.err_items_required": "少なくとも 1 つの品目を追加してから、もう一度お試しください。",
   "documents.err_return_lot_unknown": "{sku}: ロット {lot} は在庫記録にありません。商品の出荷元のロットを選ぶか、ロットを空欄のままにすると Celerp が探します。",
+  "documents.err_return_not_goods": "{sku} はサービスまたは料金で、商品ではないため在庫には戻りません。返金はクレジットメモで済んでいます。",
   "documents.err_return_lot_other_product": "ロット {lot} は {sku} ではなく {lot_sku} です。{sku} のロットを選ぶか、{lot_sku} として受け取ってください。",
   "documents.err_return_value_needed": "{sku}: {quantity} は、原価を取れる販売も在庫もない状態で戻りました。1 単位あたりの価値を入力してから、もう一度受け取ってください。",
   "documents.err_return_line_quantity": "{sku}: {quantity} は返品として受け取れません。戻った数量を 0 より大きい値で入力してください。",

@@ -4764,6 +4764,7 @@
   "documents.err_return_cn_finalize": "Finalize the credit memo before receiving the returned goods.",
   "documents.err_items_required": "Add at least one item, then try again.",
   "documents.err_return_lot_unknown": "{sku}: lot {lot} is not in your stock records. Choose the lot the goods came from, or leave the lot empty and Celerp will find it.",
+  "documents.err_return_not_goods": "{sku} is a service or a charge, not goods, so nothing comes back into stock. The credit memo already gives its money back.",
   "documents.err_return_lot_other_product": "Lot {lot} is {lot_sku}, not {sku}. Choose a lot of {sku}, or receive the goods as {lot_sku}.",
   "documents.err_return_value_needed": "{sku}: {quantity} came back with no sale or stock to take a cost from. Enter what each unit is worth, then receive again.",
   "documents.err_return_line_quantity": "{sku}: {quantity} cannot come back. Enter how many units came back, above zero.",

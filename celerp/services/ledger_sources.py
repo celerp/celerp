@@ -105,6 +105,20 @@ async def last_event_id(session, company_id, entity_id: str, event_type: str) ->
         LedgerEntry.event_type == event_type))).scalar_one_or_none() or 0
 
 
+async def standing_receipts(session, company_id, record_id: str, received: str, undone: str) -> list[dict]:
+    """The data of ``record_id``'s ``received`` events since its last ``undone`` event, in ledger
+    order: the receipts that stand, as their own events record them. Every reader of what a
+    record's receipts brought in (an undo, a return's attribution) reads them here, never from
+    the record's stored fields, so a projection out of step with its ledger changes nothing."""
+    from celerp.models.ledger import LedgerEntry
+
+    last_undo = await last_event_id(session, company_id, record_id, undone)
+    return [data or {} for data in (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == record_id,
+        LedgerEntry.event_type == received, *after_row(last_undo),
+    ).order_by(LedgerEntry.id))).scalars().all()]
+
+
 async def lots_created_by(session, company_id, record_id: str, key: str, after: int = 0,
                           event_type: str = "item.created") -> dict[str, dict]:
     """The lots ``record_id``'s own events created (or, given ``event_type``, otherwise moved,

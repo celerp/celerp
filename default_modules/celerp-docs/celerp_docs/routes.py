@@ -1992,7 +1992,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
         # here (owner return spec 5): units no sale sent out, value booked above the cost relieved.
         from celerp.services import auto_je
         from celerp.services.fulfill import return_excess
-        if excess := await return_excess(session, company_id, entity_id, row.state):
+        if excess := await return_excess(session, company_id, entity_id):
             currency = await auto_je.company_currency(session, company_id)
             doc["return_excess"] = [{"sku": x.sku, "units": plain_number(x.units), "value": money_text(x.value, currency)}
                                     for x in excess]
@@ -13325,6 +13325,13 @@ async def receive_return(
         pool = sold
     back = await returned_from(session, company_id, sorted(pool))
     parts = _returned_parts(payload.items, pool, back, item_by_id)
+    # A service or a charge (freight) is no goods: the credit memo gives its money back and
+    # nothing of it comes into stock. A physical product, stocked before or not, comes back.
+    cn_line_map = {li["sku"]: li for li in reversed(state.get("line_items") or []) if li.get("sku")}
+    for it, ref, _qty, _sold in parts:
+        product = ref or cn_line_map.get(it.sku) or original_line_map.get(it.sku) or {}
+        if is_non_stock_line(product.get("inventory_type"), product.get("sell_by")):
+            raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_return_not_goods", sku=it.sku))
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
@@ -13350,7 +13357,6 @@ async def receive_return(
     # Goods no sale sent out come in at the cost of the product's stock, as units a count
     # finds do, or at the value the user gave; their value is a stock gain, not cost of sales.
     found_costs: dict[str, Decimal] = {}
-    cn_line_map = {li["sku"]: li for li in reversed(state.get("line_items") or []) if li.get("sku")}
     for _ridx, (it, ref, quantity, was_sold) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku) or cn_line_map.get(it.sku) or {}
 
@@ -13657,22 +13663,20 @@ async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: 
     )).scalar_one_or_none()
 
 
-async def _receipt_owned(session: AsyncSession, company_id, entity_id: str) -> tuple[set[str], set[str]] | None:
+async def _receipt_owned(session: AsyncSession, company_id, entity_id: str
+                         ) -> tuple[set[str], list[dict]] | None:
     """What the document's standing receipts brought in, as their own events record it and
-    never as its stored fields list it: the parcels they created (ledger_sources.lots_created_by)
-    and the lots already on hand they added to. None when no receipt of its own stands."""
-    from celerp.models.ledger import LedgerEntry
-    from celerp.services.ledger_sources import last_event_id, lots_created_by
+    never as its stored fields list it (ledger_sources.standing_receipts): the parcels they
+    created (ledger_sources.lots_created_by) and the goods they received, each with what it
+    added to a lot already on hand. None when no receipt of its own stands."""
+    from celerp.services.ledger_sources import last_event_id, lots_created_by, standing_receipts
 
-    last_undo = await last_event_id(session, company_id, entity_id, "doc.receive_undone")
-    receipts = (await session.execute(select(LedgerEntry.data).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
-        LedgerEntry.event_type == "doc.received", LedgerEntry.id > last_undo))).scalars().all()
+    receipts = await standing_receipts(session, company_id, entity_id, "doc.received", "doc.receive_undone")
     if not receipts:
         return None
+    last_undo = await last_event_id(session, company_id, entity_id, "doc.receive_undone")
     made = await lots_created_by(session, company_id, entity_id, "source_doc", after=last_undo)
-    return set(made), {x["item_id"] for data in receipts for x in (data or {}).get("received_items") or []
-                       if "lot_quantity_added" in x and x.get("item_id")}
+    return set(made), [x for data in receipts for x in data.get("received_items") or []]
 
 
 # What a removal of units and its own reversal share, read off the entry: a write-off and its
@@ -13879,9 +13883,10 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             "docs.undo_receipt_not_its_own",
             "These goods were received on another document, so the receipt cannot be undone here. "
             "Undo it on the document that received them."))
-    made, topped_up_by_receipts = owned
+    made, received = owned
     received_item_ids = [i for i in state.get("received_item_ids") or [] if i in made]
-    added = {lot: v for lot, v in _lot_additions(state).items() if lot in topped_up_by_receipts}
+    # What each lot already on hand took in, as the receipts' own events record it.
+    added = _lot_additions({"line_items": state.get("line_items") or [], "received_items": received})
     stock_lines = sum(1 for x in state.get("received_items") or []
                       if (x.get("receive_as") or "stock") == "stock" and "lot_quantity_added" not in x)
     if stock_lines != len(state.get("received_item_ids") or []):

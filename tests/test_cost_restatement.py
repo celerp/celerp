@@ -281,8 +281,9 @@ async def test_reshipping_after_a_reversal_recognizes_the_corrected_cost(client,
 @pytest.mark.asyncio
 async def test_a_correction_reaches_a_line_holding_part_of_what_it_took_back(client, session, auth):
     """A line spanning two lots ships both and takes both back; one is sold elsewhere, so the
-    line is reserved again with the other and a third lot. It ships nothing and holds half its
-    allocation, so a correction of the lot it still allocates reaches that half: (150 + 20) / 2."""
+    line is reserved again with the other and a third lot. The sale elsewhere takes the sold
+    lot's own booked 50, never half of the line's 150, so the line holds the other lot's 100
+    and a correction of that lot reaches it whole: 100 + 20, with 50 on the other sale."""
     h = auth["headers"]
     sku = f"CR-{uuid.uuid4().hex[:6]}"
     a, b = await _item(client, auth, 100.0, sku=sku), await _item(client, auth, 50.0, sku=sku)
@@ -297,14 +298,14 @@ async def test_a_correction_reaches_a_line_holding_part_of_what_it_took_back(cli
     for action, body in (("fulfill-lines", {}), ("revert-lines", {})):
         r = await client.post(f"/docs/{doc}/{action}", headers=h, json={"line_ids": line, **body})
         assert r.status_code == 200, r.text
-    await _sell(client, session, auth, b)
+    other = await _sell(client, session, auth, b)
     c = await _item(client, auth, 70.0, sku=sku)
     r = await client.post(f"/docs/{doc}/reserve-lines", headers=h, json={"line_ids": line, "new_status": "reserved"})
     assert r.status_code == 200, r.text
     assert sorted(r.json()["reserved"]) == sorted([a, c])
 
     assert (await _set_cost(client, auth, a, 120.0)).status_code == 200
-    assert await _doc_cogs(session, auth, doc) == 85.0
+    assert (await _doc_cogs(session, auth, doc), await _doc_cogs(session, auth, other)) == (120.0, 50.0)
 
 
 # -- COGS: a correction before fulfilment reaches the finalized invoice ------

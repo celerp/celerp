@@ -155,19 +155,15 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 # Every function that spreads an amount over parts through the allocator.
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
+    ("celerp/services/money.py", "_amount_shares"): "booked_shares: an amount over parts by what each booked, the rest by size",
+    ("celerp/services/money.py", "upto"): "_amount_shares' running split, so what was given before stays given",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
-    ("celerp/services/fulfill.py", "sale_share"): "a sale's cost over the returns that bring it back, as received and as read back",
-    ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over the lots it took back",
-    ("celerp/services/fulfill.py", "sale_relieved"): "what a sale line posted over the parts of each lot it shipped",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",
-    (_AJE, "moved_costs"): "a cost claim's amount over the units it moves to another lot",
-    (_AJE, "_shares"): "a cost of sales over its lots and accounts, and a cost claim over its lots",
-    (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, discounts included",
     (_AJE, "_line_allocations"): "a sale's net and revenue over its lines",
     (_AJE, "_stamp_gifts"): "a revenue line over its gift part and the rest",
     (_FA_DISPOSAL, "_split"): "an asset's balances over the part disposed of and the rest",
@@ -177,7 +173,6 @@ _SPREADERS = {
     (_MFG, "reconcile"): "a production run's variance over its outputs",
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
     (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
-    ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
     (_DOCS, "_freight_since_receipt"): "freight over a receipt's lineage",
     (_DOCS, "share"): "a lot's freight over the units that stay and the units that left it",
     (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back over its lineage",
@@ -193,6 +188,25 @@ _SPREADERS = {
     (_JA, "fund_open_shares"): "a settlement over each fund's open part of a document's balance",
     (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
+}
+
+# Every function that reads back a booked split (money.booked_shares): what each part was
+# booked stands, and only a part never booked is spread, by its size, inside its own scope.
+_BOOKED_READERS = {
+    (_AJE, "_identified"): "a sale's cost of sales over the lots it was booked on",
+    (_AJE, "unshipped_claims"): "an allocated lot's claim over the parts its goods were split into, by the value each carries",
+    (_AJE, "_take"): "a cost claim taken off the lots that hold it",
+    (_AJE, "_recognized_by_account"): "what a sale recognised per account, partly shipped",
+    (_AJE, "moved_costs"): "a cost claim's booked amount over the units it moves to another lot",
+    (_AJE, "sale_relief"): "what a sale's standing entries relieved per lot",
+    (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, after what the other notes credited",
+    (_AJE, "side"): "_revenue_shares on one side of the invoice",
+    (_AJE, "_credit_note_lines"): "a credit note's gift over its spread lines, after what the other notes gave back",
+    ("celerp/services/fulfill.py", "_return_attribution"): "a sold lot's relief over the returns that bring it back",
+    ("celerp/services/fulfill.py", "take"): "_return_attribution's share of one return",
+    ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over its lots, inside each account or consignor",
+    ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
+    ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
 }
 
 # Functions that put a rounding unit on one part, and why that is not a spread over parts.
@@ -226,6 +240,8 @@ def _residual_placers() -> set[tuple[str, str]]:
 def test_every_spread_goes_through_the_allocator():
     spreaders = _callers("allocate_pro_rata", "received_share")
     assert set(spreaders) == set(_SPREADERS), sorted(set(spreaders) ^ set(_SPREADERS))
+    readers = _callers("booked_shares")
+    assert set(readers) == set(_BOOKED_READERS), sorted(set(readers) ^ set(_BOOKED_READERS))
     placers = _residual_placers()
     assert placers == set(_RESIDUALS), sorted(placers ^ set(_RESIDUALS))
 

@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 
+from celerp.models.projections import Projection
 from celerp.services.fulfill import outstanding_physical_lines, returned_from
 from test_cost_follows_goods import _invoice, _ship
 from test_credit_and_return_bounds import _as_the_release_wrote, _cn, _return
@@ -278,16 +279,21 @@ async def _take_back(client, auth, cn: str, sku: str, lots: list[str]):
 
 
 async def _sub_cent_sale(client, session, auth, sku: str, accounts: tuple[str | None, ...]):
-    """A lot of 2 units costing 0.01 per entry of ``accounts`` (its inventory account, None: as
-    created), shipped on one invoice, and a note on it for every unit. Gives lots, invoice, note."""
-    from celerp.models.projections import Projection
-    from celerp.services.lot_origin import LOT_ACCOUNT_FIELD
-    lots = [await _lot(client, auth, sku, 2, 0.01) for _ in accounts]
-    for lot, account in zip(lots, accounts):
-        if account:
-            row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": lot})
-            row.state = {**row.state, LOT_ACCOUNT_FIELD: account}
-    await session.commit()
+    """A lot of 2 units costing 0.01 per entry of ``accounts`` (None: opening stock, "1130-P":
+    received on a purchase order, so it is booked on the purchased inventory account), shipped
+    on one invoice, and a note on it for every unit. Gives lots, invoice, note."""
+    from test_receipt_accounting import _doc, _receive
+    lots = []
+    for account in accounts:
+        if account == "1130-P":
+            po = await _doc(client, auth, "purchase_order", [{"sku": sku, "name": "Beads", "quantity": 2, "unit_price": 0.005}])
+            r = await _receive(client, auth, po, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 2})
+            assert r.status_code == 200, r.text
+            [lot] = (await session.get(Projection, {"company_id": auth["company_id"], "entity_id": po})).state["received_item_ids"]
+            session.expire_all()
+            lots.append(lot)
+        else:
+            lots.append(await _lot(client, auth, sku, 2, 0.01))
     inv = await _invoice(client, auth, [(lot, sku, 2) for lot in lots])
     await _ship(client, auth, inv, *lots)
     return lots, inv, await _cn(client, auth, inv, [{"sku": sku, "qty": 2 * len(lots)}])
@@ -313,7 +319,7 @@ async def test_a_sub_cent_history_takes_back_only_what_its_journal_booked(client
 
 @pytest.mark.parametrize("accounts, booked, later", [
     ((None, None), "0.01", "0.01"),  # one account: 0.005 + 0.005 summed, then rounded once
-    (("1130-OB", "1130-P"), "0.02", "0.00"),  # two accounts: each rounded on its own
+    ((None, "1130-P"), "0.02", "0.00"),  # two accounts: each rounded on its own
 ])
 async def test_a_receipt_of_lots_summed_before_rounding_hands_out_what_it_posted(client, session, auth, accounts, booked, later):
     """Two lots of 2 units at 0.01 shipped on one invoice (0.02 of sales cost); v2.10.0 took one
@@ -356,7 +362,7 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
     from celerp.services.account_roles import sold_lot_key
-    from celerp.services.auto_je import _cogs_entries, _shares, recognized_cogs
+    from celerp.services.auto_je import _cogs_entries, recognized_cogs
     from celerp.services.money import round_money, to_stored_float
     cid = auth["company_id"]
     je_id = (await recognized_cogs(session, cid, inv)).je_id
@@ -385,10 +391,9 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
     for e in made:
         allocations = {}
         for idx, alloc in (e.metadata_.get("cogs_allocations") or {}).items():
-            parts = {x["lot_entity_id"]: Decimal(str(x["qty"])) * Decimal(str(unit_cost)) for x in alloc["lots"]}
-            assert set(parts) == set(lots), alloc
-            assert _shares(parts, amount, "USD")
-            allocations[idx] = {**alloc, "amount": amount, "lots": [{**x, "unit_cost": unit_cost} for x in alloc["lots"]]}
+            assert {x["lot_entity_id"] for x in alloc["lots"]} == set(lots), alloc
+            allocations[idx] = {**alloc, "amount": amount, "lots": [
+                {**{k: v for k, v in x.items() if k != "booked"}, "unit_cost": unit_cost} for x in alloc["lots"]]}
         await session.execute(update(LedgerEntry).where(LedgerEntry.id == e.id).values(
             data={**e.data, "entries": booked(e.data["entries"])},
             metadata_={**e.metadata_, "cogs_allocations": allocations}))
@@ -399,9 +404,10 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
 @pytest.mark.parametrize("second", [1, 3])  # the second lot shipped whole, or a part split off it
 async def test_a_release_sale_line_spanning_sub_cent_lots_comes_back_as_booked(client, session, auth, second):
     """One invoice line of 2 units spans two lots; v2.10.0 costed them at 0.005 a unit and
-    booked the line's 0.01 once. Both units come back: 0.01 of cost of sales comes back in
-    all, the share of what the sale booked, never each lot's cost rounded on its own (0.02).
-    Undoing the receipt and receiving again books the same; a rebuild reads the same."""
+    booked the line's 0.01 once, and its books were trued up since by whatever adjustment
+    stands on the invoice now. Both units come back: exactly the cost of sales the invoice's
+    standing entries relieved comes back in all, never each lot's cost rounded on its own on
+    top of it. Undoing the receipt and receiving again books the same; a rebuild reads the same."""
     from test_list_carried_totals import _rebuild
     sku = f"RSS-{uuid.uuid4().hex[:4]}"
     a, b = await _lot(client, auth, sku, 1, 0.01), await _lot(client, auth, sku, second, 0.01 * second)
@@ -410,12 +416,13 @@ async def test_a_release_sale_line_spanning_sub_cent_lots_comes_back_as_booked(c
     booked, [a, b] = await _sale_as_the_release_wrote(session, auth, inv, [a, b], 0.005)
     assert booked == Decimal("0.01")
     cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 2}])
+    relieved = -await _cogs_back(session, auth, inv)
     r = await _take_back(client, auth, cn, sku, [a, b])
     assert r.status_code == 200, r.text
-    assert r.json()["total_cogs_reversed"] == "0.01", r.text
-    assert await _cogs_back(session, auth, cn) == Decimal("0.01")
+    assert Decimal(r.json()["total_cogs_reversed"]) == relieved, r.text
+    assert await _cogs_back(session, auth, cn) == relieved
     back = await _back(session, auth, [a, b])
-    assert sum(v for _u, v in back.values()) == Decimal("0.01"), back
+    assert sum(v for _u, v in back.values()) == relieved, back
     await _rebuild(session, auth["company_id"])
     assert await _back(session, auth, [a, b]) == back
     u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
@@ -424,4 +431,4 @@ async def test_a_release_sale_line_spanning_sub_cent_lots_comes_back_as_booked(c
     for lot in (a, b):  # a second return, one unit at a time
         r = await _take_back(client, auth, cn, sku, [lot])
         assert r.status_code == 200, r.text
-    assert await _cogs_back(session, auth, cn) == Decimal("0.01")
+    assert await _cogs_back(session, auth, cn) == relieved
