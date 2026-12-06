@@ -415,6 +415,28 @@ async def test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_gi
     assert r.status_code == 409 and r.json()["detail"]["reason"] == "gone", r.text
 
 
+async def test_a_reversal_the_invoice_refuses_for_good_is_kept_and_acknowledged_once(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund, receive_release
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    # Released from Stripe, the payment can never take the refund back: no delivery could record it.
+    assert await receive_release({**_split(co), "released_at": "2026-03-06T10:00:00+00:00"}) is True
+
+    assert await receive_refund(_reversal(co)) is True
+    # Kept beside the refund, which stays given back on in_a.
+    kept = sorted((r["transition"], r["applied_document_id"]) for r in (await _unmatched(co))["refunds"])
+    assert kept == [("applied", "doc:stripe:invoice:in_a"), ("reversed", None)]
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
+
+    # Delivered again (an acknowledgement was lost): acknowledged, nothing changes twice.
+    assert await receive_refund(_reversal(co)) is True
+    assert sorted((r["transition"], r["applied_document_id"]) for r in (await _unmatched(co))["refunds"]) == kept
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [100.0, 0]
+
+
 @pytest.mark.parametrize("locked", [True, False])
 async def test_a_reversal_of_a_delivered_refund_the_invoice_refuses_is_delivered_again(stripe_company, locked):
     from celerp.services.payments import receive_payment, receive_refund

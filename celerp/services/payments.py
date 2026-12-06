@@ -1290,11 +1290,19 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
             raise
         log.error("Invoice %s refused refund %s (%s %s): %s", entity_id, refund["refund_id"],
                   refund["transition"], refund["cycle"], exc.detail)
-        return None if named_refusal(exc) else False
+        return None if _refusal_waits(exc) else False
     await session.execute(delete(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"],
         UnmatchedRefund.transition == refund["transition"], REFUND_OPEN))
     return True
+
+
+def _refusal_waits(exc: Exception) -> bool:
+    """Whether a refund change the invoice refused waits unacknowledged, so Cloud delivers it
+    again: only when the refusal names a way out a person can clear (named_refusal: a period
+    lock over the day). One refused for good (the payment no longer linked to Stripe) is kept
+    and acknowledged, as no delivery could ever record it."""
+    return named_refusal(exc) is not None
 
 
 async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
@@ -1443,14 +1451,16 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
     """Follow a change Stripe reports to a split payment's refund that names no invoice
     against the rows kept for the same refund and cycle, locked: one refund cycle, kept
     and never deleted. True when nothing more waits for it: delivered before (kept,
-    applied by a person or closed), or its reversal and the refund met, which closes both
+    applied by a person or closed), its reversal and the refund met, which closes both
     (a refund a person applied is taken back from that invoice first, in the company
     *destination* the caller locked, _lock_refund_destination; raises _Moved when a person
-    applied it elsewhere meanwhile). False, nothing changed, when it must be kept: the
-    refund arriving first (a person applies it) or the reversal arriving before its
-    refund. None when the invoice cannot take the refund back yet: the reversal is kept
-    beside it, unfollowed, so the caller does not acknowledge it and it is followed when
-    delivered again, or when a person undoes the refund (unapply_unmatched_refund)."""
+    applied it elsewhere meanwhile), or that invoice refusing the take-back for good
+    (_refusal_waits): the reversal is kept beside the refund, unfollowed. False, nothing
+    changed, when it must be kept: the refund arriving first (a person applies it) or the
+    reversal arriving before its refund. None when the invoice cannot take the refund back
+    yet (a refusal a person can clear): the reversal is kept beside it, unfollowed, so the
+    caller does not acknowledge it and it is followed when delivered again, or when a
+    person undoes the refund (unapply_unmatched_refund)."""
     from sqlalchemy.dialects.postgresql import insert
     cycle = (UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"])
     rows = {r.transition: r for r in (await session.scalars(select(UnmatchedRefund).where(*cycle).order_by(
@@ -1481,8 +1491,8 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
             try:
                 await _person_refund(session, uuid.UUID(applied.applied_company), applied, applied.applied_document,
                                      "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
-            except UnmatchedRefused:
-                return None
+            except UnmatchedRefused as exc:
+                return None if _refusal_waits(exc) else True
     await _close_refund_cycle(session, refund["refund_id"], refund["cycle"])
     return True
 
