@@ -68,6 +68,8 @@ async def test_sales_withholding_on_invoice(client, session):
     assert (inv["tax"], inv["total"], inv["withheld"]) == (70.0, 1070.0, 150.0)
     snap = next(t for t in inv["line_items"][0]["taxes"] if t["code_id"] == irpf)
     assert (snap["category"], snap["amount"]) == ("withholding", 150.0)
+    from celerp.services.posting_readiness import used_groups
+    assert "sales_withholding" in await used_groups(session, auth["company_id"], {})
     issued = await roles(session, auth)
     assert _moved(before, issued) == {"receivable": 920.0, "tax_withheld_credit": 150.0,
                                       "sales_revenue": -1000.0, "tax_output": -70.0}
