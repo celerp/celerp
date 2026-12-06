@@ -12977,36 +12977,45 @@ class ReceiveReturnPayload(BaseModel):
     idempotency_key: str | None = None
 
 
-def _returned_lot_origin(ref: dict, quantity: float) -> dict:
+def _returned_lot_origin(ref: dict) -> dict:
     """What a lot a customer returned keeps of the sold lot it came back from: the sold lot
     itself (``returned_from``, so the goods trace back to the receipt that brought them in),
-    and the inventory account its value goes back to, or for consigned goods the consignment
-    (still the consignor's, on the payable the sale was costed against)."""
+    and the inventory account the sold lot was valued in (every part of a valued lot, even one
+    whose share of its cost is 0.00), or for consigned goods the consignment (still the
+    consignor's, on the payable the sale was costed against)."""
+    from celerp.services import auto_je
+
     came_from = {"returned_from": ref["id"]} if ref.get("id") else {}
     if not is_consigned(ref):
         return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
-                                if _shipped_unit_cost(ref) * quantity > 0 else {})}
+                                if auto_je.lot_cost_of_sale(ref) > 0 else {})}
     return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _shipped_unit_cost(lot: dict) -> float:
-    """What one unit of a sold lot cost as it shipped (auto_je.lot_cost_of_sale): the
-    cost a return of it comes back at, never what its stock left behind costs now."""
+def _returned_cost(lot: dict, before: float, quantity: float, currency: str) -> float:
+    """What ``quantity`` units of a sold lot cost coming back, ``before`` of its units back
+    already: their share of what the lot cost as it shipped (auto_je.lot_cost_of_sale),
+    up to the last of them less what the units before took (received_share), so the parts
+    of a lot that comes back in pieces sum to the cent to what its sale booked. Never what
+    its stock left behind costs now."""
     from celerp.services import auto_je
 
-    quantity = float(lot.get("quantity") or 0)
-    return auto_je.lot_cost_of_sale(lot) / quantity if quantity > 0 else float(lot.get("cost_price") or 0)
+    sold = float(lot.get("quantity") or 0)
+    if sold <= 0:
+        return to_stored_float(round_money(to_decimal(lot.get("cost_price") or 0) * to_decimal(quantity), currency))
+    return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity, sold, currency))
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
                         item_rows: list[Projection], item_by_id: dict[str, dict],
-                        ) -> list[tuple[ReturnReceivedItem, dict, float]]:
+                        ) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
     """Split a return on a credit note raised on invoice ``invoice_id`` over the lots the
     invoice shipped: the lot the item names when the invoice shipped it, else the shipped
     lots of its SKU, most recent first. Each takes at most what it shipped less what came
     back already on any credit note raised on the invoice (fulfill.returned_lots); a
-    return beyond that is refused with the numbers."""
+    return beyond that is refused with the numbers. Each part carries how many of its lot's
+    units came back before it, what its cost is netted against (_returned_cost)."""
     from celerp.services.fulfill import returned_lots
 
     shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, invoice_id)}
@@ -13018,19 +13027,19 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
         return sorted((lot for lot, flat in shipped.items() if str(flat.get("sku") or "").strip() == sku),
                       key=lambda lot: shipped[lot].get("created_at") or "", reverse=True)
 
-    def take(lots: list[str], qty: float) -> list[tuple[str, float]]:
+    def take(lots: list[str], qty: float) -> list[tuple[str, float, float]]:
         out = []
         for lot in lots:
             got = min(qty, left[lot])
             if got > 1e-9:
-                out.append((lot, got))
+                out.append((lot, got, sent[lot] - left[lot]))
                 left[lot] -= got
                 qty -= got
         return out
 
     for sold_from, sku, qty in (await returned_lots(session, company_id, [invoice_id])).get(invoice_id, []):
         take([sold_from] if sold_from in left else of_sku(sku), qty)
-    parts: list[tuple[ReturnReceivedItem, dict, float]] = []
+    parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     for it in items:
         lots = [it.item_id] if it.item_id in left else of_sku(it.sku)
         room = sum(left[lot] for lot in lots)
@@ -13038,7 +13047,7 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
             went = sum(sent[lot] for lot in lots)
             raise HTTPException(status_code=422, detail=(
                 t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')))
-        parts += [(it, shipped[lot], got) for lot, got in take(lots, it.quantity)]
+        parts += [(it, shipped[lot], got, before) for lot, got, before in take(lots, it.quantity)]
     return parts
 
 
@@ -13127,8 +13136,9 @@ async def receive_return(
     for it in payload.items:
         if it.quantity <= 0:
             raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
-    # Each part of the return: the item, the sold lot it comes back from, and how many.
-    parts: list[tuple[ReturnReceivedItem, dict, float]] = []
+    # Each part of the return: the item, the sold lot it comes back from, how many, and how
+    # many of that lot's units came back before.
+    parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     if invoice_found:
         parts = await _return_parts(session, company_id, original_doc_id, payload.items, item_rows, item_by_id)
     else:
@@ -13148,7 +13158,7 @@ async def receive_return(
                 ref = sold_map[it.sku][0]
             else:
                 ref = {}
-            parts.append((it, ref, it.quantity))
+            parts.append((it, ref, it.quantity, 0.0))
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
@@ -13170,7 +13180,8 @@ async def receive_return(
         "location_id", "location_name", "source_doc_id",
     })
 
-    for _ridx, (it, ref, quantity) in enumerate(parts):
+    currency = await auto_je.company_currency(session, company_id)
+    for _ridx, (it, ref, quantity, before) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku, {})
 
         # Collect any extra dynamic price keys from ref (e.g. wholesale_price, retail_price, vip_price, ...)
@@ -13178,6 +13189,7 @@ async def receive_return(
             "cost_price", "unit_price",
         )}
 
+        cost = _returned_cost(ref, before, quantity, currency)
         resolved_name = ref.get("name") or li_fallback.get("name") or ""
         resolved_sell_by = ref.get("sell_by") or li_fallback.get("sell_by") or ""
 
@@ -13198,7 +13210,8 @@ async def receive_return(
             "name": resolved_name,
             "quantity": quantity,
             "sell_by": resolved_sell_by,
-            "cost_price": _shipped_unit_cost(ref),
+            "cost_price": cost / quantity,
+            "cost_total": cost,
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
             "unit_price": float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
@@ -13212,7 +13225,7 @@ async def receive_return(
             "description": ref.get("description") or li_fallback.get("description") or "",
             # Returned goods go back onto the account the sold lot was valued in, and
             # consigned goods go back on consignment, owed to no one again.
-            **(_returned_lot_origin(ref, quantity) if ref else {}),
+            **(_returned_lot_origin(ref) if ref else {}),
             "category": ref.get("category") or li_fallback.get("category") or "",
             "attributes": ref.get("attributes") or li_fallback.get("attributes") or {},
             **extra_prices,

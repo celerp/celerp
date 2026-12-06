@@ -236,18 +236,41 @@ async def test_lots_returned_together_go_back_on_the_books_each_at_its_cost(clie
     cn = await _cn(client, auth, inv, [{"sku": sku, "lot": lot, "qty": 3}], finalize=False)
     await _ship(client, auth, inv, lot)
     assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
-    # Two lots of one unit come back on one return, each at a third of 1.00: each is on the
-    # books at 0.33, its cost to the cent, so the stock account carries 0.66, not 0.67.
+    # Two lots of one unit come back on one return, each at its share of the 1.00 the sale
+    # booked for three: the first two units take 0.67 of it, the last unit what is left.
     r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
         "items": [{"sku": sku, "quantity": 1, "item_id": lot}, {"sku": sku, "quantity": 1, "item_id": lot}],
         "idempotency_key": f"ret-{uuid.uuid4()}"})
     assert r.status_code == 200, r.text
     assert len(r.json()["received_items"]) == 2, r.text
-    assert await _net(session, auth, "1130-OB") == 0.66
+    assert await _net(session, auth, "1130-OB") == 0.67
     await assert_settled(client, session, auth)
     r = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
     assert r.status_code == 200, r.text
     assert await _net(session, auth, "1130-OB") == 0.0
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("qty,total,calls", [
+    (2, 0.01, [[1, 1]]), (3, 1.00, [[1, 1, 1]]), (2, 0.01, [[1], [1]])],
+    ids=["2x0.01-per-unit", "3x1.00-per-unit", "2x0.01-part-then-rest"])
+async def test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked(client, session, auth, qty, total, calls):
+    sku = f"RET-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, qty, total)
+    inv = await _invoice(client, auth, [(lot, sku, qty)])
+    cn = await _cn(client, auth, inv, [{"sku": sku, "lot": lot, "qty": qty}], finalize=False)
+    await _ship(client, auth, inv, lot)
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    assert await _net(session, auth, "5100") == total
+    # The lot comes back unit by unit, on one return or on several: its parts give back to
+    # the cent what its sale booked, and its stock is on the books at the lot's total again.
+    for call in calls:
+        r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+            "items": [{"sku": sku, "quantity": q, "item_id": lot} for q in call],
+            "idempotency_key": f"ret-{uuid.uuid4()}"})
+        assert r.status_code == 200, r.text
+    assert await _net(session, auth, "5100") == 0.0
+    assert await _net(session, auth, "1130-OB") == total
     await assert_settled(client, session, auth)
 
 
