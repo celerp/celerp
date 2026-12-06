@@ -33239,5 +33239,10 @@
     "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[hand_invoice]": 0.7622485803440213,
     "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[import]": 1.0856838491745293,
     "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[payout_and_mark]": 1.158150358358398,
-    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[woocommerce]": 0.3458716683089733
+    "tests/test_stripe_one_write.py::test_no_operation_writes_a_contact_but_the_one_contact_resolve[woocommerce]": 0.3458716683089733,
+    "tests/test_split_payment_import.py::test_a_reversal_of_a_delivered_refund_the_invoice_refuses_is_delivered_again[False]": 2.248142823111266,
+    "tests/test_split_payment_import.py::test_a_reversal_of_a_delivered_refund_the_invoice_refuses_is_delivered_again[True]": 1.696569869061932,
+    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[delivered_again]": 1.3803741140291095,
+    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_applies_elsewhere]": 1.326032889308408,
+    "tests/test_split_payment_import.py::test_a_reversal_the_invoice_refuses_waits_unacknowledged_and_blocks_giving_it_back_again[person_unapplies]": 1.3957834979519248
 }
