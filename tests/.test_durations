@@ -33241,5 +33241,14 @@
     "tests/test_tax_code_import.py::test_importer_code_matches_any_rate_version_whatever_today_is": 0.0059100191574543715,
     "tests/test_tax_code_import.py::test_migrated_document_charges_each_code_at_its_own_issue_date": 0.006182081764563918,
     "tests/test_tax_code_import.py::test_migrated_document_on_a_day_a_code_has_no_rate_is_refused_naming_it": 0.007416915148496628,
-    "tests/test_browser/test_l10n_c_update_card.py::test_update_card_text_for_a_held_update[chromium]": 0.5611416578758508
+    "tests/test_browser/test_l10n_c_update_card.py::test_update_card_text_for_a_held_update[chromium]": 0.5611416578758508,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[doc_taxes--1e+30]": 0.6148870482575148,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[doc_taxes-1e+300]": 0.11872169002890587,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[doc_taxes-1e+30]": 0.11112182890065014,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[taxes--1e+30]": 0.10469064814969897,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[taxes-1e+300]": 0.10221752128563821,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[taxes-1e+30]": 0.1023707848507911,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[unit_price--1e+30]": 0.11818608571775258,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[unit_price-1e+300]": 0.10324956406839192,
+    "tests/test_share.py::test_import_refuses_a_figure_past_any_real_amount[unit_price-1e+30]": 0.10675475094467402
 }
