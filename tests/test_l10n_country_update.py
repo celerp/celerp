@@ -242,6 +242,32 @@ async def test_localization_undo_keeps_later_edits(client, auth):
     assert reapplied["operation_id"] != applied["operation_id"]
 
 
+async def test_localization_undo_refuses_removing_a_code_in_use(client, auth):
+    """Undoing an update that added a code a draft line uses is refused like removing that code
+    from the list (409, the same words and the link to take it off first), and the list stays as
+    it is; once the draft no longer uses it, the undo goes through."""
+    from tax_money_support import doc, line
+    before = await _taxes(client, auth)
+    applied = await _apply_country(client, auth, "zzES")
+    added = next(row for row in await _taxes(client, auth) if row.get("id") == "zzes-iva-21")
+    assert added["name"] not in {row["name"] for row in before}
+    draft = await doc(client, auth, "invoice", [line(100.0, added["id"])])
+    listed = await _taxes(client, auth)
+    r = await client.post("/settings/taxes/localization/undo", headers=auth["headers"],
+                          json={"operation_id": applied["operation_id"]})
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "company.err_tax_in_use" and added["name"] in detail["message"], detail
+    assert "1 draft" in detail["message"], detail
+    assert await _taxes(client, auth) == listed
+    r = await client.delete(f"/docs/{draft}", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    r = await client.post("/settings/taxes/localization/undo", headers=auth["headers"],
+                          json={"operation_id": applied["operation_id"]})
+    assert r.status_code == 200, r.text
+    assert added["id"] not in {row.get("id") for row in await _taxes(client, auth)}
+
+
 async def test_localization_diff_adds_versions_and_category():
     from celerp.localization.apply import _diff
 

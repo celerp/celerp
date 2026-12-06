@@ -25,6 +25,7 @@ from celerp.db import get_session, sqlstate
 from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
 from celerp.localization import COUNTRY_CODE
+from celerp.localization.apply import refuse_removing_used_codes
 from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
 from celerp.localization.language import require_document_language
 from celerp.localization.subdivision import check_subdivision, line_tax_component
@@ -1782,7 +1783,7 @@ async def _save_tax_list(session: AsyncSession, company_id, user_id, side: str, 
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "company.err_tax_id_unknown", name=row["name"], id=row["id"], field="id"))
     await _require_tax_accounts(session, company_id, rows)
-    await _refuse_removing_used_codes(session, company_id, current, held - {row["id"] for row in rows})
+    await refuse_removing_used_codes(session, company_id, current, held - {row["id"] for row in rows})
     try:
         settings = with_taxes(dict(company.settings), side, rows)
     except TaxListRefused as exc:  # rows are valid codes already; the list as a whole may not be
@@ -1805,28 +1806,6 @@ async def _require_tax_accounts(session: AsyncSession, company_id, rows: list[di
         if account is None or not account["is_active"] or account["has_children"]:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "company.err_tax_account", name=row["name"], code=row[field], field=field))
-
-
-async def _refuse_removing_used_codes(session: AsyncSession, company_id, current: list[dict], removed: set) -> None:
-    """409 when a removed code is on an item's tax_codes or a draft line's taxes, naming both
-    counts and linking the item list filtered to the codes. Issued lines keep their own copy."""
-    if not removed:
-        return
-    from celerp.models.projections import Projection
-
-    items = (await session.execute(select(Projection.state).where(
-        Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
-    drafts = (await session.execute(select(Projection.state).where(
-        Projection.company_id == company_id, Projection.entity_type.in_(("doc", "list")),
-        Projection.state["status"].as_string() == "draft"))).scalars().all()
-    item_count = sum(1 for state in items if removed & set(state.get("tax_codes") or []))
-    draft_count = sum(1 for state in drafts if any(
-        tax.get("code_id") in removed for line in state.get("line_items") or [] for tax in line.get("taxes") or []))
-    if item_count or draft_count:
-        ids = sorted(removed)
-        raise HTTPException(status_code=409, detail=catalog_refusal(
-            "company.err_tax_in_use", names=", ".join(row["name"] for row in current if row.get("id") in removed),
-            items=item_count, drafts=draft_count, url=f"/inventory?tax_codes={','.join(ids)}&status=all"))
 
 
 @router.get("/me/taxes", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True}, summary="List the company's sales tax rates.")

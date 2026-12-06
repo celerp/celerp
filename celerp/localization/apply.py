@@ -23,6 +23,7 @@ from celerp.events.engine import emit_event, find_event_by_idempotency, refuse_o
 from celerp.localization.rate_review import moved
 from celerp.localization.taxcodes import TaxListRefused, TaxVersion
 from celerp.models.ledger import LedgerEntry
+from celerp.models.projections import Projection
 from celerp.services.account_roles import map_tax_roles
 from celerp.tax_regimes import get_regime, tax_country, tax_name_key, with_taxes
 
@@ -134,13 +135,35 @@ async def apply(session, company, user_id, binding: str, idempotency_key: str) -
     return operation_id
 
 
+async def refuse_removing_used_codes(session, company_id, current: list[dict], removed: set) -> None:
+    """409 when a removed code is on an item's tax_codes or a draft line's taxes, naming both
+    counts and linking the item list filtered to the codes. Issued lines keep their own copy."""
+    if not removed:
+        return
+    items = (await session.execute(select(Projection.state).where(
+        Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
+    drafts = (await session.execute(select(Projection.state).where(
+        Projection.company_id == company_id, Projection.entity_type.in_(("doc", "list")),
+        Projection.state["status"].as_string() == "draft"))).scalars().all()
+    item_count = sum(1 for state in items if removed & set(state.get("tax_codes") or []))
+    draft_count = sum(1 for state in drafts if any(
+        tax.get("code_id") in removed for line in state.get("line_items") or [] for tax in line.get("taxes") or []))
+    if item_count or draft_count:
+        ids = sorted(removed)
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "company.err_tax_in_use", names=", ".join(row["name"] for row in current if row.get("id") in removed),
+            items=item_count, drafts=draft_count, url=f"/inventory?tax_codes={','.join(ids)}&status=all"))
+
+
 def _rows(value) -> dict[str, dict]:
     return {tax_name_key(row.get("name")): row for row in value or []}
 
 
 async def undo(session, company, user_id, operation_id: str) -> list[dict]:
     """Put back what operation ``operation_id`` changed wherever it still stands as the operation
-    left it; returns the codes kept because they were edited since (``[{"name"}]``)."""
+    left it; returns the codes kept because they were edited since (``[{"name"}]``). Refused
+    (409) like any removal while a code it would take off the list is on an item or a draft line
+    (refuse_removing_used_codes)."""
     target = await operation(session, company.id, operation_id)
     if target is None:
         raise HTTPException(status_code=404, detail=catalog_refusal("localization.no_operation"))
@@ -161,6 +184,9 @@ async def undo(session, company, user_id, operation_id: str) -> list[dict]:
         elif name in old:
             taxes.append(old[name])
     # A list the operation started from unset goes back to unset once nothing is left in it.
+    current = settings.get("taxes") or []
+    await refuse_removing_used_codes(session, company.id, current, {row["id"] for row in current if row.get("id")}
+                                     - {row.get("id") for row in taxes})
     after = {"taxes": None if was["taxes"] is None and not taxes else taxes,
              "localization": was["localization"] if settings.get("localization") == left["localization"]
              else settings.get("localization")}
