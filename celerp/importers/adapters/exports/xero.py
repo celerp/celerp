@@ -421,8 +421,12 @@ def _items(book: Book, snapshot: dict) -> None:
 
 
 def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
-    ref = row.child("Contact")
-    name = contacts.get(ref.text("ContactID")) or ref.text("Name") or ref.id("ContactID")
+    """The name of the contact *row* names, by its ContactID among the contacts read. Xero lists
+    every contact, archived ones too (READ_PARAMS), so one the read lacks moved between pages
+    while the list was read: refused naming *row*, never carried under the name *row* quotes."""
+    name = contacts.get(row.child("Contact").id("ContactID"))
+    if name is None:
+        raise row.fail("Contact")
     book.contact(name)
     return name
 
@@ -588,7 +592,8 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
     """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
     prepayment: the bank line at the payment's rate, the customer or supplier line at the
     record's, the difference a realised currency gain or loss. A refund of an overpayment or
-    prepayment is read as _credit says. Returns what was refunded of each credit note, by its key."""
+    prepayment is read as _credit says, and one of an invoice, bill or credit note the read lacks
+    is refused naming the payment. Returns what was refunded of each credit note, by its key."""
     refunds: dict[str, Decimal] = {}
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
@@ -606,7 +611,9 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
             party, record, kind = book.party_account("invoice" if sales else "bill"), credit.row, f"{field} Refund"
         else:
             doc, record = docs.get(row.child(field).text(f"{field}ID"), (None, None))
-            if doc is None or doc.status != "posted":
+            if doc is None:
+                raise row.fail(field)  # paid to a document the read missed: never dropped with its money
+            if doc.status != "posted":
                 continue
             sales, refund, currency, contact, number = (doc.sales, doc.doc_type in ("credit_note", "debit_note"),
                                                         doc.currency, doc.contact, doc.number)

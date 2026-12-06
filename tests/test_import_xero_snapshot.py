@@ -1815,6 +1815,28 @@ def test_xero_invoice_missing_from_the_read_is_refused_not_adjusted(tmp_path):
     assert Decimal(xero) - Decimal(read) == Decimal(str(invoice["Total"])), refused
 
 
+def _named_record(payload: dict, resource: str, field: str, missed_id: str) -> int:
+    """The 1-based position among *resource*'s records of the first one whose *field* names *missed_id*."""
+    rows = [r for p in payload["pages"][resource] for r in p["body"][resource]]
+    return next(n for n, r in enumerate(rows, 1) if (r.get(field) or {}).get(f"{field}ID") == missed_id)
+
+
+@pytest.mark.parametrize("missed, field, by", [("Contacts", "Contact", "Invoices"), ("Invoices", "Invoice", "Payments")],
+                         ids=["contact-named-by-an-invoice", "invoice-named-by-a-payment"])
+def test_a_record_the_read_missed_that_another_names_is_refused_naming_that_one(tmp_path, missed, field, by):
+    """A record the read missed (it moved between pages) is still named by the records that point
+    to it: an invoice names its contact, a payment its invoice. Xero lists every one of them, so
+    the read is refused naming the record that points to the missing one, never carried under the
+    name the pointer quotes or dropped with the payment, the money then left to the adjustment."""
+    from celerp.importers.adapters.exports.xero import FIELD, NO_ACTIVITY, RECORD_IDS
+    payload = build.snapshot(build.simulate(transfers=False))
+    pointers = [r for p in payload["pages"][by] for r in p["body"][by] if r.get("Status") not in NO_ACTIVITY]
+    target = pointers[len(pointers) // 2][field][f"{field}ID"]
+    index = _named_record(payload, by, field, target)
+    refused = _refused(tmp_path, _without_record(payload, missed, lambda r: r[RECORD_IDS[missed]] == target))
+    assert refused == t(FIELD, resource=by, index=index, field=field), refused
+
+
 def test_xero_revaluation_of_receivables_is_adjusted_not_refused(tmp_path):
     """A revaluation Xero keeps on the receivable account but does not list moves a currency
     gains account the same day, so it is carried by the adjustment, not taken for a missed record."""
@@ -1992,28 +2014,33 @@ def test_xero_snapshot_reads_without_a_base_rate_or_due_date(tmp_path, books):
     assert {d.due for d in bare.documents.values()} == {None}
 
 
-def test_xero_snapshot_document_without_a_number_or_listed_contact_and_item(tmp_path, books):
-    """An invoice with no number reads by its Xero id, its contact missing from the contact list
-    is added as an unlisted customer, a bank transaction's missing contact is added as unlisted,
-    and an item code missing from the item list is added from its line."""
+def test_xero_snapshot_document_without_a_number_or_listed_item(tmp_path, books):
+    """An invoice with no number reads by its Xero id, and an item code missing from the item list
+    is added from its line."""
     from celerp.importers.adapters.exports.xero import document_key, read_xero
     payload = build.snapshot(books)
     row = next(r for r in payload["pages"]["Invoices"][0]["body"]["Invoices"]
                if r["Status"] != "DELETED" and r["LineItems"])
     row.pop("InvoiceNumber", None)
-    row["Contact"] = {"ContactID": "walk-in-id", "Name": "Walk-in Buyer"}
     row["LineItems"][0]["ItemCode"] = "LOOSE-1"
     row["LineItems"][0]["Description"] = "Loose part"
-    spent = next(r for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"] if r.get("Contact"))
-    spent["Contact"] = {"ContactID": "counter-id", "Name": "Counter Sale"}
     book = read_xero(_artifacts(tmp_path, payload))
     doc = book.documents[document_key("Invoices", row["InvoiceID"])]
-    assert (doc.number, doc.contact) == (row["InvoiceID"], "Walk-in Buyer")
-    walk_in = book.contacts["Walk-in Buyer"]
-    assert (walk_in.listed, walk_in.roles) == (False, {"customer"})
-    assert {name for name, c in book.contacts.items() if not c.listed} == {"Walk-in Buyer", "Counter Sale"}
+    assert doc.number == row["InvoiceID"]
     assert (book.items["LOOSE-1"].name, book.items["LOOSE-1"].price) == ("Loose part", None)
     assert doc.lines[0].item == "LOOSE-1"
+
+
+@pytest.mark.parametrize("resource", ["Invoices", "BankTransactions"])
+def test_xero_record_naming_a_contact_the_read_lacks_is_refused(tmp_path, books, resource):
+    """Xero lists every contact, archived ones too, so a record naming a contact the read does not
+    hold is refused naming that record, never imported under the name it quotes."""
+    from celerp.importers.adapters.exports.xero import FIELD
+    payload = build.snapshot(books)
+    rows = payload["pages"][resource][0]["body"][resource]
+    index, row = next((n, r) for n, r in enumerate(rows, 1) if r["Status"] != "DELETED" and r.get("Contact"))
+    row["Contact"] = {"ContactID": "walk-in-id", "Name": "Walk-in Buyer"}
+    assert _refused(tmp_path, payload) == t(FIELD, resource=resource, index=index, field="Contact")
 
 
 def test_xero_snapshot_rate_too_small_to_convert_refused(tmp_path, books):
