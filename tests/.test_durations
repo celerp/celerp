@@ -32989,5 +32989,7 @@
     "tests/test_credit_and_return_bounds.py::test_lots_returned_together_go_back_on_the_books_each_at_its_cost": 0.8138737580738962,
     "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[2x0.01-part-then-rest]": 3.309049075935036,
     "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[2x0.01-per-unit]": 1.3311323588714004,
-    "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[3x1.00-per-unit]": 1.692625243915245
+    "tests/test_credit_and_return_bounds.py::test_a_lot_taken_back_in_parts_gives_back_what_its_sale_booked[3x1.00-per-unit]": 1.692625243915245,
+    "tests/test_inventory_result_aggregates.py::test_weight_totals_count_a_weight_kept_in_another_unit_as_its_row_shows": 0.027926175855100155,
+    "tests/test_weight_sold_net_weight.py::test_a_weight_kept_in_another_weight_unit_exports_as_stored": 0.6795145871583372
 }

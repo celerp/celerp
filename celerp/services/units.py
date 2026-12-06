@@ -165,6 +165,15 @@ def net_weight_in_other_unit(item: dict, unit_map: dict[str, dict]) -> bool:
             and weight_unit != sell_by and item.get("weight") not in (None, ""))
 
 
+def shown_net_weight(item: dict, unit_map: dict[str, dict]) -> tuple:
+    """The (net weight, weight unit) every reader shows for an item: item_net_weight's, except
+    that a weight held in another weight unit (net_weight_in_other_unit) is a measurement of
+    its own and is shown as stored."""
+    if net_weight_in_other_unit(item, unit_map):
+        return item.get("weight"), item.get("weight_unit")
+    return item_net_weight(item, unit_map)
+
+
 def quantity_in_unit(item: dict, unit: str, unit_map: dict[str, dict]):
     """The item's net weight (item_net_weight) when it is held in ``unit``, else None: a
     weight is never read in another unit, since units carry no conversion between them."""

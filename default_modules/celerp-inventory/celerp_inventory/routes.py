@@ -107,7 +107,7 @@ from celerp.services.pricing import (
 )
 from ui.components.table import display_unit
 from ui.i18n import category_label, field_label, item_status_label, price_list_label, t
-from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_in_other_unit, net_weight_refusal, quantity_in_unit, settings_units, LANDED_COST_KINDS
+from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, quantity_in_unit, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import round_basis, round_money, round_rate, to_decimal, to_stored_float
@@ -297,11 +297,11 @@ def flatten_item(state: dict, entity_id: str, location_id: str | None = None, lo
         flat.pop("cost_price", None)
     else:
         flat["cost_price"] = unit
-    # The net weight every reader shows (units.item_net_weight): sold by a weight unit, it is the
-    # quantity in that unit, whatever an older release left in the stored weight fields. A weight
-    # held in another weight unit is a measurement of its own and is shown as stored.
-    if unit_map is not None and is_weight_unit(flat.get("sell_by"), unit_map) and not net_weight_in_other_unit(flat, unit_map):
-        flat["weight"], flat["weight_unit"] = item_net_weight(flat, unit_map)
+    # The net weight every reader shows (units.shown_net_weight): sold by a weight unit, it is the
+    # quantity in that unit, whatever an older release left in the stored weight fields, unless
+    # the item keeps a weight in another weight unit.
+    if unit_map is not None and is_weight_unit(flat.get("sell_by"), unit_map):
+        flat["weight"], flat["weight_unit"] = shown_net_weight(flat, unit_map)
     if price_config is not None:
         inject_derived_prices(flat, *price_config)
     return flat
@@ -1214,8 +1214,8 @@ def result_aggregates(
         if qty is not None:
             unit = str(r.get("sell_by") or "")
             quantity_by_unit[unit] = quantity_by_unit.get(unit, Decimal(0)) + to_decimal(qty)
-        # The net weight each row shows (a weight-sold item's quantity in its sell unit).
-        raw_weight, weight_unit = item_net_weight(r, unit_map)
+        # The net weight each row shows (units.shown_net_weight, as flatten_item reads it).
+        raw_weight, weight_unit = shown_net_weight(r, unit_map)
         weight = coerce_price(raw_weight)
         if weight is not None:
             unit = str(weight_unit or "")
@@ -4550,12 +4550,10 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
 
     # Validate units: merging sums quantities (in the sell unit) and weights (in their weight
     # unit), so the sources must agree on both - you cannot add grams to carats. Each source's
-    # weight is the one its item page shows (item_net_weight), never a stale stored unit, or the
-    # weight it keeps in another weight unit than its sell unit (net_weight_in_other_unit), which
-    # the merged lot keeps summed in that unit.
+    # weight is the one its item page shows (shown_net_weight), never a stale stored unit; a
+    # weight kept in another weight unit than its sell unit is summed in that unit.
     unit_map = build_unit_map(settings_units(settings))
-    net_weights = [(p.state.get("weight"), p.state.get("weight_unit")) if net_weight_in_other_unit(p.state, unit_map)
-                   else item_net_weight(p.state, unit_map) for p in source_projections]
+    net_weights = [shown_net_weight(p.state, unit_map) for p in source_projections]
     sell_units = {str(p.state.get("sell_by") or "").strip() for p in source_projections}
     sell_units.discard("")
     if len(sell_units) > 1:
@@ -5507,10 +5505,11 @@ async def export_items_csv(
                     row[total_key] = to_stored_float(round_money(
                         to_decimal(row[price_col]) * to_decimal(row.get("quantity") or 0), currency))
             # The measure the sell unit already IS derives from quantity: the stored companion
-            # field is absent on fresh items and can go stale after sales. Matches the table.
+            # field is absent on fresh items and can go stale after sales. Matches the table
+            # (shown_net_weight), so a weight kept in another weight unit exports as stored.
             sell_by = row.get("sell_by")
             if is_weight_unit(sell_by, unit_map):
-                weight, row["weight_unit"] = item_net_weight(row, unit_map)
+                weight, row["weight_unit"] = shown_net_weight(row, unit_map)
                 row["weight"] = "" if weight is None else weight
             elif is_pieces_unit(sell_by, unit_map):
                 row["pieces"] = row.get("quantity", "")

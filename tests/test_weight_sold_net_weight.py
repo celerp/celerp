@@ -243,6 +243,24 @@ async def test_a_weight_stored_in_another_weight_unit_is_named_never_relabelled(
     assert len(await _repair_notices(session, auth)) == 2
 
 
+
+async def test_a_weight_kept_in_another_weight_unit_exports_as_stored(client, auth, session):
+    """The CSV export writes the weight the list shows: 2 gram kept on an item sold by the carat
+    exports as 2 gram, never as 2 carat a re-import would write over the recorded weight."""
+    import csv
+    import io
+
+    item = await _create(client, auth, "SYNCED-CSV", 2, "carat")
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], item))
+    row.state = {**row.state, "weight": 2, "weight_unit": "gram"}
+    await session.commit()
+    r = await client.get("/items/export/csv", headers=auth["headers"],
+                         params={"cols": "sku,sell_by,quantity,weight,weight_unit", "q": "SYNCED-CSV"})
+    assert r.status_code == 200, r.text
+    [exported] = list(csv.DictReader(io.StringIO(r.text)))
+    assert (exported["sell_by"], float(exported["weight"]), exported["weight_unit"]) == ("carat", 2.0, "gram")
+
 async def _marker(session):
     from celerp.migrations._data_reconcile import get_meta
     from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
