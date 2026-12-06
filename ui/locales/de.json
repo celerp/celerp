@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} ist keine Quellensteuer und kann daher nicht von einer Zahlung einbehalten werden.",
   "documents.err_withheld_on_document": "{name} ist auf diesem Dokument bereits einbehalten. Erfassen Sie die Zahlung ohne sie.",
   "documents.err_withheld_amount_positive": "Der für {name} einbehaltene Betrag muss größer als null sein.",
+  "documents.err_withheld_zero_rate": "{name} liegt am Zahlungsdatum bei 0 %, daher kann darunter nichts einbehalten werden. Entfernen Sie den Code aus der Zahlung oder geben Sie ihm in den Steuereinstellungen einen Satz für dieses Datum.",
   "documents.err_withheld_too_much": "Die Zahlung ({amount}) und die einbehaltene Steuer ({withheld}) begleichen {gross}, mehr als noch offen ist ({outstanding}). Senken Sie sie auf insgesamt höchstens {outstanding}.",
   "documents.err_withheld_certificate": "Hängen Sie die Bescheinigung zuerst an dieses Dokument an und wählen Sie sie dann für die Zahlung aus.",
   "documents.withheld": "Einbehalten",

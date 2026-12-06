@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} ليست ضريبة استقطاع، لذلك لا يمكن استقطاعها من دفعة.",
   "documents.err_withheld_on_document": "{name} مستقطعة بالفعل في هذا المستند. سجّل الدفعة بدونها.",
   "documents.err_withheld_amount_positive": "يجب أن يكون المبلغ المستقطع لـ {name} أكبر من صفر.",
+  "documents.err_withheld_zero_rate": "{name} بنسبة 0% في تاريخ الدفع، لذا لا يمكن استقطاع أي مبلغ بموجبه. أزله من الدفعة، أو حدد للرمز نسبة لذلك التاريخ في إعدادات الضرائب.",
   "documents.err_withheld_too_much": "الدفعة ({amount}) والضريبة المستقطعة ({withheld}) تسددان {gross}، وهو أكثر من المبلغ المتبقي ({outstanding}). خفّض مجموعهما إلى {outstanding} أو أقل.",
   "documents.err_withheld_certificate": "أرفق الشهادة بهذا المستند أولاً، ثم اخترها للدفعة.",
   "documents.withheld": "المستقطع",

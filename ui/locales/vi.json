@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} không phải là thuế khấu trừ nên không thể khấu trừ từ khoản thanh toán.",
   "documents.err_withheld_on_document": "{name} đã được khấu trừ trên chứng từ này. Hãy ghi nhận khoản thanh toán mà không có nó.",
   "documents.err_withheld_amount_positive": "Số tiền khấu trừ cho {name} phải lớn hơn không.",
+  "documents.err_withheld_zero_rate": "{name} có thuế suất 0% vào ngày thanh toán nên không thể khấu trừ khoản nào theo mã này. Hãy bỏ mã khỏi khoản thanh toán, hoặc đặt thuế suất cho mã vào ngày đó trong cài đặt thuế.",
   "documents.err_withheld_too_much": "Khoản thanh toán ({amount}) và thuế khấu trừ ({withheld}) tất toán {gross}, nhiều hơn số còn nợ ({outstanding}). Hãy giảm tổng xuống {outstanding} hoặc ít hơn.",
   "documents.err_withheld_certificate": "Hãy đính kèm chứng từ khấu trừ vào chứng từ này trước, rồi chọn nó cho khoản thanh toán.",
   "documents.withheld": "Đã khấu trừ",

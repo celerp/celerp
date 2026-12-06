@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} n'est pas une retenue à la source, elle ne peut donc pas être retenue sur un paiement.",
   "documents.err_withheld_on_document": "{name} est déjà retenue sur ce document. Enregistrez le paiement sans elle.",
   "documents.err_withheld_amount_positive": "Le montant retenu pour {name} doit être supérieur à zéro.",
+  "documents.err_withheld_zero_rate": "{name} est à 0 % à la date du paiement : rien ne peut être retenu à ce titre. Retirez-le du paiement ou donnez au code un taux pour cette date dans les paramètres de taxes.",
   "documents.err_withheld_too_much": "Le paiement ({amount}) et la taxe retenue ({withheld}) règlent {gross}, plus que le montant encore dû ({outstanding}). Ramenez-les à {outstanding} ou moins au total.",
   "documents.err_withheld_certificate": "Joignez d'abord le certificat à ce document, puis choisissez-le pour le paiement.",
   "documents.withheld": "Retenu",

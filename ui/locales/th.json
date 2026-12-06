@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} ไม่ใช่ภาษีหัก ณ ที่จ่าย จึงหักจากการชำระเงินไม่ได้",
   "documents.err_withheld_on_document": "{name} ถูกหักไว้ในเอกสารนี้แล้ว บันทึกการชำระเงินโดยไม่ต้องหักอีก",
   "documents.err_withheld_amount_positive": "จำนวนที่หักไว้สำหรับ {name} ต้องมากกว่าศูนย์",
+  "documents.err_withheld_zero_rate": "{name} มีอัตรา 0% ในวันที่ชำระเงิน จึงหักภาษี ณ ที่จ่ายภายใต้รหัสนี้ไม่ได้ ให้นำออกจากการชำระเงิน หรือกำหนดอัตราของรหัสสำหรับวันที่นั้นในการตั้งค่าภาษี",
   "documents.err_withheld_too_much": "การชำระเงิน ({amount}) และภาษีที่หักไว้ ({withheld}) รวมเป็น {gross} ซึ่งมากกว่ายอดที่ยังค้างอยู่ ({outstanding}) ลดยอดรวมลงให้ไม่เกิน {outstanding}",
   "documents.err_withheld_certificate": "แนบหนังสือรับรองกับเอกสารนี้ก่อน แล้วเลือกหนังสือนั้นสำหรับการชำระเงิน",
   "documents.withheld": "หัก ณ ที่จ่าย",

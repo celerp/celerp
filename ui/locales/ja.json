@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} は源泉徴収税ではないため、支払いから差し引けません。",
   "documents.err_withheld_on_document": "{name} はこの書類ですでに源泉徴収されています。差し引かずに支払いを記録してください。",
   "documents.err_withheld_amount_positive": "{name} の源泉徴収額はゼロより大きくする必要があります。",
+  "documents.err_withheld_zero_rate": "{name} は支払日の税率が 0% のため、このコードでは何も源泉徴収できません。支払いから外すか、税設定でその日付の税率をコードに設定してください。",
   "documents.err_withheld_too_much": "支払額 ({amount}) と源泉徴収税 ({withheld}) で {gross} を精算しますが、未払残高 ({outstanding}) を超えています。合計を {outstanding} 以下にしてください。",
   "documents.err_withheld_certificate": "先にこの書類に証明書を添付し、支払いでその証明書を選択してください。",
   "documents.withheld": "源泉徴収",

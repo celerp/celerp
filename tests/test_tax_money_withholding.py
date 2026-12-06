@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """Withholding tax: a share of what is owed that the payer keeps back and pays to the tax
-authority instead. Rates are positive and the code's category gives the direction. A code
-withheld on the document itself (an invoice, bill or supplier note) stores the withheld amount,
-so the document still totals goods plus tax while the amount payable is the total less the
-withheld share; a code withheld at payment is recorded with the payment, which then settles the
-gross. Each withheld amount keeps what a certificate needs: party, tax id on the period date,
-base, rate, nature code, period and the certificate file."""
+authority instead. Rates are never negative (a 0% code withholds nothing) and the code's
+category gives the direction. A code withheld on the document itself (an invoice, bill or
+supplier note) stores the withheld amount, so the document still totals goods plus tax while the
+amount payable is the total less the withheld share; a code withheld at payment is recorded with
+the payment, which then settles the gross. Each withheld amount keeps what a certificate needs:
+party, tax id on the period date, base, rate, nature code, period and the certificate file."""
 from __future__ import annotations
 
 import re
@@ -273,3 +273,19 @@ async def test_supplier_credit_note_settles_bill_by_amount_due(client, session):
     moved = _moved(before, await roles(session, auth))
     assert (moved["payable"], moved["tax_withheld_payable"], moved["tax_input"]) == (208.0, 6.0, -14.0)
     assert (await get(client, auth, bill["id"]))["amount_outstanding"] == 832.0
+
+
+async def test_withheld_at_payment_under_a_zero_rate_code_refused(client, session):
+    """A withholding code at 0% that day withholds nothing, so a payment that withholds an amount
+    under it is refused (422) naming the code and the way out, and posts nothing; it is never a
+    server error."""
+    auth = await company(session)
+    saved = await codes(client, auth, [code("VAT", 7, "sales"), _wht("EWT 0", 0, "sales", "payment")])
+    inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(1000.0, saved["VAT"]["id"])]))
+    before = await roles(session, auth)
+    r = await pay(client, auth, inv["id"], 1050.0, [{"code_id": saved["EWT 0"]["id"], "amount": 20.0}])
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "documents.err_withheld_zero_rate" and "EWT 0" in detail["message"], detail
+    assert await roles(session, auth) == before
+    assert not (await get(client, auth, inv["id"])).get("payments")

@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} non è una ritenuta, quindi non può essere trattenuta da un pagamento.",
   "documents.err_withheld_on_document": "{name} è già trattenuta su questo documento. Registra il pagamento senza di essa.",
   "documents.err_withheld_amount_positive": "L'importo trattenuto per {name} deve essere maggiore di zero.",
+  "documents.err_withheld_zero_rate": "{name} è allo 0% alla data del pagamento, quindi non si può trattenere nulla con questo codice. Rimuovilo dal pagamento o assegna al codice un'aliquota per quella data nelle impostazioni fiscali.",
   "documents.err_withheld_too_much": "Il pagamento ({amount}) e l'imposta trattenuta ({withheld}) saldano {gross}, più di quanto resta da pagare ({outstanding}). Riducili a {outstanding} o meno in totale.",
   "documents.err_withheld_certificate": "Allega prima il certificato a questo documento, poi sceglilo per il pagamento.",
   "documents.withheld": "Trattenuto",

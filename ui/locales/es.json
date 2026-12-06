@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} no es un impuesto de retención, así que no se puede retener de un pago.",
   "documents.err_withheld_on_document": "{name} ya está retenido en este documento. Registre el pago sin él.",
   "documents.err_withheld_amount_positive": "El importe retenido de {name} debe ser mayor que cero.",
+  "documents.err_withheld_zero_rate": "{name} está al 0 % en la fecha del pago, así que no se puede retener nada con él. Quítelo del pago o asigne al código una tasa para esa fecha en la configuración de impuestos.",
   "documents.err_withheld_too_much": "El pago ({amount}) y el impuesto retenido ({withheld}) liquidan {gross}, más de lo que aún se debe ({outstanding}). Redúzcalos a {outstanding} o menos en total.",
   "documents.err_withheld_certificate": "Adjunte primero el certificado a este documento y luego elíjalo para el pago.",
   "documents.withheld": "Retenido",

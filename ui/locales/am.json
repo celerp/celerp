@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} ተቀናሽ ግብር አይደለም፣ ስለዚህ ከክፍያ ሊቀነስ አይችልም።",
   "documents.err_withheld_on_document": "{name} በዚህ ሰነድ ላይ አስቀድሞ ተቀንሷል። ክፍያውን ያለ እሱ ይመዝግቡ።",
   "documents.err_withheld_amount_positive": "ለ{name} የተቀነሰው መጠን ከዜሮ በላይ መሆን አለበት።",
+  "documents.err_withheld_zero_rate": "{name} በክፍያው ቀን 0% ነው፤ ስለዚህ በእሱ ስር ምንም ሊቀነስ አይችልም። ከክፍያው ያስወግዱት፣ ወይም በግብር ቅንብሮች ውስጥ ለዚያ ቀን ለኮዱ መጠን ይስጡት።",
   "documents.err_withheld_too_much": "ክፍያው ({amount}) እና የተቀነሰው ግብር ({withheld}) {gross} ይከፍላሉ፣ ይህም ከቀረው ዕዳ ({outstanding}) ይበልጣል። ድምራቸውን ወደ {outstanding} ወይም ከዚያ በታች ይቀንሱ።",
   "documents.err_withheld_certificate": "መጀመሪያ የምስክር ወረቀቱን ከዚህ ሰነድ ጋር ያያይዙ፣ ከዚያ ለክፍያው ይምረጡት።",
   "documents.withheld": "የተቀነሰ",

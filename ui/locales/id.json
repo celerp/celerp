@@ -4589,6 +4589,7 @@
   "documents.err_withheld_not_withholding": "{name} bukan pajak potongan, jadi tidak dapat dipotong dari pembayaran.",
   "documents.err_withheld_on_document": "{name} sudah dipotong pada dokumen ini. Catat pembayaran tanpa potongan itu.",
   "documents.err_withheld_amount_positive": "Jumlah yang dipotong untuk {name} harus lebih dari nol.",
+  "documents.err_withheld_zero_rate": "{name} bertarif 0% pada tanggal pembayaran, jadi tidak ada yang dapat dipotong dengannya. Hapus dari pembayaran, atau beri kode itu tarif untuk tanggal tersebut di pengaturan pajak.",
   "documents.err_withheld_too_much": "Pembayaran ({amount}) dan pajak yang dipotong ({withheld}) melunasi {gross}, lebih dari sisa yang masih terutang ({outstanding}). Kurangi totalnya menjadi {outstanding} atau kurang.",
   "documents.err_withheld_certificate": "Lampirkan bukti potong ke dokumen ini terlebih dahulu, lalu pilih untuk pembayaran.",
   "documents.withheld": "Dipotong",

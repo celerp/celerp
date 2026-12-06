@@ -213,8 +213,9 @@ def payment_withheld(doc_state: dict, entries: list[dict], day, settings: dict) 
     the rate gives it), report tags and certificate file, at the document's currency precision.
     Refused (422): a document that is not an invoice or bill, a code the document's tax list
     does not hold or with no rate that day, a code that is not withholding or is withheld on the
-    document already, an amount not above zero, and a certificate that is not one of the
-    document's files. Whether cash and withheld together fit what is owed is the caller's."""
+    document already, an amount not above zero, a certificate that is not one of the
+    document's files, and any amount under a code at 0% that day (it withholds nothing). Whether
+    cash and withheld together fit what is owed is the caller's."""
     from celerp.tax_regimes import doc_side
     doc_type = doc_state.get("doc_type")
     if doc_type not in WITHHOLDING_PAYMENT_DOC_TYPES:
@@ -236,6 +237,9 @@ def payment_withheld(doc_state: dict, entries: list[dict], day, settings: dict) 
         if amount <= 0:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "documents.err_withheld_amount_positive", name=tax["code"]))
+        if not tax["rate"]:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_withheld_zero_rate", name=tax["code"]))
         certificate = entry.get("certificate_file_id")
         if certificate is not None and certificate not in files:
             raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_withheld_certificate"))
