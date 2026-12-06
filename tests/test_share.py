@@ -791,7 +791,24 @@ async def test_import_refuses_a_tax_it_cannot_read_naming_it(client: AsyncClient
     assert refusal_text(r.json()["detail"]) == t("documents.err_tax_unreadable_shared", tax="Levy 5%")
 
 
-_HALF_10 = {"code": "Half10", "rate": 10.0, "amount": 5.0, "order": 0, "is_compound": False, "label": "",
+@pytest.mark.asyncio
+@pytest.mark.parametrize("figure", [1e30, 1e300, -1e30])
+@pytest.mark.parametrize("where", ["doc_taxes", "taxes", "unit_price"])
+async def test_import_refuses_a_figure_past_any_real_amount(client: AsyncClient, where, figure):
+    """A bundle figure past the money limit is refused as an invalid number, never a server error."""
+    tok = await _token(client)
+    line = {"description": "S", "quantity": 1, "unit_price": 100.0}
+    doc = {"doc_type": "invoice", "currency": "USD", "line_items": [line]}
+    if where == "unit_price":
+        line["unit_price"] = figure
+    else:
+        (doc if where == "doc_taxes" else line)[where] = [{**_VAT_7, "rate": figure}]
+    r = await _import(client, tok, doc)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("documents.err_share_bad_number")
+
+
+_HALF_10 ={"code": "Half10", "rate": 10.0, "amount": 5.0, "order": 0, "is_compound": False, "label": "",
             "base_fraction": 0.5}
 
 

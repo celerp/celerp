@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
+from decimal import Decimal
 import re
 import secrets
 import uuid as _uuid
@@ -42,6 +42,7 @@ from celerp.downloads import content_disposition
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.models.share import DocShareToken, is_active as share_is_active
+from celerp.schemas.numbers import within_money_limit
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.money import document_line_amount, round_money, to_decimal, to_stored_float
@@ -144,11 +145,13 @@ async def _read_body_capped(request: Request, limit: int) -> bytes:
 
 
 def _num(v) -> float:
+    """A bundle number; one that is not finite or is past the money limit (within_money_limit)
+    is refused, so no figure of a shared document reaches a computation it cannot be held in."""
     try:
         f = float(v)
     except (TypeError, ValueError):
         return 0.0
-    if not math.isfinite(f):
+    if not within_money_limit(Decimal(f)):
         raise HTTPException(status_code=422, detail=t("documents.err_share_bad_number"))
     return f
 
