@@ -1394,10 +1394,12 @@ def _reopened_toast(answer) -> dict:
 def _action_error(msg: str | dict | APIError, *, persist: bool = False, action: dict | list[dict] | None = None,
                   **triggers):
     """Fire a toast popup for action errors and restore any open editable cell to display mode.
-    An APIError shows as its refusal, so a refusal resolved on another page links to it.
+    An APIError shows as its refusal, so a refusal resolved on another page links to it; an ended
+    session is raised again (raise_if_signed_out) so it goes to sign-in.
     ``persist`` and ``action`` are toast_header's; ``triggers`` are further client events fired
     with it."""
     if isinstance(msg, APIError):
+        api.raise_if_signed_out(msg)
         msg = msg.data if isinstance(msg.data, dict) and msg.data.get("message_key") else error_message(msg)
     return html_response(
         (),

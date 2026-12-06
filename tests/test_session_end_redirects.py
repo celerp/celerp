@@ -45,7 +45,15 @@ def _ended():
     return AsyncMock(side_effect=_ENDED)
 
 
-# (method, url, request kwargs, the API calls the route makes as {name: mock})
+def _allowed():
+    return AsyncMock(return_value=None)
+
+
+_SALES_ALLOW = "ui.routes.settings_sales._check_permission"
+
+
+# (method, url, request kwargs, the API calls the route makes as {name: mock}; a dotted name is patched where
+# it stands, e.g. a page's permission check)
 _CASES = {
     "tax-cell-edit": ("GET", "/settings/taxes/0/rate/edit", {}, {"get_taxes": _ended}),
     "tax-cell-display": ("GET", "/settings/taxes/0/rate/display", {}, {"get_taxes": _ended}),
@@ -78,6 +86,32 @@ _CASES = {
                          {"set_scanned": _ended}),
     "doc-page": ("GET", "/docs/doc:INV-1", {}, {"get_doc": _ended}),
     "list-page": ("GET", "/lists/list:Q-1", {}, {"get_list_page": _ended}),
+    "tax-upgrade-dismiss": ("POST", "/settings/taxes/upgrade-notice/dismiss", {},
+                            {"dismiss_tax_upgrade_notice": _ended}),
+    "tax-upgrade-undo": ("POST", "/settings/taxes/upgrade-notice/undo", {}, {"dismiss_tax_upgrade_notice": _ended}),
+    "localization-preview": ("POST", "/settings/sales/localization/preview", {}, {"localization_preview": _ended}),
+    "withholding-corrections-post": ("POST", "/settings/taxes/withholding-corrections/post",
+                                     {"data": {"selected": "doc:BILL-1", "date": "2026-01-05"}},
+                                     {"withholding_correct": _ended}),
+    "numbering-confirm-read": ("POST", "/settings/numbering/invoice/confirm", {"data": {"next": "5"}},
+                               {_SALES_ALLOW: _allowed, "get_doc_sequences": _ended}),
+    "numbering-confirm-write": ("POST", "/settings/numbering/invoice/confirm", {"data": {"next": "5"}},
+                                {_SALES_ALLOW: _allowed, "get_doc_sequences": lambda: AsyncMock(return_value=[]),
+                                 "patch_doc_sequence": _ended}),
+    "location-country-edit": ("GET", "/settings/locations/loc-1/country/edit", {}, {"get_locations": _ended}),
+    "location-subdivision-edit": ("GET", "/settings/locations/loc-1/subdivision/edit", {},
+                                  {"get_locations": lambda: AsyncMock(return_value={"items": []}),
+                                   "get_company": _ended}),
+    "compliance-cell-edit": ("GET", "/settings/tax-compliance/obligation/module/edit", {},
+                             {"compliance_obligation": _ended}),
+    "compliance-cell-save": ("PATCH", "/settings/tax-compliance/obligation/module", {"data": {"value": "m"}},
+                             {"compliance_obligation": _ended}),
+    "pack-field-display": ("GET", "/docs/doc:INV-1/pack-fields/k/display", {}, {"get_doc": _ended}),
+    "pack-field-edit": ("GET", "/docs/doc:INV-1/pack-fields/k/edit", {}, {"get_doc": _ended}),
+    "pack-field-patch-read": ("PATCH", "/docs/doc:INV-1/pack-fields/k", {"data": {"value": "v"}}, {"get_doc": _ended}),
+    "doc-shipping-tax": ("PATCH", "/docs/doc:INV-1/field/shipping_taxes", {"data": {"value": "tc-1"}},
+                         {"patch_doc": _ended}),
+    "doc-tax-versions": ("POST", "/docs/doc:INV-1/tax-versions", {}, {"get_doc": _ended}),
 }
 
 
@@ -85,7 +119,7 @@ async def _send(ui_client, case: str, headers: dict):
     method, url, kwargs, mocks = _CASES[case]
     with ExitStack() as stack:
         for name, make in mocks.items():
-            stack.enter_context(patch(f"ui.api_client.{name}", new=make()))
+            stack.enter_context(patch(name if "." in name else f"ui.api_client.{name}", new=make()))
         if case == "tax-csv-confirm":
             stack.enter_context(patch("ui.routes.settings_import.resolve_import_csv",
                                       new=AsyncMock(return_value="name,rate\nVAT 7%,8\n")))

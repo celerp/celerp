@@ -168,8 +168,7 @@ def setup_routes(app):
         except ValueError as exc:
             return P(str(exc), cls="cell-error")
         except APIError as e:
-            if e.status == 401:
-                return P(t("error.session_expired"), cls="cell-error")
+            api.raise_if_signed_out(e)
             return P(api.error_message(e), cls="cell-error")
 
     @app.post("/settings/sales/localization/preview")
@@ -237,8 +236,6 @@ def setup_routes(app):
         try:
             view = await api.withholding_corrections(token)
         except APIError as e:
-            if e.status == 401:
-                raise
             view, refused = {}, [_refusal(e)]
         else:
             refused = []
@@ -266,8 +263,6 @@ def setup_routes(app):
             try:
                 await act(token, doc_id, form)
             except APIError as e:
-                if e.status == 401:
-                    return P(t("error.session_expired"), cls="cell-error")
                 refused.append(_refusal(e))
         return _corrections_card(await api.withholding_corrections(token), refused, await _today(token))
 
@@ -505,7 +500,9 @@ def _corrections_card(view: dict, refused: list[str], today: str) -> FT:
 
 
 def _refusal(e: APIError) -> str:
-    """An API refusal in the user's language."""
+    """An API refusal in the user's language. An ended session is raised again
+    (raise_if_signed_out), so every catch showing a refusal sends it to sign-in."""
+    api.raise_if_signed_out(e)
     return refusal_text(e.detail) or str(e.detail)
 
 

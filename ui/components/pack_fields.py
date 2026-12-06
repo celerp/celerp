@@ -15,7 +15,7 @@ from fasthtml.common import FT, H3, Div, P, Table, Td, Tr
 from starlette.requests import Request
 
 from celerp.services.field_schema import effective_field_schema
-from ui.api_client import APIError
+from ui.api_client import APIError, raise_if_signed_out
 from ui.components.encode import html_response
 from ui.components.shell import toast_header
 from ui.components.table import EMPTY, editable_cell
@@ -67,6 +67,7 @@ def add_pack_field_routes(app, base: str, entity: str, read: Read, save: Save, t
         try:
             attributes, messages, _settings, read_only = await read(request, token, entity_id)
         except APIError as e:
+            raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         cell = pack_field_cell(base.format(entity_id=entity_id), key, attributes.get(key), messages.get(key),
                                read_only=read_only)
@@ -84,6 +85,7 @@ def add_pack_field_routes(app, base: str, entity: str, read: Read, save: Save, t
         try:
             attributes, _messages, settings, read_only = await read(request, token, entity_id)
         except APIError as e:
+            raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         field = _field(settings, key)
         if field is None or read_only:
@@ -100,13 +102,13 @@ def add_pack_field_routes(app, base: str, entity: str, read: Read, save: Save, t
         try:
             attributes, _messages, settings, _read_only = await read(request, token, entity_id)
         except APIError as e:
+            raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         if _field(settings, key) is None:
             return P(t("label.not_editable"), cls="cell-error")
         try:
             await save(token, entity_id, {**attributes, key: value})
         except APIError as e:
-            if e.status == 401:
-                raise
+            raise_if_signed_out(e)
             return await _display(request, entity_id, key, refused=str(e.detail))
         return await _display(request, entity_id, key)

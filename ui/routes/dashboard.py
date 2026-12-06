@@ -839,6 +839,7 @@ def setup_routes(app):
         try:
             await api.dismiss_tax_upgrade_notice(_token(request))
         except APIError as e:
+            api.raise_if_signed_out(e)
             return Div(e.detail, cls="error-banner", id="tax-upgrade-banner")
         return _tax_upgrade_closed()
 
@@ -850,6 +851,7 @@ def setup_routes(app):
             await api.dismiss_tax_upgrade_notice(token, dismissed=False)
             settings = (await api.get_company(token)).get("settings") or {}
         except APIError as e:
+            api.raise_if_signed_out(e)
             return Div(e.detail, cls="error-banner", id="tax-upgrade-banner")
         return _tax_upgrade_banner(settings, _get_role(request)) or ""
 

@@ -391,6 +391,7 @@ def setup_routes(app):
         try:
             value, read = await _current(token, branch_id, field)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(api.error_message(e), cls="cell-error")
         return _editor(branch_id, field, value, read["modules"]) if edit else _cell(branch_id, field, value)
 
@@ -411,6 +412,7 @@ def setup_routes(app):
                 body = {"pos": typed} if field == "pos" else {"permit": {**branch.get("permit", {}), field: typed or None}}
                 await api.compliance_branch_update(token, branch_id, body)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return _editor(branch_id, field, typed, modules)(P(api.error_message(e), cls="cell-error"))
         return _cell(branch_id, field, typed or None)
 

@@ -1857,6 +1857,7 @@ def setup_routes(app):
         try:
             locations = (await api.get_locations(token)).get("items", [])
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(e.detail, cls="cell-error")
         loc = next((l for l in locations if l.get("id") == location_id), {})
         if field == "country":
@@ -1875,6 +1876,7 @@ def setup_routes(app):
             try:
                 names = subdivision_names((await api.get_company(token)).get("settings") or {})
             except APIError as e:
+                api.raise_if_signed_out(e)
                 return P(e.detail, cls="cell-error")
             return Td(
                 searchable_select(

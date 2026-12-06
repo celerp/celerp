@@ -2127,8 +2127,7 @@ def setup_routes(app):
             contact = await api.get_contact(token, contact_id)
             company = await api.get_company(token)
         except APIError as e:
-            if e.status == 401:
-                raise
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         settings = company.get("settings") or {}
         read_only = (not role_has_permission(settings, _get_role(request), "edit_contacts")
@@ -2153,8 +2152,7 @@ def setup_routes(app):
             await api.patch_contact(token, cid, {"tax_ids": {
                 "old": contact.get("tax_ids") or [], "new": rows, "old_fingerprint": fingerprint}})
         except APIError as e:
-            if e.status == 401:
-                raise
+            api.raise_if_signed_out(e)
             return await _tax_ids_reply(request, token, cid, refused=str(e.detail))
         return await _tax_ids_reply(request, token, cid)
 
