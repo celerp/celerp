@@ -9642,6 +9642,7 @@
   "tax_return.th_payment_date": "تاريخ الدفع",
   "tax_return.th_boxes": "الخانات",
   "tax_return.th_ledger": "الحسابات الضريبية",
+  "tax_return.th_settled": "التسويات",
   "tax_return.filter_any": "الكل",
   "tax_return.none_prepared": "لم تُعد أي إقرارات بعد",
   "tax_return.not_prepared": "لم يُعد بعد",
@@ -9905,7 +9906,7 @@
   "settings_sales.numbering_confirmed_on": "تم التأكيد في {date}",
   "settings_sales.numbering_unconfirmed": "غير مؤكد",
   "settings_sales.numbering_branch_series": "سلسلة الفرع {pattern}",
-  "tax_return.err_unreconciled": "مجموع الخانات والبنود المستبعدة {boxes}، لكن الحسابات الضريبية تحركت بمقدار {ledger} في هذه الفترة. الضريبة المرحّلة إلى حساب ضريبي خارج ضرائب المستند ليست في أي خانة: سجّلها على مستند أو اعكس قيد اليومية هذا، ثم قدّم الإقرار مرة أخرى.",
+  "tax_return.err_unreconciled": "مجموع الخانات والبنود المستبعدة والتسويات هو {boxes}، لكن حسابات الضريبة تحركت بمقدار {ledger} في هذه الفترة. الضريبة المرحّلة إلى حساب ضريبة خارج ضرائب مستند لا تظهر في أي خانة: أدرجها في مستند أو اعكس قيد اليومية هذا، ثم قدّم الإقرار مجددًا.",
   "tax_return.next_reconcile": "التالي: الخانات والحسابات الضريبية مختلفة (انظر خانات الإقرار والحسابات الضريبية). سجّل على مستند الضريبة المرحّلة خارج ضرائب المستند أو اعكس قيد اليومية هذا، ثم وضع علامة «تم التقديم».",
   "tax_return.line_document_tax": "ضريبة المستند"
 }

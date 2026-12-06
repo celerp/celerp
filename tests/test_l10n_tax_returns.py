@@ -288,8 +288,8 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
     await _issued(client, auth, "invoice", [line(500.0, c["vat"])], day(-2))  # an earlier period
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "ledger": 12.0}
-    assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "ledger": 6.0}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 12.0}
+    assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "settled": 0.0, "ledger": 6.0}
 
 
 async def test_return_places_shipping_and_document_tax(client, session, zz_modules):
@@ -309,7 +309,7 @@ async def test_return_places_shipping_and_document_tax(client, session, zz_modul
                   {"doc_id": inv["id"], "line_index": 2, "code_id": c["vat"], "digest": ret["digest"]}))
     ret = await _prepare(client, auth, "2550Q", per)
     assert ret["unclassified"] == [] and _box(ret, "31A")[1] == inv["tax"]
-    assert ret["reconciliation"]["tax_output"] == {"boxes": inv["tax"], "excluded": 0.0, "ledger": inv["tax"]}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": inv["tax"], "excluded": 0.0, "settled": 0.0, "ledger": inv["tax"]}
     assert ret["fileable"] is True
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
     assert await _lock(client, auth) == end()
@@ -328,7 +328,7 @@ async def test_return_filing_refused_while_boxes_differ_from_ledger(client, sess
         "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
                     {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
     ret = await _prepare(client, auth, "2550Q", per)
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "ledger": 17.0}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 17.0}
     assert ret["fileable"] is False
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
@@ -350,7 +350,7 @@ async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, 
     assert filed["digest"] == ret["digest"]
     assert _box(filed, "31A") == (100.0, 12.0)
     nxt = await _prepare(client, auth, "2550Q", period("zzPH", 0))
-    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "excluded": 0.0, "ledger": -12.0}
+    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "excluded": 0.0, "settled": 0.0, "ledger": -12.0}
     assert _box(nxt, "31A") == (-100.0, -12.0)
 
 
@@ -362,7 +362,7 @@ async def test_return_in_company_currency_at_each_document_rate(client, session,
                   currency="EUR", conversion_rate=2.5)
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "excluded": 0.0, "ledger": 42.03}
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "excluded": 0.0, "settled": 0.0, "ledger": 42.03}
     assert _box(ret, "31A") == (350.13, 42.03)
 
 

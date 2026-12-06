@@ -9673,6 +9673,7 @@
   "tax_return.th_payment_date": "Payment date",
   "tax_return.th_boxes": "Boxes",
   "tax_return.th_ledger": "Tax accounts",
+  "tax_return.th_settled": "Settlements",
   "tax_return.filter_any": "Any",
   "tax_return.none_prepared": "No returns prepared yet",
   "tax_return.not_prepared": "Not prepared yet",
@@ -9905,7 +9906,7 @@
   "settings_sales.numbering_confirmed_on": "Confirmed on {date}",
   "settings_sales.numbering_unconfirmed": "Not confirmed",
   "settings_sales.numbering_branch_series": "Branch series {pattern}",
-  "tax_return.err_unreconciled": "The boxes and excluded lines add up to {boxes}, but the tax accounts moved {ledger} in this period. Tax posted to a tax account outside a document's taxes is in no box: put it on a document or reverse that journal entry, then file again.",
+  "tax_return.err_unreconciled": "The boxes, excluded lines and settlements add up to {boxes}, but the tax accounts moved {ledger} in this period. Tax posted to a tax account outside a document's taxes is in no box: put it on a document or reverse that journal entry, then file again.",
   "tax_return.next_reconcile": "Next: the boxes and the tax accounts differ (see Boxes and tax accounts). Put tax posted outside a document's taxes on a document or reverse that journal entry, then Mark filed.",
   "tax_return.line_document_tax": "Document tax"
 }

@@ -9642,6 +9642,7 @@
   "tax_return.th_payment_date": "Fecha de pago",
   "tax_return.th_boxes": "Casillas",
   "tax_return.th_ledger": "Cuentas tributarias",
+  "tax_return.th_settled": "Liquidaciones",
   "tax_return.filter_any": "Cualquiera",
   "tax_return.none_prepared": "Aún no se ha preparado ninguna declaración",
   "tax_return.not_prepared": "Todavía no preparada",
@@ -9905,7 +9906,7 @@
   "settings_sales.numbering_confirmed_on": "Confirmada el {date}",
   "settings_sales.numbering_unconfirmed": "Sin confirmar",
   "settings_sales.numbering_branch_series": "Serie de la sucursal {pattern}",
-  "tax_return.err_unreconciled": "Las casillas y las líneas excluidas suman {boxes}, pero las cuentas tributarias se movieron {ledger} en este periodo. El impuesto registrado en una cuenta tributaria fuera de los impuestos de un documento no está en ninguna casilla: inclúyalo en un documento o anule ese asiento, y vuelva a presentar.",
+  "tax_return.err_unreconciled": "Las casillas, las líneas excluidas y las liquidaciones suman {boxes}, pero las cuentas tributarias se movieron {ledger} en este periodo. El impuesto registrado en una cuenta tributaria fuera de los impuestos de un documento no está en ninguna casilla: inclúyalo en un documento o revierta ese asiento y vuelva a presentar.",
   "tax_return.next_reconcile": "Siguiente: las casillas y las cuentas tributarias no coinciden (vea Casillas y cuentas tributarias). Incluya en un documento el impuesto registrado fuera de los impuestos de un documento o anule ese asiento y luego use Marcar como presentada.",
   "tax_return.line_document_tax": "Impuesto del documento"
 }

@@ -36,8 +36,9 @@ from celerp.services.auto_je import doc_tax_lists
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import doc_rate, require_line_amount, round_money, split_to_base, to_decimal, to_stored_float
-from celerp.tax_regimes import charged, doc_side, line_tax, side_taxes, tax_day, tax_entries
+from celerp.services.money import (allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
+                                   to_decimal, to_stored_float)
+from celerp.tax_regimes import charged, doc_side, line_tax, self_assessed, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
 STATUSES = ("prepared", "filed", "amended")
@@ -46,6 +47,8 @@ _DOC_TYPES = ("invoice", "credit_note", "bill", "debit_note")
 _NEGATIVE = frozenset({"credit_note", "debit_note"})
 _UNISSUED = (None, "draft", "void")
 _SUBMITTED = ("filed", "amended")
+_OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
+_INTERNAL = ("roles", "posted")
 
 
 def refuse(status: int, key: str, **params):
@@ -174,7 +177,9 @@ async def _compute(session, company_id, ret: Return) -> dict:
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     placed, unclassified, excluded, certificates = [], [], [], []
-    for doc_id, doc in await _docs(session, company_id):
+    docs = await _docs(session, company_id)
+    ledger, moved, settled = await _movement(session, company_id, ret, {doc_id for doc_id, _ in docs})
+    for doc_id, doc in docs:
         side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
         dcur = str(doc.get("currency") or cur).upper()
         mine, loose_rows, out_rows = len(placed), len(unclassified), len(excluded)
@@ -182,13 +187,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
         # day its reversal posts (reversed_on), as its entries do.
         accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
             (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
-        share = None
+        share, side_role = None, (_OUT if side == "sales" else _IN,)
         for index, source, source_base, taxes in _sources(doc, dcur):
             mark = marks.get(f"{doc_id}:{index}")
             loose = [t for t in taxes if _unclassified(t)]
             if loose and accrual and (mark is None or mark["kind"] == "exclude"):
                 row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
-                       "base": _money(sign * accrual * source_base, dcur)}
+                       "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
                 if mark is None:
                     unclassified.append({**row, "tax": _money(sign * accrual * sum(
                         to_decimal(t.get("amount") or 0) for t in loose), dcur)})
@@ -212,13 +217,15 @@ async def _compute(session, company_id, ret: Return) -> dict:
                 base = source_base if tax.get("base") is None else to_decimal(tax["base"])
                 placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
                                "source": source, "side": side,
-                               "tags": sorted(tags), "charged": charged(tax),
+                               "tags": sorted(tags), "roles": _posts_to(side, tax, ret.settings),
                                "base": _money(sign * base * factor, dcur),
                                "tax": _money(sign * to_decimal(tax.get("amount") or 0) * factor, dcur)})
-        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:] + excluded[out_rows:])
+        _to_books(doc_id, doc, cur, placed[mine:] + unclassified[loose_rows:] + excluded[out_rows:],
+                  moved.get(doc_id) or {})
         if side == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
-            _to_books(doc_id, doc, cur, missing, ("amount",))
+            for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
+                row["amount"] = to_stored_float(value)
             certificates.extend(missing)
     boxes, in_box = [], set()
     for box in ret.boxes:
@@ -234,27 +241,74 @@ async def _compute(session, company_id, ret: Return) -> dict:
         boxes.append({"box": box["box"], "label": box["label"], "lines": list(lines.values()),
                       "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
                       "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
-    reconciliation = await _reconciliation(session, company_id, ret, [placed[n] for n in sorted(in_box)], excluded)
+    reconciliation = _reconciliation(ret, [placed[n] for n in sorted(in_box)], excluded, ledger, settled)
     digest = hashlib.sha256(json.dumps(
         {"type": ret.type, "period": ret.period, "placed": placed, "unclassified": unclassified, "marks": marks},
         sort_keys=True, default=str).encode()).hexdigest()
+    for row in (*unclassified, *excluded):
+        for key in _INTERNAL:
+            row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded,
             "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
 
 
-def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], fields=("base", "tax")) -> None:
-    """Convert in place one document's return rows from its currency into the company's at its
-    own rate (doc_rate), each figure split so the parts add up to the converted whole as the
-    posting converts it. A document with no known rate is refused naming it: an unknown rate
-    never becomes money."""
-    if not rows:
-        return
+def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
+    """The tax roles a tax's entries move, as auto_je books it: a self-assessed tax both (output
+    and input), a charged tax its side's (a code naming its own account only when that account
+    serves the role, _tax_line), a withholding tax neither."""
+    if self_assessed(tax):
+        return (_OUT, _IN)
+    if not charged(tax):
+        return ()
+    role = _OUT if side == "sales" else _IN
+    account = tax.get("account")
+    if account and not tax.get("cash_basis") and role not in line_roles(settings, {"account": account}):
+        return ()
+    return (role,)
+
+
+def _converted(values: list, doc_id: str, doc: dict, cur: str) -> list[Decimal]:
+    """``values`` from a document's currency into the company's at its own rate (doc_rate), split
+    so the parts add up to the converted whole. A document with no known rate is refused naming
+    it: an unknown rate never becomes money."""
+    if not values:
+        return []
     rate = doc_rate(doc, cur)
     if rate is None:
         refuse(409, "err_rate_missing", ref=doc.get("ref_id") or doc_id, currency=doc.get("currency"), base=cur)
-    for field in fields:
-        for row, value in zip(rows, split_to_base([row[field] for row in rows], rate, cur)):
-            row[field] = to_stored_float(value)
+    return split_to_base(values, rate, cur)
+
+
+def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[str, Decimal]) -> None:
+    """Put one document's return rows in the company's currency, in place. The tax a row's entries
+    move on a tax role (its ``roles``) is its share of what the document's own entries moved on that
+    role in the period (``moved``), split by the rows' tax (allocate_pro_rata), so the boxes hold
+    the tax as booked, at the posting's rate and rounding; ``posted`` keeps the share per role. A
+    role whose rows cannot take the movement (none moved, or rows of both signs) converts them at
+    the document's rate instead, and the reconciliation shows the gap. Bases and every other tax
+    (withholding) convert at the document's rate (_converted)."""
+    if not rows:
+        return
+    own = [to_decimal(row["tax"]) for row in rows]
+    for row, value in zip(rows, _converted([row["base"] for row in rows], doc_id, doc, cur)):
+        row["base"], row["posted"] = to_stored_float(value), {}
+    plain = [n for n, row in enumerate(rows) if not row["roles"]]
+    for n, value in zip(plain, _converted([own[n] for n in plain], doc_id, doc, cur)):
+        rows[n]["tax"] = to_stored_float(value)
+    for role in (_OUT, _IN):
+        group = [n for n, row in enumerate(rows) if role in row["roles"]]
+        if not group:
+            continue
+        weights, amount = [own[n] for n in group], round_money(moved.get(role) or 0, cur)
+        if amount and any(weights) and all(w * amount >= 0 for w in weights):
+            shares = allocate_pro_rata(amount, [abs(w) for w in weights], cur)
+        else:
+            shares = _converted(weights, doc_id, doc, cur)
+        for n, share in zip(group, shares):
+            rows[n]["posted"][role] = to_stored_float(share)
+    for row in rows:
+        if row["roles"]:
+            row["tax"] = row["posted"][row["roles"][0]]
 
 
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
@@ -266,35 +320,53 @@ def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
             for held in payment.get("withheld") or [] if not held.get("certificate_file_id")]
 
 
-async def _reconciliation(session, company_id, ret: Return, rows: list[dict],
-                          excluded: list[dict]) -> dict:
-    """The boxes' charged tax and the excluded lines' by side, beside the tax accounts' movement
-    in the period. The return files only while the two add up to the movement (_unreconciled)."""
-    ledger = {R.TAX_OUTPUT.value: Decimal(0), R.TAX_INPUT.value: Decimal(0)}
+async def _movement(session, company_id, ret: Return,
+                    docs: set[str]) -> tuple[dict[str, Decimal], dict[str, dict[str, Decimal]], dict[str, Decimal]]:
+    """The tax accounts' movement in the period by role, output as credits and input as debits:
+    the whole, each return document's own (its entries' ``record_id``), and what moved with no
+    such document to settle the account (output debited, input credited: VAT paid or refunded
+    by a journal, a bank line). Movement adding tax with no document is in the whole only."""
+    ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
+    settled = dict(ledger)
+    moved: dict[str, dict[str, Decimal]] = {}
     for _, entry, _day in await journal_rows(session, company_id, days=(ret.start, ret.end)):
+        record = entry.get("record_id")
         for line in entry.get("entries") or []:
             net = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
             roles = line_roles(ret.settings, line)
-            for role, signed in ((R.TAX_OUTPUT.value, -net), (R.TAX_INPUT.value, net)):
-                if role in roles:
-                    ledger[role] += signed
-    boxes = {"sales": Decimal(0), "purchase": Decimal(0)}
-    out = {"sales": Decimal(0), "purchase": Decimal(0)}
-    for row in rows:
-        if row["charged"]:
-            boxes[row["side"]] += to_decimal(row["tax"])
-    for row in excluded:
-        out[row["side"]] += to_decimal(row["tax"])
-    return {name: {"boxes": _money(boxes[side], ret.currency), "excluded": _money(out[side], ret.currency),
-                   "ledger": _money(ledger[role.value], ret.currency)}
-            for name, side, role in (("tax_output", "sales", R.TAX_OUTPUT), ("tax_input", "purchase", R.TAX_INPUT))}
+            for role, signed in ((_OUT, -net), (_IN, net)):
+                if role not in roles:
+                    continue
+                ledger[role] += signed
+                if record in docs:
+                    mine = moved.setdefault(record, {_OUT: Decimal(0), _IN: Decimal(0)})
+                    mine[role] += signed
+                elif signed < 0:
+                    settled[role] += signed
+    return ledger, moved, settled
+
+
+def _reconciliation(ret: Return, rows: list[dict], excluded: list[dict], ledger: dict[str, Decimal],
+                    settled: dict[str, Decimal]) -> dict:
+    """By tax account, the tax the boxes' rows and the excluded lines booked on it (their
+    ``posted`` shares) and what settled it, beside its movement in the period. The return files
+    only while the three add up to the movement (_unreconciled)."""
+    def booked(group: list[dict], role: str) -> Decimal:
+        return sum((to_decimal(row["posted"].get(role) or 0) for row in group), Decimal(0))
+
+    return {name: {"boxes": _money(booked(rows, role), ret.currency),
+                   "excluded": _money(booked(excluded, role), ret.currency),
+                   "settled": _money(settled[role], ret.currency),
+                   "ledger": _money(ledger[role], ret.currency)}
+            for name, role in (("tax_output", _OUT), ("tax_input", _IN))}
 
 
 def _unreconciled(figures: dict) -> dict | None:
-    """The first side (output, then input tax) whose boxes and excluded lines do not add up to
-    its tax account's movement in the period, as the refusal's figures; None when every side does."""
+    """The first side (output, then input tax) whose boxes, excluded lines and settlements do not
+    add up to its tax account's movement in the period, as the refusal's figures; None when every
+    side does."""
     for side in figures["reconciliation"].values():
-        placed = to_decimal(side["boxes"]) + to_decimal(side["excluded"])
+        placed = sum((to_decimal(side[k]) for k in ("boxes", "excluded", "settled")), Decimal(0))
         if placed != to_decimal(side["ledger"]):
             return {"boxes": to_stored_float(placed), "ledger": side["ledger"]}
     return None

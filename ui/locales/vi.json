@@ -9642,6 +9642,7 @@
   "tax_return.th_payment_date": "Ngày thanh toán",
   "tax_return.th_boxes": "Các chỉ tiêu",
   "tax_return.th_ledger": "Tài khoản thuế",
+  "tax_return.th_settled": "Quyết toán",
   "tax_return.filter_any": "Tất cả",
   "tax_return.none_prepared": "Chưa lập tờ khai nào",
   "tax_return.not_prepared": "Chưa lập",
@@ -9905,7 +9906,7 @@
   "settings_sales.numbering_confirmed_on": "Đã xác nhận ngày {date}",
   "settings_sales.numbering_unconfirmed": "Chưa xác nhận",
   "settings_sales.numbering_branch_series": "Dãy số của chi nhánh {pattern}",
-  "tax_return.err_unreconciled": "Các chỉ tiêu và các dòng bị loại trừ cộng lại là {boxes}, nhưng tài khoản thuế biến động {ledger} trong kỳ này. Thuế ghi vào tài khoản thuế ngoài phần thuế của chứng từ không nằm trong chỉ tiêu nào: hãy đưa nó vào một chứng từ hoặc đảo bút toán đó, rồi nộp lại.",
+  "tax_return.err_unreconciled": "Các chỉ tiêu, các dòng bị loại trừ và các khoản quyết toán cộng lại là {boxes}, nhưng tài khoản thuế biến động {ledger} trong kỳ này. Thuế ghi vào tài khoản thuế ngoài phần thuế của chứng từ không nằm trong chỉ tiêu nào: hãy đưa vào một chứng từ hoặc đảo bút toán đó, rồi nộp lại.",
   "tax_return.next_reconcile": "Tiếp theo: các chỉ tiêu và tài khoản thuế chênh lệch (xem Các chỉ tiêu và tài khoản thuế). Đưa thuế ghi ngoài phần thuế của chứng từ vào một chứng từ hoặc đảo bút toán đó, rồi Đánh dấu đã nộp.",
   "tax_return.line_document_tax": "Thuế chứng từ"
 }

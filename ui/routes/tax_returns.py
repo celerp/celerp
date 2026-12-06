@@ -221,10 +221,11 @@ def _reconciliation(ret: dict, cur: str) -> FT:
     if not rec:
         return Div()
     return Div(H3(t("tax_return.reconciliation_title")), _table(
-        ["", t("tax_return.th_boxes"), t("tax_return.excluded_title"), t("tax_return.th_ledger")],
-        [[label, *(format_value(rec[name][k], "money", cur) for k in ("boxes", "excluded", "ledger"))]
+        ["", t("tax_return.th_boxes"), t("tax_return.excluded_title"), t("tax_return.th_settled"),
+         t("tax_return.th_ledger")],
+        [[label, *(format_value(rec[name][k], "money", cur) for k in ("boxes", "excluded", "settled", "ledger"))]
          for name, label in (("tax_output", t("tax_return.output_tax")), ("tax_input", t("tax_return.input_tax")))],
-        {1, 2, 3}))
+        {1, 2, 3, 4}))
 
 
 def _authority(ret: dict) -> FT | str:
