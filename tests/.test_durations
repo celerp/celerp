@@ -33532,7 +33532,12 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_document_without_a_number_or_listed_item": 0.1185895788948983,
     "tests/test_export_set_adapters.py::test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged[error4]": 1.0291026409249753,
     "tests/test_import_sage50_ptb.py::test_ptb_bcd_field_of_no_bytes_refuses_the_backup_as_damaged": 0.007427729666233063,
-    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[read-record-moves-on]": 0.1261643699835986,
-    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[unread-record-moves-back]": 0.03969753114506602,
-    "default_modules/celerp-connectors/tests/test_xero.py::test_records_saved_through_every_read_stop_the_sync_by_name_saving_nothing": 0.045050579123198986
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[read-record-moves-on]": 0.0454977850895375,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_saved_in_xero_mid_sync_moves_no_record_out_of_the_read[unread-record-moves-back]": 0.04361522872932255,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_records_saved_through_every_read_stop_the_sync_by_name_saving_nothing": 0.04770703101530671,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_paged_read_without_its_list_size_is_not_taken_as_complete": 0.04771462548524141,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it[preview-invoices]": 0.03227966628037393,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it[sync-contacts]": 0.05281129595823586,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it[sync-invoices]": 0.06693629827350378,
+    "tests/test_first_sync_requests.py::test_a_xero_preview_whose_records_never_settle_names_why": 0.6374569721519947
 }
