@@ -20,7 +20,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator, model_validator
 
 from celerp.accounting_roles import Refused
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, MoneyFloat
 from celerp.services.money import round_money, to_decimal
 from celerp.tax_regimes import TAX_TYPES, charged, tax_name_key
 
@@ -43,7 +43,7 @@ class TaxVersion(BaseModel):
     start or end. ``base_fraction`` is the part of the amount the rate applies to (None: all)."""
     model_config = ConfigDict(extra="forbid")
 
-    rate: FiniteFloat
+    rate: MoneyFloat
     valid_from: dt.date | None = None
     valid_to: dt.date | None = None
     base_fraction: FiniteFloat | None = None
@@ -158,8 +158,8 @@ class LineTaxSnapshot(BaseModel):
     code and its version in force when the tax is added: posting reads them, never the live code.
     A snapshot with no ``code_id`` or ``category`` is unclassified; nothing is inferred for it."""
     code: str
-    rate: FiniteFloat
-    amount: FiniteFloat = 0.0
+    rate: MoneyFloat
+    amount: MoneyFloat = 0.0
     order: int = 0
     is_compound: bool = False
     label: str = ""
@@ -169,7 +169,7 @@ class LineTaxSnapshot(BaseModel):
     component: str | None = None
     report_tags: list[str] | None = None
     version_from: dt.date | None = None
-    base: FiniteFloat | None = None
+    base: MoneyFloat | None = None
     inclusive: bool | None = None
     withholding_point: WithholdingPoint | None = None
     cash_basis: bool | None = None
@@ -221,7 +221,7 @@ class LineTaxEntry(LineTaxSnapshot):
     """A line's tax as a document write sends it: a full snapshot, or a ``code_id`` alone (any
     other field optional) that the server builds the snapshot from (build_line_taxes)."""
     code: str | None = None
-    rate: FiniteFloat | None = None
+    rate: MoneyFloat | None = None
 
     @model_validator(mode="after")
     def _code_or_code_id(self):

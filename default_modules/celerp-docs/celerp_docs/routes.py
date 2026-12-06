@@ -38,7 +38,7 @@ from celerp.models.projections import (
 )
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
-from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_line_taxes, build_shipping_taxes, document_money, document_terms,
+from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_doc_taxes, build_line_taxes, build_shipping_taxes, document_money, document_terms,
                                    drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    STATED_TAXES_FIELD, unrated_tax)
@@ -115,7 +115,7 @@ from celerp.services.list_behavior import (
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, MoneyFloat
 from ui.i18n import doc_type_label, refusal_text, t
 from ui.components.encode import inert_media_type
 
@@ -642,7 +642,7 @@ class WithheldEntry(BaseModel):
     """Tax the payer kept back from a payment, under one withholding code, with the file of its
     certificate when one is attached to the document."""
     code_id: str
-    amount: FiniteFloat
+    amount: MoneyFloat
     certificate_file_id: str | None = None
 
 
@@ -2337,6 +2337,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
                 if isinstance(li, dict) for tax in li.get("taxes") or [])
     build_line_taxes(data, data.get("line_items") or [], [], settings)
     build_shipping_taxes(data, None, settings)
+    build_doc_taxes(data, None, settings)
     if stated_taxes:
         data[STATED_TAXES_FIELD] = stated_taxes
 
@@ -2655,6 +2656,10 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
         build_shipping_taxes(_charged, row.state, settings)
         if _charged.get("shipping_taxes") is not None:
             fields_changed["shipping_taxes"] = {"new": _charged["shipping_taxes"]}
+    if is_draft and "doc_taxes" in fields_changed:
+        _charged = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
+        build_doc_taxes(_charged, row.state, settings)
+        fields_changed["doc_taxes"] = {**fields_changed["doc_taxes"], "new": _charged["doc_taxes"]}
     refuse_malformed_taxes({k: (v or {}).get("new") for k, v in fields_changed.items()})
     # Taxes change only on a draft; a finalized document's line edits leave them as posted.
     if is_draft and {"doc_type", "doc_taxes", "shipping_taxes", "line_items", "tax_rate", "tax"} & fields_changed.keys():

@@ -42,6 +42,7 @@ from pydantic import (
 
 from celerp.compat import StrEnum
 from celerp.localization.taxcodes import TaxCategory
+from celerp.schemas.numbers import MONEY_LIMIT
 from celerp.tax_regimes import TAX_TYPES
 
 
@@ -319,7 +320,7 @@ class CIFTaxCode(CIFSourceRecord):
     source's type ``source_tax_type`` has no mapping; ``tax_type`` is the side it applies to.
     The rate is never below zero: a tax withheld is a withholding code."""
     name: NonEmptyStr
-    rate_percent: Annotated[CIFDecimal, Field(ge=0)]
+    rate_percent: Annotated[CIFDecimal, Field(ge=0, le=MONEY_LIMIT)]
     category: TaxCategory | None = None
     component: str | None = None
     tax_type: Literal[TAX_TYPES] = "both"

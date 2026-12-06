@@ -122,6 +122,10 @@ def _definition(entry) -> LineTaxSnapshot | None:
 # The snapshot fields a line tax copies from its code and version (line_tax); a write never sets them.
 _FROM_CODE_FIELDS = ("code", "rate", "base_fraction", "category", "component", "report_tags", "version_from",
                      "withholding_point", "cash_basis", "account", "base")
+# Of those, the ones only a code decides: where the tax posts, whether it is withheld or self-assessed,
+# and how it is reported. A tax with no code_id is its name and rate, and carries none of them.
+CODE_ONLY_FIELDS = ("category", "component", "report_tags", "version_from", "withholding_point", "cash_basis",
+                    "account")
 
 
 def _side_codes(settings: dict, doc_type: str | None) -> dict[str, dict]:
@@ -157,9 +161,11 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     stored for that code and version, so a code renamed or retagged since changes nothing on
     it; with nothing stored, it is built from the code. Only ``order``, ``is_compound`` and
     ``label`` are the writer's; the amount is computed from the line (document_money), and a
-    sent one only has its sign checked. Refused (422): a code_id the
-    document's tax list does not hold, a code with no rate in force on the day, and a sent
-    snapshot field, ``inclusive`` or amount sign that differs from what the code gives."""
+    sent one only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
+    document's tax list does not hold, a code with no rate in force on the day, a sent
+    snapshot field, ``inclusive`` or amount sign that differs from what the code gives, and a tax
+    with no ``code_id`` sending a field only a code decides (CODE_ONLY_FIELDS) other than as the
+    same line already stored it for that name."""
     from celerp.tax_regimes import doc_side, tax_day
 
     doc_type = doc.get("doc_type")
@@ -167,6 +173,13 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     day = tax_day(doc, settings.get("timezone"))
     codes = _side_codes(settings, doc_type)
     stored = {line["line_id"]: line for line in stored_lines or [] if isinstance(line, dict) and line.get("line_id")}
+
+    def _uncoded_as_stored(entry: dict, line: dict) -> bool:
+        claimed = {field: entry[field] for field in CODE_ONLY_FIELDS if entry.get(field) is not None}
+        return not claimed or any(
+            not tax.get("code_id") and tax.get("code") == entry.get("code")
+            and all(tax.get(field) == value for field, value in claimed.items())
+            for tax in tax_entries((stored.get(line.get("line_id")) or {}).get("taxes")))
 
     def _reference(line: dict, entry: dict, sent: dict) -> dict:
         if sent.keys() - {"code_id"}:
@@ -183,6 +196,9 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
         built = []
         for entry in line["taxes"]:
             if not (isinstance(entry, dict) and entry.get("code_id")):
+                if isinstance(entry, dict) and not _uncoded_as_stored(entry, line):
+                    raise HTTPException(status_code=422, detail=catalog_refusal(
+                        "documents.err_tax_needs_code", name=tax_text(entry)))
                 built.append(entry)
                 continue
             sent = {key: value for key, value in entry.items() if value is not None}
@@ -260,20 +276,29 @@ def main_supply_taxes(lines: list, currency: str | None) -> list[dict]:
     return [{"code_id": tax["code_id"]} for tax in tax_entries(main.get("taxes")) if tax.get("code_id")]
 
 
+def _build_charge_taxes(doc: dict, key: str, taxes, stored: dict | None, settings: dict) -> None:
+    """Build in place the document charge *key*'s *taxes* by the rule a line's taxes follow
+    (build_line_taxes), against what the document held under *key* before this write (*stored*)."""
+    if not isinstance(taxes, list):
+        return
+    charge = {"line_id": key, "taxes": list(taxes)}
+    build_line_taxes(doc, [charge], [{"line_id": key, "taxes": (stored or {}).get(key)}], settings)
+    doc[key] = charge["taxes"]
+
+
 def build_shipping_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
-    """Build in place a draft's ``shipping_taxes`` by the rule a line's taxes follow
-    (build_line_taxes), against the shipping taxes the document held before this write
-    (*stored*). Left out on a document with shipping, they are the main supply's
-    (main_supply_taxes); an empty list leaves the shipping untaxed."""
+    """Build in place a draft's ``shipping_taxes`` (_build_charge_taxes). Left out on a document
+    with shipping, they are the main supply's (main_supply_taxes); an empty list leaves the
+    shipping untaxed."""
     taxes = doc.get("shipping_taxes")
     if taxes is None and to_decimal(doc.get("shipping") or 0) > 0:
         taxes = main_supply_taxes(doc.get("line_items") or [], doc.get("currency"))
-    if not isinstance(taxes, list):
-        return
-    charge = {"line_id": "shipping", "taxes": list(taxes)}
-    build_line_taxes(doc, [charge], [{"line_id": "shipping", "taxes": (stored or {}).get("shipping_taxes")}],
-                     settings)
-    doc["shipping_taxes"] = charge["taxes"]
+    _build_charge_taxes(doc, "shipping_taxes", taxes, stored, settings)
+
+
+def build_doc_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
+    """Build in place a draft's own ``doc_taxes`` (_build_charge_taxes)."""
+    _build_charge_taxes(doc, "doc_taxes", doc.get("doc_taxes"), stored, settings)
 
 
 def computable_tax(entry) -> bool:

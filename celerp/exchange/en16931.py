@@ -247,13 +247,17 @@ def parse(data: bytes) -> Element:
 
 def amount(text: str | None, term: str) -> Decimal:
     """A received amount or quantity; one that is missing or not a number raises Unreadable
-    naming its term."""
+    naming its term, and so does one past the money limit (within_money_limit)."""
+    from celerp.schemas.numbers import within_money_limit
+
     try:
         value = Decimal((text or "").strip())
     except InvalidOperation:
         raise Unreadable("not_number", term=term) from None
     if not value.is_finite():
         raise Unreadable("not_number", term=term)
+    if not within_money_limit(value):
+        raise Unreadable("past_money_limit", term=term)
     return value
 
 
