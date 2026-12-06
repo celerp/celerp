@@ -2270,14 +2270,9 @@ def _net_group(roles: tuple[str, ...]) -> tuple[str, ...]:
 
 async def _doc_receipt_jes(session, company_id, doc_id: str) -> list[Projection]:
     """The posted receipt entries of a document."""
-    prefix = f"je:auto:{doc_id}:rcv"
-    rows = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
-    return [row for row in rows if row.state.get("status") == "posted"
-            and (row.entity_id == prefix or row.entity_id.startswith(f"{prefix}:"))]
+    prefix = f"{_doc_je_prefix(doc_id)}rcv"
+    return [row for row in await _doc_auto_jes(session, company_id, doc_id, "rcv", posted=True)
+            if row.entity_id == prefix or row.entity_id.startswith(f"{prefix}:")]
 
 
 async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) -> dict[tuple, _Dec]:
@@ -2351,11 +2346,7 @@ def landed_cap_id(doc_id: str, receipt: str) -> str:
 
 async def _posted_landed_caps(session, company_id, doc_id: str) -> list[Projection]:
     """The posted entries that capitalised a bill's landed cost from clearing on its receipts."""
-    return [row for row in (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
-    ))).scalars().all() if row.state.get("status") == "posted"]
+    return await _doc_auto_jes(session, company_id, doc_id, "landed-cap:", posted=True)
 
 
 def _on_landed_roles(rows, sign: int, settings: dict) -> dict[str, dict[str, _Dec]]:
@@ -3498,14 +3489,9 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
                                goods_movements: bool = False) -> dict[str, Projection]:
     """suffix -> JE projection for every recognition-family auto-JE of the doc, with its
     receipt and return entries when ``goods_movements`` (_recognition_root)."""
-    prefix = f"je:auto:{doc_id}:"
-    rows = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
+    prefix = _doc_je_prefix(doc_id)
     jes: dict[str, Projection] = {}
-    for row in rows:
+    for row in await _doc_auto_jes(session, company_id, doc_id):
         suffix = row.entity_id[len(prefix):]
         if _recognition_root(suffix, goods_movements) is not None:
             jes[suffix] = row
@@ -3514,13 +3500,9 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
 
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
     """JE id suffixes of the doc's receipt (rcv) and supplier-return (rtn) entries."""
-    prefix = f"je:auto:{doc_id}:"
-    rows = (await session.execute(_select(Projection.entity_id).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
-    return [eid[len(prefix):] for eid in rows if eid[len(prefix):].split(":")[0] in _GOODS_MOVEMENTS]
+    prefix = _doc_je_prefix(doc_id)
+    suffixes = [row.entity_id[len(prefix):] for row in await _doc_auto_jes(session, company_id, doc_id)]
+    return [suffix for suffix in suffixes if suffix.split(":")[0] in _GOODS_MOVEMENTS]
 
 
 async def _doc_void_events(session, company_id, doc_id: str) -> list:
@@ -5085,7 +5067,7 @@ async def reconcile_doc_cogs(
     settings = await current_settings(session, company_id)
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     doc_state = (doc.state or {}) if doc is not None else {}
-    live = await _posted_doc_entries(session, company_id, doc_id)
+    live = await _doc_auto_jes(session, company_id, doc_id, posted=True)
     standing = any(_finalize_root(doc_id, r.entity_id) for r in live)
     truth: dict[str, _Dec] = {}
     if standing:
@@ -5110,12 +5092,19 @@ async def reconcile_doc_cogs(
     )
 
 
-async def _posted_doc_entries(session, company_id, doc_id: str) -> list:
-    """The posted automatic entries of Document ``doc_id``, the ones its cost of sales stands on."""
-    return (await session.execute(_select(Projection).where(
+async def _doc_auto_jes(session, company_id, doc_id: str, under: str = "", *, posted: bool = False) -> list[Projection]:
+    """The automatic entries of document ``doc_id`` whose id continues its prefix with ``under``
+    (every one by default), only the posted ones when ``posted``: the one read of a document's
+    automatic entries."""
+    rows = (await session.execute(_select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True),
-        Projection.state["status"].as_string() == "posted"))).scalars().all()
+        Projection.entity_id.startswith(f"{_doc_je_prefix(doc_id)}{under}", autoescape=True)))).scalars().all()
+    return [row for row in rows if not posted or (row.state or {}).get("status") == "posted"]
+
+
+def _doc_je_prefix(doc_id: str) -> str:
+    """The id prefix every automatic entry of document ``doc_id`` carries."""
+    return f"{recognition.PREFIX}{doc_id}:"
 
 
 async def _standing_cogs(session, company_id, doc_id: str, live, settings: dict, survivors) -> dict[str, _Dec]:
@@ -5124,7 +5113,7 @@ async def _standing_cogs(session, company_id, doc_id: str, live, settings: dict,
     cost-settle entries ``live``, plus the cost it took over from other invoices less the cost
     they took over from it (cost moves). Booked lines name the consignor they were posted for;
     one merged since is owed as the contact that survives it (``survivors``)."""
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     booked: dict[str, _Dec] = {}
     for row in live:
         suffix = row.entity_id[len(prefix):]
@@ -5161,7 +5150,7 @@ async def sale_relief(session, company_id, doc_id: str) -> dict[str, _Dec] | Non
     doc_state = doc.state or {}
     settings = await current_settings(session, company_id)
     survivors = await merge_survivors(session, company_id)
-    live = await _posted_doc_entries(session, company_id, doc_id)
+    live = await _doc_auto_jes(session, company_id, doc_id, posted=True)
     standing = await _standing_cogs(session, company_id, doc_id, live, settings, survivors)
     books = await _read_books(session, company_id, [doc_id], pending=True)
     held: dict[str, _Dec] = {}

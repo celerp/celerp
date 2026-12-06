@@ -157,7 +157,7 @@ async def _stock_of(session, cid, sku: str) -> list[dict]:
 @pytest.mark.parametrize("kind", ["service", "freight"])
 async def test_f4_a_return_never_makes_stock_of_a_nonphysical_product(client, session, auth, kind):
     """A service (or freight) product sold on an invoice and named on a credit note: receiving
-    it back must not create an available, stocked lot (and books no stock gain)."""
+    it back is refused as no goods (documents.err_return_not_goods) and creates no stocked lot."""
     from test_credit_and_return_bounds import _cn
     sku = f"V4F-{uuid.uuid4().hex[:6]}"
     r = await client.post("/items", headers=auth["headers"], json={
@@ -171,9 +171,8 @@ async def test_f4_a_return_never_makes_stock_of_a_nonphysical_product(client, se
     before = [s.get("inventory_type") for s in await _stock_of(session, cid, sku)]
     r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
         "items": [{"sku": sku, "quantity": 1, "unit_cost": 5.0}], "idempotency_key": f"ret-{uuid.uuid4()}"})
-    after = [s.get("inventory_type") for s in await _stock_of(session, cid, sku)]
-    made = after[len(before):] if r.status_code == 200 else []
-    assert [t for t in made if (t or "stocked") in ("stocked", "component")] == [], (r.status_code, before, after)
+    assert (r.status_code, r.json()["detail"].get("message_key")) == (422, "documents.err_return_not_goods"), r.text
+    assert [s.get("inventory_type") for s in await _stock_of(session, cid, sku)] == before
 
 
 async def test_f4_a_physical_product_never_stocked_stays_returnable(client, session, auth):
