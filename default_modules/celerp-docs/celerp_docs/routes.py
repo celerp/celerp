@@ -13161,8 +13161,8 @@ async def _returned_lot_origin(session: AsyncSession, company_id: str, ref: dict
 def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back, stock: dict[str, dict],
                     ) -> list[tuple[ReturnReceivedItem, dict, Decimal, bool]]:
     """Split a customer return over the sold ``lots`` it may come back from ({lot id: flat
-    lot}): the lot the item names when it is one of them, or the ones made from it (a lot
-    split before it shipped), else the lots of its SKU, most recent first. Each takes at most
+    lot}): the lot the item names when it is one of them, then the ones made from it (a lot
+    split before it shipped), most recent first; else the lots of its SKU, most recent first. Each takes at most
     what it went out with less what is back already (``back``: fulfill.returned_from over
     ``lots``, on any credit note). Quantities are exact (Decimal), so the parts' share of the
     lot's cost (fulfill.returned_cost) telescopes to the whole.
@@ -13204,7 +13204,10 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
             if sku_of(named) != sku:
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "documents.err_return_lot_other_product", sku=it.sku, lot=it.item_id, lot_sku=sku_of(named)))
-            candidates = [lot for lot in of_sku(lots, sku) if made_from(lot, it.item_id)]
+            # The named lot gives back what it sold first; lots split off it before they shipped
+            # take only what it cannot, so a unit never comes back from a lot it was not sold from.
+            candidates = sorted((lot for lot in of_sku(lots, sku) if made_from(lot, it.item_id)),
+                                key=lambda lot: lot != it.item_id)
             product = named
         else:
             candidates = of_sku(lots, sku)

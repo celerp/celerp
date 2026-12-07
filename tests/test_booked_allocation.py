@@ -848,3 +848,143 @@ async def test_seam_goods_of_merged_consignors_come_back_into_the_survivors_scop
     cid = uuid.UUID(str(auth["company_id"]))
     session.expire_all()
     assert await returned_from(session, cid, lots) == {lots[0]: (D(1), D("4.00")), lots[1]: (D(1), D("4.00"))}
+
+
+# ── U5 regression: failed operations and retries ────────────────────────────
+
+async def _entries(session, auth) -> int:
+    from sqlalchemy import func, select
+
+    from celerp.models.ledger import LedgerEntry
+    session.expire_all()
+    return (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"]))).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_u5_a_receipt_undo_that_fails_at_its_journal_changes_nothing_and_its_retry_undoes_once(
+        client, session, auth, monkeypatch):
+    """A lot on its own inventory account takes in 2 at 10.00. Its undo fails at the last step
+    (the journal reversal): the lot still holds 5 at 50.00, nothing is recorded and the books
+    still match the goods. The retry undoes it (3 at 30.00, the receipt's 20.00 off the lot's
+    account) and a second retry reports it already undone and records nothing."""
+    from celerp.services import auto_je
+    sku = f"BAU5U-{uuid.uuid4().hex[:6]}"
+    await _on_account(client, session, auth, "1134")
+    lot = await _lot(client, auth, sku, 3, 30.0)
+    doc = await _receipt_into(client, auth, lot, 2, 10.0)
+    before = await _entries(session, auth)
+    real = auto_je.create_for_receipt_undone
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("injected at the journal reversal")
+
+    monkeypatch.setattr(auto_je, "create_for_receipt_undone", _boom)
+    with pytest.raises(RuntimeError):
+        await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    await session.rollback()
+    assert await _qty_cost(session, auth, lot) == (D(5), D("50.00"))
+    assert await _entries(session, auth) == before
+    await assert_settled(client, session, auth)
+    monkeypatch.setattr(auto_je, "create_for_receipt_undone", real)
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _qty_cost(session, auth, lot) == (D(3), D("30.00"))
+    undone = await _entries(session, auth)
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200 and r.json().get("already_undone"), r.text
+    assert await _entries(session, auth) == undone
+    await assert_settled(client, session, auth, in_transit={"1130-P": D("20.00")})
+
+
+@pytest.mark.asyncio
+async def test_u5_a_return_that_fails_at_its_journal_creates_nothing_and_its_retry_takes_back_once(
+        client, session, auth, monkeypatch):
+    """Lots at 3.00 and 4.00 sold on one line and shipped; a note takes both back. Its receipt
+    fails at the journal entry: no lot is made, nothing is recorded, the sold lots read nothing
+    taken back. The retry with the same key takes back each lot's own cost, and a second retry
+    with that key returns the same goods and records nothing."""
+    from celerp.services import auto_je
+    from celerp.services.fulfill import returned_from
+    from test_credit_and_return_bounds import _cn
+    sku = f"BAU5R-{uuid.uuid4().hex[:6]}"
+    lots, inv = await _sold_on_one_line(client, auth, sku, (3.0, 4.0))
+    await _ship(client, auth, inv, lots[0])
+    cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 2}])
+    cid = uuid.UUID(str(auth["company_id"]))
+    body = {"items": [{"sku": sku, "quantity": 1, "item_id": lot} for lot in lots], "idempotency_key": f"ret-{uuid.uuid4()}"}
+    before = await _entries(session, auth)
+    real = auto_je.create_for_return_received
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("injected at the return's journal entry")
+
+    monkeypatch.setattr(auto_je, "create_for_return_received", _boom)
+    with pytest.raises(RuntimeError):
+        await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json=body)
+    await session.rollback()
+    assert await _entries(session, auth) == before
+    assert await returned_from(session, cid, lots) == {}
+    await assert_settled(client, session, auth)
+    monkeypatch.setattr(auto_je, "create_for_return_received", real)
+    first = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json=body)
+    assert first.status_code == 200, first.text
+    taken = await _entries(session, auth)
+    again = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json=body)
+    assert again.status_code == 200, again.text
+    assert [x["item_id"] for x in again.json()["received_items"]] == [x["item_id"] for x in first.json()["received_items"]]
+    assert await _entries(session, auth) == taken
+    session.expire_all()
+    assert await returned_from(session, cid, lots) == {lots[0]: (D(1), D("3.00")), lots[1]: (D(1), D("4.00"))}
+    await assert_settled(client, session, auth)
+
+
+# ── U5 regression: a combined history, rebuilt ──────────────────────────────
+
+@pytest.mark.asyncio
+async def test_u5_a_merged_split_moved_and_corrected_history_takes_back_what_each_lot_was_booked_at(client, session, auth):
+    """Lots of 2 at 10.00 and 2 at 30.00 are merged (4 at 40.00), one unit is split off and moved
+    to another warehouse, and a third lot booked at 5.00 is corrected to 7.00. One invoice sells
+    3 of the merged lot, the split unit and the corrected lot; the first two ship, a note takes
+    back 2 of the merged lot and the split unit, then the corrected lot ships. Each lot reads
+    back what its sale relieved for those units, a rebuild reads the same, undoing the return
+    takes all of it back, and the books match the goods at every step."""
+    from celerp.services.fulfill import returned_from
+    from test_cost_restatement import _merge, _set_cost
+    from test_credit_and_return_bounds import _cn
+    from test_landed_cost_lineage import _location
+    from test_list_carried_totals import _rebuild
+    sku = f"BAU5C-{uuid.uuid4().hex[:6]}"
+    merged = await _merge(client, auth, [await _lot(client, auth, sku, 2, 10.0), await _lot(client, auth, sku, 2, 30.0)])
+    r = await client.post(f"/items/{merged}/split", headers=auth["headers"], json={"children": [{"quantity": 1}]})
+    assert r.status_code == 200, r.text
+    split = next(i for i in r.json()["child_ids"]) if "child_ids" in r.json() else r.json()["children"][0]["id"]
+    r = await client.post(f"/items/{split}/transfer", headers=auth["headers"], json={"to_location_id": await _location(client, auth)})
+    assert r.status_code == 200, r.text
+    corrected = await _lot(client, auth, sku, 1, 5.0)
+    r = await _set_cost(client, auth, corrected, 7.0)
+    assert r.status_code == 200, r.text
+    assert await _qty_cost(session, auth, merged) == (D(3), D("30.00"))
+    assert await _qty_cost(session, auth, split) == (D(1), D("10.00"))
+    inv = await _invoice(client, auth, [(merged, sku, 3), (split, sku, 1), (corrected, sku, 1)])
+    await _ship(client, auth, inv, merged, split)
+    cn = await _cn(client, auth, inv, [{"sku": sku, "lot": merged, "qty": 2}, {"sku": sku, "lot": split, "qty": 1}])
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 2, "item_id": merged}, {"sku": sku, "quantity": 1, "item_id": split}],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    await _ship(client, auth, inv, corrected)
+    cid = uuid.UUID(str(auth["company_id"]))
+    want = {merged: (D(2), D("20.00")), split: (D(1), D("10.00"))}
+    session.expire_all()
+    assert await returned_from(session, cid, [merged, split, corrected]) == want
+    await assert_settled(client, session, auth)
+    await _rebuild(session, auth["company_id"])
+    session.expire_all()
+    assert await returned_from(session, cid, [merged, split, corrected]) == want
+    await assert_settled(client, session, auth)
+    r = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert await returned_from(session, cid, [merged, split, corrected]) == {}
+    await assert_settled(client, session, auth)
