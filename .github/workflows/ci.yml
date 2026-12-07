@@ -561,14 +561,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2  # the merge commit and the main it merges into
+          # A pull request: the merge commit and the main it merges into. A push: the whole
+          # history, so every commit the push lands is judged, not only the last.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: The whole source against the baseline
         run: python scripts/wet_guard.py --check
       - name: What the change writes, against main
-        run: python scripts/wet_guard.py --diff HEAD^1
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=HEAD^1
+          if [ "${{ github.event_name }}" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          python scripts/wet_guard.py --diff "$base"
 
   # The Intel macOS desktop build installs into an x86_64 bundled Python, where a
   # package with no x86_64 wheel fails. Runs on every PR so Test gates on it.

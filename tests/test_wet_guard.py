@@ -32,6 +32,7 @@ ENGINE = os.path.join(SCRIPTS, "wet_guard.py")
 # The repository's own jobs, so every fixture also proves this repository's registry.
 CFG = load_config(REPO)
 OWNER = {job.name: job.owner for job in CFG.jobs}
+ALSO = ", ".join(CFG.job("money split").also)
 EMPTY = {"groups": [], "jobs": {}, "exemptions": {}}
 
 
@@ -42,7 +43,7 @@ def scan(sources, cfg=CFG, exempt=()):
 def scan_with_owners(sources):
     """``sources`` beside a stand-in for each job's owner, as the whole repository has them."""
     owners = {}
-    for owner in filter(None, OWNER.values()):
+    for owner in sorted(CFG.owners):
         rel, name = owner.split("::")
         owners[rel] = owners.get(rel, "") + f"def {name}(*args):\n    return {name!r}, args\n"
     return scan({**owners, **sources})
@@ -461,7 +462,8 @@ def test_a_new_second_implementation_and_a_stale_one_both_fail():
     found = scan_with_owners({"m.py": _SPLIT})
     assert check_problems(compare(found, _baseline(set(), ["m.py::share"]), CFG), CFG) == []
     assert check_problems(compare(found, EMPTY, CFG), CFG) == [
-        f"m.py::share is a second money split: call {OWNER['money split']}, delete the copy (not in the baseline)"]
+        f"m.py::share is a second money split: call {OWNER['money split']} (or {ALSO}), delete the copy "
+        "(not in the baseline)"]
     gone = scan_with_owners({"m.py": _SPLIT_CALLER})
     assert check_problems(compare(gone, _baseline(set(), ["m.py::share"]), CFG), CFG) == [
         "baseline copy of money split no longer matches, rewrite it (--write-baseline): m.py::share"]
@@ -526,40 +528,41 @@ def share(amount, part, whole, currency):
 def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter():
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
     found = scan({"m.py": _THREE + _SPLIT})
-    assert edit_problems(found, {"m.py::b"}, before, CFG) == [
-        "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it only call a "
-        "(or a function both call), argument checks allowed"]
-    assert edit_problems(found, {"m.py::share"}, before, CFG) == [
-        f"m.py::share is a baselined second money split: patching it is refused; delete it, or make it only call "
-        f"{OWNER['money split']}, argument checks allowed, no money split of its own"]
+    problems, notices = edit_problems(found, {"m.py::b"}, before, CFG)
+    assert notices == [] and problems == [
+        "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
+        f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a lookup, "
+        "a try or with around the call)"]
+    problems, _ = edit_problems(found, {"m.py::share"}, before, CFG)
+    assert len(problems) == 1 and problems[0].startswith(
+        "m.py::share is a baselined second money split: patching it is refused; delete it, or make it hand its work "
+        "to celerp/services/money.py::") and problems[0].endswith("no money split of its own")
     # Patched until it no longer matches: judged against the baseline at the base, still refused.
     head, tail = _THREE.split("\nasync def c")
-    drifted = head + "\nasync def c(request, entity_id):\n    rows = [e for e in entity_id]\n    return toast(request, rows)\n"
-    assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG)
+    drifted = head + "\nasync def c(request, entity_id):\n    rows = [e for e in entity_id if e.kind == 'note']\n" \
+        "    seen = {r.id: r for r in rows if r.id not in request.skip}\n    total = sum(r.size for r in seen.values())\n" \
+        "    return toast(request, [r for r in seen.values() if r.size * 2 > total], total)\n"
+    assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG)[0]
     # Job logic beside one owner call is still a patch.
-    assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG)
+    assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG)[0]
     # An adapter: argument checks, then one call (to the keep, or to a function both call), its
     # arguments computed and its result subscripted: accepted.
     collapsed = _THREE.split("\nasync def b")[0] + "\nasync def b(request, entity_id):\n" \
         "    return await _add_note(request, entity_id, kind=['list'][0])\n" + "\nasync def c" + tail + _ADAPTER
-    assert edit_problems(scan({"m.py": collapsed}), {"m.py::b", "m.py::share"}, before, CFG) == []
-    # The keep edited until its copies no longer match it: refused, unless it is an adapter
-    # itself (the first step of a collapse) or the copies are.
+    assert edit_problems(scan({"m.py": collapsed}), {"m.py::b", "m.py::share"}, before, CFG) == ([], [])
+    # The keep edited: never refused (it may be the fix); its copies that do not follow are named.
     keep = "async def a(request, entity_id):\n    return [request, entity_id]\n\nasync def b" + _THREE.split("\nasync def b")[1]
-    assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG) == [
-        "m.py::a was edited apart from its baselined copies m.py::b, m.py::c: make them only call a "
-        "(or a function both call), or delete them"]
-    mid = "async def a(request, entity_id):\n    return await _add_note(request, entity_id, 'doc')\n\nasync def b" \
-        + _THREE.split("\nasync def b")[1]
-    assert edit_problems(scan({"m.py": mid}), {"m.py::a"}, before, CFG) == []
+    assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG) == ([], [
+        "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
+        "to a (or a function both call), or delete them"])
 
 
 def test_an_exempt_place_is_neither_a_copy_nor_a_hit_and_is_free_to_edit():
     found = scan({"m.py": _THREE + _SPLIT}, exempt={"m.py::c", "m.py::share"})
     assert found.groups == [frozenset({"m.py::a", "m.py::b"})] and found.hits == {}
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
-    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, {"m.py::c", "m.py::share"}) == []
-    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG) != []
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, {"m.py::c", "m.py::share"}) == ([], [])
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG)[0] != []
 
 
 def test_a_comment_docstring_or_local_name_edit_is_not_an_edit_and_a_move_is_found():
@@ -587,7 +590,7 @@ def test_a_new_copy_is_refused_unless_the_baseline_covers_it():
     assert new_problems(found.copies(), found.hits, {"m.py::c", "m.py::share"}, EMPTY, set(), {}, CFG) == [
         "m.py::c is a copy of m.py::a, m.py::b: call m.py::a, delete the copy; if c is the shared function they "
         "collapse into, make m.py::a, m.py::b only call it",
-        f"m.py::share is a second money split: call {OWNER['money split']}, delete the copy"]
+        f"m.py::share is a second money split: call {OWNER['money split']} (or {ALSO}), delete the copy"]
     covered = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
     assert new_problems(found.copies(), found.hits, {"m.py::c", "m.py::share"}, covered, set(), {}, CFG) == []
 
@@ -769,12 +772,12 @@ def test_file_mode_honours_the_baseline_and_refuses_an_edited_copy(repo):
     assert rc == 1 and "routes.py::b is a baselined copy" in out
 
 
-def test_file_mode_applies_the_keep_rule(repo):
+def test_file_mode_gives_the_keep_notice(repo):
     keep = ROUTES.replace("async def a(request, entity_id):\n", "async def a(request, entity_id):\n    log(entity_id)\n"
                           "    audit(entity_id, 'note')\n    count(entity_id)\n    trace(request)\n")
     (repo / "routes.py").write_text(keep)
-    rc, out, _ = _run(repo, "--file", str(repo / "routes.py"))
-    assert rc == 1 and "routes.py::a was edited apart from its baselined copies routes.py::b" in out
+    rc, out, err = _run(repo, "--file", str(repo / "routes.py"))
+    assert (rc, out) == (0, "") and "notice: routes.py::a changed; its baselined copies routes.py::b" in err
     (repo / "routes.py").write_text(ROUTES.replace("    token = request", '    """Add."""\n    token = request'))
     assert _run(repo, "--file", str(repo / "routes.py"))[:2] == (0, "")
 
@@ -962,3 +965,209 @@ def test_excluded_paths_and_other_files_are_not_read():
 def test_a_baseline_of_another_shape_is_an_error():
     with pytest.raises(GuardError, match="not a baseline"):
         load_baseline(CFG, json.dumps({"jobs": {"money split": {"copies": ["a.py::x"]}}}))
+
+
+# --- Fix round 3: every refusal names a move the guard then accepts ----------------------------
+
+# Percent and scaling are not money splits (final-falsepos F1).
+_PERCENTS = {
+    "percent-after": "def completion_percent(done, total):\n    return round(done / total * 100, 2)\n",
+    "percent-parens": "def p(a, b):\n    return round((a / b) * 100, 2)\n",
+    "percent-float": "def p(a, b):\n    return round(a / b * 100.0, 2)\n",
+    "percent-named": "def p(a, b):\n    ratio = a / b\n    return round(ratio * 100, 2)\n",
+    "percent-cast": "def p(a, b):\n    return round(float(a) / float(b) * 100, 2)\n",
+    "minutes": "def p(a, b):\n    return round(a / b * 60, 2)\n",
+    "float-cast": "def p(a, b):\n    return round(a * 1.0 / b, 2)\n",
+}
+
+
+@pytest.mark.parametrize("source", _PERCENTS.values(), ids=_PERCENTS.keys())
+def test_a_percent_or_fixed_scaling_is_not_a_money_split(source):
+    assert _hits(source) == {}
+
+
+# A split by weight, and a near-copy of the split primitive with a guard (final-steering F3).
+_SPLIT_BY_WEIGHT = '''
+def freight_by_weight(freight, lines, currency):
+    weight_sum = sum(to_decimal(ln["weight"]) for ln in lines)
+    return [round_money(to_decimal(freight) * to_decimal(ln["weight"]) / weight_sum, currency) for ln in lines]
+'''
+_GUARDED_PRO_RATA = '''
+def safer_pro_rata(amount, weights, currency):
+    total = round_money(amount, currency)
+    weights = [to_decimal(w) for w in weights]
+    weight_sum = sum(weights, Decimal(0))
+    if not weight_sum:
+        return [Decimal(0)] * len(weights)
+    quant = Decimal(10) ** -currency_dp(currency)
+    units = int(total / quant)
+    exact = [units * w / weight_sum for w in weights]
+    whole = [int(x) for x in exact]
+    for i in sorted(range(len(weights)), key=lambda i: (whole[i] - exact[i], i))[:units - sum(whole)]:
+        whole[i] += 1
+    return [n * quant for n in whole]
+'''
+
+
+@pytest.mark.parametrize("source", [_SPLIT_BY_WEIGHT, _GUARDED_PRO_RATA], ids=["by-weight", "guarded-pro-rata"])
+def test_a_split_over_a_sum_of_weights_is_a_money_split(source):
+    assert list(_hits(source).values()) == ["money split"]
+
+
+def test_a_fresh_split_names_the_split_primitive_first():
+    money = (Path(REPO) / "celerp/services/money.py").read_text()
+    fresh = "def freight_per_line(freight, lines, currency):\n    total = sum(ln['value'] for ln in lines)\n" \
+            "    return [round_money(freight * ln['value'] / total, currency) for ln in lines]\n"
+    found = scan({"celerp/services/money.py": money, "x.py": fresh})
+    line, = new_problems(found.copies(), found.hits, {"x.py::freight_per_line"}, EMPTY, set(), {}, CFG,
+                         found.references, found.by_place)
+    assert line.startswith("x.py::freight_per_line is a second money split: call "
+                           "celerp/services/money.py::allocate_pro_rata (or celerp/services/money.py::booked_shares)")
+
+
+# The collapse of a copy group onto one shared function, each copy keeping its own small part
+# (final-steering F2, final-falsepos F4): every shape is an adapter, so the edit is accepted.
+_SHARED = "async def _add_note(request, entity_id, kind):\n    return await api.add_note(request, entity_id, kind)\n"
+_ADAPTERS = {
+    "lookup-then-call": "async def b(request, entity_id):\n    await get_doc(request, entity_id, for_update=True)\n"
+                        "    return await _add_note(request, entity_id, 'list')\n",
+    "lookup-passed-on": "async def b(request, entity_id):\n    doc = await get_doc(request, entity_id)\n"
+                        "    return await _add_note(request, doc.id, 'list')\n",
+    "call-then-constant": "async def b(request, entity_id):\n    await _add_note(request, entity_id, 'list')\n"
+                          "    return {'ok': True}\n",
+    "value-then-call": "async def b(request, entity_id):\n    kind = request.query_params.get('kind')\n"
+                       "    return await _add_note(request, entity_id, kind)\n",
+    "result-returned": "async def b(request, entity_id):\n    result = await _add_note(request, entity_id, 'list')\n"
+                       "    return result\n",
+    "try-around": "async def b(request, entity_id):\n    try:\n        return await _add_note(request, entity_id, 'list')\n"
+                  "    except ValueError as exc:\n        raise HTTPException(status_code=400, detail=str(exc))\n",
+    "with-around": "async def b(request, entity_id):\n    async with Client(request) as client:\n"
+                   "        return await _add_note(client, entity_id, 'list')\n",
+}
+
+
+@pytest.mark.parametrize("body", _ADAPTERS.values(), ids=_ADAPTERS.keys())
+def test_a_copy_collapsed_onto_a_shared_function_keeping_a_small_part_is_accepted(body):
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
+    source = _THREE.split("\nasync def b")[0] + "\n" + body + "\nasync def c" + _THREE.split("\nasync def c")[1] + _SHARED
+    assert edit_problems(scan({"m.py": source}), {"m.py::b"}, before, CFG)[0] == []
+
+
+def test_a_copy_patched_with_logic_of_its_own_is_refused_with_the_shape_to_reach():
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
+    found = scan({"m.py": _edit_b(_THREE)})
+    problems, _ = edit_problems(found, {"m.py::b"}, before, CFG)
+    assert problems == [
+        "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
+        f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a "
+        "lookup, a try or with around the call)"]
+
+
+# Editing the keep is never refused; the copies it leaves behind are named (final-steering F4).
+def test_editing_a_keep_is_a_notice_naming_its_copies():
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
+    small = _THREE.replace("async def a(request, entity_id):\n",
+                           "async def a(request, entity_id):\n    audit(entity_id)\n", 1)
+    problems, notices = edit_problems(scan({"m.py": small}), {"m.py::a"}, before, CFG)
+    assert problems == [] and notices == [
+        "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
+        "to a (or a function both call), or delete them"]
+
+
+# An ownerless job: the refusal says how to name the owner, and doing it is accepted (final-steering
+# F1, final-falsepos F2).
+def test_an_ownerless_job_names_its_known_copies_and_how_to_set_the_owner():
+    cfg = load_config(REPO, Path(REPO, "wet_guard.toml").read_text())
+    known = {"page following": {"owner": None, "copies": {"a.py::one": "x", "b.py::two": "y"}}}
+    line = wet_guard._second("p.py::follow", "page following", cfg, {**EMPTY, "jobs": known})
+    assert line == ("p.py::follow is a second page following: no function owns this job yet; if p.py::follow is "
+                    "the shared one, name it in wet_guard.toml (owner = \"p.py::follow\" under the job "
+                    "\"page following\") in this change and make the known copies a.py::one, b.py::two call it")
+
+
+_PAGE_JOB = '\n[[jobs]]\nname = "page following"\npredicate = "page_follow"\n'
+_PAGER = '''
+async def every(client, url):
+    items = []
+    while url:
+        page = await client.get(url, params={"page": 1})
+        items.extend(page["data"])
+        url = page.get("next_page")
+    return items
+'''
+
+
+def test_an_ownerless_job_collapse_is_accepted_once_the_owner_is_named(repo):
+    known = {"groups": [], "jobs": {"page following": {"owner": None, "copies": {"conn.py::every": "initial inventory"}}},
+             "exemptions": {}}
+    base = _commit(repo, {"wet_guard.toml": TOML + _PAGE_JOB, "conn.py": _PAGER, "routes.py": None,
+                          "wet_baseline.json": json.dumps(known)})
+    shared = _PAGER.replace("def every(client, url)", "def follow_pages(client, url)")
+    _commit(repo, {"paging.py": shared, "conn.py": "from paging import follow_pages\n\n\nasync def every(client, url):\n"
+                   "    async with client:\n        return await follow_pages(client, url)\n"})
+    rc, out, _ = _run(repo, "--diff", base)
+    assert rc == 1 and 'owner = "paging.py::follow_pages"' in out and "known copies conn.py::every" in out
+    _commit(repo, {"wet_guard.toml": TOML + _PAGE_JOB.replace('predicate', 'owner = "paging.py::follow_pages"\npredicate')})
+    assert _run(repo, "--diff", base)[0] == 0
+    assert _run(repo, "--write-baseline")[0] == 0 and _run(repo, "--check")[0] == 0
+
+
+def _patch_b(routes):
+    """b patched past matching a: a different body of its own."""
+    head, tail = routes.split("async def b")
+    return head + "async def b(request, entity_id):\n    form = await request.form()\n" \
+        "    rows = [r for r in await api.list_notes(form['token'], entity_id) if r.get('kind') == 'list']\n" \
+        "    for row in rows:\n        row['text'] = (row.get('text') or '').strip().title()\n" \
+        "    return render_notes(sorted(rows, key=lambda r: r['at']), entity_id, editable=False)\n"
+
+
+def test_a_refusal_names_the_exempt_route_last_and_no_rewrite_reminder(repo):
+    _commit(repo, {"routes.py": _patch_b(ROUTES)})
+    rc, out, err = _run(repo, "--diff", "main")
+    assert rc == 1 and "routes.py::b is a baselined copy" in out
+    notes = [line for line in err.splitlines() if not line.startswith("wet_guard: ") or " functions, " not in line]
+    assert "reminder" not in err
+    assert "--exempt PLACE" in notes[-2] and "WET_BASELINE_ADD" in notes[-2]
+    assert "git fetch origin" in notes[-1]
+
+
+def test_file_mode_judges_since_the_merge_base_as_diff_does(repo):
+    _git(repo, "update-ref", "refs/remotes/origin/main", _git(repo, "rev-parse", "main"))
+    _commit(repo, {"routes.py": _patch_b(ROUTES)})
+    assert _run(repo, "--diff", "origin/main")[0] == 1
+    assert _run(repo, "--write-baseline")[0] == 0
+    rc, out, _ = _run(repo, "--file", str(repo / "routes.py"))
+    assert rc == 1 and "routes.py::b is a baselined copy" in out
+
+
+def test_file_mode_leaves_an_unedited_function_merged_from_main_alone(repo):
+    _git(repo, "checkout", "-q", "main")
+    main = _commit(repo, {"split.py": _SPLIT + "\ndef other(x):\n    return x\n"})
+    _git(repo, "update-ref", "refs/remotes/origin/main", main)
+    _git(repo, "checkout", "-q", "work")
+    _git(repo, "merge", "-q", "--no-edit", "main")
+    (repo / "split.py").write_text(_SPLIT + "\ndef other(x):\n    return [x]\n")
+    assert _run(repo, "--file", str(repo / "split.py"))[:2] == (0, "")
+    _commit(repo, {})
+    assert _run(repo, "--diff", "origin/main")[0] == 0
+
+
+def test_writing_a_move_destination_first_says_to_delete_the_old_definition(repo):
+    b = "async def b" + ROUTES.split("async def b")[1]
+    (repo / "pages.py").write_text(b)
+    rc, out, _ = _run(repo, "--file", str(repo / "pages.py"))
+    assert rc == 1 and "pages.py::b has the body of routes.py::b: if it moved, delete the old definition" in out
+    (repo / "routes.py").write_text(ROUTES.split("async def b")[0])
+    (repo / "wet_baseline.json").write_text(BASELINE.replace("routes.py::b", "pages.py::b"))
+    assert _run(repo, "--file", str(repo / "pages.py"))[0] == 0
+
+
+def test_diff_against_a_missing_remote_branch_skips_with_a_notice(repo):
+    rc, out, err = _run(repo, "--diff", "origin/main")
+    assert (rc, out) == (0, "") and "no origin/main here" in err and "git fetch" in err
+
+
+def test_ci_judges_everything_a_push_lands():
+    ci = Path(REPO, ".github/workflows/ci.yml").read_text()
+    job = ci.split("\n  wet:\n")[1].split("\n\n")[0]
+    assert "github.event.before" in job and "--diff" in job
