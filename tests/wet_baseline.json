@@ -498,6 +498,7 @@
    "owner": null,
    "copies": {
     "celerp/connectors/celerp.py::CelerpConnector._send_outbound.records": "initial inventory",
+    "celerp/connectors/celerp.py::CelerpConnector.sync_journals": "initial inventory",
     "celerp/connectors/shopify.py::ShopifyConnector._paginate": "initial inventory",
     "celerp/connectors/woocommerce.py::WooCommerceConnector._paginate": "initial inventory",
     "celerp/connectors/xero.py::XeroConnector._paginate": "initial inventory",

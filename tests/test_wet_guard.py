@@ -447,6 +447,11 @@ def _baseline(members, copies=()):
             if copies else {}, "exemptions": {}}
 
 
+def _then(source):
+    """{place: the calls it makes} of ``source``: what each function called at the base."""
+    return {f.place: f.calls for f in scan({"m.py": source}).functions}
+
+
 def test_the_baseline_only_shrinks():
     found = scan_with_owners({"m.py": _THREE})
     assert check_problems(compare(found, _baseline({"m.py::a", "m.py::b", "m.py::c"}), CFG), CFG) == []
@@ -528,12 +533,12 @@ def share(amount, part, whole, currency):
 def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter():
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
     found = scan({"m.py": _THREE + _SPLIT})
-    problems, notices = edit_problems(found, {"m.py::b"}, before, CFG)
+    problems, notices = edit_problems(found, {"m.py::b"}, before, CFG, _then(_THREE + _SPLIT))
     assert notices == [] and problems == [
         "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
         f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a lookup, "
         "a try or with around the call)"]
-    problems, _ = edit_problems(found, {"m.py::share"}, before, CFG)
+    problems, _ = edit_problems(found, {"m.py::share"}, before, CFG, _then(_THREE + _SPLIT))
     assert len(problems) == 1 and problems[0].startswith(
         "m.py::share is a baselined second money split: patching it is refused; delete it, or make it hand its work "
         "to celerp/services/money.py::") and problems[0].endswith("no money split of its own")
@@ -542,17 +547,17 @@ def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter()
     drifted = head + "\nasync def c(request, entity_id):\n    rows = [e for e in entity_id if e.kind == 'note']\n" \
         "    seen = {r.id: r for r in rows if r.id not in request.skip}\n    total = sum(r.size for r in seen.values())\n" \
         "    return toast(request, [r for r in seen.values() if r.size * 2 > total], total)\n"
-    assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG)[0]
+    assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG, _then(_THREE + _SPLIT))[0]
     # Job logic beside one owner call is still a patch.
-    assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG)[0]
+    assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG, _then(_THREE + _SPLIT))[0]
     # An adapter: argument checks, then one call (to the keep, or to a function both call), its
     # arguments computed and its result subscripted: accepted.
     collapsed = _THREE.split("\nasync def b")[0] + "\nasync def b(request, entity_id):\n" \
         "    return await _add_note(request, entity_id, kind=['list'][0])\n" + "\nasync def c" + tail + _ADAPTER
-    assert edit_problems(scan({"m.py": collapsed}), {"m.py::b", "m.py::share"}, before, CFG) == ([], [])
+    assert edit_problems(scan({"m.py": collapsed}), {"m.py::b", "m.py::share"}, before, CFG, _then(_THREE + _SPLIT)) == ([], [])
     # The keep edited: never refused (it may be the fix); its copies that do not follow are named.
     keep = "async def a(request, entity_id):\n    return [request, entity_id]\n\nasync def b" + _THREE.split("\nasync def b")[1]
-    assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG) == ([], [
+    assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG, _then(_THREE + _SPLIT)) == ([], [
         "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
         "to a (or a function both call), or delete them"])
 
@@ -561,8 +566,8 @@ def test_an_exempt_place_is_neither_a_copy_nor_a_hit_and_is_free_to_edit():
     found = scan({"m.py": _THREE + _SPLIT}, exempt={"m.py::c", "m.py::share"})
     assert found.groups == [frozenset({"m.py::a", "m.py::b"})] and found.hits == {}
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
-    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, {"m.py::c", "m.py::share"}) == ([], [])
-    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG)[0] != []
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, _then(_THREE + _SPLIT), {"m.py::c", "m.py::share"}) == ([], [])
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, _then(_THREE + _SPLIT))[0] != []
 
 
 def test_a_comment_docstring_or_local_name_edit_is_not_an_edit_and_a_move_is_found():
@@ -876,9 +881,7 @@ def test_a_config_mistake_is_one_clear_error(tmp_path, toml, error):
     assert (rc, out) == (3, "") and err.count("\n") == 1 and error in err
 
 
-def test_git_failures_and_bad_arguments_are_errors_not_wet_code(repo):
-    rc, out, err = _run(repo, "--diff", "no-such-ref")
-    assert (rc, out) == (3, "") and "git merge-base no-such-ref HEAD failed" in err
+def test_bad_arguments_are_errors_not_wet_code(repo):
     assert _run(repo, "--bogus")[0] == 3
 
 
@@ -1050,13 +1053,13 @@ _ADAPTERS = {
 def test_a_copy_collapsed_onto_a_shared_function_keeping_a_small_part_is_accepted(body):
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
     source = _THREE.split("\nasync def b")[0] + "\n" + body + "\nasync def c" + _THREE.split("\nasync def c")[1] + _SHARED
-    assert edit_problems(scan({"m.py": source}), {"m.py::b"}, before, CFG)[0] == []
+    assert edit_problems(scan({"m.py": source}), {"m.py::b"}, before, CFG, _then(_THREE))[0] == []
 
 
 def test_a_copy_patched_with_logic_of_its_own_is_refused_with_the_shape_to_reach():
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
     found = scan({"m.py": _edit_b(_THREE)})
-    problems, _ = edit_problems(found, {"m.py::b"}, before, CFG)
+    problems, _ = edit_problems(found, {"m.py::b"}, before, CFG, _then(_THREE))
     assert problems == [
         "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
         f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a "
@@ -1068,7 +1071,7 @@ def test_editing_a_keep_is_a_notice_naming_its_copies():
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
     small = _THREE.replace("async def a(request, entity_id):\n",
                            "async def a(request, entity_id):\n    audit(entity_id)\n", 1)
-    problems, notices = edit_problems(scan({"m.py": small}), {"m.py::a"}, before, CFG)
+    problems, notices = edit_problems(scan({"m.py": small}), {"m.py::a"}, before, CFG, _then(_THREE))
     assert problems == [] and notices == [
         "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
         "to a (or a function both call), or delete them"]
@@ -1082,7 +1085,8 @@ def test_an_ownerless_job_names_its_known_copies_and_how_to_set_the_owner():
     line = wet_guard._second("p.py::follow", "page following", cfg, {**EMPTY, "jobs": known})
     assert line == ("p.py::follow is a second page following: no function owns this job yet; if p.py::follow is "
                     "the shared one, name it in wet_guard.toml (owner = \"p.py::follow\" under the job "
-                    "\"page following\") in this change and make the known copies a.py::one, b.py::two call it")
+                    "\"page following\") in this change, make the known copies a.py::one, b.py::two call it, then "
+                    "run python scripts/wet_guard.py --write-baseline (no approval needed)")
 
 
 _PAGE_JOB = '\n[[jobs]]\nname = "page following"\npredicate = "page_follow"\n'
@@ -1162,12 +1166,123 @@ def test_writing_a_move_destination_first_says_to_delete_the_old_definition(repo
     assert _run(repo, "--file", str(repo / "pages.py"))[0] == 0
 
 
-def test_diff_against_a_missing_remote_branch_skips_with_a_notice(repo):
-    rc, out, err = _run(repo, "--diff", "origin/main")
-    assert (rc, out) == (0, "") and "no origin/main here" in err and "git fetch" in err
-
-
 def test_ci_judges_everything_a_push_lands():
     ci = Path(REPO, ".github/workflows/ci.yml").read_text()
     job = ci.split("\n  wet:\n")[1].split("\n\n")[0]
     assert "github.event.before" in job and "--diff" in job
+
+
+# A copy that already hands most of its work to one call it made at the base (an event, an
+# exception, a page shell) is no adapter: a patch to it is refused and the keep's notice names
+# it (recheck N1). Only a call to the keep, an owner, or a function it did not call before (the
+# shared one it collapses into) makes an adapter.
+_EVENT = '''
+async def {name}(session, company_id, entity_id, user):
+    await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="contact",
+                     event_type="contact.{kind}", data={{"address_id": entity_id, "by": str(user.id)}},
+                     actor_id=user.id, location_id=None, source="api", metadata_={{}})
+    await session.commit()
+    return {{"ok": True}}
+'''
+_EVENTS = "".join(_EVENT.format(name=n, kind=k) for n, k in (("a", "added"), ("b", "removed"), ("c", "moved")))
+
+
+def _event_b(body):
+    return _EVENTS.split("\nasync def b")[0] + "\n" + body + "\nasync def c" + _EVENTS.split("\nasync def c")[1]
+
+
+def test_a_copy_handing_its_work_to_a_call_it_already_made_is_no_adapter():
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
+    assert scan({"m.py": _EVENTS}).groups == [frozenset(before["groups"][0]["members"])]
+    patched = _EVENTS.replace('event_type="contact.removed", data={"address_id": entity_id, "by": str(user.id)}',
+                              'event_type="contact.removed", data={"address_id": entity_id, "removed_by": str(user.id)}')
+    problems, _ = edit_problems(scan({"m.py": patched}), {"m.py::b"}, before, CFG, _then(_EVENTS))
+    assert len(problems) == 1 and problems[0].startswith("m.py::b is a baselined copy of m.py::a")
+    keep = _EVENTS.replace('"contact.added"', '"contact.address_added"')
+    assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG, _then(_EVENTS)) == ([], [
+        "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
+        "to a (or a function both call), or delete them"])
+
+
+_RECORD = "\nasync def _record(session, company_id, entity_id, user, kind):\n" \
+    "    await emit_event(session, company_id=company_id, entity_id=entity_id, event_type=kind, actor_id=user.id)\n" \
+    "    await session.commit()\n    return {'ok': True}\n"
+
+
+@pytest.mark.parametrize("body", [
+    "async def b(session, company_id, entity_id, user):\n"
+    "    return await _record(session, company_id, entity_id, user, 'contact.removed')\n",
+    "async def b(session, company_id, entity_id, user):\n    return await a(session, company_id, entity_id, user)\n",
+], ids=["new-shared-function", "the-keep"])
+def test_a_copy_collapsed_onto_the_keep_or_a_new_shared_function_is_an_adapter(body):
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"})
+    found = scan({"m.py": _event_b(body) + _RECORD})
+    assert edit_problems(found, {"m.py::b"}, before, CFG, _then(_EVENTS)) == ([], [])
+
+
+# Naming the owner of an ownerless job also rewrites the baseline's record of it (recheck N2).
+def test_naming_an_owner_says_to_rewrite_the_baseline():
+    assert "then run python scripts/wet_guard.py --write-baseline" in wet_guard._naming("page following", "p.py::f", EMPTY,
+                                                                                        "p.py::f")
+    found = scan_with_owners({"m.py": _SPLIT})
+    stale = {**EMPTY, "jobs": {"money split": {"owner": "old.py::split", "copies": {"m.py::share": "x"}}}}
+    assert check_problems(compare(found, stale, CFG), CFG) == [
+        "baseline owner of 'money split' differs from wet_guard.toml, rewrite it (--write-baseline)"]
+
+
+# A base that is not a commit here is one notice quoting it, whatever its shape (recheck N3).
+@pytest.mark.parametrize("ref", ["feature/nope", "no-such-ref", "origin/main"])
+def test_a_base_that_is_not_a_commit_here_is_a_notice_quoting_it(repo, ref):
+    rc, out, err = _run(repo, "--diff", ref)
+    assert (rc, out) == (0, "") and f'notice: the base "{ref}" is not a commit in this clone' in err
+    assert "git fetch feature" not in err
+
+
+def test_a_git_failure_on_a_real_base_is_an_error_not_wet_code(repo):
+    _git(repo, "checkout", "-q", "--orphan", "lone")
+    _commit(repo, {"lone.py": "X = 1\n"}, "no history shared with main")
+    rc, out, err = _run(repo, "--diff", "main")
+    assert (rc, out) == (3, "") and "git merge-base main HEAD failed" in err
+
+
+# Pagers that read "next" or a page token, and a share cut to cents by hand (recheck N4).
+_PAGES_NEXT = '''
+async def all_results(client, url):
+    rows = []
+    while url:
+        data = (await client.get(url)).json()
+        rows.extend(data["results"])
+        url = data.get("next")
+    return rows
+'''
+_PAGES_TOKEN = '''
+def all_files(service):
+    files, token = [], None
+    while True:
+        resp = service.list(pageToken=token, fields="files").execute()
+        files.extend(resp.get("files", []))
+        token = resp.get("nextPageToken")
+        if not token:
+            return files
+'''
+_SPLIT_CENTS_BY_HAND = '''
+def shares(amount, weights):
+    total = sum(weights)
+    return [int(w / total * amount * 100) / 100 for w in weights]
+'''
+_NEXT_NOT_A_PAGE = '''
+def drain(queue, client):
+    out = []
+    while queue:
+        item = next(iter(queue))
+        out.append(client.get(item, timeout=1))
+        queue.discard(item)
+    return out
+'''
+
+
+@pytest.mark.parametrize("source, job", [(_PAGES_NEXT, "page following"), (_PAGES_TOKEN, "page following"),
+                                         (_SPLIT_CENTS_BY_HAND, "money split"), (_NEXT_NOT_A_PAGE, None)],
+                         ids=["next", "page-token", "cents-by-hand", "next-builtin"])
+def test_more_pager_and_split_spellings(source, job):
+    assert list(_hits(source).values()) == ([job] if job else [])
