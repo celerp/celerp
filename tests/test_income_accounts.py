@@ -363,6 +363,18 @@ async def test_a_linked_and_an_unlinked_note_leave_the_same_revenue_in_either_or
         assert left == {"4200": 25.0, "4300": 75.0}, (linked_first, left)
 
 
+async def test_a_note_linked_to_a_restored_invoice_line_goes_back_on_that_line_s_account(client, session, auth):
+    """A 100, B 100; the invoice voided and restored keeps its line allocations on the restored
+    entry, so a note linked to B's line for 50 still takes it back from B alone."""
+    doc, ids, _, b = await _two_accounts(client, auth)
+    await _void(client, auth, doc, "void")
+    await _void(client, auth, doc, "unvoid")
+    before = await _revenue(session, auth)
+    await _issued(client, auth, "credit_note", [_line(b, "Room hire", 50.0, source_line_id=ids[1])], original_doc_id=doc)
+    after = await _revenue(session, auth)
+    assert {code: round(after[code] - before[code], 2) for code in ("4200", "4300")} == {"4200": 0.0, "4300": -50.0}
+
+
 async def _entry_metadata(session, auth, je_id: str) -> dict:
     session.expire_all()
     row = (await session.execute(select(LedgerEntry).where(

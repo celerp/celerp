@@ -268,6 +268,17 @@ def test_a_note_with_a_fee_line_conserves_and_never_overdraws_or_gives_revenue_b
     assert _history(prim, AB, [({"4000": 5000}, -1000)])[1] == {"4000": 4000}
 
 
+def test_a_fee_leaving_the_links_past_the_running_total_splits_it_by_the_links():
+    """A 200, B 200; a note linked to B for 20, then one linked to A for 20 and B for 40 less a fee
+    of 10: the links (A 20, B 60) pass the running total of 70, which they share by link (A 17.50,
+    B 52.50) as one note of both would; B, 20 given already, takes 32.50 of the second note."""
+    prim = _primitive()
+    sold = {"4000": 20000, "4100": 20000}
+    assert _history(prim, sold, [({"4100": 2000}, 0), ({"4000": 2000, "4100": 4000}, -1000)]) == (
+        [{"4100": 2000}, {"4000": 1750, "4100": 3250}], {"4000": 1750, "4100": 5250})
+    assert _history(prim, sold, [({"4000": 2000, "4100": 6000}, -1000)])[1] == {"4000": 1750, "4100": 5250}
+
+
 def test_a_linked_note_with_room_on_its_account_posts_exactly_its_link():
     """While no ceiling binds, a linked-only note credits its account and nothing else, so an
     explicit link wins inside the budget."""

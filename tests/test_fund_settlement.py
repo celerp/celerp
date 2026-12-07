@@ -17,7 +17,7 @@ import pytest
 from celerp.models.projections import Projection
 from test_fund_legs import _by_fund
 from test_fund_movements import _setup
-from test_income_accounts import _issued, _item, _line, ui_client  # noqa: F401
+from test_income_accounts import _issued, _item, _line, _line_ids, ui_client  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
@@ -184,6 +184,24 @@ async def test_refund_and_payment_void_keep_receipt_fund(client, session, auth):
         Projection.entity_id.startswith(f"je:auto:{doc}:payvoid:")))).all()
     assert len(rows) == 1
     assert _by_fund(rows[0].state["entries"], "receivable") == {f["R"]: 40.0, None: 20.0}
+
+
+async def test_a_linked_note_past_its_account_carries_its_fund_onto_the_account_that_takes_the_rest(client, session, auth):
+    """A 100 in R, B 100 unrestricted; an unlinked note of 100 takes 50 / 50, then a note linked
+    to A's line for 100 finds A with 50 left: B takes the other 50, and both halves go back in
+    R, the fund the linked line posted with, so the note's revenue and receivable agree by fund."""
+    f = await _setup(client, auth)
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    invoice = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0, fund_id=f["R"]),
+                                                       _line(b, "Room hire", 100.0)])
+    ids = await _line_ids(client, auth, invoice)
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=invoice)
+    note = await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])],
+                         original_doc_id=invoice)
+    entries = (await _entry(session, auth, f"je:auto:{note}:fin"))["entries"]
+    assert _account_by_fund(entries, "4200") == {f["R"]: 50.0}
+    assert _account_by_fund(entries, "4300") == {f["R"]: 50.0}
 
 
 async def test_note_application_matched_by_fund(client, session, auth):
