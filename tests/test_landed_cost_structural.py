@@ -185,6 +185,8 @@ _CARVERS = {
     (f"{_INV}/services.py", "adjust_item_quantity"): "value_boundary",
     (f"{_INV}/routes.py", "split_item"): "lot_to_lot",
     (f"{_INV}/routes.py", "split_off_child"): "lot_to_lot",
+    (_DOCS, "_freight_since_receipt"): "lot_to_lot",
+    (_DOCS, "share"): "lot_to_lot",
     (_DOCS, "adjust_audit_record"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_issue"): "value_moved",
 }
@@ -233,6 +235,28 @@ async def test_bill_after_split_spreads_freight_in_whole_cents(client, session, 
     books = await _b(session, auth, "1130-FRT", "5100")
     assert books["1130-FRT"] == 0.0, books
     assert round(sum(pools) + books["5100"] - cogs0 - 1.0, 2) == 1.0, (pools, books)
+
+
+# A bill finalized after its goods were split puts each lot's freight where it would be had the
+# bill come first: the replay carves the lot as the split did (carve_cost, each child off what
+# the mother holds after the ones before it), so mother and children carry the same cents.
+async def test_bill_after_a_split_into_several_lands_freight_as_the_split_carved_it(client, session, auth):
+    pools = {}
+    for from_order in (False, True):
+        doc = await _doc(client, auth, "purchase_order" if from_order else "bill", [_goods(1.0, 3)], shipping=1.0)
+        if not from_order:
+            await _finalize(client, auth, doc)
+        li = (await _state(session, auth, doc))["line_items"][0]
+        r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": li["sku"], "name": li["name"],
+                                               "quantity_received": 3})
+        assert r.status_code == 200, r.text
+        [lot] = (await _state(session, auth, doc))["received_item_ids"]
+        await _split(client, auth, lot, 1, 1)
+        if from_order:
+            await _finalize(client, auth, doc)
+        pools[from_order] = await _pools(session, auth, await _family(session, auth, lot), doc)
+    assert pools[True] == pools[False] == [0.34, 0.33, 0.33], pools
+    await assert_settled(client, session, auth)
 
 
 # Split of a split, a grandchild sold whole, a mother unit sold, then the bill; then everything

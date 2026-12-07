@@ -484,7 +484,6 @@
     "celerp/services/auto_je.py::_revenue_shares": "initial inventory",
     "celerp/services/auto_je.py::release_credit_note_open": "initial inventory",
     "celerp/services/landed_cost.py::landed_received": "initial inventory",
-    "celerp/services/money.py::received_share": "initial inventory",
     "default_modules/celerp-accounting/celerp_accounting/routes.py::_split_cash_movement": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_lot_costs": "initial inventory",

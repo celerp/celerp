@@ -796,8 +796,9 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
     the share of what it had given), never more than it has left, and the units that reach its
     whole take exactly what is left. ``take`` as an amount (one, or {scope: amount}): within each
     scope, the parts booked apart take the running share of everything taken so far less what
-    the events before took (allocate_pro_rata over their booked values, so it does not matter
-    in which order or how many pieces the events came), each exactly its remainder once the
+    each already gave (allocate_pro_rata over their booked values, so it does not matter in
+    which order or how many pieces the events came; a part an earlier take in units carried past
+    its share gives nothing until the others catch up), each exactly its remainder once the
     scope's booked total is reached; only what lies beyond that, or a scope nothing was booked
     in, is shared pro rata, over the parts never booked (by ``whole``), else over the booked
     values. Money never crosses a scope: an amount names one scope, or every part shares one."""
@@ -828,16 +829,14 @@ def _units_share(p: Booked, units: Decimal, currency: str) -> Decimal:
         return Decimal(0)
     if p.whole <= 0 or p.had + units >= p.whole:
         return left
-    share = round_money(booked * (p.had + units) / p.whole, currency) - round_money(booked * p.had / p.whole, currency)
-    return min(max(share, Decimal(0)), left)
+    return min(max(received_share(booked, p.had, p.had + units, p.whole, currency), Decimal(0)), left)
 
 
 def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[Decimal]:
     """booked_shares of an amount within one scope."""
     booked = [i for i, p in enumerate(parts) if p.booked is not None]
     total = money_total(parts[i].booked for i in booked)
-    before = money_total(p.given for p in parts)
-    after = before + amount
+    after = money_total(p.given for p in parts) + amount
 
     def upto(x: Decimal) -> list[Decimal]:
         """What every part holds once ``x`` of the scope is taken."""
@@ -856,14 +855,16 @@ def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[
                 held[i] += share
         return held
 
-    now, then = upto(after), upto(before)
-    out = [a - b for a, b in zip(now, then)]
-    if booked and after >= total:
-        for i in booked:
-            out[i] = now[i] - parts[i].given
-    if out:
-        out[-1] += amount - money_total(out)
-    return out
+    # Each part moves from what it has given towards its running share once ``after`` is taken.
+    # A part an earlier take (in units, or as an amount) carried past that share gives nothing
+    # until the others catch up; the parts still short share ``amount`` by how short each is, so
+    # the shares sum to it and none gives more than it has left. When every part gave exactly its
+    # running share, each gives exactly the step to its new one.
+    if not amount:
+        return [Decimal(0)] * len(parts)
+    sign = 1 if amount > 0 else -1
+    short = [max(sign * (n - p.given), Decimal(0)) for n, p in zip(upto(after), parts)]
+    return allocate_pro_rata(amount, short, currency)
 
 
 def _exact_quantity(q: Decimal | int) -> Decimal:

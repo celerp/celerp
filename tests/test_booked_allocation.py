@@ -84,6 +84,30 @@ def test_a_take_of_one_scope_is_refused_an_amount_naming_two():
         booked_shares([Booked(D(1), 1, scope="A"), Booked(D(1), 1, scope="B")], D(1), "USD")
 
 
+def test_units_and_amount_takes_mixed_on_one_split_never_give_more_than_a_part_holds():
+    """Takes in units and takes as an amount interleaved on one booked split. Each amount take
+    sums to exactly what was taken, no part ever gives back money or more than it has left, and
+    a part an earlier units take emptied gives nothing more."""
+    rng = random.Random(4321)
+    for _ in range(400):
+        parts = [Booked(D(rng.randint(1, 500)) / 100, D(rng.randint(1, 5))) for _ in range(rng.randint(2, 5))]
+        for _step in range(rng.randint(1, 4)):
+            left = sum((p.booked - p.given for p in parts), D(0))
+            if rng.random() < 0.5:
+                units = [D(rng.randint(0, int(p.whole - p.had))) for p in parts]
+                shares = booked_shares(parts, units, "USD")
+                parts = [p._replace(given=p.given + g, had=p.had + u) for p, g, u in zip(parts, shares, units)]
+            else:
+                amount = D(rng.randint(0, int(left * 100))) / 100
+                shares = booked_shares(parts, amount, "USD")
+                assert sum(shares, D(0)) == amount, (parts, amount, shares)
+                parts = [p._replace(given=p.given + g) for p, g in zip(parts, shares)]
+            for p, share in zip(parts, shares):
+                assert share >= 0 and p.given <= p.booked, (parts, shares)
+    drained = [Booked(D("1.00"), D(1), D("1.00"), D(1)), Booked(D("1.00"), D(1))]
+    assert booked_shares(drained, D("0.50"), "USD") == [D(0), D("0.50")]
+
+
 def test_s2_freight_received_in_any_order_lands_on_each_lines_own_share():
     """Owner S2: a bill's freight of 20.00 booked 10.00 on line A (3 units) and 10.00 on line B
     (1 unit). Receipts A, A, B, A and B, A, A, A both end at 10.00 / 10.00 on the lots, and the

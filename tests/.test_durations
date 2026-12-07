@@ -36719,5 +36719,7 @@
     "tests/test_wet_guard.py::test_more_pager_and_split_spellings[next-builtin]": 0.00318319583311677,
     "tests/test_wet_guard.py::test_more_pager_and_split_spellings[next]": 0.0026830516289919615,
     "tests/test_wet_guard.py::test_more_pager_and_split_spellings[page-token]": 0.002803532173857093,
-    "tests/test_wet_guard.py::test_naming_an_owner_says_to_rewrite_the_baseline": 0.003187821013852954
+    "tests/test_wet_guard.py::test_naming_an_owner_says_to_rewrite_the_baseline": 0.003187821013852954,
+    "tests/test_booked_allocation.py::test_units_and_amount_takes_mixed_on_one_split_never_give_more_than_a_part_holds": 0.05993584799580276,
+    "tests/test_landed_cost_structural.py::test_bill_after_a_split_into_several_lands_freight_as_the_split_carved_it": 1.1122267981991172
 }

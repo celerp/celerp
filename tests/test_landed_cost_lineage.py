@@ -157,9 +157,9 @@ _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
     ("celerp/services/money.py", "_amount_shares"): "booked_shares: an amount over parts by what each booked, the rest by size",
     ("celerp/services/money.py", "upto"): "_amount_shares' running split, so what was given before stays given",
+    ("celerp/services/money.py", "_units_share"): "booked_shares in units: one part's running share of what it booked",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
-    ("default_modules/celerp-docs/celerp_docs/routes.py", "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
@@ -173,9 +173,6 @@ _SPREADERS = {
     (_MFG, "reconcile"): "a production run's variance over its outputs",
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
     (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
-    (_DOCS, "_freight_since_receipt"): "freight over a receipt's lineage",
-    (_DOCS, "share"): "a lot's freight over the units that stay and the units that left it",
-    (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back over its lineage",
     (_DOCS, "sent_back"): "a bill's landed cost over its own units sent back",
     (_INV, "carve_cost"): "a lot's cost over a part and the rest",
     (_INV, "kept"): "carve_cost's share of one amount",
@@ -207,6 +204,9 @@ _BOOKED_READERS = {
     ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over its lots, inside each account or consignor",
     ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
+    (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
+    (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
+    (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
 }
 
 # Functions that put a rounding unit on one part, and why that is not a spread over parts.

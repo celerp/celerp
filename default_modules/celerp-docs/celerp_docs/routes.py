@@ -90,7 +90,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -6390,7 +6390,7 @@ async def _freight_sent_back(session: AsyncSession, company_id, user_id, doc_id:
     landed cost (_LotFreight.sent_back), against what the lot it brought them into and the lots
     split off it since still hold of it: (the part ``item`` gives, by pool, for carve_cost's
     ``landed_part``; what the other lots of the lineage give on top, by pool). The other lots
-    give theirs by what they hold (allocate_pro_rata) and what they give is added to
+    give theirs out of what each holds (money.booked_shares) and what they give is added to
     ``lot_moved`` by inventory account, so it leaves stock with the goods."""
     first = await _standing_receipt_since(session, company_id, doc_id) or 0
     root_row = await session.get(Projection, {"company_id": company_id, "entity_id": root}, populate_existing=True)
@@ -6410,7 +6410,7 @@ async def _freight_sent_back(session: AsyncSession, company_id, user_id, doc_id:
         if take <= own:
             continue
         others = [r for r in members if r.entity_id != item.entity_id and held[r.entity_id] > 0]
-        gives = allocate_pro_rata(take - own, [held[r.entity_id] for r in others], currency)
+        gives = booked_shares([Booked(held[r.entity_id], 1) for r in others], take - own, currency)
         for r, given in zip(others, gives):
             if not given:
                 continue
@@ -6573,6 +6573,8 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     they left and then from the lot it came into and the parts split off it, as a return
     does; units another document brought in or sent back take none. What the lots in stock
     hold at the end they keep, and what any other lot holds left with the goods."""
+    from celerp_inventory.services import carve_cost
+
     def units_moved_of(e: _FamilyEntry) -> Decimal:
         return _held(e.after) - _held(e.before)
 
@@ -6588,13 +6590,14 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
         return None
 
     def share(lot: str, part: Decimal, held: Decimal) -> dict[str, Decimal]:
-        """``part`` of the ``held`` units of ``lot`` take their share of what it holds, to the cent."""
-        out: dict[str, Decimal] = {}
-        for k, amount in pools.get(lot, {}).items():
-            if amount > 0 and held > 0:
-                stays, out[k] = allocate_pro_rata(amount, [max(Decimal(0), held - part), min(part, held)], currency)
-                pools[lot][k] = stays
-        return out
+        """``part`` of the ``held`` units of ``lot`` take their share of what it holds, carved as
+        the lot itself carves (carve_cost)."""
+        mine = {k: amount for k, amount in pools.get(lot, {}).items() if amount > 0}
+        if not mine or held <= 0:
+            return {}
+        carve = carve_cost({"quantity": held, "landed_costs": mine}, min(part, held), currency)
+        pools[lot].update({k: to_decimal(v) for k, v in carve.rest_landed.items()})
+        return {k: to_decimal(v) for k, v in carve.part_landed.items()}
 
     kinds = list(freight.charged)
     pools: dict[str, dict[str, Decimal]] = {lot_id: {k: to_decimal(freight.charged[k]) for k in kinds}}
@@ -6656,7 +6659,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
                 if gives:
                     pools[e.lot][k] = own - gives
                 rest = [x for x in others if held[x] > 0]
-                for x, given in zip(rest, allocate_pro_rata(take - gives, [held[x] for x in rest], currency)
+                for x, given in zip(rest, booked_shares([Booked(held[x], 1) for x in rest], take - gives, currency)
                                     if take > gives and rest else []):
                     pools[x][k] = money_total((pools[x][k], to_decimal(given).copy_negate()))
                 if emptied and carved_from and own > gives:
@@ -6677,12 +6680,14 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
         held, left = _held(e.before), -moved
         within = min(sum((units for _, units in pending), Decimal(0)), left)
         if within > 0:
-            parts, pending = pending, []
-            for k, amount in share(e.lot, within, held).items():
-                for (part, _units), given in zip(parts, allocate_pro_rata(amount, [u for _, u in parts],
-                                                                          currency)):
+            # Each part is carved off what the lot holds after the parts before it, as the split did.
+            parts, pending, carving = pending, [], within
+            for part, units in parts:
+                units = min(units, carving)
+                for k, given in share(e.lot, units, held).items():
                     pools.setdefault(part, {})[k] = pools.get(part, {}).get(k, Decimal(0)) + given
-            held -= within
+                held -= units
+                carving -= units
             left -= within
         if left > 0:
             for k, amount in share(e.lot, left, held).items():
@@ -8078,7 +8083,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 by_line[line_index] if line_index in by_line else added.get(root, (0, 0))))
             returning = to_decimal(it.quantity_returned)
             taken = min(returning, qty_added)
-            taken_cost = received_share(cost_added, 0, taken, qty_added, currency) if qty_added > 0 else Decimal(0)
+            [taken_cost] = booked_shares([Booked(cost_added, qty_added)], [taken], currency) if qty_added > 0 else [Decimal(0)]
             others_qty = to_decimal(current_qty) - qty_added
             rest = returning - taken
             rest_cost = money_net(basis, cost_added) * rest / others_qty if others_qty > 0 else Decimal(0)
@@ -8090,9 +8095,10 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             if rest > 0 and made_cost is not None and to_decimal(made_qty) > 0 and target == origin:
                 made_q, before = to_decimal(made_qty), made_gone.get(root, Decimal(0))
                 after = before + rest
-                charged_before = received_share(made_cost, 0, min(before, made_q), made_q, currency)
-                billed_rest = rest_cost = received_share(made_cost, min(before, made_q), min(after, made_q), made_q,
-                                                         currency)
+                [charged_before] = booked_shares([Booked(made_cost, made_q)], [min(before, made_q)], currency)
+                [billed_rest] = booked_shares([Booked(made_cost, made_q, charged_before, min(before, made_q))],
+                                              [min(after, made_q) - min(before, made_q)], currency)
+                rest_cost = billed_rest
                 made_gone[root] = after
                 if others_qty > 0 and others_qty == made_q - before:
                     # The lot holds only what this document made it with: its units go at what
