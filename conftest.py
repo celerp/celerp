@@ -680,6 +680,20 @@ _CLOUD_SETTINGS_FIELDS = (
 
 
 @pytest.fixture(autouse=True)
+def _search_budget_off_the_clock(monkeypatch):
+    """Lift the global search's wall-clock provider budgets for tests that read results.
+
+    The aggregator degrades a provider that runs past 1.25 s. A provider that takes a
+    millisecond here can stall past that on a loaded CI runner; the cancelled query then
+    comes back as an empty bucket and invalidates the test's shared connection. Tests of
+    the budget itself set these values in their own body, which overrides this default.
+    """
+    from celerp.routers import search as _search_router
+    monkeypatch.setattr(_search_router, "_PROVIDER_TIMEOUT_SECONDS", 30.0)
+    monkeypatch.setattr(_search_router, "_AGGREGATE_DEADLINE_SECONDS", 45.0)
+
+
+@pytest.fixture(autouse=True)
 def _reset_cloud_settings():
     """Restore the mutable cloud/backup `settings` fields around each test.
 
