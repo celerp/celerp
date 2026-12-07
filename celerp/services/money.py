@@ -20,6 +20,7 @@ import sys
 from collections.abc import Awaitable, Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from fractions import Fraction
 from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
 from typing import NamedTuple, TypeVar, Union
 
@@ -796,8 +797,9 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
     the share of what it had given), never more than it has left, and the units that reach its
     whole take exactly what is left. ``take`` as an amount (one, or {scope: amount}): within each
     scope, the parts booked apart take the running share of everything taken so far less what
-    each already gave (allocate_pro_rata over their booked values, so it does not matter in
-    which order or how many pieces the events came; a part an earlier take in units carried past
+    each already gave (_running_split over their booked values: a part's running share never
+    falls as the total grows, so it does not matter in which order or how many pieces the
+    events came, every running total lands where one take of it would; a part an earlier take in units carried past
     its share gives nothing until the others catch up), each exactly its remainder once the
     scope's booked total is reached; only what lies beyond that, or a scope nothing was booked
     in, is shared pro rata, over the parts never booked (by ``whole``), else over the booked
@@ -819,6 +821,32 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
         for i, share in zip(mine, _amount_shares([parts[i] for i in mine], round_money(amount, currency), currency)):
             out[i] = share
     return out
+
+
+def _running_split(amount: Decimal, weights: list[Decimal], currency: str) -> list[Decimal]:
+    """The running split of ``amount`` over ``weights`` (not negative, not all 0) that booked_shares
+    takes from: like allocate_pro_rata it sums to the rounded amount, but no part's share ever
+    falls as the amount grows (largest remainder can: 0.04 over 5 / 3 / 1 gives the 1 a cent
+    that 0.05 takes back), so a total reached in any pieces lands where one take of it would.
+    The parts halve in list order and each half takes its weight's share of what its parent
+    holds, rounded half up: a rounded share of a growing amount steps by at most one cent at a
+    time, so neither half ever gives a cent back, and at the full weight each takes exactly it."""
+    quant = Decimal(10) ** -currency_dp(currency)
+    out = [0] * len(weights)
+    weights = [Fraction(to_decimal(w)) for w in weights]
+
+    def split(units: int, lo: int, hi: int) -> None:
+        if hi - lo == 1:
+            out[lo] = units
+            return
+        mid = (lo + hi) // 2
+        whole, left = sum(weights[lo:hi]), sum(weights[lo:mid])
+        first = math.floor(units * left / whole + Fraction(1, 2)) if whole else units
+        split(first, lo, mid)
+        split(units - first, mid, hi)
+
+    split(int(round_money(amount, currency) / quant), 0, len(weights))
+    return [n * quant for n in out]
 
 
 def _units_share(p: Booked, units: Decimal, currency: str) -> Decimal:
@@ -843,7 +871,7 @@ def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[
         held = [Decimal(0)] * len(parts)
         within = min(max(x, Decimal(0)), total) if booked else Decimal(0)
         if within and total:
-            for i, share in zip(booked, allocate_pro_rata(within, [parts[i].booked for i in booked], currency)):
+            for i, share in zip(booked, _running_split(within, [parts[i].booked for i in booked], currency)):
                 held[i] = share
         beyond = x - within
         if beyond:
@@ -851,7 +879,7 @@ def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[
             weights = [parts[i].whole if parts[i].booked is None else parts[i].booked for i in spread]
             if not any(weights):
                 spread, weights = spread[:1], [Decimal(1)]
-            for i, share in zip(spread, allocate_pro_rata(beyond, weights, currency)):
+            for i, share in zip(spread, _running_split(beyond, weights, currency)):
                 held[i] += share
         return held
 

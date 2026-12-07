@@ -79,6 +79,55 @@ def test_an_amount_taken_in_pieces_lands_where_one_take_would_and_never_crosses_
                 assert h >= p.booked
 
 
+def _taken(parts: list[Booked], pieces: list[Decimal]) -> list[list[Decimal]]:
+    """What each part has given after every piece of a sequence of takes."""
+    given, out = [D(0)] * len(parts), []
+    for piece in pieces:
+        shares = booked_shares([p._replace(given=g) for p, g in zip(parts, given)], piece, "USD")
+        given = [g + s for g, s in zip(given, shares)]
+        out.append(given)
+    return out
+
+
+def test_f1_the_owners_counterexample_lands_the_same_in_one_take_or_two():
+    """Booked 0.05 / 0.03 / 0.01: 0.04 then 0.01 ends where 0.05 at once does."""
+    parts = [Booked(D("0.05"), 1), Booked(D("0.03"), 1), Booked(D("0.01"), 1)]
+    [once] = _taken(parts, [D("0.05")])
+    assert _taken(parts, [D("0.04"), D("0.01")])[-1] == once
+    assert sum(once) == D("0.05")
+
+
+def test_f1_every_running_total_lands_the_same_whatever_pieces_reach_it():
+    """For a random split and random partitions of a random cumulative take (past the booked
+    total too), what each part has given at EVERY running total is what one take of that total
+    gives: never dependent on the pieces before it. It never falls as the total grows, never
+    passes a part's booked value while the scope's total is not reached, stays within a cent of
+    the exact share for up to three parts, and ends at exactly the booked values."""
+    rng = random.Random(43263)
+    for _ in range(120):
+        n = rng.randint(1, 5)
+        parts = [Booked(D(rng.randint(0, 300)) / 100, 1) for _ in range(n)]
+        total = sum(p.booked for p in parts)
+        if not total:
+            continue
+        cents = int(total * 100) + rng.randint(0, 20)
+        once = [_taken(parts, [D(c) / 100])[-1] for c in range(cents + 1)]
+        for c in range(1, cents + 1):
+            running = D(c) / 100
+            assert sum(once[c]) == running
+            assert all(a >= b for a, b in zip(once[c], once[c - 1])), (parts, running)
+            if running <= total:
+                assert all(g <= p.booked for g, p in zip(once[c], parts))
+                if n <= 3:
+                    assert all(abs(g - p.booked * running / total) < D("0.015") for g, p in zip(once[c], parts))
+        assert once[int(total * 100)] == [p.booked for p in parts]
+        for _ in range(3):
+            cuts = sorted(rng.sample(range(1, cents), min(cents - 1, rng.randint(1, 12)))) if cents > 1 else []
+            pieces = [D(y - x) / 100 for x, y in zip([0, *cuts], [*cuts, cents])]
+            for end, given in zip([*cuts, cents], _taken(parts, pieces)):
+                assert given == once[end], (parts, pieces, end)
+
+
 def test_a_take_of_one_scope_is_refused_an_amount_naming_two():
     with pytest.raises(ValueError):
         booked_shares([Booked(D(1), 1, scope="A"), Booked(D(1), 1, scope="B")], D(1), "USD")
