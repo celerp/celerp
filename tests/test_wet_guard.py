@@ -536,7 +536,7 @@ def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter()
     problems, notices = edit_problems(found, {"m.py::b"}, before, CFG, _then(_THREE + _SPLIT))
     assert notices == [] and problems == [
         "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
-        f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a lookup, "
+        f"a (or a new shared function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a lookup, "
         "a try or with around the call)"]
     problems, _ = edit_problems(found, {"m.py::share"}, before, CFG, _then(_THREE + _SPLIT))
     assert len(problems) == 1 and problems[0].startswith(
@@ -550,7 +550,7 @@ def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter()
     assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG, _then(_THREE + _SPLIT))[0]
     # Job logic beside one owner call is still a patch.
     assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG, _then(_THREE + _SPLIT))[0]
-    # An adapter: argument checks, then one call (to the keep, or to a function both call), its
+    # An adapter: argument checks, then one call (to the keep, or to a new shared function both call), its
     # arguments computed and its result subscripted: accepted.
     collapsed = _THREE.split("\nasync def b")[0] + "\nasync def b(request, entity_id):\n" \
         "    return await _add_note(request, entity_id, kind=['list'][0])\n" + "\nasync def c" + tail + _ADAPTER
@@ -559,7 +559,7 @@ def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter()
     keep = "async def a(request, entity_id):\n    return [request, entity_id]\n\nasync def b" + _THREE.split("\nasync def b")[1]
     assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG, _then(_THREE + _SPLIT)) == ([], [
         "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
-        "to a (or a function both call), or delete them"])
+        "to a (or a new shared function both call), or delete them"])
 
 
 def test_an_exempt_place_is_neither_a_copy_nor_a_hit_and_is_free_to_edit():
@@ -1062,7 +1062,7 @@ def test_a_copy_patched_with_logic_of_its_own_is_refused_with_the_shape_to_reach
     problems, _ = edit_problems(found, {"m.py::b"}, before, CFG, _then(_THREE))
     assert problems == [
         "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it hand its work to "
-        f"a (or a function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a "
+        f"a (or a new shared function both call), keeping under {CFG.min_tokens} tokens of its own (argument checks, a "
         "lookup, a try or with around the call)"]
 
 
@@ -1074,7 +1074,7 @@ def test_editing_a_keep_is_a_notice_naming_its_copies():
     problems, notices = edit_problems(scan({"m.py": small}), {"m.py::a"}, before, CFG, _then(_THREE))
     assert problems == [] and notices == [
         "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
-        "to a (or a function both call), or delete them"]
+        "to a (or a new shared function both call), or delete them"]
 
 
 # An ownerless job: the refusal says how to name the owner, and doing it is accepted (final-steering
@@ -1201,7 +1201,7 @@ def test_a_copy_handing_its_work_to_a_call_it_already_made_is_no_adapter():
     keep = _EVENTS.replace('"contact.added"', '"contact.address_added"')
     assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG, _then(_EVENTS)) == ([], [
         "m.py::a changed; its baselined copies m.py::b, m.py::c do not get the change: make them hand their work "
-        "to a (or a function both call), or delete them"])
+        "to a (or a new shared function both call), or delete them"])
 
 
 _RECORD = "\nasync def _record(session, company_id, entity_id, user, kind):\n" \

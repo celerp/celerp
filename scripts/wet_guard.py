@@ -1494,11 +1494,11 @@ def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, then
             f = present.get(m)
             if m != keep and f is not None and m in edited and not adapter(m, {_name(keep)}) and m not in exempt:
                 out.append(f"{m} is a baselined copy of {keep}: patching a copy is refused; delete it, or make it "
-                           f"hand its work to {_name(keep)} (or a function both call), {small}")
+                           f"hand its work to {_name(keep)} (or a new shared function both call), {small}")
         rest = [m for m in members if m != keep and m in present and not adapter(m, {_name(keep)}) and m not in exempt]
         if keep in edited and keep in present and rest:
             notices.append(f"{keep} changed; its baselined copies {_listing(rest)} do not get the change: make them "
-                           f"hand their work to {_name(keep)} (or a function both call), or delete them")
+                           f"hand their work to {_name(keep)} (or a new shared function both call), or delete them")
     for job_name, entry in before["jobs"].items():
         job = cfg.job(job_name)
         for place in sorted(entry["copies"]):
