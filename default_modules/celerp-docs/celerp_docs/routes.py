@@ -13670,7 +13670,7 @@ async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: 
 
 
 async def _receipt_owned(session: AsyncSession, company_id, entity_id: str
-                         ) -> tuple[set[str], list[dict]] | None:
+                         ) -> tuple[list[str], list[dict]] | None:
     """What the document's standing receipts brought in, as their own events record it and
     never as its stored fields list it (ledger_sources.standing_receipts): the parcels they
     created (ledger_sources.lots_created_by) and the goods they received, each with what it
@@ -13682,7 +13682,7 @@ async def _receipt_owned(session: AsyncSession, company_id, entity_id: str
         return None
     last_undo = await last_event_id(session, company_id, entity_id, "doc.receive_undone")
     made = await lots_created_by(session, company_id, entity_id, "source_doc", after=last_undo)
-    return set(made), [x for data in receipts for x in data.get("received_items") or []]
+    return list(dict.fromkeys(made)), [x for data in receipts for x in data.get("received_items") or []]
 
 
 # What a removal of units and its own reversal share, read off the entry: a write-off and its
@@ -13889,13 +13889,15 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             "docs.undo_receipt_not_its_own",
             "These goods were received on another document, so the receipt cannot be undone here. "
             "Undo it on the document that received them."))
-    made, received = owned
-    received_item_ids = [i for i in state.get("received_item_ids") or [] if i in made]
-    # What each lot already on hand took in, as the receipts' own events record it.
-    added = _lot_additions({"line_items": state.get("line_items") or [], "received_items": received})
-    stock_lines = sum(1 for x in state.get("received_items") or []
-                      if (x.get("receive_as") or "stock") == "stock" and "lot_quantity_added" not in x)
-    if stock_lines != len(state.get("received_item_ids") or []):
+    # Everything the undo acts on (the parcels to archive, what each lot took in, the line each
+    # receipt was for and the cost its entry booked) is read from the receipts' own events, never
+    # from the stored document; a receipt whose events cannot say it all is refused whole.
+    received_item_ids, received = owned
+    lines = state.get("line_items") or []
+    added = _lot_additions({"line_items": lines, "received_items": received})
+    topped = [(x, received_line_index(lines, x)) for x in received if "lot_quantity_added" in x and x.get("item_id") in added]
+    stock_lines = sum(1 for x in received if (x.get("receive_as") or "stock") == "stock" and "lot_quantity_added" not in x)
+    if stock_lines != len(received_item_ids) or any(index is None for _, index in topped):
         raise HTTPException(
             status_code=409,
             detail=t("documents.err_undo_receive_legacy"),
@@ -13911,8 +13913,9 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     item_rows = {eid: r.state for eid, r in
                  (await lock_projections(session, company_id, [*received_item_ids, *added])).items()}
     # Read under the lots' locks, so no change to their measures can slip in before the undo.
-    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, state)
-    came_in = await _returnable_quantities(session, company_id, entity_id, state)
+    recorded = {**state, "received_items": received, "received_item_ids": received_item_ids}
+    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, recorded)
+    came_in = await _returnable_quantities(session, company_id, entity_id, recorded)
     topped_up = [lot for lot, (qty, _) in added.items() if qty > 0]
     gone, split_since = await _units_gone_since_receipt(session, company_id, entity_id,
                                                         [*received_item_ids, *topped_up])
@@ -14033,13 +14036,10 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
         trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
     )
     # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
-    lines = state.get("line_items") or []
     await auto_je.create_for_receipt_undone(
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
-        lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], to_float(x["lot_cost_added"] or 0))
-              for x in state.get("received_items") or []
-              if "lot_quantity_added" in x and x.get("item_id") in added
-              and 0 <= x.get("po_line_index", -1) < len(lines)],
+        lots=[(lot_account(item_rows[x["item_id"]]), lines[index], to_float(x["lot_cost_added"] or 0))
+              for x, index in topped],
     )
 
     if commit:

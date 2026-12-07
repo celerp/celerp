@@ -452,6 +452,56 @@ async def test_f3_an_undo_takes_back_what_the_receipts_recorded_not_a_corrupted_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field, value", [("lot_cost_added", 99.0), ("po_line_index", 5), ("po_line_index", None)])
+async def test_f3_the_journal_reversal_reads_the_receipts_events_across_accounts(client, session, auth, field, value):
+    """A lot on its own inventory account takes in 2 at 10.00 from a purchase order; its stored
+    receipt line's cost or line reference is then corrupted. The undo moves exactly the 20.00
+    the receipt's event booked off the lot's account, so every account still matches its
+    goods."""
+    sku = f"BAF3X-{uuid.uuid4().hex[:6]}"
+    await _on_account(client, session, auth, "1134")
+    lot = await _lot(client, auth, sku, 3, 30.0)
+    doc = await _receipt_into(client, auth, lot, 2, 10.0)
+    await _corrupt(session, auth, doc, field, value)
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _qty_cost(session, auth, lot) == (D(3), D("30.00"))
+    await assert_settled(client, session, auth, in_transit={"1130-P": D("20.00")})
+
+
+@pytest.mark.asyncio
+async def test_f3_a_parcel_the_projection_lost_is_archived_with_the_rest(client, session, auth):
+    """A bill receives two new parcels; the stored document then forgets one of them (its id and
+    its receipt line). The undo archives both, as the receipt's events made them, never only the
+    one the projection still lists."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import update
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive
+    sku = f"BAF3P-{uuid.uuid4().hex[:6]}"
+    bill = await _doc(client, auth, "bill", [{"sku": f"{sku}-A", "name": "A", "quantity": 2, "unit_price": 5.0},
+                                             {"sku": f"{sku}-B", "name": "B", "quantity": 3, "unit_price": 4.0}])
+    await _finalize(client, auth, bill)
+    for index, name in ((0, "A"), (1, "B")):
+        r = await _receive(client, auth, bill, {"po_line_index": index, "sku": f"{sku}-{name}", "name": name,
+                                                "quantity_received": 2 if name == "A" else 3})
+        assert r.status_code == 200, r.text
+    state = await _state(session, auth, bill)
+    first, lost = state["received_item_ids"]
+    await session.execute(update(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == bill).values(state={
+            **state, "received_item_ids": [first],
+            "received_items": [x for x in state["received_items"] if x.get("item_id") != lost]}))
+    await session.commit()
+    r = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert (await _state(session, auth, first))["status"] == "archived"
+    assert (await _state(session, auth, lost))["status"] == "archived"
+    await assert_settled(client, session, auth, in_transit={"1130-P": D("22.00")})
+
+
+@pytest.mark.asyncio
 async def test_44_a_returns_attribution_reads_the_receipts_the_undo_acts_on(client, session, auth):
     """A note's receipt of returned goods undone and received again, with the note's stored
     goods received corrupted in between and the books rebuilt: what each sold lot reads back
