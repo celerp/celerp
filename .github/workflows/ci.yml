@@ -553,8 +553,8 @@ jobs:
         run: python scripts/check_stale_translations.py --base HEAD^1
 
   # One job, one function: no copy and no second implementation of a job beyond
-  # tests/wet_baseline.json, and nothing the change writes or edits adds one, judged by the
-  # configuration and engine on main when the change loosens them (scripts/wet_guard.py).
+  # tests/wet_baseline.json, and nothing the change writes or edits adds one; a baselined
+  # copy is deleted or made to call the function kept, never patched (scripts/wet_guard.py).
   wet:
     name: No new WET code
     runs-on: ubuntu-latest

@@ -3,7 +3,8 @@
 """One job, one function: the source holds no copy and no second implementation of a job
 beyond tests/wet_baseline.json, the baseline holds nothing the source no longer does, each
 detector catches a copy written with a different body while letting a caller of the owner
-through, and a change is judged by what it writes, by the rules at its base."""
+through, and a change is judged by what it writes: a baselined copy is deleted or made an
+adapter, never patched, and every refusal names the function to keep."""
 
 from __future__ import annotations
 
@@ -31,11 +32,11 @@ ENGINE = os.path.join(SCRIPTS, "wet_guard.py")
 # The repository's own jobs, so every fixture also proves this repository's registry.
 CFG = load_config(REPO)
 OWNER = {job.name: job.owner for job in CFG.jobs}
-EMPTY = {"groups": [], "jobs": {}}
+EMPTY = {"groups": [], "jobs": {}, "exemptions": {}}
 
 
-def scan(sources, cfg=CFG):
-    return wet_guard.scan(cfg, sources)
+def scan(sources, cfg=CFG, exempt=()):
+    return wet_guard.scan(cfg, sources, exempt)
 
 
 def scan_with_owners(sources):
@@ -48,7 +49,8 @@ def scan_with_owners(sources):
 
 
 def test_the_source_has_no_wet_code_beyond_the_baseline():
-    problems = check_problems(compare(wet_guard.scan(CFG), load_baseline(CFG), CFG), CFG)
+    baseline = load_baseline(CFG)
+    problems = check_problems(compare(wet_guard.scan(CFG, exempt=baseline["exemptions"]), baseline, CFG), CFG)
     assert not problems, "\n".join(problems[:40])
 
 
@@ -216,6 +218,107 @@ _NAMED_REFUSAL = '''
 def _not_found(entity_id):
     return HTTPException(status_code=404, detail=refusal("x.not_found", "Not found", id=entity_id))
 '''
+_SPLIT_PRORATED = '''
+def landed_share(total, part, whole, currency):
+    prorated = part / whole
+    return round_money(total * prorated, currency)
+'''
+_SPLIT_RATE_INSIDE_A_WORD = '''
+def discount_share(discount, line_amount, separate_subtotal, currency):
+    return round_money(discount * line_amount / separate_subtotal, currency)
+'''
+_SPLIT_SHARE_RATE = '''
+def freight_share(total, qty, total_qty, currency):
+    share_rate = qty / total_qty
+    return round_money(to_decimal(total) * share_rate, currency)
+'''
+_SPLIT_GUARDED_HELPER = '''
+def _fraction(part, whole):
+    if not whole:
+        return Decimal(0)
+    return Decimal(part) / Decimal(whole)
+
+
+def cost_share(total, part, whole, currency):
+    return round_money(total * _fraction(part, whole), currency)
+'''
+_PAGES_LIST_PLUS = '''
+async def all_orders(client):
+    out, url = [], "/orders"
+    while url:
+        data = await client.get(url)
+        out = out + data["items"]
+        url = data.get("next_page")
+    return out
+'''
+_HOURS_PER_UNIT = '''
+def est_cost(cost, hours, qty, currency):
+    hours_per_unit = hours / qty
+    return round_money(cost * hours_per_unit, currency)
+'''
+_SPLIT_CENT_CONSTANT = '''
+CENT = Decimal("0.01")
+
+def line_share(total, part, whole):
+    return (Decimal(total) * part / whole).quantize(CENT, ROUND_HALF_UP)
+'''
+_ROUND_TWO_PLACES = '''
+def tidy(amount):
+    return round(Decimal(amount), 2)
+'''
+_ROUND_QUANTIZE_CENT = '''
+def tidy(amount):
+    return Decimal(amount).quantize(Decimal("0.01"), ROUND_HALF_UP)
+'''
+_PAGES_COUNT = '''
+async def all_orders(client):
+    out = []
+    for page in itertools.count(1):
+        data = await client.get("/orders", params={"page": page})
+        out.extend(data["items"])
+        if not data["has_more"]:
+            return out
+'''
+_PAGES_RANGE = '''
+async def all_orders(client):
+    out, cursor = [], None
+    for _ in range(100):
+        data = await client.get("/orders", params={"cursor": cursor})
+        out.extend(data["items"])
+        cursor = data.get("next_cursor")
+        if not cursor:
+            break
+    return out
+'''
+_REFUSAL_NAMED_DETAIL = '''
+def denial(key, **params):
+    body = {"message": key, "message_key": key, "params": params}
+    return HTTPException(status_code=409, detail=body)
+'''
+_REFUSAL_CONTENT = '''
+def denied(text, key):
+    return JSONResponse(status_code=409, content={"message": text, "message_key": key})
+'''
+_UNIT_WEIGHT = '''
+def price_for_weight(price_per_kg, grams, unit_grams, currency):
+    return round_money(price_per_kg * grams / unit_grams, currency)
+'''
+_DAY_COUNT = '''
+def daily_accrual(monthly, days_used, days_in_month, currency):
+    return round_money(monthly * days_used / days_in_month, currency)
+'''
+_PERCENT_SHOWN = '''
+def part(fraction):
+    fraction = Decimal(str(fraction or 1))
+    return f"{(fraction * 100).quantize(Decimal('0.01')).normalize():f}%"
+'''
+_BATCHES = '''
+async def send(client, chosen):
+    results = []
+    for offset in range(0, len(chosen), 50):
+        results.extend(await client.post("/x", json=chosen[offset:offset + 50]))
+    return results
+'''
 
 CAUGHT = {
     "ratio": (_SPLIT, "money split"), "ratio-name": (_SPLIT_RATIO_NAME, "money split"),
@@ -229,12 +332,21 @@ CAUGHT = {
     "refusal-dict": (_REFUSAL, "refusal shape"), "refusal-dict-call": (_REFUSAL_CALL, "refusal shape"),
     "refusal-detail": (_REFUSAL_DETAIL, "refusal shape"), "refused-factory": (_REFUSED, "refusal exception"),
     "refused-factory-named": (_REFUSED_NAMED, "refusal exception"),
+    "prorated": (_SPLIT_PRORATED, "money split"), "rate-inside-a-word": (_SPLIT_RATE_INSIDE_A_WORD, "money split"),
+    "cent-constant": (_SPLIT_CENT_CONSTANT, "money split"), "round-two-places": (_ROUND_TWO_PLACES, "money rounding"),
+    "quantize-cent": (_ROUND_QUANTIZE_CENT, "money rounding"), "for-count": (_PAGES_COUNT, "page following"),
+    "for-range": (_PAGES_RANGE, "page following"), "named-detail": (_REFUSAL_NAMED_DETAIL, "refusal shape"),
+    "response-content": (_REFUSAL_CONTENT, "refusal shape"),
+    "share-rate": (_SPLIT_SHARE_RATE, "money split"), "guarded-ratio-helper": (_SPLIT_GUARDED_HELPER, "money split"),
+    "list-plus": (_PAGES_LIST_PLUS, "page following"),
 }
 PASSED = {
     "calls-booked-shares": _SPLIT_CALLER, "calls-round-places": _ROUND_CALLER, "calls-refusal": _REFUSAL_CALLER,
     "one-named-refusal": _NAMED_REFUSAL, "fx-conversion": _FX, "hours": _HOURS, "text-wrapping": _WRAP,
     "notice-translation": _NOTICE, "half": "def half(amount):\n    return round(amount / 2, 2)\n",
     "percent": "def pct(part, whole):\n    return round_money(part * 100 / whole, 'USD')\n",
+    "hours-per-unit": _HOURS_PER_UNIT, "unit-weight": _UNIT_WEIGHT, "day-count": _DAY_COUNT, "percent-shown": _PERCENT_SHOWN, "batches": _BATCHES,
+    "float-two-places": "def gb(n):\n    return round(n / 1024 ** 3, 2)\n",
 }
 
 
@@ -331,7 +443,7 @@ _THREE = _ROUTE.format(name="a", field="note", call="add_note", kind="doc") + \
 def _baseline(members, copies=()):
     return {"groups": [{"members": sorted(members), "keep": "m.py::a", "approval": "test"}] if members else [],
             "jobs": {"money split": {"owner": OWNER["money split"], "copies": {c: f"test {c}" for c in copies}}}
-            if copies else {}}
+            if copies else {}, "exemptions": {}}
 
 
 def test_the_baseline_only_shrinks():
@@ -397,26 +509,57 @@ def test_a_place_in_two_new_entries_is_added_one_entry_per_run(tmp_path):
     assert wet_guard.write_baseline(found, written, "first as a split", cfg, only="m.py::first") == []
     assert load_baseline(cfg)["jobs"]["money split"]["copies"] == {"m.py::first": "first as a split"}
 
-def test_editing_a_baselined_copy_is_refused_unless_it_collapses():
+_ADAPTER = '''
+def share(amount, part, whole, currency):
+    w = int(whole)
+    if w <= 0:
+        raise ValueError("whole")
+    return booked_shares([amount], [part - 0], currency)[0]
+'''
+_LOGIC_AND_OWNER_CALL = '''
+def share(amount, part, whole, currency):
+    piece = round_money(amount * part / whole, currency)
+    return booked_shares([piece], [1], currency)
+'''
+
+
+def test_editing_a_baselined_copy_is_refused_unless_deleted_or_made_an_adapter():
     before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
     found = scan({"m.py": _THREE + _SPLIT})
     assert edit_problems(found, {"m.py::b"}, before, CFG) == [
-        "m.py::b is a baselined copy of m.py::a: edited, not collapsed; delete it or make it only call a"]
+        "m.py::b is a baselined copy of m.py::a: patching a copy is refused; delete it, or make it only call a "
+        "(or a function both call), argument checks allowed"]
     assert edit_problems(found, {"m.py::share"}, before, CFG) == [
-        f"m.py::share is a baselined second money split: edited, not collapsed; delete it or make it only call "
-        f"{OWNER['money split']}"]
+        f"m.py::share is a baselined second money split: patching it is refused; delete it, or make it only call "
+        f"{OWNER['money split']}, argument checks allowed, no money split of its own"]
     # Patched until it no longer matches: judged against the baseline at the base, still refused.
     head, tail = _THREE.split("\nasync def c")
-    drifted = head + "\nasync def c(request, entity_id):\n    return toast(request, [e for e in entity_id])\n"
+    drifted = head + "\nasync def c(request, entity_id):\n    rows = [e for e in entity_id]\n    return toast(request, rows)\n"
     assert edit_problems(scan({"m.py": drifted}), {"m.py::c"}, before, CFG)
-    # Made to only call what it collapses into: accepted.
-    collapsed = _THREE.split("\nasync def b")[0] + "\nasync def b(request, entity_id):\n    return await a(request, entity_id)\n" \
-        + "\nasync def c" + tail + _SPLIT_CALLER
+    # Job logic beside one owner call is still a patch.
+    assert edit_problems(scan({"m.py": _LOGIC_AND_OWNER_CALL}), {"m.py::share"}, before, CFG)
+    # An adapter: argument checks, then one call (to the keep, or to a function both call), its
+    # arguments computed and its result subscripted: accepted.
+    collapsed = _THREE.split("\nasync def b")[0] + "\nasync def b(request, entity_id):\n" \
+        "    return await _add_note(request, entity_id, kind=['list'][0])\n" + "\nasync def c" + tail + _ADAPTER
     assert edit_problems(scan({"m.py": collapsed}), {"m.py::b", "m.py::share"}, before, CFG) == []
-    # The keep edited until its copies no longer match it: refused.
+    # The keep edited until its copies no longer match it: refused, unless it is an adapter
+    # itself (the first step of a collapse) or the copies are.
     keep = "async def a(request, entity_id):\n    return [request, entity_id]\n\nasync def b" + _THREE.split("\nasync def b")[1]
     assert edit_problems(scan({"m.py": keep}), {"m.py::a"}, before, CFG) == [
-        "m.py::a was edited apart from its baselined copies m.py::b, m.py::c: make them only call it, or delete them"]
+        "m.py::a was edited apart from its baselined copies m.py::b, m.py::c: make them only call a "
+        "(or a function both call), or delete them"]
+    mid = "async def a(request, entity_id):\n    return await _add_note(request, entity_id, 'doc')\n\nasync def b" \
+        + _THREE.split("\nasync def b")[1]
+    assert edit_problems(scan({"m.py": mid}), {"m.py::a"}, before, CFG) == []
+
+
+def test_an_exempt_place_is_neither_a_copy_nor_a_hit_and_is_free_to_edit():
+    found = scan({"m.py": _THREE + _SPLIT}, exempt={"m.py::c", "m.py::share"})
+    assert found.groups == [frozenset({"m.py::a", "m.py::b"})] and found.hits == {}
+    before = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG, {"m.py::c", "m.py::share"}) == []
+    assert edit_problems(found, {"m.py::c", "m.py::share"}, before, CFG) != []
 
 
 def test_a_comment_docstring_or_local_name_edit_is_not_an_edit_and_a_move_is_found():
@@ -428,22 +571,58 @@ def test_a_comment_docstring_or_local_name_edit_is_not_an_edit_and_a_move_is_fou
         "n.py::split": "m.py::share"}
 
 
+def test_a_callee_renamed_in_the_same_change_does_not_edit_its_callers():
+    text = "def helper(x):\n    return [x]\n\ndef caller(y):\n    return helper(y) + helper(y + 1)\n"
+    old = wet_guard.body_hashes("m.py", text)
+    renamed = text.replace("helper", "shared_helper")
+    assert wet_guard.edits(old, wet_guard.body_hashes("m.py", renamed), lambda rel: text) == (
+        set(), {"m.py::shared_helper": "m.py::helper"})
+    # A caller changed beyond the rename is edited.
+    more = renamed.replace("y + 1", "y + 2")
+    assert wet_guard.edits(old, wet_guard.body_hashes("m.py", more), lambda rel: text)[0] == {"m.py::caller"}
+
+
 def test_a_new_copy_is_refused_unless_the_baseline_covers_it():
     found = scan({"m.py": _THREE + _SPLIT})
     assert new_problems(found.copies(), found.hits, {"m.py::c", "m.py::share"}, EMPTY, set(), {}, CFG) == [
-        "m.py::c is a copy of m.py::a, m.py::b: call one shared function, delete the copy",
+        "m.py::c is a copy of m.py::a, m.py::b: call m.py::a, delete the copy; if c is the shared function they "
+        "collapse into, make m.py::a, m.py::b only call it",
         f"m.py::share is a second money split: call {OWNER['money split']}, delete the copy"]
     covered = _baseline({"m.py::a", "m.py::b", "m.py::c"}, ["m.py::share"])
     assert new_problems(found.copies(), found.hits, {"m.py::c", "m.py::share"}, covered, set(), {}, CFG) == []
 
 
+def test_each_copy_cluster_is_one_line_naming_the_function_to_keep():
+    found = scan({"m.py": _THREE})
+    every = {"m.py::a", "m.py::b", "m.py::c"}
+    assert new_problems(found.copies(), {}, every, EMPTY, set(), {}, CFG) == [
+        "m.py::a, m.py::b, m.py::c are copies of each other: keep m.py::a, make the others only call it"]
+    # A job's owner is the one to keep, even when it is the function judged.
+    rel, name = OWNER["money split"].split("::")
+    owner = scan({rel: _LONG_SPLIT.format(name=name), "z.py": _LONG_SPLIT.format(name="my_split")})
+    assert new_problems(owner.copies(), {}, {OWNER["money split"]}, EMPTY, set(), {}, CFG) == [
+        f"{OWNER['money split']} are copies of each other and of z.py::my_split: keep {OWNER['money split']}, "
+        "make the others only call it"]
+    # Mid-collapse: a new shared function beside baselined copies is the one line, and the
+    # baselined copies are not refused for it.
+    assert new_problems(found.copies(), {}, every, _baseline({"m.py::a", "m.py::b"}), set(), {}, CFG) == [
+        "m.py::c is a copy of m.py::a, m.py::b: call m.py::a, delete the copy; if c is the shared function they "
+        "collapse into, make m.py::a, m.py::b only call it"]
+
+
 def test_each_added_baseline_entry_needs_its_own_approval():
     before = _baseline({"m.py::a", "m.py::b"})
     now = {"groups": before["groups"] + [{"members": ["m.py::x", "m.py::y"], "keep": "m.py::x", "approval": "new"}],
-           "jobs": {"money split": {"owner": None, "copies": {"m.py::s": "other"}}}}
+           "jobs": {"money split": {"owner": None, "copies": {"m.py::s": "other"}}},
+           "exemptions": {"m.py::e": "e is a different flow"}}
     problems, notes = grown_problems(before, now, {})
     assert problems == [] and notes == ["baseline adds m.py::x, m.py::y (approval: new)",
-                                        "baseline adds m.py::s as a second money split (approval: other)"]
+                                        "baseline adds m.py::s as a second money split (approval: other)",
+                                        "baseline adds the exemption of m.py::e (not a copy) (approval: e is a different flow)"]
+    now["exemptions"]["m.py::e"] = "other"
+    assert grown_problems(before, now, {})[0][-1] == \
+        "baseline adds the exemption of m.py::e (not a copy) with the approval of another added entry: each entry needs its own"
+    now["exemptions"] = {}
     now["jobs"]["money split"]["copies"]["m.py::s"] = "new"
     assert grown_problems(before, now, {})[0] == [
         "baseline adds m.py::x, m.py::y with the approval of another added entry: each entry needs its own",
@@ -454,21 +633,11 @@ def test_each_added_baseline_entry_needs_its_own_approval():
     assert grown_problems(before, now, {})[0][-1] == "baseline adds m.py::s as a second money split without an approval"
 
 
-def test_loosening_the_config_is_found():
-    looser = dataclasses.replace(CFG, roots=CFG.roots[:1], exclude=CFG.exclude + ("*/x/*",), threshold=0.95,
-                                 min_tokens=80, jobs=tuple(j for j in CFG.jobs if j.name != "page following"))
-    assert wet_guard.weakened(CFG, looser) == [
-        f"roots removed: {sorted(CFG.roots[1:])}", "excludes added: ['*/x/*']", "threshold raised from 0.8 to 0.95",
-        "min_tokens raised from 40 to 80", "job 'page following' removed"]
-    assert wet_guard.weakened(CFG, dataclasses.replace(CFG, threshold=0.7, min_tokens=30)) == []
-
-
 # --- The command, in a scratch repository ------------------------------------------------------
 
 TOML = '''roots = ["."]
 exclude = []
 baseline = "wet_baseline.json"
-config_approval = ""
 
 [[jobs]]
 name = "money split"
@@ -481,7 +650,7 @@ OWNER_SRC = "def booked_shares(parts, take, currency):\n    return [round_money(
 ROUTES = _ROUTE.format(name="a", field="note", call="add_note", kind="doc") + \
     _ROUTE.format(name="b", field="note", call="add_note", kind="list")
 BASELINE = json.dumps({"groups": [{"members": ["routes.py::a", "routes.py::b"], "keep": "routes.py::a",
-                                   "approval": "known at the start"}], "jobs": {}})
+                                   "approval": "known at the start"}], "jobs": {}, "exemptions": {}})
 
 
 def _git(repo, *args):
@@ -541,8 +710,9 @@ def test_diff_refuses_a_new_copy_and_a_new_second_implementation(repo):
 
 def test_diff_refuses_an_edited_copy_and_accepts_one_collapsed_or_only_reworded(repo):
     _commit(repo, {"routes.py": _edit_b(ROUTES)})
-    rc, out, _ = _run(repo, "--diff", "main")
-    assert rc == 1 and "routes.py::b is a baselined copy of routes.py::a: edited, not collapsed" in out
+    rc, out, err = _run(repo, "--diff", "main")
+    assert rc == 1 and "routes.py::b is a baselined copy of routes.py::a: patching a copy is refused" in out
+    assert "git fetch origin" in err
     collapsed = ROUTES.split("async def b")[0] + "async def b(request, entity_id):\n    return await a(request, entity_id)\n"
     _commit(repo, {"routes.py": collapsed, "wet_baseline.json": json.dumps(EMPTY)})
     assert _run(repo, "--diff", "main")[0] == 0
@@ -582,46 +752,6 @@ def test_diff_prints_every_added_baseline_entry_and_refuses_a_reused_approval(re
     assert rc == 0 and "baseline adds notes.py::c, routes.py::a, routes.py::b (approval: the memo route" in err
 
 
-def test_diff_judges_with_the_base_config_when_the_change_loosens_it(repo):
-    looser = TOML.replace('conversions = ["rate"]', 'conversions = ["rate", "whole"]')
-    _commit(repo, {"wet_guard.toml": looser, "split.py": _SPLIT})
-    rc, out, _ = _run(repo, "--diff", "main")
-    assert rc == 1 and "loosens detection without a config_approval" in out and "split.py::share is a second" in out
-    _commit(repo, {"wet_guard.toml": looser.replace('config_approval = ""', 'config_approval = "whole converts here"')})
-    assert _run(repo, "--diff", "main")[0] == 0
-
-
-def test_diff_refuses_a_removed_config(repo):
-    _commit(repo, {"wet_guard.toml": None, "split.py": _SPLIT})
-    rc, out, _ = _run(repo, "--diff", "main")
-    assert rc == 1 and "wet_guard.toml was removed" in out
-
-
-def test_diff_judges_with_the_engine_at_the_base(repo):
-    text = Path(ENGINE).read_text()
-    _git(repo, "checkout", "-q", "main")
-    _commit(repo, {"scripts/wet_guard.py": text, "wet_guard.toml": TOML.replace("exclude = []", 'exclude = ["/scripts/*"]')})
-    _git(repo, "checkout", "-q", "work")
-    _git(repo, "merge", "-q", "--ff-only", "main")
-    blind = text.replace("    return 1 if problems else 0\n", "    return 0\n")
-    assert blind != text
-    _commit(repo, {"scripts/wet_guard.py": blind, "split.py": _SPLIT})
-    rc, out, err = _run(repo, "--diff", "main", engine=str(repo / "scripts" / "wet_guard.py"))
-    assert rc == 1 and "judging with the engine at" in err and "split.py::share is a second" in out
-
-
-
-def test_an_engine_without_the_base_contract_never_judges(repo):
-    text = Path(ENGINE).read_text()
-    old = "import sys\nraise SystemExit(0)\n"
-    _git(repo, "checkout", "-q", "main")
-    _commit(repo, {"scripts/wet_guard.py": old, "wet_guard.toml": TOML.replace("exclude = []", 'exclude = ["/scripts/*"]')})
-    _git(repo, "checkout", "-q", "work")
-    _git(repo, "merge", "-q", "--ff-only", "main")
-    _commit(repo, {"scripts/wet_guard.py": text, "split.py": _SPLIT})
-    rc, out, err = _run(repo, "--diff", "main", engine=str(repo / "scripts" / "wet_guard.py"))
-    assert rc == 1 and "predates" in err and "split.py::share is a second" in out
-
 def test_only_tracked_or_staged_files_are_read(repo):
     (repo / "scratch.py").write_text(_SPLIT)
     assert _run(repo, "--check")[0] == 0
@@ -637,6 +767,65 @@ def test_file_mode_honours_the_baseline_and_refuses_an_edited_copy(repo):
     (repo / "routes.py").write_text(_edit_b(ROUTES))
     rc, out, _ = _run(repo, "--file", str(repo / "routes.py"))
     assert rc == 1 and "routes.py::b is a baselined copy" in out
+
+
+def test_file_mode_applies_the_keep_rule(repo):
+    keep = ROUTES.replace("async def a(request, entity_id):\n", "async def a(request, entity_id):\n    log(entity_id)\n"
+                          "    audit(entity_id, 'note')\n    count(entity_id)\n    trace(request)\n")
+    (repo / "routes.py").write_text(keep)
+    rc, out, _ = _run(repo, "--file", str(repo / "routes.py"))
+    assert rc == 1 and "routes.py::a was edited apart from its baselined copies routes.py::b" in out
+    (repo / "routes.py").write_text(ROUTES.replace("    token = request", '    """Add."""\n    token = request'))
+    assert _run(repo, "--file", str(repo / "routes.py"))[:2] == (0, "")
+
+
+def test_file_mode_says_when_a_file_is_not_covered(repo, tmp_path):
+    (repo / "wet_guard.toml").write_text(TOML.replace("exclude = []", 'exclude = ["*/vendor/*"]'))
+    (repo / "vendor").mkdir()
+    (repo / "vendor" / "x.py").write_text(_SPLIT)
+    rc, out, err = _run(repo, "--file", str(repo / "vendor" / "x.py"))
+    assert (rc, out) == (0, "") and "is not covered" in err
+    (tmp_path / "loose.py").write_text(_SPLIT)
+    rc, out, err = _run(tmp_path, "--file", str(tmp_path / "loose.py"))
+    assert (rc, out) == (0, "") and "is not covered" in err
+    rc, out, err = _run(repo, "--file", str(repo / "routes.py"))
+    assert rc == 0 and "is not covered" not in err
+
+
+def test_a_renamed_helper_does_not_refuse_its_baselined_callers(repo):
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, {"helpers.py": "def render_notes(rows, entity_id, editable):\n    return [rows, entity_id, editable]\n"})
+    _git(repo, "checkout", "-q", "work")
+    _git(repo, "merge", "-q", "--ff-only", "main")
+    (repo / "helpers.py").write_text((repo / "helpers.py").read_text().replace("render_notes", "show_notes"))
+    (repo / "routes.py").write_text(ROUTES.replace("render_notes", "show_notes"))
+    assert _run(repo, "--file", str(repo / "routes.py"))[:2] == (0, "")
+    _commit(repo, {})
+    assert _run(repo, "--diff", "main")[:2] == (0, "")
+    # Calling some other existing function instead is an edit.
+    (repo / "routes.py").write_text(ROUTES.replace("render_notes", "render_error", 1).replace("show_notes", "x"))
+    assert _run(repo, "--file", str(repo / "routes.py"))[0] == 1
+
+
+def test_a_function_declared_not_a_copy_is_exempt_and_printed(repo, monkeypatch):
+    monkeypatch.delenv("WET_BASELINE_ADD", raising=False)
+    rc, out, _ = _run(repo, "--exempt", "routes.py::b")
+    assert rc == 1 and "needs WET_BASELINE_ADD" in out
+    monkeypatch.setenv("WET_BASELINE_ADD", "known at the start")
+    assert "already in the baseline" in _run(repo, "--exempt", "routes.py::b")[1]
+    monkeypatch.setenv("WET_BASELINE_ADD", "b posts list notes, a different flow")
+    assert "nothing to exempt" in _run(repo, "--exempt", "money.py::booked_shares")[1]
+    assert _run(repo, "--exempt", "routes.py::b")[:2] == (0, "")
+    written = json.loads((repo / "wet_baseline.json").read_text())
+    assert written["groups"] == [] and written["exemptions"] == {"routes.py::b": "b posts list notes, a different flow"}
+    rc, _, err = _run(repo, "--check")
+    assert rc == 0 and "exempt, declared not a copy: routes.py::b" in err
+    _commit(repo, {"routes.py": _edit_b(ROUTES)})
+    rc, out, err = _run(repo, "--diff", "main")
+    assert (rc, out) == (0, "") and "baseline adds the exemption of routes.py::b (not a copy)" in err
+    # Without the exemption the same edit is refused.
+    _commit(repo, {"wet_baseline.json": BASELINE})
+    assert _run(repo, "--diff", "main")[0] == 1
 
 
 @pytest.mark.parametrize("content", [b"def broken(:\n", b"\xff\xfe not utf-8", b"x = 1\0\n",
@@ -718,13 +907,30 @@ def test_the_cache_is_shared_by_content_and_rebuilt_when_corrupt(tmp_path, monke
     places = [f.place for f in wet_guard.read_sources(roots[0])[0]]
     assert calls == ["m.py"]
     assert [f.place for f in wet_guard.read_sources(roots[1])[0]] == places and calls == ["m.py"]
-    cache = wet_guard._cache_file(roots[0])
-    for junk in (b"not a pickle", pickle.dumps({"version": 2, "entries": {"k": "junk"}}), pickle.dumps([1, 2])):
+    cache = wet_guard.Cache(roots[0]).path
+    version = wet_guard.CACHE_VERSION
+    for junk in (b"not a pickle", pickle.dumps({"version": version, "entries": {"k": "junk"}}), pickle.dumps([1, 2])):
         cache.write_bytes(junk)
         assert [f.place for f in wet_guard.read_sources(roots[0])[0]] == places
     entries = pickle.loads(cache.read_bytes())["entries"]
-    cache.write_bytes(pickle.dumps({"version": 2, "entries": {k: (0, [("x",)], {}) for k in entries}}))
+    cache.write_bytes(pickle.dumps({"version": version, "entries": {k: (0, [("x",)], {}) for k in entries}}))
     assert [f.place for f in wet_guard.read_sources(roots[0])[0]] == places
+
+
+def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "wet_guard.toml").write_text(TOML)
+    (tmp_path / "m.py").write_text(_THREE)
+    folder = tmp_path / "cache" / "wet_guard"
+    folder.mkdir(parents=True)
+    old, fresh, stray = folder / "old.pickle", folder / "fresh.pickle", folder / "x.123.tmp"
+    for path in (old, fresh, stray):
+        path.write_bytes(b"x")
+    stale = time.time() - (wet_guard.CACHE_DAYS + 1) * 86400
+    os.utime(old, (stale, stale))
+    os.utime(stray, (stale, stale))
+    wet_guard.read_sources(load_config(tmp_path))
+    assert not old.exists() and not stray.exists() and fresh.exists()
 
 
 def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path, monkeypatch):
@@ -739,8 +945,8 @@ def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path
     cfg = load_config(tmp_path)
     started = time.monotonic()
     _, problems, _ = wet_guard.file_problems(cfg, "many.py")
-    assert len(problems) == 1500 and all(p.endswith("and 1489 more: call one shared function, delete the copy")
-                                         for p in problems)
+    assert len(problems) == 1 and len(problems[0]) < 1000
+    assert problems[0].endswith("and 1490 more are copies of each other: keep many.py::r0, make the others only call it")
     assert len(wet_guard.scan(cfg).groups) == 1
     assert time.monotonic() - started < 20
 

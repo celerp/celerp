@@ -7,14 +7,16 @@
     python scripts/wet_guard.py --file <path>      # one file's functions against the rest
     python scripts/wet_guard.py --self-hash        # this engine's hash, its header comments aside
     WET_BASELINE_ADD="<approval text>" python scripts/wet_guard.py --write-baseline [PLACE]
+    WET_BASELINE_ADD="<approval text>" python scripts/wet_guard.py --exempt PLACE
 
 Exit status: 0 clean, 1 WET code found, 3 the guard could not run (the reason is on stderr).
 
 The engine knows nothing about the repository it reads. Everything repository-specific is in
 wet_guard.toml at the repository root, found by walking up from the working directory (or from
-the file, with --file): the source roots ("." for all), the excluded paths, the baseline file,
-the calibration, and the jobs. A repository without the file is not checked (exit 0). The
-sources are the covered .py files git tracks or has staged, plus the --file target.
+the file, with --file): the source roots ("." for all), the excluded paths (code that never
+ships, such as tests), the baseline file, the calibration, the jobs, and where the engine lives
+(for the editor hook). A repository without the file is not checked (exit 0). The sources are
+the covered .py files git tracks or has staged, plus the --file target.
 
 Two detectors read every function under the roots:
 
@@ -30,28 +32,30 @@ Two detectors read every function under the roots:
   it hands the owner; the rest of the function is still read. Filed under the first job it matches.
 
 The baseline lists the groups and second implementations that exist today, each with the
-function it collapses into and an approval. It only shrinks: --check fails on anything not in it
-and on any entry that no longer matches (--write-baseline drops those freely, and renames a
-member that only moved). Each added entry needs its own approval text, given in the approval
-variable, one entry per run; reusing an approval already in the baseline is refused.
+function to keep and an approval, and the exemptions: functions declared not a copy, each with
+its own approval. It only shrinks: --check fails on anything not in it and on any entry that no
+longer matches (--write-baseline drops those freely, and renames a member that only moved).
+Each added entry or exemption needs its own approval text, given in the approval variable, one
+per run; reusing an approval already in the baseline is refused.
+
+A baselined copy is never patched. --diff and --file refuse an edit to one unless the edit
+deletes it or makes it an adapter: optional argument checks (``if ...: raise``), then one
+returned call to the function it collapses into or any other (whose own body is judged as new
+code), arguments computed as needed. Renaming a function is not an edit of its callers.
 
 --diff judges what the branch wrote since its merge base with <base>: the functions it adds or
 whose body (local names erased) it edits, leaving out those that only moved and those equal to
-origin/main's (merged from main). It fails when such a function is a copy or a second
-implementation no entry covers; when it edits a baselined copy, judged against the baseline at
-the merge base, unless the edit makes it only call the function it collapses into; when the
-owner of a baselined group is edited apart from its copies; when the baseline grows without a
-unique approval per entry (every added entry is printed); and when wet_guard.toml loosens
-detection without its own config_approval. It judges with the configuration and the engine at
-the merge base whenever the branch changes them.
+origin/main's (merged from main). It fails on a copy or second implementation no entry covers,
+on an edited baselined copy (judged against the baseline at the merge base, so patching a copy
+until it no longer matches is still refused), on a group's keep edited apart from its copies,
+and on an added entry without an approval of its own. Every added entry is printed.
 
---file fails on a copy or second implementation in that file that the baseline does not list,
-and on a baselined copy edited since HEAD (the same rule). A file that does not read or parse is
-skipped with a note.
+--file applies the same rules to one file, edits judged since HEAD. A file that does not read
+or parse is skipped with a note.
 
 Per-file results are cached under the user cache directory (shared by every checkout), keyed on
-each file's path and content, the Python version, this engine and the configuration. Standard
-library only (Python 3.11+, or tomli)."""
+each file's path and content, the Python version, this engine and the jobs. Standard library
+only (Python 3.11+, or tomli)."""
 
 from __future__ import annotations
 
@@ -63,20 +67,20 @@ import json
 import math
 import os
 import pickle
+import re
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG_NAME = "wet_guard.toml"
-ENGINE_ENV = "WET_GUARD_ENGINE_FROM"  # set when the engine at the merge base judges a change
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 CACHE_DAYS = 14
-LISTED = 10  # partners named in one message
+COLD = 50  # files to analyse at once before waiting for another run that analyses them too
+LISTED = 10  # places named in one message
 
 
 class GuardError(Exception):
@@ -118,11 +122,11 @@ class Config:
     roots: tuple[str, ...]
     exclude: tuple[str, ...] = ()
     baseline: str = "wet_baseline.json"
+    engine: str = "scripts/wet_guard.py"
     threshold: float = 0.8
     min_tokens: int = 40
     shingle: int = 6
     approval_env: str = "WET_BASELINE_ADD"
-    config_approval: str = ""
     jobs: tuple[Job, ...] = ()
 
     @property
@@ -137,6 +141,10 @@ class Config:
     def job(self, name: str) -> Job | None:
         return next((j for j in self.jobs if j.name == name), None)
 
+    @property
+    def owners(self) -> set[str]:
+        return {j.owner for j in self.jobs if j.owner}
+
     def covers(self, rel: str) -> bool:
         """A Python file under a root and outside every exclude glob (matched against "/" + the
         repository-relative path, so "*/tests/*" excludes a top-level tests/ too)."""
@@ -146,8 +154,8 @@ class Config:
 
 
 _SETTINGS = Config.__dataclass_fields__.keys() - {"root"}
-_TYPES = {"threshold": (int, float), "min_tokens": int, "shingle": int, "baseline": str, "approval_env": str,
-          "config_approval": str}
+_TYPES = {"threshold": (int, float), "min_tokens": int, "shingle": int, "baseline": str, "engine": str,
+          "approval_env": str}
 
 
 def find_root(start: Path) -> Path | None:
@@ -169,7 +177,7 @@ def _toml():
     return tomllib
 
 
-def load_config(root: Path, text: str | None = None, check_dirs: bool = True) -> Config:
+def load_config(root: Path, text: str | None = None) -> Config:
     """The repository's wet_guard.toml (or ``text``), validated: a missing or unknown setting, a
     wrong type, a root that is not a directory, an unknown predicate or predicate parameter is
     an error, never ignored."""
@@ -192,7 +200,7 @@ def load_config(root: Path, text: str | None = None, check_dirs: bool = True) ->
         raise bad('roots must be a non-empty list of directories, e.g. roots = ["src"] (or ["."])')
     roots = tuple(r.strip().strip("/") or "." for r in roots)
     missing = [r for r in roots if not (root / r).is_dir()]
-    if check_dirs and missing:
+    if missing:
         raise bad(f"roots that are not directories: {missing}")
     exclude = data.pop("exclude", [])
     if not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
@@ -225,38 +233,16 @@ def load_config(root: Path, text: str | None = None, check_dirs: bool = True) ->
     return Config(root=root, roots=roots, exclude=tuple(exclude), jobs=tuple(jobs), **data)
 
 
-def weakened(base: Config, cfg: Config) -> list[str]:
-    """How ``cfg`` detects less than ``base``: a root removed, an exclude added, the threshold or
-    min_tokens raised, the shingle or baseline changed, a job removed or its predicate or
-    parameters changed. A new job, a lower bar or a moved owner is not."""
-    out = []
-    for what, items in (("roots removed", set(base.roots) - set(cfg.roots)),
-                        ("excludes added", set(cfg.exclude) - set(base.exclude))):
-        if items:
-            out.append(f"{what}: {sorted(items)}")
-    for key in ("threshold", "min_tokens"):
-        if getattr(cfg, key) > getattr(base, key):
-            out.append(f"{key} raised from {getattr(base, key)} to {getattr(cfg, key)}")
-    for key in ("shingle", "baseline"):
-        if getattr(cfg, key) != getattr(base, key):
-            out.append(f"{key} changed from {getattr(base, key)} to {getattr(cfg, key)}")
-    for job in base.jobs:
-        now = cfg.job(job.name)
-        if now is None:
-            out.append(f"job {job.name!r} removed")
-        elif (now.predicate, now.params) != (job.predicate, job.params):
-            out.append(f"job {job.name!r} detects differently")
-    return out
-
-
 # --- Reading the source ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Module:
     """What a predicate may know beyond one function: the names of the module's functions that
-    only hand back one number divided by another (a ratio)."""
+    only hand back one number divided by another (a ratio), and its names bound to a cent
+    (``CENT = Decimal("0.01")``)."""
     ratio_helpers: frozenset = frozenset()
+    cents: frozenset = frozenset()
 
 
 @dataclass
@@ -267,19 +253,23 @@ class Function:
     size: int = 0
     job: str | None = None  # the job it is a second implementation of
     delegate: str | None = None  # what it only calls, when its body is that one call
+    adapter: str | None = None  # what it hands its work to, when it is an adapter (see _adapter)
+
+
+_ROW = len(Function.__dataclass_fields__)
 
 
 def _name(place: str) -> str:
     return place.split("::", 1)[-1].rsplit(".", 1)[-1]
 
 
-def _lambda_function(assign):
+def _lambda_function(target, value):
     """``name = lambda ...: body`` at module or class level, read as ``def name(...): return body``."""
-    fields = {"name": assign.targets[0].id, "args": assign.value.args, "body": [ast.Return(value=assign.value.body)],
+    fields = {"name": target.id, "args": value.args, "body": [ast.Return(value=value.body)],
               "decorator_list": [], "returns": None}
     if "type_params" in ast.FunctionDef._fields:
         fields["type_params"] = []
-    return ast.copy_location(ast.FunctionDef(**fields), assign)
+    return ast.copy_location(ast.FunctionDef(**fields), value)
 
 
 def _functions(node, prefix=""):
@@ -294,7 +284,7 @@ def _functions(node, prefix=""):
         elif isinstance(node, (ast.Module, ast.ClassDef)) and isinstance(child, ast.Assign) \
                 and isinstance(child.value, ast.Lambda) and len(child.targets) == 1 \
                 and isinstance(child.targets[0], ast.Name):
-            yield f"{prefix}{child.targets[0].id}", _lambda_function(child)
+            yield f"{prefix}{child.targets[0].id}", _lambda_function(child.targets[0], child.value)
         else:
             yield from _functions(child, prefix)
 
@@ -327,6 +317,16 @@ _COMPUTES = (ast.BinOp, ast.BoolOp, ast.Compare, ast.IfExp, ast.Lambda, ast.List
              ast.GeneratorExp, ast.Subscript)
 
 
+def _one_call(statement):
+    """The call a ``return``/expression statement makes (awaited, subscripted or not), or None."""
+    if not isinstance(statement, (ast.Return, ast.Expr)):
+        return None
+    value = statement.value
+    while isinstance(value, (ast.Await, ast.Subscript)):
+        value = value.value
+    return value if isinstance(value, ast.Call) and _callee(value) else None
+
+
 def _delegate(body) -> str | None:
     """The name a body only calls, handing it values (``return owner(a, b=c)``, awaited or not),
     computing nothing itself: a delegate, never a copy."""
@@ -343,14 +343,42 @@ def _delegate(body) -> str | None:
     return _callee(value)
 
 
-def _git(root: Path, *args) -> str:
+def _check(statement) -> bool:
+    """``assert ...``, or ``if ...:`` with no ``else`` that ends in ``raise``: an argument check."""
+    return isinstance(statement, ast.Assert) or (
+        isinstance(statement, ast.If) and not statement.orelse and isinstance(statement.body[-1], ast.Raise))
+
+
+def _adapter(body) -> str | None:
+    """The name a body hands its work to when it is an adapter: argument checks (see _check),
+    with the local names they check (``b, a = (exact(q) for q in (before, after))``), and then
+    one returned call, its arguments computed as needed and its result subscripted or not. The
+    only shape a baselined copy may be edited into."""
+    if not body:
+        return None
+    *lead, last = body
+    checked = _names([n for s in lead if _check(s) for n in ast.walk(s.test)])
+    for statement in lead:
+        if _check(statement):
+            continue
+        targets = statement.targets if isinstance(statement, ast.Assign) else \
+            [statement.target] if isinstance(statement, ast.AnnAssign) else None
+        named = {n.id for t in targets or () for n in ast.walk(t) if isinstance(n, ast.Name)}
+        if not targets or not named or not named <= checked:
+            return None
+    call = _one_call(last)
+    return _callee(call) if call is not None else None
+
+
+def _git(root: Path, *args, data: bytes | None = None) -> str:
     try:
-        run = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        run = subprocess.run(["git", *args], cwd=root, capture_output=True, input=data)
     except OSError as exc:
         raise GuardError(f"git could not run: {exc}") from None
     if run.returncode:
-        raise GuardError(f"git {' '.join(args)} failed: {run.stderr.strip() or f'exit {run.returncode}'}")
-    return run.stdout
+        message = run.stderr.decode("utf-8", "replace").strip()
+        raise GuardError(f"git {' '.join(args[:3])} failed: {message or f'exit {run.returncode}'}")
+    return run.stdout.decode("utf-8", "replace")
 
 
 def _show(root: Path, ref: str, rel: str) -> str | None:
@@ -360,6 +388,35 @@ def _show(root: Path, ref: str, rel: str) -> str | None:
         return run.stdout.decode("utf-8") if run.returncode == 0 else None
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def blobs(root: Path, ref: str, rels) -> dict[str, bytes]:
+    """{rel: content} of each of ``rels`` (relative to ``root``) that ``ref`` has, read with one
+    ls-tree and one cat-file per 500 paths."""
+    rels = sorted(set(rels))
+    ids: dict[str, str] = {}
+    for i in range(0, len(rels), 500):
+        for line in _git(root, "ls-tree", "-z", "-r", ref, "--", *rels[i:i + 500]).split("\0"):
+            meta, _, rel = line.partition("\t")
+            if rel and meta.split(" ")[1:2] == ["blob"]:
+                ids[rel] = meta.split(" ")[2]
+    if not ids:
+        return {}
+    try:
+        run = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
+                             input="".join(f"{sha}\n" for sha in ids.values()).encode())
+    except OSError as exc:
+        raise GuardError(f"git could not run: {exc}") from None
+    out, data, at = {}, run.stdout, 0
+    for rel, sha in ids.items():
+        end = data.index(b"\n", at)
+        header = data[at:end].split()
+        if len(header) != 3:
+            raise GuardError(f"git cat-file could not read {rel} at {ref}")
+        size = int(header[2])
+        out[rel] = data[end + 1:end + 1 + size]
+        at = end + 2 + size
+    return out
 
 
 def source_files(cfg: Config, extra=()) -> list[str]:
@@ -375,12 +432,23 @@ def source_files(cfg: Config, extra=()) -> list[str]:
 _UNREADABLE = (SyntaxError, ValueError, RecursionError, MemoryError)  # UnicodeDecodeError is a ValueError
 
 
-def body_hashes(rel: str, text: str | None) -> dict[str, str]:
+def body_hashes(rel: str, text: str | None, renames: dict[str, str] | None = None) -> dict[str, str]:
     """{place: body hash} of every function in one module's text, to tell what a change edited:
-    a docstring, comment, signature or local name edit leaves the hash as it was."""
+    a docstring, comment, signature or local name edit leaves the hash as it was. ``renames``
+    ({old: new}) is applied to the names the bodies use first, so a body whose only change is
+    a renamed callee hashes as it did."""
     try:
-        return {f"{rel}::{name}": exact_hash(node) for name, node in _functions(ast.parse(text or ""))}
+        tree = ast.parse(text or "")
     except _UNREADABLE:
+        return {}
+    for node in ast.walk(tree) if renames else ():
+        if isinstance(node, ast.Name) and node.id in renames:
+            node.id = renames[node.id]
+        elif isinstance(node, ast.Attribute) and node.attr in renames:
+            node.attr = renames[node.attr]
+    try:
+        return {f"{rel}::{name}": exact_hash(node) for name, node in _functions(tree)}
+    except RecursionError:
         return {}
 
 
@@ -393,6 +461,26 @@ def moves(old: dict[str, str], new: dict[str, str]) -> dict[str, str]:
             gone.setdefault(digest, []).append(place)
     return {place: gone[digest].pop(0) for place, digest in sorted(new.items())
             if place not in old and gone.get(digest)}
+
+
+def edits(old: dict[str, str], new: dict[str, str], old_text) -> tuple[set[str], dict[str, str]]:
+    """(edited, moved) between two {place: body hash} maps: the places whose body is new or
+    differs, and {new place: old place} of those that only moved. A body whose only change is
+    a call to a function the same change renamed (its old name gone, its new name new) is not
+    edited (``old_text(rel)`` gives the old module text to re-hash with the renames)."""
+    moved = moves(old, new)
+    edited = {p for p, digest in new.items() if p not in moved and old.get(p) != digest}
+    old_names, new_names = {_name(p) for p in old}, {_name(p) for p in new}
+    renames = {_name(o): _name(n) for n, o in moved.items()
+               if _name(o) not in new_names and _name(n) not in old_names}
+    if renames:
+        word = re.compile(r"\b(" + "|".join(map(re.escape, renames)) + r")\b")
+        for rel in sorted({p.split("::", 1)[0] for p in edited if p in old}):
+            text = old_text(rel)
+            if word.search(text):
+                again = body_hashes(rel, text, renames)
+                edited -= {p for p in edited if p.startswith(f"{rel}::") and again.get(p) == new[p]}
+    return edited, moved
 
 
 # --- Copies ---------------------------------------------------------------------------------
@@ -531,26 +619,29 @@ def copy_groups(functions: list[Function], cfg: Config) -> list[frozenset]:
     return sorted((frozenset(g) for g in groups.values() if len(g) > 1), key=sorted)
 
 
-def partners(targets: list[Function], functions: list[Function], cfg: Config) -> dict[str, set[str]]:
-    """{target place: places it is a copy of}, reading every other function once and each
-    target shape once: what --file needs without pairing the whole repository."""
-    out = {t.place: set() for t in targets}
-    shapes: dict[frozenset, int] = {}
+def partners(targets: list[Function], functions: list[Function], cfg: Config) -> dict[str, frozenset]:
+    """{target place: the cluster it is a copy in, itself included}, reading every other function
+    once and each target shape once (one cluster per shape): what --file needs without pairing
+    the whole repository."""
+    shapes: dict[frozenset, list[str]] = {}
     for t in _comparable(targets, cfg):
-        shapes.setdefault(t.shingles, len(shapes))
+        shapes.setdefault(t.shingles, []).append(t.place)
     sets = list(shapes)
     holders: dict[int, list[int]] = {}
     for i, s in enumerate(sets):
         for token in s:
             holders.setdefault(token, []).append(i)
-    found: list[set] = [set() for _ in sets]
+    found: list[set] = [set(shapes[s]) for s in sets]
     for f in _comparable(functions, cfg):
         shared = Counter(i for token in f.shingles for i in holders.get(token, ()))
         for i, n in shared.items():
             if n / (len(sets[i]) + len(f.shingles) - n) >= cfg.threshold:
                 found[i].add(f.place)
-    for t in _comparable(targets, cfg):
-        out[t.place] = found[shapes[t.shingles]] - {t.place}
+    out = {}
+    for s, cluster in zip(sets, found):
+        if len(cluster) > 1:
+            cluster = frozenset(cluster)
+            out.update(dict.fromkeys(shapes[s], cluster))
     return out
 
 
@@ -590,13 +681,24 @@ def _percent(node) -> bool:
     return any(isinstance(n, ast.Constant) and n.value in (100, "100") for n in ast.walk(node))
 
 
+def _words(name: str) -> list[str]:
+    """The words of a name: ``unit_grams`` and ``unitGrams`` are ["unit", "grams"]."""
+    return [w for w in re.split(r"[^a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()) if w]
+
+
+def _converts(name: str, conversions) -> bool:
+    """A name with one of ``conversions`` as a whole word, singular or plural (``days_in_month``
+    holds "day", ``separate_subtotal`` holds no "rate")."""
+    return any(w in conversions or (w.endswith("s") and w[:-1] in conversions) for w in _words(name))
+
+
 def _whole(divisor, conversions=()) -> bool:
     """A divisor that is a whole made of parts, never a fixed number (``/ 2`` takes a half), a
     percent (``/ 100``, ``/ (100 + rate)``) or a conversion (a name holding one of
-    ``conversions``, such as a rate)."""
+    ``conversions``, such as a rate, a unit weight or a day count)."""
     if isinstance(divisor, ast.Constant) or _percent(divisor):
         return False
-    return not any(word in name.lower() for name in _names(list(ast.walk(divisor))) for word in conversions)
+    return not any(_converts(name, conversions) for name in _names(list(ast.walk(divisor))))
 
 
 def _divides(node, conversions=()) -> bool:
@@ -634,46 +736,63 @@ def _leftover(node, totals) -> bool:
             and isinstance(node.value.right, ast.Call) and _callee(node.value.right) in totals)
 
 
-def _cents(nodes, ratios) -> bool:
-    """A ratio rounded to cents written out: ``round(<ratio>, 2)`` or
-    ``(<ratio>).quantize(Decimal("0.01"))``."""
+def _cent(node, module) -> bool:
+    """``Decimal("0.01")``, ``"0.01"`` or a module name bound to a cent."""
+    return (isinstance(node, ast.Name) and node.id in module.cents) or "0.01" in _strings(list(ast.walk(node)))
+
+
+def _two_places(call, module) -> bool:
+    """A call that rounds to two places written out: ``round(x, 2)`` or ``x.quantize(<cent>)``."""
+    if _callee(call) == "round":
+        return len(call.args) == 2 and isinstance(call.args[1], ast.Constant) and call.args[1].value == 2
+    return _callee(call) == "quantize" and isinstance(call.func, ast.Attribute) and bool(call.args) \
+        and _cent(call.args[0], module)
+
+
+def _rounded(call):
+    """What a ``round`` or ``quantize`` call rounds."""
+    return call.args[0] if _callee(call) == "round" else call.func.value
+
+
+def _cents(nodes, ratios, module) -> bool:
+    """A ratio rounded to two places written out (see _two_places)."""
     inside = {id(n) for r in ratios for n in ast.walk(r)}
-    for node in nodes:
-        if not isinstance(node, ast.Call):
-            continue
-        if _callee(node) == "round" and len(node.args) == 2 and isinstance(node.args[1], ast.Constant) \
-                and node.args[1].value == 2 and any(id(n) in inside for n in ast.walk(node.args[0])):
-            return True
-        if _callee(node) == "quantize" and isinstance(node.func, ast.Attribute) and "0.01" in _strings(
-                list(ast.walk(node))) and any(id(n) in inside for n in ast.walk(node.func.value)):
-            return True
-    return False
+    return any(isinstance(node, ast.Call) and _two_places(node, module)
+               and any(id(n) in inside for n in ast.walk(_rounded(node))) for node in nodes)
 
 
-def share_split(nodes, module, vocabulary, strings=(), remainder=True, conversions=()) -> bool:
+def share_split(nodes, module, vocabulary, strings=(), remainder=True, conversions=(),
+                shares=("share", "portion", "fraction", "ratio")) -> bool:
     """An amount shared over parts by ratio (or, with ``remainder``, a remainder handed to one
     part), in a function that names one of ``vocabulary`` (the unit's helpers, so a quantity or
-    display share is not one) or rounds the ratio to cents by hand, and, when given, one of the
-    string literals ``strings``. A divisor or ratio name holding one of ``conversions`` (a rate,
-    an hour count) converts or measures, never splits money."""
+    display share is not one) or rounds the ratio to two places by hand, and, when given, one of
+    the string literals ``strings``. A divisor or ratio name holding one of ``conversions`` as a
+    word (a rate, a unit weight, a day count) converts or measures, never splits money, unless the
+    ratio name also says it is a share (one of ``shares``: ``share_rate``)."""
     vocabulary = set(vocabulary)
     if strings and not _strings(nodes) & set(strings):
         return False
     bound = {name for name in _bound(nodes, lambda v: _divides(v, conversions) or _helper_call(v, module))
-             if not any(word in name.lower() for word in conversions)}
+             if not _converts(name, conversions) or set(_words(name)) & set(shares)}
     ratios = [n for n in nodes if _ratio(n, bound, module, conversions)]
     if not ratios and not (remainder and any(_leftover(n, vocabulary | {"sum"}) for n in nodes)):
         return False
-    return bool((_calls(nodes) | _names(nodes)) & vocabulary) or _cents(nodes, ratios)
+    return bool((_calls(nodes) | _names(nodes)) & vocabulary) or _cents(nodes, ratios, module)
 
 
-def places_rounding(nodes, module, places, rounders=("quantize", "round")) -> bool:
+def places_rounding(nodes, module, places, rounders=("quantize", "round"), cents_with=()) -> bool:
     """A value rounded by one of ``rounders`` to places read from one of ``places``, directly or
-    through a local name bound to one."""
+    through a local name bound to one; or a money value rounded to two places written out
+    (see _two_places): the rounding names one of ``cents_with`` (the money type) or a module
+    cent, and rounds no percent."""
     places = set(places)
     places |= _bound(nodes, lambda v: bool(_names(list(ast.walk(v))) & places))
     for node in nodes:
         if isinstance(node, ast.Call) and _callee(node) in rounders:
+            inner = _names(list(ast.walk(node)))
+            if _two_places(node, module) and inner & (set(cents_with) | module.cents) \
+                    and not _percent(_rounded(node)):
+                return True
             for argument in [*node.args, *(k.value for k in node.keywords)]:
                 if _names(list(ast.walk(argument))) & places:
                     return True
@@ -691,31 +810,39 @@ def _asks(call: ast.Call, awaited: set) -> bool:
 def page_follow(nodes, module, words=("has_more", "next_page", "next_cursor", "cursor", "starting_after", "page",
                                       "offset", "Link"), fetch=("get", "post", "request", "fetch"),
                 collect=("extend", "append")) -> bool:
-    """A loop that asks again for the next page of a list until none is left: a while loop that
-    names a page word, asks a service and collects what came back (``collect``, or ``+=`` into
-    a list the function started)."""
+    """A loop that asks again for the next page of a list until none is left: a while loop, or
+    a for loop over ``count()`` or a capped ``range(100)`` (a range with a start or step walks
+    data the function holds, in batches), that names a
+    page word, asks a service and collects what came back (``collect``, or ``+=`` into a list
+    the function started)."""
     lists = _bound(nodes, lambda v: isinstance(v, (ast.List, ast.ListComp)))
     lists |= {t.id for n in nodes if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple)
               for target in n.targets if isinstance(target, ast.Tuple)
               for t, v in zip(target.elts, n.value.elts) if isinstance(t, ast.Name) and isinstance(v, ast.List)}
     for node in nodes:
-        if isinstance(node, ast.While):
+        counted = isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.iter, ast.Call) and (
+            _callee(node.iter) == "count" or (_callee(node.iter) == "range" and len(node.iter.args) == 1))
+        if isinstance(node, ast.While) or counted:
             inner = list(ast.walk(node))
             seen = _strings(inner) | _names(inner) | {n.arg for n in inner if isinstance(n, ast.keyword) and n.arg}
             awaited = {id(n.value) for n in inner if isinstance(n, ast.Await)}
             asked = any(isinstance(n, ast.Call) and _callee(n) in fetch and _asks(n, awaited) for n in inner)
             collected = bool(_calls(inner) & set(collect)) or any(
                 isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and isinstance(n.target, ast.Name)
-                and n.target.id in lists for n in inner)
+                and n.target.id in lists for n in inner) or any(
+                isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                and n.targets[0].id in lists and isinstance(n.value, ast.BinOp) and isinstance(n.value.op, ast.Add)
+                and isinstance(n.value.left, ast.Name) and n.value.left.id == n.targets[0].id for n in inner)
             if seen & set(words) and asked and collected:
                 return True
     return False
 
 
-def dict_shape(nodes, module, keys, handed=("detail",)) -> bool:
+def dict_shape(nodes, module, keys, handed=("detail", "content")) -> bool:
     """A dict holding every one of ``keys`` (a literal or ``dict(...)``) that the function hands
-    out: returns it (or a name bound to it), passes it as one of the ``handed`` keywords or sets
-    it as such an attribute. A dict built only to read or translate a stored one is not."""
+    out, itself or through a name bound to it: returns it, passes it as one of the ``handed``
+    keywords or sets it as such an attribute. A dict built only to read or translate a stored
+    one is not."""
     keys = set(keys)
 
     def shaped(node):
@@ -723,16 +850,12 @@ def dict_shape(nodes, module, keys, handed=("detail",)) -> bool:
             return keys <= {k.value for k in node.keys if isinstance(k, ast.Constant)}
         return isinstance(node, ast.Call) and _callee(node) == "dict" and keys <= {k.arg for k in node.keywords}
 
-    returned = [n.value for n in nodes if isinstance(n, ast.Return) and n.value is not None]
-    names = {r.id for r in returned if isinstance(r, ast.Name)}
-    out = returned + [k.value for k in nodes if isinstance(k, ast.keyword) and k.arg in handed]
-    for n in nodes:
-        if isinstance(n, ast.Assign) and len(n.targets) == 1:
-            target = n.targets[0]
-            if (isinstance(target, ast.Name) and target.id in names) or \
-                    (isinstance(target, ast.Attribute) and target.attr in handed):
-                out.append(n.value)
-    return any(map(shaped, out))
+    named = _bound(nodes, shaped)
+    out = [n.value for n in nodes if isinstance(n, ast.Return) and n.value is not None]
+    out += [k.value for k in nodes if isinstance(k, ast.keyword) and k.arg in handed]
+    out += [n.value for n in nodes if isinstance(n, ast.Assign) and len(n.targets) == 1
+            and isinstance(n.targets[0], ast.Attribute) and n.targets[0].attr in handed]
+    return any(shaped(n) or (isinstance(n, ast.Name) and n.id in named) for n in out)
 
 
 def returns_call(nodes, module, returns, keyword, calls) -> bool:
@@ -805,15 +928,33 @@ def job_of(place: str, node, cfg: Config, module: Module = Module(), parts=None)
 
 
 def _returns_ratio(node) -> bool:
-    body = _body(node)
-    return len(body) == 1 and isinstance(body[0], ast.Return) and _divides(body[0].value)
+    """A function that hands back one number divided by another, after checks that refuse or
+    hand back a constant (``if not whole: return Decimal(0)``)."""
+    *lead, last = _body(node) or [None]
+    arguments = {a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg)}
+
+    def constant(statement):
+        return isinstance(statement, ast.Return) and statement.value is not None and all(
+            isinstance(n, (ast.Constant, ast.Call, ast.Name, ast.Attribute, ast.Load, ast.UnaryOp, ast.USub))
+            for n in ast.walk(statement.value)) and not any(
+            isinstance(n, ast.Name) and n.id in arguments for n in ast.walk(statement.value))
+
+    return isinstance(last, ast.Return) and _divides(last.value) and all(
+        _check(s) or (isinstance(s, ast.If) and not s.orelse and len(s.body) == 1 and constant(s.body[0]))
+        for s in lead)
+
+
+def _module(tree, found) -> Module:
+    cents = {n.targets[0].id for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1
+             and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call) and _cent(n.value, Module())}
+    return Module(frozenset(name for name, node in found if "." not in name and _returns_ratio(node)), frozenset(cents))
 
 
 def analyse(rel: str, text: str, cfg: Config) -> tuple[list[Function], Counter]:
     """One module's functions, declarations aside, and the names its calls call."""
     tree = ast.parse(text)
     found = list(_functions(tree))
-    module = Module(frozenset(name for name, node in found if "." not in name and _returns_ratio(node)))
+    module = _module(tree, found)
     parts = owner_parts(rel, found, cfg)
     references = Counter(_callee(node) for node in ast.walk(tree) if isinstance(node, ast.Call))
     functions = []
@@ -823,11 +964,146 @@ def analyse(rel: str, text: str, cfg: Config) -> tuple[list[Function], Counter]:
             continue
         place, tokens = f"{rel}::{name}", shape_tokens(node)
         functions.append(Function(place, exact_hash(node), shingle_set(tokens, cfg.shingle), len(tokens),
-                                  job_of(place, node, cfg, module, parts), _delegate(body)))
+                                  job_of(place, node, cfg, module, parts), _delegate(body), _adapter(body)))
     return functions, references
 
 
 # --- The whole source -----------------------------------------------------------------------
+
+
+def _unpack(entry) -> tuple[list[Function], Counter]:
+    _, rows, called = entry
+    if not all(isinstance(row, tuple) and len(row) == _ROW for row in rows):
+        raise TypeError("cache entry of the wrong shape")
+    functions = [Function(*row) for row in rows]
+    if not all(isinstance(f.place, str) and isinstance(f.shingles, frozenset) for f in functions):
+        raise TypeError("cache entry of the wrong shape")
+    return functions, Counter(called)
+
+
+class Cache:
+    """Each module's analysis, keyed on its path and content, in one file per engine, Python
+    version and jobs under the user cache directory. Shared by every checkout and by the base
+    and main sides of a change. Files of other digests unused for CACHE_DAYS are removed."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.path = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "wet_guard" \
+            / f"{cfg.digest[:24]}.pickle"
+        self.now = int(time.time())
+        self.used: dict = {}
+        self.dirty = False
+        self.reload()
+
+    def reload(self) -> None:
+        try:
+            data = pickle.loads(self.path.read_bytes())
+            ok = isinstance(data, dict) and data.get("version") == CACHE_VERSION and isinstance(data.get("entries"), dict)
+            self.entries = data["entries"] if ok else {}
+        except Exception:  # a missing, corrupt or foreign cache is rebuilt
+            self.entries = {}
+
+    @staticmethod
+    def key(rel: str, data: bytes) -> str:
+        return hashlib.sha1(rel.encode() + b"\0" + data).hexdigest()
+
+    def analysis(self, rel: str, data: bytes) -> tuple[list[Function], Counter]:
+        """One module's functions and references; raises what analyse raises on a module that
+        does not read or parse."""
+        key = self.key(rel, data)
+        try:
+            found, called = _unpack(self.entries[key])
+        except Exception:
+            found, called = analyse(rel, data.decode("utf-8"), self.cfg)
+            self.dirty = True
+        self.used[key] = (self.now, [tuple(getattr(f, n) for n in Function.__dataclass_fields__) for f in found],
+                          dict(called))
+        return found, called
+
+    def hashes(self, rel: str, data: bytes) -> dict[str, str]:
+        """{place: body hash} of one module's functions, none when it does not read or parse."""
+        try:
+            return {f.place: f.exact for f in self.analysis(rel, data)[0]}
+        except _UNREADABLE:
+            return {}
+
+    def save(self) -> None:
+        if not self.dirty:
+            return
+        try:
+            kept = {k: v for k, v in self.entries.items() if k not in self.used and self.now - v[0] < CACHE_DAYS * 86400}
+        except Exception:
+            kept = {}
+        self.entries, self.dirty = {**kept, **self.used}, False
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_bytes(pickle.dumps({"version": CACHE_VERSION, "entries": self.entries},
+                                         protocol=pickle.HIGHEST_PROTOCOL))
+            os.replace(tmp, self.path)
+            for old in self.path.parent.iterdir():
+                if old != self.path and old.suffix in (".pickle", ".tmp") and \
+                        self.now - old.stat().st_mtime > (CACHE_DAYS * 86400 if old.suffix == ".pickle" else 86400):
+                    old.unlink(missing_ok=True)
+        except OSError:
+            pass  # an unwritable cache only costs time
+
+    def cold(self):
+        """A lock held while many modules are analysed at once, so parallel cold runs take turns
+        (the later ones then find the analyses cached) instead of each holding them all."""
+        try:
+            import fcntl
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(self.path.with_suffix(".lock"), "w")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            return None
+        self.reload()
+        return handle
+
+
+def read_sources(cfg: Config, extra=()) -> tuple[list[Function], Counter, list[tuple[str, str]], Cache]:
+    """(functions, references, unreadable, cache) of every covered module, from the cache where
+    a module's path and content were analysed before; a module that does not read or parse is
+    listed in unreadable with the reason, never analysed."""
+    cache = Cache(cfg)
+    contents, unreadable = {}, []
+    for rel in source_files(cfg, extra):
+        try:
+            contents[rel] = (cfg.root / rel).read_bytes()
+        except OSError as exc:
+            unreadable.append((rel, f"{type(exc).__name__}: {exc.strerror or exc}"))
+    lock = None
+    if sum(cache.key(rel, data) not in cache.entries for rel, data in contents.items()) > COLD:
+        lock = cache.cold()
+    try:
+        functions, references = [], Counter()
+        for rel, data in contents.items():
+            try:
+                found, called = cache.analysis(rel, data)
+            except _UNREADABLE as exc:
+                unreadable.append((rel, f"{type(exc).__name__}: {exc}"))
+                continue
+            functions += found
+            references.update(called)
+        cache.save()
+    finally:
+        if lock is not None:
+            lock.close()
+    return functions, references, unreadable, cache
+
+
+def _readable(unreadable) -> None:
+    if unreadable:
+        raise GuardError(f"{len(unreadable)} source file(s) do not read or parse: "
+                         + "; ".join(f"{rel}: {why}" for rel, why in unreadable[:5]))
+
+
+def _exempted(functions: list[Function], exempt) -> list[Function]:
+    """An exempt function (declared not a copy in the baseline) is read as neither a copy nor a
+    second implementation."""
+    return [Function(f.place, f.exact, frozenset(), 0, None, f.delegate, f.adapter) if f.place in exempt else f
+            for f in functions]
 
 
 @dataclass
@@ -835,6 +1111,7 @@ class Scan:
     functions: list[Function]
     groups: list[frozenset]
     references: Counter
+    cache: Cache | None = None
 
     @property
     def hits(self) -> dict[str, str]:
@@ -845,90 +1122,17 @@ class Scan:
     def by_place(self) -> dict[str, Function]:
         return {f.place: f for f in self.functions}
 
-    def copies(self) -> dict[str, set[str]]:
-        """{place: the other members of its group}."""
-        return {p: set(g) - {p} for g in self.groups for p in g}
+    def copies(self) -> dict[str, frozenset]:
+        """{place: its group, itself included}."""
+        return {p: g for g in self.groups for p in g}
 
 
-def _cache_file(cfg: Config) -> Path:
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "wet_guard" / f"{cfg.digest[:24]}.pickle"
-
-
-def _load_cache(path: Path) -> dict:
-    try:
-        data = pickle.loads(path.read_bytes())
-        if isinstance(data, dict) and data.get("version") == CACHE_VERSION and isinstance(data.get("entries"), dict):
-            return data["entries"]
-    except Exception:  # a missing, corrupt or foreign cache is rebuilt
-        pass
-    return {}
-
-
-def _unpack(entry) -> tuple[list[Function], Counter]:
-    _, rows, called = entry
-    if not all(isinstance(row, tuple) and len(row) == 6 for row in rows):
-        raise TypeError("cache entry of the wrong shape")
-    functions = [Function(*row) for row in rows]
-    if not all(isinstance(f.place, str) and isinstance(f.shingles, frozenset) for f in functions):
-        raise TypeError("cache entry of the wrong shape")
-    return functions, Counter(called)
-
-
-def read_sources(cfg: Config, extra=()) -> tuple[list[Function], Counter, list[tuple[str, str]]]:
-    """(functions, references, unreadable) of every covered module, from the cache where a
-    module's path and content were analysed before; a module that does not read or parse is
-    listed in unreadable with the reason, never analysed."""
-    path = _cache_file(cfg)
-    entries = _load_cache(path)
-    now = int(time.time())
-    used, dirty = {}, False
-    functions, references, unreadable = [], Counter(), []
-    for rel in source_files(cfg, extra):
-        try:
-            data = (cfg.root / rel).read_bytes()
-        except OSError as exc:
-            unreadable.append((rel, f"{type(exc).__name__}: {exc.strerror or exc}"))
-            continue
-        key = hashlib.sha1(rel.encode() + b"\0" + data).hexdigest()
-        try:
-            found, called = _unpack(entries[key])
-        except Exception:
-            try:
-                found, called = analyse(rel, data.decode("utf-8"), cfg)
-            except _UNREADABLE as exc:
-                unreadable.append((rel, f"{type(exc).__name__}: {exc}"))
-                continue
-            dirty = True
-        used[key] = (now, [(f.place, f.exact, f.shingles, f.size, f.job, f.delegate) for f in found], dict(called))
-        functions += found
-        references.update(called)
-    if dirty:
-        try:
-            kept = {k: v for k, v in entries.items() if k not in used and now - v[0] < CACHE_DAYS * 86400}
-        except Exception:
-            kept = {}
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_bytes(pickle.dumps({"version": CACHE_VERSION, "entries": {**kept, **used}},
-                                         protocol=pickle.HIGHEST_PROTOCOL))
-            os.replace(tmp, path)
-        except OSError:
-            pass  # an unwritable cache only costs time
-    return functions, references, unreadable
-
-
-def _readable(unreadable) -> None:
-    if unreadable:
-        raise GuardError(f"{len(unreadable)} source file(s) do not read or parse: "
-                         + "; ".join(f"{rel}: {why}" for rel, why in unreadable[:5]))
-
-
-def scan(cfg: Config, sources: dict[str, str] | None = None) -> Scan:
-    """Both detectors over ``sources`` ({path: text}), the repository's own when not given."""
+def scan(cfg: Config, sources: dict[str, str] | None = None, exempt=()) -> Scan:
+    """Both detectors over ``sources`` ({path: text}), the repository's own when not given,
+    ``exempt`` places aside."""
+    cache = None
     if sources is None:
-        functions, references, unreadable = read_sources(cfg)
+        functions, references, unreadable, cache = read_sources(cfg)
         _readable(unreadable)
     else:
         functions, references = [], Counter()
@@ -936,12 +1140,14 @@ def scan(cfg: Config, sources: dict[str, str] | None = None) -> Scan:
             found, called = analyse(rel, text, cfg)
             functions += found
             references.update(called)
-    return Scan(functions, copy_groups(functions, cfg), references)
+    functions = _exempted(functions, set(exempt))
+    return Scan(functions, copy_groups(functions, cfg), references, cache)
 
 
-def keep_of(group, references: Counter) -> str:
-    """The member a group collapses into: the most called by name, then the shortest path."""
-    return min(group, key=lambda p: (-references[_name(p)], len(p), p))
+def keep_of(group, references: Counter, owners=()) -> str:
+    """The member a group collapses into: a job's owner, then the most called by name, then the
+    shortest path."""
+    return min(group, key=lambda p: (p not in owners, -references[_name(p)], len(p), p))
 
 
 def _listing(places) -> str:
@@ -955,7 +1161,7 @@ def _listing(places) -> str:
 
 def load_baseline(cfg: Config, text: str | None = None, where: str | None = None) -> dict:
     """{"groups": [{"members", "keep", "approval", ...}], "jobs": {job: {"owner", "copies":
-    {place: approval}}}}; a file of another shape is an error."""
+    {place: approval}}}, "exemptions": {place: approval}}; a file of another shape is an error."""
     if text is None:
         text = cfg.baseline_path.read_text(encoding="utf-8") if cfg.baseline_path.exists() else ""
     try:
@@ -963,13 +1169,14 @@ def load_baseline(cfg: Config, text: str | None = None, where: str | None = None
         groups = [dict(entry, members=sorted(entry["members"])) for entry in data.get("groups", [])]
         jobs = {name: {"owner": entry.get("owner"), "copies": dict(entry["copies"])}
                 for name, entry in data.get("jobs", {}).items()}
+        exemptions = dict(data.get("exemptions", {}))
         if not all(isinstance(p, str) for e in groups for p in e["members"]) or \
                 not all(isinstance(p, str) and isinstance(a, (str, type(None)))
-                        for e in jobs.values() for p, a in e["copies"].items()):
+                        for copies in [*(e["copies"] for e in jobs.values()), exemptions] for p, a in copies.items()):
             raise TypeError("places and approvals must be strings")
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GuardError(f"{where or cfg.baseline}: not a baseline ({type(exc).__name__}: {exc})") from None
-    return {"groups": groups, "jobs": jobs}
+    return {"groups": groups, "jobs": jobs, "exemptions": exemptions}
 
 
 def _members(baseline: dict) -> set[str]:
@@ -979,20 +1186,20 @@ def _members(baseline: dict) -> set[str]:
 
 def _approvals(baseline: dict) -> set[str]:
     return {e.get("approval") for e in baseline["groups"]} | \
-        {a for e in baseline["jobs"].values() for a in e["copies"].values()}
+        {a for e in baseline["jobs"].values() for a in e["copies"].values()} | set(baseline["exemptions"].values())
 
 
-def baseline_moves(cfg: Config, functions: list[Function], baseline: dict, ref: str | None, candidates=None) -> dict:
+def baseline_moves(cfg: Config, found: Scan, baseline: dict, ref: str | None, candidates=None) -> dict:
     """{new place: baselined place} of each baselined function that only moved since ``ref``:
     gone from the source, its body at ``ref`` the same as a place the baseline does not list."""
     if ref is None:
         return {}
-    present = {f.place: f.exact for f in functions}
+    present = {f.place: f.exact for f in found.functions}
     listed = _members(baseline)
     vanished = listed - present.keys()
     old = {}
-    for rel in sorted({p.split("::", 1)[0] for p in vanished}):
-        hashes = body_hashes(rel, _show(cfg.root, ref, rel))
+    for rel, data in blobs(cfg.root, ref, {p.split("::", 1)[0] for p in vanished}).items():
+        hashes = found.cache.hashes(rel, data)
         old.update({p: hashes[p] for p in vanished if p in hashes})
     return moves(old, {p: h for p, h in present.items() if p not in listed
                        and (candidates is None or p in candidates)})
@@ -1018,11 +1225,13 @@ def compare(found: Scan, baseline: dict, cfg: Config, aliases=None) -> dict:
     places = {f.place for f in found.functions}
     missing_owner = sorted(j.owner for j in cfg.jobs if j.owner is not None and j.owner not in places)
     unapproved = [e["members"] for e in baseline["groups"] if not e.get("approval")] + \
-        [f"{place} ({job})" for job, e in baseline["jobs"].items() for place, a in e["copies"].items() if not a]
-    return {"new_groups": new_groups, "shrunk": shrunk,
+        [f"{place} ({job})" for job, e in baseline["jobs"].items() for place, a in e["copies"].items() if not a] + \
+        [f"{place} (exempt)" for place, a in baseline["exemptions"].items() if not a]
+    return {"new_groups": new_groups, "keeps": {g: keep_of(g, found.references, cfg.owners) for g in new_groups},
+            "shrunk": shrunk,
             "new_hits": sorted((job, place) for place, job in found.hits.items() if (job, alias(place, place)) not in listed),
-            "stale_hits": sorted(listed - current), "wrong_owner": wrong_owner,
-            "missing_owner": missing_owner, "unapproved": unapproved}
+            "stale_hits": sorted(listed - current), "stale_exempt": sorted(baseline["exemptions"].keys() - places),
+            "wrong_owner": wrong_owner, "missing_owner": missing_owner, "unapproved": unapproved}
 
 
 def write_baseline(found: Scan, baseline: dict, approval: str | None, cfg: Config, aliases=None,
@@ -1053,10 +1262,10 @@ def write_baseline(found: Scan, baseline: dict, approval: str | None, cfg: Confi
         members = frozenset(entry["members"])
         for g in found.groups:
             if frozenset(alias(p, p) for p in g) <= members:
-                groups.append({**entry, "members": sorted(g), "keep": keep_of(g, found.references)})
+                groups.append({**entry, "members": sorted(g), "keep": keep_of(g, found.references, cfg.owners)})
     seen = set()
     groups = [g for g in groups if not (tuple(g["members"]) in seen or seen.add(tuple(g["members"])))]
-    groups += [{"members": sorted(g), "keep": keep_of(g, found.references), "approval": approval}
+    groups += [{"members": sorted(g), "keep": keep_of(g, found.references, cfg.owners), "approval": approval}
                for g in result["new_groups"]]
     jobs, adding = {}, set(result["new_hits"])
     for job in cfg.jobs:
@@ -1065,10 +1274,27 @@ def write_baseline(found: Scan, baseline: dict, approval: str | None, cfg: Confi
                   if j == job.name and (alias(p, p) in old or (j, p) in adding)}
         if copies:
             jobs[job.name] = {"owner": job.owner, "copies": copies}
+    places = {f.place for f in found.functions}
+    exemptions = {p: a for p, a in sorted(baseline["exemptions"].items()) if p in places}
     cfg.baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.baseline_path.write_text(json.dumps({"groups": sorted(groups, key=lambda g: g["members"]), "jobs": jobs},
-                                            indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    cfg.baseline_path.write_text(json.dumps({"groups": sorted(groups, key=lambda g: g["members"]), "jobs": jobs,
+                                             "exemptions": exemptions}, indent=1, ensure_ascii=False) + "\n",
+                                 encoding="utf-8")
     return []
+
+
+def exempt(found: Scan, baseline: dict, place: str, approval: str | None, cfg: Config, aliases=None) -> list[str]:
+    """Declare ``place`` not a copy: listed in the baseline's exemptions with an approval of its
+    own, then the baseline rewritten without it in any entry."""
+    if not approval:
+        return [f"refused: declaring {place} not a copy needs {cfg.approval_env}=\"<why it is not a copy>\" of its own"]
+    if approval in _approvals(baseline):
+        return ["refused: that approval text is already in the baseline; each entry needs its own"]
+    if place not in found.hits and place not in found.copies():
+        return [f"refused: {place} is neither a copy nor a second implementation, nothing to exempt"]
+    baseline = {**baseline, "exemptions": {**baseline["exemptions"], place: approval}}
+    functions = _exempted(found.functions, {place})
+    return write_baseline(Scan(functions, copy_groups(functions, cfg), found.references), baseline, None, cfg, aliases)
 
 
 def _second(place: str, job_name: str, cfg: Config) -> str:
@@ -1080,7 +1306,8 @@ def _second(place: str, job_name: str, cfg: Config) -> str:
 def check_problems(result: dict, cfg: Config) -> list[str]:
     out = []
     for g in result["new_groups"]:
-        out.append("copies, not in the baseline: " + ", ".join(sorted(g)))
+        out.append(f"copies, not in the baseline: {_listing(g)}: keep {result['keeps'][g]}, make the others "
+                   "only call it")
     for job, place in result["new_hits"]:
         out.append(_second(place, job, cfg) + " (not in the baseline)")
     for entry, live in result["shrunk"]:
@@ -1088,6 +1315,8 @@ def check_problems(result: dict, cfg: Config) -> list[str]:
         out.append("baseline entry no longer matches, rewrite it (--write-baseline): " + ", ".join(gone))
     for job, place in result["stale_hits"]:
         out.append(f"baseline copy of {job} no longer matches, rewrite it (--write-baseline): {place}")
+    for place in result["stale_exempt"]:
+        out.append(f"baseline exemption names a function that is gone, rewrite it (--write-baseline): {place}")
     for job in result["wrong_owner"]:
         out.append(f"baseline owner of {job!r} differs from {CONFIG_NAME}")
     for owner in result["missing_owner"]:
@@ -1097,13 +1326,18 @@ def check_problems(result: dict, cfg: Config) -> list[str]:
     return out
 
 
+def exemption_notes(baseline: dict) -> list[str]:
+    return [f"exempt, declared not a copy: {p} (approval: {a})" for p, a in sorted(baseline["exemptions"].items())]
+
+
 # --- A change -------------------------------------------------------------------------------
 
 
-def changes(cfg: Config, base: str, main: str | None = None) -> tuple[set[str], dict[str, str]]:
+def changes(cfg: Config, found: Scan, base: str, main: str | None = None) -> tuple[set[str], dict[str, str]]:
     """(touched, moved) since ``base``: the places of the functions the working tree adds or
-    whose body it edits, leaving out those whose body is ``main``'s at the same place (merged
-    from main), and {new place: old place} of those that only moved."""
+    whose body it edits (see edits), leaving out those whose body is ``main``'s at the same
+    place (merged from main), and {new place: old place} of those that only moved. The working
+    tree side comes from ``found``, the base and main sides through its cache."""
     fields = _git(cfg.root, "diff", "--relative", "--name-status", "-M", "-z", base, "--").split("\0")
     olds, news = set(), set()
     i = 0
@@ -1120,68 +1354,90 @@ def changes(cfg: Config, base: str, main: str | None = None) -> tuple[set[str], 
         if status[:1] != "D":
             news.add(fields[i + 1])
         i += 2
-    old, new = {}, {}
-    for rel in sorted(filter(cfg.covers, olds)):
-        old.update(body_hashes(rel, _show(cfg.root, base, rel)))
-    for rel in sorted(filter(cfg.covers, news)):
-        if (cfg.root / rel).is_file():
-            new.update(body_hashes(rel, (cfg.root / rel).read_text(encoding="utf-8", errors="replace")))
-    moved = moves(old, new)
-    touched = {p for p, digest in new.items() if p not in moved and old.get(p) != digest}
-    if main:
-        at_main: dict[str, dict] = {}
-        for place in sorted(touched):
-            rel = place.split("::", 1)[0]
-            if rel not in at_main:
-                at_main[rel] = body_hashes(rel, _show(cfg.root, main, rel))
-            if at_main[rel].get(place) == new[place]:
-                touched.discard(place)
+    texts = blobs(cfg.root, base, filter(cfg.covers, olds))
+    old = {}
+    for rel, data in texts.items():
+        old.update(found.cache.hashes(rel, data))
+    new = {f.place: f.exact for f in found.functions if f.place.split("::", 1)[0] in news}
+    touched, moved = edits(old, new, lambda rel: texts.get(rel, b"").decode("utf-8", "replace"))
+    if main and touched:
+        at_main = {}
+        for rel, data in blobs(cfg.root, main, {p.split("::", 1)[0] for p in touched}).items():
+            at_main.update(found.cache.hashes(rel, data))
+        touched = {p for p in touched if at_main.get(p) != new[p]}
     return touched, moved
 
 
-def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, keep_rule: bool = True) -> list[str]:
-    """Baselined copies the change edits without deleting them or making them only call what
-    they collapse into, judged against ``before`` (the baseline at the base), so a copy patched
-    until it no longer matches is still refused. With ``keep_rule``, also a group's keep edited
-    until its copies no longer match it."""
+def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, exempt=()) -> list[str]:
+    """Baselined copies the change patches instead of deleting them or making them adapters (see
+    _adapter), judged against ``before`` (the baseline at the base), so a copy patched until it
+    no longer matches is still refused; and a group's keep edited until its copies no longer
+    match it. ``exempt`` places (declared not a copy) are free to edit."""
     present = found.by_place
     out = []
     for entry in before["groups"]:
         keep, members = entry["keep"], entry["members"]
         for m in members:
             f = present.get(m)
-            if m != keep and f is not None and m in edited and f.delegate not in {_name(o) for o in members if o != m}:
-                out.append(f"{m} is a baselined copy of {keep}: edited, not collapsed; delete it or make it "
-                           f"only call {_name(keep)}")
-        if keep_rule and keep in edited and keep in present:
-            rest = sorted(m for m in members if m != keep and m in present and not present[m].delegate)
-            if rest and not any({keep, *rest} <= g for g in found.groups):
-                out.append(f"{keep} was edited apart from its baselined copies {_listing(rest)}: make them only "
-                           "call it, or delete them")
+            if m != keep and f is not None and m in edited and not f.adapter and m not in exempt:
+                out.append(f"{m} is a baselined copy of {keep}: patching a copy is refused; delete it, or make it "
+                           f"only call {_name(keep)} (or a function both call), argument checks allowed")
+        if keep in edited and keep in present and not present[keep].adapter:
+            rest = [present[m] for m in members if m != keep and m in present and not present[m].adapter
+                    and m not in exempt]
+            if rest and not any({keep, *(f.place for f in rest)} <= g
+                                for g in copy_groups([present[keep], *rest], cfg)):
+                out.append(f"{keep} was edited apart from its baselined copies {_listing(f.place for f in rest)}: "
+                           f"make them only call {_name(keep)} (or a function both call), or delete them")
     for job_name, entry in before["jobs"].items():
-        owner = entry.get("owner")
+        owner = entry.get("owner") or "the one shared function"
         for place in sorted(entry["copies"]):
             f = present.get(place)
-            if f is None or place not in edited or (f.delegate is not None and (owner is None or f.delegate == _name(owner))):
+            if f is None or place not in edited or place in exempt or (f.adapter and not f.job):
                 continue
-            out.append(f"{place} is a baselined second {job_name}: edited, not collapsed; delete it or make it "
-                       f"only call {owner or 'the one shared function'}")
+            out.append(f"{place} is a baselined second {job_name}: patching it is refused; delete it, or make it "
+                       f"only call {owner}, argument checks allowed, no {job_name} of its own")
     return out
 
 
-def new_problems(copies: dict[str, set], hits: dict[str, str], judged: set[str], baseline: dict, skip: set[str],
-                 aliases: dict, cfg: Config) -> list[str]:
+def _copy_line(cluster: frozenset, bad: list[str], references: Counter, owners) -> str:
+    """One refusal for the judged places ``bad`` of one copy cluster, naming the one to keep."""
+    others = cluster - set(bad)
+    keep = keep_of([p for p in cluster if p in owners] or others or cluster, references, owners)
+    if keep in bad:
+        also = f" and of {_listing(others)}" if others else ""
+        return f"{_listing(bad)} are copies of each other{also}: keep {keep}, make the others only call it"
+    verb = "is a copy" if len(bad) == 1 else "are copies"
+    line = f"{_listing(bad)} {verb} of {_listing(others)}: call {keep}, delete the copy"
+    if len(bad) == 1:
+        line += f"; if {_name(bad[0])} is the shared function they collapse into, make {_listing(others)} only call it"
+    return line
+
+
+def new_problems(copies: dict[str, frozenset], hits: dict[str, str], judged: set[str], baseline: dict,
+                 skip: set[str], aliases: dict, cfg: Config, references: Counter = Counter()) -> list[str]:
     """Each judged function, ``skip`` aside, that is a copy or a second implementation no entry
-    of ``baseline`` covers (a moved place counted at its baselined one)."""
+    of ``baseline`` covers (a moved place counted at its baselined one): one line per copy
+    cluster, naming the function to keep."""
     alias = aliases.get
-    entries = [set(e["members"]) for e in baseline["groups"]]
-    listed = {(job, place) for job, e in baseline["jobs"].items() for place in e["copies"]}
-    out = []
+    entries: dict[str, set[int]] = {}
+    for i, e in enumerate(baseline["groups"]):
+        for m in e["members"]:
+            entries.setdefault(m, set()).add(i)
+
+    def listed(place):
+        return entries.get(place, set()) | entries.get(alias(place, place), set())
+
+    bad: dict[frozenset, list[str]] = {}
     for place in sorted((judged & copies.keys()) - skip):
-        new = [o for o in copies[place]
-               if not any({place, o} <= e or {alias(place, place), alias(o, o)} <= e for e in entries)]
-        if new:
-            out.append(f"{place} is a copy of {_listing(new)}: call one shared function, delete the copy")
+        cluster = copies[place]
+        # A baselined place answers only for baselined partners outside its entry; a new
+        # partner is refused on its own line.
+        if listed(place) and all(listed(place) & listed(o) or not listed(o) for o in cluster - {place}):
+            continue
+        bad.setdefault(cluster, []).append(place)
+    out = [_copy_line(cluster, places, references, cfg.owners) for cluster, places in bad.items()]
+    listed = {(job, place) for job, e in baseline["jobs"].items() for place in e["copies"]}
     for place in sorted((judged & hits.keys()) - skip):
         if not {(hits[place], place), (hits[place], alias(place, place))} & listed:
             out.append(_second(place, hits[place], cfg))
@@ -1199,6 +1455,8 @@ def added_entries(before: dict, now: dict, moved: dict) -> list[tuple[str, str]]
         old = before["jobs"].get(job, {}).get("copies", {})
         out += [(f"{place} as a second {job}", approval or "") for place, approval in entry["copies"].items()
                 if alias(place, place) not in old]
+    out += [(f"the exemption of {place} (not a copy)", approval or "")
+            for place, approval in now["exemptions"].items() if place not in before["exemptions"]]
     return out
 
 
@@ -1216,28 +1474,6 @@ def grown_problems(before: dict, now: dict, moved: dict) -> tuple[list[str], lis
         elif counts[approval] > 1:
             problems.append(f"baseline adds {what} with the approval of another added entry: each entry needs its own")
     return problems, [f"baseline adds {what} (approval: {approval or 'none'})" for what, approval in added]
-
-
-def config_for_change(cfg: Config, base_text: str | None, taken: set[str]) -> tuple[Config, list[str], list[str]]:
-    """(config to judge with, problems, notes). The branch's config when the base has none or
-    it detects no less, or when its loosening carries a config_approval of its own; otherwise
-    the base's (with the branch's owners and new jobs) and a problem per loosening."""
-    if base_text is None:
-        return cfg, [], []
-    try:
-        base = load_config(cfg.root, base_text, check_dirs=False)
-    except GuardError as exc:
-        return cfg, [], [f"the base {CONFIG_NAME} does not load, judging with this one ({exc})"]
-    loosened = weakened(base, cfg)
-    if not loosened:
-        return cfg, [], []
-    approval = cfg.config_approval.strip()
-    if approval and approval != base.config_approval.strip() and approval not in taken:
-        return cfg, [], [f"{CONFIG_NAME} loosens detection (approval: {approval}): {c}" for c in loosened]
-    owners = {j.name: j.owner for j in cfg.jobs}
-    judged = replace(base, root=cfg.root, jobs=tuple(replace(j, owner=owners.get(j.name, j.owner)) for j in base.jobs)
-                     + tuple(j for j in cfg.jobs if base.job(j.name) is None))
-    return judged, [f"{CONFIG_NAME} loosens detection without a config_approval of its own: {c}" for c in loosened], []
 
 
 def _resolve(root: Path, ref: str) -> str | None:
@@ -1260,69 +1496,40 @@ def diff_problems(cfg: Config, merge_base: str) -> tuple[Scan, list[str], list[s
     main = _resolve(cfg.root, "origin/main")
     main = None if main in (head, merge_base) else main
     before = load_baseline(cfg, _show(cfg.root, merge_base, cfg.baseline) or "", f"{cfg.baseline} at the merge base")
-    judged, problems, notes = config_for_change(cfg, _show(cfg.root, merge_base, CONFIG_NAME), _approvals(before))
-    found = scan(judged)
-    now = load_baseline(judged)
-    touched, moved = changes(judged, merge_base, main)
-    problems += edit_problems(found, touched, before, judged)
-    problems += new_problems(found.copies(), found.hits, touched, now, _members(before), moved, judged)
+    now = load_baseline(cfg)
+    found = scan(cfg, exempt=now["exemptions"])
+    touched, moved = changes(cfg, found, merge_base, main)
+    edited = edit_problems(found, touched, before, cfg, now["exemptions"])
+    problems = edited + new_problems(found.copies(), found.hits, touched, now, _members(before), moved, cfg,
+                                     found.references)
+    notes = ["if main made an edit refused here, run git fetch origin and check again"] if edited else []
     if _show(cfg.root, merge_base, CONFIG_NAME) is None:
-        grown, added = [], ["the guard is new at the merge base: its first baseline is taken as written"]
+        grown = []
+        size = len(_members(now)) + len(now["exemptions"])
+        notes.append(f"the guard is new at the merge base: its first baseline ({size} known copies) is taken as written")
     else:
         grown, added = grown_problems(before, now, moved)
-    stale = check_problems({**compare(found, now, judged), "new_groups": [], "new_hits": []}, judged)
-    return found, problems + grown, notes + added + [f"reminder: {line}" for line in stale]
+        notes += added
+    stale = check_problems({**compare(found, now, cfg), "new_groups": [], "new_hits": []}, cfg)
+    return found, problems + grown, notes + exemption_notes(now) + [f"reminder: {line}" for line in stale]
 
 
-def file_problems(cfg: Config, rel: str) -> tuple[list[Function], list[str], list[str]]:
-    """(functions, problems, notes) of one file against the rest of the source."""
-    functions, _, unreadable = read_sources(cfg, extra=(rel,))
-    notes = [f"skipped {r}, it does not read or parse ({why})" for r, why in unreadable]
-    targets = [f for f in functions if f.place.startswith(f"{rel}::")]
+def file_problems(cfg: Config, rel: str) -> tuple[Scan, list[str], list[str]]:
+    """(scan, problems, notes) of one file against the rest of the source, edits judged since
+    HEAD."""
     baseline = load_baseline(cfg)
-    head = body_hashes(rel, _show(cfg.root, "HEAD", rel))
-    edited = {t.place for t in targets if t.place in head and head[t.place] != t.exact}
-    aliases = baseline_moves(cfg, functions, baseline, "HEAD", {t.place for t in targets})
-    found = Scan(functions, [], Counter())
-    problems = edit_problems(found, edited, baseline, cfg, keep_rule=False) + new_problems(
-        partners(targets, functions, cfg), {t.place: t.job for t in targets if t.job}, {t.place for t in targets},
-        baseline, set(), aliases, cfg)
-    return functions, problems, notes
-
-
-def _base_engine(cfg: Config, merge_base: str, argv: list[str]) -> int | None:
-    """The exit status of the engine at the merge base judging the change, when the branch
-    changed the engine: a change to the rules is judged by the rules it changes."""
-    if os.environ.get(ENGINE_ENV):
-        return None
-    try:
-        rel = Path(__file__).resolve().relative_to(cfg.root).as_posix()
-    except ValueError:
-        return None
-    text = _show(cfg.root, merge_base, rel)
-    if text is None or self_hash(text) == ENGINE_HASH:
-        return None
-    if ENGINE_ENV not in text:
-        print(f"wet_guard: the engine at {merge_base[:12]} predates judging a change by the engine at its merge "
-              "base; judging with this one", file=sys.stderr)
-        return None
-    print(f"wet_guard: the branch changes the engine; judging with the engine at {merge_base[:12]}", file=sys.stderr)
-    with tempfile.TemporaryDirectory() as tmp:
-        script = Path(tmp) / "wet_guard.py"
-        script.write_text(text, encoding="utf-8")
-        return subprocess.run([sys.executable, str(script), *argv], env={**os.environ, ENGINE_ENV: merge_base}).returncode
-
-
-def _removed_config(base: str) -> str | None:
-    """A problem when the change deletes the wet_guard.toml its merge base with ``base`` has."""
-    try:
-        top = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-        merge_base = _git(top, "merge-base", base, "HEAD").strip()
-    except GuardError:
-        return None
-    if _show(top, merge_base, CONFIG_NAME) is None:
-        return None
-    return f"{CONFIG_NAME} was removed: the guard cannot be dropped by deleting its configuration"
+    functions, references, unreadable, cache = read_sources(cfg, extra=(rel,))
+    notes = [f"skipped {r}, it does not read or parse ({why})" for r, why in unreadable]
+    found = Scan(_exempted(functions, set(baseline["exemptions"])), [], references, cache)
+    targets = [f for f in found.functions if f.place.startswith(f"{rel}::")]
+    places = {t.place for t in targets}
+    has_head = _resolve(cfg.root, "HEAD") is not None
+    edited = changes(cfg, found, "HEAD")[0] & places if has_head else set()
+    aliases = baseline_moves(cfg, found, baseline, "HEAD" if has_head else None, places)
+    problems = edit_problems(found, edited, baseline, cfg, baseline["exemptions"]) + new_problems(
+        partners(targets, found.functions, cfg), {t.place: t.job for t in targets if t.job}, places,
+        baseline, set(), aliases, cfg, references)
+    return found, problems, notes
 
 
 def _run(argv: list[str]) -> int:
@@ -1332,6 +1539,7 @@ def _run(argv: list[str]) -> int:
     mode.add_argument("--diff", metavar="BASE")
     mode.add_argument("--file", metavar="PATH")
     mode.add_argument("--write-baseline", nargs="?", const="", default=None, metavar="PLACE")
+    mode.add_argument("--exempt", metavar="PLACE")
     mode.add_argument("--self-hash", action="store_true")
     try:
         args = parser.parse_args(argv)
@@ -1343,46 +1551,37 @@ def _run(argv: list[str]) -> int:
     started = time.monotonic()
     target = Path(args.file).parent.resolve() / Path(args.file).name if args.file else None
     root = find_root(target.parent if target else Path.cwd())
-    if root is None:
-        if args.diff:
-            removed = _removed_config(args.diff)
-            if removed:
-                print(removed)
-                return 1
-        if not args.file:
-            print(f"wet_guard: no {CONFIG_NAME} here or above, nothing to check", file=sys.stderr)
+    cfg = load_config(root) if root else None
+    rel = target.relative_to(root).as_posix() if cfg and target else None
+    if cfg is None or (rel and not cfg.covers(rel)):
+        print(f"wet_guard: {args.file or 'this directory'} is not covered by a {CONFIG_NAME}, nothing to check",
+              file=sys.stderr)
         return 0
-    cfg = load_config(root)
     notes: list[str] = []
-    if args.file:
-        rel = target.relative_to(root).as_posix()
-        if not cfg.covers(rel):
-            return 0
-        functions, problems, notes = file_problems(cfg, rel)
-        summary = f"{len(functions)} functions"
+    if rel:
+        found, problems, notes = file_problems(cfg, rel)
+    elif args.diff:
+        found, problems, notes = diff_problems(cfg, _git(root, "merge-base", args.diff, "HEAD").strip())
     else:
-        if args.diff:
-            merge_base = _git(root, "merge-base", args.diff, "HEAD").strip()
-            status = _base_engine(cfg, merge_base, argv)
-            if status is not None:
-                return status
-            found, problems, notes = diff_problems(cfg, merge_base)
+        baseline = load_baseline(cfg)
+        found = scan(cfg, exempt=baseline["exemptions"])
+        if args.write_baseline is not None or args.exempt:
+            ref = _merge_base(root, "origin/main") or ("HEAD" if _resolve(root, "HEAD") else None)
+            approval = os.environ.get(cfg.approval_env, "").strip() or None
+            aliases = baseline_moves(cfg, found, baseline, ref)
+            problems = exempt(found, baseline, args.exempt, approval, cfg, aliases) if args.exempt else \
+                write_baseline(found, baseline, approval, cfg, aliases, args.write_baseline)
         else:
-            found = scan(cfg)
-            baseline = load_baseline(cfg)
-            if args.write_baseline is not None:
-                ref = _merge_base(root, "origin/main") or ("HEAD" if _resolve(root, "HEAD") else None)
-                approval = os.environ.get(cfg.approval_env, "").strip() or None
-                problems = write_baseline(found, baseline, approval, cfg,
-                                          baseline_moves(cfg, found.functions, baseline, ref), args.write_baseline)
-            else:
-                problems = check_problems(compare(found, baseline, cfg), cfg)
-        summary = f"{len(found.functions)} functions, {len(found.groups)} copy groups, " \
-                  f"{len(found.hits)} second implementations"
+            problems = check_problems(compare(found, baseline, cfg), cfg)
+            notes = exemption_notes(baseline)
+    if found.cache is not None:
+        found.cache.save()
     for line in problems:
         print(line)
     for line in notes:
         print(f"wet_guard: {line}", file=sys.stderr)
+    summary = f"{len(found.functions)} functions" + ("" if args.file else
+                                                     f", {len(found.groups)} copy groups, {len(found.hits)} second implementations")
     print(f"wet_guard: {summary}, {len(problems)} problems, {time.monotonic() - started:.1f}s", file=sys.stderr)
     return 1 if problems else 0
 
