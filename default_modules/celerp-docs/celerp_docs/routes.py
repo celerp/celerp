@@ -48,6 +48,7 @@ from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp_docs.taxes import TaxApplication
 from celerp.services.field_schema import reject_system_item_fields
+from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.locations import require_company_location, require_ship_from
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, VALUED_FROM_KEY, AccountRole, Refused, catalog_refusal, refusal, refusal_detail
 from celerp.error_body import money_refusal, validation_refusal
@@ -1726,7 +1727,7 @@ async def _derive_shipped_labels(session: AsyncSession, company_id, entity_id: s
             .where(
                 LedgerEntry.company_id == company_id,
                 LedgerEntry.entity_id.in_(item_eids),
-                LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+                LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             )
             .order_by(LedgerEntry.id.desc())
         )
@@ -2832,7 +2833,7 @@ async def _taken_back(session, company_id, doc_ids: set[str], lots: set[str],
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_type == "item",
             LedgerEntry.entity_id.in_(sorted(lots)),
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             LedgerEntry.data["source_doc_id"].as_string().in_(sorted(doc_ids)),
         ).order_by(LedgerEntry.id)
     )).all()
@@ -13711,7 +13712,7 @@ def _reversal_key(event_type: str, data: dict | None, meta: dict | None) -> tupl
     for marker in _REVERSAL_MARKERS:
         if (meta or {}).get(marker):
             return marker, str(meta[marker])
-    if event_type in ("item.fulfilled", "item.fulfillment_reversed") and (data or {}).get("source_doc_id"):
+    if event_type in SHIPMENT_EVENTS and (data or {}).get("source_doc_id"):
         return "source_doc_id", str(data["source_doc_id"])
     return None
 

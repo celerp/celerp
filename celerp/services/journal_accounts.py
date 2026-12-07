@@ -1095,10 +1095,10 @@ async def fund_open_shares(session: AsyncSession, company_id, record_id: str, co
     else:
         funds = sorted(held, key=lambda f: f or "")
         within = min(amount, max(money_total(held[f][0] for f in funds), Decimal(0)))
-        parts = [Booked(held[f][2], 1, held[f][2] - held[f][0]) for f in funds]
+        parts = [Booked(held[f][2], 1, money_net(held[f][2], held[f][0])) for f in funds]
         split = dict(zip(funds, booked_shares(parts, within, base))) if within > 0 else {}
         if amount > within:
-            split[None] = split.get(None, Decimal(0)) + amount - within
+            split[None] = money_total((split.get(None, 0), money_net(amount, within)))
         shares = [(fund, share) for fund, share in split.items() if share]
     lines = copy_fund_split(entries, shares, base, {fund: source for fund, (_, source, _) in held.items()})
     return lines, {"rule": "explicit" if allocation else "open_share",

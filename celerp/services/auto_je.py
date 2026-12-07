@@ -59,6 +59,7 @@ from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
 from celerp.services.company_lock import lock_company
 from celerp.services.document_lines import line_item_id
+from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
     CONTROL, HEADER, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
@@ -1120,6 +1121,9 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
     def add(into: dict, code: str, amount) -> None:
         into[code] = money_total((into.get(code, _Dec(0)), to_decimal(amount)))
 
+    by_account: dict[str, list[str]] = {}
+    for sid in sorted(schedules):
+        by_account.setdefault(schedules[sid]["account"], []).append(sid)
     for note in sorted(notes):
         metadata_ = await _live_finalize_metadata(session, company_id, note)
         if not metadata_:
@@ -1136,8 +1140,7 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
         on_account = {code: -amount for code, amount in net}
         for code, amount in gift.items():
             add(gift_given, code, -amount)
-        for account in sorted({s["account"] for s in schedules.values()}):
-            sids = sorted(sid for sid, s in schedules.items() if s["account"] == account)
+        for account, sids in sorted(by_account.items()):
             if recorded:
                 part = {sid: money_net(spread.get(sid), deferred[sid]) for sid in sids}
             elif account in sold_codes or not on_account.get(account):
@@ -4273,7 +4276,7 @@ async def _shipments(session, company_id, doc_ids) -> _Shipments:
                 LedgerEntry.metadata_).where(
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_type == "item",
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             LedgerEntry.data["source_doc_id"].as_string().in_(sorted(doc_ids)),
         ).order_by(LedgerEntry.id)
     )).all()

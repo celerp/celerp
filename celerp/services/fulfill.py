@@ -17,6 +17,11 @@ from celerp.services.money import Booked, booked_shares, money_net, money_total,
 from celerp.services.units import is_non_stock_line, sum_quantities
 
 
+# The events that send a lot out on a document and take that shipment back: a lot's latest
+# one says whether, and on which document, it stands shipped.
+SHIPMENT_EVENTS = ("item.fulfilled", "item.fulfillment_reversed")
+
+
 def _to_uuid(val) -> _uuid.UUID:
     """Coerce str or UUID to UUID."""
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
@@ -53,7 +58,7 @@ async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], curre
     sold_by: dict[str, str | None] = {}
     for e in (await session.execute(select(LedgerEntry).where(
             LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(lots)),
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed"))).order_by(LedgerEntry.id))).scalars():
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS)).order_by(LedgerEntry.id))).scalars():
         sold_by[e.entity_id] = (e.data or {}).get("source_doc_id") if e.event_type == "item.fulfilled" else None
     for doc_id in sorted({str(d) for d in sold_by.values() if d}):
         relief = await auto_je.sale_relief(session, cid, doc_id) or {}
@@ -319,7 +324,7 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
         select(LedgerEntry).where(
             LedgerEntry.company_id == cid,
             LedgerEntry.entity_type == "item",
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             LedgerEntry.data["source_doc_id"].as_string().in_(list(owner)),
         ).order_by(LedgerEntry.id)
     )).scalars().all()
