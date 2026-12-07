@@ -129,6 +129,29 @@ def test_f1_every_running_total_lands_the_same_whatever_pieces_reach_it():
                 assert given == once[end], (parts, pieces, end)
 
 
+def test_a_part_booked_the_other_way_settles_with_the_rest_in_any_pieces():
+    """A part booked the other way (a fund or account the original posting moved against the
+    rest) gives its share the other way: every running total is shared in full, the parts land
+    where one take of that total puts them whatever the pieces, and the scope's net total leaves
+    every part exactly at its booked value, the one booked the other way included."""
+    rng = random.Random(51207)
+    for _ in range(60):
+        forward = [D(rng.randint(1, 300)) / 100 for _ in range(rng.randint(1, 3))]
+        back = -D(rng.randint(1, int(sum(forward) * 100) - 1 or 1)) / 100 if sum(forward) > D("0.01") else D(0)
+        if not back:
+            continue
+        parts = [Booked(b, 1) for b in [*forward, back]]
+        net = sum(forward) + back
+        cents = int(net * 100)
+        once = [_taken(parts, [D(c) / 100])[-1] for c in range(cents + 1)]
+        assert all(sum(once[c]) == D(c) / 100 for c in range(cents + 1))
+        assert once[cents] == [p.booked for p in parts], (parts, once[cents])
+        cuts = sorted(rng.sample(range(1, cents), min(cents - 1, 6))) if cents > 1 else []
+        pieces = [D(y - x) / 100 for x, y in zip([0, *cuts], [*cuts, cents])]
+        for end, given in zip([*cuts, cents], _taken(parts, pieces)):
+            assert given == once[end], (parts, pieces, end)
+
+
 def test_a_take_of_one_scope_is_refused_an_amount_naming_two():
     with pytest.raises(ValueError):
         booked_shares([Booked(D(1), 1, scope="A"), Booked(D(1), 1, scope="B")], D(1), "USD")
