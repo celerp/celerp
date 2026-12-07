@@ -20,6 +20,7 @@ from decimal import Decimal
 import pytest
 
 from celerp.services.money import Booked, booked_shares
+from migration_support import maker, real_client, real_engine  # noqa: F401
 from stock_books import assert_settled
 from test_cost_follows_goods import COGS, _invoice, _ship
 
@@ -988,3 +989,54 @@ async def test_u5_a_merged_split_moved_and_corrected_history_takes_back_what_eac
     session.expire_all()
     assert await returned_from(session, cid, [merged, split, corrected]) == {}
     await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_u5_a_restored_copy_takes_back_what_each_lot_was_booked_at_and_can_still_undo_it(
+        real_engine, real_client, tmp_path, monkeypatch):
+    """The merged, split and moved history of the combined test, its return received, saved as a
+    company backup and restored as a new company: the copy reads back what each lot's sale
+    relieved for the units that came back, exactly as the original does, its books match its
+    goods, and undoing the return in the copy takes all of it back."""
+    from celerp.services.fulfill import returned_from
+    from company_backup_support import download, token
+    from test_company_backup import _bk_local, _bk_restore_new, _bk_setup
+    from test_cost_restatement import _merge
+    from test_credit_and_return_bounds import _cn
+    from test_helpers import provision_company_books
+    from test_landed_cost_lineage import _location
+    _bk_local(monkeypatch, tmp_path)
+    user, cid, tok = await _bk_setup(real_engine)
+    async with maker(real_engine)() as s:
+        await provision_company_books(s, cid)
+        await s.commit()
+    c, auth = real_client, {"headers": {"Authorization": f"Bearer {tok}"}, "company_id": cid}
+    sku = f"BAU5R-{uuid.uuid4().hex[:6]}"
+    merged = await _merge(c, auth, [await _lot(c, auth, sku, 2, 10.0), await _lot(c, auth, sku, 2, 30.0)])
+    r = await c.post(f"/items/{merged}/split", headers=auth["headers"], json={"children": [{"quantity": 1}]})
+    assert r.status_code == 200, r.text
+    split = r.json()["child_ids"][0] if "child_ids" in r.json() else r.json()["children"][0]["id"]
+    r = await c.post(f"/items/{split}/transfer", headers=auth["headers"], json={"to_location_id": await _location(c, auth)})
+    assert r.status_code == 200, r.text
+    inv = await _invoice(c, auth, [(merged, sku, 3), (split, sku, 1)])
+    await _ship(c, auth, inv, merged, split)
+    cn = await _cn(c, auth, inv, [{"sku": sku, "lot": merged, "qty": 2}, {"sku": sku, "lot": split, "qty": 1}])
+    r = await c.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 2, "item_id": merged}, {"sku": sku, "quantity": 1, "item_id": split}],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    want = {merged: (D(2), D("20.00")), split: (D(1), D("10.00"))}
+    async with maker(real_engine)() as s:
+        assert await returned_from(s, cid, [merged, split]) == want
+        await assert_settled(c, s, auth)
+    copy = await _bk_restore_new(c, tok, await download(c, tok))
+    mine = {"headers": {"Authorization": f"Bearer {await token(real_engine, user, copy)}"}, "company_id": copy}
+    async with maker(real_engine)() as s:
+        assert await returned_from(s, copy, [merged, split]) == want
+        await assert_settled(c, s, mine)
+    r = await c.delete(f"/docs/{cn}/receive-return", headers=mine["headers"])
+    assert r.status_code == 200, r.text
+    async with maker(real_engine)() as s:
+        assert await returned_from(s, copy, [merged, split]) == {}
+        await assert_settled(c, s, mine)
+        assert await returned_from(s, cid, [merged, split]) == want
