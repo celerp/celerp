@@ -669,3 +669,44 @@ async def test_seam_a_later_return_never_changes_what_an_earlier_one_took_back(c
     session.expire_all()
     back = await returned_from(session, cid, [a, b, c])
     assert back[a] == (D(1), D("10.00")) and back[b] == (D(1), D("20.00")), back
+
+
+@pytest.mark.asyncio
+async def test_seam_a_return_entry_laid_out_another_way_keeps_its_money_on_its_account(client, session, auth):
+    """A (10.00) and B (10.00) on two inventory accounts, sold and taken back on one receipt
+    whose entry booked 15.00 on A's account and 5.00 on B's (a historical discrepancy the books
+    keep), stored with the cost of goods sold line last. The reading takes each account's
+    amount from the entry's own lines whatever their order, so the lot back on each account
+    reads that account's amount, never a share of the total spread across accounts."""
+    from sqlalchemy import select, update
+
+    from celerp.models.projections import Projection
+    from celerp.services import auto_je
+    from celerp.services.fulfill import receipts_booked
+    from test_credit_and_return_bounds import _cn, _return
+    sku = f"BASJ-{uuid.uuid4().hex[:6]}"
+    a = await _lot(client, auth, sku, 1, 10.0)
+    await _on_account(client, session, auth, "1131")
+    b = await _lot(client, auth, sku, 1, 10.0)
+    for lot in (a, b):
+        await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, cn, sku, 2)
+    assert r.status_code == 200, r.text
+    back = [x["item_id"] for x in r.json()["received_items"]]
+    (je,) = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{cn}:return:%")))).scalars().all()
+    je_id, je_state = je.entity_id, dict(je.state)
+    cogs, *stock = je_state["entries"]
+    assert len(stock) == 2 and {x["account"] for x in stock} >= {"1131"}, je_state["entries"]
+    other = next(x for x in stock if x["account"] != "1131")
+    on_1131 = next(x for x in stock if x["account"] == "1131")
+    lines = [{**other, "debit": 15.0}, {**on_1131, "debit": 5.0}, {**cogs, "credit": 20.0}]
+    await session.execute(update(Projection).where(Projection.company_id == auth["company_id"], Projection.entity_id == je_id)
+                          .values(state={**je_state, "entries": lines}))
+    await session.commit()
+    session.expire_all()
+    cid = uuid.UUID(str(auth["company_id"]))
+    key = je_id.split(":return:", 1)[1]
+    assert await auto_je.return_receipt_booked(session, cid, cn, key) == {other["account"]: D("15.00"), "1131": D("5.00")}
+    assert sorted((await receipts_booked(session, cid, back, "USD")).values()) == [D("5.00"), D("15.00")]

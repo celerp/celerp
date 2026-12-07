@@ -5699,8 +5699,8 @@ async def return_receipt_booked(session, company_id, cn_id: str, key: str) -> di
     before rounding), so this, never a value worked out from a lot's cost, is what the receipt
     reversed. The entry posts the reversal on its COGS line and then the accounts it went back
     to, before any stock gain (create_for_return_received), so those accounts are read in
-    order up to the COGS line's amount; an entry not laid out that way keeps only its total,
-    under None."""
+    order up to the COGS lines' amount, wherever the COGS lines sit; an entry whose accounts
+    cannot cover that amount keeps only its total, under None."""
     je_id = (await live_entries(session, company_id, [_return_je_id(cn_id, key)]))[_return_je_id(cn_id, key)]
     row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
     state = (row.state or {}) if row is not None else {}
@@ -5714,8 +5714,10 @@ async def return_receipt_booked(session, company_id, cn_id: str, key: str) -> di
     survivors = await merge_survivors(session, company_id)
     out: dict[str | None, _Dec] = {}
     left = total
-    for e in entries[1:] if entries and line_has_role(settings, entries[0], R.COGS) else []:
-        if left <= 0 or line_has_role(settings, e, R.COGS):
+    for e in entries:
+        if line_has_role(settings, e, R.COGS):
+            continue
+        if left <= 0:
             break
         payable = line_has_role(settings, e, R.CONSIGNOR_PAYABLE)
         if not payable and not any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
