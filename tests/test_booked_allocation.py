@@ -805,3 +805,46 @@ async def test_seam_the_last_receipt_of_a_bill_takes_only_its_own_lines_landed_c
     assert [(await _state(session, auth, p))["cost_total"] for p in parcels] == [35.0, 35.0]
     assert await _account_net(session, auth["company_id"], "1130-FRT") == 0.0
     await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_seam_goods_of_merged_consignors_come_back_into_the_survivors_scope(client, session, auth):
+    """Consignor A consigns one unit recorded at 4.00 and consignor B one of the same goods at
+    6.00; both sell. A is merged into B. A release then took 2 units back valued from A's lot
+    at 4.00 each: one is A's, the other the newest earlier sale, B's. Merged contacts are one
+    party, so the second unit is read back from B's lot within what the receipt booked (4.00
+    of B's 6.00), never left on A's lot as if B were another consignor."""
+    from celerp.services.fulfill import returned_from
+    from test_consignor_payable_per_consignor import _consignor
+    from test_credit_and_return_bounds import _as_the_release_wrote, _cn, _return
+    sku = f"BASK-{uuid.uuid4().hex[:6]}"
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": sku, "name": "Lot", "quantity": 0, "sell_by": "piece", "status": "available"})
+    assert r.status_code == 200, r.text
+    template = r.json()["id"]
+    a, b = await _consignor(client, auth, "Consignor A"), await _consignor(client, auth, "Consignor B")
+    lots = []
+    for contact, cost in ((a, 4.0), (b, 6.0)):
+        r = await client.post("/docs", headers=auth["headers"], json={
+            "doc_type": "consignment_in", "contact_id": contact,
+            "line_items": [{"item_id": template, "sku": sku, "name": "Lot", "quantity": 1,
+                            "unit_price": cost, "line_total": cost}], "total": cost})
+        assert r.status_code == 200, r.text
+        con = r.json()["id"]
+        assert (await client.post(f"/docs/{con}/finalize", headers=auth["headers"])).status_code == 200
+        r = await client.post(f"/docs/{con}/receive", headers=auth["headers"], json={"location_id": "", "received_items": [
+            {"item_id": template, "sku": sku, "name": "Lot", "quantity_received": 1, "po_line_index": 0,
+             "receive_as": "stock", "cost_price": cost}]})
+        assert r.status_code == 200, r.text
+        lots.append((await client.get(f"/docs/{con}", headers=auth["headers"])).json()["received_item_ids"][0])
+        await _ship(client, auth, await _invoice(client, auth, [(lots[-1], sku, 1)]), lots[-1])
+    r = await client.post("/crm/contacts/merge", headers=auth["headers"],
+                          json={"target_contact_id": b, "source_contact_ids": [a]})
+    assert r.status_code == 200, r.text
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, cn, sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], lots[0], 4.0)
+    cid = uuid.UUID(str(auth["company_id"]))
+    session.expire_all()
+    assert await returned_from(session, cid, lots) == {lots[0]: (D(1), D("4.00")), lots[1]: (D(1), D("4.00"))}
