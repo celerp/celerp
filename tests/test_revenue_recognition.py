@@ -702,3 +702,26 @@ async def test_an_unlinked_credit_after_a_historical_credit_past_the_deferred_pa
     assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
     for code in (schedule["deferred_account"], "4100", "4300"):
         assert await _net(session, auth, code, prefix="je:") == 0.0, code
+
+
+async def test_unlinked_credits_on_a_plan_sharing_its_account_with_a_sale_take_each_part_once(client, session, auth, monkeypatch):
+    """A 900 service plan deferred over three months and 100 of setup on the same revenue
+    account, and 100 of room hire on its own account; January and February are recognized,
+    so 310 is still deferred. An unlinked note of 440 takes the plan's 360 (the 310 deferred
+    and 50 of its recognized revenue), the setup's 40 and the room hire's 40. A second
+    unlinked note of 330 counts the first note's revenue on the shared account once, as the
+    plan's part and the setup's part, so it takes 30 of room hire, as one note of 770 would."""
+    _freeze(monkeypatch, "2026-01-05")
+    plan = await _deferred_item(client, auth)
+    plain = await _item(client, auth, "Setup")
+    hire = await _item(client, auth, "Room hire", income_account="4300")
+    doc = await _invoice(client, auth, [_service(plan, 900), _line(plain, "Setup", 100), _line(hire, "Room hire", 100)])
+    [schedule] = await _schedules(session, auth, doc)
+    _freeze(monkeypatch, "2026-03-10")
+    for month in ("2026-01", "2026-02"):
+        assert (await _post_month(client, auth, month)).status_code == 200
+    for amount in (440, 330):
+        note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", amount)], original_doc_id=doc)
+        assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    nets = [await _net(session, auth, code, prefix="je:") for code in (schedule["deferred_account"], "4100", "4300")]
+    assert nets == [0.0, -300.0, -30.0], nets
