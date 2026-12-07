@@ -156,7 +156,6 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
     ("celerp/services/money.py", "_amount_shares"): "booked_shares: an amount over parts by what each booked, the rest by size",
-    ("celerp/services/money.py", "upto"): "_amount_shares' running split, so what was given before stays given",
     ("celerp/services/money.py", "_units_share"): "booked_shares in units: one part's running share of what it booked",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
@@ -198,6 +197,7 @@ _BOOKED_READERS = {
     (_AJE, "sale_relief"): "what a sale's standing entries relieved per lot",
     (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, after what the other notes credited",
     (_AJE, "side"): "_revenue_shares on one side of the invoice",
+    (_AJE, "_revenue_credited"): "a historical credit note's revenue on a schedule's account over the schedules there",
     (_AJE, "_credit_note_lines"): "a credit note's gift over its spread lines, after what the other notes gave back",
     ("celerp/services/fulfill.py", "_return_attribution"): "a sold lot's relief over the returns that bring it back",
     ("celerp/services/fulfill.py", "take"): "_return_attribution's share of one return",

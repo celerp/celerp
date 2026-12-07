@@ -1097,19 +1097,62 @@ async def _posted_line_shares(session, company_id, doc_id: str) -> dict[str, dic
 _REVENUE_SPREAD = "revenue_spread"
 
 
-async def _revenue_credited(session, company_id, original: str, doc_id: str) -> dict[str, _Dec]:
-    """What the other credit notes on invoice ``original`` standing now spread back over its
-    revenue accounts (_revenue_shares, as their live entries recorded it), per account."""
+async def _revenue_credited(session, company_id, original: str, doc_id: str, settings: dict,
+                            sold_codes: set[str], schedules: dict[str, dict],
+                            weights: list[tuple[str, _Dec]], currency: str) -> tuple[dict[str, _Dec], dict[str, _Dec]]:
+    """What the other credit notes on invoice ``original`` standing now took back of its revenue,
+    per account (or revenue schedule), and of its gifts per account: one budget for linked lines,
+    unlinked spreads and notes posted before notes recorded their spread. An account's revenue
+    and gifts are what each note's standing entry moved on it (_revenue_sold_on); a schedule's
+    is what the note's entry recorded for it (_REVENUE_SPREAD, its linked and unlinked parts
+    together). A note that recorded none is read from its entry alone: the deferred revenue
+    each schedule's credit took off it (its amendment naming the note) and, of revenue on a
+    schedule's account the invoice sold nothing else on, each schedule's share by its posted
+    base (money.booked_shares inside that account)."""
     notes = (await session.execute(_select(Projection.entity_id).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string() == "credit_note",
         Projection.state["original_doc_id"].as_string() == original, Projection.entity_id != doc_id))).scalars().all()
     given: dict[str, _Dec] = {}
+    gift_given: dict[str, _Dec] = {}
+    weight = dict(weights)
+
+    def add(into: dict, code: str, amount) -> None:
+        into[code] = money_total((into.get(code, _Dec(0)), to_decimal(amount)))
+
     for note in sorted(notes):
-        for metadata_ in await _live_finalize_metadata(session, company_id, note):
-            for code, share in (metadata_.get(_REVENUE_SPREAD) or {}).items():
-                given[code] = money_total((given.get(code, _Dec(0)), to_decimal(share)))
-    return given
+        metadata_ = await _live_finalize_metadata(session, company_id, note)
+        if not metadata_:
+            continue
+        net, gift = await _revenue_sold_on(session, company_id, note, settings)
+        spread: dict[str, _Dec] = {}
+        for m in metadata_:
+            for code, share in (m.get(_REVENUE_SPREAD) or {}).items():
+                add(spread, code, share)
+        recorded = bool(spread) or any(_REVENUE_SPREAD in m for m in metadata_)
+        deferred = {sid: money_total(to_decimal(c.get("amount")) for c in s.get("amendments") or ()
+                                     if c.get("kind") == "credit" and c.get("note_id") == note)
+                    for sid, s in schedules.items()}
+        on_account = {code: -amount for code, amount in net}
+        for code, amount in gift.items():
+            add(gift_given, code, -amount)
+        for account in sorted({s["account"] for s in schedules.values()}):
+            sids = sorted(sid for sid, s in schedules.items() if s["account"] == account)
+            if recorded:
+                part = {sid: money_net(spread.get(sid), deferred[sid]) for sid in sids}
+            elif account in sold_codes or not on_account.get(account):
+                part = {}
+            else:
+                part = dict(zip(sids, booked_shares([Booked(weight[sid], 1, given.get(sid, _Dec(0))) for sid in sids],
+                                                    on_account[account], currency)))
+            for sid in sids:
+                add(given, sid, money_total((part.get(sid, _Dec(0)), deferred[sid])))
+            if account in on_account:
+                on_account[account] = money_net(on_account[account], money_total(part.values()))
+        for code, amount in on_account.items():
+            if code in sold_codes:
+                add(given, code, amount)
+    return given, gift_given
 
 
 async def _note_with_posted_funds(session, company_id, doc: dict) -> dict:
@@ -1145,10 +1188,11 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     schedule's new segments and credit for the caller to record. A release runs only once
     the invoice is void, when no schedule takes part.
 
-    The unlinked part runs over what the invoice's other notes standing now spread back
-    (_revenue_credited), as does each account's gift part, so notes in parts return each
-    account and its gifts exactly what the invoice posted; the fourth value is this note's
-    spread, for its entry to record (_REVENUE_SPREAD). A release spreads afresh."""
+    The unlinked part runs over what the invoice's other notes standing now took back and this
+    note's linked lines take (_revenue_credited: one budget, linked or not, recorded or
+    historical), as does each account's gift part, so notes in parts return each account and
+    its gifts exactly what the invoice posted; the fourth value is this note's whole credit per
+    account, for its entry to record (_REVENUE_SPREAD). A release spreads afresh."""
     total, tax, revenue = _sale_totals(doc, base_currency)
     if not total:
         return None
@@ -1193,12 +1237,18 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     revenue_spread: dict[str, str] = {}
     if sold_on or weights:
         rest = to_decimal(revenue) - money_total(linked.values())
-        given = {} if releasing else await _revenue_credited(session, company_id, original, doc_id)
+        given, gift_given = ({}, {}) if releasing else await _revenue_credited(
+            session, company_id, original, doc_id, settings, sold_codes, schedules, weights, base_currency)
+        # This note's linked lines take their own account back first; the unlinked part runs
+        # over what every note, this one's linked lines included, took back on each account.
+        if not releasing:
+            given = {code: money_total((given.get(code, _Dec(0)), linked.get(code, _Dec(0))))
+                     for code in {*given, *linked}}
         shares: dict[str, _Dec] = dict(linked)
         for code, share in (_revenue_shares(rest, [*sold_on, *weights], given, base_currency) if rest else []):
             shares[code] = shares.get(code, _Dec(0)) + share
-            revenue_spread[code] = str(share)
         shares = {code: share for code, share in shares.items() if share}
+        revenue_spread = {code: str(share) for code, share in shares.items()}
         entries, bases, gifted, exact = [], [], [], []
         ledger = await recognition.run_ledger(session, company_id) if schedules else None
         sold_net = dict(sold_on)
@@ -1211,9 +1261,11 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                 # invoice line, the rest at the gift part of the invoice's revenue on the account.
                 # The unlinked part's gifts run over what the notes before took back on the account.
                 gift, net_on = gift_on.get(code, _Dec(0)), sold_net.get(code, _Dec(0))
-                had = given.get(code, _Dec(0))
+                had = max(given.get(code, _Dec(0)), _Dec(0))
+                gift_had = money_total((gift_given.get(code, _Dec(0)),
+                                        *(w for n, w in own.items() if n in gift_linked)))
                 unlinked = share - linked.get(code, _Dec(0))
-                spread_gift = booked_shares([Booked(gift, net_on, round_money(gift * had / net_on, base_currency), had)],
+                spread_gift = booked_shares([Booked(gift, net_on, gift_had, had)],
                                             [unlinked], base_currency)[0] if gift > 0 and net_on > 0 else _Dec(0)
                 entries.append(_revenue_line(settings, code, **side(to_stored_float(share), True)))
                 bases.append(behind)

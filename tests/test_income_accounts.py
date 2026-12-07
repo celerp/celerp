@@ -279,3 +279,78 @@ async def test_income_account_save_shows_cell_or_keeps_picker_with_reason(ui_cli
     assert refused.await_args.args[1:] == ("it-1", {"income_account": "1120"})
     assert r.status_code == 200
     assert "Account 1120 is not a revenue account." in r.text and "combobox" in r.text and "cell--error" in r.text
+
+
+# ── One revenue budget for every note on an invoice (owner F2) ──────────────────────────────
+
+async def _two_accounts(client, auth) -> tuple[str, list[str], str, str]:
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    doc = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0), _line(b, "Room hire", 100.0)])
+    return doc, await _line_ids(client, auth, doc), a, b
+
+
+async def _void(client, auth, doc: str, action: str) -> None:
+    r = await _post(client, auth, f"/docs/{doc}/{action}")
+    assert r.status_code == 200, r.text
+
+
+async def test_f2_an_unlinked_credit_after_a_linked_one_takes_only_what_is_left(client, session, auth):
+    """Owner F2: A 100, B 100; a note linked to A's line takes A back, and a later unlinked 100
+    takes B back, never A again: both accounts end at 0.00."""
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])], original_doc_id=doc)
+    unlinked = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+    # Void and restore of the unlinked note puts B back and takes it again, A untouched.
+    await _void(client, auth, unlinked, "void")
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 100.0), revenue
+    await _void(client, auth, unlinked, "unvoid")
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+
+
+async def test_f2_linked_and_unlinked_lines_of_one_note_share_the_budget(client, session, auth):
+    """A note that links 60 to A's line and credits 140 unlinked takes A and B back exactly."""
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 60.0, source_line_id=ids[0]),
+                                                _line(None, "Goodwill", 140.0)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+
+
+async def test_f2_mixed_notes_with_void_and_restore_settle_each_account(client, session, auth):
+    """Unlinked 100 (50 / 50), then A's line linked for its last 50, then unlinked 50 takes B's
+    50; voiding and restoring the linked note and the last note in turn never moves revenue
+    off the account it belongs to."""
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 50.0, source_line_id=ids[0])], original_doc_id=doc)
+    last = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 50.0)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+    await _void(client, auth, last, "void")
+    await _void(client, auth, last, "unvoid")
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+
+
+async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entry(client, session, auth):
+    """A note posted before notes recorded their spread (its entry carries none) is read from
+    the revenue its standing entry moved per account."""
+    from sqlalchemy import update
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    old = await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])],
+                        original_doc_id=doc)
+    rows = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == f"je:auto:{old}:fin",
+        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
+    for row in rows:
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k != "revenue_spread"}))
+    await session.commit()
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
