@@ -2045,15 +2045,16 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
         entries = _balanced_with_fx_difference(entries, difference)
     if not funds_enabled(await current_settings(session, company_id)):
         return entries
-    # Each fund gets back its part of what the pieces so far and this one take off the
-    # control line, less what the earlier pieces took (rule V), so the pieces add up to
-    # each fund's part of the payment exactly.
+    # Each fund gets back its running share of what the pieces so far and this one take off
+    # the control line, less what the earlier pieces took (rule V; booked_shares, so a fund's
+    # running share never falls as more is given back), so the pieces add up to each fund's
+    # part of the payment exactly and none pays a fund in.
     shares = posted_fund_shares(posted, {control_entry["account"]})
 
     def taken(given_back: float) -> list:
         ledger = payment_amounts(amount=given_back, base_currency=base_currency, doc_rate=doc_rate,
                                  settlement_rate=settlement_rate)[0] if given_back else 0
-        return allocate_pro_rata(ledger, [share for _, share in shares], base_currency) if shares else []
+        return booked_shares([Booked(share, 1) for _, share in shares], ledger, base_currency) if shares else []
     pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
     return copy_fund_split(entries, [(fund, piece) for (fund, _), piece in zip(shares, pieces) if piece],
                            base_currency, paid_id)

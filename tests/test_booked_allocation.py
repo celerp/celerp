@@ -1040,3 +1040,45 @@ async def test_u5_a_restored_copy_takes_back_what_each_lot_was_booked_at_and_can
         assert await returned_from(s, copy, [merged, split]) == {}
         await assert_settled(c, s, mine)
         assert await returned_from(s, cid, [merged, split]) == want
+
+
+# ── A payment given back in pieces ──────────────────────────────────────────
+
+async def _receivable_by_fund(session, auth, inv: str) -> dict:
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    from test_fund_legs import _by_fund
+    session.expire_all()
+    rows = (await session.execute(select(Projection.state).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(f"je:auto:{inv}:")))).scalars().all()
+    return _by_fund([e for s in rows if s.get("status") == "posted" for e in s.get("entries") or []], "receivable")
+
+
+@pytest.mark.asyncio
+async def test_a_payment_given_back_in_pieces_gives_each_fund_what_one_refund_would(client, session, auth):
+    """An invoice of 0.05 / 0.03 / 0.01 on three funds, paid whole: 0.04 then 0.01 given back
+    leaves each fund's receivable where 0.05 given back at once does (the owner's F1 shape),
+    and no piece gives a fund back less than it had already been given (a refund never pays
+    a fund in)."""
+    from test_fund_movements import _setup
+    from test_income_accounts import _issued, _item, _line
+    from test_payment_refund_accounting import _pay, _refund
+    f = await _setup(client, auth)
+    item = await _item(client, auth, "Gift")
+    lines = [_line(item, "A", 0.05, fund_id=f["R"]), _line(item, "B", 0.03, fund_id=f["U1"]),
+             _line(item, "C", 0.01, fund_id=f["U2"])]
+    held = []
+    for pieces in ([0.05], [0.04, 0.01]):
+        inv = await _issued(client, auth, "invoice", lines, subtotal=0.09, total=0.09)
+        index = await _pay(client, session, auth, inv, 0.09)
+        before = await _receivable_by_fund(session, auth, inv)
+        for amount in pieces:
+            r = await _refund(client, inv, auth, payment_index=index, amount=amount)
+            assert r.status_code == 200, r.text
+            after = await _receivable_by_fund(session, auth, inv)
+            assert all(after.get(k, 0) >= before.get(k, 0) for k in {*before, *after}), (pieces, before, after)
+            before = after
+        held.append(await _receivable_by_fund(session, auth, inv))
+    assert held[0] == held[1], held
