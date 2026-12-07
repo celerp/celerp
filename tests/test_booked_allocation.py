@@ -774,3 +774,34 @@ async def test_seam_a_sold_lot_whose_projection_lost_its_sale_still_reads_what_t
     await session.commit()
     session.expire_all()
     assert await sale_relieved(session, cid, {lot: state}, "USD") == {lot: D("10.00")}
+
+
+@pytest.mark.asyncio
+async def test_seam_the_last_receipt_of_a_bill_takes_only_its_own_lines_landed_cost(client, session, auth):
+    """A bill of two stock lines at 30.00, an expense line at 30.00 and 10.00 of freight: the
+    freight goes 5.00 to each stock line and none to the expense. Received stock, expense, then
+    the last stock line: each parcel carries its own line's 5.00, the expense takes none, and the
+    freight clearing account is empty once the last goods are in."""
+    from test_money_stock_and_contact_invariants import _account_net
+    from test_receipt_accounting import _doc, _finalize, _receive, _state
+    frt = f"FRT-{uuid.uuid4().hex[:6]}"
+    r = await client.post("/items", headers=auth["headers"], json={
+        "status": "available", "sku": frt, "name": "Freight", "quantity": 0,
+        "sell_by": "piece", "inventory_type": "freight", "landed_cost_kind": "freight"})
+    assert r.status_code == 200, r.text
+    a, b, c = (f"BASL{x}-{uuid.uuid4().hex[:6]}" for x in "ABC")
+    bill = await _doc(client, auth, "bill", [
+        {"sku": a, "name": "Goods A", "quantity": 1, "unit_price": 30.0},
+        {"sku": c, "name": "Supplies C", "quantity": 1, "unit_price": 30.0, "receive_as": "expense"},
+        {"sku": b, "name": "Goods B", "quantity": 1, "unit_price": 30.0},
+        {"entity_id": r.json()["id"], "sku": frt, "name": "Freight", "quantity": 1, "unit_price": 10.0}])
+    await _finalize(client, auth, bill)
+    for item in ({"po_line_index": 0, "sku": a, "name": "Goods A", "quantity_received": 1},
+                 {"po_line_index": 1, "sku": c, "name": "Supplies C", "quantity_received": 1, "receive_as": "expense"},
+                 {"po_line_index": 2, "sku": b, "name": "Goods B", "quantity_received": 1}):
+        r = await _receive(client, auth, bill, item)
+        assert r.status_code == 200, r.text
+    parcels = (await _state(session, auth, bill))["received_item_ids"]
+    assert [(await _state(session, auth, p))["cost_total"] for p in parcels] == [35.0, 35.0]
+    assert await _account_net(session, auth["company_id"], "1130-FRT") == 0.0
+    await assert_settled(client, session, auth)
