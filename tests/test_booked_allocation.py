@@ -749,3 +749,28 @@ async def test_seam_goods_split_off_a_split_give_up_the_cost_their_ancestor_was_
     per = await _per_doc(session, auth)
     assert {k: round(v, 2) for k, v in per.items()} == {a: 20.5, b: 10.25, c: 10.25}, per
     assert (await _cogs(session, auth)) == D("41.00")
+
+
+@pytest.mark.asyncio
+async def test_seam_a_sold_lot_whose_projection_lost_its_sale_still_reads_what_the_sale_relieved(client, session, auth):
+    """A lot booked at 10.00 is shipped on an invoice. Its stored state later lost the link to
+    that invoice and shows another cost (an item stamped before the link existed, a rebuilt
+    projection). What its sale relieved is still read from the invoice its own shipment event
+    names, 10.00, never its stored cost rounded."""
+    from sqlalchemy import update
+
+    from celerp.models.projections import Projection
+    from celerp.services.fulfill import sale_relieved
+    sku = f"BASM-{uuid.uuid4().hex[:6]}"
+    lot = await _lot(client, auth, sku, 1, 10.0)
+    await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    cid = uuid.UUID(str(auth["company_id"]))
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": cid, "entity_id": lot})
+    state = {k: v for k, v in row.state.items() if k != "status_doc_id"}
+    state["cost_total"] = 15.0
+    await session.execute(update(Projection).where(Projection.company_id == cid, Projection.entity_id == lot)
+                          .values(state=state))
+    await session.commit()
+    session.expire_all()
+    assert await sale_relieved(session, cid, {lot: state}, "USD") == {lot: D("10.00")}

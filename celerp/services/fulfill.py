@@ -38,19 +38,26 @@ def returned_cost(lot: dict, relieved: Decimal, back: tuple[Decimal, Decimal], q
 
 async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], currency: str) -> dict[str, Decimal]:
     """Per sold lot of ``lots`` ({lot id: state}), what its sale booked for it: what the
-    standing entries of the invoice that sold it (``status_doc_id``) relieved for it
+    standing entries of the invoice its own latest shipment event names relieved for it
     (auto_je.sale_relief), which reads every lot that invoice shipped, so the answer never
-    depends on which lots are asked about. An invoice whose entries relieved nothing
-    relieved nothing for its lots: they come back as goods only. A lot no invoice sold, or
-    one its invoice does not ship now, relieved its own cost of sale rounded
-    (auto_je.lot_cost_of_sale)."""
+    depends on which lots are asked about, nor on the lot's stored link to the invoice. An
+    invoice whose entries relieved nothing relieved nothing for its lots: they come back as
+    goods only. A lot no shipment sent out (one that arrived sold), or one its invoice does not
+    ship now, relieved its own cost of sale rounded (auto_je.lot_cost_of_sale)."""
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
 
     out = {lot: round_money(auto_je.lot_cost_of_sale(state), currency) for lot, state in lots.items()}
-    for doc_id in sorted({str(s.get("status_doc_id")) for s in lots.values() if s.get("status_doc_id")}):
+    sold_by: dict[str, str | None] = {}
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(lots)),
+            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed"))).order_by(LedgerEntry.id))).scalars():
+        sold_by[e.entity_id] = (e.data or {}).get("source_doc_id") if e.event_type == "item.fulfilled" else None
+    for doc_id in sorted({str(d) for d in sold_by.values() if d}):
         relief = await auto_je.sale_relief(session, cid, doc_id) or {}
-        out.update({lot: relief[lot] for lot, s in lots.items()
-                    if str(s.get("status_doc_id")) == doc_id and lot in relief})
+        out.update({lot: relief[lot] for lot, d in sold_by.items() if d == doc_id and lot in relief})
     return out
 
 
