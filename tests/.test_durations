@@ -36780,5 +36780,8 @@
     "tests/test_revenue_credit_budget.py::test_with_a_discount_account_every_order_and_grouping_reaches_one_answer[JPY]": 6.178246148861945,
     "tests/test_revenue_credit_budget.py::test_with_a_discount_account_every_order_and_grouping_reaches_one_answer[KWD]": 6.37709962297231,
     "tests/test_revenue_credit_budget.py::test_with_a_discount_account_every_order_and_grouping_reaches_one_answer[USD]": 6.494390891864896,
-    "tests/test_revenue_recognition.py::test_unlinked_credits_on_a_plan_sharing_its_account_with_a_sale_take_each_part_once": 0.48931511095725
+    "tests/test_revenue_recognition.py::test_unlinked_credits_on_a_plan_sharing_its_account_with_a_sale_take_each_part_once": 0.48931511095725,
+    "tests/test_fund_settlement.py::test_a_linked_note_past_its_account_carries_its_fund_onto_the_account_that_takes_the_rest": 1.3301258001010865,
+    "tests/test_income_accounts.py::test_a_note_linked_to_a_restored_invoice_line_goes_back_on_that_line_s_account": 0.3855349780060351,
+    "tests/test_revenue_credit_budget.py::test_a_fee_leaving_the_links_past_the_running_total_splits_it_by_the_links": 0.0038676380645483732
 }
