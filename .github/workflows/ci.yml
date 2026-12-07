@@ -552,6 +552,24 @@ jobs:
       - name: Compare with main
         run: python scripts/check_stale_translations.py --base HEAD^1
 
+  # One job, one function: no copy and no second implementation of a job beyond
+  # tests/wet_baseline.json, and nothing the change writes or edits adds one, judged by the
+  # configuration and engine on main when the change loosens them (scripts/wet_guard.py).
+  wet:
+    name: No new WET code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # the merge commit and the main it merges into
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The whole source against the baseline
+        run: python scripts/wet_guard.py --check
+      - name: What the change writes, against main
+        run: python scripts/wet_guard.py --diff HEAD^1
+
   # The Intel macOS desktop build installs into an x86_64 bundled Python, where a
   # package with no x86_64 wheel fails. Runs on every PR so Test gates on it.
   mac-intel-deps:
@@ -677,7 +695,7 @@ jobs:
 
   test:
     name: Test
-    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, mac-intel-deps, update-changes, update-e2e, l10n-golden]
+    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, wet, mac-intel-deps, update-changes, update-e2e, l10n-golden]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -731,6 +749,10 @@ jobs:
             echo "An English string changed with its translations left as before (result: ${{ needs.translations.result }})"
             exit 1
           fi
+          if [ "${{ needs.wet.result }}" != "success" ]; then
+            echo "WET code beyond the baseline, or the guard could not run (result: ${{ needs.wet.result }})"
+            exit 1
+          fi
           if [ "${{ needs.mac-intel-deps.result }}" != "success" ] && [ "${{ needs.mac-intel-deps.result }}" != "skipped" ]; then
             echo "Intel macOS bundled Python could not install constraints.txt (result: ${{ needs.mac-intel-deps.result }})"
             exit 1
@@ -743,4 +765,4 @@ jobs:
             echo "Self-update end to end failed (result: ${{ needs.update-e2e.result }})"
             exit 1
           fi
-          echo "All unit, census, process, browser, embedded, electron, lockfile, constraints, and self-update checks passed."
+          echo "All unit, census, process, browser, embedded, electron, lockfile, constraints, translation, WET, and self-update checks passed."

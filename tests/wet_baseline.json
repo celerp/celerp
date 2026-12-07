@@ -2,179 +2,6 @@
  "groups": [
   {
    "members": [
-    "celerp/ai/jobs.py::Journal.background",
-    "celerp/connectors/base.py::ConnectorBase.same_store"
-   ],
-   "keep": "celerp/connectors/base.py::ConnectorBase.same_store",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/ai/jobs.py::Refused.__init__",
-    "ui/marketplace_catalog.py::DownloadRefused.__init__"
-   ],
-   "keep": "celerp/ai/jobs.py::Refused.__init__",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/ai/jobs.py::_now",
-    "celerp/services/backup_import.py::_now",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::now"
-   ],
-   "keep": "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::now",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/connectors/base.py::ConnectorBase.before_outbound",
-    "celerp/gateway/client.py::_SharedProxyTransport.__aexit__",
-    "celerp/gateway/client.py::_SharedProxyTransport.aclose",
-    "celerp/services/company_handoff_transfer.py::_silent",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/collect.py::_wait",
-    "ui/api_client.py::_SharedTransport.__aexit__",
-    "ui/api_client.py::_SharedTransport.aclose"
-   ],
-   "keep": "ui/api_client.py::_SharedTransport.aclose",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "an empty hook or a no-op close, nothing to share"
-  },
-  {
-   "members": [
-    "celerp/connectors/base.py::ConnectorBase.list_webhooks",
-    "celerp/connectors/base.py::ConnectorBase.preview_orders",
-    "celerp/connectors/base.py::ConnectorBase.preview_products",
-    "celerp/connectors/base.py::ConnectorBase.webhook_topics",
-    "celerp/services/migration_core_sink.py::CoreMigrationSink.reconcile",
-    "default_modules/celerp-contacts/celerp_contacts/migration_sink.py::ContactsMigrationSink.reconcile"
-   ],
-   "keep": "celerp/services/migration_core_sink.py::CoreMigrationSink.reconcile",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/connectors/http.py::RateLimitedClient.__aenter__",
-    "celerp/importers/adapters/odoo/dump.py::Backup.__enter__",
-    "ui/api_client.py::_OpenStream.__aiter__"
-   ],
-   "keep": "ui/api_client.py::_OpenStream.__aiter__",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "a context or iterator protocol method that returns itself"
-  },
-  {
-   "members": [
-    "celerp/connectors/images.py::_is_image_mime",
-    "default_modules/celerp-inventory/celerp_inventory/projections.py::_is_image_mime"
-   ],
-   "keep": "celerp/connectors/images.py::_is_image_mime",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/connectors/quickbooks.py::_qb_when",
-    "celerp/connectors/shopify.py::_when"
-   ],
-   "keep": "celerp/connectors/shopify.py::_when",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/connectors/woocommerce.py::_link_needs_rediscovery",
-    "default_modules/celerp-inventory/celerp_inventory/services.py::deleted_external_link_may_relink"
-   ],
-   "keep": "celerp/connectors/woocommerce.py::_link_needs_rediscovery",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/db.py::get_session",
-    "celerp/db.py::get_session_ctx"
-   ],
-   "keep": "celerp/db.py::get_session_ctx",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/gateway/client.py::_SharedProxyTransport.shutdown_pool",
-    "ui/api_client.py::_SharedTransport.shutdown_pool"
-   ],
-   "keep": "ui/api_client.py::_SharedTransport.shutdown_pool",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "the app and the server each run their own pooled transport in their own process"
-  },
-  {
-   "members": [
-    "celerp/gateway/client.py::_pieces",
-    "default_modules/celerp-accounting/celerp_accounting/routes.py::_id_chunks"
-   ],
-   "keep": "default_modules/celerp-accounting/celerp_accounting/routes.py::_id_chunks",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "an async stream of body bytes and a list of id slices, alike only in shape"
-  },
-  {
-   "members": [
-    "celerp/importers/adapters/exports/files.py::short_date",
-    "celerp/importers/adapters/exports/steps.py::show"
-   ],
-   "keep": "celerp/importers/adapters/exports/steps.py::show",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/importers/adapters/exports/ledger.py::Ledger.opening_key",
-    "celerp/importers/adapters/manager_io/ledger.py::Ledger.opening_key"
-   ],
-   "keep": "celerp/importers/adapters/exports/ledger.py::Ledger.opening_key",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/importers/adapters/exports/qbo.py::check",
-    "celerp/importers/adapters/exports/xero.py::check"
-   ],
-   "keep": "celerp/importers/adapters/exports/qbo.py::check",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/importers/adapters/exports/reconcile.py::expectations_from.add",
-    "celerp/importers/adapters/manager_io/reconcile.py::expectations_from.add"
-   ],
-   "keep": "celerp/importers/adapters/exports/reconcile.py::expectations_from.add",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/middleware.py::DrainMiddleware.__init__",
-    "celerp/middleware.py::ModuleStartupMiddleware.__init__",
-    "celerp/middleware.py::OlderStockMiddleware.__init__",
-    "celerp/middleware.py::RecoveryMaintenanceMiddleware.__init__",
-    "celerp/middleware.py::SecurityHeadersMiddleware.__init__",
-    "celerp/middleware.py::SlidingTokenRefreshMiddleware.__init__"
-   ],
-   "keep": "celerp/middleware.py::DrainMiddleware.__init__",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/notifications/sse.py::_key",
-    "celerp/services/peer_lines.py::default_key",
-    "default_modules/celerp-ai/celerp_ai/routes.py::_confirmed_action_identity",
-    "ui/routes/financial_reports.py::subject_token"
-   ],
-   "keep": "celerp/notifications/sse.py::_key",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/projections/engine.py::_merge",
-    "celerp/projections/retired.py::_bom_updated"
-   ],
-   "keep": "celerp/projections/engine.py::_merge",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
     "celerp/routers/companies.py::patch_contact_defaults",
     "celerp/routers/companies.py::patch_contact_tags",
     "celerp/routers/companies.py::patch_default_price_list",
@@ -194,132 +21,10 @@
   },
   {
    "members": [
-    "celerp/services/backup_import.py::_remove_staging",
-    "celerp/services/migration_scan_store.py::_discard"
-   ],
-   "keep": "celerp/services/migration_scan_store.py::_discard",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/company_backup.py::_literal",
-    "celerp/services/password_reset.py::_powershell_quote"
-   ],
-   "keep": "celerp/services/company_backup.py::_literal",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/company_backup.py::_strings",
-    "default_modules/celerp-docs/celerp_docs/received_legacy.py::_strings"
-   ],
-   "keep": "celerp/services/company_backup.py::_strings",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/company_backup_files.py::private_file",
-    "celerp/services/migration_scan_store.py::_open_artifact"
-   ],
-   "keep": "celerp/services/company_backup_files.py::private_file",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/connector_media.py::_hash",
-    "celerp/services/migration_scan_store.py::scan_claim"
-   ],
-   "keep": "celerp/services/connector_media.py::_hash",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/lot_origin.py::_refused",
-    "celerp/services/module_journals.py::_refuse"
-   ],
-   "keep": "celerp/services/lot_origin.py::_refused",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/migration_export_requests.py::_cloud",
-    "celerp/services/migration_move_requests.py::_cloud"
-   ],
-   "keep": "celerp/services/migration_move_requests.py::_cloud",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/migration_xero_attachments.py::_maker",
-    "celerp/services/migrations.py::_maker"
-   ],
-   "keep": "celerp/services/migrations.py::_maker",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/payments.py::PaymentsNotClosed.__init__",
-    "celerp/services/payments.py::UnmatchedRefused.__init__"
-   ],
-   "keep": "celerp/services/payments.py::UnmatchedRefused.__init__",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/services/peer_journals.py::_day",
-    "default_modules/celerp-accounting/celerp_accounting/suggest.py::_d"
-   ],
-   "keep": "celerp/services/peer_journals.py::_day",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "celerp/tax_regimes.py::tax_name_key",
-    "default_modules/celerp-inventory/celerp_inventory/routes.py::_code_key",
-    "default_modules/celerp-inventory/celerp_inventory/services.py::normalize_sku"
-   ],
-   "keep": "default_modules/celerp-inventory/celerp_inventory/services.py::normalize_sku",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-accounting/celerp_accounting/bank_statements.py::bank_files",
-    "default_modules/celerp-ai/celerp_ai/routes.py::ai_upload"
-   ],
-   "keep": "default_modules/celerp-accounting/celerp_accounting/bank_statements.py::bank_files",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "two upload routes with their own guards and limits, both handing to the one keep_uploads"
-  },
-  {
-   "members": [
     "default_modules/celerp-accounting/celerp_accounting/funds.py::reallocate_restricted_funds",
     "default_modules/celerp-accounting/celerp_accounting/funds.py::transfer_between_funds"
    ],
    "keep": "default_modules/celerp-accounting/celerp_accounting/funds.py::transfer_between_funds",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-accounting/celerp_accounting/recognition.py::_settings",
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py::company_settings"
-   ],
-   "keep": "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py::company_settings",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-admin/celerp_admin/routes.py::_refusal_reason",
-    "ui/routes/settings_sales.py::_refusal"
-   ],
-   "keep": "ui/routes/settings_sales.py::_refusal",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-contacts/celerp_contacts/routes.py::_get_contact_file",
-    "default_modules/celerp-docs/celerp_docs/routes.py::_get_doc_file"
-   ],
-   "keep": "default_modules/celerp-docs/celerp_docs/routes.py::_get_doc_file",
    "approval": "initial baseline at 35fa8412e"
   },
   {
@@ -336,30 +41,6 @@
     "default_modules/celerp-contacts/celerp_contacts/routes.py::update_contact_file_description"
    ],
    "keep": "default_modules/celerp-contacts/celerp_contacts/routes.py::tag_contact_file",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-docs/celerp_docs/received.py::_sender_number",
-    "default_modules/celerp-docs/celerp_docs/routes_payments.py::_doc_ref"
-   ],
-   "keep": "default_modules/celerp-docs/celerp_docs/routes_payments.py::_doc_ref",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-docs/celerp_docs/received.py::document_digest",
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_hash"
-   ],
-   "keep": "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_hash",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-docs/celerp_docs/routes.py::DocCreatePayload._rate_is_usable",
-    "default_modules/celerp-docs/celerp_docs/routes.py::DocPaymentBody._rate_is_usable"
-   ],
-   "keep": "default_modules/celerp-docs/celerp_docs/routes.py::DocPaymentBody._rate_is_usable",
    "approval": "initial baseline at 35fa8412e"
   },
   {
@@ -412,14 +93,6 @@
   },
   {
    "members": [
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_date",
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/upkeep.py::_day"
-   ],
-   "keep": "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_date",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::setup_ui_routes.record_reading",
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::setup_ui_routes.skip_month"
    ],
@@ -440,22 +113,6 @@
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::setup_ui_routes.withdraw_skip"
    ],
    "keep": "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::setup_ui_routes.withdraw_skip",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-inventory/celerp_inventory/routes.py::BulkStatusBody._stored",
-    "default_modules/celerp-inventory/celerp_inventory/routes.py::StatusBody._stored"
-   ],
-   "keep": "default_modules/celerp-inventory/celerp_inventory/routes.py::StatusBody._stored",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "default_modules/celerp-inventory/celerp_inventory/routes.py::InventoryImportRows._check_rows",
-    "default_modules/celerp-inventory/celerp_inventory/routes.py::InventoryImportRowsPreviewRequest._check_rows"
-   ],
-   "keep": "default_modules/celerp-inventory/celerp_inventory/routes.py::InventoryImportRows._check_rows",
    "approval": "initial baseline at 35fa8412e"
   },
   {
@@ -484,34 +141,10 @@
   },
   {
    "members": [
-    "ui/api_client.py::CallerMiddleware.__init__",
-    "ui/app.py::CloseFormMiddleware.__init__",
-    "ui/app.py::CommercialMirrorMiddleware.__init__",
-    "ui/app.py::ModuleGateMiddleware.__init__",
-    "ui/app.py::NoStorePagesMiddleware.__init__",
-    "ui/app.py::TokenRefreshMiddleware.__init__",
-    "ui/app.py::_UISlowMiddleware.__init__",
-    "ui/i18n.py::I18nMiddleware.__init__",
-    "ui/security.py::NoticeMiddleware.__init__"
-   ],
-   "keep": "ui/i18n.py::I18nMiddleware.__init__",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "every middleware keeps the app it wraps, the framework's own shape"
-  },
-  {
-   "members": [
     "ui/api_client.py::patch_doc",
     "ui/api_client.py::patch_list"
    ],
    "keep": "ui/api_client.py::patch_doc",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "ui/components/funds.py::chosen_fund",
-    "ui/routes/settings_funds.py::_fund_value"
-   ],
-   "keep": "ui/components/funds.py::chosen_fund",
    "approval": "initial baseline at 35fa8412e"
   },
   {
@@ -562,16 +195,6 @@
    ],
    "keep": "ui/routes/contacts.py::setup_routes.contact_tag_file",
    "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "ui/routes/contacts.py::setup_routes.contacts_landing",
-    "ui/routes/contacts.py::setup_routes.crm_new_redirect",
-    "ui/routes/contacts.py::setup_routes.crm_redirect"
-   ],
-   "keep": "ui/routes/contacts.py::setup_routes.crm_redirect",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "old CRM addresses and the contacts landing each redirect to the customer list"
   },
   {
    "members": [
@@ -637,15 +260,6 @@
   },
   {
    "members": [
-    "ui/routes/documents.py::setup_routes.doc_items_export_csv",
-    "ui/routes/documents.py::setup_routes.list_items_export_csv"
-   ],
-   "keep": "ui/routes/documents.py::setup_routes.doc_items_export_csv",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "two addresses, each a route that hands to the one shared export"
-  },
-  {
-   "members": [
     "ui/routes/documents.py::setup_routes.doc_note_edit_form",
     "ui/routes/documents.py::setup_routes.list_note_edit_form"
    ],
@@ -670,22 +284,6 @@
   },
   {
    "members": [
-    "ui/routes/financial_reports.py::_general_ledger_view._num_cell",
-    "ui/routes/financial_reports.py::_soa_table._bal_cell"
-   ],
-   "keep": "ui/routes/financial_reports.py::_general_ledger_view._num_cell",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "ui/routes/financial_reports.py::_is_htmx",
-    "ui/routes/reports.py::_is_htmx"
-   ],
-   "keep": "ui/routes/reports.py::_is_htmx",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
     "ui/routes/inventory.py::_inventory_type_tabs._tab",
     "ui/routes/inventory.py::_status_tabs._tab"
    ],
@@ -700,15 +298,6 @@
    ],
    "keep": "ui/routes/inventory.py::setup_routes.bulk_item_expire",
    "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "ui/routes/inventory.py::setup_routes.inventory_import_revalidate",
-    "ui/routes/inventory.py::setup_routes.inventory_import_review"
-   ],
-   "keep": "ui/routes/inventory.py::setup_routes.inventory_import_review",
-   "approval": "initial baseline at 35fa8412e",
-   "reason": "two addresses, each a route that hands to the one shared review"
   },
   {
    "members": [
@@ -767,14 +356,6 @@
     "ui/routes/migrations.py::_review"
    ],
    "keep": "ui/routes/migrations.py::_review",
-   "approval": "initial baseline at 35fa8412e"
-  },
-  {
-   "members": [
-    "ui/routes/migrations.py::_moves_panel.field",
-    "ui/routes/migrations.py::_requests_panel.field"
-   ],
-   "keep": "ui/routes/migrations.py::_moves_panel.field",
    "approval": "initial baseline at 35fa8412e"
   },
   {
@@ -884,79 +465,67 @@
  "jobs": {
   "lot cost division": {
    "owner": "default_modules/celerp-inventory/celerp_inventory/services.py::carve_cost",
-   "approval": "initial baseline at 35fa8412e",
-   "copies": [
-    "celerp/services/auto_je.py::_draw_value",
-    "default_modules/celerp-docs/celerp_docs/routes.py::return_consignment_items",
-    "default_modules/celerp-inventory/celerp_inventory/projections.py::_set_quantity",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_receive",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_return"
-   ]
+   "copies": {
+    "celerp/services/auto_je.py::_draw_value": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/routes.py::return_consignment_items": "initial baseline at 35fa8412e",
+    "default_modules/celerp-inventory/celerp_inventory/projections.py::_set_quantity": "initial baseline at 35fa8412e",
+    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_receive": "initial baseline at 35fa8412e",
+    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_return": "initial baseline at 35fa8412e"
+   }
   },
   "money split": {
    "owner": "celerp/services/money.py::booked_shares",
-   "approval": "initial baseline at 35fa8412e",
-   "copies": [
-    "celerp/importers/adapters/manager_io/book.py::_value_stock",
-    "celerp/importers/adapters/manager_io/reconcile.py::_stock_from_source",
-    "celerp/importers/adapters/odoo/book.py::_Reader.read_stock",
-    "celerp/importers/adapters/odoo/book.py::_shares",
-    "celerp/services/auto_je.py::release_credit_note_open",
-    "celerp/services/money.py::_amount_shares",
-    "celerp/services/money.py::_units_share",
-    "celerp/services/money.py::allocate_pro_rata",
-    "celerp/services/money.py::received_share",
-    "celerp/services/recognition.py::_closed",
-    "celerp/services/recognition.py::_month_runs",
-    "default_modules/celerp-accounting/celerp_accounting/routes.py::_split_cash_movement",
-    "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines",
-    "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_lot_costs",
-    "default_modules/celerp-docs/celerp_docs/doc_money.py::drawn_line_money",
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/engine.py::_restated",
-    "default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/methods.py::SumOfYearsDigits.amounts",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::value_waste",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::prorated"
-   ]
+   "copies": {
+    "celerp/importers/adapters/manager_io/book.py::_value_stock": "initial baseline at 35fa8412e",
+    "celerp/importers/adapters/manager_io/reconcile.py::_stock_from_source": "initial baseline at 35fa8412e",
+    "celerp/importers/adapters/odoo/book.py::_Reader.read_stock": "initial baseline at 35fa8412e",
+    "celerp/importers/adapters/odoo/book.py::_shares": "initial baseline at 35fa8412e",
+    "celerp/services/auto_je.py::_credit_note_lines": "money split found once a call to booked_shares stopped covering the whole function: _credit_note_lines",
+    "celerp/services/auto_je.py::_revenue_shares": "money split found once a call to booked_shares stopped covering the whole function: _revenue_shares",
+    "celerp/services/auto_je.py::release_credit_note_open": "initial baseline at 35fa8412e",
+    "celerp/services/landed_cost.py::landed_received": "money split found once a call to booked_shares stopped covering the whole function: landed_received",
+    "celerp/services/money.py::received_share": "initial baseline at 35fa8412e",
+    "celerp/services/recognition.py::_closed": "initial baseline at 35fa8412e",
+    "celerp/services/recognition.py::_month_runs": "initial baseline at 35fa8412e",
+    "default_modules/celerp-accounting/celerp_accounting/routes.py::_split_cash_movement": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_lot_costs": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/doc_money.py::drawn_line_money": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce": "money split found once a call to booked_shares stopped covering the whole function: upsert_order_from_woocommerce",
+    "default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/engine.py::_restated": "initial baseline at 35fa8412e",
+    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::value_waste": "initial baseline at 35fa8412e",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::prorated": "initial baseline at 35fa8412e"
+   }
   },
   "page following": {
    "owner": null,
-   "approval": "initial baseline at 35fa8412e",
-   "copies": [
-    "celerp/connectors/celerp.py::CelerpConnector._send_outbound",
-    "celerp/connectors/celerp.py::CelerpConnector._send_outbound.records",
-    "celerp/connectors/shopify.py::ShopifyConnector._paginate",
-    "celerp/connectors/woocommerce.py::WooCommerceConnector._paginate",
-    "celerp/connectors/xero.py::XeroConnector._paginate",
-    "celerp/services/peer_attachment_sync.py::sync_document_attachments",
-    "ui/routes/documents.py::_credit_target_options",
-    "ui/routes/subscriptions.py::_all_agreements",
-    "ui/routes/subscriptions.py::_plans"
-   ]
+   "copies": {
+    "celerp/connectors/celerp.py::CelerpConnector._send_outbound.records": "initial baseline at 35fa8412e",
+    "celerp/connectors/shopify.py::ShopifyConnector._paginate": "initial baseline at 35fa8412e",
+    "celerp/connectors/woocommerce.py::WooCommerceConnector._paginate": "initial baseline at 35fa8412e",
+    "celerp/connectors/xero.py::XeroConnector._paginate": "initial baseline at 35fa8412e",
+    "celerp/services/peer_attachment_sync.py::sync_document_attachments": "initial baseline at 35fa8412e",
+    "ui/routes/documents.py::_credit_target_options": "initial baseline at 35fa8412e",
+    "ui/routes/subscriptions.py::_all_agreements": "initial baseline at 35fa8412e",
+    "ui/routes/subscriptions.py::_plans": "initial baseline at 35fa8412e"
+   }
   },
   "refusal shape": {
    "owner": "celerp/accounting_roles.py::refusal",
-   "approval": "initial baseline at 35fa8412e",
-   "copies": [
-    "celerp/notifications/service.py::create_keyed",
-    "celerp/services/collection.py::stop_for_hand",
-    "celerp/services/payments.py::_fee_not_recorded",
-    "celerp/services/payments.py::receive_dispute",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/costing.py::RecipeError.__init__",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::refuse",
-    "ui/routes/notifications.py::_in_reader_language",
-    "ui/routes/settings_accounting.py::_reconciliation_summary"
-   ]
+   "copies": {
+    "default_modules/celerp-manufacturing/celerp_manufacturing/costing.py::RecipeError.__init__": "initial baseline at 35fa8412e",
+    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::refuse": "initial baseline at 35fa8412e"
+   }
   },
   "refusal exception": {
    "owner": "celerp/accounting_roles.py::refused",
-   "approval": "initial baseline at 35fa8412e",
-   "copies": [
-    "celerp/services/document_lines.py::_drawn_refusal",
-    "celerp/services/lot_origin.py::_refused",
-    "celerp/services/module_journals.py::_refuse",
-    "default_modules/celerp-docs/celerp_docs/routes.py::_undo_blocked",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::ended_answer"
-   ]
+   "copies": {
+    "celerp/services/document_lines.py::_drawn_refusal": "initial baseline at 35fa8412e",
+    "celerp/services/lot_origin.py::_refused": "initial baseline at 35fa8412e",
+    "celerp/services/module_journals.py::_refuse": "initial baseline at 35fa8412e",
+    "default_modules/celerp-docs/celerp_docs/routes.py::_undo_blocked": "initial baseline at 35fa8412e",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::ended_answer": "initial baseline at 35fa8412e"
+   }
   }
  }
 }
