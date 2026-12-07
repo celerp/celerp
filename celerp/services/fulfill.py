@@ -173,15 +173,16 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         parts.setdefault(e.id, []).append((lot, share))
 
     live = [e for e in made if e.entity_id in held]
-    excess: list[tuple[LedgerEntry, Decimal]] = []
-    for e in live:  # what each return names first, in the order they were received
+    # Returns are read in the order they were received: each takes what it names, then what
+    # it brought back beyond that from older sales, before a later return takes anything, so
+    # a later return never changes what an earlier one took back.
+    for e in live:
         units, lot = held[e.entity_id], e.metadata_[VALUED_FROM_KEY]
         got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))
         take(e, lot, got)
-        if units > got:
-            excess.append((e, units - got))
-    for e, units_left in excess:
-        lot = e.metadata_[VALUED_FROM_KEY]
+        units_left = units - got
+        if units_left <= 0:
+            continue
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
         sku = str(pool[lot].get("sku") or "").strip()
         for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku

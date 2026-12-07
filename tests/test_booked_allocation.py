@@ -635,3 +635,37 @@ async def test_f3_a_bill_whose_stored_receipt_was_lost_is_not_cancelled_under_it
     session.expire_all()
     assert (await _state(session, auth, parcel))["status"] != "archived"
     assert (await _state(session, auth, bill))["status"] not in ("void", "draft")
+
+
+# ── U4 seam probes ──────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_seam_a_later_return_never_changes_what_an_earlier_one_took_back(client, session, auth):
+    """A (10.00), B (20.00) and C (30.00), one unit each, sold. A release took 2 units back
+    valued from A: one from A, the unit A never sold from the newest sold lot, C. A later
+    release return valued from C finds C already back and takes B. What the first note took
+    back, and what it names apart from its sales, is the same after the later return as
+    before it: history is read in the order it happened."""
+    from celerp.services.fulfill import returned_from
+    from test_credit_and_return_bounds import _as_the_release_wrote, _cn, _return
+    sku = f"BASC-{uuid.uuid4().hex[:6]}"
+    a, b, c = [await _lot(client, auth, sku, 1, cost) for cost in (10.0, 20.0, 30.0)]
+    for lot in (a, b, c):
+        await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    first = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, first, sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], a, 10.0)
+    before = (await client.get(f"/docs/{first}", headers=auth["headers"])).json().get("return_excess")
+    cid = uuid.UUID(str(auth["company_id"]))
+    session.expire_all()
+    assert (await returned_from(session, cid, [a, c])) == {a: (D(1), D("10.00")), c: (D(1), D("10.00"))}
+    later = await _cn(client, auth, None, [{"sku": sku, "qty": 1}])
+    r = await _return(client, auth, later, sku, 1)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], c, 30.0)
+    after = (await client.get(f"/docs/{first}", headers=auth["headers"])).json().get("return_excess")
+    assert after == before, (before, after)
+    session.expire_all()
+    back = await returned_from(session, cid, [a, b, c])
+    assert back[a] == (D(1), D("10.00")) and back[b] == (D(1), D("20.00")), back
