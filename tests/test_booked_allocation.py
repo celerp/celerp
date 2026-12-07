@@ -710,3 +710,20 @@ async def test_seam_a_return_entry_laid_out_another_way_keeps_its_money_on_its_a
     key = je_id.split(":return:", 1)[1]
     assert await auto_je.return_receipt_booked(session, cid, cn, key) == {other["account"]: D("15.00"), "1131": D("5.00")}
     assert sorted((await receipts_booked(session, cid, back, "USD")).values()) == [D("5.00"), D("15.00")]
+
+
+def test_seam_a_legacy_cost_move_takes_value_only_with_the_units_it_takes():
+    """An older release's cost move names no allocated lot (no ``from_lot``) and its lot is no
+    descendant of the line's lots. Its units leave from the last allocated lot (B), and only the
+    lots that give units give value, each its share of the move's amount for those units, never
+    more than it holds: A, which gave no unit, keeps exactly what it was booked at, so no money
+    crosses from one lot (and its account) to another."""
+    from celerp.services.auto_je import _identified, _less_moved
+    snapshot = {"0": {"amount": 60.0, "provisional_qty": 0, "lots": [
+        {"lot_entity_id": "A", "qty": 1, "booked": 50.0}, {"lot_entity_id": "B", "qty": 1, "booked": 10.0}]}}
+    move = {"line": 0, "lot_id": "gone", "qty": 1, "amount": 30.0}
+    held = _less_moved(_identified(snapshot, "USD"), [move], {("0", "gone"): None}, "USD")["0"]
+    assert {lot["lot_entity_id"]: lot["booked"] for lot in held["lots"]} == {"A": D("50.00")}, held
+    assert held["moved_qty"] == 1.0
+    two = _less_moved(_identified(snapshot, "USD"), [{**move, "qty": 2, "amount": 40.0}], {("0", "gone"): None}, "USD")["0"]
+    assert two["lots"] == [] and two["moved_qty"] == 2.0, two

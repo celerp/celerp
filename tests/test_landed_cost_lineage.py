@@ -194,6 +194,7 @@ _BOOKED_READERS = {
     (_AJE, "_take"): "a cost claim taken off the lots that hold it",
     (_AJE, "_recognized_by_account"): "what a sale recognised per account, partly shipped",
     (_AJE, "moved_costs"): "a cost claim's booked amount over the units it moves to another lot",
+    (_AJE, "_less_moved"): "a cost move's amount over the units each allocated lot gives to it",
     (_AJE, "sale_relief"): "what a sale's standing entries relieved per lot",
     (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, after what the other notes credited",
     (_AJE, "side"): "_revenue_shares on one side of the invoice",

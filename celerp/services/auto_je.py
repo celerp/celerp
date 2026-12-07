@@ -3929,10 +3929,12 @@ async def recognized_cogs_of(session, company_id, doc_ids) -> dict[str, Recogniz
 def _less_moved(allocations: dict, moves: list[dict], origins: dict, currency: str) -> dict:
     """An allocation identity (_identified) less the goods cost moves took from it: each
     moved quantity leaves the allocated lot it came from (``from_lot``, else the lot the move
-    names or the one it was split off, ``origins``) with exactly the cost that moved, and is
-    owed by the line (``moved_qty``, released after its lots), costed when the line ships. A
-    move whose lot the line no longer names (an older release's) leaves the line's lots from
-    the last allocated."""
+    names or the one it was split off, ``origins``), or, for a move whose lot the line no
+    longer names (an older release's), the line's lots from the last allocated, and is owed by
+    the line (``moved_qty``, released after its lots), costed when the line ships. Only a lot
+    that gives units gives value: the move's amount's running share of those units
+    (booked_shares), never more than the lot holds, so no money crosses to a lot the move
+    took nothing from."""
     if not moves:
         return allocations
     out = _copy_identity(allocations)
@@ -3941,20 +3943,18 @@ def _less_moved(allocations: dict, moves: list[dict], origins: dict, currency: s
         if alloc is None:
             continue
         origin = move.get("from_lot") or origins.get((str(move["line"]), move["lot_id"]))
-        lot = next((lot for lot in alloc["lots"] if lot["lot_entity_id"] == origin), None)
+        named = [lot for lot in alloc["lots"] if lot["lot_entity_id"] == origin]
         units, amount = to_decimal(move["qty"]), to_decimal(move["amount"])
-        if lot is not None:
-            taken = min(units, to_decimal(lot.get("qty")))
+        had = given = _Dec(0)
+        for lot in named or list(reversed(alloc["lots"])):
+            taken = min(units - had, to_decimal(lot.get("qty")))
+            if taken <= 0:
+                continue
+            share = booked_shares([Booked(amount, units, given, had)], [taken], currency)[0]
             lot["qty"] = float(to_decimal(lot.get("qty")) - taken)
-            lot["booked"] = max(_Dec(0), money_net(lot["booked"], amount))
-        else:
-            for lot in reversed(alloc["lots"]):
-                taken = min(units, to_decimal(lot.get("qty")))
-                cut = min(amount, lot["booked"])
-                lot["qty"], lot["booked"] = float(to_decimal(lot.get("qty")) - taken), money_net(lot["booked"], cut)
-                units, amount = units - taken, amount - cut
-            taken = to_decimal(move["qty"]) - units
-        alloc["moved_qty"] += float(taken)
+            lot["booked"] = money_net(lot["booked"], min(share, lot["booked"]))
+            had, given = had + taken, given + share
+        alloc["moved_qty"] += float(had)
         _settle(alloc)
     return out
 
