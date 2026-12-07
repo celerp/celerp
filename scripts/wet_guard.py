@@ -211,7 +211,8 @@ def load_config(root: Path, text: str | None = None) -> Config:
         raise bad(f"unknown settings {sorted(unknown)}")
     roots = data.pop("roots", None)
     if not isinstance(roots, list) or not roots or not all(isinstance(r, str) and r.strip() for r in roots):
-        raise bad('roots must be a non-empty list of directories, e.g. roots = ["src"] (or ["."])')
+        raise bad('roots must be a non-empty list of directories: name each source directory in it, '
+                  'or a single "." for the whole repository')
     roots = tuple(r.strip().strip("/") or "." for r in roots)
     missing = [r for r in roots if not (root / r).is_dir()]
     if missing:
