@@ -337,9 +337,35 @@ async def test_f2_mixed_notes_with_void_and_restore_settle_each_account(client, 
     assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
 
 
+async def test_a_linked_note_after_an_unlinked_one_never_takes_its_account_past_its_revenue(client, session, auth):
+    """A 100, B 100; unlinked 100 takes 50 / 50, then a note linked to A's line for 100 finds A
+    with 50 left: it takes that and B's 50, so both accounts end at 0.00 and A never goes below."""
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (50.0, 50.0), revenue
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+
+
+async def test_a_linked_and_an_unlinked_note_leave_the_same_revenue_in_either_order(client, session, auth):
+    """A 100, B 100; a note linked to A's line for 50 and an unlinked note of 50 (25 / 25 by the
+    invoice's proportions) leave A 25 and B 75 whichever is issued first."""
+    for linked_first in (True, False):
+        before = await _revenue(session, auth)
+        doc, ids, a, _ = await _two_accounts(client, auth)
+        notes = [[_line(a, "Workshop", 50.0, source_line_id=ids[0])], [_line(None, "Goodwill", 50.0)]]
+        for lines in notes if linked_first else notes[::-1]:
+            await _issued(client, auth, "credit_note", lines, original_doc_id=doc)
+        revenue = await _revenue(session, auth)
+        left = {code: round(revenue[code] - before[code], 2) for code in ("4200", "4300")}
+        assert left == {"4200": 25.0, "4300": 75.0}, (linked_first, left)
+
+
 async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entry(client, session, auth):
-    """A note posted before notes recorded their spread (its entry carries none) is read from
-    the revenue its standing entry moved per account."""
+    """A note posted before notes recorded their spread and linked parts (its entry carries
+    neither) is read from the revenue its standing entry moved per account, which stays there."""
     from sqlalchemy import update
     doc, ids, a, _ = await _two_accounts(client, auth)
     old = await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])],
@@ -349,7 +375,7 @@ async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entr
         LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
     for row in rows:
         await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
-            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k != "revenue_spread"}))
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
     await session.commit()
     await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
     revenue = await _revenue(session, auth)

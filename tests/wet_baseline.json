@@ -481,7 +481,6 @@
     "celerp/importers/adapters/odoo/book.py::_Reader.read_stock": "initial inventory",
     "celerp/importers/adapters/odoo/book.py::_shares": "initial inventory",
     "celerp/services/auto_je.py::_credit_note_lines": "initial inventory",
-    "celerp/services/auto_je.py::_revenue_shares": "initial inventory",
     "celerp/services/auto_je.py::release_credit_note_open": "initial inventory",
     "celerp/services/landed_cost.py::landed_received": "initial inventory",
     "default_modules/celerp-accounting/celerp_accounting/routes.py::_split_cash_movement": "initial inventory",

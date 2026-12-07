@@ -660,7 +660,7 @@ async def test_an_unlinked_credit_after_a_historical_schedule_credit_takes_only_
     assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
     for row in rows:
         await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
-            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k != "revenue_spread"}))
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
     await session.commit()
     note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 600)], original_doc_id=doc)
     assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
@@ -696,7 +696,7 @@ async def test_an_unlinked_credit_after_a_historical_credit_past_the_deferred_pa
     assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
     for row in rows:
         await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
-            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k != "revenue_spread"}))
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
     await session.commit()
     note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 500)], original_doc_id=doc)
     assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200

@@ -778,12 +778,15 @@ class Booked(NamedTuple):
     ``whole`` is its units (or, for a part with nothing booked, the weight it shares by);
     ``given`` and ``had`` are what earlier events already took from it, in money and in units;
     ``scope`` is the account, consignor or fund it belongs to, outside which none of its money
-    may go."""
+    may go; ``pinned`` is what of the scope's running total so far belongs on this part by name
+    (a credit note line linked to the invoice line behind it), which it holds first, up to its
+    booked value."""
     booked: Decimal | None
     whole: Decimal
     given: Decimal = Decimal(0)
     had: Decimal = Decimal(0)
     scope: Hashable = None
+    pinned: Decimal = Decimal(0)
 
 
 def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping | _MoneyInput,
@@ -803,9 +806,17 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
     its share gives nothing until the others catch up), each exactly its remainder once the
     scope's booked total is reached; only what lies beyond that, or a scope nothing was booked
     in, is shared pro rata, over the parts never booked (by ``whole``), else over the booked
-    values. Money never crosses a scope: an amount names one scope, or every part shares one."""
+    values. Money never crosses a scope: an amount names one scope, or every part shares one.
+
+    A part ``pinned`` holds its pin first (up to its booked value) and the rest of the running
+    total fills the room the others have left in their booked proportions (the running split's
+    least total whose capped shares reach it), so a running total still lands where one take of
+    it would, given the pins so far; a pin past its part's booked value joins the rest. When the
+    pins exceed the running total, it is split over the pins. Parts booked the other way (a
+    negative booked value, a discount account a sale debited) give their share the other way,
+    from the running total alone (_sided_shares)."""
     parts = [Booked(None if p.booked is None else to_decimal(p.booked), to_decimal(p.whole), to_decimal(p.given),
-                    to_decimal(p.had), p.scope) for p in parts]
+                    to_decimal(p.had), p.scope, to_decimal(p.pinned)) for p in parts]
     if not isinstance(take, (Mapping, str, Decimal, int, float)) and take is not None:
         return [_units_share(p, to_decimal(u), currency) for p, u in zip(parts, take, strict=True)]
     if not isinstance(take, Mapping):
@@ -849,6 +860,30 @@ def _running_split(amount: Decimal, weights: list[Decimal], currency: str) -> li
     return [n * quant for n in out]
 
 
+def _filled(within: Decimal, booked: list[Decimal], pinned: list[Decimal], currency: str) -> list[Decimal]:
+    """What each booked part holds once ``within`` (0 to the booked total) is taken: each part its
+    pin up to its booked value, the rest the running split's least total whose shares, each capped
+    at the room its part has left, reach it (each capped share steps by at most one cent as the
+    total grows, so that total is exact). Pins past the running total split it by _running_split."""
+    pins = [min(max(p, Decimal(0)), b) for p, b in zip(pinned, booked)]
+    if not any(pins):
+        return _running_split(within, booked, currency)
+    rest = within - money_total(pins)
+    if rest <= 0:
+        return _running_split(within, pins, currency)
+    room = [b - p for b, p in zip(booked, pins)]
+    quant = Decimal(10) ** -currency_dp(currency)
+
+    def capped(units: int) -> list[Decimal]:
+        return [min(r, s) for r, s in zip(room, _running_split(units * quant, booked, currency))]
+
+    lo, hi = 0, int(money_total(booked) / quant)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if money_total(capped(mid)) >= rest else (mid + 1, hi)
+    return [p + s for p, s in zip(pins, capped(lo))]
+
+
 def _units_share(p: Booked, units: Decimal, currency: str) -> Decimal:
     """booked_shares in units, for one part."""
     booked = p.booked or Decimal(0)
@@ -860,8 +895,33 @@ def _units_share(p: Booked, units: Decimal, currency: str) -> Decimal:
     return min(max(received_share(booked, p.had, p.had + units, p.whole, currency), Decimal(0)), left)
 
 
+def _sided_shares(parts: list[Booked], back: list[int], amount: Decimal, currency: str) -> list[Decimal]:
+    """booked_shares of an amount within a scope whose parts ``back`` were booked the other way
+    (a discount account a sale debited): the parts booked forward run to the running total grossed
+    up by their booked total over the scope's net, the parts booked back to the difference (their
+    shares the other way), each side as booked_shares takes within it, so both are read from the
+    running total alone. A scope netting to nothing or less is spread over its forward parts."""
+    forward = [i for i in range(len(parts)) if i not in back]
+    net = money_total(p.booked for p in parts if p.booked is not None)
+    out = [Decimal(0)] * len(parts)
+    gross = amount
+    if net > 0:
+        after = money_total(p.given for p in parts) + amount
+        gross = (round_money(after * money_total(parts[i].booked or 0 for i in forward) / net, currency)
+                 - money_total(parts[i].given for i in forward))
+        flipped = [parts[i]._replace(booked=-parts[i].booked, given=-parts[i].given, pinned=Decimal(0)) for i in back]
+        for i, share in zip(back, _amount_shares(flipped, gross - amount, currency)):
+            out[i] = -share
+    for i, share in zip(forward, _amount_shares([parts[i] for i in forward], gross, currency)):
+        out[i] = share
+    return out
+
+
 def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[Decimal]:
     """booked_shares of an amount within one scope."""
+    back = [i for i, p in enumerate(parts) if p.booked is not None and p.booked < 0]
+    if back:
+        return _sided_shares(parts, back, amount, currency)
     booked = [i for i, p in enumerate(parts) if p.booked is not None]
     total = money_total(parts[i].booked for i in booked)
     after = money_total(p.given for p in parts) + amount
@@ -871,7 +931,8 @@ def _amount_shares(parts: list[Booked], amount: Decimal, currency: str) -> list[
         held = [Decimal(0)] * len(parts)
         within = min(max(x, Decimal(0)), total) if booked else Decimal(0)
         if within and total:
-            for i, share in zip(booked, _running_split(within, [parts[i].booked for i in booked], currency)):
+            for i, share in zip(booked, _filled(within, [parts[i].booked for i in booked],
+                                                [parts[i].pinned for i in booked], currency)):
                 held[i] = share
         beyond = x - within
         if beyond:

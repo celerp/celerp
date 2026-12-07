@@ -14,16 +14,25 @@ earlier unlinked note already took from its own, since posted entries are never 
 
 The primitive (auto_je._revenue_credit) is checked over every order and grouping of small
 histories, exhaustively, and over seeded random ones; the expected figures of the named cases
-come from the contract, never from the implementation."""
+come from the contract, never from the implementation.
+
+A discount account the invoice debited gives back its share the other way: the credited side runs
+to the running net grossed up by the invoice's credited total over its net, the debited side to the
+difference, both functions of the running net (links included). Figures are in minor units of the
+currency (cents, whole yen, fils), over currencies of 2, 0 and 3 decimals."""
 from __future__ import annotations
 
 import itertools
 import random
+
+import pytest
 from decimal import Decimal
 from fractions import Fraction
 
 D = Decimal
 CUR = "USD"
+CURRENCIES = {"USD": 2, "JPY": 0, "KWD": 3}
+DISCOUNT = "4900"
 
 # A note: ({account: linked cents}, unlinked cents).
 Note = tuple[dict[str, int], int]
@@ -35,45 +44,54 @@ def _primitive():
     return _revenue_credit
 
 
-def _cents(v) -> int:
-    d = D(v) * 100
-    assert d == d.to_integral_value(), f"{v} is not whole cents"
+def _units(v, cur: str) -> int:
+    d = D(v) * 10 ** CURRENCIES[cur]
+    assert d == d.to_integral_value(), f"{v} is not whole minor units of {cur}"
     return int(d)
 
 
-def _post(prim, sold: dict[str, int], given: dict[str, int], linked_before: dict[str, int], note: Note) -> dict[str, int]:
-    """One note's revenue credit per account, in cents."""
+def _post(prim, sold: dict[str, int], given: dict[str, int], linked_before: dict[str, int], note: Note,
+          cur: str = CUR) -> dict[str, int]:
+    """One note's revenue credit per account, in minor units."""
     linked, unlinked = note
-    dec = lambda m: {c: D(v) / 100 for c, v in m.items() if v}  # noqa: E731
-    out = prim(sorted((c, D(r) / 100) for c, r in sold.items()), dec(given), dec(linked_before),
-               dec(linked), D(unlinked) / 100, CUR)
-    out = {c: _cents(v) for c, v in dict(out).items() if v}
+    q = D(10) ** CURRENCIES[cur]
+    dec = lambda m: {c: D(v) / q for c, v in m.items() if v}  # noqa: E731
+    out = prim(sorted((c, D(r) / q) for c, r in sold.items()), dec(given), dec(linked_before),
+               dec(linked), D(unlinked) / q, cur)
+    out = {c: _units(v, cur) for c, v in dict(out).items() if v}
     assert set(out) <= set(sold), f"credit on an account the invoice never sold on: {out}"
     return out
 
 
+def _budget(sold: dict[str, int]) -> int:
+    """What the notes can take back within the revenue: the sale's net, or its credited total
+    when it nets to nothing or less (then the debited side takes no part)."""
+    net = sum(sold.values())
+    return net if net > 0 else sum(r for r in sold.values() if r > 0)
+
+
 def _history(prim, sold: dict[str, int], notes: list[Note], given: dict[str, int] | None = None,
-             linked_before: dict[str, int] | None = None) -> tuple[list[dict[str, int]], dict[str, int]]:
+             linked_before: dict[str, int] | None = None, cur: str = CUR) -> tuple[list[dict[str, int]], dict[str, int]]:
     """Post ``notes`` in order after ``given`` (what earlier notes posted per account, of which
     ``linked_before`` was linked), asserting every intermediate state; the postings and the final
-    per-account credit."""
+    per-account credit. A debited account's figures are negative (credited back)."""
     given = dict(given or {})
     lb = dict(linked_before or {})
-    budget = sum(sold.values())
+    budget = _budget(sold)
     posts = []
     for note in notes:
         linked, unlinked = note
         amount = sum(linked.values()) + unlinked
         before = sum(given.values())
-        post = _post(prim, sold, given, lb, note)
+        post = _post(prim, sold, given, lb, note, cur)
         assert sum(post.values()) == amount, f"{note} posts {post}, not its {amount}"
-        assert all(v >= 0 for v in post.values()), f"{note} gives revenue back: {post}"
+        assert all(v * sold[c] >= 0 for c, v in post.items()), f"{note} gives revenue back: {post}"
         for c, v in post.items():
             given[c] = given.get(c, 0) + v
         for c, v in linked.items():
             lb[c] = lb.get(c, 0) + v
         if before + amount <= budget:
-            over = {c: given.get(c, 0) for c in sold if given.get(c, 0) > sold[c]}
+            over = {c: given.get(c, 0) for c in sold if abs(given.get(c, 0)) > abs(sold[c])}
             assert not over, f"{note} takes {over} past booked {sold} within the budget"
         posts.append(post)
     return posts, {c: v for c, v in given.items() if v}
@@ -93,24 +111,37 @@ def _pieces(note: Note) -> list[Note]:
     return [({c: v}, 0) for c, v in linked.items() if v] + ([({}, unlinked)] if unlinked else [])
 
 
-def _check_one_answer(prim, sold: dict[str, int], notes: list[Note]) -> dict[str, int]:
+def _check_one_answer(prim, sold: dict[str, int], notes: list[Note], cur: str = CUR) -> dict[str, int]:
     """Every order, the combined note and the split notes reach one final figure."""
     finals = {}
     for order in set(itertools.permutations(range(len(notes)))):
-        finals[f"order {order}"] = _history(prim, sold, [notes[i] for i in order])[1]
-    finals["combined"] = _history(prim, sold, [_merged(notes)])[1]
-    finals["split"] = _history(prim, sold, [p for n in notes for p in _pieces(n)])[1]
+        finals[f"order {order}"] = _history(prim, sold, [notes[i] for i in order], cur=cur)[1]
+    finals["combined"] = _history(prim, sold, [_merged(notes)], cur=cur)[1]
+    finals["split"] = _history(prim, sold, [p for n in notes for p in _pieces(n)], cur=cur)[1]
     first = next(iter(finals.values()))
     assert all(f == first for f in finals.values()), f"{sold} {notes}: {finals}"
     return first
 
 
 def _exact(sold: dict[str, int], linked: dict[str, int], unlinked: int) -> dict[str, Fraction]:
-    """The contract's figure before cents: each linked part on its account up to its booked
+    """The contract's figure before rounding: each linked part on its account up to its booked
     revenue, the rest (and any linked excess) by booked proportion within the room left, and past
-    the whole budget by booked proportion."""
+    the whole budget by booked proportion. With a debited account and a positive net, the credited
+    side runs to the running net times credited / net and the debited side to the difference."""
+    debited = {c: -r for c, r in sold.items() if r < 0}
+    credited = {c: r for c, r in sold.items() if r > 0}
+    running = Fraction(unlinked + sum(linked.values()))
+    net = sum(sold.values())
+    gross = running * sum(credited.values()) / net if debited and net > 0 else running
+    out = _exact_credited(credited, linked, gross)
+    for c, d in debited.items():
+        out[c] = -(gross - running) * d / sum(debited.values()) if net > 0 else Fraction(0)
+    return out
+
+
+def _exact_credited(sold: dict[str, int], linked: dict[str, int], running: Fraction) -> dict[str, Fraction]:
     lk = {c: min(linked.get(c, 0), r) for c, r in sold.items()}
-    pool = Fraction(unlinked + sum(linked.get(c, 0) - lk[c] for c in sold))
+    pool = running - sum(lk.values())
     room = {c: r - lk[c] for c, r in sold.items()}
     total_r = sum(sold.values())
     if pool >= sum(room.values()):
@@ -168,34 +199,73 @@ def _kinds(accounts: list[str], values: tuple[int, ...]) -> list[Note]:
     return kinds
 
 
-def _domain(n_accounts: int, booked: tuple[int, ...], values: tuple[int, ...], max_notes: int):
+def _domain(n_accounts: int, booked: tuple[int, ...], values: tuple[int, ...], max_notes: int,
+            debits: tuple[int, ...] = (0,), kinds=_kinds):
+    """Every invoice of ``n_accounts`` credited accounts (and a discount account debited each of
+    ``debits``, 0 for none) with every multiset of 1 to ``max_notes`` notes."""
     accounts = [f"4{i}00" for i in range(n_accounts)]
-    kinds = _kinds(accounts, values)
+    notes_from = kinds(accounts, values)
     for rs in itertools.product(booked, repeat=n_accounts):
-        sold = dict(zip(accounts, rs))
-        for n in range(1, max_notes + 1):
-            for combo in itertools.combinations_with_replacement(range(len(kinds)), n):
-                yield sold, [kinds[i] for i in combo]
+        for d in debits:
+            sold = {**dict(zip(accounts, rs)), **({DISCOUNT: -d} if d else {})}
+            for n in range(1, max_notes + 1):
+                for combo in itertools.combinations_with_replacement(range(len(notes_from)), n):
+                    yield sold, [notes_from[i] for i in combo]
 
 
-def _assert_contract(prim, sold: dict[str, int], notes: list[Note]) -> None:
-    final = _check_one_answer(prim, sold, notes)
+def _assert_contract(prim, sold: dict[str, int], notes: list[Note], cur: str = CUR) -> None:
+    final = _check_one_answer(prim, sold, notes, cur)
     linked, unlinked = _merged(notes)
     exact = _exact(sold, linked, unlinked)
     off = {c: (final.get(c, 0), float(x)) for c, x in exact.items() if abs(final.get(c, 0) - x) >= 1}
-    assert not off, f"{sold} {notes}: final off the contract by a cent or more {off}"
+    assert not off, f"{cur} {sold} {notes}: final off the contract by a minor unit or more {off}"
 
 
-def test_every_order_and_grouping_over_two_accounts_reaches_one_answer():
+@pytest.mark.parametrize("cur", CURRENCIES)
+def test_every_order_and_grouping_over_two_accounts_reaches_one_answer(cur):
     prim = _primitive()
     for sold, notes in _domain(2, (1, 5, 10), (1, 5, 10), 3):
-        _assert_contract(prim, sold, notes)
+        _assert_contract(prim, sold, notes, cur)
 
 
-def test_every_order_and_grouping_over_three_accounts_reaches_one_answer():
+@pytest.mark.parametrize("cur", CURRENCIES)
+def test_every_order_and_grouping_over_three_accounts_reaches_one_answer(cur):
     prim = _primitive()
     for sold, notes in _domain(3, (1, 4, 10), (1, 3, 10), 2):
-        _assert_contract(prim, sold, notes)
+        _assert_contract(prim, sold, notes, cur)
+
+
+@pytest.mark.parametrize("cur", CURRENCIES)
+def test_with_a_discount_account_every_order_and_grouping_reaches_one_answer(cur):
+    """The debited side gives back at most what the sale debited, the net of every note is its
+    amount, and the final figures, discount account included, are one answer; a debit as large
+    as the credits (the sale nets to nothing or less) leaves the discount account alone."""
+    prim = _primitive()
+    for sold, notes in _domain(2, (5, 10), (1, 5, 10), 3, debits=(3, 30)):
+        final = _check_one_answer(prim, sold, notes, cur)
+        if sum(sold.values()) <= 0:
+            assert not final.get(DISCOUNT), (sold, notes, final)
+        linked, unlinked = _merged(notes)
+        exact = _exact(sold, linked, unlinked)
+        off = {c: (final.get(c, 0), float(x)) for c, x in exact.items() if abs(final.get(c, 0) - x) >= 1}
+        assert not off, f"{cur} {sold} {notes}: final off the contract {off}"
+
+
+def _with_fee(accounts: list[str], values: tuple[int, ...]) -> list[Note]:
+    """Notes of which some carry a fee (a negative unlinked part) under their linked lines."""
+    return _kinds(accounts, values) + [({c: values[-1]}, -values[0]) for c in accounts]
+
+
+def test_a_note_with_a_fee_line_conserves_and_never_overdraws_or_gives_revenue_back():
+    """A negative unlinked part (a fee kept off the credit) lowers the running unlinked total, so
+    one answer for every order is not promised (a posted note is never rewritten and no note gives
+    revenue back); every note still posts exactly its amount, never takes an account the wrong way
+    and never past its booked revenue within the budget (_history asserts each state)."""
+    prim = _primitive()
+    for sold, notes in _domain(2, (5, 10), (1, 4), 2, debits=(0, 3), kinds=_with_fee):
+        for order in itertools.permutations(notes):
+            _history(prim, sold, list(order))
+    assert _history(prim, AB, [({"4000": 5000}, -1000)])[1] == {"4000": 4000}
 
 
 def test_a_linked_note_with_room_on_its_account_posts_exactly_its_link():
@@ -222,20 +292,23 @@ def test_a_linked_note_with_room_on_its_account_posts_exactly_its_link():
 
 # ── Seeded random ──────────────────────────────────────────────────────────
 
-def test_random_histories_split_and_combined_reach_one_answer():
+@pytest.mark.parametrize("cur", CURRENCIES)
+def test_random_histories_split_and_combined_reach_one_answer(cur):
     prim = _primitive()
     rng = random.Random(4320)
     accounts = ["4000", "4100", "4200"]
     for _ in range(150):
         sold = {c: rng.randint(1, 30000) for c in accounts[:rng.randint(2, 3)]}
-        budget = sum(sold.values())
+        if rng.random() < 0.3:
+            sold[DISCOUNT] = -rng.randint(1, sum(sold.values()) - 1)
+        budget = _budget(sold)
         notes: list[Note] = []
         for _ in range(rng.randint(2, 4)):
-            linked = {c: rng.randint(1, max(1, sold[c] // 2)) for c in sold if rng.random() < 0.4}
+            linked = {c: rng.randint(1, max(1, sold[c] // 2)) for c in sold if sold[c] > 0 and rng.random() < 0.4}
             notes.append((linked, rng.randint(0, budget // 3) if rng.random() < 0.7 or not linked else 0))
         notes = [n for n in notes if sum(n[0].values()) + n[1]]
         if notes:
-            _assert_contract(prim, sold, notes)
+            _assert_contract(prim, sold, notes, cur)
 
 
 def test_past_the_whole_revenue_every_account_is_full_and_the_rest_goes_by_proportion():
