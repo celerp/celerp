@@ -449,3 +449,27 @@ async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entr
     await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
     revenue = await _revenue(session, auth)
     assert (revenue["4200"], revenue["4300"]) == (0.0, 0.0), revenue
+
+
+async def _gifts_credited(session, auth, notes: list[str]) -> float:
+    """What the notes' entries took back from sales revenue as gifts (lines stamped gift)."""
+    total = 0.0
+    for note in notes:
+        entries = (await _finalize_entry(session, auth, note)).get("entries") or []
+        total += sum(e.get("debit") or 0.0 for e in entries if e.get("account") == "4100" and e.get("gift"))
+    return round(total, 2)
+
+
+async def test_unlinked_notes_take_gifts_back_the_same_in_pieces_or_whole(client, session, auth):
+    """A gift 0.01 and a sale 0.02 both on sales revenue; three unlinked notes of 0.01 take the
+    gift back as one note of 0.03 does: 0.01 of gifts in all, wherever the cents land."""
+    from income_books import _books
+    items = await _books(client, auth, gift_mapped=False)
+    plain = await _item(client, auth, "Workshop")
+    taken = []
+    for pieces in ([0.03], [0.01, 0.01, 0.01]):
+        doc = await _issued(client, auth, "invoice", [_line(items["gift"], "Gift", 0.01), _line(plain, "Workshop", 0.02)])
+        notes = [await _issued(client, auth, "credit_note", [_line(None, "Goodwill", p)], original_doc_id=doc)
+                 for p in pieces]
+        taken.append(await _gifts_credited(session, auth, notes))
+    assert taken == [0.01, 0.01], taken
