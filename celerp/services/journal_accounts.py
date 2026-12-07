@@ -1012,13 +1012,16 @@ _NOTE_APPLIED = ("cnapply:", "dnapply:")
 
 
 async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, codes: set[str],
-                            ) -> dict[str | None, tuple[Decimal, str]]:
+                            ) -> dict[str | None, tuple[Decimal, str, Decimal]]:
     """Each fund's open part (None: the unrestricted group's) of the balance ``record_id``
     holds on its control accounts ``codes``, with the posted entry that put the most of it
-    there. Read from every posted automatic entry of the record and every note application
-    naming it as the note: a note application's line settles the record its ``posted_from``
-    names (one written before funds were in use: its first line the document's, its second
-    the note's). A fund settled past nothing has nothing open."""
+    there and what the record posted to the fund in all (its open part plus what settlements
+    took off it, a settlement given back, whose lines name the settling entry in
+    ``posted_from``, taking back what it took). Read from every posted automatic entry of the
+    record and every note application naming it as the note: a note application's line
+    settles the record its ``posted_from`` names (one written before funds were in use: its
+    first line the document's, its second the note's). Every fund the record posted to is
+    listed, one settled in full with nothing open."""
     from sqlalchemy import or_
 
     from celerp.models.projections import Projection
@@ -1031,6 +1034,7 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             *(Projection.entity_id.contains(f":{kind}{record_id}:", autoescape=True) for kind in _NOTE_APPLIED)),
     ))).all()
     moved: dict[str | None, dict[str, Decimal]] = {}
+    follows: dict[str, set[str | None]] = {}
     for entity_id, state in rows:
         if (state or {}).get("status") != "posted":
             continue
@@ -1045,12 +1049,16 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             by_entry = moved.setdefault(line.get("fund_id") or None, {})
             by_entry[entity_id] = by_entry.get(entity_id, Decimal(0)) + to_decimal(line.get("debit") or 0) \
                 - to_decimal(line.get("credit") or 0)
+            follows.setdefault(entity_id, set()).add(source)
     sign = 1 if money_total(v for by_entry in moved.values() for v in by_entry.values()) >= 0 else -1
+    settling = {entity_id for by_entry in moved.values() for entity_id, v in by_entry.items() if sign * v < 0}
     out = {}
     for fund, by_entry in moved.items():
         amount = sign * money_total(by_entry.values())
-        if amount > 0:
-            out[fund] = (amount, max(by_entry, key=lambda entity_id: (sign * by_entry[entity_id], entity_id)))
+        posted = money_total(sign * v for entity_id, v in by_entry.items()
+                             if sign * v > 0 and not follows[entity_id] <= settling)
+        if amount > 0 or posted > 0:
+            out[fund] = (amount, max(by_entry, key=lambda entity_id: (sign * by_entry[entity_id], entity_id)), posted)
     return out
 
 
@@ -1059,12 +1067,14 @@ async def fund_open_shares(session: AsyncSession, company_id, record_id: str, co
                            ) -> tuple[list[dict], dict | None]:
     """A settlement of ``amount`` (books currency, what its control line moves) of the balance
     ``record_id`` holds on ``codes``, written once per fund (attribution rule S): pro rata to
-    each fund's open part (fund_open_amounts), the unrestricted group taking any amount beyond
+    each fund's posted figure as a running share (fund_open_amounts, money.booked_shares: at
+    every running total of the settlements each fund stands where one settlement of that total
+    leaves it, in whatever pieces it came), the unrestricted group taking any amount beyond
     what is open; or by an explicit ``allocation`` of weights by fund, the caller having
     checked they add up to the settlement, each fund's share at most its open part. Each line
     names in ``posted_from`` the entry that put its fund's balance there. Returns the lines and
     the split as recorded on the entry, or the lines unchanged and None with funds off."""
-    from celerp.services.money import allocate_pro_rata, round_money, to_stored_float
+    from celerp.services.money import Booked, allocate_pro_rata, booked_shares, round_money, to_stored_float
 
     settings = await session.scalar(select(Company.settings).where(Company.id == company_id)) or {}
     if not funds_enabled(settings):
@@ -1077,14 +1087,20 @@ async def fund_open_shares(session: AsyncSession, company_id, record_id: str, co
             amount, [weight for _, weight in allocation], base)) if share]
         funds = await funds_by_id(session, company_id)
         for fund, share in shares:
-            if share > held.get(fund, (Decimal(0), ""))[0]:
+            open_ = held[fund][0] if fund in held else Decimal(0)
+            if share > open_:
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "posting.fund.allocation_exceeds_open", fund=fund_name(funds, fund),
-                    open=str(round_money(held.get(fund, (Decimal(0), ""))[0], base)),
-                    amount=str(share), currency=base))
+                    open=str(round_money(open_, base)), amount=str(share), currency=base))
     else:
-        shares = _shares_within({fund: open_ for fund, (open_, _) in held.items()}, amount, base)
-    lines = copy_fund_split(entries, shares, base, {fund: source for fund, (_, source) in held.items()})
+        funds = sorted(held, key=lambda f: f or "")
+        within = min(amount, max(money_total(held[f][0] for f in funds), Decimal(0)))
+        parts = [Booked(held[f][2], 1, held[f][2] - held[f][0]) for f in funds]
+        split = dict(zip(funds, booked_shares(parts, within, base))) if within > 0 else {}
+        if amount > within:
+            split[None] = split.get(None, Decimal(0)) + amount - within
+        shares = [(fund, share) for fund, share in split.items() if share]
+    lines = copy_fund_split(entries, shares, base, {fund: source for fund, (_, source, _) in held.items()})
     return lines, {"rule": "explicit" if allocation else "open_share",
                    "shares": {fund or peer_lines.UNRESTRICTED: to_stored_float(share) for fund, share in shares}}
 
@@ -1105,8 +1121,9 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
         return [*doc_lines, *note_lines]
     doc_open = await fund_open_amounts(session, company_id, doc_id, doc_codes)
     note_open = await fund_open_amounts(session, company_id, note_id, note_codes)
-    in_doc = {fund: round_money(open_ / doc_rate, currency) for fund, (open_, _) in doc_open.items()}
-    in_note = {fund: round_money(open_ / note_rate, currency) for fund, (open_, _) in note_open.items()}
+    in_doc = {fund: round_money(open_ / doc_rate, currency) for fund, (open_, _, _) in doc_open.items() if open_ > 0}
+    in_note = {fund: round_money(open_ / note_rate, currency) for fund, (open_, _, _) in note_open.items()
+               if open_ > 0}
     applicable = {fund: min(in_doc.get(fund, Decimal(0)), open_) for fund, open_ in in_note.items()}
     if amount > money_total(applicable.values()):
         short = sorted(in_note, key=lambda f: (in_doc.get(f, Decimal(0)) >= in_note[f], f or ""))
@@ -1117,8 +1134,8 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
             open=str(in_doc.get(fund, Decimal(0))), applicable=str(money_total(applicable.values())),
             currency=currency))
     shares = _shares_within(applicable, amount, currency)
-    return [*copy_fund_split(doc_lines, shares, base, {fund: source for fund, (_, source) in doc_open.items()}),
-            *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source) in note_open.items()})]
+    return [*copy_fund_split(doc_lines, shares, base, {fund: source for fund, (_, source, _) in doc_open.items()}),
+            *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source, _) in note_open.items()})]
 
 
 def _fund_parts(amount: Decimal, weights: list, currency: str) -> list[Decimal]:

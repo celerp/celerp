@@ -1082,3 +1082,45 @@ async def test_a_payment_given_back_in_pieces_gives_each_fund_what_one_refund_wo
             before = after
         held.append(await _receivable_by_fund(session, auth, inv))
     assert held[0] == held[1], held
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_paid_in_pieces_settles_each_fund_where_one_payment_would(client, session, auth):
+    """An invoice of 0.05 / 0.03 / 0.01 on three funds, paid in pieces (0.04 then 0.01; 0.01,
+    0.03, 0.01): at every running total each fund's receivable stands where one payment of that
+    total leaves it (the owner's F1 shape), and each piece takes off the funds exactly what it
+    pays, no fund ever paid back in. A piece paid and given back in full leaves the next
+    payment splitting as if it had never been."""
+    from test_fund_movements import _setup
+    from test_income_accounts import _issued, _item, _line
+    from test_payment_refund_accounting import _pay, _refund
+    f = await _setup(client, auth)
+    item = await _item(client, auth, "Gift")
+    lines = [_line(item, "A", 0.05, fund_id=f["R"]), _line(item, "B", 0.03, fund_id=f["U1"]),
+             _line(item, "C", 0.01, fund_id=f["U2"])]
+
+    async def invoice():
+        return await _issued(client, auth, "invoice", lines, subtotal=0.09, total=0.09)
+
+    once = {}
+    for total in ("0.01", "0.04", "0.05"):
+        inv = await invoice()
+        await _pay(client, session, auth, inv, float(total))
+        once[D(total)] = await _receivable_by_fund(session, auth, inv)
+    for pieces in (["0.04", "0.01"], ["0.01", "0.03", "0.01"]):
+        inv = await invoice()
+        before, running = await _receivable_by_fund(session, auth, inv), D(0)
+        for amount in pieces:
+            await _pay(client, session, auth, inv, float(amount))
+            running += D(amount)
+            after = await _receivable_by_fund(session, auth, inv)
+            paid = {k: D(str(before.get(k, 0))) - D(str(after.get(k, 0))) for k in {*before, *after}}
+            assert after == once[running] and sum(paid.values()) == D(amount) \
+                and all(v >= 0 for v in paid.values()), (pieces, running, before, after, once[running])
+            before = after
+    inv = await invoice()
+    index = await _pay(client, session, auth, inv, 0.04)
+    r = await _refund(client, inv, auth, payment_index=index, amount=0.04)
+    assert r.status_code == 200, r.text
+    await _pay(client, session, auth, inv, 0.05)
+    assert await _receivable_by_fund(session, auth, inv) == once[D("0.05")]

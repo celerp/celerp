@@ -1790,7 +1790,8 @@ async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict
     role = _control_role(doc_type)
     code = await party_origin(session, company_id, doc_id, role, settings) \
         or (await resolve_many(session, company_id, [role]))[role]
-    return {fund: amount for fund, (amount, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()}
+    return {fund: amount for fund, (amount, _, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()
+            if amount > 0}
 
 
 async def _split_as_posted(session, company_id, entries: list[dict], follows: str, codes: set[str], base: str,

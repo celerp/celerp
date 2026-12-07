@@ -178,8 +178,8 @@ _SPREADERS = {
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
-    (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",
-    (_JA, "fund_open_shares"): "a settlement over each fund's open part of a document's balance",
+    (_JA, "_shares_within"): "an amount over the funds holding a pooled account, or a note's application over the funds both records hold open, pro rata to each balance",
+    (_JA, "fund_open_shares"): "a settlement over the weights of an explicit fund allocation",
     (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
 }
@@ -187,6 +187,7 @@ _SPREADERS = {
 # Every function that reads back a booked split (money.booked_shares): what each part was
 # booked stands, and only a part never booked is spread, by its size, inside its own scope.
 _BOOKED_READERS = {
+    (_JA, "fund_open_shares"): "a settlement of a document over what it posted to each fund, less what earlier settlements took",
     (_AJE, "_identified"): "a sale's cost of sales over the lots it was booked on",
     (_AJE, "unshipped_claims"): "an allocated lot's claim over the parts its goods were split into, by the value each carries",
     (_AJE, "_take"): "a cost claim taken off the lots that hold it",
