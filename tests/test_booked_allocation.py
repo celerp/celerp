@@ -727,3 +727,25 @@ def test_seam_a_legacy_cost_move_takes_value_only_with_the_units_it_takes():
     assert held["moved_qty"] == 1.0
     two = _less_moved(_identified(snapshot, "USD"), [{**move, "qty": 2, "amount": 40.0}], {("0", "gone"): None}, "USD")["0"]
     assert two["lots"] == [] and two["moved_qty"] == 2.0, two
+
+
+@pytest.mark.asyncio
+async def test_seam_goods_split_off_a_split_give_up_the_cost_their_ancestor_was_booked_at(client, session, auth):
+    """An invoice sets aside a 4-unit lot booked at 41.00. Two units are split off it and one of
+    those split off again; other invoices ship the grandchild and then the child. Each takes
+    the running share of the lot's booked cost for its unit, the first invoice keeps the rest,
+    and the books settle: the allocation follows the goods down every generation."""
+    from test_set_aside_goods_follow_the_lot import _per_doc, _split
+    sku = f"BASG-{uuid.uuid4().hex[:6]}"
+    lot = await _lot(client, auth, sku, 4, 41.0)
+    a = await _invoice(client, auth, [(lot, sku, 4)])
+    child = await _split(client, auth, lot, 2)
+    grandchild = await _split(client, auth, child, 1)
+    b = await _invoice(client, auth, [(grandchild, sku, 1)])
+    await _ship(client, auth, b, grandchild)
+    c = await _invoice(client, auth, [(child, sku, 1)])
+    await _ship(client, auth, c, child)
+    await assert_settled(client, session, auth)
+    per = await _per_doc(session, auth)
+    assert {k: round(v, 2) for k, v in per.items()} == {a: 20.5, b: 10.25, c: 10.25}, per
+    assert (await _cogs(session, auth)) == D("41.00")
