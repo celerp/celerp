@@ -940,7 +940,7 @@ def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
 
 
 def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path, monkeypatch):
-    wet_guard.read_sources(CFG)  # warm
+    wet_guard.file_problems(CFG, "celerp/services/money.py")[0].cache.save()  # warm as a CLI run does (it saves the cache on exit)
     started = time.monotonic()
     wet_guard.file_problems(CFG, "celerp/services/money.py")
     assert time.monotonic() - started < 3
