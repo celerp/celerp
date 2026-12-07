@@ -3945,16 +3945,16 @@ def _less_moved(allocations: dict, moves: list[dict], origins: dict, currency: s
         origin = move.get("from_lot") or origins.get((str(move["line"]), move["lot_id"]))
         named = [lot for lot in alloc["lots"] if lot["lot_entity_id"] == origin]
         units, amount = to_decimal(move["qty"]), to_decimal(move["amount"])
-        had = given = _Dec(0)
+        had_qty = given = _Dec(0)
         for lot in named or list(reversed(alloc["lots"])):
-            taken = min(units - had, to_decimal(lot.get("qty")))
+            taken = min(units - had_qty, to_decimal(lot.get("qty")))
             if taken <= 0:
                 continue
-            share = booked_shares([Booked(amount, units, given, had)], [taken], currency)[0]
+            share = booked_shares([Booked(amount, units, given, had_qty)], [taken], currency)[0]
             lot["qty"] = float(to_decimal(lot.get("qty")) - taken)
             lot["booked"] = money_net(lot["booked"], min(share, lot["booked"]))
-            had, given = had + taken, given + share
-        alloc["moved_qty"] += float(had)
+            had_qty, given = had_qty + taken, given + share
+        alloc["moved_qty"] += float(had_qty)
         _settle(alloc)
     return out
 
