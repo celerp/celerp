@@ -579,3 +579,59 @@ async def test_a_random_history_over_two_accounts_keeps_every_scope_settled(clie
             assert r.status_code in (200, 409), r.text
         assert all(v >= 0 for v in (await _claims(session, auth, inv)).values())
         await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_f3_a_receipt_the_projection_forgot_entirely_still_undoes(client, session, auth):
+    """A bill receives a new parcel; the stored document then loses every receipt field. Its
+    receipt still stands in its events, so the undo archives the parcel, never reporting that
+    nothing was received."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import update
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive
+    sku = f"BAF3E-{uuid.uuid4().hex[:6]}"
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "A", "quantity": 2, "unit_price": 5.0}])
+    await _finalize(client, auth, bill)
+    r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "A", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, bill)
+    (parcel,) = state["received_item_ids"]
+    await session.execute(update(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == bill).values(state={
+            k: v for k, v in state.items() if k not in ("received_items", "received_item_ids")}))
+    await session.commit()
+    r = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert (await _state(session, auth, parcel))["status"] == "archived"
+    r = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+    assert r.status_code == 200 and r.json().get("already_undone"), r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["void", "revert-to-draft"])
+async def test_f3_a_bill_whose_stored_receipt_was_lost_is_not_cancelled_under_its_goods(client, session, auth, action):
+    """A bill receives a new parcel; the stored document then loses every receipt field. Its
+    receipt still stands in its events and the parcel is still in stock, so voiding the bill or
+    taking it back to draft is refused, as for any bill holding received goods."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import update
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive
+    sku = f"BAF3V-{uuid.uuid4().hex[:6]}"
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "A", "quantity": 2, "unit_price": 5.0}])
+    await _finalize(client, auth, bill)
+    r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "A", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, bill)
+    (parcel,) = state["received_item_ids"]
+    await session.execute(update(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == bill).values(state={
+            k: v for k, v in state.items() if k not in ("received_items", "received_item_ids")}))
+    await session.commit()
+    r = await client.post(f"/docs/{bill}/{action}", headers=auth["headers"], json={})
+    assert r.status_code == 409, r.text
+    session.expire_all()
+    assert (await _state(session, auth, parcel))["status"] != "archived"
+    assert (await _state(session, auth, bill))["status"] not in ("void", "draft")

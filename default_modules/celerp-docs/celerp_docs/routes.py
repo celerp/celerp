@@ -3215,9 +3215,10 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
         raise HTTPException(status_code=409, detail=t("documents.err_cannot_void_document_with_payments_void"))
     if delivered is not None:
         raise delivered
+    received = await _received_goods(session, company_id, entity_id, row.state)
     # Goods the document was imported with are opening stock: no receipt here brought them in,
     # so no void takes them back, whether they are still held or went back by return.
-    if row.state.get("received_items") and await _imported_receipt_held(session, company_id, entity_id):
+    if received and await _imported_receipt_held(session, company_id, entity_id):
         raise HTTPException(status_code=409, detail=refusal(
             "docs.void_imported_receipt",
             "This document cannot be voided: it was imported holding goods already in stock, which the "
@@ -3228,7 +3229,7 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
     # from goes back to the order instead (below), which keeps them.
     emptied = await _sent_all_back(session, company_id, entity_id, row.state)
     moves = emptied and await _order_receipts_only(session, company_id, entity_id) is not True
-    if row.state.get("received_items") and not emptied:
+    if received and not emptied:
         raise HTTPException(
             status_code=409,
             detail=t("docs.void_received_items"))
@@ -3990,7 +3991,8 @@ async def revert_check(session, company_id, entity_id: str, state: dict, units: 
     # any other reverses its receipts and returns with it. A bill that received goods itself
     # after it was made from an order has no draft to go back to that holds them, so it is voided.
     # Goods the document was imported with are opening stock, which no revert takes back.
-    if state.get("received_items") and await _imported_receipt_held(session, company_id, entity_id):
+    received = await _received_goods(session, company_id, entity_id, state)
+    if received and await _imported_receipt_held(session, company_id, entity_id):
         _refuse(refusals, "imported_receipt", refusal(
             "docs.revert_imported_receipt",
             "This document cannot go back to draft: it was imported holding goods already in stock, which "
@@ -4022,7 +4024,7 @@ async def revert_check(session, company_id, entity_id: str, state: dict, units: 
             "This document has payments, so it can't go back to Draft. Void the payments first."))
     # Both blocks below name the button on the document's lines that clears them, so the
     # user is sent to the action rather than left to guess where goods are returned.
-    if state.get("received_items") and not (to_order or emptied):
+    if received and not (to_order or emptied):
         _refuse(refusals, "received", refusal(
             "docs.revert_received_in_stock",
             "Cannot revert to draft while goods received on this document are still in stock. "
@@ -7256,6 +7258,16 @@ def _holds_goods(received: list[dict], left: dict[str, float]) -> bool:
     ``left`` from _returnable_quantities): any received as something other than stock, which
     does not go back by return, or stock units not sent back yet."""
     return any(not _stock_receipt(x) for x in received) or any(q > 1e-9 for q in left.values())
+
+
+async def _received_goods(session: AsyncSession, company_id, doc_id: str, doc: dict) -> bool:
+    """Whether the document holds received goods: a receipt of its own stands in its events
+    (ledger_sources.standing_receipts), or it was imported holding them. Read from the events,
+    so a stored document that lost its receipt fields is still refused a void or revert."""
+    from celerp.services.ledger_sources import standing_receipts
+
+    return bool(doc.get("received_items")) or bool(
+        await standing_receipts(session, company_id, doc_id, "doc.received", "doc.receive_undone"))
 
 
 async def _imported_receipt_held(session: AsyncSession, company_id, doc_id: str) -> bool:
@@ -13866,7 +13878,10 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     state = row.state
     if state.get("doc_type") != "bill":
         raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
-    if not state.get("received_items"):
+    # Whether a receipt of its own stands is read from the document's receipt events, never from
+    # its stored fields: a receipt the stored document lost still undoes.
+    owned = await _receipt_owned(session, company_id, entity_id)
+    if owned is None and not state.get("received_items"):
         if await _receipt_already_undone(session, company_id, entity_id):
             return {"undone": True, "item_ids": [], "already_undone": True}
         raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_none"))
@@ -13881,9 +13896,6 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             "docs.undo_imported_receipt",
             "Goods on this bill were already in stock when it was imported, so its receipt "
             "cannot be reverted here. Correct those quantities with a stock adjustment."))
-    # Only what the document's own receipts brought in goes back: a lot its stored receipts
-    # name that none of them made or added to is never touched.
-    owned = await _receipt_owned(session, company_id, entity_id)
     if owned is None:
         raise HTTPException(status_code=409, detail=refusal(
             "docs.undo_receipt_not_its_own",
