@@ -57,7 +57,7 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
-from celerp.services.company_lock import lock_company
+from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
@@ -1213,6 +1213,10 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                                         debit=not releasing)
     settings = await current_settings(session, company_id)
     original = str(doc.get("original_doc_id") or "")
+    if original:
+        # The invoice's row holds its revenue budget: a note on it posted alongside waits here,
+        # and its take is read once it commits.
+        await lock_projections(session, company_id, [original])
     ar = await party_origin(session, company_id, original, R.RECEIVABLE, settings) if original else None
     sold_on, gift_on = await _revenue_sold_on(session, company_id, original, settings) if original else ([], {})
     roles = [r for r, have in ((R.RECEIVABLE, ar), (R.SALES_REVENUE, sold_on)) if not have]
