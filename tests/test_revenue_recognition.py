@@ -666,3 +666,39 @@ async def test_an_unlinked_credit_after_a_historical_schedule_credit_takes_only_
     assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
     for code in (schedule["deferred_account"], "4100", "4300"):
         assert await _net(session, auth, code, prefix="je:") == 0.0, code
+
+
+async def test_an_unlinked_credit_after_a_historical_credit_past_the_deferred_part_takes_only_what_is_left(client, session, auth, monkeypatch):
+    """A 900 service plan deferred over three months and 100 of room hire on its own account;
+    January and February are recognized. A note posted before notes recorded their spread
+    credits 500 on the plan's line: 300 off what the plan still defers and 200 off the revenue
+    it recognized. An unlinked note then credits the 500 left. It reads the earlier note's
+    revenue on the plan's account as the plan's, so it takes the plan's 400 and the room
+    hire's 100 and every account ends at nothing."""
+    from sqlalchemy import update
+
+    from celerp.models.ledger import LedgerEntry
+    _freeze(monkeypatch, "2026-01-05")
+    plan = await _deferred_item(client, auth)
+    hire = await _item(client, auth, "Room hire", income_account="4300")
+    doc = await _invoice(client, auth, [_service(plan, 900), _line(hire, "Room hire", 100)])
+    [schedule] = await _schedules(session, auth, doc)
+    _freeze(monkeypatch, "2026-03-10")
+    for month in ("2026-01", "2026-02"):
+        assert (await _post_month(client, auth, month)).status_code == 200
+    old = await _draft(client, auth, "credit_note", [_line(plan, "Annual plan", 500, source_line_id=schedule["line_id"])],
+                       original_doc_id=doc)
+    assert (await _post(client, auth, f"/docs/{old}/finalize")).status_code == 200
+    assert await _net(session, auth, "4100", prefix="je:") == -400.0
+    rows = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == f"je:auto:{old}:fin",
+        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
+    assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
+    for row in rows:
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k != "revenue_spread"}))
+    await session.commit()
+    note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 500)], original_doc_id=doc)
+    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    for code in (schedule["deferred_account"], "4100", "4300"):
+        assert await _net(session, auth, code, prefix="je:") == 0.0, code
