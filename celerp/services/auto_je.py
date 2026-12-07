@@ -5595,8 +5595,12 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
             **_recognition_metadata(trigger, doc_id, allocations),
             "restores": voided_je_id,
         }
-        if line_allocations := ((created.metadata_ or {}) if created else {}).get("line_allocations"):
-            metadata_["line_allocations"] = line_allocations
+        # So do the line allocations and a credit note's record of the revenue it credited and
+        # linked, so the copy holds the voided entry's place in its invoice's budget.
+        recorded = (created.metadata_ or {}) if created else {}
+        if recorded.get("line_allocations"):
+            metadata_["line_allocations"] = recorded["line_allocations"]
+        metadata_.update({key: recorded[key] for key in (_REVENUE_SPREAD, _REVENUE_LINKED) if key in recorded})
         je_id = _restore_id(doc_id, root, family)
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)

@@ -363,6 +363,75 @@ async def test_a_linked_and_an_unlinked_note_leave_the_same_revenue_in_either_or
         assert left == {"4200": 25.0, "4300": 75.0}, (linked_first, left)
 
 
+async def _entry_metadata(session, auth, je_id: str) -> dict:
+    session.expire_all()
+    row = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == je_id,
+        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().one()
+    return row.metadata_ or {}
+
+
+async def test_a_note_voided_and_restored_keeps_its_place_in_the_budget(client, session, auth):
+    """A 1.00, B 1.00; an unlinked 0.01 takes A's cent. Voided and restored, the copy carries
+    the note's record of what it credited and linked, so the next unlinked 0.01 takes B's cent
+    as one note of 0.02 would, rather than reading the restored note as linked to A."""
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    before = await _revenue(session, auth)
+    doc = await _issued(client, auth, "invoice", [_line(a, "Workshop", 1.0), _line(b, "Room hire", 1.0)])
+    first = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 0.01)], original_doc_id=doc)
+    posted = await _entry_metadata(session, auth, f"je:auto:{first}:fin")
+    await _void(client, auth, first, "void")
+    await _void(client, auth, first, "unvoid")
+    restored = await _entry_metadata(session, auth, f"je:auto:{first}:fin:unvoid:1")
+    assert {k: restored.get(k) for k in ("revenue_spread", "revenue_linked")} == \
+        {k: posted.get(k) for k in ("revenue_spread", "revenue_linked")}, restored
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 0.01)], original_doc_id=doc)
+    revenue = await _revenue(session, auth)
+    left = {code: round(revenue[code] - before[code], 2) for code in ("4200", "4300")}
+    assert left == {"4200": 0.99, "4300": 0.99}, left
+
+
+async def test_voiding_an_earlier_note_leaves_a_later_one_as_it_was_posted(client, session, auth):
+    """A 100, B 100; unlinked 100 (50 / 50), then a note linked to A's line for 100 finds A with
+    50 left and takes A 50 / B 50. Voiding the first note takes back exactly its own lines: the
+    linked note stays as posted (A 50 / B 50), never rewritten, though on its own it would have
+    taken A's 100. Restoring the first puts every account back at 0.00."""
+    before = await _revenue(session, auth)
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    first = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 100.0)], original_doc_id=doc)
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])], original_doc_id=doc)
+
+    async def left() -> dict:
+        revenue = await _revenue(session, auth)
+        return {code: round(revenue[code] - before[code], 2) for code in ("4200", "4300")}
+
+    assert await left() == {"4200": 0.0, "4300": 0.0}
+    await _void(client, auth, first, "void")
+    assert await left() == {"4200": 50.0, "4300": 50.0}
+    await _void(client, auth, first, "unvoid")
+    assert await left() == {"4200": 0.0, "4300": 0.0}
+
+
+async def test_a_note_reverted_to_draft_and_issued_again_lands_where_it_was(client, session, auth):
+    """A 100, B 100; unlinked 50 then a note linked to A's line for 50 leave A 25 / B 75. The
+    first note back to draft returns its 25 / 25; issued again it takes them back."""
+    before = await _revenue(session, auth)
+    doc, ids, a, _ = await _two_accounts(client, auth)
+    first = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 50.0)], original_doc_id=doc)
+    await _issued(client, auth, "credit_note", [_line(a, "Workshop", 50.0, source_line_id=ids[0])], original_doc_id=doc)
+
+    async def left() -> dict:
+        revenue = await _revenue(session, auth)
+        return {code: round(revenue[code] - before[code], 2) for code in ("4200", "4300")}
+
+    assert await left() == {"4200": 25.0, "4300": 75.0}
+    await _void(client, auth, first, "revert-to-draft")
+    assert await left() == {"4200": 50.0, "4300": 100.0}
+    await _void(client, auth, first, "finalize")
+    assert await left() == {"4200": 25.0, "4300": 75.0}
+
+
 async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entry(client, session, auth):
     """A note posted before notes recorded their spread and linked parts (its entry carries
     neither) is read from the revenue its standing entry moved per account, which stays there."""
