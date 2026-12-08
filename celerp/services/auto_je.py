@@ -32,6 +32,7 @@ from celerp.accounting_roles import (
     refused,
 )
 from celerp.events.engine import emit_event
+from celerp.json_text import dump_json
 from celerp.models.projections import Projection
 from celerp.services.account_roles import (
     AmbiguousOriginError,
@@ -1024,7 +1025,7 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
 
 def _cell(account: str, fund: str | None) -> str:
     """The key of an (account, fund) cell of a sale's revenue: the account alone for no fund."""
-    return json.dumps([account, fund]) if fund else account
+    return dump_json([account, fund]) if fund else account
 
 
 async def _revenue_sold_on(session, company_id, doc_id: str, settings: dict
