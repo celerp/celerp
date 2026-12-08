@@ -2336,3 +2336,101 @@ async def test_syncing_an_item_with_woocommerce_needs_only_inventory_and_keeps_a
     ctx = ConnectorContext(company_id=str(cid), access_token="ck_x:cs_x", store_handle="https://shop.test")
     assert await WooCommerceConnector().ensure_product_link(ctx, root_id) == root_id
     assert await _woo_stock_paused(session, cid, root_id) is True
+
+
+# ── A contact a person merged or deleted ──────────────────────────────────────
+
+_CONTACT_DOORS = {
+    "shopify": (lambda: u.upsert_contact_from_shopify, lambda email: {
+        "id": 7, "first_name": "Buyer", "email": email}, "shopify:customer:7"),
+    "quickbooks": (lambda: u.upsert_contact_from_quickbooks, lambda email: {
+        "Id": "7", "DisplayName": "Buyer", "PrimaryEmailAddr": {"Address": email}}, "quickbooks:customer:7"),
+    "xero": (lambda: u.upsert_contact_from_xero, lambda email: {
+        "ContactID": "7", "Name": "Buyer", "EmailAddress": email}, "xero:contact:7"),
+    "woocommerce": (lambda: woo_contact, lambda email: {
+        "id": 7, "first_name": "Buyer", "email": email, "billing": {}}, "woocommerce:customer:7"),
+}
+
+
+async def _contact_rows(session, cid) -> dict:
+    rows = (await session.execute(text(
+        "SELECT entity_id, state FROM projections WHERE company_id = :c AND entity_type = 'contact'"
+    ), {"c": cid})).all()
+    return {r[0]: r[1] for r in rows}
+
+
+async def _entity_events(session, cid, entity_id) -> int:
+    return await session.scalar(text(
+        "SELECT count(*) FROM ledger WHERE company_id = :c AND entity_id = :e"), {"c": cid, "e": entity_id})
+
+
+async def _retire_contact(session, cid, contact_id: str, fate: str) -> str | None:
+    """Delete the contact, or merge it into a new one (returned), as the contact routes record it."""
+    from celerp.events.engine import emit_event
+
+    kept = None
+    changed = {"deleted": {"new": True}}
+    if fate == "merged":
+        kept = f"contact:{uuid.uuid4()}"
+        await emit_event(
+            session, company_id=cid, entity_id=kept, entity_type="contact", event_type="crm.contact.created",
+            data={"name": "Buyer Company Ltd", "contact_type": "customer"}, actor_id=None, location_id=None,
+            source="api", idempotency_key=str(uuid.uuid4()), metadata_={})
+        changed["merged_into"] = {"new": kept}
+    await emit_event(
+        session, company_id=cid, entity_id=contact_id, entity_type="contact", event_type="crm.contact.updated",
+        data={"fields_changed": changed}, actor_id=None, location_id=None, source="api",
+        idempotency_key=str(uuid.uuid4()), metadata_={})
+    await session.commit()
+    return kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fate", ["merged", "deleted"])
+@pytest.mark.parametrize("door", sorted(_CONTACT_DOORS))
+async def test_a_connector_never_writes_onto_a_merged_or_deleted_contact(use_test_session, door, fate):
+    """A platform record whose contact a person merged or deleted is refused by name:
+    the contact is left as it is and no new one appears."""
+    session = use_test_session
+    cid = await _seed_company(session, "Gone")
+    fn, make, key = _CONTACT_DOORS[door]
+    assert await fn()(str(cid), make("buyer@x.test")) == "created"
+    assert await fn()(str(cid), make("moved@x.test")) == "updated"  # a live contact takes the change
+    contact_id = next(eid for eid, s in (await _contact_rows(session, cid)).items() if s.get("idempotency_key") == key)
+    await _retire_contact(session, cid, contact_id, fate)
+    before, events = await _contact_rows(session, cid), await _entity_events(session, cid, contact_id)
+
+    with pytest.raises(ValueError, match="was merged into another contact or deleted") as refused:
+        await fn()(str(cid), make("new@x.test"))
+
+    assert contact_id in str(refused.value)
+    session.expire_all()
+    assert await _contact_rows(session, cid) == before
+    assert await _entity_events(session, cid, contact_id) == events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fate", ["merged", "deleted"])
+async def test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports(use_test_session, fate):
+    """The order names the contact kept by a merge; for a deleted contact it names none
+    and keeps the customer's details as the order states them."""
+    session = use_test_session
+    cid = await _seed_company(session, "GoneOrd")
+    customer = {"id": 7, "first_name": "Buyer", "email": "buyer@x.test", "billing": {}}
+    assert await woo_contact(str(cid), customer) == "created"
+    contact_id = "contact:woocommerce:customer:7"
+    kept = await _retire_contact(session, cid, contact_id, fate)
+    before = (await _contact_rows(session, cid))[contact_id]
+
+    order = {
+        "id": 56, "number": "1002", "status": "pending", "customer_id": 7,
+        "billing": {"first_name": "Buyer", "last_name": "Renamed", "email": "new@x.test"},
+        "line_items": [{"name": "Widget", "quantity": 1, "price": "5.00", "total": "5.00"}], "total": "5.00",
+    }
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+
+    st = await _state(session, cid, "woocommerce:order:56")
+    assert st.get("contact_id") == kept
+    assert st["contact_name"] == "Buyer Renamed" and st["contact_email"] == "new@x.test"
+    session.expire_all()
+    assert (await _contact_rows(session, cid))[contact_id] == before

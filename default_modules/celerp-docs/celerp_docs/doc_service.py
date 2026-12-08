@@ -657,9 +657,14 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     contact_id = None
     customer = _woocommerce_order_customer(order)
     if customer is not None:
-        from celerp_contacts.services import upsert_contact_from_woocommerce
-        await upsert_contact_from_woocommerce(company_id, customer)
-        contact_id = f"contact:woocommerce:customer:{customer['id']}"
+        from celerp_contacts.services import ContactGone, upsert_contact_from_woocommerce
+        try:
+            await upsert_contact_from_woocommerce(company_id, customer)
+            contact_id = f"contact:woocommerce:customer:{customer['id']}"
+        except ContactGone as gone:
+            # The order names the contact a merge kept; a deleted customer's order
+            # names none and keeps the details the order states.
+            contact_id = gone.kept
 
     billing = order.get("billing") or {}
     shipping = order.get("shipping") or {}

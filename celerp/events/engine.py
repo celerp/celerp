@@ -230,7 +230,7 @@ class ConnectorIdentityConflict(Exception):
     """A platform record resolves to two different Celerp records."""
 
 
-async def _connector_entity_id(
+async def connector_entity_id(
     session, company_id, entity_type: str, idem_key: str,
     external_identity: tuple[str, str] | None = None,
 ) -> tuple[str | None, bool]:
@@ -307,7 +307,7 @@ async def connector_upsert(
     import hashlib
     import json as _json
 
-    existing_id, external_only = await _connector_entity_id(
+    existing_id, external_only = await connector_entity_id(
         session, company_id, entity_type, idem_key, external_identity
     )
     if external_only:
