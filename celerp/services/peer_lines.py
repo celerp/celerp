@@ -361,11 +361,16 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     own choice or the entry's. A line is covered when every line behind it has a choice and
     the line carries the fund that choice gives; stock and stock cost lines carry no fund and
     need none, nor does a stock line (one whose own legs all go to stock) on the entry's
-    other lines (the payable for goods added to stock), and a copy of a line the record posted (_copied_legs) keeps the fund it posted
-    with. Anything else raises FundChoiceNeeded naming the lines to choose for."""
+    other lines (the payable for goods added to stock), a copy of a line the record posted (_copied_legs) keeps the fund it posted
+    with, and a credit note's line on a fund its invoice booked revenue in carries the revenue it
+    takes back (auto_je.credited_funds), not a choice. Anything else raises FundChoiceNeeded
+    naming the lines to choose for."""
     from celerp.models.projections import Projection
     from celerp.services.journal_accounts import FundChoiceNeeded, stock_codes
 
+    from celerp.services import auto_je
+
+    taken_back: set = set()
     if data.get("origin"):
         document = data.get("fund_choice") or _ABSENT
         covers = {n: line.get("fund_choice") or document for n, line in enumerate(entries, 1)}
@@ -380,6 +385,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
         if not origin:
             return
         covers, document = _covers(state)
+        taken_back = await auto_je.credited_funds(session, company_id, state, settings)
         legs = [(line, line.get("source_lines") or []) for line in entries]
         record = str(state.get("ref_id") or data["record_id"].split(":", 1)[-1])
     stock = stock_codes(dict(settings))
@@ -397,6 +403,8 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
         if line["account"] in stock or i in copied:
             continue
         fund = line.get("fund_id") or None
+        if fund in taken_back:
+            continue
         if not numbers:
             blocked |= document is _ABSENT or _fund_of(document) != fund
         bad = {n for n in numbers if n not in stock_lines
