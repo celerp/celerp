@@ -9217,6 +9217,7 @@
   "field.source_file_id": "File di origine",
   "field.source_key": "Chiave di origine",
   "field.source_line_id": "Riga di origine",
+  "field.connector_key": "Chiave dell'app collegata",
   "field.source_revision": "Revisione di origine",
   "field.source_system": "Sistema di origine",
   "field.source_ts": "Data e ora di origine",

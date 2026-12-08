@@ -9217,6 +9217,7 @@
   "field.source_file_id": "الملف المصدر",
   "field.source_key": "المفتاح المصدر",
   "field.source_line_id": "البند المصدر",
+  "field.connector_key": "مفتاح التطبيق المتصل",
   "field.source_revision": "مراجعة المصدر",
   "field.source_system": "النظام المصدر",
   "field.source_ts": "الطابع الزمني للمصدر",

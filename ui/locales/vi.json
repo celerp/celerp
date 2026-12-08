@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Tệp nguồn",
   "field.source_key": "Khóa nguồn",
   "field.source_line_id": "Dòng nguồn",
+  "field.connector_key": "Khóa ứng dụng đã kết nối",
   "field.source_revision": "Phiên bản nguồn",
   "field.source_system": "Hệ thống nguồn",
   "field.source_ts": "Thời gian nguồn",

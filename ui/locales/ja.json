@@ -9217,6 +9217,7 @@
   "field.source_file_id": "移動元ファイル",
   "field.source_key": "移動元キー",
   "field.source_line_id": "移動元明細",
+  "field.connector_key": "連携アプリのキー",
   "field.source_revision": "移動元リビジョン",
   "field.source_system": "移動元システム",
   "field.source_ts": "移動元時刻",

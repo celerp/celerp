@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Arquivo de origem",
   "field.source_key": "Chave de origem",
   "field.source_line_id": "Linha de origem",
+  "field.connector_key": "Chave do aplicativo conectado",
   "field.source_revision": "Revisão de origem",
   "field.source_system": "Sistema de origem",
   "field.source_ts": "Horário de origem",

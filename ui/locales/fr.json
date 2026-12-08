@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Fichier source",
   "field.source_key": "Clé source",
   "field.source_line_id": "Ligne source",
+  "field.connector_key": "Clé de l'application connectée",
   "field.source_revision": "Révision source",
   "field.source_system": "Système source",
   "field.source_ts": "Horodatage source",

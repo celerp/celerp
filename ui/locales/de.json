@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Quelldatei",
   "field.source_key": "Quellschlüssel",
   "field.source_line_id": "Quellposition",
+  "field.connector_key": "Schlüssel der verbundenen App",
   "field.source_revision": "Quellrevision",
   "field.source_system": "Quellsystem",
   "field.source_ts": "Quellzeitstempel",

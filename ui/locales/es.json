@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Archivo de origen",
   "field.source_key": "Clave de origen",
   "field.source_line_id": "Línea de origen",
+  "field.connector_key": "Clave de la aplicación conectada",
   "field.source_revision": "Revisión de origen",
   "field.source_system": "Sistema de origen",
   "field.source_ts": "Marca de tiempo de origen",

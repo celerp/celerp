@@ -9244,6 +9244,7 @@
   "field.source_file_id": "Source file",
   "field.source_key": "Source key",
   "field.source_line_id": "Source line",
+  "field.connector_key": "Connected app key",
   "field.source_revision": "Source revision",
   "field.source_system": "Source system",
   "field.source_ts": "Source ts",

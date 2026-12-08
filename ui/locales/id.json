@@ -9217,6 +9217,7 @@
   "field.source_file_id": "Berkas sumber",
   "field.source_key": "Kunci sumber",
   "field.source_line_id": "Baris sumber",
+  "field.connector_key": "Kunci aplikasi terhubung",
   "field.source_revision": "Revisi sumber",
   "field.source_system": "Sistem sumber",
   "field.source_ts": "Waktu sumber",

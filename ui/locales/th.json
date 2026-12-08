@@ -9217,6 +9217,7 @@
   "field.source_file_id": "ไฟล์ต้นทาง",
   "field.source_key": "คีย์ต้นทาง",
   "field.source_line_id": "บรรทัดต้นทาง",
+  "field.connector_key": "คีย์ของแอปที่เชื่อมต่อ",
   "field.source_revision": "รุ่นข้อมูลต้นทาง",
   "field.source_system": "ระบบต้นทาง",
   "field.source_ts": "เวลาต้นทาง",

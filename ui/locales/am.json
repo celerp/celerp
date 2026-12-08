@@ -9217,6 +9217,7 @@
   "field.source_file_id": "የምንጭ ፋይል",
   "field.source_key": "የምንጭ ቁልፍ",
   "field.source_line_id": "የምንጭ ረድፍ",
+  "field.connector_key": "የተገናኘው መተግበሪያ ቁልፍ",
   "field.source_revision": "የምንጭ ክለሳ",
   "field.source_system": "የምንጭ ስርዓት",
   "field.source_ts": "የምንጭ ጊዜ ማህተም",
