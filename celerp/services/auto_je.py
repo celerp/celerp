@@ -1301,7 +1301,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     funded: dict[str, _Dec] = {}
     for n, base in spread.items():
         if line_funds.get(n):
-            funded[line_funds[n]] = funded.get(line_funds[n], _Dec(0)) + base
+            funded[line_funds[n]] = money_total((funded.get(line_funds[n], _Dec(0)), base))
     credits: dict[str, tuple[list[dict], dict]] = {}
     record: dict[str, dict[str, str]] = {}
     if sold_on or weights:
