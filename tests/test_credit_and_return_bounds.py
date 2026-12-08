@@ -19,6 +19,7 @@ from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.ledger import LedgerEntry
 from celerp.services.lot_origin import LOT_ACCOUNT_FIELD
 from stock_books import assert_settled
+from ui.i18n import refusal_text, t
 from test_cost_follows_goods import _doc_number, _invoice, _ship
 from test_cost_restatement import _state
 from test_invoice_unshipped_books import _lot
@@ -415,6 +416,42 @@ async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(
     await session.rollback()
     assert await _net(session, auth, "5100") == 0.0
     assert await _net(session, auth, "1130-OB") == 10.0
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("receipt", ["names-the-sold-lot", "names-the-lot-in-stock"])
+async def test_a_lot_in_stock_named_on_no_invoice_brings_back_only_what_its_sku_sold(client, session, auth, receipt):
+    from sqlalchemy import update
+
+    sku = f"STK-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 10, 100.0)
+    [sold] = (await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot))["fulfilled"]
+    assert sold != lot and await _net(session, auth, "5100") == 10.0
+    # The line names the lot still on the shelf: its 9 units were never sold, 1 of the SKU was.
+    r = await _unlinked_return(client, auth, sku, [5], lot)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("documents.err_return_over_sold", "en", available="1", sku=sku, qty="5")
+    await session.rollback()
+    # The one unit sold comes back from the lot that sold it, at what its sale booked.
+    r = await _unlinked_return(client, auth, sku, [1], lot)
+    assert r.status_code == 200, r.text
+    [back] = [got["item_id"] for got in r.json()["received_items"]]
+    made = LedgerEntry.entity_id == back, LedgerEntry.event_type == "item.created"
+    await session.rollback()
+    assert (await session.execute(select(LedgerEntry).where(*made))).scalars().one().metadata_[VALUED_FROM_KEY] == sold
+    if receipt == "names-the-lot-in-stock":
+        # As a version before this one recorded it: valued from the lot the line named.
+        entry = (await session.execute(select(LedgerEntry).where(*made))).scalars().one()
+        await session.execute(update(LedgerEntry).where(*made).values(
+            metadata_={**entry.metadata_, VALUED_FROM_KEY: lot}))
+        await session.commit()
+    # It is back: no note takes it again, by lot or by SKU.
+    for name in (lot, sold, None):
+        r = await _unlinked_return(client, auth, sku, [1], name)
+        assert r.status_code == 422, (name, r.text)
+        await session.rollback()
+    assert await _net(session, auth, "5100") == 0.0
+    assert float((await _state(session, auth, lot))["quantity"]) == 9.0
     await assert_settled(client, session, auth)
 
 

@@ -13013,16 +13013,17 @@ def _returned_cost(lot: dict, back: float, given: Decimal, quantity: float, curr
 
 async def _return_parts(session, company_id, invoice_id: str | None, items: list[ReturnReceivedItem],
                         item_by_id: dict[str, dict]) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
-    """Split a return on a credit note over the sold lots it comes back from. On a note raised
-    on invoice ``invoice_id``: the lot the item names when the invoice shipped it, else the
-    lots of its SKU the invoice shipped. On a note on no invoice (None): the lot the item
-    names, else the sold lots of its SKU. Most recent first. Each lot takes at most what it
-    holds less what came back of it already on any credit note of the company, whichever
-    way that note was raised (fulfill.received_back); a return beyond that is refused with
-    the numbers. Each part carries its cost: its lot's cost up to it, net of what the receipts
-    of the units back before it posted for them (_returned_cost). On no invoice, a named lot holding nothing has
-    no units to count and a SKU with no sold lot has no lot at all: the part passes as it is
-    (at the lot's unit cost, or refused by the caller as unknown)."""
+    """Split a return on a credit note over the sold lots it comes back from: the lot the
+    item names when the note's document sent it out (``invoice_id``; on a note on no invoice,
+    None, any sale), else the lots of its SKU that document sent out. Most recent first. A
+    named lot that was not sent out is never one of them, whatever it holds. Each lot takes
+    at most what it holds less what came back of it already on any credit note of the
+    company, whichever way that note was raised (fulfill.received_back; a receipt valued
+    from a lot that was not sent out counts against the lots of its SKU); a return beyond
+    that is refused with the numbers. Each part carries its cost: its lot's cost up to it,
+    net of what the receipts of the units back before it posted for them (_returned_cost).
+    On no invoice, a SKU with no sold lot has no lot to count against: the part passes as it
+    is, costed like the lot the item names (or refused by the caller as unknown)."""
     from celerp.services import auto_je
     from celerp.services.fulfill import received_back
 
@@ -13033,6 +13034,9 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
     for lot, flat in sorted(item_by_id.items(), key=lambda kv: kv[1].get("created_at") or "", reverse=True):
         if str(flat.get("status") or "").lower() in ("sold", "memo_out"):
             out_by_sku.setdefault(str(flat.get("sku") or "").strip(), []).append(lot)
+
+    def sold(doc_id: str | None, lot: str | None) -> bool:
+        return lot in item_by_id and sent_by(doc_id, item_by_id[lot])
 
     def of_sku(doc_id: str | None, sku: str) -> list[str]:
         return [lot for lot in out_by_sku.get((sku or "").strip(), []) if sent_by(doc_id, item_by_id[lot])]
@@ -13058,7 +13062,7 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
     earlier = await received_back(session, company_id)
     booked = await auto_je.return_booked(session, company_id, {row.note for row in earlier})
     for row in earlier:
-        took = take([row.sold_from] if row.sold_from in item_by_id else of_sku(row.doc_id, row.sku), row.quantity)
+        took = take([row.sold_from] if sold(row.doc_id, row.sold_from) else of_sku(row.doc_id, row.sku), row.quantity)
         posted, whole, done = booked.get(row.lot, (0.0, Decimal(0)))[1], sum(got for _, got, _ in took), 0.0
         for lot, got, _ in took:
             given[lot] = given.get(lot, Decimal(0)) + received_share(posted, done, done + got, whole, currency)
@@ -13071,10 +13075,9 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
 
     parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     for it in items:
-        named = it.item_id in item_by_id and (not invoice_id or sent_by(invoice_id, item_by_id[it.item_id]))
-        lots = [it.item_id] if named else of_sku(invoice_id, it.sku)
-        if not invoice_id and (not lots or (named and sent(it.item_id) <= 0)):
-            ref = item_by_id[it.item_id] if named else {}
+        lots = [it.item_id] if sold(invoice_id, it.item_id) else of_sku(invoice_id, it.sku)
+        if not invoice_id and not lots:
+            ref = item_by_id.get(it.item_id) or {}
             parts.append((it, ref, it.quantity, to_stored_float(_returned_cost(ref, 0.0, Decimal(0), it.quantity, currency))))
             continue
         room = sum(sent(lot) - back.get(lot, 0.0) for lot in lots)
