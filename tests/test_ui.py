@@ -12374,6 +12374,27 @@ class TestPaymentsSettingsPage:
         assert "<select" not in r.text and "No invoice" not in r.text
 
     @pytest.mark.asyncio
+    async def test_a_refused_apply_keeps_the_invoice_picker_open_on_the_chosen_invoice_with_the_reason(
+            self, ui_client):
+        """The invoice refuses the refund, its invoices still read: the picker stays open on the
+        invoice the person chose, the reason beside it, so they can pick another or press Esc."""
+        from ui.api_client import APIError
+        invoices = [{"id": "doc:INV-1", "ref": "INV-0001", "contact_name": "Buyer"},
+                    {"id": "doc:INV-2", "ref": "INV-0002", "contact_name": "Other"}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.apply_unmatched_refund",
+                   new=AsyncMock(side_effect=APIError(409, "This invoice owes less than the refund."))), \
+                patch("ui.api_client.get_unmatched_refund_invoices", new=AsyncMock(return_value={"items": invoices})), \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(return_value={"refunds": []})) as listed:
+            r = await ui_client.patch("/settings/payments/unmatched-refunds/re_1/1/invoice",
+                                      data={"value": "doc:INV-2"})
+        assert r.status_code == 200 and "HX-Reswap" not in r.headers
+        assert "This invoice owes less than the refund." in r.text and "cell-error" in r.text
+        assert 'role="combobox"' in r.text and 'data-value="doc:INV-1"' in r.text  # the other invoice to pick
+        assert 'value="INV-0002 - Other"' in r.text and 'name="value" data-name="value" value="doc:INV-2"' in r.text
+        listed.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_applying_a_refund_whose_list_read_is_refused_reaches_the_app_handler(self, ui_client):
         """With the apply, its invoices and the list all refused, nothing is made up for the cell:
         the list's refusal reaches the app's handler."""
