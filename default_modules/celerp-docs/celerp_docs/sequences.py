@@ -319,6 +319,11 @@ def require_doc_type(doc_type: str) -> str:
     return doc_type
 
 
+# The next number a series draws from the authority range it holds, kept in the series' state
+# from the first number the range gives until the range is removed or starts elsewhere.
+_RANGE_NEXT = "range_next"
+
+
 class _Series(NamedTuple):
     """One numbering series of a counter: the company's own, or a branch's (``branch_series``),
     whose state is kept under ``<counter>@<branch_id>`` and which takes the counter's prefix."""
@@ -349,14 +354,26 @@ def series_key(settings: dict, counter: str, branch: str | None = None) -> str:
 def _counter(settings: dict, counter: str, day: date | None = None,
              branch: str | None = None) -> tuple[_Series, _Day, str, int]:
     """(series, numbering day, period key, next number) of ``counter``: the counter of the
-    period the day falls in, never below the start of the series' authority range."""
+    period the day falls in. A series holding an authority range counts through the range
+    instead (``range_next``, from the range's first number), whatever the period or the
+    pattern, so the range gives each of its numbers once. Numbers the series gave outside the
+    range never move it."""
     series = _series(settings, counter, branch)
     on = _numbering_day(settings, series.pattern, day)
     period = _period(series.pattern, on)
-    number = int((series.state.get("period_counters") or {}).get(period) or 1)
     if series.range:
-        number = max(number, int(series.range["from"]))
+        number = max(int(series.state.get(_RANGE_NEXT) or 0), int(series.range["from"]))
+    else:
+        number = int((series.state.get("period_counters") or {}).get(period) or 1)
     return series, on, period, number
+
+
+def _moved(series: _Series, period: str, number: int) -> dict:
+    """The state of ``series`` once its next number in ``period`` is ``number``."""
+    state = {**series.state, "period_counters": {**(series.state.get("period_counters") or {}), period: number}}
+    if series.range:
+        state[_RANGE_NEXT] = number
+    return state
 
 
 # An authority range is running out once under a tenth of its numbers, or under this many days, are left.
@@ -396,7 +413,7 @@ def _first_free(settings: dict, counter: str, held: Collection[str], day: date |
             "documents.err_numbering_range_used" if number > int(rng["to"]) else "documents.err_numbering_range_expired",
             series=series.key, reference=rng["reference"], expires=rng["expires"]))
     require_storable_number(ref)
-    state = {**series.state, "period_counters": {**(series.state.get("period_counters") or {}), period: number + 1}}
+    state = _moved(series, period, number + 1)
     if series.key == counter:
         state.update(prefix=series.prefix, pattern=series.pattern)
     return ref, series.key, state
@@ -760,21 +777,38 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
         seq["pattern"] = _require_company_pattern(settings, pattern, "pattern")
     if branch_series is not None:
         seq["branch_series"] = _branch_series(settings, branch_series)
-    if authority_range is not None:
-        seq["authority_range"] = _authority_ranges(doc_type, seq, authority_range)
     writes, confirmation = {doc_type: seq}, None
+    if authority_range is not None:
+        earlier, ranges = seq.pop("authority_range", None) or {}, _authority_ranges(doc_type, seq, authority_range)
+        unranged = {**settings, "sequences": {**sequences, doc_type: seq}}
+        # A range that is removed or starts at another number is a new range. It counts from its
+        # own start, or goes on from the series' next number where the series is already inside it.
+        for key in {*earlier, *ranges}:
+            first = (ranges.get(key) or {}).get("from")
+            if first == (earlier.get(key) or {}).get("from"):
+                continue
+            state = seq if key == doc_type else dict(sequences.get(key) or {})
+            state.pop(_RANGE_NEXT, None)
+            if first is not None:
+                try:
+                    number = _counter(unranged, doc_type, day, key.partition("@")[2] or None)[3]
+                except CalendarError:
+                    number = first
+                if first <= number <= ranges[key]["to"] + 1:
+                    state[_RANGE_NEXT] = number
+            writes[key] = state
+        seq["authority_range"] = ranges
     if next_num is not None and next_num < 1:
         raise Refused("documents.err_numbering_next_min", field="next")
     if next_num is not None or confirm:
-        series, _on, period, number = _counter({**settings, "sequences": {**sequences, doc_type: seq}},
+        series, _on, period, number = _counter({**settings, "sequences": {**sequences, **writes}},
                                                doc_type, day, branch)
         if branch is not None and series.key == doc_type:
             raise Refused("documents.err_numbering_branch_unknown", branch=str(branch), field="branch")
         if next_num is not None:
             if governed(settings, doc_type) and next_num < number:
                 raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
-            state = writes.setdefault(series.key, series.state)
-            state["period_counters"] = {**(state.get("period_counters") or {}), period: next_num}
+            writes[series.key] = _moved(series, period, next_num)
         if confirm:
             confirmation = _confirmation(settings, series, period)
 

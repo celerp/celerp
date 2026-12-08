@@ -311,3 +311,21 @@ def test_an_authority_range_gives_each_number_once_across_a_pattern_change():
     update_sequence(co, "invoice", pattern="{PREFIX}-{YYYY}-{####}")
     after = next_doc_ref(co, "invoice", (), day=date(2026, 11, 6))
     assert ([_number(ref) for ref in given], after) == ([1, 2], "INV-2026-0003")
+
+
+def test_an_authority_range_counts_only_the_numbers_it_gave():
+    """Numbers a series gave before a range, in another period or under an earlier range, never
+    move the range: it starts at its own first number, with no number skipped."""
+    co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": MONTHLY}})
+    for _ in range(5):
+        next_doc_ref(co, "invoice", (), day=date(2026, 11, 5))
+    update_sequence(co, "invoice", authority_range=RANGE, day=date(2026, 12, 1))
+    assert _number(next_doc_ref(co, "invoice", (), day=date(2026, 12, 1))) == 1
+    later = {"invoice": {**RANGE["invoice"], "from": 200, "to": 300, "reference": "ATP-2"}}
+    update_sequence(co, "invoice", authority_range=later, day=date(2026, 12, 1))
+    assert [_number(next_doc_ref(co, "invoice", (), day=date(2026, 12, d))) for d in (1, 2)] == [200, 201]
+    update_sequence(co, "invoice", authority_range={"invoice": {**RANGE["invoice"], "from": 10}}, day=date(2026, 12, 2))
+    assert _number(next_doc_ref(co, "invoice", (), day=date(2026, 12, 2))) == 10
+    # The range's end or expiry changing keeps its place.
+    update_sequence(co, "invoice", authority_range={"invoice": {**RANGE["invoice"], "from": 10, "to": 500}})
+    assert _number(next_doc_ref(co, "invoice", (), day=date(2026, 12, 3))) == 11
