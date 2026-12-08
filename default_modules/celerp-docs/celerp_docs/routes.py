@@ -11782,12 +11782,13 @@ async def _reverse_whole_lines(
     """
     from celerp.services import auto_je
 
-    await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     reversed_line_indices: set[int] = set()
     if doc_type == "invoice" and to_revert:
         reversed_line_indices = await _expand_invoice_line_allocations(
             session, company_id, entity_id, state, to_revert, fetched, whole_lines=whole_lines,
         )
+    # Judged on the final set: the expansion may have added the other lots of a named line.
+    await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     now_dt = datetime.now(timezone.utc)
     company = await session.get(Company, company_id)
     settings = (company.settings or {}) if company else {}
