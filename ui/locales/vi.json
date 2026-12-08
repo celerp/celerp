@@ -591,6 +591,7 @@
   "lines.revert_quantity_positive": "{name}: số lượng trả lại phải lớn hơn không",
   "lines.revert_more_than_out": "{name}: không thể nhận lại {qty} trên {total} đã giao",
   "lines.revert_part_not_memo": "{name}: chỉ hàng đang ký gửi mới có thể nhận lại một phần, hàng này đang {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} đã được trả lại trên một phiếu ghi có. Hãy hủy lần nhận trả đó trước, rồi mới hoàn tác việc bán.",
   "lines.revert_closed": "Không thể nhận lại hàng trên chứng từ đã đóng; hãy mở lại trước.",
   "lines.shipped_elsewhere": "{went} Hãy hoàn tác xuất hàng trước: đặt hàng hóa thành có sẵn trên {docs}.",
   "lines.went_out_on": "{lines} đã xuất theo {doc}.",

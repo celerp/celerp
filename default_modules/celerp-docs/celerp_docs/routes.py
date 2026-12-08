@@ -11782,6 +11782,7 @@ async def _reverse_whole_lines(
     """
     from celerp.services import auto_je
 
+    await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     reversed_line_indices: set[int] = set()
     if doc_type == "invoice" and to_revert:
         reversed_line_indices = await _expand_invoice_line_allocations(
@@ -13011,6 +13012,97 @@ def _returned_cost(lot: dict, back: float, given: Decimal, quantity: float, curr
     return max(received_share(auto_je.lot_cost_of_sale(lot), 0, back + quantity, sold, currency) - given, Decimal(0))
 
 
+async def _items_by_id(session, company_id) -> dict[str, dict]:
+    """Every item of the company, flattened, by id: the lots _SoldLotsBack counts over."""
+    from celerp_inventory.routes import flatten_item
+
+    return {r.entity_id: flatten_item(r.state, r.entity_id) for r in (await session.execute(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()}
+
+
+async def _refuse_unship_of_goods_back(session, company_id, to_revert: list[str], fetched: dict[str, Projection]) -> None:
+    """Un-shipping a sold lot puts every unit it holds back into stock, so a lot some of whose
+    units already came back on a credit note cannot be un-shipped: its units would count twice
+    and the sale's cost would be taken back twice. Refused with the way out: undo the return
+    on the credit note first. The units back are the ones the receipt of a return counts
+    (_SoldLotsBack), read only when a receipt names one of these lots or their SKUs."""
+    from celerp.services.fulfill import received_back
+
+    earlier = await received_back(session, company_id)
+    skus = {str(fetched[eid].state.get("sku") or "").strip() for eid in to_revert}
+    if not any(row.sold_from in fetched or row.sku in skus for row in earlier):
+        return
+    back = (await _SoldLotsBack.replay(session, company_id, await _items_by_id(session, company_id), earlier)).back
+    came = [(str(fetched[eid].state.get("sku") or eid), back[eid]) for eid in to_revert if back.get(eid, 0.0) > 1e-9]
+    if came:
+        sku, qty = came[0]
+        raise HTTPException(status_code=409, detail=refusal(
+            "lines.unship_goods_came_back",
+            f"{sku}: {qty:g} already came back on a credit memo. Undo that return first, then take the sale back.",
+            sku=sku, qty=f"{qty:g}"))
+
+
+class _SoldLotsBack:
+    """The units back of every sold lot of the company: the one count both the receipt of a
+    return (_return_parts) and the un-shipping of a sale (_reverse_whole_lines) read. A lot is
+    a sold lot of a document when it exists and that document sent it out (on no invoice, any
+    sale: status sold). Every receipt of the company (fulfill.received_back) is replayed over
+    them in order: a receipt valued from a sold lot counts against it, any other against the
+    sold lots of its SKU, most recent first, each up to what it holds. ``given`` is what the
+    units back of each lot were given back, which is what their receipts posted
+    (auto_je.return_booked)."""
+
+    def __init__(self, item_by_id: dict[str, dict], currency: str):
+        self.item_by_id, self.currency = item_by_id, currency
+        self.back: dict[str, float] = {}  # units back so far, per sold lot
+        self.given: dict[str, Decimal] = {}  # what the units back so far were given back, per sold lot
+        self.out_by_sku: dict[str, list[str]] = {}
+        for lot, flat in sorted(item_by_id.items(), key=lambda kv: kv[1].get("created_at") or "", reverse=True):
+            if str(flat.get("status") or "").lower() in ("sold", "memo_out"):
+                self.out_by_sku.setdefault(str(flat.get("sku") or "").strip(), []).append(lot)
+
+    @classmethod
+    async def replay(cls, session, company_id, item_by_id: dict[str, dict], earlier=None) -> "_SoldLotsBack":
+        from celerp.services import auto_je
+        from celerp.services.fulfill import received_back
+
+        state = cls(item_by_id, await auto_je.company_currency(session, company_id))
+        earlier = await received_back(session, company_id) if earlier is None else earlier
+        booked = await auto_je.return_booked(session, company_id, {row.note for row in earlier})
+        for row in earlier:
+            took = state.take([row.sold_from] if state.sold(row.doc_id, row.sold_from) else state.of_sku(row.doc_id, row.sku),
+                              row.quantity)
+            posted, whole, done = booked.get(row.lot, (0.0, Decimal(0)))[1], sum(got for _, got, _ in took), 0.0
+            for lot, got, _ in took:
+                state.given[lot] = state.given.get(lot, Decimal(0)) + received_share(posted, done, done + got, whole, state.currency)
+                done += got
+        return state
+
+    @staticmethod
+    def sent_by(doc_id: str | None, flat: dict) -> bool:
+        return sent_out_by(flat, doc_id) if doc_id else str(flat.get("status") or "").lower() == "sold"
+
+    def sold(self, doc_id: str | None, lot: str | None) -> bool:
+        return lot in self.item_by_id and self.sent_by(doc_id, self.item_by_id[lot])
+
+    def of_sku(self, doc_id: str | None, sku: str) -> list[str]:
+        return [lot for lot in self.out_by_sku.get((sku or "").strip(), []) if self.sent_by(doc_id, self.item_by_id[lot])]
+
+    def sent(self, lot: str) -> float:
+        return float(self.item_by_id[lot].get("quantity") or 0)
+
+    def take(self, lots: list[str], qty: float) -> list[tuple[str, float, float]]:
+        out = []
+        for lot in lots:
+            before = self.back.get(lot, 0.0)
+            got = min(qty, self.sent(lot) - before)
+            if got > 1e-9:
+                out.append((lot, got, before))
+                self.back[lot] = before + got
+                qty -= got
+        return out
+
+
 async def _return_parts(session, company_id, invoice_id: str | None, items: list[ReturnReceivedItem],
                         item_by_id: dict[str, dict]) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
     """Split a return on a credit note over the sold lots it comes back from: the lot the
@@ -13018,55 +13110,15 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
     None, any sale), else the lots of its SKU that document sent out. Most recent first. A
     named lot that was not sent out is never one of them, whatever it holds. Each lot takes
     at most what it holds less what came back of it already on any credit note of the
-    company, whichever way that note was raised (fulfill.received_back; a receipt valued
-    from a lot that was not sent out counts against the lots of its SKU); a return beyond
+    company, whichever way that note was raised (_SoldLotsBack); a return beyond
     that is refused with the numbers. Each part carries its cost: its lot's cost up to it,
     net of what the receipts of the units back before it posted for them (_returned_cost).
     On no invoice, a SKU with no sold lot has no lot to count against: the part passes as it
     is, costed like the lot the item names (or refused by the caller as unknown)."""
-    from celerp.services import auto_je
-    from celerp.services.fulfill import received_back
-
-    def sent_by(doc_id: str | None, flat: dict) -> bool:
-        return sent_out_by(flat, doc_id) if doc_id else str(flat.get("status") or "").lower() == "sold"
-
-    out_by_sku: dict[str, list[str]] = {}
-    for lot, flat in sorted(item_by_id.items(), key=lambda kv: kv[1].get("created_at") or "", reverse=True):
-        if str(flat.get("status") or "").lower() in ("sold", "memo_out"):
-            out_by_sku.setdefault(str(flat.get("sku") or "").strip(), []).append(lot)
-
-    def sold(doc_id: str | None, lot: str | None) -> bool:
-        return lot in item_by_id and sent_by(doc_id, item_by_id[lot])
-
-    def of_sku(doc_id: str | None, sku: str) -> list[str]:
-        return [lot for lot in out_by_sku.get((sku or "").strip(), []) if sent_by(doc_id, item_by_id[lot])]
-
-    def sent(lot: str) -> float:
-        return float(item_by_id[lot].get("quantity") or 0)
-
-    back: dict[str, float] = {}  # units back so far, per sold lot
-
-    def take(lots: list[str], qty: float) -> list[tuple[str, float, float]]:
-        out = []
-        for lot in lots:
-            before = back.get(lot, 0.0)
-            got = min(qty, sent(lot) - before)
-            if got > 1e-9:
-                out.append((lot, got, before))
-                back[lot] = before + got
-                qty -= got
-        return out
-
-    currency = await auto_je.company_currency(session, company_id)
-    given: dict[str, Decimal] = {}  # what the units back so far were given back, per sold lot
-    earlier = await received_back(session, company_id)
-    booked = await auto_je.return_booked(session, company_id, {row.note for row in earlier})
-    for row in earlier:
-        took = take([row.sold_from] if sold(row.doc_id, row.sold_from) else of_sku(row.doc_id, row.sku), row.quantity)
-        posted, whole, done = booked.get(row.lot, (0.0, Decimal(0)))[1], sum(got for _, got, _ in took), 0.0
-        for lot, got, _ in took:
-            given[lot] = given.get(lot, Decimal(0)) + received_share(posted, done, done + got, whole, currency)
-            done += got
+    lots_back = await _SoldLotsBack.replay(session, company_id, item_by_id)
+    sold, of_sku, sent, take, back, given = (lots_back.sold, lots_back.of_sku, lots_back.sent, lots_back.take,
+                                             lots_back.back, lots_back.given)
+    currency = lots_back.currency
 
     def cost(lot: str, got: float, before: float) -> float:
         part = _returned_cost(item_by_id[lot], before, given.get(lot, Decimal(0)), got, currency)
@@ -13109,7 +13161,6 @@ async def receive_return(
     Creates new inventory items (status=available) and a reversing COGS JE.
     """
     from celerp.services import auto_je
-    from celerp_inventory.routes import flatten_item
 
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     key, digest = _operation("receive-return", entity_id, payload)
@@ -13153,12 +13204,7 @@ async def receive_return(
         except HTTPException:
             pass  # original doc inaccessible - descriptive fallback unavailable
 
-    item_by_id: dict[str, dict] = {r.entity_id: flatten_item(r.state, r.entity_id) for r in (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id,
-            Projection.entity_type == "item",
-        )
-    )).scalars().all()}
+    item_by_id = await _items_by_id(session, company_id)
 
     for it in payload.items:
         if it.quantity <= 0:

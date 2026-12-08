@@ -591,6 +591,7 @@
   "lines.revert_quantity_positive": "{name}: die zurückgegebene Menge muss größer als null sein",
   "lines.revert_more_than_out": "{name}: {qty} von {total} versandten können nicht zurückgenommen werden",
   "lines.revert_part_not_memo": "{name}: nur Ware in Kommission kann teilweise zurückgenommen werden, diese ist {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} kamen bereits mit einer Gutschrift zurück. Machen Sie diese Rücknahme zuerst rückgängig, dann nehmen Sie den Verkauf zurück.",
   "lines.revert_closed": "Bei einem geschlossenen Datensatz kann keine Ware zurückgenommen werden; öffnen Sie ihn zuerst wieder.",
   "lines.shipped_elsewhere": "{went} Machen Sie zuerst die Auslieferung rückgängig: Markieren Sie die Ware auf {docs} als verfügbar.",
   "lines.went_out_on": "{lines} ist mit {doc} ausgegangen.",

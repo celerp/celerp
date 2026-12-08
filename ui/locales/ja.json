@@ -591,6 +591,7 @@
   "lines.revert_quantity_positive": "{name}: 戻す数量は 0 より大きくしてください",
   "lines.revert_more_than_out": "{name}: 出た {total} のうち {qty} は戻せません",
   "lines.revert_part_not_memo": "{name}: 一部だけ戻せるのは委託中の商品のみです。この商品は{status}です",
+  "lines.unship_goods_came_back": "{sku}: {qty}はすでにクレジットノートで返品されています。先にその返品を取り消してから、販売を戻してください。",
   "lines.revert_closed": "クローズしたレコードでは商品を戻せません。先に再オープンしてください。",
   "lines.shipped_elsewhere": "{went} 先に出荷を元に戻してください：{docs} で商品を「利用可能」に設定します。",
   "lines.went_out_on": "{lines} は {doc} で出荷されています。",

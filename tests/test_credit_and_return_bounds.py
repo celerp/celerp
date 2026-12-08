@@ -455,6 +455,42 @@ async def test_a_lot_in_stock_named_on_no_invoice_brings_back_only_what_its_sku_
     await assert_settled(client, session, auth)
 
 
+@pytest.mark.parametrize("unship", ["revert-lines", "reserve-lines"])
+@pytest.mark.parametrize("door", ["invoice", "no-invoice"])
+async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone(
+        client, session, auth, door, unship):
+    sku = f"UNS-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 3, 9.0)
+    inv = await _invoice(client, auth, [(lot, sku, 3)])
+    [sold] = (await _ship(client, auth, inv, lot))["fulfilled"]
+    cn = await (_cn(client, auth, inv, [{"sku": sku, "qty": 1}]) if door == "invoice" else _unlinked_cn(client, auth, sku, 1))
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    [back] = [got["item_id"] for got in r.json()["received_items"]]
+    body = {"line_entity_ids": [sold], **({"new_status": "reserved"} if unship == "reserve-lines" else {})}
+    # Un-shipping the whole sold lot would put the unit already back into stock a second time.
+    r = await client.post(f"/docs/{inv}/{unship}", headers=auth["headers"], json=body)
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == t("lines.unship_goods_came_back", "en", sku=sku, qty="1")
+    await session.rollback()
+    assert (await _state(session, auth, sold))["status"] == "sold"
+    assert await _net(session, auth, "5100") == 6.0
+    # The way out: undo the return, then the sale comes back whole.
+    u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await session.rollback()
+    undone = await _net(session, auth, "5100")
+    r = await client.post(f"/docs/{inv}/{unship}", headers=auth["headers"], json=body)
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert float((await _state(session, auth, sold))["quantity"]) == 3.0
+    assert (await _state(session, auth, sold))["status"] == ("reserved" if unship == "reserve-lines" else "available")
+    assert (await _state(session, auth, back))["status"] != "available"
+    if unship == "revert-lines":  # set available, the sale's cost comes back
+        assert await _net(session, auth, "5100") == 0.0, undone
+    await assert_settled(client, session, auth)
+
+
 # A return receipt written by a released version
 
 

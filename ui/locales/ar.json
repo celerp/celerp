@@ -591,6 +591,7 @@
   "lines.revert_quantity_positive": "{name}: يجب أن تكون الكمية المرتجعة أكبر من صفر",
   "lines.revert_more_than_out": "{name}: لا يمكن استرجاع {qty} من {total} خرجت",
   "lines.revert_part_not_memo": "{name}: لا يمكن استرجاع جزء إلا من البضائع الخارجة بمذكرة، وحالة هذا الصنف {status}",
+  "lines.unship_goods_came_back": "{sku}: عاد {qty} بالفعل بإشعار دائن. ألغِ ذلك الإرجاع أولاً، ثم استرجع البيع.",
   "lines.revert_closed": "لا يمكن استرجاع البضائع في سجل مغلق؛ أعد فتحه أولًا.",
   "lines.shipped_elsewhere": "{went} تراجع عن تنفيذ الطلب أولًا: عيّن البضاعة كـ «متاح» في {docs}.",
   "lines.went_out_on": "{lines} خرج بموجب {doc}.",
