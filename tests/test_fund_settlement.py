@@ -325,6 +325,59 @@ async def test_accounting_system_document_takes_fund_choice(client, session, aut
     assert _account_by_fund(paid["entries"], BANK) == {f["R"]: 30.0}, paid["entries"]
 
 
+async def test_a_negative_line_in_another_fund_never_writes_a_negative_fund_leg_and_every_fund_clears(client, session, auth):
+    """A discount line of -30 naming another fund (U1) is a discount over the lines it reduces
+    (their share of the net), so no fund posts a figure against the receivable's own side: the
+    issue entry carries R 80 and unrestricted 40, U1 nothing, and every leg is on its own side.
+    A receipt of 50, its refund of 30, the void of what is left of it and two receipts of the
+    whole settle and give back each fund in proportion and clear every fund exactly, and the
+    fund reconciliation stays balanced (R49 L1: a fund's posted figure is never negative where
+    a settlement splits it, fund_open_amounts)."""
+    f = await _setup(client, auth)
+    gift, ticket, disc = (await _item(client, auth, "Gift"), await _item(client, auth, "Ticket"),
+                          await _item(client, auth, "Discount", income_account="4200"))
+    doc = await _issued(client, auth, "invoice", [
+        _line(gift, "Gift", 100, fund_id=f["R"]), _line(ticket, "Ticket", 50),
+        _line(disc, "Discount", -30, fund_id=f["U1"])], subtotal=120, total=120)
+
+    async def open_by_fund():
+        r = await client.get(f"/docs/{doc}/fund-open", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+        return {x["fund"]: x["open"] for x in r.json()["funds"]}
+
+    async def entries(prefix):
+        session.expire_all()
+        rows = (await session.execute(Projection.__table__.select().where(
+            Projection.company_id == auth["company_id"], Projection.entity_id.startswith(f"je:auto:{doc}:{prefix}")))).all()
+        assert len(rows) == 1, prefix
+        lines = rows[0].state["entries"]
+        assert all((e.get("debit") or 0) >= 0 and (e.get("credit") or 0) >= 0 for e in lines), lines
+        assert f["U1"] not in {e.get("fund_id") for e in lines}
+        return lines
+
+    fin = await entries("fin")
+    assert _by_fund(fin, "receivable") == {f["R"]: 80.0, None: 40.0}
+    assert await open_by_fund() == {f["R"]: "80.00", "unrestricted": "40.00"}
+
+    assert (await _pay(client, auth, doc, 50)).status_code == 200
+    assert _by_fund(await entries("pay:0"), "receivable") == {f["R"]: -33.33, None: -16.67}
+    r = await client.post(f"/docs/{doc}/refund", headers=auth["headers"], json={
+        "payment_index": 0, "amount": 30, "payment_date": "2026-03-04", "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 200, r.text
+    assert _by_fund(await entries("payrefund:"), "receivable") == {f["R"]: 20.0, None: 10.0}
+    r = await client.post(f"/docs/{doc}/void-payment", headers=auth["headers"], json={
+        "payment_index": 0, "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 200, r.text
+    assert _by_fund(await entries("payvoid:"), "receivable") == {f["R"]: 13.33, None: 6.67}
+    assert await open_by_fund() == {f["R"]: "80.00", "unrestricted": "40.00"}
+
+    for amount in (33.33, 86.67):
+        assert (await _pay(client, auth, doc, amount)).status_code == 200
+    assert await open_by_fund() == {}
+    r = await client.get("/accounting/funds/reconciliation?as_of=2026-12-31", headers=auth["headers"])
+    assert r.status_code == 200 and r.json()["balanced"] is True and r.json()["overdrawn"] == [], r.text
+
+
 async def test_doc_fund_open_lists_each_funds_open_part(client, auth):
     """An invoice's open balance by fund, as a receipt splits it: each fund's open part,
     shrinking as receipts settle it; nothing in books that don't use funds."""
