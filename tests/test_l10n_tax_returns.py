@@ -469,6 +469,7 @@ async def test_return_filing_refused_with_unclassified(client, session, zz_modul
     current = await _prepare(client, auth, "303", period("zzES", 0))
     r = await _file(client, auth, "303", period("zzES", 0), current["digest"])
     assert r.status_code == 409 and current["fileable"] is False, r.text
+    assert "File it after that day" in r.text, r.text
 
     # Unclassified lines left: refused naming them.
     ret = await _prepare(client, auth, "303", per)
@@ -518,6 +519,11 @@ async def test_return_export_through_module(client, session, zz_modules):
     page_file = await ui(auth, "GET", screen)
     assert page_file.status_code == 200 and json.loads(page_file.content) == body, page_file.text
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+
+    # A line of a filed return no longer changes; the refusal names the way out: amend the return.
+    r = await post(client, auth, _path("2550Q", per, "lines/unmark"),
+                   {"doc_id": "doc:none", "line_index": 0, "digest": ret["digest"]})
+    assert r.status_code == 422 and "amend the return" in r.text, r.text
 
     # Module disabled: the filed return stays readable; prepare, export and amend name the module.
     slots.unregister_module(COUNTRY_MODULE["zzPH"])
