@@ -13111,11 +13111,13 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
     None, any sale), else the lots of its SKU that document sent out. Most recent first. A
     named lot that was not sent out is never one of them, whatever it holds. Each lot takes
     at most what it holds less what came back of it already on any credit note of the
-    company, whichever way that note was raised (_SoldLotsBack); a return beyond
-    that is refused with the numbers. Each part carries its cost: its lot's cost up to it,
-    net of what the receipts of the units back before it posted for them (_returned_cost).
-    On no invoice, a SKU with no sold lot has no lot to count against: the part passes as it
-    is, costed like the lot the item names (or refused by the caller as unknown)."""
+    company, whichever way that note was raised (_SoldLotsBack); on a note raised on an
+    invoice a return beyond that is refused with the numbers. Each part carries its cost: its
+    lot's cost up to it, net of what the receipts of the units back before it posted for them
+    (_returned_cost). On no invoice, only a return beyond what those lots sold is refused; the
+    units past what is still out come in as a receipt that gives nothing back (owner return
+    spec 2026-12-04), and a SKU with no sold lot has no lot to count against: the part passes
+    as it is, costed like the lot the item names (or refused by the caller as unknown)."""
     lots_back = await _SoldLotsBack.replay(session, company_id, item_by_id)
     sold, of_sku, sent, take, back, given = (lots_back.sold, lots_back.of_sku, lots_back.sent, lots_back.take,
                                              lots_back.back, lots_back.given)
@@ -13133,14 +13135,17 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
             ref = item_by_id.get(it.item_id) or {}
             parts.append((it, ref, it.quantity, to_stored_float(_returned_cost(ref, 0.0, Decimal(0), it.quantity, currency))))
             continue
-        room = sum(sent(lot) - back.get(lot, 0.0) for lot in lots)
-        if it.quantity > room + 1e-9:
-            went = sum(sent(lot) for lot in lots)
-            raise HTTPException(status_code=422, detail=(
-                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')
-                if invoice_id else
-                t("documents.err_return_over_sold", available=f"{max(room, 0.0):g}", sku=it.sku, qty=f"{it.quantity:g}")))
-        parts += [(it, item_by_id[lot], got, cost(lot, got, before)) for lot, got, before in take(lots, it.quantity)]
+        room, went = sum(sent(lot) - back.get(lot, 0.0) for lot in lots), sum(sent(lot) for lot in lots)
+        if invoice_id and it.quantity > room + 1e-9:
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}'))
+        if it.quantity > went + 1e-9:
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_return_over_sold", available=f"{went:g}", sku=it.sku, qty=f"{it.quantity:g}"))
+        taken = take(lots, it.quantity)
+        parts += [(it, item_by_id[lot], got, cost(lot, got, before)) for lot, got, before in taken]
+        if (past := it.quantity - sum(got for _, got, _ in taken)) > 1e-9:
+            parts.append((it, item_by_id[lots[0]], past, 0.0))
     return parts
 
 
