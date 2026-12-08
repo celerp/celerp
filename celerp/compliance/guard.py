@@ -23,7 +23,7 @@ from celerp.localization.taxcodes import list_fingerprint
 from celerp.models.company import Company, Location
 from celerp.output.document_context import primary_address
 from celerp.services.periods import financial_year
-from celerp.tax_regimes import outdated_line_tax, side_taxes, tax_entries
+from celerp.tax_regimes import doc_tax_lists, outdated_tax_holders, side_taxes, tax_holder_name
 
 # Events an issued governed document still takes: what happens to it after issue (payment,
 # sending, collection, files, notes, fulfilment and returns, the cost it books) and the
@@ -101,11 +101,10 @@ async def version_refusal(session: AsyncSession, company_id, module: str, versio
 
 def _snapshot_refusal(settings: dict, state: dict, day: date, entity_id: str) -> dict | None:
     codes = {row["id"]: row for row in side_taxes(settings, state.get("doc_type")) if row.get("id")}
-    lines = [li.get("description") or li.get("sku") or str(n) for n, li in enumerate(state.get("line_items") or [], 1)
-             if any(outdated_line_tax(tax, codes, day) for tax in tax_entries(li.get("taxes")))]
+    lines = [tax_holder_name(state, holder, catalog_refusal) for holder in outdated_tax_holders(state, codes, day)]
     if not lines:
         return None
-    return _refuse("compliance.issue_snapshot", "snapshot", date=day, lines=", ".join(lines), doc_id=entity_id)
+    return _refuse("compliance.issue_snapshot", "snapshot", date=day, lines=lines, doc_id=entity_id)
 
 
 def _document_fields(settings: dict, state: dict) -> dict:
@@ -229,7 +228,7 @@ async def legal_facts(session: AsyncSession, company: Company, state: dict, cont
         "addresses": {"issuer": issued_from, "buyer": billing},
         "subdivision": {"issuer": issued_from.get("subdivision"), "buyer": billing.get("subdivision")},
         "language": language,
-        "snapshot_digest": list_fingerprint([li.get("taxes") or [] for li in state.get("line_items") or []]),
+        "snapshot_digest": list_fingerprint([taxes or [] for taxes in doc_tax_lists(state)]),
         "fields": _document_fields(settings, state),
         "branch": {k: v for k, v in branch.items() if k != "permit"} if branch else None,
         "permit": branch["permit"] if branch else None,

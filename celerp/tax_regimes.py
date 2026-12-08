@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
@@ -388,14 +388,54 @@ def tax_entries(value) -> list[dict]:
     return [tax for tax in value if isinstance(tax, dict)] if isinstance(value, list) else []
 
 
-# The tax lists a document holds beside its lines' own: the shipping's and the document's.
-CHARGE_TAX_LISTS = ("shipping_taxes", "doc_taxes")
+# The tax lists a document holds beside its lines' own: the shipping's and the document's,
+# each with the catalog key of the name a reader gives it.
+CHARGE_TAX_LISTS = {"shipping_taxes": "field.shipping", "doc_taxes": "tax_return.line_document_tax"}
+
+
+def doc_tax_holders(doc: dict) -> list[tuple[int | str, object]]:
+    """Every tax list a document holds with where it sits: each line's taxes under the line's
+    index in ``line_items``, then the shipping and document taxes under their key."""
+    return [*((i, li.get("taxes")) for i, li in enumerate(doc.get("line_items") or []) if isinstance(li, dict)),
+            *((key, doc.get(key)) for key in CHARGE_TAX_LISTS)]
 
 
 def doc_tax_lists(doc: dict) -> list:
     """Every tax list a document holds: each line's taxes, then the shipping and document taxes."""
-    return [*(li.get("taxes") for li in doc.get("line_items") or [] if isinstance(li, dict)),
-            *(doc.get(key) for key in CHARGE_TAX_LISTS)]
+    return [taxes for _, taxes in doc_tax_holders(doc)]
+
+
+def outdated_tax_holders(doc: dict, codes: dict[str, dict], day: dt.date) -> list[int | str]:
+    """Where a document holds a tax on a rate version other than the one in force on ``day``
+    (outdated_line_tax), as doc_tax_holders names them, ``codes`` being the company codes of
+    its side by id."""
+    return [holder for holder, taxes in doc_tax_holders(doc)
+            if any(outdated_line_tax(tax, codes, day) for tax in tax_entries(taxes))]
+
+
+def tax_holder_name(doc: dict, holder: int | str, label: Callable[[str], object]):
+    """How a reader names where a tax sits: a line by its description, else its SKU, else its
+    position; the shipping or document taxes by ``label`` of their catalog key."""
+    if holder in CHARGE_TAX_LISTS:
+        return label(CHARGE_TAX_LISTS[holder])
+    line = doc["line_items"][holder]
+    return line.get("description") or line.get("sku") or str(holder + 1)
+
+
+def taxes_in_force(doc: dict, codes: dict[str, dict], day: dt.date) -> dict:
+    """The document fields that put every tax it holds on a superseded rate version
+    (outdated_tax_holders) back on the version in force: each such tax is sent as its code id
+    alone, which the server builds from the code on the document's day; every other tax is kept
+    as it is, where it is."""
+    def in_force(taxes: list) -> list:
+        return [{"code_id": tax["code_id"]} if isinstance(tax, dict) and outdated_line_tax(tax, codes, day) else tax
+                for tax in taxes]
+    holders = outdated_tax_holders(doc, codes, day)
+    fields = {key: in_force(doc[key]) for key in CHARGE_TAX_LISTS if key in holders}
+    if any(isinstance(holder, int) for holder in holders):
+        fields["line_items"] = [{**li, "taxes": in_force(li["taxes"])} if i in holders else li
+                                for i, li in enumerate(doc["line_items"])]
+    return fields
 
 
 def doc_tax_rates(doc: dict) -> list:

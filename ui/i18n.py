@@ -460,7 +460,8 @@ def _refusal_param(name: str, value):
     """A refusal param as the user reads it: a nested refusal (a sidebar item's ``nav.``
     label without its icon), or a list of them (``steps`` and ``reasons`` joined by
     semicolons unless every one is a whole sentence, ``reasons`` closed by a full stop, others
-    as sentences), in the user's language; a
+    as sentences), in the user's language; ``lines`` (names, each a string or a nested refusal)
+    joined by commas; a
     ``role`` as its label and ``roles`` as their labels; ``type``/``types`` as account types;
     ``status`` as an item status, ``lot_status`` as one read mid-sentence and
     ``doc_status`` as a document status, each only when the value is an enum slug (a
@@ -474,6 +475,8 @@ def _refusal_param(name: str, value):
         text = refusal_text(value)
         # A sidebar item named in a sentence reads as its label, without its icon.
         return _ICON.sub("", text) if str(value.get("message_key") or "").startswith("nav.") else text
+    if name == "lines" and isinstance(value, list):
+        return ", ".join(refusal_text(v) if isinstance(v, dict) else str(v) for v in value)
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
         texts = [refusal_text(v) for v in value]
         if name not in ("steps", "reasons") or all(t.endswith(_SENTENCE_END) for t in texts):

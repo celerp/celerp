@@ -347,7 +347,9 @@ async def test_use_the_rate_in_force_rebuilds_the_outdated_line_tax(client):
 async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client):
     """A shipping or document tax built from a code keeps its version when the date moves past
     a rate change, as a line tax does: the pre-issue snapshot refusal and the editor notice name
-    it, and Use the rate in force rebuilds it from the version in force on the new date."""
+    it, and Use the rate in force rebuilds it from the version in force on the new date, with
+    the money it charges. A tax of another code in force on that date, in the same list, is
+    kept as it was and where it was."""
     from fasthtml.common import to_xml
 
     from celerp.compliance.guard import _snapshot_refusal
@@ -355,30 +357,45 @@ async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client
     from ui.routes.documents import _tax_version_notice
 
     h = await _register(client)
-    [vat] = await _saved(client, h, [{**_code("VAT"), "versions": [
-        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}])
+    vat, levy = await _saved(client, h, [{**_code("VAT"), "versions": [
+        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}, _code("Levy", 2.0)])
     r = await client.post("/docs", headers=h, json={
-        "doc_type": "invoice", "issue_date": "2026-06-15", "shipping": 10.0, "shipping_taxes": [{"code_id": vat["id"]}],
+        "doc_type": "invoice", "issue_date": "2026-06-15", "shipping": 10.0,
+        "shipping_taxes": [{"code_id": vat["id"]}, {"code_id": levy["id"]}],
         "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0, "taxes": []}]})
     assert r.status_code == 200, r.text
     doc_id = r.json()["id"]
     assert (await _patch_doc(client, h, doc_id, "doc_taxes", [{"code_id": vat["id"]}])).status_code == 200
     assert (await _patch_doc(client, h, doc_id, "issue_date", "2026-07-15")).status_code == 200
+    # The Levy rate is then changed in Settings: a rebuild of the in-force Levy tax would charge
+    # 3%, so a rebuild that rewrote every tax of a list, not only the outdated one, shows.
+    vat, levy = await _saved(client, h, [vat, {**levy, "versions": [{"rate": 3.0}]}])
     moved = await _doc(client, h, doc_id)
-    for key in ("shipping_taxes", "doc_taxes"):
-        assert [(tax["rate"], tax["version_from"]) for tax in moved[key]] == [(7.0, None)], key
-    refused = _snapshot_refusal({"taxes": [vat]}, moved, dt.date(2026, 7, 15), doc_id)
+    assert [(tax["code"], tax["rate"], tax["version_from"]) for tax in moved["shipping_taxes"]] == [
+        ("VAT", 7.0, None), ("Levy", 2.0, None)]
+    assert [(tax["rate"], tax["version_from"]) for tax in moved["doc_taxes"]] == [(7.0, None)]
+    assert [tax["amount"] for tax in moved["shipping_taxes"]] == [0.7, 0.2]
+    assert moved["doc_taxes"][0]["amount"] > 0
+    doc_base = moved["doc_taxes"][0]["amount"] / 0.07
+    refused = _snapshot_refusal({"taxes": [vat, levy]}, moved, dt.date(2026, 7, 15), doc_id)
     assert refused and "Shipping" in refused["message"] and "Document tax" in refused["message"], refused
-    text = to_xml(_tax_version_notice(moved, [vat]))
+    text = to_xml(_tax_version_notice(moved, [vat, levy]))
     assert "Shipping" in text and "Document tax" in text
 
     r = await ui({"headers": h}, "POST", f"/docs/{doc_id}/tax-versions")
     assert r.status_code == 204, r.text
     rebuilt = await _doc(client, h, doc_id)
-    for key in ("shipping_taxes", "doc_taxes"):
-        assert [(tax["rate"], tax["version_from"]) for tax in rebuilt[key]] == [(8.0, "2026-07-01")], key
-    assert _snapshot_refusal({"taxes": [vat]}, rebuilt, dt.date(2026, 7, 15), doc_id) is None
-    assert _tax_version_notice(rebuilt, [vat]) is None
+    assert [(tax["code"], tax["rate"], tax["version_from"]) for tax in rebuilt["shipping_taxes"]] == [
+        ("VAT", 8.0, "2026-07-01"), ("Levy", 2.0, None)]
+    assert rebuilt["shipping_taxes"][1] == moved["shipping_taxes"][1]
+    assert [(tax["rate"], tax["version_from"]) for tax in rebuilt["doc_taxes"]] == [(8.0, "2026-07-01")]
+    # The money moves to 8%: 10.00 shipping charges 0.80, the document tax 8% of its base.
+    assert [tax["amount"] for tax in rebuilt["shipping_taxes"]] == [0.8, 0.2]
+    assert rebuilt["doc_taxes"][0]["amount"] == pytest.approx(round(doc_base * 0.08, 2))
+    raised = (0.8 - 0.7) + (rebuilt["doc_taxes"][0]["amount"] - moved["doc_taxes"][0]["amount"])
+    assert rebuilt["total"] == pytest.approx(moved["total"] + raised)
+    assert _snapshot_refusal({"taxes": [vat, levy]}, rebuilt, dt.date(2026, 7, 15), doc_id) is None
+    assert _tax_version_notice(rebuilt, [vat, levy]) is None
 
 
 async def test_charge_tax_of_a_dated_first_version_is_in_force(client):

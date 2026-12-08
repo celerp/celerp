@@ -11,12 +11,11 @@ import datetime as dt
 
 import pytest
 
-from celerp.tax_regimes import CHARGE_TAX_LISTS
-
 VAT = {"id": "vat", "name": "VAT", "tax_type": "both", "category": "standard",
        "versions": [{"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}
 OLD = {"code_id": "vat", "code": "VAT", "rate": 7.0, "version_from": None}
-HOLDERS = ("line", *CHARGE_TAX_LISTS)
+# Named here, not taken from the implementation, so a list the code leaves out turns the grid red.
+HOLDERS = ("line", "shipping_taxes", "doc_taxes")
 SIDES = {"sales": ("invoice", "taxes"), "purchase": ("bill", "purchasing_taxes")}
 # How each reader names a holder that is not a line.
 NAMES = {"line": "Service", "shipping_taxes": "Shipping", "doc_taxes": "Document tax"}
@@ -26,7 +25,7 @@ def _doc(holder: str, side: str, day: str) -> dict:
     return {"id": "d1", "entity_id": "d1", "doc_type": SIDES[side][0], "status": "draft", "issue_date": day,
             "shipping": 10.0, "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0,
                                               "taxes": [dict(OLD)] if holder == "line" else []}],
-            **{key: [dict(OLD)] if holder == key else [] for key in CHARGE_TAX_LISTS}}
+            **{key: [dict(OLD)] if holder == key else [] for key in HOLDERS[1:]}}
 
 
 def _guard(doc: dict, side: str, day: str) -> str:
@@ -62,3 +61,10 @@ def test_superseded_rate_is_caught_wherever_the_document_holds_it(holder, side, 
 def test_rate_in_force_is_not_caught(holder, side, reader):
     day = "2026-06-15"
     assert not READERS[reader](_doc(holder, side, day), side, day)
+
+
+def test_doc_tax_lists_reads_each_line_then_the_shipping_and_document_taxes():
+    from celerp.tax_regimes import doc_tax_lists
+    a, b, ship, whole = [{"code": "A"}], [{"code": "B"}], [{"code": "S"}], [{"code": "D"}]
+    doc = {"line_items": [{"taxes": a}, {"taxes": b}], "shipping_taxes": ship, "doc_taxes": whole}
+    assert doc_tax_lists(doc) == [a, b, ship, whole]
