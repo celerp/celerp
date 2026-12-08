@@ -33543,9 +33543,8 @@
     "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it[sync-invoices-leaves-left0]": 0.08946340787224472,
     "default_modules/celerp-connectors/tests/test_xero.py::test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it[sync-invoices-swaps-left1]": 0.06922313198447227,
     "default_modules/celerp-connectors/tests/test_xero.py::test_a_steady_paged_list_is_read_whole_without_xero_stating_its_size": 0.09118106099776924,
-    "tests/test_import_xero_snapshot.py::test_xero_contact_imported_from_a_snapshot_is_the_connectors_own": 106.71031630621292,
-    "tests/test_import_xero_snapshot.py::test_xero_invoice_imported_from_a_snapshot_is_the_connectors_own": 98.64838574873284,
     "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[refused-overpayment-refund]": 0.32656333688646555,
     "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[refused-prepayments]": 0.4628708870150149,
-    "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[revaluation]": 0.29944796417839825
+    "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[revaluation]": 0.29944796417839825,
+    "tests/test_import_xero_snapshot.py::test_xero_records_imported_from_a_snapshot_are_the_connectors_own": 104.66150418901816
 }
