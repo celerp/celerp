@@ -397,6 +397,17 @@ def refuse_negative_taxes(state: dict) -> None:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_negative", tax=named))
 
 
+def build_written_taxes(doc: dict, settings: dict) -> None:
+    """Check and build in place the taxes of a new document as written: no tax below zero
+    (refuse_negative_taxes), then every line, shipping and document tax by the one rule
+    (build_line_taxes). Creating a document and importing one both pass through here, so an
+    import stores no tax that creating the document refuses."""
+    refuse_negative_taxes(doc)
+    build_line_taxes(doc, doc.get("line_items") or [], [], settings)
+    build_shipping_taxes(doc, None, settings)
+    build_doc_taxes(doc, None, settings)
+
+
 def _line_amount(line: dict, currency: str) -> Decimal:
     """A line's amount (document_line_amount: its own total, else quantity times its price less
     its discount_pct); a line with no price is 0."""

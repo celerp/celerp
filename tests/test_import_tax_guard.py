@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """A document import writes taxes under the same rules as a document made in the app: a tax below
 zero is refused, and so is a tax with no code that sets what only a tax code decides (its own
-account). The single and the batch import answer 422 as creating the document does, store nothing
-and post nothing."""
+account). The single import answers 422 as creating the document does and the batch import refuses that
+record with the same refusal; nothing is stored and nothing is posted."""
 import uuid
 
 import pytest
@@ -54,7 +54,13 @@ async def test_import_refuses_the_taxes_create_refuses(client, session, zz_modul
     assert made.status_code == 422 and key in made.text, made.text[:300]
 
     doc_id, r = await _import(client, auth, _sent(tax), door)
-    assert r.status_code == 422 and key in r.text, (r.status_code, r.text[:300])
+    if door == "batch":
+        # The batch answers per record: this one is refused with the same refusal, none is created.
+        body = r.json()
+        assert r.status_code == 200 and body["created"] == 0 and len(body["errors"]) == 1, r.text[:300]
+        assert key in r.text, r.text
+    else:
+        assert r.status_code == 422 and key in r.text, (r.status_code, r.text[:300])
     assert (await client.get(f"/docs/{doc_id}", headers=auth["headers"])).status_code == 404
     assert await _credited(session, auth, BANK) == 0
 
@@ -66,3 +72,21 @@ async def test_import_of_a_draft_priced_from_its_lines_refuses_a_negative_rate(c
             "prices_include_tax": True, "line_items": [_line({"code": "Old WHT", "rate": -100.0})]}
     _, r = await _import(client, auth, data, "single")
     assert r.status_code == 422 and "documents.err_tax_negative" in r.text, (r.status_code, r.text[:300])
+
+
+@pytest.mark.parametrize("held", [{"tax": -3.0}, {"line_tax": NEGATIVE}])
+async def test_a_list_turned_into_an_invoice_carries_no_tax_below_zero(client, session, zz_modules, held):
+    """A list is turned into a document by the same rule: a tax below zero never reaches the invoice."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    line = _line(held["line_tax"]) if "line_tax" in held else {**_line(NEGATIVE), "taxes": []}
+    made = await client.post("/lists", headers=auth["headers"], json={
+        "list_type": "quotation", "currency": "USD", "line_items": [line], "tax": held.get("tax", 0)})
+    if made.status_code == 422:
+        assert "documents.err_tax_negative" in made.text, made.text[:300]
+        return
+    assert made.status_code in (200, 201), made.text[:300]
+    list_id = made.json().get("id") or made.json().get("entity_id")
+    done = await client.post(f"/lists/{list_id}/finalize", headers=auth["headers"])
+    assert done.status_code == 200, done.text[:300]
+    r = await client.post(f"/lists/{list_id}/convert", headers=auth["headers"], json={"target_type": "invoice"})
+    assert r.status_code == 422 and "documents.err_tax_negative" in r.text, (r.status_code, r.text[:400])

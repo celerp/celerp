@@ -7,6 +7,7 @@ Nothing here commits: the caller owns the transaction.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid
@@ -27,7 +28,7 @@ from celerp.models.projections import Projection
 from celerp.services.journal_accounts import hold_fund_ledger, require_line_destinations
 from celerp.services.locations import require_ship_from
 from celerp.services.peer_lines import LINE_KEYS, ImportFundChoices, check_import_fund_choices
-from celerp_docs.doc_money import money_from_lines, refuse_unset_line_tax
+from celerp_docs.doc_money import build_written_taxes, money_from_lines, refuse_unset_line_tax
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 from celerp_docs.routes import (
     RECORD_NOW,
@@ -206,6 +207,8 @@ async def create_imported_doc(
     if auto_je.imported_issue_kind(rec.data) is not None:
         _require_doc_rate_http(rec.data, base_currency)
     refuse_malformed_input(rec.data)
+    # Checked as creating the document checks them; the file's own taxes and amounts are what is stored.
+    build_written_taxes(copy.deepcopy(rec.data), settings)
     await check_imported_snapshot(session, company_id, rec.entity_id, rec.data, base_currency)
     await require_ship_from(session, company_id, rec.data.get("from_location_id"))
     priced = numbered

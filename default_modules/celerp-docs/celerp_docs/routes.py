@@ -38,7 +38,7 @@ from celerp.models.projections import (
 )
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
-from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_doc_taxes, build_line_taxes, build_shipping_taxes, document_money, document_terms,
+from celerp_docs.doc_money import (DOC_MONEY_INPUTS, build_written_taxes, refuse_negative_taxes, payment_withheld, LIST_TOTAL_FIELDS, build_doc_taxes, build_line_taxes, build_shipping_taxes, document_money, document_terms,
                                    drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    STATED_TAXES_FIELD, unrated_tax)
@@ -2336,9 +2336,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
             (await get_price_config(session, company_id))[0], data.get("price_list") or _default_price_list(settings))
     coded = any(isinstance(tax, dict) and tax.get("code_id") for li in data.get("line_items") or []
                 if isinstance(li, dict) for tax in li.get("taxes") or [])
-    build_line_taxes(data, data.get("line_items") or [], [], settings)
-    build_shipping_taxes(data, None, settings)
-    build_doc_taxes(data, None, settings)
+    build_written_taxes(data, settings)
     if stated_taxes:
         data[STATED_TAXES_FIELD] = stated_taxes
 
@@ -2349,7 +2347,6 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     if payload.line_items and (not payload.total or coded):
         data.update(money_from_lines(data, data.get("currency", "USD")))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
-    refuse_negative_taxes(data)
 
     if contact is not None:
         data.update(await _contact_selection_values(
@@ -10774,11 +10771,14 @@ async def convert_list(
     # document keeps the line ids): it is re-stamped to the new document first, so it is
     # its own when it is created; the create then refuses a line reserved elsewhere or a draft.
     to_transfer = await _held_lots(session, company_id, entity_id)
-    ref = await claim_number(session, company, draft_counter(payload.target_type, company.settings or {}))
-    new_doc_id = f"doc:{ref}"
     # The document is a conversion of the list (record_copy), its money worked out from its lines and
     # the quoted money inputs by the document rule (money_from_lines), as for any document created.
-    new_data = money_from_lines(conversion_of(state, company.settings, tax_rate_key="tax"), state.get("currency"))
+    # A tax below zero is refused as on any document written, before a number is taken.
+    converted = conversion_of(state, company.settings, tax_rate_key="tax")
+    refuse_negative_taxes(converted)
+    ref = await claim_number(session, company, draft_counter(payload.target_type, company.settings or {}))
+    new_doc_id = f"doc:{ref}"
+    new_data = money_from_lines(converted, state.get("currency"))
     new_data.update({"doc_type": payload.target_type, "ref_id": ref, "source_list_id": entity_id})
     await require_moving_fits_units(session, company_id, new_doc_id, "doc", new_data)
     for li_eid, held in to_transfer.items():
