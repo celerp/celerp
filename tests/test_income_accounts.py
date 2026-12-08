@@ -13,6 +13,8 @@ item as it is now.
 """
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from sqlalchemy import select
 
@@ -580,3 +582,52 @@ async def test_credit_notes_take_revenue_back_from_the_account_and_fund_the_invo
             assert mine.get(("1120", fund), 0) == -revenue, (note, mine)
     assert total == {("4200", "Library"): 100.0, ("4300", "none"): 100.0,
                      ("1120", "Library"): -100.0, ("1120", "none"): -100.0}, (notes, total)
+
+
+@pytest.mark.parametrize("chosen,changed", [("Library", "Building"), ("Building", "Library")])
+async def test_change_fund_on_an_imported_credit_note_lays_its_revenue_out_on_the_new_fund_through_the_budget(
+        client, session, auth, chosen, changed):
+    """Invoice: Workshop 100 on 4200 in the restricted Library fund, Room hire 100 on 4300 with no
+    fund. An imported credit note of 100 on the invoice's date (Goodwill, no link) is laid out
+    through the invoice's budget on the fund chosen for it and again on the fund Change fund
+    gives: Library takes its own cell first (4200 Library 100); Building, which the invoice booked
+    nothing in, spreads by booked proportion (50 from each booked cell). It never posts on a cell
+    the invoice did not book, the import takes it without a choice for the funds it takes back,
+    its receivable follows, and the note then applies to the invoice against each fund's open
+    part."""
+    from test_change_fund import _change_doc
+    from test_credit_note_settlement_owned import _post
+    from test_fund_movements import _setup
+
+    f = await _setup(client, auth)
+    names = {f["R"]: "Library", f["U2"]: "Building", None: "none"}
+    fund = {"Library": f["R"], "Building": f["U2"]}
+    laid_out = {"Library": {("4200", "Library"): 100.0, ("1120", "Library"): -100.0},
+                "Building": {("4200", "Library"): 50.0, ("4300", "none"): 50.0,
+                             ("1120", "Library"): -50.0, ("1120", "none"): -50.0}}
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    inv = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0, fund_id=f["R"]),
+                                                  _line(b, "Room hire", 100.0)])
+    note = f"doc:CNI-{uuid.uuid4().hex[:8]}"
+    day = (await client.get(f"/docs/{inv}", headers=auth["headers"])).json()["issue_date"]
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [{"entity_id": note, "event_type": "doc.created", "source": "csv",
+                     "idempotency_key": uuid.uuid4().hex,
+                     "data": {"doc_type": "credit_note", "status": "final", "original_doc_id": inv,
+                              "ref_id": note.split(":")[1], "issue_date": day, "total": 100.0,
+                              "subtotal": 100.0, "amount_paid": 0.0, "amount_outstanding": 100.0,
+                              "import_treatment": "record_now",
+                              "line_items": [_line(None, "Goodwill", 100.0)]}}],
+        "fund_choices": {"records": {note: fund[chosen]}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    assert _cells((await _finalize_entry(session, auth, note))["entries"], {}, names) == laid_out[chosen]
+
+    r = await _change_doc(client, session, auth, note, document=fund[changed])
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    copy = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": r.json()["copies"][f"je:auto:{note}:fin"]})
+    assert _cells(copy.state["entries"], {}, names) == laid_out[changed]
+
+    r = await _post(client, auth, f"/docs/{note}/apply-to-invoice", {"target_doc_id": inv, "amount": 100.0})
+    assert r.status_code == 200, r.text
