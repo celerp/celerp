@@ -43,7 +43,7 @@ from celerp_docs.doc_money import (DOC_MONEY_INPUTS, LIST_TOTAL_FIELDS, document
                                    list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    unrated_tax)
-from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
+from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, _unsettled, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp_docs.taxes import TaxApplication
@@ -3345,9 +3345,12 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
         moved = amount if taking or doc == invoice.entity_id else min(amount, credited)
         if doc == cn_id and not moved:
             continue
+        # Credit put back is owed only past what payments and credit settled beyond the total
+        # (a note that came for a refund the invoice has not seen yet).
+        beyond = Decimal(0) if taking else min(moved, max(Decimal(0), -_unsettled(state, state.get("amount_paid") or 0)[1]))
         await emit_credit_settlement(
             session, company_id, user_id, doc, state,
-            outstanding=_payable_balance(state) - sign * moved, credited=credited + sign * moved,
+            outstanding=_payable_balance(state) - sign * moved - beyond, credited=credited + sign * moved,
             idempotency_key=f"credit-note-owed:{cn_id}:{step}",
             metadata={"source_credit_note": cn_id, "credit_note_effect": "reduced" if taking else "restored",
                       "credit_amount": to_stored_float(amount)})
@@ -3538,7 +3541,6 @@ async def refund_credit_awaited(session, company_id, invoice_id: str, state: dic
     id, or under it with a suffix when a person applied it there; one taken back again
     awaits once more."""
     from celerp.models.ledger import LedgerEntry
-    from celerp_docs.doc_projections import _unsettled
 
     awaited: dict[str, Decimal] = {}
     for note in await _issued_credit_note_rows(session, company_id, invoice_id):

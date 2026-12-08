@@ -495,6 +495,43 @@ async def test_stripe_credited_invoice_ends_as_stripe_settled_it_in_any_order(st
     assert len(notes) == 1 and float(notes[0]["amount_outstanding"]) == 0
 
 
+@pytest.mark.parametrize("door", ["person", "stripe"])
+@pytest.mark.parametrize("credit", [4000, 10000])
+async def test_voiding_a_credit_note_before_its_refund_arrives_leaves_the_paid_invoice_owing_nothing(
+        stripe_company, door, credit):
+    # An invoice of 100.00 paid in full by card and credited with a note Stripe refunded to the card,
+    # the refund not yet delivered. Voiding the note, here or in Stripe, takes its credit off: the
+    # payment still covers the whole invoice, so nothing is owed until the refund takes its part back.
+    co = stripe_company
+    await turned_on(co)
+    note = {**_credit_note("in_cn"), "amount": credit, "total": credit, "post_payment_amount": credit,
+            "refunds": [{"refund": "re_1", "amount_refunded": credit}],
+            "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": credit}]}}
+    co.relay.add(invoice("in_cn", amount=10000))
+    co.relay.add(note)
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+
+    async def held() -> dict:
+        doc = await doc_of(co, "in_cn")
+        return {"status": doc["status"], **{k: float(doc[k] or 0) for k in ("amount_paid", "amount_outstanding", "credited")}}
+
+    assert await held() == {"status": "paid", "amount_paid": 100.0, "amount_outstanding": 0.0, "credited": credit / 100}
+    if door == "person":
+        (held_note,) = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+        r = await co.api.post(f"/docs/{held_note['entity_id']}/void", headers=co.headers, json={"reason": "Sent twice"})
+        assert r.status_code == 200, r.text[:200]
+    else:
+        co.relay.change("credit_note.voided", {**note, "status": "void"})
+        assert reasons(await sync(co)) == []
+    assert await held() == {"status": "paid", "amount_paid": 100.0, "amount_outstanding": 0.0, "credited": 0.0}
+
+    assert await _card_refund(co, "in_cn", "re_1", credit)
+    kept = (10000 - credit) / 100
+    assert await held() == {"status": "partial" if kept else "final", "amount_paid": kept,
+                            "amount_outstanding": credit / 100, "credited": 0.0}
+
+
 async def test_a_person_records_a_kept_payment_on_the_invoice_its_refund_credited(stripe_company):
     # The payment reaches Celerp naming no invoice, so it is kept among the unmatched payments, and
     # the invoice already holds the credit note Stripe refunded from it. The invoice is offered for
