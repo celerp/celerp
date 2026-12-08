@@ -33560,5 +33560,8 @@
     "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[xero-deleted]": 0.07870393781922758,
     "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[xero-merged]": 0.092734050238505,
     "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports[deleted]": 0.10277923592366278,
-    "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports[merged]": 0.1425224367994815
+    "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports[merged]": 0.1425224367994815,
+    "tests/test_smoke_records.py::test_import_csv_stops_when_no_form_posts_where_it_must": 0.0862390308175236,
+    "tests/test_smoke_records.py::test_import_csv_submits_the_hidden_fields_of_the_form_that_posts[/inventory/import/confirm-fields0]": 0.006012331927195191,
+    "tests/test_smoke_records.py::test_import_csv_submits_the_hidden_fields_of_the_form_that_posts[/inventory/import/mapped-fields1]": 0.0048773272428661585
 }
