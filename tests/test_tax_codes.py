@@ -344,6 +344,63 @@ async def test_use_the_rate_in_force_rebuilds_the_outdated_line_tax(client):
     assert after["rate"] == 8.0 and after["version_from"] == "2026-07-01"
 
 
+async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client):
+    """A shipping or document tax built from a code keeps its version when the date moves past
+    a rate change, as a line tax does: the pre-issue snapshot refusal and the editor notice name
+    it, and Use the rate in force rebuilds it from the version in force on the new date."""
+    from fasthtml.common import to_xml
+
+    from celerp.compliance.guard import _snapshot_refusal
+    from l10n_b_support import ui
+    from ui.routes.documents import _tax_version_notice
+
+    h = await _register(client)
+    [vat] = await _saved(client, h, [{**_code("VAT"), "versions": [
+        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}])
+    r = await client.post("/docs", headers=h, json={
+        "doc_type": "invoice", "issue_date": "2026-06-15", "shipping": 10.0, "shipping_taxes": [{"code_id": vat["id"]}],
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0, "taxes": []}]})
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    assert (await _patch_doc(client, h, doc_id, "doc_taxes", [{"code_id": vat["id"]}])).status_code == 200
+    assert (await _patch_doc(client, h, doc_id, "issue_date", "2026-07-15")).status_code == 200
+    moved = await _doc(client, h, doc_id)
+    for key in ("shipping_taxes", "doc_taxes"):
+        assert [(tax["rate"], tax["version_from"]) for tax in moved[key]] == [(7.0, None)], key
+    refused = _snapshot_refusal({"taxes": [vat]}, moved, dt.date(2026, 7, 15), doc_id)
+    assert refused and "Shipping" in refused["message"] and "Document tax" in refused["message"], refused
+    text = to_xml(_tax_version_notice(moved, [vat]))
+    assert "Shipping" in text and "Document tax" in text
+
+    r = await ui({"headers": h}, "POST", f"/docs/{doc_id}/tax-versions")
+    assert r.status_code == 204, r.text
+    rebuilt = await _doc(client, h, doc_id)
+    for key in ("shipping_taxes", "doc_taxes"):
+        assert [(tax["rate"], tax["version_from"]) for tax in rebuilt[key]] == [(8.0, "2026-07-01")], key
+    assert _snapshot_refusal({"taxes": [vat]}, rebuilt, dt.date(2026, 7, 15), doc_id) is None
+    assert _tax_version_notice(rebuilt, [vat]) is None
+
+
+async def test_charge_tax_of_a_dated_first_version_is_in_force(client):
+    """A shipping tax built from a code whose first version has a start date stores that start,
+    as a line tax does, so on a day inside that version neither the snapshot refusal nor the
+    editor notice names it."""
+    from celerp.compliance.guard import _snapshot_refusal
+    from ui.routes.documents import _tax_version_notice
+
+    h = await _register(client)
+    [vat] = await _saved(client, h, [{**_code("VAT"), "versions": [
+        {"rate": 7.0, "valid_from": "2026-01-01", "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}])
+    r = await client.post("/docs", headers=h, json={
+        "doc_type": "invoice", "issue_date": "2026-03-01", "shipping": 10.0, "shipping_taxes": [{"code_id": vat["id"]}],
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0, "taxes": []}]})
+    assert r.status_code == 200, r.text
+    stored = await _doc(client, h, r.json()["id"])
+    assert [(tax["rate"], tax["version_from"]) for tax in stored["shipping_taxes"]] == [(7.0, "2026-01-01")]
+    assert _snapshot_refusal({"taxes": [vat]}, stored, dt.date(2026, 3, 1), stored["id"]) is None
+    assert _tax_version_notice(stored, [vat]) is None
+
+
 # ── V37: the line tax snapshot is built by the server from the code ────────────────
 
 _FROM_CODE = "Tax details come from the tax code VAT; change the code, or its rate in Settings > Taxes"

@@ -388,10 +388,14 @@ def tax_entries(value) -> list[dict]:
     return [tax for tax in value if isinstance(tax, dict)] if isinstance(value, list) else []
 
 
+# The tax lists a document holds beside its lines' own: the shipping's and the document's.
+CHARGE_TAX_LISTS = ("shipping_taxes", "doc_taxes")
+
+
 def doc_tax_lists(doc: dict) -> list:
     """Every tax list a document holds: each line's taxes, then the shipping and document taxes."""
     return [*(li.get("taxes") for li in doc.get("line_items") or [] if isinstance(li, dict)),
-            doc.get("shipping_taxes"), doc.get("doc_taxes")]
+            *(doc.get(key) for key in CHARGE_TAX_LISTS)]
 
 
 def doc_tax_rates(doc: dict) -> list:

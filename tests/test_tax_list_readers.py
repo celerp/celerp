@@ -1,0 +1,64 @@
+"""Every reader that decides a document's tax is on a superseded rate version reads every tax
+list the document holds (doc_tax_lists): each line, the shipping and the document taxes.
+
+Behavioural grid: holder (line, shipping, document) x side (sales, purchase) x reader (the
+pre-issue snapshot refusal and the editor's Use the rate in force notice). A tax left on the 7%
+version after the date moved past the 8% start is refused before issue and named in the editor
+wherever the document holds it; the same tax on a date inside the 7% version is neither (the
+control that keeps the grid from passing vacuously).
+"""
+import datetime as dt
+
+import pytest
+
+from celerp.tax_regimes import CHARGE_TAX_LISTS
+
+VAT = {"id": "vat", "name": "VAT", "tax_type": "both", "category": "standard",
+       "versions": [{"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}
+OLD = {"code_id": "vat", "code": "VAT", "rate": 7.0, "version_from": None}
+HOLDERS = ("line", *CHARGE_TAX_LISTS)
+SIDES = {"sales": ("invoice", "taxes"), "purchase": ("bill", "purchasing_taxes")}
+# How each reader names a holder that is not a line.
+NAMES = {"line": "Service", "shipping_taxes": "Shipping", "doc_taxes": "Document tax"}
+
+
+def _doc(holder: str, side: str, day: str) -> dict:
+    return {"id": "d1", "entity_id": "d1", "doc_type": SIDES[side][0], "status": "draft", "issue_date": day,
+            "shipping": 10.0, "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0,
+                                              "taxes": [dict(OLD)] if holder == "line" else []}],
+            **{key: [dict(OLD)] if holder == key else [] for key in CHARGE_TAX_LISTS}}
+
+
+def _guard(doc: dict, side: str, day: str) -> str:
+    from celerp.compliance.guard import _snapshot_refusal
+    refused = _snapshot_refusal({SIDES[side][1]: [VAT]}, doc, dt.date.fromisoformat(day), doc["id"])
+    return refused["message"] if refused else ""
+
+
+def _editor(doc: dict, side: str, day: str) -> str:
+    from fasthtml.common import to_xml
+
+    from ui.routes.documents import _tax_version_notice
+    notice = _tax_version_notice(doc, [VAT])
+    return to_xml(notice) if notice else ""
+
+
+READERS = {"snapshot_refusal": _guard, "editor_notice": _editor}
+
+
+@pytest.mark.parametrize("reader", READERS)
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("holder", HOLDERS)
+def test_superseded_rate_is_caught_wherever_the_document_holds_it(holder, side, reader):
+    day = "2026-07-15"
+    text = READERS[reader](_doc(holder, side, day), side, day)
+    assert text, f"{holder} tax on the superseded 7% version passes {reader}"
+    assert NAMES[holder] in text, (holder, text)
+
+
+@pytest.mark.parametrize("reader", READERS)
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("holder", HOLDERS)
+def test_rate_in_force_is_not_caught(holder, side, reader):
+    day = "2026-06-15"
+    assert not READERS[reader](_doc(holder, side, day), side, day)

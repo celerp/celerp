@@ -172,9 +172,15 @@ GUARD_CASES = {
     "startup_check": _startup_mismatch,
     "credential": _no_credential,
     "period_locked": _locked,
-    "snapshot": None,  # set up in the test: the draft's tax snapshot moves to another rate
+    # Set up in the test: a tax the draft holds on a line, its shipping or the document itself
+    # moves to another rate.
+    "snapshot": None,
+    "snapshot_shipping": None,
+    "snapshot_document": None,
     "authorization": None,
 }
+# Where each snapshot case holds the VAT code: on the line, the shipping or the document.
+SNAPSHOT_HOLDERS = {"snapshot": "line", "snapshot_shipping": "shipping_taxes", "snapshot_document": "doc_taxes"}
 
 
 @pytest.mark.parametrize("reason", list(GUARD_CASES))
@@ -183,10 +189,13 @@ async def test_pre_issue_guard_refusals(client, session, zz_modules, data_dir, m
     is claimed, no operation opens and no event is written. A period lock reachable after
     clearance is checked here, before it (BC6)."""
     auth, g, loc = await _setup(client, session, authorize=reason != "authorization")
-    if reason == "snapshot":
+    if holder := SNAPSHOT_HOLDERS.get(reason):
         c = await codes(client, auth, [code("VAT", 12.0, versions=[
             {"rate": 12.0, "valid_to": "2026-09-30"}, {"rate": 15.0, "valid_from": "2026-10-01"}])])
-        doc_id = await _draft(client, auth, loc, [line(100.0, c["VAT"]["id"])], issue_date="2026-09-30")
+        doc_id = await _draft(client, auth, loc, [line(100.0, *([c["VAT"]["id"]] if holder == "line" else []))],
+                              issue_date="2026-09-30", shipping=10.0, shipping_taxes=[])
+        if holder != "line":
+            assert (await patch_doc(client, auth, doc_id, holder, [{"code_id": c["VAT"]["id"]}])).status_code == 200
         assert (await patch_doc(client, auth, doc_id, "issue_date", "2026-10-01")).status_code == 200
     else:
         doc_id = await _draft(client, auth, loc)
@@ -196,12 +205,29 @@ async def test_pre_issue_guard_refusals(client, session, zz_modules, data_dir, m
     events = len(await _events(session, auth, doc_id))
 
     r = await post(client, auth, f"/docs/{doc_id}/finalize")
-    _refusal(r, reason)
+    _refusal(r, "snapshot" if reason in SNAPSHOT_HOLDERS else reason)
     after = await get(client, auth, doc_id)
     assert after["status"] == "draft" and after["ref_id"] == before["ref_id"]
     assert not after.get("legal_facts")
     assert await _ops(session, doc_id) == []
     assert len(await _events(session, auth, doc_id)) == events
+
+
+async def test_snapshot_digest_covers_every_tax_list(client, session, zz_modules, data_dir):
+    """[S3] The snapshot digest a governed issue freezes covers every tax list the document
+    holds: drafts with the same lines but a tax on their shipping, on the document itself or on
+    neither freeze three different digests."""
+    auth, g, loc = await _setup(client, session)
+    c = await codes(client, auth, [code("VAT", 12.0), code("Zero", 0.0, category="zero")])
+    digests = set()
+    for holder, name in ((None, None), ("shipping_taxes", "VAT"), ("doc_taxes", "Zero")):
+        doc_id = await _draft(client, auth, loc, shipping=10.0, shipping_taxes=[])
+        if holder:
+            r = await patch_doc(client, auth, doc_id, holder, [{"code_id": c[name]["id"]}])
+            assert r.status_code == 200, r.text
+        await _issue(client, auth, doc_id)
+        digests.add((await get(client, auth, doc_id))["legal_facts"]["snapshot_digest"])
+    assert len(digests) == 3, digests
 
 
 async def test_startup_check_next_step_links_settings(client, session, zz_modules, data_dir, monkeypatch):
