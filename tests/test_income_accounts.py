@@ -444,6 +444,47 @@ async def test_a_note_reverted_to_draft_and_issued_again_lands_where_it_was(clie
     assert await left() == {"4200": 25.0, "4300": 75.0}
 
 
+async def test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_account_within_its_revenue(client, session, auth):
+    """A 100, B 100. Every note posts what its account is short of the one-note target of the
+    notes standing after it (links first, the rest by the invoice's proportions within the room
+    left), never a negative credit, and posted entries are never rewritten:
+    linked A 100 -> A 100 / B 0; unlinked 50 -> B 50; the linked note voided -> A 0 / B 50;
+    unlinked 10: the target A 30 / B 30 cannot be reached without taking B's 50 back, so the 10
+    goes to A, short of its 30 (A 10 / B 50); the linked note restored joins the budget as
+    standing now (A 100 / B 60 is the target, A has 90 of room): A 90 / B 10, never A past its
+    100; the 10 back to draft returns its own A 10 (A 90 / B 60); a posted note cannot be
+    deleted; a new unlinked 10 tops A up to 100; the 50 back to draft and issued again returns
+    and retakes B's 50."""
+    before = await _revenue(session, auth)
+    doc, ids, a, _ = await _two_accounts(client, auth)
+
+    async def credited() -> tuple[float, float]:
+        revenue = await _revenue(session, auth)
+        return tuple(round(100 - (revenue[code] - before[code]), 2) for code in ("4200", "4300"))
+
+    linked = await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])],
+                           original_doc_id=doc)
+    assert await credited() == (100.0, 0.0)
+    fifty = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 50.0)], original_doc_id=doc)
+    assert await credited() == (100.0, 50.0)
+    await _void(client, auth, linked, "void")
+    assert await credited() == (0.0, 50.0)
+    ten = await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 10.0)], original_doc_id=doc)
+    assert await credited() == (10.0, 50.0)
+    await _void(client, auth, linked, "unvoid")
+    assert await credited() == (100.0, 60.0)
+    await _void(client, auth, ten, "revert-to-draft")
+    assert await credited() == (90.0, 60.0)
+    r = await client.delete(f"/docs/{ten}", headers=auth["headers"])
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_delete_posted", r.text
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 10.0)], original_doc_id=doc)
+    assert await credited() == (100.0, 60.0)
+    await _void(client, auth, fifty, "revert-to-draft")
+    assert await credited() == (100.0, 10.0)
+    await _void(client, auth, fifty, "finalize")
+    assert await credited() == (100.0, 60.0)
+
+
 async def test_f2_a_historical_note_without_a_recorded_spread_counts_by_its_entry(client, session, auth):
     """A note posted before notes recorded their spread and linked parts (its entry carries
     neither) is read from the revenue its standing entry moved per account, which stays there."""
