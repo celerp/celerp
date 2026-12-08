@@ -627,7 +627,7 @@
   "lines.revert_quantity_positive": "{name}: የሚመለሰው ብዛት ከዜሮ በላይ መሆን አለበት",
   "lines.revert_more_than_out": "{name}: ከወጡት {total} ውስጥ {qty} መመለስ አይቻልም",
   "lines.revert_part_not_memo": "{name}: በከፊል መመለስ የሚቻለው በሜሞ ውጭ ያሉ እቃዎችን ብቻ ነው፣ ይህ {status} ነው",
-  "lines.unship_goods_came_back": "{sku}: {qty} አስቀድሞ በክሬዲት ኖት ተመልሷል። መጀመሪያ ያንን መመለስ ይቀልብሱ፣ ከዚያ ሽያጩን ይመልሱ።",
+  "lines.unship_goods_came_back": "{sku}: {qty} አስቀድሞ በክሬዲት ማስታወሻ ተመልሷል። መጀመሪያ ያንን መመለስ ይቀልብሱ፣ ከዚያ ሽያጩን ይመልሱ።",
   "lines.revert_closed": "በተዘጋ መዝገብ ላይ እቃዎችን መመለስ አይቻልም፤ መጀመሪያ እንደገና ይክፈቱት።",
   "lines.shipped_elsewhere": "{went} መጀመሪያ የትዕዛዝ አፈጻጸምን ይቀልብሱ፦ በ{docs} ላይ ዕቃዎቹን እንዳለ አዘጋጅን ይጠቀሙ።",
   "lines.went_out_on": "{lines} በ{doc} ወጥቷል።",
