@@ -31,10 +31,28 @@ from celerp.tax_regimes import outdated_line_tax, side_taxes, tax_entries
 ISSUED_PASS_PREFIXES = ("doc.payment.", "doc.file_", "doc.note_")
 ISSUED_PASS = frozenset({
     "doc.sent", "doc.collection", "doc.cogs_backfill", "doc.statutory", "doc.pushed", "doc.linked", "doc.fund_changed",
-    "doc.fulfilled", "doc.partially_fulfilled", "doc.fulfillment_reversed", "doc.lines_invoiced",
+    "doc.fulfilled", "doc.partially_fulfilled", "doc.fulfillment_reversed", "doc.partially_reverted",
+    "doc.lines_invoiced",
     "doc.lines_returned", "doc.items_returned", "doc.return_received", "doc.return_undone",
 })
 _POSTING: ContextVar[bool] = ContextVar("statutory_posting", default=False)
+# The keys of a line naming the lot it ships from. A shipment of part of a lot points the
+# line at the part carved off, which keeps the lot's SKU.
+_LOT_KEYS = frozenset({"entity_id", "item_id"})
+
+
+def _only_lots_change(state: dict, data: dict | None) -> bool:
+    """Whether an update of ``state`` changes nothing but the lot its lines ship from, read
+    against the stored lines, never against what the event says they were."""
+    changed = (data or {}).get("fields_changed") or {}
+    if set(changed) != {"line_items"}:
+        return False
+    old, new = state.get("line_items") or [], changed["line_items"].get("new") or []
+
+    def issued(li: dict) -> dict:
+        return {k: v for k, v in li.items() if k not in _LOT_KEYS}
+
+    return bool(old) and len(old) == len(new) and all(issued(a) == issued(b) for a, b in zip(old, new))
 
 
 def mismatched_modules() -> list[str]:
@@ -222,8 +240,9 @@ def posting_accepted():
 
 def refuse_issued_change(state: dict | None, event_type: str, data: dict | None = None) -> None:
     """Refuse a change to a governed document while it is being sent (409, every event but
-    the statutory record) or once issued (409, all but the events ``ISSUED_PASS`` names and
-    a void the statutory operation records). The posting of an accepted issue passes."""
+    the statutory record) or once issued (409, all but the events ``ISSUED_PASS`` names, an
+    update that only moves a line to another lot, and a void the statutory operation
+    records). The posting of an accepted issue passes."""
     facts = (state or {}).get("legal_facts")
     if not facts or event_type == "doc.statutory" or _POSTING.get():
         return
@@ -232,5 +251,7 @@ def refuse_issued_change(state: dict | None, event_type: str, data: dict | None 
     if event_type in ISSUED_PASS or event_type.startswith(ISSUED_PASS_PREFIXES):
         return
     if event_type == "doc.voided" and (data or {}).get("statutory_operation_id"):
+        return
+    if event_type == "doc.updated" and _only_lots_change(state, data):
         return
     raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_issued"))
