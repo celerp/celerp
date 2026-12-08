@@ -182,6 +182,19 @@ def xero_when(value) -> datetime | None:
         return None
 
 
+def invoice_identity(invoice_id: str) -> tuple[str, str]:
+    """The state field and value a Celerp document carries for one Xero invoice, whichever
+    way it arrived: synced from Xero, pushed to it, or read from a Xero snapshot. A sync
+    that finds a document by it leaves that document as it is."""
+    return XeroConnector.imported_doc_marker, str(invoice_id)
+
+
+def contact_identity(contact_id: str) -> tuple[str, str]:
+    """The state field and value a Celerp contact carries for one Xero contact, whether a
+    sync created it or a Xero snapshot did: the key a sync finds the contact by and updates."""
+    return "idempotency_key", f"xero:contact:{contact_id}"
+
+
 class XeroConnector(ConnectorBase):
     name = "xero"
     display_name = "Xero"

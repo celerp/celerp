@@ -65,6 +65,7 @@ def _contact_record(context: SinkContext, record: CIFSourceRecord) -> CRMImportR
         data={k: v for k, v in data.items() if v is not None},
         source="migration",
         idempotency_key=context.idempotency_key(record, "created"),
+        connector_key=record.metadata.get("idempotency_key"),
     )
 
 

@@ -51,6 +51,7 @@ from celerp.services.migration_core_sink import (
 )
 from celerp.services.money import round_money, split_to_base, to_stored_float
 from celerp_docs import import_service
+from celerp_docs.doc_service import imported_invoice_markers
 from celerp_docs.import_service import DOC_CREATED
 from celerp_docs.routes import (
     DocImportRecord,
@@ -279,6 +280,8 @@ def _doc_record(
     data = {
         "doc_type": record.doc_type.value,
         "status": status,
+        # The platform record a connector knows this document by, when the source named it.
+        **{m: record.metadata[m] for m in imported_invoice_markers() if record.metadata.get(m)},
         **_conversion(context, record),
         "valid_until": record.metadata.get("valid_until"),
         "contact_id": contact_id,

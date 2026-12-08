@@ -41,6 +41,8 @@ class CRMImportRecord(BaseModel):
     idempotency_key: str
     source_ts: str | None = None
     source_revision: SourceRevision = None  # a connected company's records only
+    # The key a connector of the source finds a contact by; a contact this record creates carries it.
+    connector_key: str | None = None
 
 
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
@@ -167,7 +169,8 @@ async def import_contact_records(
                 state.update({k: c["new"] for k, c in changes.items()})
                 outcome.add(contact_id, "updated")
                 continue
-            data = {"contact_type": "customer", **incoming}
+            data = {"contact_type": "customer", **incoming,
+                    **({"idempotency_key": rec.connector_key} if rec.connector_key else {})}
             entry = await emit_event(
                 session, company_id=company_id, entity_id=rec.entity_id, entity_type="contact",
                 event_type=rec.event_type, data=data, actor_id=actor_id, location_id=None,
@@ -313,7 +316,9 @@ async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str
 
 async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
     """Create/update a CRM contact from a Xero Contact dict. Idempotency: xero:contact:{ContactID}."""
-    idem_key = f"xero:contact:{contact['ContactID']}"
+    from celerp.connectors.xero import contact_identity
+
+    _, idem_key = contact_identity(contact["ContactID"])
     phones = contact.get("Phones") or []
     phone = next(
         (p.get("PhoneNumber") for p in phones if p.get("PhoneType") == "DEFAULT" and p.get("PhoneNumber")),

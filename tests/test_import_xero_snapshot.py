@@ -3409,3 +3409,70 @@ async def test_an_empty_organisation_verifies_with_nothing_to_accept(real_engine
     run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
     _passing(run)
     assert _unevidenced_days(run) == {}
+
+
+# ── One Xero invoice is one Celerp document, whichever door brought it in ─────
+
+
+@pytest.mark.asyncio
+async def test_xero_invoice_imported_from_a_snapshot_is_the_connectors_own(
+        real_engine, connector_modules_running, monkeypatch, tmp_path, books):
+    """A company imported from a Xero snapshot that then connects Xero keeps each invoice once:
+    the connector's sync finds the imported document by its Xero id and leaves it as it is, so
+    what the customer owes is counted once, and the invoice is not offered to push back to Xero."""
+    import celerp.db
+    from celerp.connectors.upsert import list_unsynced_invoices, upsert_invoice_from_xero
+    from celerp.models.projections import Projection
+    from test_migration_e2e import _passing
+    payload = build.snapshot(books)
+    invoice = _open_sales_invoice(payload)
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    _passing(run)
+    monkeypatch.setattr(celerp.db, "SessionLocal", maker(real_engine))
+
+    async def held() -> list[dict]:
+        async with maker(real_engine)() as s:
+            docs = (await s.execute(select(Projection.state).where(
+                Projection.company_id == run.company_id, Projection.entity_type == "doc"))).scalars().all()
+        return [d for d in docs if d.get("doc_type") == "invoice" and d.get("ref_id") == invoice["InvoiceNumber"]]
+
+    before = await held()
+    assert len(before) == 1
+    assert await upsert_invoice_from_xero(str(run.company_id), invoice) == "noop"
+    assert await held() == before
+    assert Decimal(str(before[0]["amount_outstanding"])) == Decimal(str(invoice["AmountDue"]))
+    assert await list_unsynced_invoices(str(run.company_id), platform="xero") == []
+
+
+@pytest.mark.asyncio
+async def test_xero_contact_imported_from_a_snapshot_is_the_connectors_own(
+        real_engine, connector_modules_running, monkeypatch, tmp_path, books):
+    """A company imported from a Xero snapshot that then connects Xero keeps each contact once:
+    the connector's sync finds the imported contact by its Xero id and updates it, keeping what
+    the import knew of it, and adds no second contact of the same name."""
+    import celerp.db
+    from celerp.connectors.upsert import upsert_contact_from_xero
+    from celerp.models.projections import Projection
+    from test_migration_e2e import _passing
+    payload = build.snapshot(books)
+    wanted = _open_sales_invoice(payload)["Contact"]["ContactID"]
+    contact = next(r for p in payload["pages"]["Contacts"] for r in p["body"]["Contacts"]
+                   if r["ContactID"] == wanted)
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    _passing(run)
+    monkeypatch.setattr(celerp.db, "SessionLocal", maker(real_engine))
+
+    async def held() -> list[dict]:
+        async with maker(real_engine)() as s:
+            return list((await s.execute(select(Projection.state).where(
+                Projection.company_id == run.company_id, Projection.entity_type == "contact"))).scalars().all())
+
+    before = await held()
+    mine = [c for c in before if c["name"] == contact["Name"]]
+    assert len(mine) == 1
+    assert await upsert_contact_from_xero(str(run.company_id), contact) == "updated"
+    after = await held()
+    assert len(after) == len(before)
+    (now,) = [c for c in after if c["name"] == contact["Name"]]
+    assert now["contact_type"] == mine[0]["contact_type"]
+    assert now["attributes"]["xero_id"] == wanted

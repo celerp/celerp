@@ -81,7 +81,8 @@ def _accounts(ledger: Ledger, src: Source) -> list[CIFAccount]:
 
 def _contacts(book: Book, src: Source) -> list[CIFContact]:
     return [CIFContact(**src("Contact", c.name), name=c.name, roles=sorted(c.roles), email=c.email, phone=c.phone,
-                       address=c.address, tax_id=c.tax_id, currency=c.currency)
+                       address=c.address, tax_id=c.tax_id, currency=c.currency,
+                       metadata=dict([c.identity]) if c.identity else {})
             for c in sorted(book.contacts.values(), key=lambda c: c.name)]
 
 
@@ -124,6 +125,8 @@ def _document(book: Book, ledger: Ledger, doc: Document, src: Source) -> CIFDocu
         metadata["applications"] = {key: str(amount) for key, amount in doc.applications.items()}
     if doc.withheld:
         metadata["withheld"] = {account: str(amount) for account, amount in doc.withheld.items()}
+    if doc.identity:
+        metadata.update([doc.identity])
     lines = [CIFLineItem(item_external_id=ln.item, description=ln.description or None,
                          account_external_id=ln.account,
                          taxes=[CIFLineTax(tax_code_external_id=x.code,

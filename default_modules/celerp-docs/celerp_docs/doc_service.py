@@ -96,7 +96,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
         return await _emit_doc(session, company_id, data, idem_key, operation=operation, origin=None)
 
 
-def _imported_invoice_markers() -> tuple[str, ...]:
+def imported_invoice_markers() -> tuple[str, ...]:
     """The state keys naming the platform record an imported invoice came from."""
     from celerp.connectors import all_connectors
 
@@ -137,7 +137,7 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
                 Projection.state["doc_type"].as_string() == "invoice",
             )
         )).scalars().all()
-    markers = _imported_invoice_markers()
+    markers = imported_invoice_markers()
     return [
         _invoice_for_push(r.entity_id, st)
         for r in rows
@@ -167,7 +167,7 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
     return {
         **_invoice_for_push(row.entity_id, state),
         "pushed_id": state.get(f"{platform}_invoice_id"),
-        "imported": any(state.get(m) for m in _imported_invoice_markers()),
+        "imported": any(state.get(m) for m in imported_invoice_markers()),
     }
 
 
@@ -1326,9 +1326,11 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
       Invoice.Total           -> total
       Invoice.AmountDue       -> amount_outstanding
     """
+    from celerp.connectors.xero import invoice_identity
     from celerp.db import SessionLocal
 
     idem_key = f"xero:invoice:{invoice['InvoiceID']}"
+    identity = invoice_identity(invoice["InvoiceID"])
 
     async with SessionLocal() as session:
         ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
@@ -1358,11 +1360,11 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
             "amount_outstanding": amount_due,
             "currency": currency,
             "conversion_rate": _source_rate(invoice.get("CurrencyRate"), invert=True),
-            "xero_invoice_id": str(invoice["InvoiceID"]),
+            **dict([identity]),
         }
         # An invoice Celerp pushed carries this id already; the import leaves it as is.
         return await _emit_doc(
             session, company_id, data, idem_key,
-            external_identity=("xero_invoice_id", str(invoice["InvoiceID"])), operation=operation,
+            external_identity=identity, operation=operation,
             origin="accounting_system", platform="xero",
         )

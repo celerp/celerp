@@ -397,12 +397,15 @@ def _tax_rates(book: Book, snapshot: dict) -> dict[str, str]:
 
 
 def _contacts(book: Book, snapshot: dict) -> dict[str, str]:
-    """Contacts; returns the name by ContactID."""
+    """Contacts; returns the name by ContactID. Each carries the identity the Xero connector
+    knows it by, so a later sync updates it and adds no second contact."""
+    from celerp.connectors.xero import contact_identity  # the connectors load the importers
     names = {}
     for row in _Records(snapshot, "Contacts"):
         name = row.text("Name") or row.id("ContactID")
         contact = Contact(name, email=row.text("EmailAddress") or None, tax_id=row.text("TaxNumber") or None,
-                          currency=row.text("DefaultCurrency").upper() or None)
+                          currency=row.text("DefaultCurrency").upper() or None,
+                          identity=contact_identity(row.id("ContactID")))
         if row.get("IsCustomer") is True:
             contact.roles.add("customer")
         if row.get("IsSupplier") is True:
@@ -465,7 +468,9 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                taxes: dict[str, str]) -> dict[str, tuple[Document, _Row]]:
     """Invoices, bills and credit notes; returns each carried document, with the record it was
     read from, by its Xero id. Each is keyed by its typed Xero id (document_key), never by its
-    number, which Xero lets two documents share or leave out."""
+    number, which Xero lets two documents share or leave out. An invoice or bill also carries
+    the identity the Xero connector knows it by, so a later sync finds it and books nothing twice."""
+    from celerp.connectors.xero import invoice_identity  # the connectors load the importers
     rows = []
     for resource, id_field, number_field in (("Invoices", "InvoiceID", "InvoiceNumber"),
                                              ("CreditNotes", "CreditNoteID", "CreditNoteNumber")):
@@ -512,7 +517,8 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
             key=key, number=number, doc_type=doc_type, source_type=row.text("Type"), contact=contact,
             reference=row.text("Reference"), date=row.date("Date"), due=row.date("DueDate", optional=True),
             currency=row.text("CurrencyCode").upper() or book.base, status=status, lines=lines, total=total,
-            tax_total=row.amount("TotalTax", optional=True), paid=total - due, amount_due=due, file=resource)
+            tax_total=row.amount("TotalTax", optional=True), paid=total - due, amount_due=due, file=resource,
+            identity=invoice_identity(xero_id) if resource == "Invoices" else None)
         book.documents[key] = doc
         book.contact(contact).roles.add("customer" if sales else "supplier")
         by_id[xero_id] = doc, row

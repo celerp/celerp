@@ -65,6 +65,7 @@ class Contact:
     tax_id: str | None = None
     currency: str | None = None
     listed: bool = True                         # False: named by a record, absent from the contact list
+    identity: tuple[str, str] | None = None     # as Document.identity
 
 
 @dataclass
@@ -147,6 +148,9 @@ class Document:
     # Tax account -> amount (document currency) the customer kept back as tax withheld:
     # part of the total, settled from that account.
     withheld: dict[str, Decimal] = field(default_factory=dict)
+    # The state field and value a connector of the source finds this record by, when the
+    # source gave its own id for it.
+    identity: tuple[str, str] | None = None
 
     @property
     def withheld_total(self) -> Decimal:
