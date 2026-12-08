@@ -143,11 +143,13 @@ markers = [
     "real_packs: checks against the real country packs, which a build fetches first (scripts/l10n_packs.py fetch). CI runs these in the l10n-golden workflow.",
 ]
 
-# NOTE: do NOT set [tool.coverage.run] core = "sysmon" here. The sys.monitoring
-# core is more accurate for async ASGI handlers, but it breaks the connector
-# tests' respx/AsyncMock interception under coverage (the legacy C tracer is
-# required for this suite). Async-handler coverage is therefore under-reported
-# by the default tracer — verify those paths by functional test review.
+[tool.coverage.run]
+# NOTE: do NOT set core = "sysmon" here: it breaks the connector tests' respx/AsyncMock
+# interception under coverage (the legacy C tracer is required for this suite).
+# SQLAlchemy's async engine runs each database call in a greenlet. Without "greenlet" the
+# tracer loses the coroutine at its first awaited query: the lines after it go unrecorded
+# and lines of other files are recorded in their place.
+concurrency = ["thread", "greenlet"]
 
 [tool.setuptools]
 include-package-data = false
