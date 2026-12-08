@@ -259,6 +259,7 @@ _SCHEDULES = DEPENDENT + "celerp_accounting.recognition:dependents"
 
 FUND_COPIES: dict[str, str] = {
     "celerp.events.engine:emit_event": OWN_CHOICE,
+    "celerp.services.auto_je:_credit_note_lines": JOURNAL_LINE,
     "celerp.services.auto_je:create_for_bill_conversion": JOURNAL_LINE,
     "celerp.services.auto_je:create_for_doc_payment": SETTLED,
     "celerp.services.journal_accounts:fund_legs": JOURNAL_LINE,

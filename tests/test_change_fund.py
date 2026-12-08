@@ -21,7 +21,7 @@ from sqlalchemy import select
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 import bank_statement_helpers as B
-from income_books import _issued_import, _item, _line, _standing
+from income_books import _issued, _issued_import, _item, _line, _standing
 from test_copied_lines_precision import _stored_before
 from test_fund_movement_posting import _held, _set_role
 from test_fund_movements import _emit, _setup
@@ -190,6 +190,12 @@ async def test_change_fund_refusals_isolated(client, session, auth):
     r = await _change_doc(client, session, auth, paid, document="unrestricted")
     assert r.status_code == 422 and _key(r) == "posting.fund.change_settled", r.text
     assert (await _state(session, auth, f"je:auto:{paid}:fin"))["status"] == "posted"
+    # Settled: a credit note credits it (its revenue taken back on the invoice's cells), not applied.
+    credited = await _outside_invoice(client, auth, f["R"])
+    await _issued(client, auth, "credit_note", [_line(None, "Goodwill", 30)], original_doc_id=credited)
+    r = await _change_doc(client, session, auth, credited, document="unrestricted")
+    assert r.status_code == 422 and _key(r) == "posting.fund.change_settled", r.text
+    assert (await _state(session, auth, f"je:auto:{credited}:fin"))["status"] == "posted"
 
     # Closed period of the entry.
     lock = await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": "2026-01-31"})
