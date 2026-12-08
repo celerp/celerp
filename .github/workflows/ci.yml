@@ -433,6 +433,21 @@ jobs:
           tests/test_embedded_pg_integration.py tests/test_default_modules_boot.py tests/test_backup_dump_script.py
           tests/test_win_restricted_launch.py tests/test_embedded_pg_ledger_lookup_plan.py
           --noconftest -o addopts="" -p no:cacheprovider --timeout=300 -q
+      # Staging an uploaded spreadsheet on this platform's Python (the Windows app bundles
+      # 3.12, which lacks POSIX-only calls such as os.fchmod, and writes text with its own
+      # line ends): write, read, edit and clean up a stage in a temporary folder. They never
+      # open the database the test helpers name; the import pages run in the shards and in
+      # the packaged app's boot smoke (smoke_records.py import-csv).
+      - name: Run import staging tests
+        env:
+          ALLOW_INSECURE_JWT: "true"
+          DATABASE_URL: postgresql+asyncpg://unused:unused@127.0.0.1:1/unused
+        run: >
+          pytest tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_is_written_where_python_has_no_fchmod
+          tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_stores_exactly_the_bytes_it_was_given_on_windows_too
+          tests/test_import_stage_invariants.py::TestStageCleanup::test_orphan_csv_is_cleaned_after_ttl
+          tests/test_import_stage_invariants.py::TestStageCleanup::test_orphan_meta_is_cleaned_after_ttl
+          --noconftest -o addopts="" -p no:cacheprovider --timeout=300 -q
 
   # Electron unit tests (incl. the L0 packaged-requires gate). Nothing ran these in
   # CI before; they catch the "require added, build.files not updated" class (v1.2.6)
