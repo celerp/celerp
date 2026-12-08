@@ -32998,5 +32998,15 @@
     "tests/test_credit_and_return_bounds.py::test_a_lot_holding_nothing_comes_back_at_its_unit_cost": 2.403598129749298,
     "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[by-lot]": 0.8435031049884856,
     "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[by-sku]": 0.8069693339057267,
-    "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[one-note]": 0.7476198107469827
+    "tests/test_credit_and_return_bounds.py::test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked[one-note]": 0.7476198107469827,
+    "tests/test_credit_and_return_bounds.py::test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booked[rest-one-by-one]": 2.5889254771173,
+    "tests/test_credit_and_return_bounds.py::test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booked[rest-together]": 1.1791403922252357,
+    "tests/test_credit_and_return_bounds.py::test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booked[undone]": 1.2235435307957232,
+    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another[invoice-by-lot]": 0.9115596092306077,
+    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another[invoice-by-sku]": 0.8405999660026282,
+    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another[no-invoice-by-lot]": 0.9552007680758834,
+    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another[no-invoice-by-sku]": 0.872364501003176,
+    "tests/test_credit_and_return_bounds.py::test_lots_of_one_sku_taken_back_on_credit_notes_with_no_invoice_each_come_back_once": 1.322923291940242,
+    "tests/test_supplier_return_settles_bill.py::test_goods_sent_back_on_a_bill_that_charged_nothing_take_nothing_off_payables[False]": 0.7861050260253251,
+    "tests/test_supplier_return_settles_bill.py::test_goods_sent_back_on_a_bill_that_charged_nothing_take_nothing_off_payables[True]": 0.4133651270531118
 }
