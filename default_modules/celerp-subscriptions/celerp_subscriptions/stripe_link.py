@@ -219,12 +219,24 @@ def overlap(until: date, ends: date | None, today: date) -> str:
     return "ahead" if today < until else "both"
 
 
-async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> tuple[str, str | None]:
+# The notice while Stripe and Celerp both bill an agreement (Stripe ahead of the day Celerp bills
+# from, or past it), by whether Keep billing in Stripe is admitted; and the one for Stripe's own
+# end, by whether it falls inside a billing period.
+_BOTH_BILL = {("ahead", False): "subscriptions.stripe_notice_ahead",
+              ("ahead", True): "subscriptions.stripe_notice_ahead_keep",
+              ("both", False): "subscriptions.stripe_notice_both",
+              ("both", True): "subscriptions.stripe_notice_both_keep"}
+_STRIPE_ENDS = {True: "subscriptions.stripe_notice_cancel_inside", False: "subscriptions.stripe_notice_stops"}
+
+
+async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> tuple[str, dict | None]:
     """The sync's notice for an agreement Celerp took over (billing.ownership), from its overlap
     state, naming only steps that work in it: Keep billing in Stripe while the hand-back is
     admitted (takeover.hand_back_refusal), and the Stripe change that leaves one side billing.
     Stripe having billed past the day and stopped is recorded once as ``stripe_ended`` and said
-    with that write only. Returns (outcome, notice)."""
+    with that write only. Returns (outcome, notice), the notice a keyed refusal the connector
+    card reads in the reader's language."""
+    from celerp.accounting_roles import catalog_refusal
     from celerp_subscriptions.takeover import hand_back_refusal
 
     state = row.state
@@ -234,8 +246,7 @@ async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> 
         case "clean":
             return "noop", None
         case "gap":
-            return "noop", (f"Stripe's billing of agreement {label} ends on {ends}, before Celerp bills it from "
-                            f"{until}, so nobody bills it between those days.")
+            return "noop", catalog_refusal("subscriptions.stripe_notice_gap", label=label, ends=ends, until=until)
         case "ended":
             before = row.version
             await write_agreement(session, cid, row.entity_id, {"stripe_ended": ends.isoformat()}, None)
@@ -243,21 +254,17 @@ async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> 
             await session.refresh(row)
             if row.version == before:
                 return "noop", None
-            return "updated", (f"Stripe billed agreement {label} from {until} to {ends}, while Celerp billed it "
-                               f"from {until}. Check for a double charge in that time.")
+            return "updated", catalog_refusal("subscriptions.stripe_notice_ended", label=label, ends=ends, until=until)
         case "ahead":
-            said = f"Stripe bills agreement {label} after {until}, the day Celerp bills it from, so both would bill it."
-            stripe_step = f"set the subscription to end on {until} in Stripe"
+            both = "ahead"
         case _:
-            said = f"Stripe has billed agreement {label} since {until}, the day Celerp bills it from, so both bill it."
-            stripe_step = "cancel the subscription in Stripe, then check for a double charge"
-    steps = ["use Keep billing in Stripe"] if await hand_back_refusal(session, cid, state) is None else []
-    step = ", or ".join([*steps, stripe_step])
-    return "noop", f"{said} To have one side bill it, {step}."
+            both = "both"
+    keep = await hand_back_refusal(session, cid, state) is None
+    return "noop", catalog_refusal(_BOTH_BILL[both, keep], label=label, until=until)
 
 
 async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
-                  today: date) -> tuple[str, str | None]:
+                  today: date) -> tuple[str, dict | None]:
     """Keep an imported agreement in step with its Stripe subscription while Stripe bills it:
     its status, its lines when Stripe charges other prices or quantities (``terms``,
     stripe_terms), and the last period a Stripe end keeps, with a notice (a cancel inside a period
@@ -265,7 +272,9 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
     schedule or currency Stripe changed is not followed: taking the billing over refuses it. Once
     Celerp bills it (billing.ownership), only the notice of who bills it (_overlap_notice); while
     a change of who bills is moving, nothing (its settling reads Stripe itself, settle_moving).
-    Returns (outcome, notice)."""
+    Returns (outcome, notice), the notice a keyed refusal."""
+    from celerp.accounting_roles import catalog_refusal
+
     state = row.state or {}
     label = state.get("ref_id") or row.entity_id
     owner = ownership(state).owner
@@ -277,11 +286,8 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
     last, notice = None, None
     if ends is not None and sub.get("status") != "canceled":
         last = schedule.current(ends - timedelta(days=1))
-        if schedule.start(schedule.current(ends)) != ends:
-            notice = f"Stripe cancels agreement {label} on {ends.isoformat()}, inside a billing period."
-        else:
-            notice = (f"Stripe stops billing agreement {label} on {ends.isoformat()} and Celerp does not "
-                      f"bill it after that day. To keep billing it, use Bill from Celerp instead.")
+        inside = schedule.start(schedule.current(ends)) != ends
+        notice = catalog_refusal(_STRIPE_ENDS[inside], label=label, ends=ends)
     changes = {"status": _status(sub), "cancel_at_period_end": last}
     if terms_differ(state, terms) == "lines":
         from celerp.services.money import to_stored_float

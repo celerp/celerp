@@ -11,6 +11,7 @@ everything on the Celerp side runs for real on the database."""
 from __future__ import annotations
 
 import html
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -1720,7 +1721,11 @@ async def test_stripe_payment_import_waits_for_a_system_recovery(stripe_company,
         co.relay.adopt_answer["pi_wait"] = httpx.Response(409, json={"detail": {"code": code, "message": code}})
     failed = await sync(co)
     assert not failed.ok and failed.attention is None, (failed.errors, failed.attention)
-    assert failed.errors == ["Stripe payments wait until Celerp Connect confirms a System Recovery restore."]
+    from ui.i18n import language
+    [line] = failed.errors
+    assert json.loads(line)["message_key"] == "connectors.stripe_paused", line
+    with language("de"):
+        assert "System Recovery" in reason_text({"reason": line}) != json.loads(line)["message"]
     assert [a["object_id"] for a in co.relay.adopted] == ([] if paused_by == "local_restore" else ["pi_wait"])
     monkeypatch.setattr("celerp.connectors.stripe.checkout_generation", payments.checkout_generation)
     co.relay.adopt_answer.pop("pi_wait", None)

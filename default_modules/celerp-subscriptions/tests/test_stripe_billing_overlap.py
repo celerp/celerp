@@ -29,6 +29,7 @@ from test_stripe_subscriptions import (  # noqa: E402,F401
 pytestmark = pytest.mark.asyncio
 
 UNTIL = "2026-04-01"
+UNTIL_READ = "1 Apr 2026"  # the day as a notice says it to an English reader
 HAND_BACK = "Keep billing in Stripe"
 
 
@@ -78,7 +79,7 @@ async def test_stripe_ending_first_names_the_gap_and_no_step(stripe_company, sub
     for day in ("2026-03-16", "2026-04-10"):
         _on_day(monkeypatch, day)
         [n] = await _notices(co, ref)
-        assert "2026-03-20" in n and UNTIL in n and "nobody bills it" in n, n
+        assert "20 Mar 2026" in n and UNTIL_READ in n and "nobody bills it" in n, n
         assert HAND_BACK not in n and "in Stripe" not in n, n
 
 
@@ -95,7 +96,7 @@ async def test_stripe_billing_past_the_day_before_it_names_steps_that_work(
     _on_day(monkeypatch, "2026-03-16")
     _stripe(co, cancel_at_period_end=False)
     [n] = await _notices(co, ref)
-    assert f"after {UNTIL}" in n and f"set the subscription to end on {UNTIL} in Stripe" in n, n
+    assert f"after {UNTIL_READ}" in n and f"set the subscription to end on {UNTIL_READ} in Stripe" in n, n
     await _check(co, eid, [n])
     assert await _hand_back_admitted(co, eid) is not celerp_billed
     _stripe(co, cancel_at=epoch(f"{UNTIL}T00:00:00"))
@@ -109,7 +110,7 @@ async def test_stripe_still_billing_after_the_day_names_only_cancelling_in_strip
     _on_day(monkeypatch, "2026-04-10")
     co.relay.change("customer.subscription.updated", subscription(period=APRIL))
     [n] = await _notices(co, ref)
-    assert f"since {UNTIL}" in n and "cancel the subscription in Stripe" in n and "double charge" in n, n
+    assert f"since {UNTIL_READ}" in n and "cancel the subscription in Stripe" in n and "double charge" in n, n
     assert "end on" not in n, n
     await _check(co, eid, [n])
     assert not await _hand_back_admitted(co, eid)
@@ -117,7 +118,7 @@ async def test_stripe_still_billing_after_the_day_names_only_cancelling_in_strip
     t = epoch("2026-04-10T12:00:00")
     _stripe(co, status="canceled", ended_at=t, canceled_at=t)
     [n] = await _notices(co, ref)
-    assert "cancel the subscription" not in n and "from 2026-04-01 to 2026-04-10" in n, n
+    assert "cancel the subscription" not in n and f"from {UNTIL_READ} to 10 Apr 2026" in n, n
 
 
 async def test_stripe_billing_past_the_day_then_stopping_is_said_once(stripe_company, subscriptions_running,
@@ -133,7 +134,7 @@ async def test_stripe_billing_past_the_day_then_stopping_is_said_once(stripe_com
     co.relay.change("customer.subscription.deleted", {
         **subscription(period=APRIL), "status": "canceled", "ended_at": t, "canceled_at": t})
     [n] = await _notices(co, ref)
-    assert "keeps billing" not in n and "from 2026-04-01 to 2026-04-10" in n and "double charge" in n, n
+    assert "keeps billing" not in n and f"from {UNTIL_READ} to 10 Apr 2026" in n and "double charge" in n, n
     assert HAND_BACK not in n and "cancel the subscription" not in n and "end on" not in n, n
     await _check(co, eid, [n])
     ag = await agreement_of(co, "sub_1")
@@ -141,3 +142,22 @@ async def test_stripe_billing_past_the_day_then_stopping_is_said_once(stripe_com
     for day in ("2026-04-10", "2026-04-20"):
         _on_day(monkeypatch, day)
         assert await _notices(co, ref) == []
+
+
+@pytest.mark.parametrize("lang", ["de", "th"])
+async def test_an_overlap_notice_reads_in_the_reader_s_language(stripe_company, subscriptions_running,
+                                                               monkeypatch, lang):
+    """The notice is kept as a keyed refusal with its agreement and days, so the connector card
+    says it, and the step it names, in the reader's language."""
+    from ui.i18n import language, refusal_text
+    co = stripe_company
+    _eid, ref = await _taken_over(co, monkeypatch)
+    _on_day(monkeypatch, "2026-04-10")
+    co.relay.change("customer.subscription.updated", subscription(period=APRIL))
+    result = await sync(co, "subscriptions")
+    [reason] = [a["reason"] for a in result.attention if ref in reason_text(a)]
+    assert reason["message_key"] == "subscriptions.stripe_notice_both"
+    assert reason["params"] == {"label": ref, "until": UNTIL}
+    with language(lang):
+        said = refusal_text(reason)
+    assert ref in said and said != reason_text({"reason": reason}) and "{" not in said, said

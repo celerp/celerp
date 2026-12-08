@@ -401,8 +401,7 @@ async def test_stripe_cancel_date_inside_a_period_keeps_that_period(stripe_compa
     _on_day(monkeypatch, "2026-03-16")
     result = await sync(co, "subscriptions")
     assert result.ok, reasons(result)
-    assert any(f"Stripe cancels agreement {ag['ref_id']} on 2026-04-15, inside a billing period." in str(a)
-               for a in result.attention), result.attention
+    assert f"Stripe cancels agreement {ag['ref_id']} on 15 Apr 2026, inside a billing period." in reasons(result)
     assert (await agreement_of(co, "sub_1"))["cancel_at_period_end"] is not None
 
 
@@ -966,13 +965,12 @@ async def test_stripe_billing_resumed_in_stripe_after_a_takeover_is_listed(strip
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
-    assert not [a for a in (await sync(co, "subscriptions")).attention if "both would bill it" in str(a)]
+    assert not [a for a in (await sync(co, "subscriptions")).attention if "both would bill it" in reason_text(a)]
     co.relay.change("customer.subscription.updated", {**co.relay.objects["sub_1"], "cancel_at_period_end": False})
     result = await sync(co, "subscriptions")
     ag = await agreement_of(co, "sub_1")
     assert _until(ag) == "2026-04-01"
-    assert any(f"Stripe bills agreement {ag['ref_id']} after 2026-04-01" in str(a)
-               for a in result.attention), reasons(result)
+    assert any(f"Stripe bills agreement {ag['ref_id']} after 1 Apr 2026" in line for line in reasons(result))
 
 
 async def test_a_retry_after_an_undone_takeover_is_refused_and_the_page_offers_a_new_preview(

@@ -87,6 +87,19 @@ async def _listed_topup(co, monkeypatch):
     return bank, e
 
 
+async def test_a_listed_move_says_accounting_is_off_while_it_is_and_is_judged_again_after(
+        stripe_company, accounting_running, monkeypatch):
+    from test_helpers import mark_not_running
+    co = stripe_company
+    _bank, listed = await _listed_topup(co, monkeypatch)
+    with monkeypatch.context() as mp:
+        mark_not_running(mp, "celerp-accounting")
+        off = await _entry(co)
+    assert off is not None and off["reason"]["message_key"] == "connectors.stripe_accounting_off", off
+    assert off["missing"] == listed["missing"] == 9000
+    assert await _entry(co) == listed
+
+
 @pytest.mark.parametrize("move", MOVES)
 @pytest.mark.parametrize("state", STATES)
 async def test_a_mark_moves_with_the_books_and_a_void_of_its_hand_entry_lists_the_move_again(

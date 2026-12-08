@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 
 import celerp.connectors.upsert as _upsert
-from celerp.accounting_roles import Refused, catalog_refusal, refusal, refusal_detail
+from celerp.accounting_roles import KeyedRefusal, Refused, catalog_refusal, refusal, refusal_detail
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -293,7 +293,6 @@ async def _paid_from(company_id: str, orders_from: datetime | None) -> datetime 
         return await settled_from(session, company_id, orders_from)
 
 
-_PAUSED = "Stripe payments wait until Celerp Connect confirms a System Recovery restore."
 # The relay refusals (adopt, the subscription write) that mean the installation's payments are paused for a restore.
 _PAUSED_CODES = frozenset({"recovery_pending", "generation_stale"})
 
@@ -302,7 +301,8 @@ def _failed(result: SyncResult, exc: httpx.HTTPError | CheckoutPaused) -> SyncRe
     """A relay or Stripe failure, or payments paused for a System Recovery restore, fails
     the run. It produced no attention list (None), so the last run's list stands and is
     retried by the next run."""
-    result.errors = [_PAUSED if isinstance(exc, CheckoutPaused) else f"Stripe API error: {exc}"]
+    result.errors = [stored_line(KeyedRefusal("connectors.stripe_paused"), "stripe")
+                     if isinstance(exc, CheckoutPaused) else f"Stripe API error: {exc}"]
     result.attention = None
     return result
 
