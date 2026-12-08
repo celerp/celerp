@@ -1226,3 +1226,40 @@ async def test_every_stripe_delivery_in_a_company_with_funds_takes_the_fund_lock
         assert await receive_dispute(_dispute(co, state, outcome=outcome)) is True
     assert await receive_release({**_split(co), "released_at": "2026-03-07T10:00:00+00:00"}) is True
     assert await receive_payment(_split(co)) is True
+
+
+async def test_a_reversal_the_invoice_a_person_recorded_the_payment_on_refuses_is_delivered_again(
+        stripe_company, monkeypatch):
+    """A person of another company records the whole payment on an invoice there. Its refund
+    naming no invoice arrives under a period lock and is kept; the person applies it to that
+    invoice. Stripe's reversal, refused by a period lock, is not acknowledged; delivered again
+    once the lock is cleared it takes the refund back, once."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    assert await receive_payment(_split(co)) is True
+    lock = SimpleNamespace(api=co.api, headers=other.headers)
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    await _period_lock(lock, "2099-12-31")
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    await _period_lock(lock, None)
+    assert await _outstanding(co, other) == 70.0
+    r = await co.api.post("/payments/unmatched/refunds/apply", headers=other.headers,
+                          json={"refund_id": "re_open", "cycle": 1, "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    assert await _outstanding(co, other) == 170.0
+
+    await _period_lock(lock, "2099-12-31")
+    assert await receive_refund(_reversal(co)) is False
+    assert await _outstanding(co, other) == 170.0
+    await _period_lock(lock, None)
+
+    assert await receive_refund(_reversal(co)) is True
+    assert await receive_refund(_reversal(co)) is True
+    assert await _outstanding(co, other) == 70.0
+    assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
