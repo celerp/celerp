@@ -400,15 +400,14 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
             own.setdefault(numbers[0], []).append(line["account"] in stock)
     stock_lines = {n for n, flags in own.items() if all(flags)}
     copied = await _copied_legs(session, company_id, data, entries)
-    back = {(line["account"], line.get("fund_id") or None) for line, _ in legs} & taken_back
-    back_funds = {fund for _, fund in back}
+    back_funds = {fund for _, fund in taken_back}
     uncovered: set[int] = set()
     blocked = False
     for i, (line, numbers) in enumerate(legs):
-        if line["account"] in stock or i in copied:
+        account, fund = line["account"], line.get("fund_id") or None
+        if account in stock or i in copied:
             continue
-        fund = line.get("fund_id") or None
-        if (line["account"], fund) in back or (fund in back_funds and line_has_role(settings, line, R.RECEIVABLE)):
+        if (account, fund) in taken_back or (fund in back_funds and line_has_role(settings, line, R.RECEIVABLE)):
             continue
         if not numbers:
             blocked |= document is _ABSENT or _fund_of(document) != fund

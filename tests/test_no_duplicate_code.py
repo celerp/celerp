@@ -1669,7 +1669,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::_relieved_account x2',
            'celerp/services/auto_je.py::_revenue_credited',
            'celerp/services/auto_je.py::_revenue_line',
-           'celerp/services/auto_je.py::_revenue_sold_on x6',
+           'celerp/services/auto_je.py::_revenue_sold_on x4',
            'celerp/services/auto_je.py::_reversal_template x2',
            'celerp/services/auto_je.py::_standing_cogs x2',
            'celerp/services/auto_je.py::book_opening_inventory x2',
