@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from company_backup_support import _data_dir, read, released_backup, restore_as_new, work_in  # noqa: F401
+from company_backup_support import _data_dir, download, read, released_backup, restore_as_new, work_in  # noqa: F401
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from stripe_connector_support import doc_of, stripe_company, stripe_relay  # noqa: F401
 from test_split_payment_import import _apply, _refund, _reset, _second_company, _split, _two_open_invoices
@@ -160,3 +160,27 @@ async def test_a_copy_restored_while_the_original_stands_leaves_a_payment_put_ba
     await restore_as_new(co, data)
 
     assert (await _links(co))[0] == (None, None)
+
+
+async def test_two_copies_restored_as_new_companies_hand_what_a_person_allocated_to_the_oldest_once_the_original_is_reset(
+        stripe_company, _data_dir, monkeypatch):
+    """Two backups restored as new companies hold the payment and the refund on invoices of
+    the same numbers. Once the
+    original is reset they follow the copy restored first, and only that copy's invoices
+    change when they are recorded and applied again."""
+    co = stripe_company
+    await _held_by_a_person(co)
+    older, newer = await released_backup(co), await download(co.api, co.tok)
+    first = await restore_as_new(co, older)
+    second = await restore_as_new(co, newer)
+
+    await _reset(co, monkeypatch)
+
+    assert await _links(co) == _linked_to(first)
+    await work_in(co, first)
+    await _held_twice_is_once(co)
+    await work_in(co, second)
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_split:balance", "entity_id": IN_B})
+    assert r.status_code >= 400, r.text  # recorded where the first copy holds it, not here too
+    assert await _links(co) == _linked_to(first)
