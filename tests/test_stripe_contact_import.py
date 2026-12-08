@@ -106,3 +106,21 @@ async def test_a_stripe_record_names_the_live_contact_and_never_writes_onto_a_me
     result, named = await _bill(co, door)
     assert named == added, (named, reasons(result))
     assert (await _contacts(co))[CID] == before[CID]
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "id-only"])
+async def test_a_stripe_customer_met_again_unchanged_writes_nothing(stripe_company, named):
+    """The second time Stripe gives the same customer the contact is as it was and the ledger
+    holds no new event, for a customer with a name and for one Stripe knows by id only."""
+    from celerp_contacts.services import upsert_contact_from_stripe
+
+    co = stripe_company
+    await turned_on(co)
+    assert (await sync(co, "orders")).ok  # binds the company to its Stripe account
+    cust = customer() if named else {"id": "cus_1", "object": "customer"}
+    assert await upsert_contact_from_stripe(co.cid, cust, {}) == ("created", CID)
+    first, n = (await _contacts(co))[CID], await _events(co, CID)
+    assert first["contact_type"] == "customer" and first["name"] == ("Buyer Co" if named else "stripe:cus_1")
+
+    assert await upsert_contact_from_stripe(co.cid, cust, {}) == ("noop", CID)
+    assert (await _contacts(co))[CID] == first and await _events(co, CID) == n

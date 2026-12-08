@@ -260,28 +260,34 @@ async def _contact_states(session, company_id, idem_key: str) -> dict:
     return states
 
 
-async def _emit_contact(company_id: str, idem_key: str, data: dict) -> tuple[str, str]:
+async def _emit_contact(company_id: str, idem_key: str, data: dict,
+                        on_create: dict | None = None) -> tuple[str, str]:
     """Shared contact create-or-update of a platform's record, as (outcome, entity_id): drop
     None fields, then upsert (content-based dedup, resolved to the contact's stable idem_key);
-    outcome "created", "updated" or "noop". A contact a person merged into another is followed
+    outcome "created", "updated" or "noop". ``on_create`` holds what only a new contact is
+    given (connector_upsert), so the same record met again is the same content. A contact a person merged into another is followed
     (live_successor): the change lands on the contact they kept, its attributes kept beside the
     platform's, through the contact import's own writer. One they deleted refuses the record."""
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
 
     data = {k: v for k, v in data.items() if v is not None}
-    try:
-        require_contact_write_fields(data)
-        require_contact_fields(data)
-    except HTTPException as exc:
-        raise ValueError(failure_reason(exc)) from None
     async with SessionLocal() as session:
         states = await _contact_states(session, company_id, idem_key)
         keyed = next(iter(states), None)
+        try:
+            require_contact_write_fields(data)
+            if keyed is None:
+                require_contact_fields({**(on_create or {}), **data})
+            else:
+                require_contact_fields(data, states[keyed])
+        except HTTPException as exc:
+            raise ValueError(failure_reason(exc)) from None
         if keyed is None or _live(states[keyed]):
             outcome = await connector_upsert(
                 session, company_id=company_id, entity_type="contact",
-                event_type=CONTACT_CREATED, idem_key=idem_key, data=data, origin=None,
+                event_type=CONTACT_CREATED, idem_key=idem_key, data=data, on_create=on_create,
+                origin=None,
             )
             await session.commit()
             return outcome, keyed or f"contact:{idem_key}"
@@ -403,14 +409,10 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
     if gone:
         raise Refused("connectors.stripe_contact_deleted", name=states[imported].get("name") or imported,
                       customer=str(customer["id"]))
-    data = {
-        "name": name or email or (f"stripe:{customer['id']}" if imported is None else None),
-        "email": email,
-        "phone": phone,
-        "contact_type": "customer" if imported is None else None,
-        "attributes": {"stripe_id": str(customer["id"])},
-    }
-    return await _emit_contact(company_id, idem_key, data)
+    data = {"name": name or email, "email": email, "phone": phone,
+            "attributes": {"stripe_id": str(customer["id"])}}
+    return await _emit_contact(company_id, idem_key, data, on_create={
+        "name": f"stripe:{customer['id']}", "contact_type": "customer"})
 
 
 async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
