@@ -11,6 +11,7 @@ reaches in the static call graph, which no request test can pass through."""
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
@@ -305,6 +306,7 @@ def test_the_checked_in_coverage_gaps_load_and_do_not_grow():
     assert len(mutation_coverage_gaps.load_gaps()) <= mutation_coverage_gaps.GAPS_CEILING
 
 
+@pytest.mark.timeout(600)  # one static graph of the whole repository: about 35s alone, 2 to 3 minutes under greenlet coverage
 def test_every_checked_in_site_gap_names_write_sites_of_the_bundled_source():
     """A change to a write at an accepted site (its function or its call) leaves the entry
     naming a site that is no longer there, which only the census over every shard would
@@ -331,6 +333,6 @@ def test_the_census_fails_on_any_finding(tmp_path, findings, status):
     folder.mkdir()
     (folder / "census-1-gw0.json").write_text(json.dumps({"routes": {}, "sites": {}, "findings": findings}))
     with pytest.MonkeyPatch.context() as patch:  # findings alone: no source, so no coverage gap
-        patch.setattr(mutation_census, "static_inventory", lambda graph: ([], []))
+        patch.setattr(mutation_census.static_calls, "Graph", functools.partial(mutation_census.static_calls.Graph, files=[]))
         assert mutation_census.main([str(folder), "--out", str(tmp_path / "census.md"), "--enforce",
                                      "--gaps", committed_gaps(tmp_path / "gaps.json"), "--base", "HEAD"]) == status
