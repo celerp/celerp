@@ -205,3 +205,24 @@ def test_a_rate_with_no_code_matches_only_a_tax_on_the_whole_amount(taxes, expec
     assert [tax["code"] for tax in legacy_line_taxes(_legacy(10), taxes, "invoice", _DAY)] == [expected or ""]
     named = matching_tax(taxes, _HALF["name"], 10.0, _DAY)
     assert named is not None and named["name"] == _HALF["name"]
+
+
+_OWN = {**_PLAIN, "name": "Reverse charge 10", "category": "reverse_charge"}
+_KEPT = {**_PLAIN, "name": "Withheld 10", "category": "withholding", "withholding_point": "document"}
+
+
+@pytest.mark.parametrize(("taxes", "expected"), [
+    ([_OWN, _KEPT], None), ([_OWN, _KEPT, _PLAIN], _PLAIN["name"]),
+], ids=["no-charged-code", "charged-code-listed-last"])
+def test_a_rate_with_no_code_matches_only_a_tax_charged_on_the_document(taxes, expected):
+    """A line saved with only a rate was charged that tax in its total: it is never a company tax
+    the buyer accounts for itself or one kept back from what is owed, at the same rate or not. A
+    line that states its category matches only a tax of that category."""
+    from celerp.tax_regimes import legacy_line_taxes, matching_tax
+
+    match = matching_tax(taxes, "", 10.0, _DAY)
+    assert (match and match["name"]) == expected
+    assert [tax["code"] for tax in legacy_line_taxes(_legacy(10), taxes, "bill", _DAY)] == [expected or ""]
+    stated = matching_tax(taxes, "", 10.0, _DAY, {"reverse_charge"})
+    assert stated is not None and stated["name"] == _OWN["name"]
+    assert matching_tax(taxes, "", 10.0, _DAY, frozenset()) is None

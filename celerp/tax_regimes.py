@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+from collections.abc import Collection
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
@@ -294,13 +295,22 @@ def item_line_taxes(item: dict, taxes: list[dict], doc_type: str | None, day: dt
     return own or default_line_taxes(taxes, doc_type, day, doc=doc, component=component)
 
 
-def matching_tax(taxes: list[dict], code: str, rate: float, day: dt.date) -> dict | None:
+def matching_tax(taxes: list[dict], code: str, rate: float, day: dt.date,
+                 categories: Collection[str] | None = None) -> dict | None:
     """The company tax a line charging *rate* under *code* is: the first in *taxes* whose rate in
-    force on *day* is *rate* named *code*, or with no code the first at that rate when it is not
-    zero and the version in force charges it on the whole amount (no base fraction below 1): a
-    line with only a rate charges it on all of its amount, so a tax on part of it is another tax."""
-    return next((tax for tax in taxes_on(taxes, day) if tax["rate"] == rate
-                 and (tax.get("name", "") == code if code else rate != 0 and _on_whole_amount(tax, day))), None)
+    force on *day* is *rate* named *code*, or with no code the first at that rate that charges the
+    same tax. That is a rate that is not zero, charged on the whole amount by the version in force
+    (no base fraction below 1: a line with only a rate charges it on all of its amount, so a tax
+    on part of it is another tax), under one of *categories* where the line states its category,
+    else under any category charged on the document (charged): a rate alone is never a tax the
+    buyer accounts for itself or one kept back from what is owed."""
+    def same_tax(tax: dict) -> bool:
+        if code:
+            return tax.get("name", "") == code
+        kind = tax.get("category") in categories if categories is not None else charged(tax)
+        return rate != 0 and kind and _on_whole_amount(tax, day)
+
+    return next((tax for tax in taxes_on(taxes, day) if tax["rate"] == rate and same_tax(tax)), None)
 
 
 def _on_whole_amount(row: dict, day: dt.date) -> bool:

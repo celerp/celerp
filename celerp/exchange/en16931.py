@@ -27,6 +27,12 @@ _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", 
 _CATEGORY_NAMES = {code: name for name, code in reversed(_CATEGORY_CODES.items())}
 
 
+def categories_of(code: str) -> frozenset[str]:
+    """The tax categories a VAT category code (BT-151, a received tax's ``code``) stands for:
+    none for a code Celerp has no category for."""
+    return frozenset(name for name, held in _CATEGORY_CODES.items() if held == code)
+
+
 class Unreadable(ValueError):
     """A file that is not a readable EN 16931 invoice. ``refusal`` is the reason as a catalog
     message (exchange.unreadable.<key>), read in each reader's language; the exception's text is
