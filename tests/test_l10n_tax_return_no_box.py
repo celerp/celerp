@@ -5,10 +5,13 @@ of the tax accounts. The cause is the tax code (its report tags reach no box), s
 the tax off the list whether or not it names the invoice, a document credited in full is not
 listed, a credit note is never listed against the tax it reverses, and what is left of a part
 credit stays on the document that holds it."""
+import datetime as dt
+import uuid
+
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401
-from tax_money_support import code, codes, line
-from test_l10n_tax_returns import _issued, _prepare, day, period
+from tax_money_support import code, codes, line, ok, post
+from test_l10n_tax_returns import _file, _issued, _ph, _prepare, _quarter, day, period
 
 
 def _gap(ret, name="tax_output"):
@@ -62,3 +65,90 @@ async def test_credit_of_one_of_two_lists_only_the_open_one(client, session, zz_
     ret = await _prepare(client, auth, "2550Q", per)
     assert not ret["fileable"] and _gap(ret) == 12.0
     assert [(r["ref_id"], r["tax"], r["step"]) for r in ret["unboxed"]] == [(first["ref_id"], 12.0, "credit")]
+
+
+async def _adjust(client, auth, debit: str, credit: str, amount: float, memo: str) -> None:
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": memo, "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": debit, "debit": amount, "credit": 0.0},
+                    {"account": credit, "debit": 0.0, "credit": amount}]}))
+
+
+async def test_lowering_output_tax_with_nothing_carried_is_a_line_to_classify(client, session, zz_modules):
+    """Tax taken off the output tax account with no document settles nothing when the account
+    carried nothing into the period: it is a line the user classifies or excludes."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _adjust(client, auth, "2120", "4100", 5.0, "Tax down")
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"]["settled"] == 0.0, ret["reconciliation"]
+    assert [u["ref_id"] for u in ret["unclassified"]] == ["Tax down"] and ret["fileable"] is False
+    assert (await _file(client, auth, "2550Q", per, ret["digest"])).status_code == 409
+
+
+async def test_writing_off_input_tax_is_not_a_settlement(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
+    await _adjust(client, auth, "5100", "1150", 5.0, "Input written off")
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_input"]["settled"] == 0.0, ret["reconciliation"]
+    assert [u["ref_id"] for u in ret["unclassified"]] == ["Input written off"] and ret["fileable"] is False
+
+
+async def test_paying_the_tax_carried_into_the_period_settles_it(client, session, zz_modules):
+    """The tax of the quarter before, paid in this one, clears the account: a settlement, and
+    what the payment takes beyond the carried balance is a line to classify."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day(-2))
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _adjust(client, auth, "2120", "1111", 12.0, "VAT paid")
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": -12.0, "ledger": 0.0}
+    assert ret["unclassified"] == [] and ret["fileable"] is True
+    await _adjust(client, auth, "2120", "1111", 3.0, "Paid too much")
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"]["settled"] == -12.0, ret["reconciliation"]
+    assert [u["ref_id"] for u in ret["unclassified"]] == ["Paid too much"]
+
+
+async def test_credit_dated_after_the_period_leaves_the_invoice_listed_and_the_step_names_the_period(
+        client, session, zz_modules):
+    """Only a credit note dated inside the return's period takes the tax off it, so the way out
+    names the period's days."""
+    auth, vat, stray, per = await _setup(client, session)
+    invoice = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    await _issued(client, auth, "credit_note", [line(100.0, stray)], dt.date.today().isoformat(),
+                  original_doc_id=invoice["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(r["ref_id"], r["tax"], r["step"]) for r in ret["unboxed"]] == [(invoice["ref_id"], 12.0, "credit")]
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409, r.text
+    start, last = _quarter(-1)[1:3]
+    step = r.json()["detail"]["also"][0]["params"]["step"]
+    assert step["message_key"] == "tax_return.no_box_step_credit"
+    assert step["params"] == {"start": start.isoformat(), "end": last.isoformat()}, step
+
+
+async def test_unmark_on_a_line_to_credit_answers_with_its_own_step(client, session, zz_modules):
+    auth, vat, stray, per = await _setup(client, session)
+    invoice = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    row = ret["unboxed"][0]
+    r = await post(client, auth, f"/tax-returns/2550Q/{per}/lines/unmark",
+                   {"doc_id": row["doc_id"], "line_index": row["line_index"], "digest": ret["digest"]})
+    detail = r.json()["detail"]
+    assert r.status_code == 422 and detail["message_key"] == "tax_return.err_no_box", r.text
+    assert detail["params"]["refs"] == invoice["ref_id"]
+    assert detail["params"]["step"]["message_key"] == "tax_return.no_box_step_credit", r.text
+
+
+async def test_unreconciled_refusal_states_its_figures_as_money(client, session, zz_modules):
+    auth, vat, stray, per = await _setup(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_unreconciled", r.text
+    assert r.json()["detail"]["params"] == {"boxes": "$0.00", "ledger": "$12.00"}, r.text
