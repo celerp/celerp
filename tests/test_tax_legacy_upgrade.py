@@ -250,6 +250,68 @@ async def test_migration_negative_rates_to_withholding(client, session):
     assert await rebuild_divergence(session, auth["company_id"]) == []
 
 
+def _negative_rates(state: dict) -> list:
+    """Every negative tax rate a document holds: line, document and shipping taxes, line and header tax_rate."""
+    lines = [li for li in state.get("line_items") or () if isinstance(li, dict)]
+    taxes = [t for held in (*(li.get("taxes") for li in lines), state.get("doc_taxes"), state.get("shipping_taxes"))
+             for t in held or ()]
+    rates = [*(t.get("rate") for t in taxes), *(li.get("tax_rate") for li in lines), state.get("tax_rate")]
+    return [rate for rate in rates if float(rate or 0) < 0]
+
+
+async def test_migration_moves_a_withholding_held_as_a_document_tax(client, session):
+    """A bill whose earlier version held the withholding as a negative tax of the document is moved
+    as one that held it on a line: tax 70, total 1070, withheld 30, still owing 1040 and flagged for
+    its entry; no negative rate is left, so it can be paid and a draft can be edited."""
+    from celerp.services.doc_balance import amount_due
+
+    auth = await old_shape_company(session)
+    issued = await old_bill(session, auth, wht="document")
+    draft = await old_bill(session, auth, status="draft", wht="document")
+    assert _negative_rates(await get(client, auth, issued)) == [-3.0]
+
+    await upgrade(session, auth)
+
+    state = await get(client, auth, issued)
+    assert _negative_rates(state) == []
+    assert (state["tax"], state["total"], state["withheld"]) == (70.0, 1070.0, 30.0)
+    assert state.get("legacy_wht_entry") is True
+    assert amount_due(state) == 1040.0 == state["amount_outstanding"]
+    converted = await get(client, auth, draft)
+    assert _negative_rates(converted) == [] and converted["withheld"] == 30.0
+    assert not converted.get("legacy_wht_entry")
+
+    ok(await pay(client, auth, issued, 1040.0))
+    ok(await client.patch(f"/docs/{draft}", headers=auth["headers"], json={"notes": "checked"}))
+    r = await client.patch(f"/docs/{draft}", headers=auth["headers"], json={"discount": 10.0})
+    assert "err_tax_negative" not in r.text, r.text[:300]
+    assert await unbalanced_entries(session, auth) == []
+    assert await rebuild_divergence(session, auth["company_id"]) == []
+
+
+async def test_migration_moves_a_withholding_held_as_a_line_tax_rate(client, session):
+    """A draft bill whose line held the withholding as a negative ``tax_rate`` with no tax list: the
+    3% of 1000 becomes 30 withheld, the bill charges no tax and no negative rate is left."""
+    from tax_legacy_support import _emit_doc
+    from tax_money_support import ISSUE, SUPPLIER
+
+    auth = await old_shape_company(session)
+    draft = "doc:OLD-BILL-RATE"
+    await _emit_doc(session, auth, draft, {
+        "doc_type": "bill", "status": "draft", "ref_id": "OLD-BILL-RATE", "contact_id": SUPPLIER, "issue_date": ISSUE,
+        "currency": "USD", "subtotal": 1000.0, "tax": -30.0, "total": 970.0, "amount_paid": 0.0,
+        "amount_outstanding": 0.0,
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
+                        "tax_rate": -3.0}]})
+    await session.commit()
+
+    await upgrade(session, auth)
+
+    state = await get(client, auth, draft)
+    assert _negative_rates(state) == []
+    assert (state["tax"], state["total"], state["withheld"]) == (0.0, 1000.0, 30.0)
+
+
 async def test_projection_rebuild_matches_stored(client, session, zz_modules):
     """After the upgrade's events, the tax identity move included, and after a tax return is
     prepared and filed, a replay of the ledger builds the stored projections; a projection changed

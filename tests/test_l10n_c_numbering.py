@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from celerp_docs.sequences import next_doc_ref, update_sequence
+from celerp_docs.sequences import ending_ranges, next_doc_ref, update_sequence
 from company_today_support import freeze
 from l10n_b_support import zz_company
 from l10n_c_support import FROM, data_dir, first_location, governed, obliged  # noqa: F401 (fixture)
@@ -283,3 +283,31 @@ async def test_branch_series_and_authority_range(monkeypatch, client, session, z
         r = await client.patch("/docs/sequences/invoice", headers=auth["headers"], json=body)
         assert r.status_code == 422, (body, r.text)
         assert r.json()["detail"]["params"]["field"] == field, (body, r.text)
+
+
+RANGE = {"invoice": {"from": 1, "to": 100, "expires": "2026-12-20", "reference": "ATP-1"}}
+
+
+def _number(ref: str) -> int:
+    return int(ref.rsplit("-", 1)[1])
+
+
+def test_an_authority_range_gives_each_number_once_across_periods():
+    """A series holding an authority range keeps counting through a new period of a pattern that
+    starts each period at 1, and the range's numbers left are counted from what it gave in all of them."""
+    co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": MONTHLY}})
+    update_sequence(co, "invoice", authority_range=RANGE)
+    given = [next_doc_ref(co, "invoice", (), day=date(2026, 11, 5)) for _ in range(2)]
+    given.append(next_doc_ref(co, "invoice", (), day=date(2026, 12, 1)))
+    assert [_number(ref) for ref in given] == [1, 2, 3], given
+    assert [r["left"] for r in ending_ranges(co.settings, date(2026, 12, 2))] == [97]
+    assert _number(next_doc_ref(co, "invoice", (), day=date(2026, 11, 20))) == 4  # an earlier period's date too
+
+
+def test_an_authority_range_gives_each_number_once_across_a_pattern_change():
+    co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": "{PREFIX}-{####}"}})
+    update_sequence(co, "invoice", authority_range=RANGE)
+    given = [next_doc_ref(co, "invoice", (), day=date(2026, 11, 5)) for _ in range(2)]
+    update_sequence(co, "invoice", pattern="{PREFIX}-{YYYY}-{####}")
+    after = next_doc_ref(co, "invoice", (), day=date(2026, 11, 6))
+    assert ([_number(ref) for ref in given], after) == ([1, 2], "INV-2026-0003")

@@ -999,3 +999,31 @@ async def test_no_document_import_can_set_a_stated_tax(client, session, zz_modul
         assert (await batch(data)).json().get("created") == 1
     stored = await get(client, auth, rec["entity_id"])
     assert not stored.get("stated_taxes") and (stored["tax"], stored["total"]) == (7.0, 107.0), stored
+
+
+@pytest.mark.parametrize("standard_code", [True, False])
+async def test_a_received_tax_is_booked_only_under_a_code_that_charges_it(client, session, standard_code):
+    """A supplier's charged VAT (category S at 21%) is never booked under a reverse-charge code at
+    the same rate, wherever that code sits in the purchase list: it takes the standard code at that
+    rate, and with none the line books with no tax code for the user to pick. The bill owes what
+    the file states (121.00) either way."""
+    from tax_money_support import code, codes, roles
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    listed = [code("ISP 21", 21, "purchase", "reverse_charge", report_tags=["es_303_28"])]
+    if standard_code:
+        listed.append(code("IVA soportado 21", 21, "purchase", report_tags=["es_303_28"]))
+    saved = await codes(client, auth, listed, "purchase")
+    before = await roles(session, auth)
+    bill = await _book(client, auth, await _imported(client, auth, ubl(
+        BT_1="SUP-9001", lines=((1, "100.00", "Consulting", 21),))))
+
+    taxes = bill["line_items"][0].get("taxes") or []
+    assert "reverse_charge" not in [t.get("category") for t in taxes], taxes
+    assert [t.get("code_id") for t in taxes if t.get("code_id")] == (
+        [saved["IVA soportado 21"]["id"]] if standard_code else []), taxes
+    assert bill["total"] == 121.0, bill
+    await finalized(client, auth, bill["id"])
+    after = await roles(session, auth)
+    assert round(after.get("payable", 0) - before.get("payable", 0), 2) == -121.0
+
