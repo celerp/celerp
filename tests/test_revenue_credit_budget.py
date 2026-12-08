@@ -146,13 +146,15 @@ def _exact_credited(sold: dict[str, int], linked: dict[str, int], running: Fract
     total_r = sum(sold.values())
     if pool >= sum(room.values()):
         return {c: r + (pool - sum(room.values())) * r / total_r for c, r in sold.items()}
-    lo, hi = Fraction(0), Fraction(1)
-    while sum(min(room[c], hi * r) for c, r in sold.items()) < pool:
-        hi *= 2
-    for _ in range(80):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if sum(min(room[c], mid * r) for c, r in sold.items()) < pool else (lo, mid)
-    return {c: lk[c] + min(room[c], hi * r) for c, r in sold.items()}
+    # The level t where sum(min(room, t * booked)) meets the pool, solved exactly: accounts fill
+    # up in order of room / booked, and between two of those the sum grows linearly in t.
+    capped, free = Fraction(0), Fraction(total_r)
+    for c in sorted(sold, key=lambda c: Fraction(room[c], sold[c])):
+        if capped + Fraction(room[c], sold[c]) * free >= pool:
+            break
+        capped, free = capped + room[c], free - sold[c]
+    level = (pool - capped) / free
+    return {c: lk[c] + min(room[c], level * r) for c, r in sold.items()}
 
 
 # ── Named cases ─────────────────────────────────────────────────────────────

@@ -97,9 +97,12 @@ def test_every_small_booking_walks_cent_by_cent_within_its_contract(parts):
 
 
 @pytest.mark.parametrize("parts", [2, 3])
-def test_named_parts_hold_their_names_and_the_rest_walks_within_its_contract(parts):
-    """Pins (what linked lines named so far) on parts booked forward, up to their booked value."""
-    for booked in itertools.product(range(0, 6), repeat=parts):
+@pytest.mark.parametrize("first", range(0, 6))
+def test_named_parts_hold_their_names_and_the_rest_walks_within_its_contract(parts, first):
+    """Pins (what linked lines named so far) on parts booked forward, up to their booked value;
+    one case per booked value of the first part, together the whole grid."""
+    for rest in itertools.product(range(0, 6), repeat=parts - 1):
+        booked = (first, *rest)
         for pins in itertools.product(*(range(b + 1) for b in booked)):
             if any(pins) and sum(booked):
                 _check_walk(list(booked), list(pins))
