@@ -145,11 +145,17 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
         numbered = await get(client, auth, old)
         ok(await client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"authority_range": {
             "invoice": {"from": 1, "to": 1, "expires": "2099-12-31", "reference": "ATP-END"}}}))
+        # The range counts from its own first number: it gives its one number, then refuses.
+        last = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc)
+        ok(await post(client, auth, f"/docs/{last}/finalize"))
+        await _send_due()
+        granted = await get(client, auth, last)
         past = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc)
-        return old, last_month, numbered, await post(client, auth, f"/docs/{past}/finalize")
+        return old, last_month, numbered, granted, await post(client, auth, f"/docs/{past}/finalize")
 
-    old, last_month, numbered, past = _run(api_server, numbering)
+    old, last_month, numbered, granted, past = _run(api_server, numbering)
     assert last_month.strftime("%Y%m") in numbered["ref_id"], numbered["ref_id"]
+    assert granted["ref_id"].endswith("-0001") and granted["status"] != "draft", granted
     assert past.status_code == 409 and "ATP-END" in past.text, past.text
 
     # 5. Modules: a newer catalogue release is named with its notes.

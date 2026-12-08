@@ -24,7 +24,7 @@ _SALES = [{"name": "Output VAT", "rate": 7.0, "tax_type": "sales", "is_default":
 _PURCHASING = [{"name": "Input VAT", "rate": 10.0, "tax_type": "purchase", "is_default": True},
                {"name": "WHT 3%", "rate": 3.0, "tax_type": "purchase", "category": "withholding", "withholding_point": "document", "is_default": False}]
 _VAT = {"code": "Output VAT", "rate": 7.0, "order": 0}
-_WHT = {"code": "WHT 3%", "rate": -3.0, "order": 1}
+_WHT = {"code": "WHT 3%", "rate": 3.0, "order": 1}
 
 
 async def _company(client) -> dict:

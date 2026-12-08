@@ -6,7 +6,7 @@
   "routes": ["/settings/inventory"],
   "permission": "manage_module_settings",
   "order": 4,
-  "checked": "4503e5e5e9462977f33387607bf42e9cdfee3493ffe434bd76c52ee32f3aa7f9",
+  "checked": "9f3f31ab100ba3dfede44ac47a80686f40f8f8c1ccdf7afcaa8aead2d73a5b88",
   "steps": [
     {
       "text": "On {title}, the tabs cover {loc}, {cat}, {units}, {reorder}, {bulk} and {history}.",

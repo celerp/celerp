@@ -6,7 +6,7 @@
   "routes": ["/settings/inventory"],
   "permission": "manage_module_settings",
   "order": 2,
-  "checked": "4503e5e5e9462977f33387607bf42e9cdfee3493ffe434bd76c52ee32f3aa7f9",
+  "checked": "9f3f31ab100ba3dfede44ac47a80686f40f8f8c1ccdf7afcaa8aead2d73a5b88",
   "steps": [
     {
       "text": "Open {settings} and go to the Categories tab; your applied categories are listed under {yours}.",

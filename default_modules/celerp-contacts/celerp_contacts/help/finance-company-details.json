@@ -6,7 +6,7 @@
   "routes": ["/finance/company-details"],
   "permission": "manage_company_settings",
   "order": 5,
-  "checked": "1cee96cd920bf787eb19aadfd2468f3cd825b285517e174d4dc6b770db08462b",
+  "checked": "2592b20a5857b5bebbb17bcdf4a353adcd4859a86d492b74c243403931ef059d",
   "steps": [
     {
       "text": "{title} holds your own company's contact record. {hint}",
