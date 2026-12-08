@@ -33546,5 +33546,15 @@
     "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[refused-overpayment-refund]": 0.32656333688646555,
     "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[refused-prepayments]": 0.4628708870150149,
     "tests/test_import_xero_snapshot.py::test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry[revaluation]": 0.29944796417839825,
-    "tests/test_import_xero_snapshot.py::test_xero_records_imported_from_a_snapshot_are_the_connectors_own": 104.66150418901816
+    "tests/test_import_xero_snapshot.py::test_xero_records_imported_from_a_snapshot_are_the_connectors_own": 104.66150418901816,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[quickbooks-deleted]": 0.23599769733846188,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[quickbooks-merged]": 0.10160377505235374,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[shopify-deleted]": 0.14067653380334377,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[shopify-merged]": 0.11591961793601513,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[woocommerce-deleted]": 0.1666271521244198,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[woocommerce-merged]": 0.10097490902990103,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[xero-deleted]": 0.07870393781922758,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_connector_never_writes_onto_a_merged_or_deleted_contact[xero-merged]": 0.092734050238505,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports[deleted]": 0.10277923592366278,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports[merged]": 0.1425224367994815
 }
