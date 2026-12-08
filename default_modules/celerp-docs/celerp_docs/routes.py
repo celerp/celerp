@@ -11917,6 +11917,25 @@ async def _expand_invoice_line_allocations(
             item_ids.append(item.entity_id)
     return requested_indices
 
+async def _refuse_unship_of_goods_back(session, company_id, to_revert: list[str], fetched: dict[str, Projection]) -> None:
+    """Un-shipping a sold lot puts every unit it holds back into stock, so a lot some of whose
+    units already came back on a credit note cannot be un-shipped: its units would count twice
+    and the sale's cost would be taken back twice. Refused with the way out: undo the return
+    on the credit note first. ``to_revert`` is the final list of lots the un-ship reverses
+    (on an invoice, after the line expansion); the units back are fulfill.returned_from's."""
+    from celerp.services.fulfill import returned_from
+
+    back = await returned_from(session, company_id, list(to_revert))
+    came = [(str(fetched[eid].state.get("sku") or eid), float(back[eid][0]))
+            for eid in to_revert if eid in back and back[eid][0] > 0]
+    if came:
+        sku, qty = came[0]
+        raise HTTPException(status_code=409, detail=refusal(
+            "lines.unship_goods_came_back",
+            f"{sku}: {qty:g} already came back on a credit memo. Undo that return first, then take the sale back.",
+            sku=sku, qty=f"{qty:g}"))
+
+
 async def _reverse_whole_lines(
     session,
     *,
@@ -11948,6 +11967,7 @@ async def _reverse_whole_lines(
         reversed_line_indices = await _expand_invoice_line_allocations(
             session, company_id, entity_id, state, to_revert, fetched, whole_lines=whole_lines,
         )
+    await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     now_dt = datetime.now(timezone.utc)
     company = await session.get(Company, company_id)
     settings = (company.settings or {}) if company else {}

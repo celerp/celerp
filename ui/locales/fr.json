@@ -600,6 +600,7 @@
   "lines.revert_quantity_positive": "{name} : la quantité retournée doit être supérieure à zéro",
   "lines.revert_more_than_out": "{name} : impossible de reprendre {qty} sur {total} sortis",
   "lines.revert_part_not_memo": "{name} : seules les marchandises en dépôt peuvent être reprises en partie, celle-ci est {status}",
+  "lines.unship_goods_came_back": "{sku} : {qty} sont déjà revenus sur un avoir. Annulez d'abord ce retour, puis reprenez la vente.",
   "lines.revert_closed": "Impossible de reprendre des marchandises sur un enregistrement clôturé ; rouvrez-le d'abord.",
   "lines.shipped_elsewhere": "{went} Annulez d'abord la livraison : marquez la marchandise comme disponible sur {docs}.",
   "lines.went_out_on": "{lines} est sorti sur {doc}.",

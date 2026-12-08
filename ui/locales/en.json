@@ -665,6 +665,7 @@
   "lines.revert_quantity_positive": "{name}: returned quantity must be greater than zero",
   "lines.revert_more_than_out": "{name}: cannot return {qty} of {total} that went out",
   "lines.revert_part_not_memo": "{name}: only goods out on memo can be part-returned, this one is {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} already came back on a credit memo. Undo that return first, then take the sale back.",
   "lines.revert_closed": "Goods cannot be taken back on a closed record; reopen it first.",
   "lines.shipped_elsewhere": "{went} Revert fulfillment first: set the goods as available on {docs}.",
   "lines.went_out_on": "{lines} went out on {doc}.",

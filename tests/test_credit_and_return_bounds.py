@@ -25,6 +25,7 @@ from test_cost_restatement import _state
 from test_invoice_unshipped_books import _lot
 from test_quantity_cost_invariant import _po, _receive
 from test_set_aside_older_paths import _held, _net, _strip_snapshot, _unrecorded
+from ui.i18n import refusal_text, t
 
 pytestmark = pytest.mark.asyncio
 
@@ -468,6 +469,69 @@ async def test_a_linked_return_a_release_valued_from_one_lot_reopens_each_line_i
     row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": inv})
     lines = (await outstanding_physical_lines(session, auth["company_id"], [row]))[inv]
     assert [(ln.index, ln.fulfilled, ln.outstanding) for ln in lines] == [(0, 0.0, 1.0), (1, 0.0, 1.0)], lines
+
+# Un-shipping a sale part of which came back
+
+
+@pytest.mark.parametrize("unship", ["revert-lines", "reserve-lines"])
+@pytest.mark.parametrize("door", ["invoice", "no-invoice"])
+async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone(
+        client, session, auth, door, unship):
+    sku = f"UNS-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 3, 9.0)
+    inv = await _invoice(client, auth, [(lot, sku, 3)])
+    [sold] = (await _ship(client, auth, inv, lot))["fulfilled"]
+    cn = await _cn(client, auth, inv if door == "invoice" else None, [{"sku": sku, "qty": 1}])
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    [back] = [got["item_id"] for got in r.json()["received_items"]]
+    body = {"line_entity_ids": [sold], **({"new_status": "reserved"} if unship == "reserve-lines" else {})}
+    # Un-shipping the whole sold lot would put the unit already back into stock a second time.
+    r = await client.post(f"/docs/{inv}/{unship}", headers=auth["headers"], json=body)
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == t("lines.unship_goods_came_back", "en", sku=sku, qty="1")
+    await session.rollback()
+    assert (await _state(session, auth, sold))["status"] == "sold"
+    assert await _net(session, auth, "5100") == 6.0
+    # The way out: undo the return, then the sale comes back whole.
+    u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await session.rollback()
+    undone = await _net(session, auth, "5100")
+    r = await client.post(f"/docs/{inv}/{unship}", headers=auth["headers"], json=body)
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert float((await _state(session, auth, sold))["quantity"]) == 3.0
+    assert (await _state(session, auth, sold))["status"] == ("reserved" if unship == "reserve-lines" else "available")
+    assert (await _state(session, auth, back))["status"] != "available"
+    if unship == "revert-lines":  # set available, the sale's cost comes back
+        assert await _net(session, auth, "5100") == 0.0, undone
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("named", ["bound-lot", "sibling-lot"])
+async def test_a_line_whose_other_lot_came_back_in_part_cannot_be_unshipped_by_either_lot(client, session, auth, named):
+    """Un-shipping one lot of an invoice line takes back every lot the line shipped, so the
+    lot the line also drew is refused as well while a unit of it is back."""
+    sku = f"SIB-{uuid.uuid4().hex[:4]}"
+    a = await _lot(client, auth, sku, 1, 10.0)
+    b = await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(a, sku, 2)])
+    shipped = (await _ship(client, auth, inv, a))["fulfilled"]
+    assert set(shipped) == {a, b}, shipped
+    r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1, b)
+    assert r.status_code == 200, r.text
+    await session.rollback()
+    cogs = await _net(session, auth, "5100")
+    r = await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"],
+                          json={"line_entity_ids": [a if named == "bound-lot" else b]})
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == t("lines.unship_goods_came_back", "en", sku=sku, qty="1")
+    await session.rollback()
+    assert [(await _state(session, auth, lot))["status"] for lot in (a, b)] == ["sold", "sold"]
+    assert await _net(session, auth, "5100") == cogs
+    await assert_settled(client, session, auth)
+
 
 # Credit note lines that name no lot
 

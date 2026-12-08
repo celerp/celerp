@@ -600,6 +600,7 @@
   "lines.revert_quantity_positive": "{name}: jumlah yang dikembalikan harus lebih dari nol",
   "lines.revert_more_than_out": "{name}: tidak dapat mengambil kembali {qty} dari {total} yang keluar",
   "lines.revert_part_not_memo": "{name}: hanya barang di memo yang dapat diambil kembali sebagian, barang ini {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} sudah kembali melalui nota kredit. Batalkan pengembalian itu dulu, lalu tarik kembali penjualannya.",
   "lines.revert_closed": "Barang tidak dapat diambil kembali pada catatan yang ditutup; buka kembali terlebih dahulu.",
   "lines.shipped_elsewhere": "{went} Batalkan pemrosesan pesanan terlebih dahulu: tetapkan barang sebagai tersedia di {docs}.",
   "lines.went_out_on": "{lines} sudah keluar lewat {doc}.",

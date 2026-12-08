@@ -600,6 +600,7 @@
   "lines.revert_quantity_positive": "{name}: la quantità resa deve essere maggiore di zero",
   "lines.revert_more_than_out": "{name}: impossibile riprendere {qty} su {total} usciti",
   "lines.revert_part_not_memo": "{name}: solo la merce in conto visione può essere ripresa in parte, questa è {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} sono già rientrati con una nota di credito. Annulla prima quel reso, poi riprendi la vendita.",
   "lines.revert_closed": "Non è possibile riprendere merce su un record chiuso; riaprilo prima.",
   "lines.shipped_elsewhere": "{went} Annulla prima l'evasione: imposta la merce come disponibile su {docs}.",
   "lines.went_out_on": "{lines} è uscito con {doc}.",

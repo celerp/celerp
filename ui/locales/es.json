@@ -600,6 +600,7 @@
   "lines.revert_quantity_positive": "{name}: la cantidad devuelta debe ser mayor que cero",
   "lines.revert_more_than_out": "{name}: no se pueden devolver {qty} de {total} que salieron",
   "lines.revert_part_not_memo": "{name}: solo los productos en consignación se pueden devolver en parte, este está {status}",
+  "lines.unship_goods_came_back": "{sku}: {qty} ya volvieron en una nota de crédito. Deshaga primero esa devolución y después anule la venta.",
   "lines.revert_closed": "No se puede recuperar mercancía en un registro cerrado; reábralo primero.",
   "lines.shipped_elsewhere": "{went} Revierta primero el procesamiento: marque la mercancía como disponible en {docs}.",
   "lines.went_out_on": "{lines} salió en {doc}.",

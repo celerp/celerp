@@ -600,6 +600,7 @@
   "lines.revert_quantity_positive": "{name}: จำนวนที่คืนต้องมากกว่าศูนย์",
   "lines.revert_more_than_out": "{name}: รับคืน {qty} จาก {total} ที่ออกไปไม่ได้",
   "lines.revert_part_not_memo": "{name}: รับคืนบางส่วนได้เฉพาะสินค้าที่ออกไปกับเมโม รายการนี้เป็น {status}",
+  "lines.unship_goods_came_back": "{sku}: รับคืนแล้ว {qty} ในใบลดหนี้ ยกเลิกการรับคืนนั้นก่อน แล้วจึงดึงการขายกลับ",
   "lines.revert_closed": "ไม่สามารถรับสินค้าคืนในเอกสารที่ปิดแล้ว เปิดเอกสารใหม่ก่อน",
   "lines.shipped_elsewhere": "{went} ย้อนกลับการจัดส่งก่อน: ตั้งสินค้าเป็นมีในสต็อกใน {docs}",
   "lines.went_out_on": "{lines} ออกไปตาม {doc} แล้ว",
