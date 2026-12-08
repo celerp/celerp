@@ -217,16 +217,6 @@ async def test_a_bad_number_in_any_column_refuses_the_file_naming_the_cell(path,
 
 
 @pytest.mark.parametrize("path, read, write", _DOORS)
-@pytest.mark.parametrize("qty", ["0", "-2"])
-async def test_a_quantity_not_above_zero_refuses_the_file(path, read, write, qty):
-    from ui.i18n import t
-    r, written = await _post_lines(path, read, write, f"description,qty\nWidget,{qty}\n".encode())
-    assert r.status_code == 400, r.text
-    assert r.json()["error"] == t("doc.csv_quantity_invalid", row=1, column="qty", value=qty)
-    written.assert_not_awaited()
-
-
-@pytest.mark.parametrize("path, read, write", _DOORS)
 async def test_blank_number_cells_take_the_column_default(path, read, write):
     r, written = await _post_lines(path, read, write,
                                    b"description,qty,price,discount,tax_rate\nWidget,,12.5,,\n")

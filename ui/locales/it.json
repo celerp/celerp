@@ -535,7 +535,6 @@
   "doc.csv_no_file": "Nessun file fornito",
   "doc.csv_no_headers": "Il file CSV non ha intestazioni di colonna",
   "doc.csv_no_valid_rows": "Nessuna riga valida trovata nel CSV",
-  "doc.csv_quantity_invalid": "Riga {row}: il valore \"{value}\" di {column} non è una quantità maggiore di zero. Correggi il file e importalo di nuovo.",
   "doc.csv_number_invalid": "Riga {row}: il valore \"{value}\" di {column} non è un numero. Correggi il file e importalo di nuovo.",
   "doc.currency": "Valuta:",
   "doc.custom": "Personalizzato…",

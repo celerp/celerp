@@ -2349,11 +2349,7 @@ def setup_routes(app):
                                           column=header_of[canon], value=text)}, status_code=400)
             qty, unit_price = numbers["quantity"], numbers["unit_price"]
             discount_pct, tax_rate = numbers["discount_pct"], numbers["tax_rate"]
-            # A line holds a positive quantity.
-            if qty <= 0:
-                return _J({"error": t("doc.csv_quantity_invalid", row=row_number,
-                                      column=header_of["quantity"], value=mapped_row["quantity"])},
-                          status_code=400)
+            # The sign of a quantity is the resource API's rule (an audit list counts 0): sent as written.
 
             # Resolve against the catalog: barcode (unique) binds directly; an exact
             # SKU matching multiple physical lots is flagged for attention rather than
