@@ -27,7 +27,7 @@ from celerp.tax_regimes import outdated_line_tax, side_taxes, tax_entries
 
 # Events an issued governed document still takes: what happens to it after issue (payment,
 # sending, collection, files, notes, fulfilment and returns, the cost it books) and the
-# statutory record itself.
+# statutory record itself. An update passes only as one of the two records below.
 ISSUED_PASS_PREFIXES = ("doc.payment.", "doc.file_", "doc.note_")
 ISSUED_PASS = frozenset({
     "doc.sent", "doc.collection", "doc.cogs_backfill", "doc.statutory", "doc.pushed", "doc.linked", "doc.fund_changed",
@@ -39,6 +39,19 @@ _POSTING: ContextVar[bool] = ContextVar("statutory_posting", default=False)
 # The keys of a line naming the lot it ships from. A shipment of part of a lot points the
 # line at the part carved off, which keeps the lot's SKU.
 _LOT_KEYS = frozenset({"entity_id", "item_id"})
+
+
+# What a credit note settles on a document and the status that makes it: what the document is
+# still owed, never what was issued.
+_SETTLEMENT_KEYS = frozenset({"amount_outstanding", "credited", "released", "status"})
+
+
+def _only_settlement_changes(data: dict | None) -> bool:
+    """Whether an update records only what a credit note settles or gives back, leaving the
+    document standing (never a draft or a void)."""
+    changed = (data or {}).get("fields_changed") or {}
+    status = (changed.get("status") or {}).get("new")
+    return bool(changed) and set(changed) <= _SETTLEMENT_KEYS and status not in ("draft", "void")
 
 
 def _only_lots_change(state: dict, data: dict | None) -> bool:
@@ -241,8 +254,8 @@ def posting_accepted():
 def refuse_issued_change(state: dict | None, event_type: str, data: dict | None = None) -> None:
     """Refuse a change to a governed document while it is being sent (409, every event but
     the statutory record) or once issued (409, all but the events ``ISSUED_PASS`` names, an
-    update that only moves a line to another lot, and a void the statutory operation
-    records). The posting of an accepted issue passes."""
+    update that only moves a line to another lot or only records what a credit note settles,
+    and a void the statutory operation records). The posting of an accepted issue passes."""
     facts = (state or {}).get("legal_facts")
     if not facts or event_type == "doc.statutory" or _POSTING.get():
         return
@@ -252,6 +265,6 @@ def refuse_issued_change(state: dict | None, event_type: str, data: dict | None 
         return
     if event_type == "doc.voided" and (data or {}).get("statutory_operation_id"):
         return
-    if event_type == "doc.updated" and _only_lots_change(state, data):
+    if event_type == "doc.updated" and (_only_lots_change(state, data) or _only_settlement_changes(data)):
         return
     raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_issued"))

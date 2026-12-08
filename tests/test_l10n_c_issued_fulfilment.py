@@ -99,3 +99,61 @@ async def test_only_the_lot_a_line_ships_from_may_change_once_issued():
         with pytest.raises(HTTPException) as exc:
             refuse_issued_change(_ISSUED, "doc.updated", data)
         assert exc.value.status_code == 409 and exc.value.detail["message_key"] == "compliance.issue_issued", data
+
+
+async def _credited(client, session, _authority):
+    """An issued governed invoice of 100 and an issued credit note of 40 against it."""
+    from tax_money_support import line as service
+    from test_l10n_c_issuance import _draft, _issue, _issued as issued_invoice, _setup
+    auth, g, loc = await _setup(client, session)
+    inv = await issued_invoice(client, auth, loc)
+    cn = await _draft(client, auth, loc, [service(40.0)], doc_type="credit_note", original_doc_id=inv)
+    await _issue(client, auth, cn)
+    await _run()
+    h = auth["headers"]
+    assert (await _issued(client, h, cn))["status"] != "draft"
+    return h, inv, cn
+
+
+async def _void(client, h, d) -> None:
+    import uuid
+    r = await client.post(f"/docs/{d}/void", headers=h, json={"reason": "Wrong buyer", "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 200, r.text
+    await _run(2)
+
+
+async def test_an_issued_credit_note_settles_its_issued_invoice_and_gives_it_back_when_cancelled(
+        client, session, zz_modules, data_dir, _authority):
+    h, inv, cn = await _credited(client, session, _authority)
+    before = await _issued(client, h, inv)
+    assert before["credited"] > 0 and before["amount_outstanding"] < before["total"]
+    _authority.SCRIPT.update({"cancel": "cancelled", "query": "cancelled"})
+    await _void(client, h, cn)
+    assert (await _issued(client, h, cn))["status"] == "void"
+    after = await _issued(client, h, inv)
+    assert not after["credited"] and after["amount_outstanding"] == after["total"]
+    assert after["legal_facts"] == before["legal_facts"]
+
+
+async def test_an_issued_invoice_takes_a_payment(client, session, zz_modules, data_dir, _authority):
+    from tax_money_support import pay
+    from test_l10n_c_issuance import _issued as issued_invoice, _setup
+    auth, g, loc = await _setup(client, session)
+    inv = await issued_invoice(client, auth, loc)
+    h = auth["headers"]
+    r = await pay(client, auth, inv, (await _issued(client, h, inv))["total"])
+    assert getattr(r, "status_code", 200) == 200, getattr(r, "text", r)
+    assert (await _issued(client, h, inv))["status"] == "paid"
+
+
+def _settled(**fields) -> dict:
+    return {"fields_changed": {k: {"old": None, "new": v} for k, v in fields.items()}}
+
+
+async def test_only_what_a_credit_note_settles_may_change_once_issued():
+    refuse_issued_change(_ISSUED, "doc.updated", _settled(amount_outstanding=60.0, credited=40.0, status="partial"))
+    for data in (_settled(amount_outstanding=60.0, total=60.0), _settled(credited=40.0, status="draft"),
+                 _settled(status="void"), _settled(), None):
+        with pytest.raises(HTTPException) as refused:
+            refuse_issued_change(_ISSUED, "doc.updated", data)
+        assert refused.value.status_code == 409
