@@ -393,18 +393,20 @@ async def test_lots_of_one_sku_taken_back_on_credit_notes_with_no_invoice_each_c
     await assert_settled(client, session, auth)
 
 
+@pytest.mark.parametrize("named", ["by-sku", "by-lot"])
 @pytest.mark.parametrize("first", ["no-invoice", "invoice"])
-async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(client, session, auth, first):
+async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(client, session, auth, first, named):
     sku = f"ONCE-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 10.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
-    await _ship(client, auth, inv, lot)
+    [shipped] = (await _ship(client, auth, inv, lot))["fulfilled"]
+    sold = shipped if named == "by-lot" else None
     cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 1}])
 
     async def take(door: str):
         if door == "invoice":
-            return await _return(client, auth, cn, sku, 1)
-        return await _unlinked_return(client, auth, sku, [1], None)
+            return await _return(client, auth, cn, sku, 1, sold)
+        return await _unlinked_return(client, auth, sku, [1], sold)
 
     # The one unit sold comes back once, whichever credit note takes it first.
     other = "invoice" if first == "no-invoice" else "no-invoice"
