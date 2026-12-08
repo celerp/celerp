@@ -12355,6 +12355,21 @@ class TestPaymentsSettingsPage:
         assert ("INV-0001" in r.text) is bool(invoices)
 
     @pytest.mark.asyncio
+    async def test_applying_a_refund_that_is_no_longer_waiting_says_so_in_its_cell(self, ui_client):
+        """The refund left the list between the page and the press (Stripe reversed it), so both
+        the apply and the read of its invoices are refused: the cell shows the first reason."""
+        from ui.api_client import APIError
+        gone = APIError(409, "This refund is no longer waiting.")
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.apply_unmatched_refund", new=AsyncMock(side_effect=gone)), \
+                patch("ui.api_client.get_unmatched_refund_invoices",
+                      new=AsyncMock(side_effect=APIError(409, "The read was refused too."))):
+            r = await ui_client.patch("/settings/payments/unmatched-refunds/re_1/1/invoice",
+                                      data={"value": "doc:INV-1"})
+        assert r.status_code == 200
+        assert "This refund is no longer waiting." in r.text and "refused too" not in r.text
+
+    @pytest.mark.asyncio
     async def test_a_payment_stripe_never_dated_opens_its_paid_on_cell_and_marks_a_persons_day(self, ui_client):
         base = {"amount": 10.0, "currency": "USD", "company_id": "c", "company_name": "Co", "document_id": None,
                 "document_ref": None, "received_on": "2026-09-28"}

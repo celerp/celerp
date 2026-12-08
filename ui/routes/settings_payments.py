@@ -191,7 +191,9 @@ def _invoice_editor(reference: str, invoices: list[dict], value: str = "") -> FT
 
 
 def _refusal(error: APIError) -> str:
-    """Why the payment was not recorded, in the user's language."""
+    """Why the API refused, in the user's language, for the cell that asked. An ended
+    session is raised again (raise_if_signed_out) so the browser goes to the sign-in page."""
+    api.raise_if_signed_out(error)
     return error_message(error)
 
 
@@ -358,7 +360,8 @@ def setup_routes(app):
         try:
             invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
         except APIError as e:
-            return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)(P(_refusal(e), cls="cell-error"))
+            reason = _refusal(e)
+            return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)(P(reason, cls="cell-error"))
         return _refund_editor(refund, invoices)
 
     @app.patch("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice")
@@ -374,8 +377,12 @@ def setup_routes(app):
             try:
                 await api.apply_unmatched_refund(token, refund_id, cycle, entity_id)
             except APIError as e:
-                invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
-                return _refund_editor(refund, invoices, entity_id)(P(_refusal(e), cls="cell-error"))
+                reason = _refusal(e)
+                try:
+                    invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
+                except APIError:
+                    invoices = []
+                return _refund_editor(refund, invoices, entity_id)(P(reason, cls="cell-error"))
             row = await _refund_of(token, refund_id, cycle)
             if row is not None:
                 from ui.components.encode import html_response
@@ -402,6 +409,7 @@ def setup_routes(app):
         try:
             await api.unapply_unmatched_refund(token, refund_id, cycle)
         except APIError as e:
+            api.raise_if_signed_out(e)
             error = e
         row = await _refund_of(token, refund_id, cycle)
         if row is None:
@@ -481,7 +489,7 @@ def setup_routes(app):
         try:
             row = await _payment_row(token, reference)
         except APIError as e:
-            return P(e.detail, cls="cell-error")
+            return P(_refusal(e), cls="cell-error")
         return _invoice_cell(reference, (row or {}).get("document_ref"))
 
 
@@ -521,7 +529,7 @@ def setup_routes(app):
         try:
             company, banks = await api.get_company(token), await _books_banks(token)
         except APIError as e:
-            return P(error_message(e), cls="cell-error")
+            return P(_refusal(e), cls="cell-error")
         return _books_editor(key, company.get(key) or "", banks)
 
     @app.get("/settings/payments/books/{key}/display")
@@ -534,7 +542,7 @@ def setup_routes(app):
         try:
             company, banks = await api.get_company(token), await _books_banks(token)
         except APIError as e:
-            return P(error_message(e), cls="cell-error")
+            return P(_refusal(e), cls="cell-error")
         return _books_cell(key, company.get(key) or "", banks)
 
     @app.patch("/settings/payments/books/{key}")
@@ -551,11 +559,11 @@ def setup_routes(app):
         try:
             banks = await _books_banks(token)
         except APIError as e:
-            return P(error_message(e), cls="cell-error")
+            return P(_refusal(e), cls="cell-error")
         try:
             await api.patch_company(token, {key: value})
         except APIError as e:
-            return _books_editor(key, value, banks)(P(error_message(e), cls="cell-error"))
+            return _books_editor(key, value, banks)(P(_refusal(e), cls="cell-error"))
         return _books_cell(key, value, banks)
 
     @app.post("/settings/payments/connect")

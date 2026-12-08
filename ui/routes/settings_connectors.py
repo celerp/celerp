@@ -876,11 +876,12 @@ async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
     sync can be turned on for it. While card payments for another company go to the account,
     why sync cannot run here (Turn on still answers with that reason). With none connected,
     how to connect one on the Payments page; when the relay cannot say, its reason."""
-    from ui.api_client import APIError, stripe_account
+    from ui.api_client import APIError, raise_if_signed_out, stripe_account
 
     try:
         account = await stripe_account(token)
     except APIError as e:
+        raise_if_signed_out(e)
         return P(refusal_text(e.detail), cls="flash flash--warning"), False
     if account is None:
         return Div(
@@ -2252,6 +2253,7 @@ def setup_routes(app):
         try:
             result = await setter(token, record_id, signature)
         except api_client.APIError as exc:
+            api_client.raise_if_signed_out(exc)
             entries = await _attention(_request_company_id(request), platform)
             entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
             return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
@@ -2450,7 +2452,7 @@ def setup_routes(app):
 
     async def _opening_press(request: Request):
         """The checked press and the fresh Stripe read for its bank, or the answer to give."""
-        from ui.api_client import APIError, stripe_opening_balance
+        from ui.api_client import APIError, raise_if_signed_out, stripe_opening_balance
 
         token = _token(request)
         if not token:
@@ -2461,6 +2463,7 @@ def setup_routes(app):
         try:
             answer = await stripe_opening_balance(token)
         except APIError as e:
+            raise_if_signed_out(e)
             return None, await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
         if answer.get("balances") is None:
             return None, await _opening_answer(
@@ -2482,7 +2485,7 @@ def setup_routes(app):
         it is refused as stale. The answer names the figure before, with Undo."""
         from decimal import Decimal
 
-        from ui.api_client import APIError, set_bank_opening
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening
 
         pressed, refused = await _opening_press(request)
         if refused is not None:
@@ -2493,6 +2496,7 @@ def setup_routes(app):
         try:
             result = await set_bank_opening(token, bank_id, float(row["amount"]), day, key)
         except APIError as e:
+            raise_if_signed_out(e)
             return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
         previous = result.get("previous_opening")
         return await _opening_answer(request, P(
@@ -2508,7 +2512,7 @@ def setup_routes(app):
         """HTMX: put the Stripe bank's opening balance back to the figure the answer to
         setting it named. The figure is the one that answer showed; setting a bank's opening
         balance needs the same permission either way."""
-        from ui.api_client import APIError, set_bank_opening
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening
 
         pressed, refused = await _opening_press(request)
         if refused is not None:
@@ -2517,6 +2521,7 @@ def setup_routes(app):
         try:
             await set_bank_opening(token, bank_id, float(amount), day, key)
         except APIError as e:
+            raise_if_signed_out(e)
             return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
         return await _opening_answer(request, P(
             t("connectors.stripe_opening_undone", bank=row["bank_name"], amount=str(amount)),
@@ -2526,7 +2531,7 @@ def setup_routes(app):
     async def connector_connect_stripe(request: Request):
         """HTMX: turn on Stripe sync for the Stripe account connected for card payments. The
         answer is the connection's detail, whose next step is reviewing the first sync."""
-        from ui.api_client import APIError, connect_stripe
+        from ui.api_client import APIError, connect_stripe, raise_if_signed_out
 
         token = _token(request)
         if not token:
@@ -2538,6 +2543,7 @@ def setup_routes(app):
         try:
             await connect_stripe(token)
         except APIError as e:
+            raise_if_signed_out(e)
             return _connect_refused("stripe", refusal_text(e.detail))
         c = {**_local_connector_entry("stripe"), **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, "stripe")
