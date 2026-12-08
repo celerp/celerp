@@ -631,6 +631,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         apply_doc_payment,
     )
     from celerp.services.doc_balance import amount_due, outstanding_balance
+    from celerp_docs.doc_money import refuse_negative_taxes
 
     order_id = str(order["id"])
     idem_key = f"woocommerce:order:{order_id}"
@@ -1036,6 +1037,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 "woocommerce_source_fingerprint": source_fingerprint,
                 "woocommerce_transaction_id": order.get("transaction_id"),
             }
+            refuse_negative_taxes(data)
             data["amount_outstanding"] = to_stored_float(amount_due(data))
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc",

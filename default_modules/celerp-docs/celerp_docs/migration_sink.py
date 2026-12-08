@@ -27,6 +27,8 @@ from collections import defaultdict
 from collections.abc import Sequence
 from decimal import Decimal
 
+from fastapi import HTTPException
+
 from celerp.accounting_roles import AccountRole, catalog_refusal
 from celerp.importers.results import RecordOutcome, row_refusal
 from celerp.tax_regimes import tax_name_key, taxes_on
@@ -55,6 +57,7 @@ from celerp.services.migration_core_sink import (
 )
 from celerp.services.money import round_money, split_to_base, to_stored_float
 from celerp_docs import import_service
+from celerp_docs.doc_money import refuse_negative_taxes
 from celerp_docs.import_service import DOC_CREATED
 from celerp_docs.routes import (
     DocImportRecord,
@@ -321,6 +324,10 @@ def _doc_record(
             record.doc_type == DocumentType.BILL and status not in ("draft", "void")
             and not record.metadata.get("receipts") and any(li.get("item_id") for li in lines)) else None,
     }
+    try:
+        refuse_negative_taxes(data)
+    except HTTPException as refused:
+        return refused.detail
     return DocImportRecord(
         entity_id=f"doc:{deterministic_id(context, record.source_type, record.source_external_id)}",
         event_type=DOC_CREATED,

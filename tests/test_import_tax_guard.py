@@ -90,3 +90,29 @@ async def test_a_list_turned_into_an_invoice_carries_no_tax_below_zero(client, s
     assert done.status_code == 200, done.text[:300]
     r = await client.post(f"/lists/{list_id}/convert", headers=auth["headers"], json={"target_type": "invoice"})
     assert r.status_code == 422 and "documents.err_tax_negative" in r.text, (r.status_code, r.text[:400])
+
+
+def test_a_migrated_document_with_a_tax_below_zero_is_refused():
+    """The migration sink writes a document's taxes under the same rule: a source document
+    whose tax is below zero with no tax code giving it a rate is refused for that record."""
+    from datetime import date
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from celerp.importers.schema import CIFDocument, CIFLineItem
+    from celerp_docs.migration_sink import DocImportRecord, _doc_record
+
+    def migrated(tax: str, total: str):
+        record = CIFDocument(
+            source_system="odoo", source_type="Bill", source_external_id="bill-1", doc_type="bill",
+            status="awaiting_payment", ref="BILL-1", issue_date="2024-03-04", total=Decimal(total),
+            tax_total=Decimal(tax), amount_paid=Decimal("0"), amount_outstanding=Decimal(total),
+            line_items=[CIFLineItem(account_external_id="5000", description="Consulting", quantity=Decimal("1"),
+                                    unit_price=Decimal("100.00"), total_price=Decimal("100.00"))])
+        context = SimpleNamespace(run_id=uuid.uuid4(), company_id=uuid.uuid4(),
+                                  idempotency_key=lambda r, op: f"k:{op}")
+        return _doc_record(context, record, "USD", {}, {}, {}, {"5000": "5000"}, {}, date(2024, 3, 4), {})
+
+    assert isinstance(migrated("7.00", "107.00"), DocImportRecord)
+    refused = migrated("-3.00", "97.00")
+    assert isinstance(refused, dict) and refused["message_key"] == "documents.err_tax_negative", refused

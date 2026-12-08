@@ -35,13 +35,12 @@ from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
 from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version, rule_version
 from celerp.events.engine import emit_event, write_period_lock
-from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
-from celerp.services.journal_accounts import chart_access
+from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
 from celerp.services.money import (allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
@@ -507,7 +506,7 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
     records: dict[str, dict] = {}
     chart = chart_access()
     result = {row["code"] for row in await chart.list_accounts(session, company_id)
-              if row["account_type"] in PROFIT_AND_LOSS} if chart else set()
+              if row["account_type"] not in BALANCE_SHEET_TYPES} if chart else set()
     for entity, entry, day in sorted(await journal_rows(session, company_id, days=(ret.start, ret.end)),
                                      key=lambda found: (found[2], found[0])):
         moved, to_result = {}, Decimal(0)
