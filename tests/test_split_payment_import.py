@@ -1263,3 +1263,63 @@ async def test_a_reversal_the_invoice_a_person_recorded_the_payment_on_refuses_i
     assert await receive_refund(_reversal(co)) is True
     assert await _outstanding(co, other) == 70.0
     assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+async def _refund_entries(co, refund_id: str) -> dict[str, list[str]]:
+    """The journal entries holding the refund and its failure, as its postings name them and
+    as a Stripe balance move of each finds them."""
+    from celerp.services.payments import refund_postings
+    from celerp_accounting.stripe_payouts import _source_entries
+    from migration_support import maker
+    found = {}
+    async with maker(co.engine)() as s:
+        for kind, transition in (("refund", "applied"), ("refund_failure", "reversed")):
+            found[transition] = [p.entry_id for p in await refund_postings(s, co.cid, refund_id, transition)]
+            assert (await _source_entries(s, co.cid, {"type": kind, "source": refund_id}) or []) == found[transition]
+    return found
+
+
+async def test_refund_entries_posted_by_the_released_build_are_each_found_once_after_an_upgrade(stripe_company):
+    """The released build posted a refund's journal entry without a source key, and an upgraded
+    company keeps it so. Every reader of the refund's postings finds each entry once: a Stripe
+    balance move, a person undoing a later cycle of the same refund, and Stripe's reversal
+    taking that cycle back."""
+    from migration_support import maker
+    from sqlalchemy import text
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_x", "in_b")) is True
+    assert await receive_refund({**_refund(co, "re_x", "in_b"), "transition": "reversed",
+                                 "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+    keyed = await _refund_entries(co, "re_x")
+    [refund], [failure] = keyed["applied"], keyed["reversed"]
+    assert refund != failure
+    async with maker(co.engine)() as s:
+        stripped = await s.execute(text(
+            "UPDATE ledger SET metadata = (metadata::jsonb - 'source_key')::json WHERE company_id = :c "
+            "AND event_type = 'acc.journal_entry.created' AND metadata::jsonb ? 'source_key'"), {"c": str(co.cid)})
+        await s.commit()
+    assert stripped.rowcount == 2
+
+    assert await _refund_entries(co, "re_x") == keyed
+
+    again = {**_refund(co, "re_x", None), "cycle": 2, "occurred_at": "2026-03-08T10:00:00+00:00"}
+    person = {"refund_id": "re_x", "cycle": 2}
+    assert await receive_refund(again) is True
+    for path, owed in (("apply", 100.0), ("unapply", 0.0), ("apply", 100.0)):
+        r = await co.api.post(f"/payments/unmatched/refunds/{path}", headers=co.headers,
+                              json={**person, "entity_id": "doc:stripe:invoice:in_a"} if path == "apply" else person)
+        assert r.status_code == 200, r.text
+        assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == owed
+    assert await receive_refund({**again, "transition": "reversed", "occurred_at": "2026-03-09T10:00:00+00:00"}) is True
+
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+    after = await _refund_entries(co, "re_x")
+    # The application the person undid is gone with its undo; the one Stripe's failure took
+    # back stays with its take-back, beside the released build's two entries.
+    for transition, released in (("applied", refund), ("reversed", failure)):
+        first, second = after[transition]
+        assert first == released and second.startswith("je:auto:doc:stripe:invoice:in_a:"), after
+    assert len({*after["applied"], *after["reversed"]}) == 4
