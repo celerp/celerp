@@ -285,10 +285,11 @@ async def test_income_account_save_shows_cell_or_keeps_picker_with_reason(ui_cli
 
 # ── One revenue budget for every note on an invoice (owner F2) ──────────────────────────────
 
-async def _two_accounts(client, auth) -> tuple[str, list[str], str, str]:
+async def _two_accounts(client, auth, fund_a: str | None = None) -> tuple[str, list[str], str, str]:
     a = await _item(client, auth, "Workshop", income_account="4200")
     b = await _item(client, auth, "Room hire", income_account="4300")
-    doc = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0), _line(b, "Room hire", 100.0)])
+    doc = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0, **({"fund_id": fund_a} if fund_a else {})),
+                                                  _line(b, "Room hire", 100.0)])
     return doc, await _line_ids(client, auth, doc), a, b
 
 
@@ -446,7 +447,9 @@ async def test_a_note_reverted_to_draft_and_issued_again_lands_where_it_was(clie
     assert await left() == {"4200": 25.0, "4300": 75.0}
 
 
-async def test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_account_within_its_revenue(client, session, auth):
+@pytest.mark.parametrize("funds", [False, True])
+async def test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_account_within_its_revenue(
+        client, session, auth, funds):
     """A 100, B 100. Every note posts what its account is short of the one-note target of the
     notes standing after it (links first, the rest by the invoice's proportions within the room
     left), never a negative credit, and posted entries are never rewritten:
@@ -456,13 +459,28 @@ async def test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_accoun
     standing now (A 100 / B 60 is the target, A has 90 of room): A 90 / B 10, never A past its
     100; the 10 back to draft returns its own A 10 (A 90 / B 60); a posted note cannot be
     deleted; a new unlinked 10 tops A up to 100; the 50 back to draft and issued again returns
-    and retakes B's 50."""
+    and retakes B's 50. With funds on (A in the restricted Library fund, B in none) every step
+    lands A's figure on (4200, Library) and B's on (4300, none), and each fund's receivable carries
+    exactly its own revenue."""
+    names: dict = {None: "none"}
+    if funds:
+        from test_fund_movements import _setup
+        names[(await _setup(client, auth))["R"]] = "Library"
+    library = next((fid for fid, name in names.items() if name == "Library"), None)
+    doc, ids, a, _ = await _two_accounts(client, auth, library)
     before = await _revenue(session, auth)
-    doc, ids, a, _ = await _two_accounts(client, auth)
+    booked = await _books_cells(session, auth, names)
 
     async def credited() -> tuple[float, float]:
         revenue = await _revenue(session, auth)
-        return tuple(round(100 - (revenue[code] - before[code]), 2) for code in ("4200", "4300"))
+        taken = tuple(round(before[code] - revenue[code], 2) for code in ("4200", "4300"))
+        if funds:
+            now = await _books_cells(session, auth, names)
+            cells = {cell: round(now.get(cell, 0) - booked.get(cell, 0), 2) for cell in {*now, *booked}}
+            want = {("4200", "Library"): taken[0], ("4300", "none"): taken[1],
+                    ("1120", "Library"): -taken[0], ("1120", "none"): -taken[1]}
+            assert {c: v for c, v in cells.items() if v} == {c: v for c, v in want.items() if v}, (taken, cells)
+        return taken
 
     linked = await _issued(client, auth, "credit_note", [_line(a, "Workshop", 100.0, source_line_id=ids[0])],
                            original_doc_id=doc)
@@ -537,6 +555,16 @@ def _cells(entries: list[dict], into: dict, names: dict) -> dict:
             cell = (e["account"], names.get(e.get("fund_id"), e.get("fund_id")))
             into[cell] = round(into.get(cell, 0) + (e.get("debit") or 0) - (e.get("credit") or 0), 2)
     return {cell: amount for cell, amount in into.items() if amount}
+
+
+async def _books_cells(session, auth, names: dict) -> dict:
+    """``_cells`` over every posted entry: the books per (revenue account, fund) and receivable fund."""
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.like("je:%")))).scalars().all()
+    return _cells([e for p in rows if (p.state or {}).get("status") == "posted"
+                   for e in p.state.get("entries", [])], {}, names)
 
 
 @pytest.mark.parametrize("notes", [
