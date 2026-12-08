@@ -22,6 +22,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
@@ -208,6 +210,56 @@ def test_peer_downgrade_preserves_persisted_records(table):
                 assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head_rev()
         finally:
             eng.dispose()
+
+
+def _company(conn) -> str:
+    company = str(uuid.uuid4())
+    conn.execute(text("INSERT INTO companies (id, name, slug, settings, is_active, created_at) "
+                      "VALUES (:id, 'Kept', :slug, '{}', true, now())"), {"id": company, "slug": company[:8]})
+    return company
+
+
+def _a_kept_payment_naming_no_invoice(conn) -> None:
+    conn.execute(text("INSERT INTO unmatched_payments (reference, amount_minor, currency, former_company) "
+                      "VALUES ('pi_kept', 1000, 'USD', '')"))
+
+
+def _a_user_in_no_company(conn) -> None:
+    conn.execute(text("INSERT INTO users (id, email, name, is_active, created_at) "
+                      "VALUES (:u, 'nobody@example.test', 'Nobody', true, now())"), {"u": str(uuid.uuid4())})
+
+
+def _a_ledger_key_two_companies_hold(conn) -> None:
+    for _ in range(2):
+        conn.execute(text(
+            "INSERT INTO ledger (company_id, entity_id, entity_type, event_type, data, source, idempotency_key) "
+            "VALUES (:c, 'item:1', 'item', 'item.created', '{}', 'test', 'restored-key')"), {"c": _company(conn)})
+
+
+@pytest.mark.parametrize(("revision", "arrives", "refusal"), [
+    ("d5e2f8a3b0c4", _a_kept_payment_naming_no_invoice, "kept payments that name no invoice: payment pi_kept"),
+    ("s4t5u6v7w8x9", _a_user_in_no_company, "users who belong to no company: user "),
+    ("y8z9a0b1c2d3", _a_ledger_key_two_companies_hold, "ledger keys held by more than one company: restored-key"),
+])
+def test_a_revision_asks_again_when_its_own_downgrade_runs(revision, arrives, refusal):
+    """A row the old schema cannot hold can arrive after the run asked every revision and
+    before this revision's turn. The revision's own downgrade asks again under its locks and
+    stops with the same reason, the schema and the row as they were, not with the
+    database's error from the first statement the row breaks."""
+    module = ScriptDirectory.from_config(build_alembic_config()).get_revision(revision).module
+    with throwaway_db("asks_again") as (_, sync_url):
+        upgrade_to(sync_url, revision)
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                arrives(conn)
+            before = schema_of(sync_url)
+            with pytest.raises(RuntimeError, match="Cannot downgrade " + refusal), eng.begin() as conn:
+                with Operations.context(MigrationContext.configure(conn)):
+                    module.downgrade()
+        finally:
+            eng.dispose()
+        assert schema_of(sync_url) == before
 
 
 def test_a_downgrade_refused_below_the_top_revision_changes_nothing():
