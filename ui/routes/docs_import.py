@@ -688,6 +688,7 @@ def setup_routes(app):
             else:
                 doc_path = await api.import_doc_bundle(token, upload.filename or "shared.celerp", upload.file)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return await _import_page(request, shared_error=str(e.detail))
         return RedirectResponse(doc_path, status_code=303)
 

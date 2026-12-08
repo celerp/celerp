@@ -55,8 +55,7 @@ def setup_routes(app):
         try:
             purchasing_taxes = await api.get_purchasing_taxes(token)
         except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
+            api.raise_if_signed_out(e)
             purchasing_taxes = []
 
         if tab == "taxes":
@@ -65,7 +64,9 @@ def setup_routes(app):
         elif tab == "terms-conditions":
             try:
                 tc_templates = await api.get_terms_conditions(token)
-            except (APIError, Exception):
+            except (APIError, Exception) as e:
+                if isinstance(e, APIError):
+                    api.raise_if_signed_out(e)
                 tc_templates = []
             content = _terms_conditions_tab(tc_templates, prefix="purchasing-terms-conditions", scope="purchasing")
         elif tab == "numbering":

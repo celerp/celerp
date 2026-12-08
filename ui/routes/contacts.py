@@ -1438,7 +1438,8 @@ def setup_routes(app):
             return r
         try:
             sid = await _resolve_self_contact_id(token)
-        except APIError:
+        except APIError as e:
+            api.raise_if_signed_out(e)
             sid = None
         if not sid:
             return await base_shell(
@@ -1464,6 +1465,7 @@ def setup_routes(app):
         try:
             files_html = await _company_files_section(token)
         except APIError as e:
+            api.raise_if_signed_out(e)
             files_html = files_error_block(t("msg.files_load_failed", detail=str(e.detail)), e.status)
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("settings.company_details"), None)]),
@@ -1744,6 +1746,7 @@ def setup_routes(app):
             await api.add_contact_address(token, contact_id, data)
             contact, settings = await _address_book(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
@@ -1806,6 +1809,7 @@ def setup_routes(app):
                                              {**data, "subdivision": str(form.get("subdivision", "")).strip()})
             contact, settings = await _address_book(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
@@ -1824,6 +1828,7 @@ def setup_routes(app):
             await api.remove_contact_address(token, contact_id, address_id)
             contact, settings = await _address_book(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
@@ -1847,6 +1852,7 @@ def setup_routes(app):
             await api.update_contact_address(token, contact_id, address_id, {"is_default": True})
             contact, settings = await _address_book(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
@@ -1972,7 +1978,8 @@ def setup_routes(app):
             return P(t("error.session_expired"), cls="cell-error")
         try:
             _settings = (await api.get_company(token)).get("settings") or {}
-        except APIError:
+        except APIError as e:
+            api.raise_if_signed_out(e)
             _settings = {}
         if not role_has_permission(_settings, _get_role(request), "edit_contacts"):
             # Without the edit permission, return the display state instead of an
@@ -1981,6 +1988,7 @@ def setup_routes(app):
         try:
             contact = await api.get_contact(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(e.detail, cls="cell-error")
         if field not in _EDITABLE:
             return P(t("label.not_editable"), cls="cell-error")
@@ -2003,7 +2011,8 @@ def setup_routes(app):
         elif field == "price_list":
             try:
                 price_lists = await api.get_price_lists(token)
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 price_lists = []
             pl_names = [pl.get("name", "") for pl in price_lists]
             input_el = Select(
@@ -2029,7 +2038,8 @@ def setup_routes(app):
         elif field == "payment_terms":
             try:
                 terms = await api.get_payment_terms(token)
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 terms = []
             term_names = [term.get("name", "") for term in terms]
             input_el = Select(
@@ -2100,12 +2110,14 @@ def setup_routes(app):
         try:
             await api.patch_contact(token, contact_id, data)
         except APIError as e:
+            api.raise_if_signed_out(e)
             refused = e
         else:
             refused = None
         try:
             contact = await api.get_contact(token, contact_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         cell = _contact_display_cell(contact_id, field, contact.get(field))
         if refused is not None:
@@ -2710,8 +2722,7 @@ def setup_routes(app):
         try:
             result = await api.batch_import(token, "/crm/contacts/import/batch", records)
         except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
+            api.raise_if_signed_out(e)
             result = {"created": 0, "skipped": 0, "errors": [e.detail]}
 
         created = int(result.get("created", 0) or 0)

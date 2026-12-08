@@ -2769,7 +2769,8 @@ def setup_routes(app):
             # subscriptions module, the date an agreement not yet on a schedule still stores.
             try:
                 doc["next_bill_date"] = (await api.get_subscription_periods(token, entity_id)).get("next_bill_date")
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 doc["next_bill_date"] = doc.get("next_run_date")
 
         # Inject company fields so "My company info" box is populated
@@ -2875,14 +2876,16 @@ def setup_routes(app):
         if doc_type in _NOTE_TARGETS and doc.get("contact_id") and doc.get("status") not in ("draft", "void"):
             try:
                 note_targets = await _credit_target_options(token, doc)
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 note_targets = []
         # The invoice or bill a credit or debit note was raised against, named and linked in its header.
         original: dict | None = None
         if doc.get("original_doc_id"):
             try:
                 original = await api.get_doc(token, doc["original_doc_id"])
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 original = None
         # Fetch notes for doc (first-class entities)
         doc_notes: list[dict] = []
@@ -3315,7 +3318,8 @@ def setup_routes(app):
             try:
                 doc = await api.get_doc(token, entity_id)
                 is_vendor_context = field == "commission_contact_id" or doc.get("doc_type") in SUPPLIER_DOC_TYPES
-            except APIError:
+            except APIError as e:
+                api.raise_if_signed_out(e)
                 is_vendor_context = field == "commission_contact_id"
             target = "/contacts/vendors" if is_vendor_context else "/contacts/customers"
             return _R("", status_code=204, headers={"HX-Redirect": target})
@@ -3323,6 +3327,7 @@ def setup_routes(app):
             try:
                 doc = await api.get_doc(token, entity_id)
             except APIError as e:
+                api.raise_if_signed_out(e)
                 return P(error_message(e), cls="cell-error")
             if _memo_rate_open(doc):
                 return await _set_memo_rate(token, entity_id, doc, value, form)
@@ -3341,7 +3346,8 @@ def setup_routes(app):
                     new_due = due_date_for_terms(doc_pre.get("issue_date"), value, terms_list)
                     if new_due:
                         patch["due_date"] = new_due
-                except APIError:
+                except APIError as e:
+                    api.raise_if_signed_out(e)
                     pass
             # Auto-populate terms_text when terms_template changes
             elif field == "terms_template" and value:
@@ -3350,7 +3356,9 @@ def setup_routes(app):
                     tmpl = next((tc for tc in tc_templates if tc.get("name") == value), None)
                     if tmpl:
                         patch["terms_text"] = tmpl.get("text", "")
-                except (APIError, Exception):
+                except (APIError, Exception) as e:
+                    if isinstance(e, APIError):
+                        api.raise_if_signed_out(e)
                     pass
             # Resolve commission contact name for display
             elif field == "commission_contact_id" and value:
@@ -3359,7 +3367,8 @@ def setup_routes(app):
                     name = contact.get("name") or contact.get("display_name")
                     if name:
                         patch["commission_contact_name"] = name
-                except APIError:
+                except APIError as e:
+                    api.raise_if_signed_out(e)
                     pass
             # A price-list change is one domain operation: the backend repricer updates
             # the header and the lines atomically.
@@ -5389,7 +5398,8 @@ def setup_routes(app):
         # modal (same as documents).
         try:
             _list_locations = (await api.get_locations(token)).get("items", [])
-        except APIError:
+        except APIError as e:
+            api.raise_if_signed_out(e)
             _list_locations = []
         _list_share = False
         _list_share_active = False
@@ -5447,6 +5457,7 @@ def setup_routes(app):
         try:
             lst = await api.get_list(token, entity_id)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(error_message(e), cls="cell-error")
         value = str(lst.get(field, "") or "")
         restore_url = f"/lists/{entity_id}/field/{field}/display"

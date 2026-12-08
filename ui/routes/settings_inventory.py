@@ -491,8 +491,7 @@ def setup_routes(app):
             units = await api.get_units(token) if tab == "units" else []
             company = await api.get_company(token) if tab in ("reorder", "locations") else {}
         except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
+            api.raise_if_signed_out(e)
             locations, import_batches, cat_schemas, cat_schemas_company = [], [], {}, {}
             cat_display_names = {}
             vert_categories, vert_presets = [], []

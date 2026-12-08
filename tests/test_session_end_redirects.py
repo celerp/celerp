@@ -112,6 +112,18 @@ _CASES = {
     "doc-shipping-tax": ("PATCH", "/docs/doc:INV-1/field/shipping_taxes", {"data": {"value": "tc-1"}},
                          {"patch_doc": _ended}),
     "doc-tax-versions": ("POST", "/docs/doc:INV-1/tax-versions", {}, {"get_doc": _ended}),
+    "contact-address-delete": ("DELETE", "/contacts/c-1/addresses/a-1", {},
+                               {"get_contact": lambda: AsyncMock(return_value={"addresses": []}),
+                                "remove_contact_address": _ended}),
+    "list-field-edit": ("GET", "/lists/list:Q-1/field/notes/edit", {},
+                        {"get_company": lambda: AsyncMock(return_value={"settings": {}}), "get_list": _ended}),
+    "purchasing-terms-read": ("GET", "/settings/purchasing?tab=terms-conditions", {},
+                              {"get_company": lambda: AsyncMock(return_value={"current_role": "owner", "settings": {}}),
+                               "get_purchasing_taxes": lambda: AsyncMock(return_value=[]),
+                               "get_terms_conditions": _ended}),
+    "sales-taxes-read": ("GET", "/settings/sales", {},
+                         {"get_company": lambda: AsyncMock(return_value={"current_role": "owner", "settings": {}}),
+                          "get_taxes": _ended}),
 }
 
 
@@ -202,23 +214,33 @@ def test_every_editor_request_follows_the_sign_in_redirect():
 _SIGN_IN_GUARDED = {
     "default_modules/celerp-docs/celerp_docs/routes_share.py": {"import_einvoice"},
     "ui/components/pack_fields.py": {"pack_field_patch"},
-    "ui/routes/contacts.py": {"tax_id_patch", "tax_id_remove"},
+    "ui/routes/contacts.py": {
+        "company_details", "contact_address_create", "contact_address_delete", "contact_address_make_primary",
+        "contact_address_update", "contact_field_edit", "contact_field_patch", "crm_import_contacts_confirm",
+        "tax_id_patch", "tax_id_remove"},
+    "ui/routes/dashboard.py": {"dashboard"},
+    "ui/routes/docs_import.py": {"docs_import_shared_file"},
     "ui/routes/documents.py": {
         "_apply_note", "_line_action_proxy", "_proxy_reprice", "add_items_to_doc", "add_items_to_list",
         "bulk_accounting_sync_route", "bulk_delete_drafts_route", "bulk_payment_route", "bulk_shipment_route",
         "create_doc_from_items", "create_list_from_items", "create_share_link_route", "delete_payment_route",
-        "doc_action", "doc_edit_note", "doc_items_import_csv", "doc_li_field_patch", "doc_receive_return",
-        "invoice_lines_preview_route", "invoice_lines_route", "list_action", "list_audit_set_count",
-        "list_create_audit", "list_edit_note", "list_field_patch", "list_set_scanned", "memo_tax_rate_preview",
+        "doc_action", "doc_detail", "doc_edit_note", "doc_field_patch", "doc_items_import_csv", "doc_li_field_patch",
+        "doc_receive_return", "invoice_lines_preview_route", "invoice_lines_route", "list_action",
+        "list_audit_set_count", "list_create_audit", "list_detail", "list_edit_note", "list_field_edit",
+        "list_field_patch", "list_set_scanned", "memo_tax_rate_preview",
         "receive_po_route", "record_doc_payment", "refund_credit_route", "refund_payment_route",
         "return_goods_route", "save_doc_lines", "save_list_lines", "void_payment_route"},
+    "ui/routes/modules_page.py": {"modules_page"},
     "ui/routes/settings.py": {
         "add_version", "backup_import", "backup_import_continue", "cloud_activate", "cloud_send_otp",
-        "company_reset_ui", "create_tax", "invite_user_submit", "settings_category_create",
+        "company_field_edit", "company_field_patch", "company_reset_ui", "create_tax", "invite_user_submit",
+        "location_field_patch", "price_list_field_edit", "price_list_field_patch", "settings_category_create",
         "tax_field_patch", "tc_field_patch", "version_field_patch"},
+    "ui/routes/settings_inventory.py": {"settings_inventory_page"},
+    "ui/routes/settings_purchasing.py": {"settings_purchasing_page"},
     "ui/routes/settings_sales.py": {
         "_corrections_bulk", "_localization_call", "line_identifier_patch", "numbering_confirm",
-        "numbering_field_patch"},
+        "numbering_field_patch", "settings_sales_page"},
     "ui/routes/tax_compliance.py": {
         "_cell_save", "_upload", "compliance_outcome_record", "compliance_record_add",
         "tax_compliance_branch_add", "tax_compliance_obligation_add"},

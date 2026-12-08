@@ -286,8 +286,7 @@ def setup_routes(app):
         try:
             taxes = await api.get_taxes(token)
         except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
+            api.raise_if_signed_out(e)
             taxes = []
 
         lang = get_lang(request)
@@ -297,7 +296,9 @@ def setup_routes(app):
         elif tab == "terms-conditions":
             try:
                 tc_templates = await api.get_terms_conditions(token)
-            except (APIError, Exception):
+            except (APIError, Exception) as e:
+                if isinstance(e, APIError):
+                    api.raise_if_signed_out(e)
                 tc_templates = []
             content = _terms_conditions_tab(tc_templates, scope="sales")
         elif tab == "numbering":
@@ -305,7 +306,9 @@ def setup_routes(app):
         elif tab == "line-items":
             try:
                 company = await api.get_company(token)
-            except (APIError, Exception):
+            except (APIError, Exception) as e:
+                if isinstance(e, APIError):
+                    api.raise_if_signed_out(e)
                 company = {}
             content = _line_items_tab(company, lang=lang)
         else:

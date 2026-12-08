@@ -704,8 +704,7 @@ def setup_routes(app):
         try:
             company, kpis_data, valuation, doc_summary, companies = await _load_dashboard(token)
         except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
+            api.raise_if_signed_out(e)
             if e.status == 404:
                 return RedirectResponse("/setup", status_code=302)
             return await base_shell(
@@ -742,6 +741,7 @@ def setup_routes(app):
             ar_aging = await api.get_ar_aging(token)
         except APIError as e:
             # A role that cannot view financial reports gets no AR aging card at all.
+            api.raise_if_signed_out(e)
             ar_aging = None if e.status == 403 else {"buckets": {}}
 
         try:

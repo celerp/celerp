@@ -636,6 +636,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
             try:
                 price_lists = await getattr(api, gname)(token)
             except APIError as e:
+                api.raise_if_signed_out(e)
                 return P(e.detail, cls="cell-error")
             pl = price_lists[idx] if idx < len(price_lists) else {}
             val = str(pl.get(field, "") or "")
@@ -744,10 +745,12 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                 price_lists = await getattr(api, gname)(token)
             except APIError as e:
                 # Re-fetch so the cell reverts to the value the server actually holds.
+                api.raise_if_signed_out(e)
                 try:
                     price_lists = await getattr(api, gname)(token)
                     pl = price_lists[idx] if idx < len(price_lists) else {}
-                except APIError:
+                except APIError as reread:
+                    api.raise_if_signed_out(reread)
                     pl = {}
                 return _pl_cell_error(idx, field, pl, pfx, _refusal_message(e))
             pl = price_lists[idx] if idx < len(price_lists) else {}
@@ -759,7 +762,8 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                 try:
                     base_name = await api.get_base_price_list(token)
                     default_name = await api.get_default_price_list(token)
-                except APIError:
+                except APIError as e:
+                    api.raise_if_signed_out(e)
                     return cell
                 visible_names = [p.get("name", "") for p in price_lists if p.get("name") != "Cost"]
                 all_names = [p.get("name", "") for p in price_lists]
@@ -1071,6 +1075,7 @@ def setup_routes(app):
         try:
             company = await api.get_company(token)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(e.detail, cls="cell-error")
         val = str(company.get(field, "") or "")
 
@@ -1238,6 +1243,7 @@ def setup_routes(app):
             try:
                 result = await api.set_business_type(token, value)
             except APIError as e:
+                api.raise_if_signed_out(e)
                 return P(str(e.detail), cls="cell-error")
             cell = _company_display_cell(field, value)
             restart = bool(result.get("restart_required"))
@@ -1256,6 +1262,7 @@ def setup_routes(app):
             await api.patch_company(token, {field: (value or None) if field == "document_language" else value})
             company = await api.get_company(token)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         flat = {**company, **(company.get("settings") or {})}
         return _company_display_cell(field, flat.get(field))
@@ -1933,6 +1940,7 @@ def setup_routes(app):
                 current = next((l for l in (await api.get_locations(token)).get("items", [])
                                 if l.get("id") == location_id), {})
             except APIError as e:
+                api.raise_if_signed_out(e)
                 return P(str(e.detail), cls="cell-error")
             # Address text, country and subdivision live in one address record: each keeps the others.
             changes = {"address": {"text": value}, "country": {"country": value.strip().upper()},
@@ -1952,6 +1960,7 @@ def setup_routes(app):
             names = (subdivision_names((await api.get_company(token)).get("settings") or {})
                      if field == "subdivision" else {})
         except APIError as e:
+            api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _location_display_cell(location_id, field, saved.get(stored), names)
 

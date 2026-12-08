@@ -1213,8 +1213,7 @@ def setup_routes(app):
                 content = _local_panel(modules, lang=lang, owner=await api.installation_owner(token),
                                        catalog_view=await _CatalogView.fetched())
             except APIError as e:
-                if e.status == 401:
-                    return RedirectResponse("/login", status_code=302)
+                api.raise_if_signed_out(e)
                 content = _unavailable_panel(lang)
 
         return await base_shell(
