@@ -5518,6 +5518,23 @@ async def create_for_doc_unvoided(session, *, company_id, user_id, doc_id: str,
     await _notify_asset_lines(session, company_id, user_id, doc_id, "unvoid")
 
 
+async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[list[dict], dict | None, dict] | None:
+    """A restored credit note's lines, line allocations and revenue record, posted through its
+    invoice's revenue budget as the notes standing now leave it (_credit_note_lines), so the
+    restore lands where reverting it to draft and issuing it again lands and never takes an
+    account past the revenue the invoice booked there. None where the note credits a revenue
+    schedule: its void never withdrew the schedule credit it recorded at issue, so that copy
+    stands as posted (a fresh build would credit the schedule twice)."""
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    day = date.fromisoformat(str(ts)[:10]) if ts else None
+    built = await _credit_note_lines(session, company_id, row.state or {}, await company_currency(session, company_id),
+                                     day=day, doc_id=doc_id) if row else None
+    if not built or built[2]:
+        return None
+    entries, allocations, _, record = built
+    return entries, allocations, record
+
+
 async def repost_record_postings(session, *, company_id, user_id, doc_id: str, batch: int | None,
                                  relabel: Callable[[list[dict]], list[dict]] | None, trigger: str,
                                  goods_movements: bool = False) -> dict[str, str]:
@@ -5526,7 +5543,9 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
 
     Each copy writes the voided entry's memo and lines again verbatim, funds included
     (peer_lines.copy_posted_lines), never recomputing: costs may have moved since the void,
-    and the copy must put back the numbers the void took out, not today's. It lives at the
+    and the copy must put back the numbers the void took out, not today's. A credit note's
+    revenue is the one exception: its invoice's other notes may have taken from the same
+    budget since the void, so it posts through that budget as it stands (_credit_note_restored). It lives at the
     family's restore id (_restore_id), so every cycle keeps each generation distinct, and a
     family that already holds a posted entry is skipped (the restore already happened). One
     copy mechanism covers every doc type and family: invoice finalize, bill conversion, COGS
@@ -5608,6 +5627,11 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
         je_id = _restore_id(doc_id, root, family)
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)
+        if _REVENUE_SPREAD in recorded and (budgeted := await _credit_note_restored(session, company_id, doc_id,
+                                                                                   state.get("ts"))):
+            lines, line_allocations, record = budgeted
+            metadata_.pop("line_allocations", None)
+            metadata_.update({"line_allocations": line_allocations} if line_allocations else {}, **record)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
