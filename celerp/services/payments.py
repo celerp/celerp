@@ -1724,7 +1724,7 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     (``return_unmatched``)."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
-    from celerp_docs.routes_payments import payment_books, record_stripe_payment, unmatched_refusal
+    from celerp_docs.routes_payments import _awaited, payment_books, record_stripe_payment, unmatched_refusal
     if not await _lock_company_of(session, company_id):
         raise UnmatchedRefused("gone")
     kept = await session.scalar(select(UnmatchedPayment).where(
@@ -1743,7 +1743,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     if row is None or row.entity_type != "doc":
         raise UnmatchedRefused("missing")
     state = dict(row.state)
-    if reason := unmatched_refusal(state, unmatched_amount(kept), kept.currency):
+    if reason := unmatched_refusal(state, unmatched_amount(kept), kept.currency,
+                                   await _awaited(session, company_id, row)):
         raise UnmatchedRefused(reason)
     try:
         books = await payment_books(session, company_id, state)

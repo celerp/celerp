@@ -138,13 +138,19 @@ def _payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
     supplier credit note (``supplier_credit``), so it stays settled here and is owed on the
     note instead. What an issued credit note settled between itself and the invoice it
     credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
+    paid_d, unsettled = _unsettled(state, paid)
+    return paid_d, round_money(max(Decimal(0), unsettled), str(state.get("currency") or "USD"))
+
+
+def _unsettled(state: dict, paid) -> tuple[Decimal, Decimal]:
+    """(paid, what the document owes less what is paid and credited on it) in document
+    currency: below zero by what payments and credit notes settled beyond the total, as a
+    credit note that came for a refund does until the refund takes its part back off the payment."""
     currency = str(state.get("currency") or "USD")
     owed = round_money(to_decimal(state.get("total", 0) or 0) - to_decimal(state.get("returned_credit", 0) or 0)
                        + to_decimal(state.get("supplier_credit", 0) or 0), currency)
     paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
-    credited = round_money(_credited(state), currency)
-    outstanding = round_money(max(Decimal(0), owed - paid_d - credited), currency)
-    return paid_d, outstanding
+    return paid_d, owed - paid_d - round_money(_credited(state), currency)
 
 
 def _left_of(payment: dict) -> Decimal:

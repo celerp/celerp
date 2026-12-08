@@ -1406,18 +1406,22 @@ def _stripe_money(api_amount, currency: str):
 
 def _stripe_note_parts(note: dict, currency: str) -> tuple:
     """(what a Stripe credit note settled on its invoice, what it put on the customer's credit
-    balance). Settled: its pre-payment part plus what it refunded, None when Stripe gives no
-    pre-payment amount. Credit balance: its post-payment part less what it refunded and what
-    was credited outside Stripe."""
+    balance, the refunds it made by refund id). Settled: its pre-payment part plus what it
+    refunded, None, with no refunds, when Stripe gives no pre-payment amount. Credit balance:
+    its post-payment part less what it refunded and what was credited outside Stripe."""
     from decimal import Decimal
 
     if note.get("pre_payment_amount") is None:
-        return None, Decimal(0)
-    refunded = sum((_stripe_money(r.get("amount_refunded"), currency) for r in note.get("refunds") or []),
-                   Decimal(0))
+        return None, Decimal(0), {}
+    refunds: dict = {}
+    for part in note.get("refunds") or []:
+        refund = part.get("refund")
+        refund_id = str((refund.get("id") if isinstance(refund, dict) else refund) or "")
+        refunds[refund_id] = refunds.get(refund_id, Decimal(0)) + _stripe_money(part.get("amount_refunded"), currency)
+    refunded = sum(refunds.values(), Decimal(0))
     balance = (_stripe_money(note.get("post_payment_amount") or 0, currency)
                - _stripe_money(note.get("out_of_band_amount") or 0, currency) - refunded)
-    return _stripe_money(note["pre_payment_amount"], currency) + refunded, max(balance, Decimal(0))
+    return _stripe_money(note["pre_payment_amount"], currency) + refunded, max(balance, Decimal(0)), refunds
 
 
 def _stripe_balance_applied(invoice: dict, currency: str):
@@ -1684,7 +1688,9 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     and lines, with nothing refunded: Stripe's refunds land on the invoice's payment once, from
     its refund events. Finalizing settles on the invoice what Stripe settled with the note
     (``settles_invoice``: its pre-payment part plus what it refunded), once, so the invoice
-    owes nothing more whether the note or its refund comes first. What Stripe put on the
+    owes nothing more whether the note or its refund comes first; the refunds it made are kept
+    by id (``settled_refunds``), so the payment they give back still lands whole on the invoice
+    when the note is in first (``refund_credit_awaited``). What Stripe put on the
     customer's credit balance stays open on the note (``stripe_balance_credit``) for
     settle_stripe_customer_credit; what was credited outside Stripe stays open for a person
     to record as refunded.
@@ -1727,7 +1733,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             lines, subtotal, tax = _stripe_invoice_lines(note, code, tz)
             ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit_note")
             total = to_stored_float(round_money(subtotal + tax, code))
-            settles, balance = _stripe_note_parts(note, code)
+            settles, balance, refunds = _stripe_note_parts(note, code)
             data = {
                 "doc_type": "credit_note", "original_doc_id": invoice_id, "ref_id": ref_id, "status": "draft",
                 "line_items": lines, "subtotal": to_stored_float(round_money(subtotal, code)),
@@ -1737,6 +1743,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                 "contact_id": inv.get("contact_id"), "contact_name": inv.get("contact_name"),
                 "contact_email": inv.get("contact_email"), "stripe_credit_note_id": note_id,
                 "settles_invoice": None if settles is None else to_stored_float(round_money(settles, code)),
+                "settled_refunds": {k: to_stored_float(round_money(v, code)) for k, v in refunds.items() if k},
                 "stripe_balance_credit": to_stored_float(round_money(balance, code)),
             }
             outcome = await connector_upsert(

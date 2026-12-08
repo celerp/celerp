@@ -454,6 +454,80 @@ async def test_stripe_credit_note_refunded_to_card_leaves_nothing_owed(stripe_co
     assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) == 1
 
 
+@pytest.mark.parametrize("credit", [4000, 10000])
+@pytest.mark.parametrize("order", ["NPR", "NRP", "PNR", "PRN", "RPN", "RNP"])
+async def test_stripe_credited_invoice_ends_as_stripe_settled_it_in_any_order(stripe_company, order, credit):
+    # An invoice of 100.00 paid by card, then credited with a note Stripe refunded to the card. The
+    # note (N), the payment (P) and the refund (R) can reach the books in any order: a company that
+    # connects afterwards imports the note with the invoice, before its payment is delivered. Stripe
+    # kept 100.00 less the refund and nothing is owed, so that is where every order ends, with
+    # nothing left among the unmatched payments and refunds.
+    co = stripe_company
+    await turned_on(co)
+    note = {**_credit_note("in_cn"), "amount": credit, "total": credit, "post_payment_amount": credit,
+            "refunds": [{"refund": "re_1", "amount_refunded": credit}],
+            "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": credit}]}}
+    co.relay.add(invoice("in_cn", amount=10000))
+    if order[0] == "N":
+        co.relay.add(note)  # the first sync brings the invoice and its note together
+    assert (await sync(co)).ok
+    for step in order:
+        if step == "P":
+            await co.relay.deliver()
+        elif step == "R":
+            assert await _card_refund(co, "in_cn", "re_1", credit)
+        elif order[0] != "N":
+            co.relay.change("credit_note.created", note)
+            assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert await _card_refund(co, "in_cn", "re_1", credit)
+    doc = await doc_of(co, "in_cn")
+    kept = float(10000 - credit) / 100
+    assert {k: float(doc[k] or 0) for k in ("amount_paid", "amount_outstanding", "credited")} == {
+        "amount_paid": kept, "amount_outstanding": 0.0, "credited": credit / 100}
+    assert doc["status"] == "paid"
+    waiting = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
+    assert (waiting.get("items") or [], waiting.get("refunds") or []) == ([], [])
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 1
+    assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) == 1
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    assert len(notes) == 1 and float(notes[0]["amount_outstanding"]) == 0
+
+
+async def test_a_person_records_a_kept_payment_on_the_invoice_its_refund_credited(stripe_company):
+    # The payment reaches Celerp naming no invoice, so it is kept among the unmatched payments, and
+    # the invoice already holds the credit note Stripe refunded from it. The invoice is offered for
+    # it and takes it whole; the refund then leaves 60.00 paid and nothing owed. A second payment
+    # of the same size finds no room: only the refunded 40.00 was awaited.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_cn", amount=10000))
+    co.relay.add(_credit_note("in_cn"))
+    assert (await sync(co)).ok
+    for delivery in co.relay.pending:
+        delivery["entity_id"] = None
+    twin = {**co.relay.pending[0], "reference": "pi_twin"}
+    await co.relay.deliver()
+    doc = await doc_of(co, "in_cn")
+    assert float(doc["amount_outstanding"]) == 60.0
+    offered = (await co.api.get("/payments/unmatched/invoices", headers=co.headers,
+                                params={"reference": "pi_cn"})).json()["items"]
+    assert [i["id"] for i in offered] == [doc["entity_id"]]
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_cn", "entity_id": doc["entity_id"]})
+    assert r.status_code == 200, r.text
+    co.relay.pending.append(twin)
+    await co.relay.deliver()
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_twin", "entity_id": doc["entity_id"]})
+    assert r.status_code == 409 and "pay.unmatched_refused_paid" in r.text
+    assert await _card_refund(co, "in_cn", "re_1", 4000)
+    doc = await doc_of(co, "in_cn")
+    assert (float(doc["amount_paid"]), float(doc["amount_outstanding"]), doc["status"]) == (60.0, 0.0, "paid")
+    waiting = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
+    assert [i["reference"] for i in waiting["items"]] == ["pi_twin"] and not waiting.get("refunds")
+
+
 async def test_stripe_credit_note_to_customer_balance_stays_the_customers_credit(stripe_company):
     # A credit note Stripe puts on the customer's balance leaves the paid invoice paid and
     # the note open for its whole amount: the customer's credit, counted once.

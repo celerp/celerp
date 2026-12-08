@@ -3527,6 +3527,39 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
             not in (None, "draft", "void")]
 
 
+async def refund_credit_awaited(session, company_id, invoice_id: str, state: dict) -> Decimal:
+    """The room an invoice (*state*) has for an online payment beyond what it owes: what its
+    issued credit notes settled on it for refunds their source made (``settled_refunds``)
+    that have not reached it yet, less what is already paid and credited beyond its total.
+    The payment those refunds give back was made whole, so an online payment lands on the
+    invoice up to what it owes plus this (apply_doc_payment), and each refund then takes its
+    part back off the payment: the invoice ends as its source settled it whichever of the
+    note, the payment and the refund comes first. A refund reaches the invoice under its own
+    id, or under it with a suffix when a person applied it there; one taken back again
+    awaits once more."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp_docs.doc_projections import _unsettled
+
+    awaited: dict[str, Decimal] = {}
+    for note in await _issued_credit_note_rows(session, company_id, invoice_id):
+        left = to_decimal((note.state or {}).get("credited") or 0)
+        for refund_id, amount in ((note.state or {}).get("settled_refunds") or {}).items():
+            part = min(left, to_decimal(amount))
+            awaited[refund_id] = awaited.get(refund_id, Decimal(0)) + part
+            left -= part
+    if not any(awaited.values()):
+        return Decimal(0)
+    for event_type, data in (await session.execute(select(LedgerEntry.event_type, LedgerEntry.data).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == invoice_id,
+            LedgerEntry.event_type.in_(("doc.payment.refunded", "doc.payment.refund_reversed"))))).all():
+        reached = str((data or {}).get("refund_id") or "")
+        for refund_id in awaited:
+            if reached == refund_id or reached.startswith(f"{refund_id}:"):
+                awaited[refund_id] += to_decimal(data["amount"]) * (-1 if event_type == "doc.payment.refunded" else 1)
+    _paid, unsettled = _unsettled(state, state.get("amount_paid") or 0)
+    return max(Decimal(0), sum((max(Decimal(0), a) for a in awaited.values()), Decimal(0)) + min(Decimal(0), unsettled))
+
+
 async def credit_applications(session, company_id, invoices: dict[str, dict]) -> dict[str, list[tuple[dict, float]]]:
     """Every issued credit note that credits each of ``invoices`` (entity id -> state), with the
     share of the note it credits there: a note issued against the invoice (``original_doc_id``)
@@ -4533,7 +4566,9 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
             detail=catalog_refusal("documents.err_payment_currency", payment_currency=payment_currency, doc_currency=doc_currency),
         )
     body["currency"] = doc_currency
-    outstanding_d = _payable_balance(doc_state)
+    owed_d = outstanding_d = _payable_balance(doc_state)
+    if body.get("method") == ONLINE_METHOD:
+        outstanding_d += round_money(await refund_credit_awaited(session, company_id, entity_id, doc_state), doc_currency)
     if outstanding_d <= 0:
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_invoice_paid"))
     amount_d = round_money(body["amount"], doc_currency)
@@ -4575,7 +4610,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         )
     if moves_cash:
         await require_payment_bank_currency(session, company_id, bank_code, doc_currency, _base_currency)
-    body["remaining_balance"] = to_stored_float(max(Decimal(0), outstanding_d - amount_d))
+    body["remaining_balance"] = to_stored_float(max(Decimal(0), owed_d - amount_d))
     payment_index = await _alloc_payment_index(
         session, company_id, doc_state.get("payments", []),
         key_doc_id=entity_id, key_type="invoice.paid")

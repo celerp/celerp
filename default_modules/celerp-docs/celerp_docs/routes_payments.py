@@ -35,7 +35,7 @@ from celerp.services.auth import get_current_company_id, get_current_user, requi
 from celerp.services.business_time import business_date_at, business_timezone
 from celerp.services.doc_balance import is_awaiting_payment, outstanding_balance
 from celerp.services.journal_accounts import require_settlement_account
-from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money
+from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -279,11 +279,13 @@ async def recorded_payment_books(session, company_id, row: Projection, reference
             "rate": str(payment.get("conversion_rate"))}
 
 
-def unmatched_refusal(state: dict, amount: Decimal, currency: str) -> str | None:
+def unmatched_refusal(state: dict, amount: Decimal, currency: str, awaited: Decimal = Decimal(0)) -> str | None:
     """Why the document *state* cannot take a whole payment of *amount* in *currency*
     (``pay.unmatched_refused_<reason>``), or None when it can: the checks
     apply_doc_payment makes, so the unmatched payments offer only invoices that take
-    the payment and refuse the others with the reason."""
+    the payment and refuse the others with the reason. *awaited* is what the document's
+    credit notes settled for refunds that have not reached it, the room they leave it
+    beyond what it owes (``refund_credit_awaited``)."""
     from celerp_docs.routes import PAYABLE_STATUSES
     if state.get("doc_type") not in _PAYABLE_TYPES:
         return "not_invoice"
@@ -291,10 +293,19 @@ def unmatched_refusal(state: dict, amount: Decimal, currency: str) -> str | None
         return "status"
     if str(state.get("currency") or "USD").upper() != currency.upper():
         return "currency"
-    outstanding = round_money(_outstanding(state), currency.upper())
+    outstanding = round_money(_outstanding(state) + awaited, currency.upper())
     if outstanding <= 0:
         return "paid"
     return "too_small" if outstanding < amount else None
+
+
+async def _awaited(session, company_id, row: Projection) -> Decimal:
+    """``refund_credit_awaited`` of the document *row*: only a document a credit note settled
+    something on (``credited``) can await a refund, so no other is looked up."""
+    from celerp_docs.routes import refund_credit_awaited
+    if not to_decimal(row.state.get("credited") or 0):
+        return Decimal(0)
+    return await refund_credit_awaited(session, company_id, row.entity_id, row.state)
 
 
 REFUND_TRANSITIONS = ("applied", "reversed")
@@ -647,7 +658,7 @@ async def payments_unmatched_invoices(reference: str, company_id=Depends(get_cur
     items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
               "contact_name": r.state.get("contact_name"), "outstanding": float(_outstanding(r.state)),
               "currency": kept.currency}
-             for r in rows if unmatched_refusal(r.state, amount, kept.currency) is None]
+             for r in rows if unmatched_refusal(r.state, amount, kept.currency, await _awaited(session, company_id, r)) is None]
     return {"items": sorted(items, key=lambda i: i["ref"])}
 
 
