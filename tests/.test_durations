@@ -33309,5 +33309,6 @@
     "tests/test_stripe_connector_sync.py::test_voiding_a_credit_note_before_its_refund_arrives_leaves_the_paid_invoice_owing_nothing[4000-stripe]": 1.1431590518914163,
     "tests/test_stripe_contact_import.py::test_a_stripe_customer_met_again_unchanged_writes_nothing[id-only]": 0.4042095490731299,
     "tests/test_stripe_contact_import.py::test_a_stripe_customer_met_again_unchanged_writes_nothing[named]": 0.4735816561151296,
-    "tests/test_ui.py::TestPaymentsSettingsPage::test_applying_a_refund_that_is_no_longer_waiting_says_so_in_its_cell": 0.013106336817145348
+    "tests/test_ui.py::TestPaymentsSettingsPage::test_applying_a_refund_that_is_no_longer_waiting_says_so_in_its_cell": 0.013106336817145348,
+    "tests/test_ui.py::TestPaymentsSettingsPage::test_applying_a_refund_whose_list_read_is_refused_reaches_the_app_handler": 0.04516914486885071
 }
