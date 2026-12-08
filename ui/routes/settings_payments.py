@@ -350,6 +350,14 @@ async def _refund_of(token: str, refund_id: str, cycle: int) -> dict | None:
                  if r["refund_id"] == refund_id and r["cycle"] == cycle and r["transition"] == "applied"), None)
 
 
+async def _refused_cell(token: str, refund: dict, reason: str) -> FT:
+    """The refund's cell as the list now shows it, with *reason* beside it: the editor
+    cannot open because its invoices were refused, and no empty list stands in for them.
+    The list read is not caught, so its own refusal reaches the app's handler."""
+    found = await _refund_of(token, refund["refund_id"], refund["cycle"])
+    return _applied_cell(found or refund)(P(reason, cls="cell-error"))
+
+
 def setup_routes(app):
     @app.get("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice/edit")
     async def unmatched_refund_edit(request: Request, refund_id: str, cycle: int):
@@ -360,8 +368,7 @@ def setup_routes(app):
         try:
             invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
         except APIError as e:
-            reason = _refusal(e)
-            return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)(P(reason, cls="cell-error"))
+            return await _refused_cell(token, refund, _refusal(e))
         return _refund_editor(refund, invoices)
 
     @app.patch("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice")
@@ -380,8 +387,9 @@ def setup_routes(app):
                 reason = _refusal(e)
                 try:
                     invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
-                except APIError:
-                    invoices = []
+                except APIError as read:
+                    api.raise_if_signed_out(read)
+                    return await _refused_cell(token, refund, reason)
                 return _refund_editor(refund, invoices, entity_id)(P(reason, cls="cell-error"))
             row = await _refund_of(token, refund_id, cycle)
             if row is not None:
