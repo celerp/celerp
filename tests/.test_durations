@@ -36815,5 +36815,11 @@
     "tests/test_income_accounts.py::test_an_imported_credit_note_s_tax_still_needs_a_fund_choice_while_its_revenue_follows_the_invoice": 1.8906406809110194,
     "tests/test_income_accounts.py::test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_account_within_its_revenue[False]": 1.5594397657550871,
     "tests/test_income_accounts.py::test_owner_lifecycle_void_restore_revert_and_reissue_keep_every_account_within_its_revenue[True]": 1.772600317839533,
-    "tests/test_revenue_recognition.py::test_restoring_a_voided_credit_note_on_a_scheduled_line_credits_the_schedule_once": 1.661022000014782
+    "tests/test_revenue_recognition.py::test_restoring_a_voided_credit_note_on_a_scheduled_line_credits_the_schedule_once": 1.661022000014782,
+    "tests/test_credit_and_return_bounds.py::test_a_line_whose_other_lot_came_back_in_part_cannot_be_unshipped_by_either_lot[bound-lot]": 1.5656848677899688,
+    "tests/test_credit_and_return_bounds.py::test_a_line_whose_other_lot_came_back_in_part_cannot_be_unshipped_by_either_lot[sibling-lot]": 0.840644164243713,
+    "tests/test_credit_and_return_bounds.py::test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone[invoice-reserve-lines]": 1.2286292968783528,
+    "tests/test_credit_and_return_bounds.py::test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone[invoice-revert-lines]": 1.140449299942702,
+    "tests/test_credit_and_return_bounds.py::test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone[no-invoice-reserve-lines]": 0.8846631268970668,
+    "tests/test_credit_and_return_bounds.py::test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_return_is_undone[no-invoice-revert-lines]": 0.8173572230152786
 }
