@@ -407,14 +407,34 @@ async def test_a_line_field_edit_saves_against_the_version_it_read(ui_client):
 async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_read():
     """A UI route that reads a document and saves its line_items back from that read passes the
     version it read, as the list paths do. The editor's own save forwards the version the page read
-    (tests/test_doc_line_save_version.py)."""
+    (tests/test_doc_line_save_version.py), and Use the rate in force, which saves the tax lists it
+    rebuilds, is checked by its own test below."""
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent / "ui"
     calls = [m.group(0) for p in root.rglob("*.py")
              for m in re.finditer(r'api\.patch_doc\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
-    assert len(calls) == 7 and all("expected_version=" in call for call in calls), calls
+    assert len(calls) == 6 and all("expected_version=" in call for call in calls), calls
+
+
+async def test_use_the_rate_in_force_saves_against_the_version_it_read(ui_client):
+    """Use the rate in force saves the tax lists it rebuilds against the version of the
+    document it read, so a change saved in between is refused, not overwritten."""
+    vat = {"id": "vat", "name": "VAT", "tax_type": "both", "category": "standard",
+           "versions": [{"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}
+    doc = {**_DRAFT, "version": 9, "issue_date": "2026-07-15",
+           "shipping_taxes": [{"code_id": "vat", "code": "VAT", "rate": 7.0, "version_from": None}]}
+    patch_doc = AsyncMock(return_value={"event_id": "e1"})
+    ui_client.cookies.update(_authed())
+    with patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)), \
+            patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[vat])), \
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": "UTC"})), \
+            patch("ui.api_client.patch_doc", new=patch_doc):
+        r = await ui_client.post("/docs/doc:INV-1/tax-versions")
+    assert r.status_code == 204, r.text
+    assert patch_doc.call_args.args[2] == {"shipping_taxes": [{"code_id": "vat"}]}
+    assert patch_doc.call_args.kwargs.get("expected_version") == 9
 
 
 async def test_line_tax_component_read_sends_only_the_known_contact_and_type(monkeypatch):
