@@ -480,6 +480,36 @@ class TestStagePrivacy:
         # Tightening modes never costs a user a recent stage.
         assert import_stage.read_stage(_COMPANY_A, old_ref) == "sku\nOLD\n"
 
+    def test_a_stage_is_written_where_python_has_no_fchmod(self, stage_dir, open_umask, monkeypatch):
+        """The Windows app's Python (3.12) has no os.fchmod: staging, reading and editing
+        a stage still work there, and on POSIX the files stay owner-only."""
+        monkeypatch.delattr(os, "fchmod", raising=False)
+        ref = import_stage.write_stage(_COMPANY_A, "sku\nA\n", {"step": 1})
+        assert import_stage.read_stage(_COMPANY_A, ref) == "sku\nA\n"
+        assert import_stage.update_draft(_COMPANY_A, ref, "sku\nB\n", {"step": 2}, 1) == 2
+        assert import_stage.read_draft(_COMPANY_A, ref) == ("sku\nB\n", {"step": 2}, 2)
+        if os.name != "nt":
+            assert _mode(stage_dir / f"{ref}.csv") == 0o600
+            assert _mode(stage_dir / f"{ref}.meta") == 0o600
+
+    def test_a_stage_stores_exactly_the_bytes_it_was_given_on_windows_too(self, stage_dir, monkeypatch):
+        """A CSV with Windows line ends (csv's default) is stored byte for byte. Windows text
+        files turn each "\\n" into "\\r\\n" unless told not to; the stand-in below does the same
+        here, so the test reads the same on every platform."""
+        real = os.fdopen
+
+        def windows_fdopen(fd, mode="r", *args, **kwargs):
+            if "b" not in mode and "newline" not in kwargs:
+                kwargs["newline"] = "\r\n"
+            return real(fd, mode, *args, **kwargs)
+
+        monkeypatch.setattr(import_stage.os, "fdopen", windows_fdopen)
+        text = "sku,name\r\nA,Apple\r\nB,Banana\r\n"
+        ref = import_stage.write_stage(_COMPANY_A, text)
+        assert (stage_dir / f"{ref}.csv").read_bytes() == text.encode("utf-8")
+        assert import_stage.update_draft(_COMPANY_A, ref, text + "C,Cherry\r\n", {}, 1) == 2
+        assert (stage_dir / f"{ref}.csv").read_bytes() == (text + "C,Cherry\r\n").encode("utf-8")
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("name", _ALL)
     async def test_stage_errors_do_not_expose_paths(self, name, stage_dir, tmp_path):
