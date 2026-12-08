@@ -13009,47 +13009,64 @@ def _returned_cost(lot: dict, before: float, quantity: float, currency: str) -> 
     return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity, sold, currency))
 
 
-async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
-                        item_rows: list[Projection], item_by_id: dict[str, dict],
-                        ) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
-    """Split a return on a credit note raised on invoice ``invoice_id`` over the lots the
-    invoice shipped: the lot the item names when the invoice shipped it, else the shipped
-    lots of its SKU, most recent first. Each takes at most what it shipped less what came
-    back already on any credit note raised on the invoice (fulfill.returned_lots); a
-    return beyond that is refused with the numbers. Each part carries how many of its lot's
-    units came back before it, what its cost is netted against (_returned_cost)."""
-    from celerp.services.fulfill import returned_lots
+async def _return_parts(session, company_id, invoice_id: str | None, items: list[ReturnReceivedItem],
+                        item_by_id: dict[str, dict]) -> list[tuple[ReturnReceivedItem, dict, float, float]]:
+    """Split a return on a credit note over the sold lots it comes back from. On a note raised
+    on invoice ``invoice_id``: the lot the item names when the invoice shipped it, else the
+    lots of its SKU the invoice shipped. On a note on no invoice (None): the lot the item
+    names, else the sold lots of its SKU. Most recent first. Each lot takes at most what it
+    holds less what came back of it already on any credit note of the company, whichever
+    way that note was raised (fulfill.received_back); a return beyond that is refused with
+    the numbers. Each part carries how many of its lot's units came back before it, what its
+    cost is netted against (_returned_cost). On no invoice, a named lot holding nothing has
+    no units to count and a SKU with no sold lot has no lot at all: the part passes as it is
+    (at the lot's unit cost, or refused by the caller as unknown)."""
+    from celerp.services.fulfill import received_back
 
-    shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, invoice_id)}
-    sent = {lot: float(flat.get("quantity") or 0) for lot, flat in shipped.items()}
-    left = dict(sent)
+    def sent_by(doc_id: str | None, flat: dict) -> bool:
+        return sent_out_by(flat, doc_id) if doc_id else str(flat.get("status") or "").lower() == "sold"
 
-    def of_sku(sku: str) -> list[str]:
-        sku = (sku or "").strip()
-        return sorted((lot for lot, flat in shipped.items() if str(flat.get("sku") or "").strip() == sku),
-                      key=lambda lot: shipped[lot].get("created_at") or "", reverse=True)
+    out_by_sku: dict[str, list[str]] = {}
+    for lot, flat in sorted(item_by_id.items(), key=lambda kv: kv[1].get("created_at") or "", reverse=True):
+        if str(flat.get("status") or "").lower() in ("sold", "memo_out"):
+            out_by_sku.setdefault(str(flat.get("sku") or "").strip(), []).append(lot)
+
+    def of_sku(doc_id: str | None, sku: str) -> list[str]:
+        return [lot for lot in out_by_sku.get((sku or "").strip(), []) if sent_by(doc_id, item_by_id[lot])]
+
+    def sent(lot: str) -> float:
+        return float(item_by_id[lot].get("quantity") or 0)
+
+    back: dict[str, float] = {}  # units back so far, per sold lot
 
     def take(lots: list[str], qty: float) -> list[tuple[str, float, float]]:
         out = []
         for lot in lots:
-            got = min(qty, left[lot])
+            before = back.get(lot, 0.0)
+            got = min(qty, sent(lot) - before)
             if got > 1e-9:
-                out.append((lot, got, sent[lot] - left[lot]))
-                left[lot] -= got
+                out.append((lot, got, before))
+                back[lot] = before + got
                 qty -= got
         return out
 
-    for sold_from, sku, qty in (await returned_lots(session, company_id, [invoice_id])).get(invoice_id, []):
-        take([sold_from] if sold_from in left else of_sku(sku), qty)
+    for doc_id, sold_from, sku, qty in await received_back(session, company_id):
+        take([sold_from] if sold_from in item_by_id else of_sku(doc_id, sku), qty)
     parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     for it in items:
-        lots = [it.item_id] if it.item_id in left else of_sku(it.sku)
-        room = sum(left[lot] for lot in lots)
+        named = it.item_id in item_by_id and (not invoice_id or sent_by(invoice_id, item_by_id[it.item_id]))
+        lots = [it.item_id] if named else of_sku(invoice_id, it.sku)
+        if not invoice_id and (not lots or (named and sent(it.item_id) <= 0)):
+            parts.append((it, item_by_id[it.item_id] if named else {}, it.quantity, 0.0))
+            continue
+        room = sum(sent(lot) - back.get(lot, 0.0) for lot in lots)
         if it.quantity > room + 1e-9:
-            went = sum(sent[lot] for lot in lots)
+            went = sum(sent(lot) for lot in lots)
             raise HTTPException(status_code=422, detail=(
-                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')))
-        parts += [(it, shipped[lot], got, before) for lot, got, before in take(lots, it.quantity)]
+                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')
+                if invoice_id else
+                t("documents.err_return_over_sold", available=f"{max(room, 0.0):g}", sku=it.sku, qty=f"{it.quantity:g}")))
+        parts += [(it, item_by_id[lot], got, before) for lot, got, before in take(lots, it.quantity)]
     return parts
 
 
@@ -13065,10 +13082,9 @@ async def receive_return(
     """Receive returned goods on a credit note.
 
     Item values are resolved server-side (not trusted from the UI):
-    - Case 1: CN has original_doc_id -> the goods come back from the lots the invoice
-      shipped, no more than it shipped less what came back already, at the cost they
-      shipped at (_return_parts).
-    - Case 2: No original_doc_id -> query sold inventory by SKU (LIFO), use those values.
+    The goods come back from the lots the credit note's invoice shipped, or with no invoice
+    from the sold lots of the SKU, no more than each holds less what came back of it already
+    on any credit note, at the cost they shipped at (_return_parts).
     Creates new inventory items (status=available) and a reversing COGS JE.
     """
     from celerp.services import auto_je
@@ -13116,58 +13132,19 @@ async def receive_return(
         except HTTPException:
             pass  # original doc inaccessible - descriptive fallback unavailable
 
-    # Load all sold inventory rows upfront
-    all_skus = {it.sku for it in payload.items}
-    sold_map: dict[str, list[dict]] = {}
-    item_rows = (await session.execute(
+    item_by_id: dict[str, dict] = {r.entity_id: flatten_item(r.state, r.entity_id) for r in (await session.execute(
         select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "item",
         )
-    )).scalars().all()
-    item_by_id: dict[str, dict] = {}
-    for r in item_rows:
-        flat = flatten_item(r.state, r.entity_id)
-        item_by_id[r.entity_id] = flat
-        if str(flat.get("status") or "").lower() == "sold" and flat.get("sku") in all_skus:
-            sold_map.setdefault(flat["sku"], []).append(flat)
-    # LIFO: most recently created first
-    for sku in sold_map:
-        sold_map[sku].sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    )).scalars().all()}
 
     for it in payload.items:
         if it.quantity <= 0:
             raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
     # Each part of the return: the item, the sold lot it comes back from, how many, and how
     # many of that lot's units came back before.
-    parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
-    if invoice_found:
-        parts = await _return_parts(session, company_id, original_doc_id, payload.items, item_rows, item_by_id)
-    else:
-        # No invoice to read what shipped from: the sold lot is the one the line names,
-        # else the most recent sold lot of the SKU, at most what those sold lots hold less
-        # what came back of them already, net of which each part is costed.
-        from celerp.services.fulfill import taken_back
-
-        back = await taken_back(session, company_id)
-        for it in payload.items:
-            if it.sku in sold_map:
-                available = sum(float(s.get("quantity") or 0) - back.get(s.get("id"), 0.0) for s in sold_map[it.sku])
-                if available < it.quantity:
-                    raise HTTPException(
-                        status_code=422,
-                        detail=t("documents.err_return_over_sold", available=f"{available:g}", sku=it.sku, qty=f"{it.quantity:g}"),
-                    )
-            if it.item_id and it.item_id in item_by_id:
-                ref = item_by_id[it.item_id]
-            elif it.sku in sold_map:
-                ref = sold_map[it.sku][0]
-            else:
-                ref = {}
-            before = back.get(ref.get("id"), 0.0)
-            parts.append((it, ref, it.quantity, before))
-            if ref.get("id"):
-                back[ref["id"]] = before + it.quantity
+    parts = await _return_parts(session, company_id, original_doc_id if invoice_found else None, payload.items, item_by_id)
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or

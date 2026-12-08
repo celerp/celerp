@@ -373,6 +373,49 @@ async def test_a_lot_holding_nothing_comes_back_at_its_unit_cost(client, session
     await assert_settled(client, session, auth)
 
 
+async def test_lots_of_one_sku_taken_back_on_credit_notes_with_no_invoice_each_come_back_once(client, session, auth):
+    sku = f"TWO-{uuid.uuid4().hex[:4]}"
+    older, newer = await _lot(client, auth, sku, 1, 10.0), await _lot(client, auth, sku, 1, 30.0)
+    await _ship(client, auth, await _invoice(client, auth, [(older, sku, 1), (newer, sku, 1)]), older, newer)
+    assert await _net(session, auth, "5100") == 40.0
+    # Two notes on no invoice take a unit each: one sold lot, then the other, never the same
+    # lot twice. Together they give back what the sale booked.
+    costs = []
+    for _ in range(2):
+        r = await _unlinked_return(client, auth, sku, [1], None)
+        assert r.status_code == 200, r.text
+        costs += [float((await _state(session, auth, got["item_id"]))["cost_total"]) for got in r.json()["received_items"]]
+    assert sorted(costs) == [10.0, 30.0], costs
+    assert await _net(session, auth, "5100") == 0.0
+    r = await _unlinked_return(client, auth, sku, [1], None)
+    assert r.status_code == 422, r.text
+    await session.rollback()
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("first", ["no-invoice", "invoice"])
+async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(client, session, auth, first):
+    sku = f"ONCE-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 1, 10.0)
+    inv = await _invoice(client, auth, [(lot, sku, 1)])
+    await _ship(client, auth, inv, lot)
+    cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 1}])
+
+    async def take(door: str):
+        if door == "invoice":
+            return await _return(client, auth, cn, sku, 1)
+        return await _unlinked_return(client, auth, sku, [1], None)
+
+    # The one unit sold comes back once, whichever credit note takes it first.
+    other = "invoice" if first == "no-invoice" else "no-invoice"
+    assert (r := await take(first)).status_code == 200, r.text
+    assert (r := await take(other)).status_code == 422, r.text
+    await session.rollback()
+    assert await _net(session, auth, "5100") == 0.0
+    assert await _net(session, auth, "1130-OB") == 10.0
+    await assert_settled(client, session, auth)
+
+
 # Credit note lines that name no lot
 
 

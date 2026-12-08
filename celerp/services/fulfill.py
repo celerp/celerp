@@ -20,7 +20,7 @@ def _to_uuid(val) -> _uuid.UUID:
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
 
 
-async def _received_back(session: AsyncSession, cid, *where) -> list[tuple[str | None, str | None, str, float]]:
+async def received_back(session: AsyncSession, cid, *where) -> list[tuple[str | None, str | None, str, float]]:
     """The goods still received back on the credit notes ``where`` selects: for each returned
     lot, the document its note was raised on (None for none), the sold lot it was valued
     from (None when it names none), its SKU and its quantity."""
@@ -49,18 +49,9 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
     returned lot, the sold lot it was valued from (None when it names none), its SKU and
     its quantity."""
     out: dict[str, list[tuple[str | None, str, float]]] = {}
-    for doc_id, sold_from, sku, qty in await _received_back(
+    for doc_id, sold_from, sku, qty in await received_back(
             session, cid, Projection.state["original_doc_id"].as_string().in_(doc_ids)):
         out.setdefault(doc_id, []).append((sold_from, sku, qty))
-    return out
-
-
-async def taken_back(session: AsyncSession, cid) -> dict[str, float]:
-    """Per sold lot, how many of its units are still received back on any credit note."""
-    out: dict[str, float] = {}
-    for _doc, sold_from, _sku, qty in await _received_back(session, cid):
-        if sold_from:
-            out[sold_from] = out.get(sold_from, 0.0) + qty
     return out
 
 
