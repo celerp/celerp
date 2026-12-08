@@ -81,8 +81,10 @@ async def test_expense_bill_fund_from_lines_unfunded_unrestricted(client, sessio
 
 async def test_credit_note_refund_chargeback_keep_line_fund(client, session, auth):
     """A credit note line linked to an invoice line reverses that line's fund, its receivable
-    with it; an unlinked line keeps its own fund. A supplier credit note linked to a bill line
-    takes the bill line's fund off the payable."""
+    with it. An unlinked line naming a fund the invoice booked no revenue in never posts on that
+    fund: it takes back from the cells the invoice booked, by booked proportion within the room
+    the link left (Gift R 60, Ticket none 50: 13.33 and 6.67). A supplier credit note linked to a
+    bill line takes the bill line's fund off the payable."""
     from test_income_accounts import _line_ids
 
     f = await _setup(client, auth)
@@ -94,9 +96,8 @@ async def test_credit_note_refund_chargeback_keep_line_fund(client, session, aut
         _line(gift, "Gift", 40, source_line_id=line_ids[0]), _line(None, "Goodwill", 20, fund_id=f["U1"])],
         original_doc_id=invoice)
     entries = (await _finalize_entry(session, auth, note))["entries"]
-    assert _by_fund(entries, "receivable") == {f["R"]: -40.0, f["U1"]: -20.0}
-    assert sum(v for v in _by_fund(entries, "sales_revenue").values()) == 60.0
-    assert _by_fund(entries, "sales_revenue")[f["R"]] == 40.0
+    assert _by_fund(entries, "receivable") == {f["R"]: -53.33, None: -6.67}
+    assert _by_fund(entries, "sales_revenue") == {f["R"]: 53.33, None: 6.67}
 
     bill = await _issued(client, auth, "bill", [
         {**_line(None, "Program supplies", 30), "receive_as": "expense", "fund_id": f["R"]},
