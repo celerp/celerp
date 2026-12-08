@@ -15,7 +15,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from shipped_sources import REPO as ROOT, shipped_sources, ui_sources
 
 # Absent from the Windows build of Python 3.12.
 _POSIX_OS = {
@@ -30,10 +30,7 @@ _POSIX_MODULES = {"fcntl", "pwd", "grp", "resource", "termios", "tty", "pty"}
 
 
 def _shipped() -> list[Path]:
-    files = [p for p in (ROOT / "celerp").rglob("*.py")]
-    files += [p for p in (ROOT / "default_modules").glob("*/*/**/*.py") if "/tests/" not in p.as_posix()]
-    files += list((ROOT / "ui").rglob("*.py"))
-    return sorted(files)
+    return sorted({path for _, path in shipped_sources()} | set(ui_sources()))
 
 
 def _is_guard(test: ast.AST) -> bool:
