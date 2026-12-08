@@ -38,7 +38,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from celerp.accounting_roles import catalog_refusal, refused
+from celerp.accounting_roles import R, catalog_refusal, refused
 from celerp.services.money import LINE_AMOUNT_KEYS, LINE_NO, SIDE_PAIRS, line_no, line_sides, numbered, to_float, money_net, money_total
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
@@ -362,10 +362,13 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     the line carries the fund that choice gives; stock and stock cost lines carry no fund and
     need none, nor does a stock line (one whose own legs all go to stock) on the entry's
     other lines (the payable for goods added to stock), a copy of a line the record posted (_copied_legs) keeps the fund it posted
-    with, and a credit note's line on a fund its invoice booked revenue in carries the revenue it
-    takes back (auto_je.credited_funds), not a choice. Anything else raises FundChoiceNeeded
-    naming the lines to choose for."""
+    with, and a credit note's revenue on an (account, fund) cell its invoice booked revenue on
+    carries the revenue it takes back (auto_je.credited_cells), not a choice, as does the
+    receivable that balances such a fund (it moves nothing the fund's other legs do not, and any
+    of them uncovered still refuses). Anything else (the note's tax, say) raises
+    FundChoiceNeeded naming the lines to choose for."""
     from celerp.models.projections import Projection
+    from celerp.services.account_roles import line_has_role
     from celerp.services.journal_accounts import FundChoiceNeeded, stock_codes
 
     from celerp.services import auto_je
@@ -385,7 +388,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
         if not origin:
             return
         covers, document = _covers(state)
-        taken_back = await auto_je.credited_funds(session, company_id, state, settings)
+        taken_back = await auto_je.credited_cells(session, company_id, state, settings)
         legs = [(line, line.get("source_lines") or []) for line in entries]
         record = str(state.get("ref_id") or data["record_id"].split(":", 1)[-1])
     stock = stock_codes(dict(settings))
@@ -397,13 +400,15 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
             own.setdefault(numbers[0], []).append(line["account"] in stock)
     stock_lines = {n for n, flags in own.items() if all(flags)}
     copied = await _copied_legs(session, company_id, data, entries)
+    back = {(line["account"], line.get("fund_id") or None) for line, _ in legs} & taken_back
+    back_funds = {fund for _, fund in back}
     uncovered: set[int] = set()
     blocked = False
     for i, (line, numbers) in enumerate(legs):
         if line["account"] in stock or i in copied:
             continue
         fund = line.get("fund_id") or None
-        if fund in taken_back:
+        if (line["account"], fund) in back or (fund in back_funds and line_has_role(settings, line, R.RECEIVABLE)):
             continue
         if not numbers:
             blocked |= document is _ABSENT or _fund_of(document) != fund

@@ -666,7 +666,8 @@ async def test_an_imported_credit_note_s_tax_still_needs_a_fund_choice_while_its
         return note, r
 
     note, r = await imported(None)
-    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "posting.fund.choice_needed", r.text
+    assert r.status_code == 200 and r.json()["created"] == 0, r.text
+    assert r.json()["errors"][0]["params"]["refusal"]["message_key"] == "posting.fund.choice_needed", r.text
 
     note, r = await imported(f["U2"])
     assert r.status_code == 200 and r.json()["created"] == 1, r.text

@@ -1060,13 +1060,12 @@ async def _revenue_sold_on(session, company_id, doc_id: str, settings: dict
             {code: cells[code] for code, amount in net.items() if amount})
 
 
-async def credited_funds(session, company_id, note: dict, settings: dict) -> set[str | None]:
-    """The funds (None: no fund) a credit note's invoice booked revenue in, which the note's
-    revenue and receivable take back (_credit_note_lines lays them on its invoice's cells);
+async def credited_cells(session, company_id, note: dict, settings: dict) -> set[tuple[str, str | None]]:
+    """The (account, fund) cells (fund None: no fund) a credit note's invoice booked revenue on,
+    which the note's revenue takes back (_credit_note_lines lays it on its invoice's cells);
     empty for any other document."""
     original = note.get("original_doc_id") if note.get("doc_type") == "credit_note" else None
-    return {fund for _, fund in (await _revenue_sold_on(session, company_id, original, settings))[2].values()} \
-        if original else set()
+    return set((await _revenue_sold_on(session, company_id, original, settings))[2].values()) if original else set()
 
 
 def _revenue_credit(sold_on: list[tuple[str, _Dec]], given: dict[str, _Dec], linked_before: dict[str, _Dec],
