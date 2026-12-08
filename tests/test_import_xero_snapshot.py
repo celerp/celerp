@@ -1674,7 +1674,9 @@ def test_records_carried_only_by_the_adjustment_are_activity_an_empty_report_can
     report listing them the adjustment posts them, with an empty report the day is left for review."""
     from celerp.importers.adapters.exports.xero import TRANSFERS, read_xero
     transfer = lambda resource, row: resource == "BankTransactions" and row.get("Type") in TRANSFERS  # noqa: E731
-    listed = read_xero(_artifacts(tmp_path, _only(build.snapshot(books), transfer), "listed.json"))
+    moved = build.Books()  # books whose only activity is the transfers, as Xero's own report lists them
+    moved.journals = [j for j in books.journals if j.source == "Bank Transfer"]
+    listed = read_xero(_artifacts(tmp_path, _only(build.snapshot(moved), transfer), "listed.json"))
     assert _adjustments(listed) and listed.unevidenced == []
     payload = _only(build.snapshot(books), transfer)
     _header_only(payload)
@@ -1813,6 +1815,37 @@ def test_xero_invoice_missing_from_the_read_is_refused_not_adjusted(tmp_path):
     refused = _refused(tmp_path, _without_record(payload, "Invoices", lambda r: r.get("InvoiceNumber") == invoice["InvoiceNumber"]))
     xero, read = re.search(r"610 Accounts Receivable at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused).groups()
     assert Decimal(xero) - Decimal(read) == Decimal(str(invoice["Total"])), refused
+
+
+@pytest.mark.parametrize("exempt", ["revaluation", "refused-prepayments", "refused-overpayment-refund"])
+def test_xero_invoice_missing_from_the_read_is_refused_beside_what_the_adjustment_may_carry(tmp_path, exempt):
+    """The adjustment may carry on a receivable or payable account only the amount Xero keeps
+    there without listing it: a revaluation the day's currency gains line balances, or a refund
+    of an overpayment or prepayment Xero would not share. An open invoice the read missed on such
+    a day is still refused naming the account, the difference being the invoice alone."""
+    from celerp.connectors.xero import xero_when
+    books = build.simulate(transfers=False)
+    year_end = lambda day: next(d for d in build.YEAR_ENDS if d >= day)  # noqa: E731
+    carried = Decimal(0)
+    if exempt == "refused-overpayment-refund":
+        payload, over = _refunded_overpayment(books)
+    invoice = _open_sales_invoice(build.snapshot(books))
+    on = year_end(xero_when(invoice["Date"]).date())
+    if exempt == "refused-overpayment-refund" and year_end(over.on + timedelta(days=5)) == on:
+        carried = -next(p.amount for p in over.postings if p.account == "610")
+    if exempt == "revaluation":
+        carried = Decimal("12.40")
+        books.post(on, "Currency Revaluation", [build.Posting("610", carried, "Unrealised currency gain"),
+                                                build.Posting("499", -carried, "Unrealised currency gain")])
+    if exempt != "refused-overpayment-refund":
+        payload = build.snapshot(books)
+    part = "Overpayments" if exempt == "refused-overpayment-refund" else "Prepayments"
+    if exempt != "revaluation":
+        payload["pages"][part], payload["progress"][part], payload["unreadable"] = [], 0, [part]
+    refused = _refused(tmp_path, _without_record(payload, "Invoices",
+                                                 lambda r: r.get("InvoiceNumber") == invoice["InvoiceNumber"]))
+    xero, read = re.search(r"610 Accounts Receivable at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused).groups()
+    assert Decimal(xero) - Decimal(read) == Decimal(str(invoice["Total"])) + carried, refused
 
 
 def _named_record(payload: dict, resource: str, field: str, missed_id: str) -> int:

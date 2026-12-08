@@ -577,8 +577,8 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> No
 
 def _credit(book: Book, credits: dict[str, _Credit], row: _Row, field: str) -> _Credit | None:
     """The overpayment or prepayment a payment refunds. None when Xero would not share that part:
-    the refund is left to the trial balance with it, as its contact is (_check_contacts). One
-    the part was read without is refused naming the payment."""
+    the refund is left to the trial balance with it (_left_refund), as its contact is
+    (_check_contacts). One the part was read without is refused naming the payment."""
     if field in book.unreadable:
         return None
     credit = credits.get(row.child(field).text(CREDIT_FIELDS[field][1]))
@@ -587,14 +587,35 @@ def _credit(book: Book, credits: dict[str, _Credit], row: _Row, field: str) -> _
     return credit
 
 
+# The payment types that refund an overpayment or prepayment, and whether a customer's.
+REFUND_SALES = {"AROVERPAYMENTPAYMENT": True, "ARPREPAYMENTPAYMENT": True,
+                "APOVERPAYMENTPAYMENT": False, "APPREPAYMENTPAYMENT": False}
+
+
+def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> list[tuple[date, str, Decimal]]:
+    """What a refund left to the trial balance moves there, dated: the bank account and the
+    receivable or payable account, each by the payment's amount at the payment's own rate. The
+    adjustment may carry exactly this on those accounts (_check_controls); what the overpayment's
+    or prepayment's own rate adds is a currency gain."""
+    sign = -1 if REFUND_SALES[row.enum("PaymentType", REFUND_SALES)] else 1
+    amount = row.amount("Amount")
+    if row.get("CurrencyRate") is not None:
+        amount = row.base(amount, "", book.base)
+    party = book.party_account("invoice" if sign < 0 else "bill")
+    on = row.date("Date")
+    return [(on, _code(accounts, row.child("Account")), sign * amount), (on, party, -sign * amount)]
+
+
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
                       docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> dict[str, Decimal]:
     """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
     prepayment: the bank line at the payment's rate, the customer or supplier line at the
     record's, the difference a realised currency gain or loss. A refund of an overpayment or
     prepayment is read as _credit says, and one of an invoice, bill or credit note the read lacks
-    is refused naming the payment. Returns what was refunded of each credit note, by its key."""
+    is refused naming the payment. Returns what was refunded of each credit note, by its key,
+    and what the refunds left to the trial balance move there (_left_refund)."""
     refunds: dict[str, Decimal] = {}
+    left: list[tuple[date, str, Decimal]] = []
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
             continue
@@ -605,6 +626,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
         if field in CREDIT_FIELDS:
             credit = _credit(book, credits, row, field)
             if credit is None:
+                left += _left_refund(book, accounts, row)
                 continue
             sales, refund, currency, contact, number = (credit.sales, True, credit.currency, credit.contact,
                                                         credit.row.text("Reference"))
@@ -639,7 +661,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
             refunds[doc.key] = refunds.get(doc.key, ZERO) + amount
         else:
             journal.settles = {doc.key: amount}
-    return refunds
+    return refunds, left
 
 
 def _check_contacts(book: Book, docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> None:
@@ -865,47 +887,72 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     steps.roll_up_trial_balances(book, list(years.values()))
 
 
-def _adjust(book: Book, gains: frozenset[str]) -> None:
+def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, Decimal]]) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
     the journal does. Xero's report lists only the accounts with a balance, so one that leaves
     out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
     no journal that day: any adjustment then would move that account or plug another, so every
     difference of the day stays in the verification for the person to review. So does a day
-    whose report is no evidence (book.unevidenced). *gains* are the currency gains accounts
-    (_check_controls)."""
+    whose report is no evidence (book.unevidenced). *gains* are the currency gains accounts and
+    *left* what the refunds left to the trial balance move (_check_controls)."""
+    left = sorted(left)
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
         if on in book.unstated or on in book.unevidenced:
             continue
+        explained: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        while left and left[0][0] <= on:
+            _, account, amount = left.pop(0)
+            explained[account] += amount
         lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
                  for code in sorted(stated) if stated[code] != running[code]]
         if not lines:
             continue
         if sum((ln.amount for ln in lines), ZERO):
             raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
-        _check_controls(book, on, stated, running, lines, gains)
+        _check_controls(book, on, stated, running, lines, gains, explained)
         for ln in lines:
             running[ln.account] += ln.amount
         _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)
 
 
 def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: dict[str, Decimal],
-                    lines: list[GLLine], gains: frozenset[str]) -> None:
+                    lines: list[GLLine], gains: frozenset[str], explained: dict[str, Decimal]) -> None:
     """Every customer's and supplier's balance ties to Xero's (_check_contacts) and the adjustment
-    carries no contact, so it may move a receivable or payable account only for what Xero keeps
-    there but does not list: a revaluation of foreign balances (the same day's adjustment then
-    moves a currency gains account, *gains*) or a refund of an overpayment or prepayment Xero
-    would not share (book.unreadable). Any other difference there is a record the read missed,
-    one added or changed in Xero while the list was read: the read is refused naming the account,
-    so no customer or supplier is left owing less than Xero says, unseen."""
-    if book.unreadable or any(ln.account in gains for ln in lines):
-        return
-    payable = book.controlled("payable")
+    carries no contact, so it may move a receivable or payable account only by what Xero keeps
+    there but does not list, and by no more than that amount: the refunds of overpayments or
+    prepayments Xero would not share (*explained*, _left_refund), and a revaluation of foreign
+    balances. A revaluation moves only accounts that hold a foreign balance that day, against a
+    currency gains account (*gains*) or a bank account, so the day's lines on those accounts and
+    the receivable and payable accounts balance among themselves. Any other difference there is a
+    record the read missed, one added or changed in Xero while the list was read: the read is
+    refused naming the account, so no customer or supplier is left owing less than Xero says,
+    unseen."""
+    moved: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for ln in lines:
-        if ln.account in book.controlled("receivable", "payable"):
-            side = -1 if ln.account in payable else 1
-            raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[ln.account].label,
-                              xero=side * stated[ln.account], read=side * running[ln.account]))
+        moved[ln.account] += ln.amount
+    for account, amount in explained.items():
+        moved[account] -= amount
+    control = book.controlled("receivable", "payable")
+    revalued = any(moved[a] for a in gains) and not sum(
+        (moved[a] for a in control | gains | book.controlled("bank")), ZERO)
+    payable = book.controlled("payable")
+    for account in sorted(control):
+        if moved[account] and not (revalued and _holds_foreign(book, account, on)):
+            side = -1 if account in payable else 1
+            raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
+                              xero=side * stated[account], read=side * running[account]))
+
+
+def _holds_foreign(book: Book, account: str, on: date) -> bool:
+    """Whether the records read leave *account* a balance in a foreign currency on *on*."""
+    held: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    for j in book.journals:
+        if j.date <= on and book.is_foreign(j.currency):
+            for ln in j.lines:
+                if ln.account == account:
+                    held[j.currency] += ln.foreign or ZERO
+    return any(held.values())
 
 
 def _aged(book: Book) -> None:
@@ -952,7 +999,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     docs = _documents(book, snapshot, contacts, taxes)
     _document_journals(book, docs)
     credits = _credits(book, snapshot, contacts)
-    _allocations(book, docs, _payment_journals(book, snapshot, accounts, docs, credits))
+    refunds, left = _payment_journals(book, snapshot, accounts, docs, credits)
+    _allocations(book, docs, refunds)
     for resource in REFUSABLE:
         if RECORD_NAMES[resource] not in book.unreadable:
             if allocated := sum(len(row.children("Allocations")) for row in _Records(snapshot, resource)
@@ -964,7 +1012,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _check_accounts(book)
     _trial_balances(book, snapshot, accounts, organisation)
     _adjust(book, frozenset(accounts[row.id("AccountID")] for row in _Records(snapshot, "Accounts")
-                            if row.text("SystemAccount") in CURRENCY_GAINS))
+                            if row.text("SystemAccount") in CURRENCY_GAINS), left)
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
         journal.number = str(number)
