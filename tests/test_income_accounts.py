@@ -526,3 +526,57 @@ async def test_unlinked_notes_take_gifts_back_the_same_in_pieces_or_whole(client
                  for p in pieces]
         taken.append(await _gifts_credited(session, auth, notes))
     assert taken == [0.01, 0.01], taken
+
+
+def _cells(entries: list[dict], into: dict, names: dict) -> dict:
+    """Debit less credit per (revenue account, fund) and per receivable fund, added into ``into``."""
+    for e in entries:
+        if e["account"] in ("4200", "4300", "1120"):
+            cell = (e["account"], names.get(e.get("fund_id"), e.get("fund_id")))
+            into[cell] = round(into.get(cell, 0) + (e.get("debit") or 0) - (e.get("credit") or 0), 2)
+    return {cell: amount for cell, amount in into.items() if amount}
+
+
+@pytest.mark.parametrize("notes", [
+    ("plain 100", "linked 100"), ("linked 100", "plain 100"), ("plain 100 + linked 100",),
+    ("plain 40", "linked 100", "plain 60"),
+    ("Building 100", "linked 100"), ("Library 100", "plain 100"), ("plain 100", "Library 100"),
+    ("Library 100 + Building 100",)])
+async def test_credit_notes_take_revenue_back_from_the_account_and_fund_the_invoice_booked_it_on(
+        client, session, auth, notes):
+    """Invoice: Workshop 100 on 4200 in the restricted Library fund, Room hire 100 on 4300 with no
+    fund. Credit notes of 200 in any order or grouping, linked to the Workshop line or not, with no
+    fund ('plain'), with the Library fund chosen, or with a fund the invoice booked nothing in
+    (Building), land each (account, fund) cell where the invoice booked it: 4200 Library 100, 4300
+    no fund 100. No note posts revenue on a cell the invoice never booked or past what it booked
+    there; a chosen fund takes its own cells first and the rest spreads by booked proportion; each
+    note's receivable is carried by the funds of the revenue it takes back."""
+    from test_fund_movements import _setup
+
+    f = await _setup(client, auth)
+    names = {f["R"]: "Library", f["U2"]: "Building", None: "none"}
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    inv = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0, fund_id=f["R"]),
+                                                  _line(b, "Room hire", 100.0)])
+    workshop = (await _line_ids(client, auth, inv))[0]
+
+    def line(spec: str) -> dict:
+        kind, amount = spec.split()
+        if kind == "linked":
+            return _line(a, "Workshop", float(amount), source_line_id=workshop)
+        fund = {"Library": f["R"], "Building": f["U2"]}.get(kind)
+        return _line(None, "Goodwill", float(amount), **({"fund_id": fund} if fund else {}))
+
+    total: dict = {}
+    for note in notes:
+        doc = await _issued(client, auth, "credit_note", [line(s) for s in note.split(" + ")], original_doc_id=inv)
+        mine = _cells((await _finalize_entry(session, auth, doc))["entries"], {}, names)
+        _cells((await _finalize_entry(session, auth, doc))["entries"], total, names)
+        assert set(mine) <= {("4200", "Library"), ("4300", "none"), ("1120", "Library"), ("1120", "none")}, (note, mine)
+        assert total.get(("4200", "Library"), 0) <= 100 and total.get(("4300", "none"), 0) <= 100, (note, total)
+        for fund in ("Library", "none"):
+            revenue = sum(v for (acct, fu), v in mine.items() if fu == fund and acct != "1120")
+            assert mine.get(("1120", fund), 0) == -revenue, (note, mine)
+    assert total == {("4200", "Library"): 100.0, ("4300", "none"): 100.0,
+                     ("1120", "Library"): -100.0, ("1120", "none"): -100.0}, (notes, total)
