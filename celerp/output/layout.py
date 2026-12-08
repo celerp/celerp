@@ -8,7 +8,7 @@ from functools import partial
 
 from celerp.services.doc_balance import amount_due
 from celerp.services.money import round_money
-from celerp.tax_regimes import tax_entries, tax_summary
+from celerp.tax_regimes import doc_tax_lists, tax_entries, tax_summary
 
 # The printed name of each document type. A type with no entry prints by doc_type_label.
 DOC_TITLE_KEYS: dict[str, str] = {
@@ -123,11 +123,10 @@ def withheld_amounts(doc: dict, total, currency: str) -> dict | None:
 
 def legal_notes(doc: dict) -> list[str]:
     """The country pack's wording the document must carry, in its language: the reverse charge
-    sentence when a line or the shipping is taxed by a reverse charge code."""
-    applied = [tx for li in doc.get("line_items") or [] for tx in tax_entries(li.get("taxes"))]
-    applied += tax_entries(doc.get("shipping_taxes"))
+    sentence when a line, the shipping or the document itself is taxed by a reverse charge code
+    (doc_tax_lists)."""
     notes = []
-    if any(tx.get("category") == "reverse_charge" for tx in applied):
+    if any(tx.get("category") == "reverse_charge" for taxes in doc_tax_lists(doc) for tx in tax_entries(taxes)):
         notes.append(pack_text(doc, (legal(doc).get("strings") or {}).get("reverse_charge")))
     return [note for note in notes if note]
 

@@ -208,7 +208,10 @@ def from_document(doc: dict) -> Invoice:
     BG-20 net of the tax the discount takes off). A tax whose rate applies to a share of the
     amount (base_fraction) splits its line: that share at the tax's rate, the rest a line of its
     own with no tax, so each group's tax is its rate of its taxable amount (BR-S-08); the share is
-    the base whose rate gives the stored tax (_fitted)."""
+    the base whose rate gives the stored tax (_fitted). A self-assessed tax held on the document
+    itself (doc_taxes) states the category of every line and of the shipping as one on their own
+    taxes does; a tax the document charges there belongs to no line, so the breakdown does not add
+    up to the document's tax and ``exported`` refuses the file."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import allocate_pro_rata, document_line_amount, round_money, to_decimal
@@ -220,12 +223,13 @@ def from_document(doc: dict) -> Invoice:
         return round_money(to_decimal(value or 0), currency)
 
     items = [li for li in doc.get("line_items") or [] if isinstance(li, dict)]
+    self_assessed = [tx for tx in tax_entries(doc.get("doc_taxes")) if not charged(tx)]
     gross = [money(document_line_amount(li, currency) or 0) for li in items]
     discount = money(doc.get("discount_amount"))
     shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
-        category, rate, tax, fraction = _vat(li.get("taxes"), line=n)
+        category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], line=n)
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
         net, taxable = amount, amount - share
         included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]
@@ -256,7 +260,8 @@ def from_document(doc: dict) -> Invoice:
         # Untaxed shipping is a Z 0% group, or joins the O group when every line is out of
         # scope, as an invoice with an O group has no other (BR-O-11).
         out_of_scope = bool(groups) and all(c == "O" for c, _ in groups)
-        category, rate, tax, fraction = _vat(doc.get("shipping_taxes"), "O" if out_of_scope else "Z")
+        category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed],
+                                            "O" if out_of_scope else "Z")
         key = (category, rate)
         taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):

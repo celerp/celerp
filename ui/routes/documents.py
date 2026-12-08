@@ -47,7 +47,7 @@ from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, 
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
 from celerp.services.money import document_line_amount, to_decimal, to_stored_float, round_money, currency_dp, rate_dp
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
-from celerp.tax_regimes import (default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
+from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
                                 line_tax_unset, matching_tax, outdated_line_tax, set_new_line_taxes, tax_day, tax_entries, tax_summary,
                                 tax_text, taxes_for, taxes_on)
 from celerp.services.payment_terms import due_date_for_terms
@@ -7624,14 +7624,15 @@ def _line_account_picker(chart_accounts: list | None, value: str) -> FT:
 
 def _stored_doc_tax_rows(doc: dict, currency: str | None, can_edit: bool) -> FT:
     """The document-level taxes stored on a document, each with the amount the API computed for
-    it. The page adds these amounts to its live total and never recomputes them. On an editable
+    what it charges (charged: a self-assessed or withheld tax charges nothing). The page adds
+    these amounts to its live total and never recomputes them. On an editable
     draft each row can be removed, and the rows' state rides along with the next line save. An
     entry that is not a tax shows by its text with no amount ("--"), so it can be removed."""
     doc_taxes = _held_taxes(doc.get("doc_taxes"))
     rows = []
     for i, dtax in enumerate(doc_taxes):
         readable = isinstance(dtax, dict)
-        amount = float(dtax.get("amount") or 0) if readable else 0.0
+        amount = float(dtax.get("amount") or 0) if readable and charged(dtax) else 0.0
         name = (dtax.get("code") or t("documents.tax")) if readable else tax_text(dtax)
         remove = (Button("×", type="button", cls="btn-disc-edit", title=t("btn.remove"),
                          aria_label=t("documents.remove_doc_tax"), onclick=call('celerpRemoveDocTax', i))
@@ -7650,9 +7651,10 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     the lines and the shipping (#doc-tax-rows) and the document-level taxes (#doc-stored-tax-rows). The page renders
     them and every line save puts them back in place, so the rows always hold the saved figures."""
     summary = tax_summary(doc)
-    # When the stored tax stands as one row (tax_summary), the document taxes are in it.
+    # When the stored tax stands as one row (tax_summary), the document taxes it charges are in it.
     stored_tax_rows = (_stored_doc_tax_rows(doc, currency, can_edit)
-                       if any(row["document"] for row in summary) or not tax_entries(doc.get("doc_taxes"))
+                       if any(row["document"] for row in summary)
+                       or not any(charged(tax) for tax in tax_entries(doc.get("doc_taxes")))
                        else Div(id="doc-stored-tax-rows"))
     rate_row = (Div(Span(t("label.tax_rate"), cls="total-label"),
                     _doc_display_cell(doc.get("entity_id") or doc.get("id") or "", "tax_rate", None),

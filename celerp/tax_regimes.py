@@ -429,8 +429,8 @@ def unreadable_tax(value) -> str | None:
 def tax_summary(doc: dict) -> list[dict]:
     """The taxes a document charges, as the screen and the printout list them: one row
     ``{"name", "rate", "amount", "document"}`` per code and rate charged on the lines and the
-    shipping (charged: a self-assessed or withheld tax is not), then one per document-level tax
-    (``document`` True). When those rows do not add up to the stored tax (doc_tax: a line or
+    shipping, then one per document-level tax (``document`` True); only charged taxes are listed
+    (charged: a self-assessed or withheld tax is not), whichever list holds them. When those rows do not add up to the stored tax (doc_tax: a line or
     header rate with no per-line amounts; compared at the document currency's places), the stored tax is the one row, with no name and the
     rate when the lines share one; a document tax that cannot be read keeps the rows instead."""
     from celerp.services.doc_balance import doc_tax
@@ -447,7 +447,7 @@ def tax_summary(doc: dict) -> list[dict]:
     rows = list(grouped.values()) + [
         {"name": dtax.get("code") or dtax.get("label") or None, "rate": float(dtax.get("rate", 0) or 0),
          "amount": float(dtax.get("amount") or 0), "document": True}
-        for dtax in tax_entries(doc.get("doc_taxes"))]
+        for dtax in filter(charged, tax_entries(doc.get("doc_taxes")))]
     stored = float(doc_tax(doc) or 0)
     cur = doc.get("currency") or ""
     if (round_money(sum(row["amount"] for row in rows), cur) == round_money(stored, cur)
