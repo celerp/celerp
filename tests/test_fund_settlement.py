@@ -97,6 +97,28 @@ async def test_partial_receipt_fixed_rule_and_explicit_override(client, session,
     assert _by_fund(third["entries"], "receivable") == {f["R"]: -60.0}
 
 
+async def test_a_receipt_past_the_funds_open_parts_puts_the_excess_on_the_unrestricted_group(client, session, auth):
+    """An invoice in EUR at 1.5: R 0.02 and 0.01 unrestricted book a receivable of R 0.03 and
+    0.02 unrestricted. Three receipts of 0.01 move 0.02 each, so the third finds only R's 0.01
+    open: it settles that and the 0.01 past what is open lands on the unrestricted group,
+    never on R, which is charged no more than it had open."""
+    f = await _setup(client, auth)
+    gift, ticket = await _item(client, auth, "Gift"), await _item(client, auth, "Ticket")
+    doc = await _issued(client, auth, "invoice", [_line(gift, "Gift", 0.02, fund_id=f["R"]), _line(ticket, "Ticket", 0.01)],
+                        subtotal=0.03, total=0.03, currency="EUR", conversion_rate=1.5)
+    fin = await _entry(session, auth, f"je:auto:{doc}:fin")
+    assert _by_fund(fin["entries"], "receivable") == {f["R"]: 0.03, None: 0.02}
+    for _ in range(3):
+        r = await _pay(client, auth, doc, 0.01)
+        assert r.status_code == 200, r.text
+    second = await _entry(session, auth, f"je:auto:{doc}:pay:1")
+    assert _by_fund(second["entries"], "receivable") == {f["R"]: -0.01, None: -0.01}
+    third = await _entry(session, auth, f"je:auto:{doc}:pay:2")
+    assert _by_fund(third["entries"], "receivable") == {f["R"]: -0.01, None: -0.01}
+    assert _account_by_fund(third["entries"], BANK) == {f["R"]: 0.01, None: 0.01}
+    assert third["fund_allocation"] == {"rule": "open_share", "shares": {f["R"]: 0.01, "unrestricted": 0.01}}
+
+
 async def test_fx_and_fee_lines_follow_receipt_fund_split(client, session, auth):
     """A foreign-currency receipt at a rate other than the invoice's books its exchange
     difference fund by fund as the receipt splits; the processor fees of that receipt
