@@ -114,9 +114,9 @@ class _ShiftingRelay:
     """A Xero list served in pages in no fixed order, where saving a record moves it. Once the
     first page has been served, `record` changes: saved and moved to the end ("moves-on") or the
     front ("moves-back"), or saved so it leaves the list ("leaves": a contact archived, an invoice
-    dated before the start date), so the pages shift under the read. Every page reports the list's
-    size in `pagination.itemCount`, as Xero does. A request with If-Modified-Since gets only the
-    records saved since the read began, among those still in the list."""
+    dated before the start date), alone or as a new record X joins it ("swaps", the list staying
+    the same size), so the pages shift under the read. A request with If-Modified-Since gets only
+    the records saved since the read began, among those still in the list."""
 
     BEFORE = "2026-01-01T00:00:00"
 
@@ -140,7 +140,9 @@ class _ShiftingRelay:
             row = next(r for r in self.rows if r[self.id_field] == self.record)
             self.rows.remove(row)
             row = {**row, "Name": f"{self.record} edited", "UpdatedDateUTC": "2026-12-07T01:00:00"}
-            if self.change != "leaves":
+            if self.change == "swaps":
+                self.rows.append({**row, self.id_field: "X", "Name": "X"})
+            elif self.change != "leaves":
                 self.rows.insert(0 if self.change == "moves-back" else len(self.rows), row)
         return httpx.Response(200, json={"pagination": pagination, self.key: body})
 
@@ -178,15 +180,18 @@ async def _preview_invoices(xero, ctx, mocks):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change, left", [("leaves", list("BCDE")), ("swaps", list("BCDEX"))])
 @pytest.mark.parametrize("key, read", [("Contacts", _sync_contacts), ("Invoices", _sync_invoices),
                                        ("Invoices", _preview_invoices)],
                          ids=["sync-contacts", "sync-invoices", "preview-invoices"])
 async def test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it(
     xero, ctx_xero, mock_upsert_contact_xero, mock_upsert_invoice_xero, xero_relay, monkeypatch, key, read,
+    change, left,
 ):
     """A record that leaves its list while the list is paged (a contact archived, an invoice
-    moved before the start date) shifts the unread records onto pages already read: the read
-    starts over, so every record still in the list is read once."""
+    moved before the start date) shifts the unread records onto pages already read, whether or
+    not another record joins and keeps the list the same size: the list is read again, so every
+    record still in the list is read once."""
     from types import SimpleNamespace
 
     async def _nothing_queued(*_args):
@@ -196,31 +201,31 @@ async def test_a_record_leaving_the_list_mid_read_takes_no_unread_record_with_it
     monkeypatch.setattr("celerp.connectors.xero._PAGE_SIZE", 2)
     mocks = SimpleNamespace(contact=mock_upsert_contact_xero, invoice=mock_upsert_invoice_xero)
     with respx.mock:
-        respx.get(f"{xero_relay}/{key}").mock(side_effect=_ShiftingRelay(key, list("ABCDE"), "A", "leaves"))
+        respx.get(f"{xero_relay}/{key}").mock(side_effect=_ShiftingRelay(key, list("ABCDE"), "A", change))
         read_ids = await read(xero, ctx_xero, mocks)
-    assert sorted(read_ids) == ["B", "C", "D", "E"]
+    assert sorted(read_ids) == left
 
 
 @pytest.mark.asyncio
-async def test_a_paged_read_without_its_list_size_is_not_taken_as_complete(
+async def test_a_steady_paged_list_is_read_whole_without_xero_stating_its_size(
     xero, ctx_xero, mock_upsert_contact_xero, xero_relay, monkeypatch,
 ):
-    """Pages that do not report the list's size cannot show a record leaving the list mid-read,
-    so a read over more than one page of them stops by name, saving nothing."""
-    from ui.i18n import t
-
+    """A list longer than one page that nobody changes is read in full, each record once, from
+    pages that say nothing of the list's size: two reads holding the same records are the proof."""
     monkeypatch.setattr("celerp.connectors.xero._PAGE_SIZE", 2)
     rows = [{"ContactID": i, "UpdatedDateUTC": _ShiftingRelay.BEFORE} for i in "ABC"]
 
     def unsized(request):
+        if "If-Modified-Since" in request.headers:
+            return httpx.Response(200, json={"Contacts": []})
         page = int(request.url.params["page"])
         return httpx.Response(200, json={"Contacts": rows[(page - 1) * 2:page * 2]})
 
     with respx.mock:
         respx.get(f"{xero_relay}/Contacts").mock(side_effect=unsized)
         result = await xero.sync_contacts(ctx_xero)
-    assert result.errors == [t("connectors.xero_read_unsettled")]
-    mock_upsert_contact_xero.assert_not_called()
+    assert result.errors is None
+    assert [call.args[1]["ContactID"] for call in mock_upsert_contact_xero.call_args_list] == ["A", "B", "C"]
 
 
 @pytest.mark.asyncio
@@ -229,6 +234,7 @@ async def test_records_saved_through_every_read_stop_the_sync_by_name_saving_not
 ):
     """A list whose records are saved during every read never gives a complete read: the sync
     says so and saves none of it, so the next sync reads it again."""
+    from celerp.connectors.xero import _READS
     from ui.i18n import t
 
     monkeypatch.setattr("celerp.connectors.xero._PAGE_SIZE", 2)
@@ -241,12 +247,11 @@ async def test_records_saved_through_every_read_stop_the_sync_by_name_saving_not
         a = {"ContactID": "A", "Name": "A", "UpdatedDateUTC": f"2026-12-07T01:00:{len(requests):02d}"}
         rows = [a] if closing else [a, {"ContactID": "B"}, {"ContactID": "C"}]
         page = 1 if closing else int(request.url.params["page"])
-        return httpx.Response(200, json={"pagination": {"itemCount": len(rows)},
-                                         "Contacts": rows[(page - 1) * 2:page * 2]})
+        return httpx.Response(200, json={"Contacts": rows[(page - 1) * 2:page * 2]})
 
     with respx.mock:
         respx.get(f"{xero_relay}/Contacts").mock(side_effect=busy)
         result = await xero.sync_contacts(ctx_xero)
     assert result.errors == [t("connectors.xero_read_unsettled")]
-    assert len(reads) == 3
+    assert len(reads) == _READS
     mock_upsert_contact_xero.assert_not_called()

@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _PAGE_SIZE = 100
-_READS = 3  # whole reads of a paged list tried before a sync whose records keep changing stops
+_READS = 5  # whole reads of a paged list tried before a sync whose records keep changing stops
 # How far before its first page a read's closing pass looks back, so a clock ahead of Xero's
 # never hides a record saved during the read; a record re-sent unchanged costs nothing.
 _CLOCK_MARGIN = timedelta(minutes=5)
@@ -226,43 +226,40 @@ class XeroConnector(ConnectorBase):
         """Fetch a resource, each record once. Endpoints that return the full set in one
         response (Items) pass paginated=False and are fetched in a single request.
 
-        Xero pages Invoices and Contacts in no fixed order, and saving a record moves it, so a
-        record saved while the pages are read can shift others across pages. The read is checked
-        by one closing pass of the records modified since it began: a record saved after its own
-        page was read may have pushed an unread one onto a page already read, so the whole read
-        starts over; one only seen by the closing pass moved back onto a read page and is added.
-        A record that leaves the list (a contact archived, an invoice moved out of *where*) is in
-        neither pass, but it shrinks the list, so a read whose pages report different list sizes
-        starts over too (_pages)."""
+        Xero pages Invoices and Contacts in no fixed order, saving a record moves it, and a
+        record can leave the list (a contact archived, an invoice moved out of *where*), so a
+        change made while the pages are read can shift an unread record onto a page already
+        read. A list longer than one page is therefore read until a whole read holds every
+        record the read before it held: a record a change hid from one read is in the other,
+        and a record that left is missing from the later one, so the list is read again. The
+        read that passes is then checked by one closing pass of the records modified since the
+        first read began: one saved after its own page was read starts the read over; one only
+        the closing pass saw (created meanwhile) is added."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             if not paginated:
                 return await self._pages(client, path, key, since, where, paginated=False)
             id_field = RECORD_IDS[key]
+            began = datetime.now(timezone.utc) - _CLOCK_MARGIN
+            held: set[str] | None = None
             for _ in range(_READS):
-                began = datetime.now(timezone.utc) - _CLOCK_MARGIN
-                records: dict[str, dict[str, Any]] = {}
                 rows = await self._pages(client, path, key, since, where)
-                settled = rows is not None
-                for row in rows or ():
-                    settled &= records.setdefault(row[id_field], row) == row
-                rows = await self._pages(client, path, key, began, where) if settled else None
-                settled = rows is not None
-                for row in rows or ():
-                    settled &= records.setdefault(row[id_field], row) == row
-                if settled:
+                records = {row[id_field]: row for row in rows}
+                whole = len(rows) < _PAGE_SIZE or (held is not None and held <= records.keys())
+                held = set(records)
+                if not whole:
+                    continue
+                closing = await self._pages(client, path, key, began, where)
+                if len(closing) < _PAGE_SIZE and all(
+                        records.setdefault(row[id_field], row) == row for row in closing):
                     return list(records.values())
         from ui.i18n import t
 
         raise XeroReadUnsettled(t("connectors.xero_read_unsettled"))
 
     async def _pages(self, client, path: str, key: str, since: datetime | None, where: str | None,
-                     paginated: bool = True) -> list[dict[str, Any]] | None:
-        """Every page of one read of *path*, modified since *since* when given. None when the
-        read spans pages whose answers do not all report the same list size
-        (pagination.itemCount): the list changed between them, so a record may have moved
-        onto a page already read, and a size left unreported cannot show it did not."""
+                     paginated: bool = True) -> list[dict[str, Any]]:
+        """Every page of one read of *path*, modified since *since* when given."""
         results: list[dict[str, Any]] = []
-        sizes: set = set()
         page = 1
         headers = _headers()
         if since:
@@ -273,12 +270,10 @@ class XeroConnector(ConnectorBase):
                 params["where"] = where
             resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
             resp.raise_for_status()
-            body = resp.json()
-            items = body.get(key, [])
+            items = resp.json().get(key, [])
             results.extend(items)
-            sizes.add((body.get("pagination") or {}).get("itemCount"))
             if not paginated or len(items) < _PAGE_SIZE:
-                return results if page == 1 or (len(sizes) == 1 and None not in sizes) else None
+                return results
             page += 1
 
     # -- Products (Items in Xero) ----------------------------------------------
