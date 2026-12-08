@@ -334,6 +334,15 @@ async def _unlinked_return(client, auth, sku: str, lines: list[float], lot: str 
         "idempotency_key": f"ret-{uuid.uuid4()}"})
 
 
+async def _receipt_past_the_sale(client, session, auth, sku: str, lot: str | None):
+    """A unit of ``sku`` back on no invoice once every unit sold is back: a receipt at no cost."""
+    r = await _unlinked_return(client, auth, sku, [1], lot)
+    assert r.status_code == 200, (lot, r.text)
+    [got] = r.json()["received_items"]
+    assert float((await _state(session, auth, got["item_id"]))["cost_total"]) == 0.0, (lot, got)
+    await session.rollback()
+
+
 @pytest.mark.parametrize("by_lot,calls", [(False, [[1], [1]]), (True, [[1], [1]]), (False, [[1, 1]])],
                          ids=["by-sku", "by-lot", "one-note"])
 async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_their_sale_booked(
@@ -344,7 +353,8 @@ async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_t
     sold = (await _ship(client, auth, inv, lot))["fulfilled"][0]
     assert await _net(session, auth, "5100") == 0.01
     # Credit notes on no invoice take back the lot a unit at a time: together the units give
-    # back the 0.01 its sale booked, not 0.01 each, and a third unit is more than was sold.
+    # back the 0.01 its sale booked, not 0.01 each. A third unit has no sale left to take back:
+    # it comes in as a receipt that gives nothing back (owner return spec 2026-12-04).
     costs = []
     for call in calls:
         r = await _unlinked_return(client, auth, sku, call, sold if by_lot else None)
@@ -354,9 +364,8 @@ async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_t
     assert costs == [0.01, 0.0], costs
     assert await _net(session, auth, "5100") == 0.0
     assert await _net(session, auth, "1130-OB") == 0.01
-    r = await _unlinked_return(client, auth, sku, [1], sold if by_lot else None)
-    assert r.status_code == 422, r.text
-    await session.rollback()
+    await _receipt_past_the_sale(client, session, auth, sku, sold if by_lot else None)
+    assert await _net(session, auth, "5100") == 0.0
     await assert_settled(client, session, auth)
 
 
@@ -388,15 +397,14 @@ async def test_lots_of_one_sku_taken_back_on_credit_notes_with_no_invoice_each_c
         costs += [float((await _state(session, auth, got["item_id"]))["cost_total"]) for got in r.json()["received_items"]]
     assert sorted(costs) == [10.0, 30.0], costs
     assert await _net(session, auth, "5100") == 0.0
-    r = await _unlinked_return(client, auth, sku, [1], None)
-    assert r.status_code == 422, r.text
-    await session.rollback()
+    await _receipt_past_the_sale(client, session, auth, sku, None)
+    assert await _net(session, auth, "5100") == 0.0
     await assert_settled(client, session, auth)
 
 
 @pytest.mark.parametrize("named", ["by-sku", "by-lot"])
 @pytest.mark.parametrize("first", ["no-invoice", "invoice"])
-async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(client, session, auth, first, named):
+async def test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another(client, session, auth, first, named):
     sku = f"ONCE-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 10.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
@@ -409,18 +417,21 @@ async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(
             return await _return(client, auth, cn, sku, 1, sold)
         return await _unlinked_return(client, auth, sku, [1], sold)
 
-    # The one unit sold comes back once, whichever credit note takes it first.
-    other = "invoice" if first == "no-invoice" else "no-invoice"
+    # The one unit sold comes back once, whichever credit note takes it first: its invoice's
+    # note refuses it again, a note on no invoice takes it in as a receipt that gives nothing back.
     assert (r := await take(first)).status_code == 200, r.text
-    assert (r := await take(other)).status_code == 422, r.text
-    await session.rollback()
+    if first == "invoice":
+        await _receipt_past_the_sale(client, session, auth, sku, sold)
+    else:
+        assert (r := await take("invoice")).status_code == 422, r.text
+        await session.rollback()
     assert await _net(session, auth, "5100") == 0.0
     assert await _net(session, auth, "1130-OB") == 10.0
     await assert_settled(client, session, auth)
 
 
 @pytest.mark.parametrize("receipt", ["names-the-sold-lot", "names-the-lot-in-stock"])
-async def test_a_lot_in_stock_named_on_no_invoice_brings_back_only_what_its_sku_sold(client, session, auth, receipt):
+async def test_a_lot_in_stock_named_on_no_invoice_gives_back_only_what_its_sku_sold(client, session, auth, receipt):
     from sqlalchemy import update
 
     sku = f"STK-{uuid.uuid4().hex[:4]}"
@@ -445,11 +456,9 @@ async def test_a_lot_in_stock_named_on_no_invoice_brings_back_only_what_its_sku_
         await session.execute(update(LedgerEntry).where(*made).values(
             metadata_={**entry.metadata_, VALUED_FROM_KEY: lot}))
         await session.commit()
-    # It is back: no note takes it again, by lot or by SKU.
+    # It is back: a note taking it again, by lot or by SKU, is a receipt that gives nothing back.
     for name in (lot, sold, None):
-        r = await _unlinked_return(client, auth, sku, [1], name)
-        assert r.status_code == 422, (name, r.text)
-        await session.rollback()
+        await _receipt_past_the_sale(client, session, auth, sku, name)
     assert await _net(session, auth, "5100") == 0.0
     assert float((await _state(session, auth, lot))["quantity"]) == 9.0
     await assert_settled(client, session, auth)
