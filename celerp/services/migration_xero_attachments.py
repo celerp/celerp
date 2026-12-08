@@ -907,9 +907,11 @@ class _Fetch:
 
     async def store(self, name: str, data: Iterable[bytes]) -> int:
         """Write one part of the snapshot from the chunks *data*; the bytes the parts now hold.
-        A store that cannot write ends the fetch; a stop that came first wins."""
+        The write, and whatever producing *data* reads, runs in a worker thread so the app keeps
+        answering while a snapshot is assembled. A store that cannot write ends the fetch; a
+        stop that came first wins."""
         try:
-            return store.write_part(self.scan_token, name, data, owner=self.scan_owner)
+            return await asyncio.to_thread(store.write_part, self.scan_token, name, data, owner=self.scan_owner)
         except store.ScanStoreError as exc:
             if not await self.still_live():
                 raise _Pause from exc

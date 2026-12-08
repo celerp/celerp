@@ -626,10 +626,14 @@ async def scan_reserved(token: str, name: str, *, owner: ScanOwner) -> ScanSessi
     directory = _reserved(token, owner)
     source = directory / _PARTS / _sanitize_name(name)
     stored = directory / "artifact-1"
-    try:
+
+    def take() -> Artifact:
+        """Blocking (it hashes a file of up to the snapshot limit): run in a worker thread."""
         if source.exists():  # an interrupted attempt may have moved it already
             os.replace(source, stored)
-        artifact = Artifact(stored, source.name, stored.stat().st_size, file_sha256(stored))
+        return Artifact(stored, source.name, stored.stat().st_size, file_sha256(stored))
+    try:
+        artifact = await asyncio.to_thread(take)
     except OSError as exc:
         _discard(directory)
         raise ScanStoreError(500, t(STORE_FAILED)) from exc

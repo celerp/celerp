@@ -434,6 +434,37 @@ async def test_xero_snapshot_fetch_pages_and_resumes_on_429(real_engine, real_cl
     assert relay.reads == _every_read(books)  # every page once, in order, from page 3 on after the pause
 
 
+async def test_a_xero_read_stores_and_assembles_its_pages_off_the_event_loop(real_engine, real_client, relay,
+                                                                           data_dir, monkeypatch):
+    """Storing a page, assembling the snapshot and hashing it to scan it read and write files of
+    up to the snapshot limit; done on the event loop, every route of the app waits for them."""
+    from celerp.services import migration_scan_store as store
+    real_write, real_hash, on_loop = store.write_part, store.file_sha256, []
+
+    def off_loop(what):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(what)
+        except RuntimeError:
+            pass
+
+    def write_part(token, name, data, *, owner):
+        off_loop(name)
+        return real_write(token, name, data, owner=owner)
+
+    def file_sha256(path):
+        off_loop(f"hash {path.name}")
+        return real_hash(path)
+    monkeypatch.setattr(store, "write_part", write_part)
+    monkeypatch.setattr(store, "file_sha256", file_sha256)
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done", done
+    assert len(relay.reads) > 1
+    assert on_loop == []
+
+
 async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_client, relay, data_dir, scanned):
     """Xero may refuse overpayments or prepayments under the granted access: the fetch
     records the part as not readable and goes on, and the scan still opens."""
