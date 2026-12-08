@@ -271,8 +271,7 @@ async def _emit_contact(company_id: str, idem_key: str, data: dict) -> str:
         raise ValueError(failure_reason(exc)) from None
     cid = uuid.UUID(str(company_id))
     async with SessionLocal() as session:
-        found, _ = await connector_entity_id(session, cid, "contact", idem_key)
-        contact_id = found or f"contact:{idem_key}"
+        contact_id, _ = await connector_entity_id(session, cid, "contact", idem_key)
         row = (await lock_contacts(session, cid, [contact_id])).get(contact_id)
         if row is not None and not _live(dict(row.state or {})):
             raise ContactGone(contact_id, await _kept_contact(session, cid, dict(row.state or {})))
