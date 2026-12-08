@@ -1323,3 +1323,45 @@ async def test_refund_entries_posted_by_the_released_build_are_each_found_once_a
         first, second = after[transition]
         assert first == released and second.startswith("je:auto:doc:stripe:invoice:in_a:"), after
     assert len({*after["applied"], *after["reversed"]}) == 4
+
+
+async def test_a_released_build_refund_entry_is_found_under_the_key_variant_it_was_posted_with(stripe_company):
+    """An older deletion renumbered the invoice's payments, so another payment's give-back
+    already holds the key this refund's entry would take and the refund posts under the next
+    variant. With the source key gone (the released build's shape) the refund's readers still
+    find the refund's own entry, never the older one."""
+    from migration_support import maker
+    from sqlalchemy import select, text
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services.je_keys import je_idempotency_key
+    from celerp.services.payments import _REFUND_EVENTS, receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    taken = je_idempotency_key("doc:stripe:invoice:in_b", "payment.refunded:refund_0_0", "c")
+    async with maker(co.engine)() as s:
+        posted = (await s.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == co.cid, LedgerEntry.event_type == "acc.journal_entry.created",
+        ).order_by(LedgerEntry.id).limit(1))).scalar_one()
+        copied = {c.key: getattr(posted, c.key) for c in LedgerEntry.__mapper__.column_attrs if c.key != "id"}
+        s.add(LedgerEntry(**{**copied, "entity_id": "je:auto:older", "idempotency_key": taken}))
+        await s.commit()
+
+    assert await receive_refund(_refund(co, "re_x", "in_b")) is True
+    keyed = await _refund_entries(co, "re_x")
+    [refund] = keyed["applied"]
+    assert refund != "je:auto:older"
+    async with maker(co.engine)() as s:
+        event = (await s.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == co.cid, LedgerEntry.event_type.in_(_REFUND_EVENTS)))).scalar_one()
+        assert (event.data["payment_index"], event.data["refund_number"]) == (0, 0)
+        [variant] = (await s.execute(select(LedgerEntry.idempotency_key).where(
+            LedgerEntry.company_id == co.cid, LedgerEntry.entity_id == refund,
+            LedgerEntry.event_type == "acc.journal_entry.created"))).scalars()
+        assert variant == taken.removesuffix(":c") + "~1:c"
+        await s.execute(text(
+            "UPDATE ledger SET metadata = (metadata::jsonb - 'source_key')::json WHERE company_id = :c "
+            "AND event_type = 'acc.journal_entry.created' AND metadata::jsonb ? 'source_key'"), {"c": str(co.cid)})
+        await s.commit()
+
+    assert await _refund_entries(co, "re_x") == keyed
