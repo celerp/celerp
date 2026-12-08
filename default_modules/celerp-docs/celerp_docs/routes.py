@@ -11926,14 +11926,15 @@ async def _refuse_unship_of_goods_back(session, company_id, to_revert: list[str]
     from celerp.services.fulfill import returned_from
 
     back = await returned_from(session, company_id, list(to_revert))
-    came = [(str(fetched[eid].state.get("sku") or eid), float(back[eid][0]))
+    came = [(str(fetched[eid].state.get("sku") or eid), back[eid][0])
             for eid in to_revert if eid in back and back[eid][0] > 0]
     if came:
-        sku, qty = came[0]
+        sku, units = came[0]
+        qty = f"{units.normalize():f}"
         raise HTTPException(status_code=409, detail=refusal(
             "lines.unship_goods_came_back",
-            f"{sku}: {qty:g} already came back on a credit memo. Undo that return first, then take the sale back.",
-            sku=sku, qty=f"{qty:g}"))
+            f"{sku}: {qty} already came back on a credit memo. Undo that return first, then take the sale back.",
+            sku=sku, qty=qty))
 
 
 async def _reverse_whole_lines(
