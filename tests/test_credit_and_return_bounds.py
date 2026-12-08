@@ -491,6 +491,35 @@ async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_retu
     await assert_settled(client, session, auth)
 
 
+
+# reserve-lines names a line by its bound lot only; revert-lines takes any lot the line shipped.
+@pytest.mark.parametrize("named,unship", [("bound-lot", "revert-lines"), ("sibling-lot", "revert-lines"),
+                                          ("bound-lot", "reserve-lines")])
+@pytest.mark.parametrize("door", ["invoice", "no-invoice"])
+async def test_a_line_whose_other_lot_came_back_in_part_cannot_be_unshipped(client, session, auth, named, door, unship):
+    """A line bound to one lot that shipped a second lot of its SKU gives back both when either
+    is un-shipped, so a unit of the second lot already back refuses it, whichever lot is named."""
+    sku = f"SIB-{uuid.uuid4().hex[:4]}"
+    a = await _lot(client, auth, sku, 1, 10.0)
+    b = await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(a, sku, 2)])
+    assert sorted((await _ship(client, auth, inv, a))["fulfilled"]) == sorted([a, b])
+    cn = await (_cn(client, auth, inv, [{"sku": sku, "qty": 1}]) if door == "invoice" else _unlinked_cn(client, auth, sku, 1))
+    r = await _return(client, auth, cn, sku, 1, b)
+    assert r.status_code == 200, r.text
+    await session.rollback()
+    cogs = await _net(session, auth, "5100")
+    body = {"line_entity_ids": [a if named == "bound-lot" else b],
+            **({"new_status": "reserved"} if unship == "reserve-lines" else {})}
+    r = await client.post(f"/docs/{inv}/{unship}", headers=auth["headers"], json=body)
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == t("lines.unship_goods_came_back", "en", sku=sku, qty="1")
+    await session.rollback()
+    assert [(await _state(session, auth, lot))["status"] for lot in (a, b)] == ["sold", "sold"]
+    assert await _net(session, auth, "5100") == cogs == 10.0
+    await assert_settled(client, session, auth)
+
+
 # A return receipt written by a released version
 
 
