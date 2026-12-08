@@ -29,6 +29,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services import auto_je
 from stock_books import assert_books_carry_stock
+from tax_money_support import code, codes
 from test_cost_restatement import _item, _state
 from test_receipt_accounting import _OPENING, _books
 
@@ -251,9 +252,14 @@ async def test_voiding_an_imported_bill_takes_out_its_reverse_charge_and_tax_wit
     lot = await _item(client, auth, _OPENING, qty=10)
     total, assessed, withheld = PRICE * 5, 4.9, 2.1
     data = _snapshot(lot, "bill", 5, 0)
+    saved = await codes(client, auth, [
+        code("Reverse charge", 7.0, "purchase", "reverse_charge"),
+        code("WHT 3", 3.0, "purchase", "withholding", withholding_point="document")], "purchase")
     data["line_items"][0]["taxes"] = [
-        {"code": "Reverse charge", "rate": 7.0, "amount": assessed, "category": "reverse_charge"},
-        {"code": "WHT 3", "rate": 3.0, "amount": withheld, "category": "withholding", "withholding_point": "document"}]
+        {"code": "Reverse charge", "rate": 7.0, "amount": assessed, "category": "reverse_charge",
+         "code_id": saved["Reverse charge"]["id"]},
+        {"code": "WHT 3", "rate": 3.0, "amount": withheld, "category": "withholding", "withholding_point": "document",
+         "code_id": saved["WHT 3"]["id"]}]
     data.update(withheld=withheld, amount_outstanding=total - withheld)
     bill = f"doc:{uuid.uuid4()}"
     r = await client.post("/accounting/journal-entries", headers=auth["headers"], json={

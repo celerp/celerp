@@ -25,7 +25,7 @@ from celerp.localization.taxcodes import TaxListRefused, TaxVersion
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import map_tax_roles
-from celerp.tax_regimes import get_regime, tax_country, tax_name_key, with_taxes
+from celerp.tax_regimes import doc_tax_lists, get_regime, tax_country, tax_entries, tax_name_key, with_taxes
 
 EVENT = "sys.localization.applied"
 ENTITY = "localization_operation"
@@ -136,8 +136,9 @@ async def apply(session, company, user_id, binding: str, idempotency_key: str) -
 
 
 async def refuse_removing_used_codes(session, company_id, current: list[dict], removed: set) -> None:
-    """409 when a removed code is on an item's tax_codes or a draft line's taxes, naming both
-    counts and linking the item list filtered to the codes. Issued lines keep their own copy."""
+    """409 when a removed code is on an item's tax_codes or among a draft's taxes (a line's, the
+    shipping's or the document's own: doc_tax_lists), naming both counts and linking the item
+    list filtered to the codes. Issued documents keep their own copy."""
     if not removed:
         return
     items = (await session.execute(select(Projection.state).where(
@@ -147,7 +148,7 @@ async def refuse_removing_used_codes(session, company_id, current: list[dict], r
         Projection.state["status"].as_string() == "draft"))).scalars().all()
     item_count = sum(1 for state in items if removed & set(state.get("tax_codes") or []))
     draft_count = sum(1 for state in drafts if any(
-        tax.get("code_id") in removed for line in state.get("line_items") or [] for tax in line.get("taxes") or []))
+        tax.get("code_id") in removed for taxes in doc_tax_lists(state) for tax in tax_entries(taxes)))
     if item_count or draft_count:
         ids = sorted(removed)
         raise HTTPException(status_code=409, detail=catalog_refusal(
@@ -162,7 +163,7 @@ def _rows(value) -> dict[str, dict]:
 async def undo(session, company, user_id, operation_id: str) -> list[dict]:
     """Put back what operation ``operation_id`` changed wherever it still stands as the operation
     left it; returns the codes kept because they were edited since (``[{"name"}]``). Refused
-    (409) like any removal while a code it would take off the list is on an item or a draft line
+    (409) like any removal while a code it would take off the list is on an item or a draft
     (refuse_removing_used_codes)."""
     target = await operation(session, company.id, operation_id)
     if target is None:

@@ -385,10 +385,9 @@ async def _add_taxes(session: AsyncSession, company: Company, incoming: dict, *,
     company does not have, at the sender's rate, with a notice; a tax of the same name
     is left as the receiving company keeps it."""
     from celerp.services.peer_journals import _notify
-    from celerp.tax_regimes import TAX_LIST_PAGES, doc_side, side_taxes, tax_entries, with_taxes
+    from celerp.tax_regimes import TAX_LIST_PAGES, doc_side, doc_tax_lists, side_taxes, tax_entries, with_taxes
 
-    named = [tax for line in incoming.get("line_items") or [] for tax in tax_entries(line.get("taxes"))]
-    named += tax_entries(incoming.get("doc_taxes")) + tax_entries(incoming.get("shipping_taxes"))
+    named = [tax for taxes in doc_tax_lists(incoming) for tax in tax_entries(taxes)]
     if not named:
         return
     company = await locked_company(session, company.id)

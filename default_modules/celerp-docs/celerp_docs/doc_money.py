@@ -16,7 +16,8 @@ from fastapi import HTTPException
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
 from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
-from celerp.tax_regimes import charged, line_tax_unset, tax_entries, tax_text, unreadable_tax, withheld_on_document
+from celerp.tax_regimes import (charged, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
+                                unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
 from celerp.localization.taxcodes import LineTaxSnapshot
@@ -383,12 +384,10 @@ def refuse_negative_taxes(state: dict) -> None:
     document or shipping tax, a line or header ``tax_rate``, or a ``tax`` amount no rate gives.
     A negative tax cannot say who pays it or when; tax withheld is a withholding code, kept
     positive. Every write of a document's taxes checks it."""
-    lines = [line for line in state.get("line_items") or [] if isinstance(line, dict)]
-    rated = [*tax_entries(state.get("doc_taxes")), *tax_entries(state.get("shipping_taxes")),
-             *(tax for line in lines for tax in tax_entries(line.get("taxes")))]
+    rated = [tax for taxes in doc_tax_lists(state) for tax in tax_entries(taxes)]
     named = next((tax.get("code") or tax.get("label") or f"{float(tax['rate']):g}%" for tax in rated
                   if isinstance(tax.get("rate"), (int, float)) and tax["rate"] < 0), None)
-    for rate in (*(line.get("tax_rate") for line in lines), state.get("tax_rate")):
+    for rate in doc_tax_rates(state):
         if named is None and to_decimal(rate or 0) < 0:
             named = f"{float(rate):g}%"
     if named is None and not _has_rate(state) and to_decimal(state.get("tax") or 0) < 0:
@@ -616,13 +615,6 @@ def list_totals_differ(state: dict) -> tuple[str, str] | None:
     return str(held["total"]), str(round_money(derived["total"], currency))
 
 
-def _rate_tax(base, rate, currency: str, inclusive: bool) -> Decimal:
-    """The tax at *rate* percent on *base*; with *inclusive*, the part of *base* that is that tax."""
-    if inclusive:
-        return round_money(base, currency) - round_money(base / (1 + rate / 100), currency)
-    return round_money(base * rate / 100, currency)
-
-
 def _charged_at(lines: list, shipping_taxes) -> dict[Decimal, list[tuple[dict, bool]]]:
     """The charged tax entries of *lines* and of the shipping at each rate above 0, each with
     whether it is the shipping's."""
@@ -704,7 +696,7 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
             withheld += kept
             has_line_tax = True
         elif rate:
-            line_tax_total += _rate_tax(base, rate, currency, inclusive)
+            line_tax_total += rate_tax(base, rate, currency, inclusive)
             has_line_tax = True
 
     result: dict = {"discount_amount": to_stored_float(discount_amount)}
@@ -730,7 +722,7 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     elif has_line_tax or shipping_taxes:
         tax_total = line_tax_total
     elif to_decimal(state.get("tax_rate", 0) or 0):
-        tax_total = _rate_tax(taxable, to_decimal(state.get("tax_rate", 0) or 0), currency, inclusive)
+        tax_total = rate_tax(taxable, to_decimal(state.get("tax_rate", 0) or 0), currency, inclusive)
     elif stored is not None and _has_rate(stored):
         tax_total = to_decimal(0)
     else:

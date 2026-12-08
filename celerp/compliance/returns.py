@@ -179,7 +179,7 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     entry books (doc_tax_lists): each line at its index, then the shipping and the document
     taxes at the two positions after the last line. A tax holding no base of its own applies to
     its line's amount, to the shipping, or (a document tax) to the lines' total."""
-    from celerp.services.auto_je import doc_tax_lists
+    from celerp.tax_regimes import doc_tax_lists
 
     bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
     sources = ["line"] * len(bases) + ["shipping", "document"]

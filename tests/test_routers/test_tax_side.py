@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """A document carries only taxes for its own side.
 
-Withholding tax (TH WHT, PH EWT, ID PPh, IN TDS) is a purchase tax with a negative rate.
-On a sale it would be netted into output tax, so a sales document refuses it, naming the
-tax, while a purchase bill keeps it as before. A sales-only tax is refused on a purchase.
+Withholding tax (TH WHT, PH EWT, ID PPh, IN TDS) is a purchase tax. On a sale it would be
+netted into output tax, so a sales document refuses it, naming the tax. A tax below zero is
+refused on either side, and a sales-only tax is refused on a purchase.
 """
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ def _doc(doc_type: str, *, doc_taxes=(), line_taxes=None, line_tax_rate=None) ->
 @pytest.mark.parametrize("doc_type", ["invoice", "credit_note", "memo", "proforma"])
 async def test_a_sales_document_with_withholding_tax_is_refused_naming_the_tax(client, session, doc_type):
     auth = await _with_taxes(client, session, "TH")
-    for payload in (_doc(doc_type, doc_taxes=[_VAT, _WHT]), _doc(doc_type, line_taxes=[_WHT])):
+    withholding = {**_WHT, "rate": 3.0}
+    for payload in (_doc(doc_type, doc_taxes=[_VAT, withholding]), _doc(doc_type, line_taxes=[withholding])):
         r = await client.post("/docs", headers=auth["headers"], json=payload)
         assert r.status_code == 422, r.text
         assert "WHT 3%" in refusal_text(r.json()["detail"])

@@ -71,7 +71,7 @@ from celerp.services.money import allocate_pro_rata, checked_exchange_rate, docu
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
-from celerp.tax_regimes import charged, doc_side, misplaced_tax, self_assessed, tax_entries, withheld_on_document
+from celerp.tax_regimes import charged, doc_side, doc_tax_lists, misplaced_tax, self_assessed, tax_entries, withheld_on_document
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
@@ -786,12 +786,6 @@ def _line_tax_basis(doc: dict):
     the document's own fund when no line carries any."""
     basis = {n: tax for n, (_, _, tax) in enumerate(bill_line_charges(doc), 1) if tax > 0}
     return basis or HEADER
-
-
-def doc_tax_lists(doc: dict) -> list:
-    """Every tax list a document holds: each line's taxes, then the shipping and document taxes."""
-    return [*(li.get("taxes") for li in doc.get("line_items") or [] if isinstance(li, dict)),
-            doc.get("shipping_taxes"), doc.get("doc_taxes")]
 
 
 def _tax_by_target(doc: dict, pending: AccountRole) -> dict[str | AccountRole, _Dec]:

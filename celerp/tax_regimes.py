@@ -378,6 +378,25 @@ def tax_entries(value) -> list[dict]:
     return [tax for tax in value if isinstance(tax, dict)] if isinstance(value, list) else []
 
 
+def doc_tax_lists(doc: dict) -> list:
+    """Every tax list a document holds: each line's taxes, then the shipping and document taxes."""
+    return [*(li.get("taxes") for li in doc.get("line_items") or [] if isinstance(li, dict)),
+            doc.get("shipping_taxes"), doc.get("doc_taxes")]
+
+
+def doc_tax_rates(doc: dict) -> list:
+    """Every tax rate a document holds outside its tax lists (doc_tax_lists): each line's
+    ``tax_rate``, then the header's."""
+    return [*(li.get("tax_rate") for li in doc.get("line_items") or [] if isinstance(li, dict)), doc.get("tax_rate")]
+
+
+def rate_tax(base, rate, currency: str, inclusive: bool):
+    """The tax at *rate* percent on *base*; with *inclusive*, the part of *base* that is that tax."""
+    if inclusive:
+        return round_money(base, currency) - round_money(base / (1 + rate / 100), currency)
+    return round_money(base * rate / 100, currency)
+
+
 def tax_text(entry) -> str:
     """A stored tax entry as text that names it: a tax object's code or label, anything else
     as it is written, at most 60 characters."""

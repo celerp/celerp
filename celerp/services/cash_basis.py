@@ -77,7 +77,7 @@ async def _pending(session, company_id, doc_id: str, pending: R) -> tuple[Funds,
 def _targets(state: dict) -> dict[str | None, Decimal]:
     """Where a document's cash-basis tax is due, by the account its code names (None: the
     side's tax role), weighted by the tax charged there."""
-    from celerp.services.auto_je import doc_tax_lists
+    from celerp.tax_regimes import doc_tax_lists
     out: dict[str | None, Decimal] = {}
     for tax in (t for taxes in doc_tax_lists(state) for t in tax_entries(taxes)):
         if charged(tax) and tax.get("cash_basis"):

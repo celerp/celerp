@@ -118,31 +118,78 @@ def _settings(conn, company_id, settings: dict) -> dict:
 
 
 def _doc_change(state: dict, settings: dict) -> dict:
-    """``{field: new}`` moving each negative line tax of ``state`` to a withholding taken at
-    the document; empty when it has none."""
-    from celerp.services.money import round_money, to_decimal, to_stored_float
-    from celerp.tax_regimes import doc_side, tax_name_key
+    """``{field: new}`` moving each negative tax of ``state`` to a withholding taken at the
+    document, wherever it is held: a tax of a line, of the shipping or of the document
+    (doc_tax_lists), or a line or header ``tax_rate`` (doc_tax_rates), which becomes a tax of
+    that line or of the document named by the side's one withholding code at that rate, else by
+    the rate. A negative ``tax_rate`` beside taxes that charge in its place becomes the rate
+    they charge. Empty when the document holds none."""
+    from celerp.services.money import document_line_amount, round_money, to_decimal, to_stored_float
+    from celerp.tax_regimes import charged, doc_side, doc_tax_lists, doc_tax_rates, rate_tax, tax_entries, tax_name_key
     side = doc_side(state.get("doc_type"))
-    ids = {tax_name_key(c["name"]): c["id"] for c in settings.get(_LIST_KEYS[side]) or ()}
+    codes = settings.get(_LIST_KEYS[side]) or ()
+    ids = {tax_name_key(c["name"]): c["id"] for c in codes}
     currency = str(state.get("currency") or "USD")
-    held, lines = to_decimal(0), []
-    for line in state.get("line_items") or ():
-        taxes = []
-        for tax in line.get("taxes") or () if isinstance(line, dict) else ():
+    inclusive = bool(state.get("prices_include_tax"))
+    held = to_decimal(0)
+
+    def moved(taxes):
+        nonlocal held
+        if not isinstance(taxes, list):
+            return taxes
+        out = []
+        for tax in taxes:
             if isinstance(tax, dict) and float(tax.get("rate") or 0) < 0:
                 amount = abs(to_decimal(tax.get("amount") or 0))
                 held += amount
                 tax = {**tax, "rate": -float(tax["rate"]), "amount": to_stored_float(amount),
                        "category": "withholding", "withholding_point": "document",
                        "code_id": ids.get(tax_name_key(tax.get("code")))}
-            taxes.append(tax)
-        lines.append({**line, "taxes": taxes} if isinstance(line, dict) and "taxes" in line else line)
+            out.append(tax)
+        return out
+
+    def from_rate(rate, base) -> dict:
+        nonlocal held
+        amount = -rate_tax(base, rate, currency, inclusive)
+        held += amount
+        at_rate = [c for c in codes if c.get("category") == "withholding"
+                   and any(v["rate"] == -float(rate) for v in c["versions"])]
+        code = at_rate[0] if len(at_rate) == 1 else None
+        name = code["name"] if code else f"{-float(rate):g}%"
+        return {"code": name, "rate": -float(rate), "amount": to_stored_float(amount), "order": 0,
+                "is_compound": False, "label": name, "category": "withholding", "withholding_point": "document",
+                "code_id": code["id"] if code else None}
+
+    *line_lists, shipping_taxes, doc_taxes = doc_tax_lists(state)
+    *line_rates, header_rate = (to_decimal(rate or 0) for rate in doc_tax_rates(state))
+    rows = [line for line in state.get("line_items") or () if isinstance(line, dict)]
+    amounts = [document_line_amount(line, currency) or to_decimal(0) for line in rows]
+    subtotal = sum(amounts, to_decimal(0))
+    taxable = subtotal - round_money(state.get("discount_amount") or 0, currency)
+    ratio = taxable / subtotal if subtotal > 0 else to_decimal(1)
+    new_rows = []
+    for line, taxes, rate, amount in zip(rows, line_lists, line_rates, amounts):
+        new = {**line, "taxes": moved(taxes)} if "taxes" in line else dict(line)
+        if rate < 0:
+            if entries := tax_entries(new.get("taxes")):
+                new["tax_rate"] = sum(float(tax.get("rate") or 0) for tax in entries if charged(tax))
+            else:
+                new.update(taxes=[from_rate(rate, amount * ratio)], tax_rate=0.0)
+        new_rows.append(new)
+    new_rows = iter(new_rows)
+    fields = {"line_items": [next(new_rows) if isinstance(line, dict) else line for line in state.get("line_items") or ()],
+              "shipping_taxes": moved(shipping_taxes), "doc_taxes": moved(doc_taxes)}
+    if header_rate < 0:
+        fields["tax_rate"] = 0.0
+        if not (tax_entries(doc_taxes) or tax_entries(shipping_taxes) or any(line_rates)
+                or any(tax_entries(taxes) for taxes in line_lists)):
+            fields["doc_taxes"] = [from_rate(header_rate, taxable)]
+    change = {field: value for field, value in fields.items()
+              if value != state.get(field) and (value or state.get(field))}
     if not held:
-        return {}
-    change = {"line_items": lines,
-              "tax": to_stored_float(round_money(to_decimal(state.get("tax") or 0) + held, currency)),
-              "total": to_stored_float(round_money(to_decimal(state.get("total") or 0) + held, currency)),
-              "withheld": to_stored_float(round_money(to_decimal(state.get("withheld") or 0) + held, currency))}
+        return change
+    for field in ("tax", "total", "withheld"):
+        change[field] = to_stored_float(round_money(to_decimal(state.get(field) or 0) + held, currency))
     if (state.get("doc_type") in _FLAGGED and state.get("status") not in ("draft", "void")
             and state.get("doc_type") not in _TEMPLATES):
         change["legacy_wht_entry"] = True
@@ -167,10 +214,9 @@ def _doc_held(state: dict, settings: dict) -> bool:
     """Whether a document holds what an older release misreads: it adds every tax snapshot it
     reads to the tax, so a tax that is not charged (withheld or self-assessed) or an amount
     withheld would be read as tax added."""
-    from celerp.tax_regimes import charged
-    taxes = [tax for line in state.get("line_items") or () if isinstance(line, dict) for tax in line.get("taxes") or ()]
-    taxes += [*(state.get("doc_taxes") or ()), *(state.get("shipping_taxes") or ())]
-    return bool(state.get("withheld")) or any(isinstance(tax, dict) and not charged(tax) for tax in taxes)
+    from celerp.tax_regimes import charged, doc_tax_lists, tax_entries
+    return bool(state.get("withheld")) or any(
+        not charged(tax) for taxes in doc_tax_lists(state) for tax in tax_entries(taxes))
 
 
 def _item_held(state: dict, settings: dict) -> bool:
