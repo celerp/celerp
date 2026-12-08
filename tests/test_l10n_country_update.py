@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import func, select
 
 from celerp.tax_regimes import get_regime
-from test_helpers import company_auth, save_taxes
+from test_helpers import company_auth, new_rows, save_taxes
 
 pytestmark = pytest.mark.asyncio
 
@@ -352,7 +352,7 @@ async def test_rate_review_reads_the_company_business_day(client, session, auth,
     from test_posting_roles_older_stock import _clock
 
     company = await locked_company(session, auth["company_id"])
-    company.settings = {**company.settings, "timezone": "America/New_York"}
+    company.settings = {**company.settings, "timezone": "America/New_York", "taxes": get_regime("IN")["taxes"]}
     await session.commit()
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": "HS-TZ", "name": "Item", "sell_by": "piece", "hs_code": "84710000", "tax_codes": ["old-code"]})
@@ -360,7 +360,52 @@ async def test_rate_review_reads_the_company_business_day(client, session, auth,
     was = [{"hs_prefix": "8471", "code_id": "old-code", "valid_from": "2020-01-01"}]
     target = SimpleNamespace(data={"before": {"localization": {"country": "IN", "item_rate_table": was}},
                                    "after": {"localization": {"country": "IN", "item_rate_table": [
-                                       *was, {"hs_prefix": "8471", "code_id": "new-code", "valid_from": starts}]}}})
+                                       *was, {"hs_prefix": "8471", "code_id": "in-igst-18", "valid_from": starts}]}}})
     _clock(monkeypatch, datetime(2026, 10, 2, 2, 0, tzinfo=timezone.utc), date(2026, 10, 2))
     found = await _candidates(session, auth["company_id"], target)
     assert (r.json()["id"] in found) is offered
+
+
+async def test_rate_review_writes_the_company_id_of_a_code_the_list_held_before_the_pack(client, auth):
+    """A company that typed the pack's codes in before applying it keeps them under its own ids.
+    The review names each code by the id the company's list holds it under, so a reviewed item
+    carries a code of that list; a code the list no longer holds is offered for no item."""
+    pack = get_regime("IN")
+    r = await _set_country(client, auth, "IN")
+    assert r.status_code == 200, r.text
+    r = await save_taxes(client, auth["headers"], new_rows(pack["taxes"]))
+    assert r.status_code == 200, r.text
+    own = {row["name"]: row["id"] for row in await _taxes(client, auth)}
+    assert not set(own.values()) & {code["id"] for code in pack["taxes"]}
+    preview = await _preview(client, auth)
+    r = await _confirm(client, auth, preview["fingerprint"])
+    assert r.status_code == 200, r.text
+    operation_id = r.json()["operation_id"]
+    assert {row["name"]: row["id"] for row in await _taxes(client, auth)} == own
+    names = {code["id"]: code["name"] for code in pack["taxes"]}
+    items = {}
+    for row in pack["item_rate_table"]:
+        r = await client.post("/items", headers=auth["headers"], json={
+            "sku": f"HS-{row['hs_prefix']}", "name": row["hs_prefix"], "sell_by": "piece",
+            "hs_code": row["hs_prefix"] + "00"})
+        assert r.status_code == 200, r.text
+        items[r.json()["id"]] = names[row["code_id"]]
+    r = await client.get(f"/settings/taxes/rate-review/{operation_id}", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    proposal = r.json()
+    assert {row["item_id"]: (row["new"], row["code_name"]) for row in proposal["items"]} == {
+        item_id: ([own[name]], name) for item_id, name in items.items()}
+    r = await client.post(f"/settings/taxes/rate-review/{operation_id}/apply", headers=auth["headers"],
+                          json={"item_ids": list(items), "binding": proposal["fingerprint"]})
+    assert r.status_code == 200, r.text
+    for item_id, name in items.items():
+        assert (await client.get(f"/items/{item_id}", headers=auth["headers"])).json()["tax_codes"] == [own[name]]
+
+    r = await client.post(f"/settings/taxes/rate-review/{operation_id}/undo", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    gone = next(name for name in items.values())
+    r = await save_taxes(client, auth["headers"], [row for row in await _taxes(client, auth) if row["name"] != gone])
+    assert r.status_code == 200, r.text
+    r = await client.get(f"/settings/taxes/rate-review/{operation_id}", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert {row["item_id"] for row in r.json()["items"]} == {i for i, name in items.items() if name != gone}

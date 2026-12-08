@@ -8,7 +8,8 @@ the items whose ``hs_code`` now falls under that row and whose ``tax_codes`` are
 Nothing changes an item until ``apply`` writes the checked ones, each as one ``item.updated`` whose
 ``fields_changed`` is ``{"tax_codes": {old, new}}``; ``undo`` writes the reverse for every item
 not edited since. Items are read from their projection rows and written through the core event, so
-this module never imports the inventory module.
+this module never imports the inventory module. The table names a code by its id in the pack; an
+item gets the id the company's own tax list holds that code under (``_own_codes``).
 """
 from __future__ import annotations
 
@@ -21,8 +22,9 @@ from celerp.accounting_roles import catalog_refusal
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.account_roles import current_settings
 from celerp.services.business_time import company_today
-from celerp.tax_regimes import get_regime
+from celerp.tax_regimes import get_regime, tax_name_key
 
 SOURCE = "rate_review"
 # A proposal's marker: the last ledger entry it saw. An item with a later entry was edited since.
@@ -57,14 +59,24 @@ async def _review_target(session, company_id, operation_id: str) -> LedgerEntry:
     return target
 
 
+def _own_codes(country: str | None, taxes: list[dict]) -> dict[str, dict]:
+    """``{pack code id: the row of the company's list ``taxes`` holding that code}``, matched by
+    name as applying the pack matches them (apply._diff keeps a row of the company's with its own
+    id). A pack code the list does not hold has no entry."""
+    own = {tax_name_key(row.get("name")): row for row in taxes}
+    return {code["id"]: own[key] for code in get_regime(country)["taxes"]
+            if code.get("id") and (key := tax_name_key(code["name"])) in own}
+
+
 async def _candidates(session, company_id, target: LedgerEntry) -> dict[str, dict]:
     """``{item_id: proposal row}`` for every item the operation's moved rows reach on the company's
-    business today."""
+    business today, the row's code being the company's own (_own_codes). A row whose code the
+    company's list no longer holds offers nothing: an item cannot carry a code that is not on it."""
     before, after, country = _tables(target)
     changed = moved(before, after)
     if not changed:
         return {}
-    names = {code.get("id"): code["name"] for code in get_regime(country)["taxes"]}
+    codes = _own_codes(country, (await current_settings(session, company_id)).get("taxes") or [])
     today = (await company_today(session, company_id)).isoformat()
     items = (await session.execute(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item",
@@ -73,11 +85,12 @@ async def _candidates(session, company_id, target: LedgerEntry) -> dict[str, dic
     for item in items:
         state = item.state or {}
         row = rate_row(after, str(state.get("hs_code") or ""), today)
-        new = [row["code_id"]] if row in changed else None
+        code = codes.get(row["code_id"]) if row in changed else None
+        new = [code["id"]] if code else None
         if new and list(state.get("tax_codes") or []) != new:
             out[item.entity_id] = {"item_id": item.entity_id, "sku": state.get("sku"), "name": state.get("name"),
                                    "hs_code": state.get("hs_code"), "old": list(state.get("tax_codes") or []),
-                                   "new": new, "code_name": names.get(row["code_id"], row["code_id"]),
+                                   "new": new, "code_name": code["name"],
                                    "valid_from": row["valid_from"]}
     return out
 
