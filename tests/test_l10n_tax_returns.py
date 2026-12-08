@@ -379,7 +379,7 @@ async def test_return_filing_refused_while_a_tax_code_reaches_no_box(client, ses
     assert t("tax_return.next_reconcile") in page.text and t("tax_return.no_box_title") in page.text, page.text
     rows = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0].split("<tr")
     for ref, step in ((first["ref_id"], "credit"), ("Tax adjustment", "unmark")):
-        assert any(ref in row and t(f"tax_return.no_box_step_{step}") in row for row in rows), (ref, page.text)
+        assert any(ref in row and t(f"tax_return.no_box_step_{step}", start=ret["start"], end=ret["end"]) in row for row in rows), (ref, page.text)
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
     also = {a["params"]["step"]["message_key"]: sorted(a["params"]["refs"].split(", ")) for a in r.json()["detail"]["also"]}

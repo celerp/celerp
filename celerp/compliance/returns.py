@@ -12,7 +12,8 @@ those marks are the return's own events, so totals, snapshots and journal entrie
 
 The tax a row counts is what its document's entries moved on the tax accounts in the period, so
 the boxes, the excluded lines and the settlements add up to the accounts' movement; tax moved with
-no document to carry it is a line the return classifies or excludes like any other (_compute).
+no document to carry it is a line the return classifies or excludes like any other, unless it
+left the tax account for the bank, a payable or the other tax account (_compute).
 
 Every figure a return shows comes from one function (``_compute``), and its digest covers the
 placed lines and the marks, so filing or amending is refused when anything moved since the
@@ -34,10 +35,13 @@ from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
 from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version, rule_version
 from celerp.events.engine import emit_event, write_period_lock
+from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS
 from celerp.models.projections import Projection
+from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
+from celerp.services.journal_accounts import chart_access
 from celerp.services.ledger_rows import journal_rows
 from celerp.services.money import (allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
@@ -51,6 +55,7 @@ _NEGATIVE = frozenset({"credit_note", "debit_note"})
 _UNISSUED = (None, "draft", "void")
 _SUBMITTED = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
+_GAP_PARTS = ("boxes", "excluded", "settled")
 _INTERNAL = ("roles", "posted")
 # The way out of tax in no box (_compute ``unboxed``), by what put it there.
 _NO_BOX_STEPS = {"credit": "tax_return.no_box_step_credit", "unmark": "tax_return.no_box_step_unmark"}
@@ -191,9 +196,11 @@ async def _compute(session, company_id, ret: Return) -> dict:
     The tax figures come from the posted tax lines of the period (_movement), never beside them:
     what a return document's entries moved on a tax role is spread over its rows there
     (_to_books), and what is left (goods returned later, a correction) becomes rows of its own
-    lines (_adjustments); what moved with no document settles the account when it clears it,
-    else is a line the user classifies or excludes (_entry_rows). So boxes, excluded lines and
-    settlements add up to the movement."""
+    lines (_adjustments); what moved with no document is a line the user classifies or excludes
+    (_entry_rows), except tax taken off the account against anything but income or expense (paid
+    from the bank, moved to a payable, offset with the other tax account), which settles it. So
+    boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
+    what they fall short by (_unboxed)."""
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -201,7 +208,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
     certificates = []
     settled = {_OUT: Decimal(0), _IN: Decimal(0)}
     ledger, records = await _movement(session, company_id, ret)
-    for doc_id, doc in (await _docs(session, company_id)).items():
+    docs = await _docs(session, company_id)
+    for doc_id, doc in docs.items():
         record, issued = records.pop(doc_id, None), _issued(doc)
         if not issued and record is None:
             continue
@@ -229,10 +237,10 @@ async def _compute(session, company_id, ret: Return) -> dict:
     for key, record in records.items():
         for role, amount in record["moved"].items():
             amount = round_money(amount, cur)
-            if amount < 0:
-                settled[role] += amount
-            elif amount:
-                _entry_rows(key, record["memo"] or key, 0, None, {role: amount}, record, marks, out, kind="entry")
+            line = max(amount, round_money(record["written_off"][role], cur)) if amount < 0 else amount
+            settled[role] += amount - line
+            if line:
+                _entry_rows(key, record["memo"] or key, 0, None, {role: line}, record, marks, out, kind="entry")
     boxes, in_box = [], set()
     for box in ret.boxes:
         lines: dict[tuple, dict] = {}
@@ -248,11 +256,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
                       "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
                       "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
     reconciliation = _reconciliation(ret, [placed[n] for n in sorted(in_box)], excluded, ledger, settled)
-    # Tax booked on a tax account by a row whose report tags reach no box: listed with its way out
-    # (a code the user classified it with comes off by unmarking it, a document's own code by a
-    # credit note), as these rows are what the boxes fall short of the tax accounts by.
-    unboxed = [{**{k: row[k] for k in _BOX_LINE if k in row}, "step": "unmark" if row.get("classified") else "credit"}
-               for n, row in enumerate(placed) if n not in in_box and any(row["posted"].values())]
+    unboxed = _unboxed([row for n, row in enumerate(placed) if n not in in_box], reconciliation, docs, tz)
     digest = hashlib.sha256(json.dumps(
         {"type": ret.type, "period": ret.period, "placed": placed, "unclassified": unclassified, "marks": marks},
         sort_keys=True, default=str).encode()).hexdigest()
@@ -261,6 +265,68 @@ async def _compute(session, company_id, ret: Return) -> dict:
             row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded, "unboxed": unboxed,
             "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
+
+
+def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: str | None) -> list[dict]:
+    """The rows holding the tax the boxes fall short of the tax accounts by, each with what it
+    holds on each tax account (``held``; ``tax`` shows one account's, never both added) and its
+    way out (``step``: a code the user classified the line with comes off by unmarking it, a
+    document's own code by a credit note). With nothing left unclassified the rows of an account
+    hold exactly its gap in ``reconciliation``; an account with no gap has none.
+
+    ``rows`` are the placed rows in no box. Rows of one cause (the report tags that reach no box
+    and their step) net by record: a record taking tax off again (a credit note) takes it off the
+    record it names (original_doc_id), then off the same contact's record holding that much,
+    then off the oldest. So a record credited in full is not listed, and one credited in part is
+    listed with what it still holds."""
+    listed: dict[tuple, dict] = {}
+    for role in (_OUT, _IN):
+        if not _gap(reconciliation[role]):
+            continue
+        causes: dict[tuple, dict[str, list[dict]]] = {}
+        for row in rows:
+            if row["posted"].get(role):
+                step = "unmark" if row.get("classified") else "credit"
+                causes.setdefault((tuple(row["tags"]), step), {}).setdefault(row["doc_id"], []).append(row)
+        for (_, step), records in causes.items():
+            net = {key: sum((to_decimal(row["posted"][role]) for row in mine), Decimal(0))
+                   for key, mine in records.items()}
+            sign = (sum(net.values(), Decimal(0)) > 0) - (sum(net.values(), Decimal(0)) < 0)
+            oldest = sorted(records, key=lambda key: (
+                tax_day(docs[key], tz).isoformat() if key in docs else records[key][0]["date"],
+                str(records[key][0]["ref_id"]), key))
+            holds = {key: net[key] * sign for key in oldest if net[key] * sign > 0}
+            for key in oldest:
+                take, doc = -net[key] * sign, docs.get(key) or {}
+                if take <= 0:
+                    continue
+                take = _take(holds, str(doc.get("original_doc_id") or ""), take)
+                same = next((k for k in holds if holds[k] == take
+                             and docs.get(k, {}).get("contact_id") == doc.get("contact_id")), "")
+                for target in (same, *holds):
+                    take = _take(holds, target, take)
+            for key, left in holds.items():
+                mine = [row for row in records[key] if to_decimal(row["posted"][role]) * sign > 0]
+                gone = sum((to_decimal(row["posted"][role]) for row in mine), Decimal(0)) * sign - left
+                for row in mine:
+                    amount = to_decimal(row["posted"][role]) * sign
+                    cut = min(gone, amount)
+                    gone -= cut
+                    if amount == cut:
+                        continue
+                    line = listed.setdefault((key, row["line_index"], "entries" in row, step), {
+                        **{k: row[k] for k in _BOX_LINE if k in row}, "step": step, "held": {}})
+                    line["held"][role] = to_stored_float(
+                        to_decimal(line["held"].get(role) or 0) + (amount - cut) * sign)
+    return [{**line, "tax": next(iter(line["held"].values()))} for line in listed.values()]
+
+
+def _take(holds: dict[str, Decimal], key: str, amount: Decimal) -> Decimal:
+    """Take up to ``amount`` off what ``key`` holds, in place; what could not be taken."""
+    part = min(amount, holds.get(key) or Decimal(0))
+    if part:
+        holds[key] -= part
+    return amount - part
 
 
 def _doc_currency(doc: dict, cur: str) -> str:
@@ -434,25 +500,38 @@ def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
 async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal], dict[str, dict]]:
     """The tax accounts' movement in the period by role, output as credits and input as debits:
     the whole, and each record's (its entries' ``record_id``, else the entry's own id) with its
-    entries, its last day and its first entry's memo, read in date order so the figures repeat."""
+    entries, its last day and its first entry's memo, read in date order so the figures repeat.
+    ``written_off`` is the part of what an entry took off a tax role that its income and expense
+    lines (the chart's account types) took up: tax written off, never tax paid or offset."""
     ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
     records: dict[str, dict] = {}
+    chart = chart_access()
+    result = {row["code"] for row in await chart.list_accounts(session, company_id)
+              if row["account_type"] in PROFIT_AND_LOSS} if chart else set()
     for entity, entry, day in sorted(await journal_rows(session, company_id, days=(ret.start, ret.end)),
                                      key=lambda found: (found[2], found[0])):
+        moved, to_result = {}, Decimal(0)
         for line in entry.get("entries") or []:
             net = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
             roles = line_roles(ret.settings, line)
             for role, signed in ((_OUT, -net), (_IN, net)):
-                if role not in roles:
-                    continue
-                ledger[role] += signed
-                record = records.setdefault(str(entry.get("record_id") or entity), {
-                    "moved": {_OUT: Decimal(0), _IN: Decimal(0)}, "entries": [], "day": day,
-                    "memo": entry.get("memo")})
-                record["moved"][role] += signed
-                if entity not in record["entries"]:
-                    record["entries"].append(entity)
-                record["day"] = max(record["day"], day)
+                if role in roles:
+                    moved[role] = moved.get(role, Decimal(0)) + signed
+            if line.get("account") in result:
+                to_result += net
+        if not moved:
+            continue
+        record = records.setdefault(str(entry.get("record_id") or entity), {
+            "moved": {_OUT: Decimal(0), _IN: Decimal(0)}, "written_off": {_OUT: Decimal(0), _IN: Decimal(0)},
+            "entries": [], "day": day, "memo": entry.get("memo")})
+        if entity not in record["entries"]:
+            record["entries"].append(entity)
+        record["day"] = max(record["day"], day)
+        # Output tax comes off by a debit, so income or expense takes it up by a credit; input tax the reverse.
+        for role, taken_up in ((_OUT, to_result), (_IN, -to_result)):
+            ledger[role] += moved.get(role, Decimal(0))
+            record["moved"][role] += moved.get(role, Decimal(0))
+            record["written_off"][role] += min(Decimal(0), max(moved.get(role, Decimal(0)), taken_up))
     return ledger, records
 
 
@@ -471,18 +550,28 @@ def _reconciliation(ret: Return, rows: list[dict], excluded: list[dict], ledger:
             for name, role in (("tax_output", _OUT), ("tax_input", _IN))}
 
 
+def _gap(side: dict) -> Decimal:
+    """What one tax account of the reconciliation moved beyond its boxes, excluded lines and settlements."""
+    return to_decimal(side["ledger"]) - sum((to_decimal(side[k]) for k in _GAP_PARTS), Decimal(0))
+
+
 def _unreconciled(figures: dict) -> dict | None:
     """The first side (output, then input tax) whose boxes, excluded lines and settlements do not
     add up to its tax account's movement in the period, as the refusal's figures; None when every
     side does."""
     for side in figures["reconciliation"].values():
-        placed = sum((to_decimal(side[k]) for k in ("boxes", "excluded", "settled")), Decimal(0))
-        if placed != to_decimal(side["ledger"]):
-            return {"boxes": to_stored_float(placed), "ledger": side["ledger"]}
+        if _gap(side):
+            return {"boxes": to_stored_float(to_decimal(side["ledger"]) - _gap(side)), "ledger": side["ledger"]}
     return None
 
 
-def _refuse_unfileable(figures: dict) -> None:
+def _no_box(ret: Return, refs: list[str], step: str) -> dict:
+    """The refusal naming records whose tax reaches no box, with the step that takes it off."""
+    return catalog_refusal("tax_return.err_no_box", refs=", ".join(dict.fromkeys(refs)),
+                           step=catalog_refusal(_NO_BOX_STEPS[step], start=ret.start, end=ret.end))
+
+
+def _refuse_unfileable(ret: Return, figures: dict) -> None:
     """409 while the figures cannot be filed: a line left unclassified, or boxes that do not add
     up to the tax accounts (_unreconciled), naming each record whose tax reaches no box and its
     way out."""
@@ -491,14 +580,13 @@ def _refuse_unfileable(figures: dict) -> None:
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
     gap = _unreconciled(figures)
     if gap:
-        detail = catalog_refusal("tax_return.err_unreconciled", **gap)
+        detail = catalog_refusal("tax_return.err_unreconciled",
+                                 **{k: fmt_money(v, ret.currency) for k, v in gap.items()})
         steps: dict[str, list[str]] = {}
         for row in figures["unboxed"]:
             steps.setdefault(row["step"], []).append(str(row["ref_id"] or row["doc_id"]))
         if steps:
-            detail["also"] = [catalog_refusal("tax_return.err_no_box", refs=", ".join(dict.fromkeys(refs)),
-                                              step=catalog_refusal(_NO_BOX_STEPS[step]))
-                              for step, refs in steps.items()]
+            detail["also"] = [_no_box(ret, refs, step) for step, refs in steps.items()]
         raise HTTPException(status_code=409, detail=detail)
 
 
@@ -589,7 +677,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
     if filed:
         refuse(409, "err_overlap", type=rtype, period=filed)
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(figures)
+    _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
     module = _module(rtype)
     version = module_version(module["module"]) if module["module"] else ""
@@ -622,7 +710,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     if not ret.submitted:
         refuse(409, "err_nothing_filed")
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(figures)
+    _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
     await _record(session, company, user_id, ret, "amended", {"reason": text, "boxes": _figures(figures),
                                                               "digest": digest})
@@ -659,6 +747,9 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
         refuse(404, "err_doc")
     ref = (doc or {}).get("ref_id") or (line or {}).get("ref_id") or doc_id
     if action == "unmark":
+        if not marked and any(row["doc_id"] == doc_id and row["line_index"] == line_index
+                              for row in figures["unboxed"]):
+            raise HTTPException(status_code=422, detail=_no_box(ret, [str(ref)], "credit"))
         if not marked:
             refuse(422, "err_not_marked", line=line_index + 1, ref=ref)
         data: dict = {}

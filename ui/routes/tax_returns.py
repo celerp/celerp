@@ -211,8 +211,8 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
                   bulk_toolbar("tax-return-no-box", unmark, [digest]),
                   _lines_table("tax-return-no-box", ret["unboxed"],
                                lambda r: [_doc_link(r), _line_label(r), format_value(r["tax"], "money", cur),
-                                          {"credit": t("tax_return.no_box_step_credit"),
-                                           "unmark": t("tax_return.no_box_step_unmark")}[r["step"]]],
+                                          t(f"tax_return.no_box_step_{r['step']}", start=ret["start"],
+                                            end=ret["end"])],
                                [t("th.document"), t("th.line"), t("tax_return.th_tax"), t("th.step")], {2})]
     return Div(*parts)
 

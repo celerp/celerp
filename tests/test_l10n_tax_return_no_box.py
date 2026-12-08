@@ -98,8 +98,8 @@ async def test_writing_off_input_tax_is_not_a_settlement(client, session, zz_mod
 
 
 async def test_paying_the_tax_carried_into_the_period_settles_it(client, session, zz_modules):
-    """The tax of the quarter before, paid in this one, clears the account: a settlement, and
-    what the payment takes beyond the carried balance is a line to classify."""
+    """The tax of the quarter before, paid from the bank in this one, clears the account: a
+    settlement, whatever the amount, as the bank took it and no income or expense did."""
     auth, c = await _ph(client, session)
     per = period("zzPH")
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day(-2))
@@ -110,8 +110,50 @@ async def test_paying_the_tax_carried_into_the_period_settles_it(client, session
     assert ret["unclassified"] == [] and ret["fileable"] is True
     await _adjust(client, auth, "2120", "1111", 3.0, "Paid too much")
     ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"]["settled"] == -15.0, ret["reconciliation"]
+    assert ret["unclassified"] == [] and ret["fileable"] is True
+
+
+async def test_writing_off_tax_while_a_balance_is_carried_in_is_a_line_to_classify(client, session, zz_modules):
+    """Last quarter's tax still stands on the account; tax moved to revenue is no settlement of it."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(1000.0, c["vat"])], day(-2))
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _adjust(client, auth, "2120", "4100", 5.0, "Tax down")
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"]["settled"] == 0.0, ret["reconciliation"]
+    assert [(u["ref_id"], u["tax"]) for u in ret["unclassified"]] == [("Tax down", -5.0)]
+    assert ret["fileable"] is False
+
+
+async def test_offsetting_input_against_output_tax_in_the_period_settles_both(client, session, zz_modules):
+    """The period's closing entry (output tax against input tax, the rest to the bank) settles
+    both accounts by what the test posted and is no line of the return."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "VAT closed", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "2120", "debit": 12.0, "credit": 0.0}, {"account": "1150", "debit": 0.0, "credit": 6.0},
+                    {"account": "1111", "debit": 0.0, "credit": 6.0}]}))
+    ret = await _prepare(client, auth, "2550Q", per)
     assert ret["reconciliation"]["tax_output"]["settled"] == -12.0, ret["reconciliation"]
-    assert [u["ref_id"] for u in ret["unclassified"]] == ["Paid too much"]
+    assert ret["reconciliation"]["tax_input"]["settled"] == -6.0, ret["reconciliation"]
+    assert ret["unclassified"] == [] and ret["fileable"] is True
+
+
+async def test_unlinked_credit_of_the_newer_of_two_lists_the_older(client, session, zz_modules):
+    """An unlinked credit takes its tax off the record of the same customer holding that much."""
+    auth, vat, stray, per = await _setup(client, session)
+    older = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    await _issued(client, auth, "invoice", [line(200.0, stray)], day())
+    await _issued(client, auth, "credit_note", [line(200.0, stray)], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(r["ref_id"], r["tax"], r["held"], r["step"]) for r in ret["unboxed"]] == [
+        (older["ref_id"], 12.0, {"tax_output": 12.0}, "credit")]
+    assert _gap(ret) == 12.0
 
 
 async def test_credit_dated_after_the_period_leaves_the_invoice_listed_and_the_step_names_the_period(

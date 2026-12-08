@@ -9917,7 +9917,7 @@
   "tax_return.no_box_hint": "O imposto destas linhas foi lançado nas contas de tributos, mas o código de imposto delas não chega a nenhum campo desta declaração, por isso ela não pode ser apresentada até cada linha ser corrigida.",
   "tax_return.no_box_title": "Linhas sem campo",
   "tax_return.no_box_step_unmark": "Desmarque a linha e classifique-a com um código de imposto que tenha um campo nesta declaração; depois apresente de novo.",
-  "tax_return.no_box_step_credit": "Emita uma nota de crédito para o documento e emita-o de novo com um código de imposto que tenha um campo nesta declaração; depois apresente de novo.",
+  "tax_return.no_box_step_credit": "Emita para o documento uma nota de crédito com data entre {start} e {end}, emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois apresente de novo.",
   "tax_return.err_no_box": "O imposto de {refs} não chega a nenhum campo desta declaração. {step}",
   "tax_return.line_document_tax": "Tributo do documento"
 }

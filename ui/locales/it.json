@@ -9917,7 +9917,7 @@
   "tax_return.no_box_hint": "L'imposta di queste righe è stata registrata sui conti d'imposta, ma il loro codice imposta non raggiunge alcuna casella di questa dichiarazione, quindi non si può presentare finché ogni riga non è corretta.",
   "tax_return.no_box_title": "Righe senza casella",
   "tax_return.no_box_step_unmark": "Rimuovi il contrassegno dalla riga, classificala con un codice imposta che ha una casella in questa dichiarazione, poi presenta di nuovo.",
-  "tax_return.no_box_step_credit": "Emetti una nota di credito per il documento e riemettilo con un codice imposta che ha una casella in questa dichiarazione, poi presenta di nuovo.",
+  "tax_return.no_box_step_credit": "Emetti per il documento una nota di credito con data dal {start} al {end}, riemettilo con un codice imposta che ha una casella in questa dichiarazione, poi presenta di nuovo.",
   "tax_return.err_no_box": "L'imposta su {refs} non raggiunge alcuna casella di questa dichiarazione. {step}",
   "tax_return.line_document_tax": "Imposta del documento"
 }
