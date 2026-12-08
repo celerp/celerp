@@ -7504,27 +7504,24 @@ class _BillCharges:
         return sum((t for _, _, t in picked), Decimal(0)) / net if net > 0 else Decimal(0)
 
     def settles(self, state: dict, rate, currency: str) -> tuple[Decimal, dict] | None:
-        """Once every stock line came in whole and all of it went back: what the bill charged
-        for its goods, in its own currency, and what its returns together take off the books
-        (auto_je.ReturnCharges.settles). None while any of its goods are still to come or here."""
+        """Once every stock line came in whole and all of it went back: what the bill owes
+        for its goods (what it charged less the tax withheld on that), in its own currency, and
+        what its returns together take off the books (auto_je.ReturnCharges.settles). None
+        while any of its goods are still to come or here."""
+        from celerp.services import auto_je
+
         received = _line_quantities_received(state)
         lines = state.get("line_items") or []
         if any(received.get(i, 0.0) + 1e-9 < float(lines[i].get("quantity") or 0) for i in self.lines):
             return None
-        doc_currency = str(state.get("currency") or currency)
         goods = sum((a - d + t for a, d, t in self.lines.values()), Decimal(0))
-        total = round_money(state.get("total", 0) or 0, doc_currency)
-        return goods, {"payable": to_base(total, rate, currency) - to_base(total - goods, rate, currency),
-                       "tax": to_base(sum((t for _, _, t in self.lines.values()), Decimal(0)), rate, currency)}
-
-    @staticmethod
-    def owed(state: dict, rate, currency: str) -> auto_je.BillOwed:
-        """What the bill owes, for taking a return off it (auto_je.BillOwed)."""
-        from celerp.services import auto_je
-
-        total = round_money(state.get("total", 0) or 0, str(state.get("currency") or currency))
-        return auto_je.BillOwed(whole=total, base=to_base(total, rate, currency),
-                                credited=to_decimal(state.get("returned_credit") or 0))
+        owed = auto_je.BillOwed.of(state, rate, currency)
+        kept = owed.kept(goods)
+        left = to_decimal(to_base(owed.withheld - kept, rate, currency))
+        return goods - kept, {
+            "payable": owed.base - (to_decimal(to_base(owed.total - goods, rate, currency)) - left),
+            "withheld": owed.withheld_base - left,
+            "tax": to_base(sum((t for _, _, t in self.lines.values()), Decimal(0)), rate, currency)}
 
 
 async def _bill_charge_rates(session: AsyncSession, company_id, doc_id: str, state: dict) -> _BillCharges | None:
@@ -8396,7 +8393,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                                for code, value in lot_moved.items()},
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
                                           tax=to_stored_float(tax), settles=settles and settles[1],
-                                          owed=charging.owed(row.state, rate, currency) if charging else None),
+                                          owed=auto_je.BillOwed.of(row.state, rate, currency) if charging else None),
         )
         # What the document owes falls by what the return took off it, in the document's
         # currency, which accounts payable follows. The last goods back take off what the bill

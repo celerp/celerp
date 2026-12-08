@@ -2465,13 +2465,33 @@ async def lot_restatements(session, company_id, lot_id: str) -> tuple[_Dec, _Dec
 
 @dataclass(frozen=True)
 class BillOwed:
-    """What a bill owes, for taking returns off it: its total in its own currency and in the
-    company's (``base``, what it put on accounts payable), and what earlier returns already
-    took off it in its own currency."""
+    """What a bill owes, for taking returns off it. In its own currency: its ``total``, the
+    tax ``withheld`` on it, what it owes (``whole``, doc_balance.amount_due) and what earlier
+    returns already took off that (``credited``). In the company's: what it put on accounts
+    payable (``base``) and on withheld tax payable (``withheld_base``)."""
 
+    currency: str
+    total: _Dec
+    withheld: _Dec
     whole: _Dec
     base: _Dec
+    withheld_base: _Dec
     credited: _Dec
+
+    @classmethod
+    def of(cls, state: dict, rate, base_currency: str) -> "BillOwed":
+        currency = str(state.get("currency") or base_currency)
+        total = round_money(state.get("total", 0) or 0, currency)
+        withheld = round_money(state.get("withheld") or 0, currency)
+        kept = to_decimal(to_base(withheld, rate, base_currency))
+        return cls(currency=currency, total=total, withheld=withheld, whole=total - withheld,
+                   base=to_decimal(to_base(total, rate, base_currency)) - kept, withheld_base=kept,
+                   credited=to_decimal(state.get("returned_credit") or 0))
+
+    def kept(self, charged: _Dec) -> _Dec:
+        """The tax withheld on ``charged`` of the bill's total, in its own currency: the same
+        share of what the bill withheld. The bill owes the rest of ``charged``."""
+        return round_money(charged * self.withheld / self.total, self.currency) if self.withheld else _Dec(0)
 
 
 @dataclass(frozen=True)
@@ -2479,8 +2499,8 @@ class ReturnCharges:
     """What a supplier return takes off a bill beyond the goods' own cost, in the company's
     currency. ``rate`` and ``currency`` are the document's exchange rate and currency. ``tax`` is
     the tax the bill booked on the goods. ``settles`` is set on the return that sends back the
-    last of the bill's goods: what all its returns together take off accounts payable and input
-    tax. ``owed`` is set for a bill (BillOwed)."""
+    last of the bill's goods: what all its returns together take off accounts payable, input
+    tax and withheld tax payable. ``owed`` is set for a bill (BillOwed)."""
 
     rate: _Dec
     currency: str
@@ -2508,8 +2528,8 @@ async def create_for_supplier_return(
     landed_by_account: dict[str, _Dec],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
-    for them. Returns what the return takes off what the document owes, in the document's
-    currency.
+    for them, less the tax a bill withheld on that, which comes back off withheld tax payable.
+    Returns what the return takes off what the document owes, in the document's currency.
 
     ``goods`` is what the goods carried and ``billed`` what the document charged for them after
     its discount, both keyed by the inventory account of the lot the goods leave, or by the role
@@ -2582,23 +2602,33 @@ async def create_for_supplier_return(
         # that is classified, never spread over the stock.
         earlier = await _sum_lines(session, company_id, f"je:auto:{doc_id}:rtn:", settings,
                                    {R.PAYABLE.value: "debit", R.TAX_INPUT.value: "credit",
+                                    R.TAX_WITHHELD_PAYABLE.value: "debit",
                                     R.FX_GAIN.value: "credit", R.FX_LOSS.value: "debit"})
         payable = round_money(charges.settles["payable"], currency) - earlier[R.PAYABLE.value]
         tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+        kept_d = round_money(charges.settles["withheld"], currency) - earlier[R.TAX_WITHHELD_PAYABLE.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
-        settled = _return_difference(_Dec(0), sum(credits.values(), _Dec(0)) - (payable - tax_d + exchanged))
+        settled = _return_difference(_Dec(0), sum(credits.values(), _Dec(0)) - (payable + kept_d - tax_d + exchanged))
     goods_d = sum(credits.values(), _Dec(0)) - sum(settled.values(), _Dec(0))
     payable_d = goods_d + tax_d
     taken = round_money(payable_d / charges.rate, charges.currency)
     if charges.settles is not None:
         payable_d = payable
     elif (owed := charges.owed) is not None:
+        # The bill owes what it charged less the tax withheld on that: the return takes that
+        # part of what the bill put on accounts payable, and the withheld tax at the bill's rate.
+        kept = owed.kept(taken)
+        taken -= kept
+        kept_d = to_decimal(to_base(kept, charges.rate, currency))
         payable_d = received_share(owed.base, owed.credited, owed.credited + taken, owed.whole, currency)
+    else:
+        kept_d = _Dec(0)
     if payable_d or goods_d or tax_d:
         ap = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
         roles = [k for k, amt in credits.items() if amt and isinstance(k, AccountRole)]
         acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE]),
                                                        *([R.TAX_INPUT] if tax_d else []),
+                                                       *([R.TAX_WITHHELD_PAYABLE] if kept_d else []),
                                                        *(role for role, amt in settled.items() if amt)])
         ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=to_stored_float(payable_d)) if ap
                    else _line(acc[R.PAYABLE], R.PAYABLE, debit=to_stored_float(payable_d)))
@@ -2615,7 +2645,8 @@ async def create_for_supplier_return(
             memo=f"Auto JE for {doc_id} goods returned to supplier",
             ts=day,
             entries=await _with_fx_difference(session, company_id, [
-                ap_line, *goods_lines, *_return_difference_lines(acc, settled),
+                ap_line, *_return_difference_lines(acc, {R.TAX_WITHHELD_PAYABLE: kept_d}),
+                *goods_lines, *_return_difference_lines(acc, settled),
                 *([_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=to_stored_float(tax_d))] if tax_d else [])]),
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
@@ -2645,12 +2676,12 @@ async def create_for_supplier_return(
 async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, revert_count: int) -> None:
     """A bill going back to its purchase order leaves its returns to the supplier with the order
     (void_for_doc_finalized, goods_movements=False): the goods they took off stock stay off,
-    against the payable the order's receipts booked. The input tax they took off and the
-    exchange difference they booked belong to the bill, so they reverse with it, against
+    against the payable the order's receipts booked. The input tax and withheld tax they took
+    off and the exchange difference they booked belong to the bill, so they reverse with it, against
     accounts payable, in one entry per revert. Finalizing the bill again voids that entry
     (restore_return_charges), so the returns take off what they did before."""
     settings = await current_settings(session, company_id)
-    charged = {R.TAX_INPUT.value, R.FX_GAIN.value, R.FX_LOSS.value}
+    charged = {R.TAX_INPUT.value, R.TAX_WITHHELD_PAYABLE.value, R.FX_GAIN.value, R.FX_LOSS.value}
     back: dict[tuple[str, str], _Dec] = {}  # (account, role) -> what reverses, debit positive
     payable: dict | None = None
     for row in (await session.execute(_select(Projection).where(
