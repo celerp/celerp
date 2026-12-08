@@ -20,10 +20,22 @@ def _to_uuid(val) -> _uuid.UUID:
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
 
 
-async def received_back(session: AsyncSession, cid, *where) -> list[tuple[str | None, str | None, str, float]]:
-    """The goods still received back on the credit notes ``where`` selects: for each returned
-    lot, the document its note was raised on (None for none), the sold lot it was valued
-    from (None when it names none), its SKU and its quantity."""
+@dataclass(frozen=True)
+class ReceivedBack:
+    """A lot still received back on a credit note: the note, the document the note was raised
+    on (None for none), the returned lot, the sold lot it was valued from (None when it names
+    none), its SKU and its quantity."""
+    note: str
+    doc_id: str | None
+    lot: str
+    sold_from: str | None
+    sku: str
+    quantity: float
+
+
+async def received_back(session: AsyncSession, cid, *where) -> list[ReceivedBack]:
+    """The goods still received back on the credit notes ``where`` selects, one row per
+    returned lot."""
     from sqlalchemy import select
 
     from celerp.models.ledger import LedgerEntry
@@ -32,7 +44,8 @@ async def received_back(session: AsyncSession, cid, *where) -> list[tuple[str | 
         Projection.company_id == cid, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string() == "credit_note", *where,
     ))).scalars().all()
-    back = {r["item_id"]: (n.state.get("original_doc_id"), str(r.get("sku") or "").strip(), float(r.get("quantity") or 0))
+    back = {r["item_id"]: (n.entity_id, n.state.get("original_doc_id"), str(r.get("sku") or "").strip(),
+                           float(r.get("quantity") or 0))
             for n in notes for r in n.state.get("return_received_items") or [] if r.get("item_id")}
     if not back:
         return []
@@ -41,7 +54,7 @@ async def received_back(session: AsyncSession, cid, *where) -> list[tuple[str | 
         LedgerEntry.entity_id.in_(list(back)),
     ))).scalars().all()
     sold_from = {e.entity_id: (e.metadata_ or {}).get(VALUED_FROM_KEY) for e in made}
-    return [(doc_id, sold_from.get(lot), sku, qty) for lot, (doc_id, sku, qty) in back.items()]
+    return [ReceivedBack(note, doc_id, lot, sold_from.get(lot), sku, qty) for lot, (note, doc_id, sku, qty) in back.items()]
 
 
 async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[str, list[tuple[str | None, str, float]]]:
@@ -49,9 +62,8 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
     returned lot, the sold lot it was valued from (None when it names none), its SKU and
     its quantity."""
     out: dict[str, list[tuple[str | None, str, float]]] = {}
-    for doc_id, sold_from, sku, qty in await received_back(
-            session, cid, Projection.state["original_doc_id"].as_string().in_(doc_ids)):
-        out.setdefault(doc_id, []).append((sold_from, sku, qty))
+    for row in await received_back(session, cid, Projection.state["original_doc_id"].as_string().in_(doc_ids)):
+        out.setdefault(row.doc_id, []).append((row.sold_from, row.sku, row.quantity))
     return out
 
 

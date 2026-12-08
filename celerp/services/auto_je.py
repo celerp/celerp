@@ -35,6 +35,8 @@ from celerp.services.account_roles import (
     AmbiguousOriginError,
     ConsignmentNoCostError,
     ConsignorUnknownError,
+    LotOriginError,
+    NotOwnedError,
     consignor_of,
     current_settings,
     is_consigned,
@@ -5365,6 +5367,56 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
         entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
         metadata_={"trigger": "doc.fulfilled", "doc_id": doc_id},
     )
+
+
+async def return_booked(session, company_id, cn_ids) -> dict[str, tuple[float, _Dec]]:
+    """{returned lot: (the cost its receipt recorded for it, what its receipt's journal entry
+    posted for it)} for every lot a receive-return on the credit notes ``cn_ids`` made.
+
+    The posted amount is read from the receipt's own posted entry, never recomputed from lot
+    costs: each line is shared over the lots of its account (sold_lot_key) in receipt order by
+    their recorded cost (received_share). For lots recorded to the cent that is each lot's own
+    cost; for a receipt of a release that summed its lots before rounding it is the split of
+    what that sum posted. A receipt with no posted entry posted nothing."""
+    from celerp.models.ledger import LedgerEntry
+    receipts = (await session.execute(_select(LedgerEntry).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(list(cn_ids)),
+        LedgerEntry.event_type == "doc.return_received").order_by(LedgerEntry.id))).scalars().all()
+    lots_of = {f"je:auto:{r.entity_id}:return:{r.idempotency_key}":
+               [x["item_id"] for x in (r.data or {}).get("items") or [] if x.get("item_id")] for r in receipts}
+    if not any(lots_of.values()):
+        return {}
+    made = {e.entity_id: e.data or {} for e in (await session.execute(_select(LedgerEntry).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_([lot for lots in lots_of.values() for lot in lots])))).scalars().all()}
+    posted: dict[str, dict[str, _Dec]] = {}
+    for row in (await session.execute(_select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_id.in_(list(lots_of))))).scalars().all():
+        if (row.state or {}).get("status") != "posted":
+            continue
+        lines = posted.setdefault(row.entity_id, {})
+        for e in row.state.get("entries") or []:
+            key = party_key(e["account"], e.get("contact"))
+            lines[key] = lines.get(key, _Dec(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+    currency = await company_currency(session, company_id)
+    out: dict[str, tuple[float, _Dec]] = {}
+    for je, lots in lots_of.items():
+        by_account: dict[str, list[str]] = {}
+        for lot in lots:
+            cost = lot_cost_of_sale(made.get(lot, {}))
+            out[lot] = (cost, _Dec(0))
+            if cost > 0:
+                try:
+                    by_account.setdefault(await sold_lot_key(session, company_id, lot, made[lot]), []).append(lot)
+                except (LotOriginError, NotOwnedError):
+                    pass  # a lot recorded on no account was booked on none
+        for key, members in by_account.items():
+            line, whole, done = posted.get(je, {}).get(key, _Dec(0)), sum(to_decimal(out[m][0]) for m in members), _Dec(0)
+            for m in members:
+                upto = done + to_decimal(out[m][0])
+                out[m] = (out[m][0], received_share(line, done, upto, whole, currency))
+                done = upto
+    return out
 
 
 async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, float], je_suffix: str,

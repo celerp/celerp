@@ -416,6 +416,83 @@ async def test_a_unit_taken_back_on_one_credit_note_cannot_come_back_on_another(
     await assert_settled(client, session, auth)
 
 
+# A return receipt written by a released version
+
+
+async def _as_released(session, auth, cn: str, unit_cost: dict[str, float]) -> None:
+    """Rewrite the returned lots ``unit_cost`` (lot -> unit cost) and their receipt's journal entry as
+    v2.10.0 wrote them: a unit cost_price and no cost_total on each lot, and one line per inventory
+    account at the sum of its lots' cost_price times quantity, rounded once."""
+    from sqlalchemy import update
+
+    from celerp.models.projections import Projection
+    from celerp.services.account_roles import sold_lot_key
+    from celerp.services.auto_je import _cogs_entries
+    cid = auth["company_id"]
+
+    def released(state: dict, lot: str) -> dict:
+        return {**{k: v for k, v in state.items() if k != "cost_total"}, "cost_price": unit_cost[lot]}
+
+    receipt = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id == cn,
+        LedgerEntry.event_type == "doc.return_received"))).scalars().one()
+    raw: dict[str, float] = {}
+    states = {lot: (await session.get(Projection, {"company_id": cid, "entity_id": lot})).state for lot in unit_cost}
+    for lot, state in states.items():
+        code = await sold_lot_key(session, cid, lot, state)
+        raw[code] = raw.get(code, 0.0) + unit_cost[lot] * float(state["quantity"])
+    lines = await _cogs_entries(session, cid, raw, expense=False)
+    for lot, state in states.items():
+        await session.execute(update(Projection).where(Projection.company_id == cid, Projection.entity_id == lot)
+                              .values(state=released(state, lot)))
+    je = f"je:auto:{cn}:return:{receipt.idempotency_key}"
+    row = await session.get(Projection, {"company_id": cid, "entity_id": je})
+    await session.execute(update(Projection).where(Projection.company_id == cid, Projection.entity_id == je)
+                          .values(state={**row.state, "entries": lines}))
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_([je, *unit_cost]),
+            LedgerEntry.event_type.in_(("acc.journal_entry.created", "item.created"))))).scalars().all():
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == e.id).values(
+            data={**e.data, "entries": lines} if e.entity_id == je else released(e.data, e.entity_id)))
+    await session.commit()
+
+
+@pytest.mark.parametrize("then", ["undone", "rest-together", "rest-one-by-one"])
+async def test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booked(client, session, auth, then):
+    """Lots A and B (2 units, 0.006 each) and C (2 units, 2.00) of one inventory account sold on an
+    invoice: the sale took 0.01 + 0.01 + 2.00. A receipt as v2.10.0 wrote it took a unit of each
+    back at 0.003 + 0.003 + 1.00 summed and rounded once: 1.01."""
+    skus = [f"REL-{uuid.uuid4().hex[:4]}" for _ in range(3)]
+    lots = [await _lot(client, auth, sku, 2, cost) for sku, cost in zip(skus, (0.006, 0.006, 2.0))]
+    inv = await _invoice(client, auth, [(lot, sku, 2) for lot, sku in zip(lots, skus)])
+    cn = await _cn(client, auth, inv, [{"sku": sku, "lot": lot, "qty": 2} for lot, sku in zip(lots, skus)], finalize=False)
+    await _ship(client, auth, inv, *lots)
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    assert await _net(session, auth, "5100") == 2.02
+    stock = await _net(session, auth, "1130-OB")
+
+    async def take(which: list[int]):
+        r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+            "items": [{"sku": skus[i], "quantity": 1, "item_id": lots[i]} for i in which],
+            "idempotency_key": f"ret-{uuid.uuid4()}"})
+        assert r.status_code == 200, r.text
+        return r.json()["received_items"]
+
+    unit = dict(zip(skus, (0.003, 0.003, 1.0)))
+    await _as_released(session, auth, cn, {got["item_id"]: unit[got["sku"]] for got in await take([0, 1, 2])})
+    assert await _net(session, auth, "5100") == 1.01
+    if then == "undone":
+        # The undo reverses the 1.01 the receipt booked, not each lot's own cost rounded (1.00).
+        r = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+        assert (await _net(session, auth, "5100"), await _net(session, auth, "1130-OB")) == (2.02, stock)
+        return
+    # The other unit of each lot gives back what is left of the 2.02 the sale booked: 1.01 between them.
+    for which in ([[0, 1, 2]] if then == "rest-together" else [[1], [2], [0]]):
+        await take(which)
+    assert (await _net(session, auth, "5100"), await _net(session, auth, "1130-OB")) == (0.0, round(stock + 2.02, 2))
+
+
 # Credit note lines that name no lot
 
 

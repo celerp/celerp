@@ -12994,19 +12994,21 @@ def _returned_lot_origin(ref: dict) -> dict:
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _returned_cost(lot: dict, before: float, quantity: float, currency: str) -> float:
-    """What ``quantity`` units of a sold lot cost coming back, ``before`` of its units back
-    already: their share of what the lot cost as it shipped (auto_je.lot_cost_of_sale),
-    up to the last of them less what the units before took (received_share), so the parts
-    of a lot that comes back in pieces sum to the cent to what its sale booked. Never what
-    its stock left behind costs now. A lot holding no units has no share to take, so its
-    units come back at its unit cost (a credit note on no invoice may name any lot)."""
+def _returned_cost(lot: dict, back: float, given: Decimal, quantity: float, currency: str) -> Decimal:
+    """What ``quantity`` units of a sold lot cost coming back, ``back`` of its units back
+    already for ``given``: the share of what the lot cost as it shipped
+    (auto_je.lot_cost_of_sale) up to the last of them (received_share), less what the units
+    before were given back, which is what their receipts posted (auto_je.return_booked) and
+    not a recomputation, so the parts of a lot that comes back in pieces sum to the cent to
+    what its sale booked whichever version received the earlier ones. Never what its stock
+    left behind costs now. A lot holding no units has no share to take, so its units come
+    back at its unit cost (a credit note on no invoice may name any lot)."""
     from celerp.services import auto_je
 
     sold = float(lot.get("quantity") or 0)
     if sold <= 0:
-        return to_stored_float(round_money(to_decimal(lot.get("cost_price") or 0) * to_decimal(quantity), currency))
-    return to_stored_float(received_share(auto_je.lot_cost_of_sale(lot), before, before + quantity, sold, currency))
+        return round_money(to_decimal(lot.get("cost_price") or 0) * to_decimal(quantity), currency)
+    return max(received_share(auto_je.lot_cost_of_sale(lot), 0, back + quantity, sold, currency) - given, Decimal(0))
 
 
 async def _return_parts(session, company_id, invoice_id: str | None, items: list[ReturnReceivedItem],
@@ -13017,10 +13019,11 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
     names, else the sold lots of its SKU. Most recent first. Each lot takes at most what it
     holds less what came back of it already on any credit note of the company, whichever
     way that note was raised (fulfill.received_back); a return beyond that is refused with
-    the numbers. Each part carries how many of its lot's units came back before it, what its
-    cost is netted against (_returned_cost). On no invoice, a named lot holding nothing has
+    the numbers. Each part carries its cost: its lot's cost up to it, net of what the receipts
+    of the units back before it posted for them (_returned_cost). On no invoice, a named lot holding nothing has
     no units to count and a SKU with no sold lot has no lot at all: the part passes as it is
     (at the lot's unit cost, or refused by the caller as unknown)."""
+    from celerp.services import auto_je
     from celerp.services.fulfill import received_back
 
     def sent_by(doc_id: str | None, flat: dict) -> bool:
@@ -13050,14 +13053,29 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
                 qty -= got
         return out
 
-    for doc_id, sold_from, sku, qty in await received_back(session, company_id):
-        take([sold_from] if sold_from in item_by_id else of_sku(doc_id, sku), qty)
+    currency = await auto_je.company_currency(session, company_id)
+    given: dict[str, Decimal] = {}  # what the units back so far were given back, per sold lot
+    earlier = await received_back(session, company_id)
+    booked = await auto_je.return_booked(session, company_id, {row.note for row in earlier})
+    for row in earlier:
+        took = take([row.sold_from] if row.sold_from in item_by_id else of_sku(row.doc_id, row.sku), row.quantity)
+        posted, whole, done = booked.get(row.lot, (0.0, Decimal(0)))[1], sum(got for _, got, _ in took), 0.0
+        for lot, got, _ in took:
+            given[lot] = given.get(lot, Decimal(0)) + received_share(posted, done, done + got, whole, currency)
+            done += got
+
+    def cost(lot: str, got: float, before: float) -> float:
+        part = _returned_cost(item_by_id[lot], before, given.get(lot, Decimal(0)), got, currency)
+        given[lot] = given.get(lot, Decimal(0)) + part
+        return to_stored_float(part)
+
     parts: list[tuple[ReturnReceivedItem, dict, float, float]] = []
     for it in items:
         named = it.item_id in item_by_id and (not invoice_id or sent_by(invoice_id, item_by_id[it.item_id]))
         lots = [it.item_id] if named else of_sku(invoice_id, it.sku)
         if not invoice_id and (not lots or (named and sent(it.item_id) <= 0)):
-            parts.append((it, item_by_id[it.item_id] if named else {}, it.quantity, 0.0))
+            ref = item_by_id[it.item_id] if named else {}
+            parts.append((it, ref, it.quantity, to_stored_float(_returned_cost(ref, 0.0, Decimal(0), it.quantity, currency))))
             continue
         room = sum(sent(lot) - back.get(lot, 0.0) for lot in lots)
         if it.quantity > room + 1e-9:
@@ -13066,7 +13084,7 @@ async def _return_parts(session, company_id, invoice_id: str | None, items: list
                 t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')
                 if invoice_id else
                 t("documents.err_return_over_sold", available=f"{max(room, 0.0):g}", sku=it.sku, qty=f"{it.quantity:g}")))
-        parts += [(it, item_by_id[lot], got, before) for lot, got, before in take(lots, it.quantity)]
+        parts += [(it, item_by_id[lot], got, cost(lot, got, before)) for lot, got, before in take(lots, it.quantity)]
     return parts
 
 
@@ -13142,8 +13160,8 @@ async def receive_return(
     for it in payload.items:
         if it.quantity <= 0:
             raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
-    # Each part of the return: the item, the sold lot it comes back from, how many, and how
-    # many of that lot's units came back before.
+    # Each part of the return: the item, the sold lot it comes back from, how many, and what
+    # they cost coming back.
     parts = await _return_parts(session, company_id, original_doc_id if invoice_found else None, payload.items, item_by_id)
 
     # --- Allocate a fresh barcode per returned parcel ---
@@ -13166,8 +13184,7 @@ async def receive_return(
         "location_id", "location_name", "source_doc_id",
     })
 
-    currency = await auto_je.company_currency(session, company_id)
-    for _ridx, (it, ref, quantity, before) in enumerate(parts):
+    for _ridx, (it, ref, quantity, cost) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku, {})
 
         # Collect any extra dynamic price keys from ref (e.g. wholesale_price, retail_price, vip_price, ...)
@@ -13190,7 +13207,6 @@ async def receive_return(
                 detail=t("documents.err_return_origin_unknown", sku=it.sku),
             )
 
-        cost = _returned_cost(ref, before, quantity, currency)
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
@@ -13373,9 +13389,14 @@ async def undo_receive_return(
     # Pre-flight: every returned item is still as the return left it before archiving.
     # If an item was re-sold, split or already archived, we cannot silently remove it.
     item_rows = {eid: r.state for eid, r in (await lock_projections(session, company_id, item_ids)).items()}
-    # Each lot leaves the books at what it carries now, which is what it was returned at
-    # unless its cost changed since (consigned goods bought on a vendor bill).
-    lot_costs = {iid: auto_je.lot_cost_of_sale(item_rows[iid]) for iid in item_ids if iid in item_rows}
+    # Each lot leaves the books at what its receipt's entry posted for it, or at what it
+    # carries now when its cost changed since (consigned goods bought on a vendor bill).
+    booked = await auto_je.return_booked(session, company_id, [entity_id])
+    lot_costs = {}
+    for iid in item_ids:
+        if iid in item_rows:
+            now_costs, (recorded, posted) = auto_je.lot_cost_of_sale(item_rows[iid]), booked.get(iid, (None, None))
+            lot_costs[iid] = to_stored_float(posted) if now_costs == recorded else now_costs
     total_cogs = sum(lot_costs.values())
     if item_ids:
         came_in = {r["item_id"]: float(r.get("quantity") or 0) for r in received_items if r.get("item_id")}
