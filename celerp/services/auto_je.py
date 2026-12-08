@@ -9,6 +9,7 @@ duplicate JEs regardless of trigger source (API, import, doctor repair).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -62,7 +63,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
-    CONTROL, HEADER, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
+    CONTROL, HEADER, Funded, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
     fund_open_shares, funds_enabled, income_account_of, lock_accounts, note_fund_lines, posted_copies,
     posted_fund_shares, require_income_account,
 )
@@ -1021,13 +1022,19 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
                                  change="finalize")
 
 
-async def _revenue_sold_on(session, company_id, doc_id: str,
-                           settings: dict) -> tuple[list[tuple[str, _Dec]], dict[str, _Dec]]:
-    """Each account a document's live finalize entry moved revenue on, with its net credit
-    (below zero on a discount account the sale was debited to), in code order, and the part of
-    that net its lines stamped as gifts (_stamp_gifts) by account. A line names its revenue by
-    its role, or one that carries no role (an imported document's own lines) by its account
-    being a revenue account in the chart (_revenue_line). Empty when it moved none."""
+def _cell(account: str, fund: str | None) -> str:
+    """The key of an (account, fund) cell of a sale's revenue: the account alone for no fund."""
+    return json.dumps([account, fund]) if fund else account
+
+
+async def _revenue_sold_on(session, company_id, doc_id: str, settings: dict
+                           ) -> tuple[list[tuple[str, _Dec]], dict[str, _Dec], dict[str, tuple[str, str | None]]]:
+    """Each (account, fund) cell (_cell; the fund only where funds are on) a document's live
+    finalize entry moved revenue on, with its net credit (below zero on a discount account the
+    sale was debited to), in key order, the part of that net its lines stamped as gifts
+    (_stamp_gifts) by cell, and each cell's account and fund. A line names its revenue by its
+    role, or one that carries no role (an imported document's own lines) by its account being
+    a revenue account in the chart (_revenue_line). Empty when it moved none."""
     lines = [e for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
              if _finalize_root(doc_id, f"je:auto:{doc_id}:{suffix}") is not None
              and (row.state or {}).get("status") == "posted"
@@ -1036,18 +1043,25 @@ async def _revenue_sold_on(session, company_id, doc_id: str,
     chart = (await lock_accounts(session, company_id, roleless) if roleless else None) or {}
     net: dict[str, _Dec] = {}
     gift: dict[str, _Dec] = {}
+    cells: dict[str, tuple[str, str | None]] = {}
+    funds_on = funds_enabled(settings)
     for e in lines:
         typed = not e.get("account_roles") and chart.get(e["account"], {}).get("account_type") in ROLE_TYPES[R.SALES_REVENUE]
         if typed or line_has_role(settings, e, R.SALES_REVENUE):
+            fund = (e.get("fund_id") or None) if funds_on else None
+            code = _cell(e["account"], fund)
+            cells[code] = (e["account"], fund)
             moved = money_net(e.get("credit"), e.get("debit"))
-            net[e["account"]] = money_total((net.get(e["account"], _Dec(0)), moved))
+            net[code] = money_total((net.get(code, _Dec(0)), moved))
             if e.get("gift"):
-                gift[e["account"]] = money_total((gift.get(e["account"], _Dec(0)), moved))
-    return sorted((code, amount) for code, amount in net.items() if amount), gift
+                gift[code] = money_total((gift.get(code, _Dec(0)), moved))
+    return (sorted((code, amount) for code, amount in net.items() if amount), gift,
+            {code: cells[code] for code, amount in net.items() if amount})
 
 
 def _revenue_credit(sold_on: list[tuple[str, _Dec]], given: dict[str, _Dec], linked_before: dict[str, _Dec],
-                    linked: dict[str, _Dec], unlinked, currency: str) -> dict[str, _Dec]:
+                    linked: dict[str, _Dec], unlinked, currency: str, funds: dict[str, str | None] | None = None,
+                    funded: dict[str, _Dec] | None = None) -> dict[str, _Dec]:
     """One credit note's revenue per account (or revenue schedule) a sale moved revenue on:
     its ``linked`` parts (lines linked to the invoice line behind them) and its ``unlinked``
     part, after what the notes before took back on each (``given``, of which ``linked_before``
@@ -1057,8 +1071,19 @@ def _revenue_credit(sold_on: list[tuple[str, _Dec]], given: dict[str, _Dec], lin
     one note of all of them would, never past its net while revenue is left, and a full credit
     returns every account to where it was. A discount account the sale was debited to takes its
     share the other way, read from the running net alone; a link to it joins the unlinked part.
-    A sale whose revenue nets to nothing or less is spread over its credited accounts alone."""
+    A sale whose revenue nets to nothing or less is spread over its credited accounts alone.
+
+    Where funds are on, each account is one part per fund it was booked in (_cell; ``funds``
+    gives each part's fund) and what every note so far took on lines with a fund chosen
+    (``funded``, by fund) is named on that fund's parts like a link, split by their booked
+    revenue (the running split of that total), so a chosen fund takes its own cells first
+    and the rest spreads by booked proportion."""
     pins = {code: money_total((linked_before.get(code, _Dec(0)), linked.get(code, _Dec(0)))) for code, _ in sold_on}
+    for fund, amount in sorted((funded or {}).items()):
+        mine = [(code, net) for code, net in sold_on if (funds or {}).get(code) == fund and net > 0]
+        if mine and amount:
+            for (code, _), share in zip(mine, booked_shares([Booked(net, 1) for _, net in mine], amount, currency)):
+                pins[code] = money_total((pins[code], share))
     shares = booked_shares([Booked(amount, 1, given.get(code, _Dec(0)), pinned=pins[code]) for code, amount in sold_on],
                            money_total((*linked.values(), unlinked)), currency)
     return {code: share for (code, _), share in zip(sold_on, shares) if share}
@@ -1091,15 +1116,17 @@ async def _posted_line_shares(session, company_id, doc_id: str) -> dict[str, dic
 # what of it its lines linked to the invoice's lines named per account (the pins of the budget).
 _REVENUE_SPREAD = "revenue_spread"
 _REVENUE_LINKED = "revenue_linked"
+_REVENUE_FUNDED = "revenue_funded"  # what of it its lines with a fund chosen named per fund
 
 
 async def _revenue_credited(session, company_id, original: str, doc_id: str, settings: dict,
                             sold_codes: set[str], schedules: dict[str, dict],
                             weights: list[tuple[str, _Dec]],
-                            currency: str) -> tuple[dict[str, _Dec], dict[str, _Dec], dict[str, _Dec]]:
+                            currency: str) -> tuple[dict[str, _Dec], dict[str, _Dec], dict[str, _Dec], dict[str, _Dec]]:
     """What the other credit notes on invoice ``original`` standing now took back of its revenue,
     per account (or revenue schedule), of that what their linked lines named per account (the
-    budget's pins, _revenue_credit), and of its gifts per account: one budget for linked lines,
+    budget's pins, _revenue_credit), of its gifts per account, and what their lines with a fund
+    chosen named per fund (_REVENUE_FUNDED): one budget for linked lines,
     unlinked spreads and notes posted before notes recorded their spread. A note that recorded
     no linked parts (_REVENUE_LINKED) counts what it took back on each account as named there,
     so a later note never moves it. An account's revenue
@@ -1116,19 +1143,22 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
     given: dict[str, _Dec] = {}
     linked_before: dict[str, _Dec] = {}
     gift_given: dict[str, _Dec] = {}
+    funded_before: dict[str, _Dec] = {}
     weight = dict(weights)
+    funds_on = funds_enabled(settings)
 
     def add(into: dict, code: str, amount) -> None:
         into[code] = money_total((into.get(code, _Dec(0)), to_decimal(amount)))
 
     by_account: dict[str, list[str]] = {}
     for sid in sorted(schedules):
-        by_account.setdefault(schedules[sid]["account"], []).append(sid)
+        fund = schedules[sid].get("fund_id") if funds_on else None
+        by_account.setdefault(_cell(schedules[sid]["account"], fund), []).append(sid)
     for note in sorted(notes):
         metadata_ = await _live_finalize_metadata(session, company_id, note)
         if not metadata_:
             continue
-        net, gift = await _revenue_sold_on(session, company_id, note, settings)
+        net, gift, _ = await _revenue_sold_on(session, company_id, note, settings)
         spread: dict[str, _Dec] = {}
         for m in metadata_:
             for code, share in (m.get(_REVENUE_SPREAD) or {}).items():
@@ -1138,6 +1168,8 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
         for m in metadata_:
             for code, share in (m.get(_REVENUE_LINKED) or {}).items():
                 add(linked_before, code, share)
+            for fund, share in (m.get(_REVENUE_FUNDED) or {}).items():
+                add(funded_before, fund, share)
         took: dict[str, _Dec] = {}
         deferred = {sid: money_total(to_decimal(c.get("amount")) for c in s.get("amendments") or ()
                                      if c.get("kind") == "credit" and c.get("note_id") == note)
@@ -1164,7 +1196,7 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
             add(given, code, amount)
             if not pinned:
                 add(linked_before, code, amount)
-    return given, linked_before, gift_given
+    return given, linked_before, gift_given, funded_before
 
 
 async def _note_with_posted_funds(session, company_id, doc: dict) -> dict:
@@ -1218,7 +1250,10 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         # and its take is read once it commits.
         await lock_projections(session, company_id, [original])
     ar = await party_origin(session, company_id, original, R.RECEIVABLE, settings) if original else None
-    sold_on, gift_on = await _revenue_sold_on(session, company_id, original, settings) if original else ([], {})
+    sold_on, gift_on, cells = await _revenue_sold_on(session, company_id, original, settings) if original else ([], {}, {})
+    carried = await _note_with_posted_funds(session, company_id, doc)
+    funds_on = funds_enabled(settings)
+    line_funds = leg_funds(carried)[0] if funds_on else {}
     roles = [r for r, have in ((R.RECEIVABLE, ar), (R.SALES_REVENUE, sold_on)) if not have]
     acc = await resolve_many(session, company_id, [*roles, *([R.TAX_OUTPUT] if tax else [])])
 
@@ -1232,16 +1267,19 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                  if s.get("line_id") in posted} if posted and not releasing else {}
     by_line = {s["line_id"]: sid for sid, s in schedules.items()}
     weights = [(sid, to_decimal(posted[s["line_id"]]["base"])) for sid, s in sorted(schedules.items())]
-    sold_codes = {code for code, _ in sold_on}
+    part_fund = {**{code: fund for code, (_, fund) in cells.items()},
+                 **{sid: s.get("fund_id") if funds_on else None for sid, s in schedules.items()}}
     linked: dict[str, _Dec] = {}
     on_code: dict[int, str] = {}
     gift_linked: set[int] = set()
     for index, share in (allocations or {}).items():
         line = doc["line_items"][int(index)]
         source = line.get("source_line_id") if isinstance(line, dict) and not line.get("asset_id") else None
-        code = by_line.get(source) or (posted.get(source) or {}).get("account")
-        if code in sold_codes or code in schedules:
-            share["account"] = schedules[code]["account"] if code in schedules else code
+        account = (posted.get(source) or {}).get("account")
+        # A linked line names the cell of its invoice line: its account, in the fund it posted with.
+        code = by_line.get(source) or (_cell(account, line_funds.get(int(index) + 1)) if account else None)
+        if code in cells or code in schedules:
+            share["account"] = schedules[code]["account"] if code in schedules else cells[code][0]
             linked[code] = linked.get(code, _Dec(0)) + to_decimal(share["base"])
             on_code[int(index) + 1] = code
             if (posted.get(source) or {}).get("gift"):
@@ -1250,15 +1288,24 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     # other line (not an asset's) on each account in the proportion that account takes of them.
     spread = {int(i) + 1: to_decimal(share["base"]) for i, share in (allocations or {}).items()
               if int(i) + 1 not in on_code and not doc["line_items"][int(i)].get("asset_id")}
+    # What of the unlinked lines a fund chosen on them names, per fund (_revenue_credit).
+    funded: dict[str, _Dec] = {}
+    for n, base in spread.items():
+        if line_funds.get(n):
+            funded[line_funds[n]] = funded.get(line_funds[n], _Dec(0)) + base
     credits: dict[str, tuple[list[dict], dict]] = {}
     record: dict[str, dict[str, str]] = {}
     if sold_on or weights:
         rest = to_decimal(revenue) - money_total(linked.values())
-        given, linked_before, gift_given = ({}, {}, {}) if releasing else await _revenue_credited(
-            session, company_id, original, doc_id, settings, sold_codes, schedules, weights, base_currency)
-        shares = _revenue_credit([*sold_on, *weights], given, linked_before, linked, rest, base_currency)
+        given, linked_before, gift_given, funded_before = ({}, {}, {}, {}) if releasing else await _revenue_credited(
+            session, company_id, original, doc_id, settings, set(cells), schedules, weights, base_currency)
+        funded_all = {fund: money_total((funded_before.get(fund, _Dec(0)), funded.get(fund, _Dec(0))))
+                      for fund in {*funded_before, *funded}}
+        shares = _revenue_credit([*sold_on, *weights], given, linked_before, linked, rest, base_currency,
+                                 part_fund, funded_all)
         record = {_REVENUE_SPREAD: {code: str(share) for code, share in shares.items()},
-                  _REVENUE_LINKED: {code: str(amount) for code, amount in linked.items() if amount}}
+                  _REVENUE_LINKED: {code: str(amount) for code, amount in linked.items() if amount},
+                  **({_REVENUE_FUNDED: {fund: str(amount) for fund, amount in funded.items()}} if funded else {})}
         # Each account keeps the linked lines on it as far as its share holds them (all of them
         # unless its revenue ran out); the rest of every share comes from the unlinked lines and
         # what the linked lines left over, in proportion.
@@ -1290,7 +1337,8 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                         *(w for n, w in own.items() if n in gift_linked)))
                 spread_gift = booked_shares([Booked(gift, net_on, gift_had, had)],
                                             [unlinked], base_currency)[0] if gift > 0 and net_on > 0 else _Dec(0)
-                entries.append(_revenue_line(settings, code, **side(to_stored_float(share), True)))
+                entries.append({**_revenue_line(settings, cells[code][0], **side(to_stored_float(share), True)),
+                                "fund_id": part_fund[code]})
                 bases.append(behind)
                 gifted.append({**{n: w for n, w in own.items() if n in gift_linked},
                                **({n: w * gift / net_on for n, w in spread_on.items()} if spread_gift else {})})
@@ -1304,11 +1352,13 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                (_revenue_line(settings, schedule["account"], **side(to_stored_float(share - deferred), True)),
                                 share - deferred)):
                 if part:
-                    entries.append(line)
+                    entries.append({**line, "fund_id": part_fund[code]})
                     bases.append({n: b * part / share for n, b in behind.items()} if behind is not HEADER else HEADER)
                     gifted.append(None)
                     exact.append(None)
         entries, bases = _stamp_gifts(entries, bases, gifted, base_currency, exact)
+        # Each revenue line is carried by the fund of the cell it takes back, not by the lines behind it.
+        bases = [Funded(e.pop("fund_id"), b if isinstance(b, dict) else {}) for e, b in zip(entries, bases)]
     elif revenue or not clearing:
         incomes = await _line_income_accounts(session, company_id, doc, settings)
         gifts = await _gift_lines(session, company_id, doc, settings)
@@ -1327,8 +1377,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         bases.append(_line_tax_basis(doc))
     entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(total, False)) if ar
                    else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(total, False)))
-    entries = _document_fund_legs(settings, await _note_with_posted_funds(session, company_id, doc), entries,
-                                  [*bases, CONTROL], base_currency)
+    entries = _document_fund_legs(settings, carried, entries, [*bases, CONTROL], base_currency)
     return entries, allocations, credits, record
 
 
@@ -5623,15 +5672,21 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
         recorded = (created.metadata_ or {}) if created else {}
         if recorded.get("line_allocations"):
             metadata_["line_allocations"] = recorded["line_allocations"]
-        metadata_.update({key: recorded[key] for key in (_REVENUE_SPREAD, _REVENUE_LINKED) if key in recorded})
+        metadata_.update({key: recorded[key] for key in (_REVENUE_SPREAD, _REVENUE_LINKED, _REVENUE_FUNDED)
+                          if key in recorded})
         je_id = _restore_id(doc_id, root, family)
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)
         if _REVENUE_SPREAD in recorded and (budgeted := await _credit_note_restored(session, company_id, doc_id,
                                                                                    state.get("ts"))):
+            # Posted afresh on the funds the note carries now, so Change fund lays it out no further.
             lines, line_allocations, record = budgeted
-            metadata_.pop("line_allocations", None)
+            relabel_copy = None
+            for key in ("line_allocations", _REVENUE_FUNDED):
+                metadata_.pop(key, None)
             metadata_.update({"line_allocations": line_allocations} if line_allocations else {}, **record)
+        else:
+            relabel_copy = relabel
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -5642,7 +5697,7 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
             memo=state.get("memo") or f"Auto JE for {doc_id} unvoided",
             ts=state.get("ts") if relabel is not None
             else await correction_day(session, company_id, state.get("ts")) or state.get("ts"),
-            entries=relabel(lines) if relabel is not None else lines,
+            entries=relabel_copy(lines) if relabel_copy is not None else lines,
             metadata_=metadata_,
         )
         copies[voided_je_id] = je_id

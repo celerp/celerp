@@ -28,7 +28,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -1235,6 +1235,14 @@ CONTROL = "control"  # the receivable or payable: each fund's balancing figure
 HEADER = "header"    # the document's own fund (a line no document line stands behind)
 
 
+class Funded(NamedTuple):
+    """A line carried by the fund of what it takes back, not by the lines behind it (a credit
+    note's revenue on the (account, fund) cell its invoice booked it on): ``fund``, None for
+    no fund, and the document lines behind it (line number -> weight), named as its source."""
+    fund: str | None
+    lines: Mapping
+
+
 def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None], header_fund: str | None,
               base: str) -> list[dict]:
     """A document's entry with each line carried by the funds of the document lines behind it
@@ -1243,9 +1251,9 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
     ``bases[i]`` says where ``entries[i]`` belongs: a mapping {document line n (1-based):
     weight} splits it over those lines' funds (``funds`` gives each line's fund, None for no
     fund) in proportion to the weights, every leg naming its ``source_lines``; ``HEADER`` gives
-    it ``header_fund``; ``CONTROL`` writes it once per fund as the figure that balances that
-    fund's other legs, with that fund's lines as its source; None leaves it without a fund (a
-    stock or cost line). So every fund balances on its own as the whole entry did."""
+    it ``header_fund``; a ``Funded`` basis gives it that fund; ``CONTROL`` writes it once per
+    fund as the figure that balances that fund's other legs, with that fund's lines as its
+    source; None leaves it without a fund (a stock or cost line). So every fund balances on its own as the whole entry did."""
     from celerp.services.money import SIDE_PAIRS, to_decimal, to_stored_float
 
     legs: list[dict | None] = []
@@ -1254,6 +1262,8 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
         if basis == CONTROL:
             control = line
             legs.append(None)
+        elif isinstance(basis, Funded):
+            legs.append({**line, "source_lines": sorted(basis.lines), **({"fund_id": basis.fund} if basis.fund else {})})
         elif basis == HEADER:
             legs.append({**line, "source_lines": [], **({"fund_id": header_fund} if header_fund else {})})
         elif not basis:
