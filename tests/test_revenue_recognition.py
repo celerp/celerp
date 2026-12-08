@@ -496,6 +496,33 @@ async def test_cancellation_credit_note_reduces_unrecognized_first(client, sessi
     assert all(run["amount"] == 0 for run in await _runs(client, auth) if run["month"] == "2026-03")
 
 
+async def test_restoring_a_voided_credit_note_on_a_scheduled_line_credits_the_schedule_once(
+        client, session, auth, monkeypatch):
+    """The schedule keeps the credit a note recorded at issue through the note's void, so the
+    runs posted while it stands void recognize only what the invoice still sells. Restoring the
+    note puts back the Deferred revenue it took at issue: Deferred revenue ends at zero and the
+    revenue account holds what the invoice sold less the note, with one credit on the schedule."""
+    _freeze(monkeypatch, "2026-01-05")
+    plan = await _deferred_item(client, auth)
+    doc = await _invoice(client, auth, [_service(plan, 900)])
+    [schedule] = await _schedules(session, auth, doc)
+    deferred = schedule["deferred_account"]
+    _freeze(monkeypatch, "2026-02-10")
+    assert (await _post_month(client, auth, "2026-01")).status_code == 200
+    note = await _draft(client, auth, "credit_note",
+                        [_line(plan, "Annual plan", 100, source_line_id=schedule["line_id"])], original_doc_id=doc)
+    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    assert (await _post(client, auth, f"/docs/{note}/void", {"reason": "Issued in error"})).status_code == 200
+    _freeze(monkeypatch, "2026-04-02")
+    for month in ("2026-02", "2026-03"):
+        assert (await _post_month(client, auth, month)).status_code == 200
+    assert (await _post(client, auth, f"/docs/{note}/unvoid", {})).status_code == 200
+    assert await _net(session, auth, deferred, prefix="je:") == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -800.0
+    [s] = await _schedules(session, auth, doc)
+    assert [a["note_id"] for a in s["amendments"] if a["kind"] == "credit"] == [note]
+
+
 
 async def test_unlinked_credit_note_takes_its_share_of_a_scheduled_line(client, session, auth, monkeypatch):
     """A note linked to no line spreads over the invoice's lines by what each sold: the
