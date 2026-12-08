@@ -213,8 +213,11 @@ def _old_release_cannot_number(sequences: dict) -> bool:
 
 
 def restore_counters(sequences: dict) -> dict:
-    """``sequences`` with every per-period counter back in the old shape: the next number of its
-    latest period with that period's year, month and day. The input is not changed."""
+    """``sequences`` with every per-period counter back in the old shape: the next number of the
+    latest period its pattern in force numbered, with that period's year, month and day. A
+    counter an earlier pattern left (a month's under a pattern that now counts by year, say) is
+    not continued from, and a pattern that has not numbered yet restores no number. The input is
+    not changed."""
     out = {}
     for name, counter in sequences.items():
         if not isinstance(counter, dict) or "period_counters" not in counter:
@@ -222,8 +225,12 @@ def restore_counters(sequences: dict) -> dict:
             continue
         restored = {k: v for k, v in counter.items() if k != "period_counters"}
         periods = counter.get("period_counters") or {}
-        if periods:
-            key = max(periods)
+        # The pattern's own keys have as many parts as the key it gives any day, each a number.
+        shape = _calendar_period(str(counter.get("pattern") or DEFAULT_PATTERN), date.min).split("/")
+        in_force = [key for key in periods if (parts := key.split("/")) == shape or (
+            len(parts) == len(shape) and "*" not in shape and all(part.isdigit() for part in parts))]
+        if in_force:
+            key = max(in_force)
             restored["next"] = periods[key]
             parts = [int(part) for part in key.split("/")] if key != "*" else []
             if parts:

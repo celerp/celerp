@@ -165,6 +165,28 @@ def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade
         assert _old_release_cannot_number({"invoice": {**OLD["invoice"], **extra}})
 
 
+@pytest.mark.parametrize("pattern, periods, expected", [
+    # monthly until November, yearly since: the yearly counter is the one in force
+    ("{PREFIX}-{YYYY}-{####}", {"2026/11": 3, "2026": 41}, {"next": 41, "year": 2026, "month": 1, "day": 1}),
+    # yearly until November, monthly since
+    ("{PREFIX}-{YY}{MM}-{####}", {"2026": 41, "2026/11": 3, "2026/12": 5}, {"next": 5, "year": 2026, "month": 12, "day": 1}),
+    # a year pattern dropped for one with no period
+    ("{PREFIX}-{####}", {"2026": 41, "*": 8}, {"next": 8}),
+    # a financial-year pattern replaced by a yearly one leaves its own keys behind
+    ("{PREFIX}-{YYYY}-{####}", {"2026-04-01": 30, "2025": 9, "2026": 4}, {"next": 4, "year": 2026, "month": 1, "day": 1}),
+    # the pattern in force has not numbered yet: nothing to continue from
+    ("{PREFIX}-{YYYY}-{####}", {"2026/11": 3}, {}),
+])
+def test_going_back_continues_from_the_counter_of_the_pattern_in_force(pattern, periods, expected):
+    """After a change of number format a series holds counters of both formats. Going back a
+    release continues from the latest period of the format in force, never from a counter the
+    earlier format left, so the older release does not give a number again."""
+    from celerp_docs.sequences import restore_counters
+
+    restored = restore_counters({"invoice": {"prefix": "INV", "pattern": pattern, "period_counters": periods}})
+    assert restored["invoice"] == {"prefix": "INV", "pattern": pattern, **expected}
+
+
 def test_a_stored_compliance_record_refuses_the_downgrade():
     """A credential (kept by law) has nowhere to go in the older release, nor a financial-year
     numbering pattern: going back is refused while either exists, and with neither it drops the
