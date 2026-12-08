@@ -28,8 +28,6 @@ import pytest
 from celerp.services import import_stage
 from httpx import ASGITransport, AsyncClient
 
-from test_helpers import make_test_token
-
 _REPO = Path(__file__).resolve().parent.parent
 _COMPANY_A = "company-a"
 _COMPANY_B = "company-b"
@@ -201,6 +199,9 @@ def _company(company_id: str) -> dict:
 
 
 def _cookies() -> dict:
+    # Imported here: test_helpers reads the run's DATABASE_URL at import, and the staging
+    # tests CI runs on every OS (ci.yml "Run import staging tests") have no database.
+    from test_helpers import make_test_token
     return {"celerp_token": make_test_token(role="owner")}
 
 

@@ -435,13 +435,12 @@ jobs:
           --noconftest -o addopts="" -p no:cacheprovider --timeout=300 -q
       # Staging an uploaded spreadsheet on this platform's Python (the Windows app bundles
       # 3.12, which lacks POSIX-only calls such as os.fchmod, and writes text with its own
-      # line ends): write, read, edit and clean up a stage in a temporary folder. They never
-      # open the database the test helpers name; the import pages run in the shards and in
+      # line ends): write, read, edit and clean up a stage in a temporary folder, with no
+      # database; the import pages run in the shards and in
       # the packaged app's boot smoke (smoke_records.py import-csv).
       - name: Run import staging tests
         env:
           ALLOW_INSECURE_JWT: "true"
-          DATABASE_URL: postgresql+asyncpg://unused:unused@127.0.0.1:1/unused
         run: >
           pytest tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_is_written_where_python_has_no_fchmod
           tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_stores_exactly_the_bytes_it_was_given_on_windows_too
