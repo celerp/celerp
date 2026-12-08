@@ -2477,7 +2477,8 @@ async def create_for_supplier_return(
     taken = round_money(payable_d / charges.rate, charges.currency)
     if charges.settles is not None:
         payable_d = payable
-    elif (owed := charges.owed) is not None:
+    elif (owed := charges.owed) is not None and owed.whole > 0:
+        # A bill that charged nothing owes nothing, so there is no share of it to take.
         payable_d = received_share(owed.base, owed.credited, owed.credited + taken, owed.whole, currency)
     if payable_d or goods_d or tax_d:
         ap = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
