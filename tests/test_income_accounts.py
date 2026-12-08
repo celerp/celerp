@@ -631,3 +631,46 @@ async def test_change_fund_on_an_imported_credit_note_lays_its_revenue_out_on_th
 
     r = await _post(client, auth, f"/docs/{note}/apply-to-invoice", {"target_doc_id": inv, "amount": 100.0})
     assert r.status_code == 200, r.text
+
+
+async def test_an_imported_credit_note_s_tax_still_needs_a_fund_choice_while_its_revenue_follows_the_invoice(
+        client, session, auth):
+    """Invoice: Workshop 100 on 4200 in the restricted Library fund, Room hire 100 on 4300 with no
+    fund. An imported credit note of Goodwill 100 with 10 tax and no fund choice is refused: its
+    revenue goes back on the cells the invoice booked (and the receivable that balances them), but
+    its tax is not revenue the invoice booked, so it is carried by a fund only a choice gives, never
+    silently by no fund. Chosen Building, the note imports: revenue 50 from each booked cell, the tax
+    and its receivable on Building."""
+    from test_fund_movements import _setup
+
+    f = await _setup(client, auth)
+    names = {f["R"]: "Library", f["U2"]: "Building", None: "none"}
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    inv = await _issued(client, auth, "invoice", [_line(a, "Workshop", 100.0, fund_id=f["R"]),
+                                                  _line(b, "Room hire", 100.0)])
+    day = (await client.get(f"/docs/{inv}", headers=auth["headers"])).json()["issue_date"]
+
+    async def imported(choices: dict | None):
+        note = f"doc:CNI-{uuid.uuid4().hex[:8]}"
+        r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+            "records": [{"entity_id": note, "event_type": "doc.created", "source": "csv",
+                         "idempotency_key": uuid.uuid4().hex,
+                         "data": {"doc_type": "credit_note", "status": "final", "original_doc_id": inv,
+                                  "ref_id": note.split(":")[1], "issue_date": day, "subtotal": 100.0,
+                                  "tax": 10.0, "total": 110.0, "amount_paid": 0.0, "amount_outstanding": 110.0,
+                                  "import_treatment": "record_now",
+                                  "line_items": [_line(None, "Goodwill", 100.0, taxes=[
+                                      {"code": "VAT", "rate": 10, "amount": 10.0}])]}}],
+            **({"fund_choices": {"records": {note: choices}}} if choices else {})})
+        return note, r
+
+    note, r = await imported(None)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "posting.fund.choice_needed", r.text
+
+    note, r = await imported(f["U2"])
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    entries = (await _finalize_entry(session, auth, note))["entries"]
+    assert _cells(entries, {}, names) == {("4200", "Library"): 50.0, ("4300", "none"): 50.0, ("1120", "Library"): -50.0,
+                                          ("1120", "none"): -50.0, ("1120", "Building"): -10.0}
+    assert {(e["account"], names.get(e.get("fund_id"))) for e in entries if e["account"] == "2120"} == {("2120", "Building")}
