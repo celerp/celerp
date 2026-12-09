@@ -51,8 +51,9 @@ def _fill_box(html: str):
     return box, footer
 
 
-async def _contact(client, tok) -> str:
-    r = await client.post("/crm/contacts", json={"name": "Footer Co", "contact_type": "customer"}, headers=_h(tok))
+async def _contact(client, tok, contact_type: str = "customer") -> str:
+    r = await client.post("/crm/contacts", json={"name": f"Footer {contact_type}", "contact_type": contact_type},
+                          headers=_h(tok))
     assert r.status_code in (200, 201), r.text
     return r.json()["id"]
 
@@ -142,3 +143,56 @@ async def test_lists_fill_the_window_with_their_footer(client, ui):
         box, footer = _fill_box(r.text)
         assert box.get("id") == "list-content" and box.select_one("#list-table") is not None
         assert footer.select_one("#lists-summary") is not None
+
+
+async def _paid(client, tok, doc_type: str, amount: float) -> str:
+    cid = await _contact(client, tok, "vendor" if doc_type == "bill" else "customer")
+    r = await client.post("/docs", json={"doc_type": doc_type, "contact_id": cid, "line_items": [
+        {"name": "Service", "quantity": 1, "unit_price": amount, "line_total": amount}], "total": amount}, headers=_h(tok))
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    assert (await client.post(f"/docs/{eid}/finalize", json={}, headers=_h(tok))).status_code == 200
+    r = await client.post(f"/docs/{eid}/payment", json={"amount": amount, "method": "cash", "bank_account": "1111",
+                                                        "payment_date": "2026-01-15"}, headers=_h(tok))
+    assert r.status_code in (200, 201), r.text
+    return eid
+
+
+def _cards(html: str) -> dict[str, tuple[str, str | None, bool]]:
+    soup = BeautifulSoup(html, "html.parser")
+    out = {}
+    for card in soup.select("a.status-card"):
+        total = card.select_one(".status-card-total")
+        out[card.select_one(".status-card-label").get_text(strip=True)] = (
+            card.select_one(".status-card-count").get_text(strip=True), total.get_text(strip=True) if total else None,
+            "status-card--active" in " ".join(card.get("class", [])))
+    return out
+
+
+@pytest.mark.asyncio
+async def test_payments_direction_is_a_status_card_and_the_totals_sit_in_the_footer(client, ui):
+    tok = await register_admin(client)
+    await _paid(client, tok, "invoice", 120.0)
+    await _paid(client, tok, "bill", 45.0)
+    async with ui(tok) as c:
+        r = await c.get("/payments?preset=all")
+        assert r.status_code == 200
+        soup = BeautifulSoup(r.text, "html.parser")
+        # No tab row: the direction is a card, and the cards are a single-select filter in the URL.
+        assert soup.select_one(".category-tabs") is None
+        cards = _cards(r.text)
+        assert cards[t("doc.all")][:1] == ("2",) and cards[t("doc.all")][2]
+        assert cards[t("doc.received")][0] == "1" and "120.00" in cards[t("doc.received")][1]
+        assert cards[t("doc.sent")][0] == "1" and "45.00" in cards[t("doc.sent")][1]
+        assert cards[t("doc.voided")][0] == "0"
+        received = soup.select_one(f'a.status-card[href*="tab=received"]')
+        assert received is not None and "preset=all" in received["href"]
+        _box, footer = _fill_box(r.text)
+        assert t("label.list_count", label=t("documents.payments"), count=2) in footer.get_text(" ", strip=True)
+
+        r = await c.get("/payments?preset=all&tab=sent")
+        assert _cards(r.text)[t("doc.sent")][2]
+        rows = BeautifulSoup(r.text, "html.parser").select("#payments-table tbody tr.data-row")
+        assert len(rows) == 1
+        _box, footer = _fill_box(r.text)
+        assert t("label.list_count", label=t("documents.payments"), count=1) in footer.get_text(" ", strip=True)

@@ -4455,14 +4455,7 @@ def setup_routes(app):
                     "index": p.get("index", 0),
                 })
 
-        # Apply filters
-        if tab == "received":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("invoice", "credit_note")]
-        elif tab == "sent":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("bill", "purchase_order")]
-        elif tab == "voided":
-            payments_list = [p for p in payments_list if p["status"] == "voided"]
-
+        # Apply filters: the search, method, contact and dates first, so the cards count within them.
         if q:
             q_lower = q.lower()
             payments_list = [p for p in payments_list if q_lower in p["doc_number"].lower() or q_lower in p["reference"].lower()]
@@ -4479,28 +4472,42 @@ def setup_routes(app):
         # Sort newest first
         payments_list.sort(key=lambda p: p["date"], reverse=True)
 
-        # Summary cards
+        # The direction is a status card (GEN-070): each counts the payments of the other filters,
+        # Received and Sent with the amount still standing; the selected card filters the table.
+        in_tab = {
+            "all": lambda p: True,
+            "received": lambda p: p["doc_type"] in ("invoice", "credit_note"),
+            "sent": lambda p: p["doc_type"] in ("bill", "purchase_order"),
+            "voided": lambda p: p["status"] == "voided",
+        }
+        if tab not in in_tab:
+            tab = "all"
+        extra_params = (f"&q={quote_plus(q)}&method={quote_plus(method_filter)}&contact={quote_plus(contact_filter)}"
+                        if any([q, method_filter, contact_filter]) else "")
+        _card_dates = urlencode({k: v for k in _DATE_KEYS if (v := request.query_params.get(k, ""))})
+        _card_dates = f"&{_card_dates}" if _card_dates else ""
+
+        def _standing(key: str) -> float:
+            return sum(p["amount"] for p in payments_list if p["status"] == "active" and in_tab[key](p))
+
+        tabs = status_cards([
+            {"label": t(label), "count": sum(1 for p in payments_list if in_tab[key](p)), "status": key,
+             "color": color, "_url": f"/payments?tab={key}{extra_params}{_card_dates}",
+             **({"total": _standing(key)} if key in ("received", "sent") else {})}
+            for key, label, color in (("all", "doc.all", "gray"), ("received", "doc.received", "green"),
+                                      ("sent", "doc.sent", "blue"), ("voided", "doc.voided", "gray"))
+        ], "/payments", tab, currency=currency, show_all_card=False)
+        payments_list = [p for p in payments_list if in_tab[tab](p)]
+
+        # Footer totals of the payments shown
         active_payments = [p for p in payments_list if p["status"] == "active"]
         total_received = sum(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
         total_sent = sum(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
-
-        # Build tabs
-        tab_cls = lambda t: f"category-tab {'category-tab--active' if tab == t else ''}"
-        extra_params = (f"&q={quote_plus(q)}&method={quote_plus(method_filter)}&contact={quote_plus(contact_filter)}"
-                        if any([q, method_filter, contact_filter]) else "")
-        tabs = Div(
-            A(t("doc.all"), href=f"/payments?tab=all{extra_params}", cls=tab_cls("all")),
-            A(t("doc.received"), href=f"/payments?tab=received{extra_params}", cls=tab_cls("received")),
-            A(t("doc.sent"), href=f"/payments?tab=sent{extra_params}", cls=tab_cls("sent")),
-            A(t("doc.voided"), href=f"/payments?tab=voided{extra_params}", cls=tab_cls("voided")),
-            cls="category-tabs",
-        )
-
-        # Summary
         summary_bar = Div(
             Span(t("documents.received_total", amount=fmt_money(total_received, currency)), cls="val-chip"),
             Span(t("documents.sent_total", amount=fmt_money(total_sent, currency)), cls="val-chip"),
             Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)), cls="val-chip val-chip--alert"),
+            Span(t("label.list_count", label=t("documents.payments"), count=len(payments_list)), cls="doc-summary-item"),
             cls="valuation-bar",
         )
 
@@ -4530,7 +4537,6 @@ def setup_routes(app):
             _date_range_select("/payments", date_from, date_to, preset,
                                extra_params=f"&tab={_tab_enc}{extra_params}", lang=get_lang(request)),
             cls="filter-bar",
-            style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;",
         )
 
         # Table
@@ -4562,9 +4568,9 @@ def setup_routes(app):
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("documents.payments"), None)]),
             page_header(t("documents.payments")),
             tabs,
-            summary_bar,
             filter_bar,
-            payment_table,
+            # The rows fill a tall window over the pinned totals of the payments shown (GEN-069).
+            Div(payment_table, list_footer(summary_bar), data_list_fill="1"),
             title=page_title("documents.payments"),
             nav_active="payments",
             lang=lang,
