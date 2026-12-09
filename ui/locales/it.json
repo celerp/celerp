@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "Controlla queste categorie prima di importare. Nulla di questo blocca l’importazione.",
   "inventory.import_category_case": "«{category}» (righe {rows}) differisce da «{use}» solo per le maiuscole, quindi l’importazione terrebbe due categorie.",
   "inventory.import_category_no_schema": "«{category}» (righe {rows}) non ha ancora campi propri, quindi i suoi articoli avranno solo i campi comuni.",
-  "inventory.import_use_category": "Usa {category}"
+  "inventory.import_use_category": "Usa {category}",
+  "label.list_count": "{label}: {count}"
 }

@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "راجع هذه الفئات قبل الاستيراد. لا شيء هنا يوقف الاستيراد.",
   "inventory.import_category_case": "«{category}» (الصفوف {rows}) يختلف عن «{use}» في حالة الأحرف فقط، لذا سيُبقي الاستيراد فئتين.",
   "inventory.import_category_no_schema": "«{category}» (الصفوف {rows}) ليست له حقول خاصة بعد، لذا تحصل أصنافه على حقول الأصناف المشتركة فقط.",
-  "inventory.import_use_category": "استخدام {category}"
+  "inventory.import_use_category": "استخدام {category}",
+  "label.list_count": "{label}: {count}"
 }

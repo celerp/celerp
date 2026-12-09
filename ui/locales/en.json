@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "Check these categories before importing. Nothing here stops the import.",
   "inventory.import_category_case": "“{category}” (rows {rows}) differs only in capital letters from “{use}”, so the import would keep two categories.",
   "inventory.import_category_no_schema": "“{category}” (rows {rows}) has no fields of its own yet, so its items get only the shared item fields.",
-  "inventory.import_use_category": "Use {category}"
+  "inventory.import_use_category": "Use {category}",
+  "label.list_count": "{label}: {count}"
 }

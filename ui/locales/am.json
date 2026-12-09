@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "ከማስመጣትዎ በፊት እነዚህን ምድቦች ያረጋግጡ። እዚህ ያለው ምንም ነገር ማስመጣቱን አያቆምም።",
   "inventory.import_category_case": "“{category}” (ረድፎች {rows}) ከ“{use}” የሚለየው በትልቅ ፊደላት ብቻ ነው፤ ስለዚህ ማስመጣቱ ሁለት ምድቦችን ያስቀምጣል።",
   "inventory.import_category_no_schema": "“{category}” (ረድፎች {rows}) እስካሁን የራሱ መስኮች የሉትም፤ ስለዚህ ዕቃዎቹ የጋራ የዕቃ መስኮችን ብቻ ያገኛሉ።",
-  "inventory.import_use_category": "{category}ን ተጠቀም"
+  "inventory.import_use_category": "{category}ን ተጠቀም",
+  "label.list_count": "{label}: {count}"
 }

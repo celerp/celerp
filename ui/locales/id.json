@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "Periksa kategori ini sebelum mengimpor. Tidak ada yang di sini menghentikan impor.",
   "inventory.import_category_case": "“{category}” (baris {rows}) hanya berbeda huruf besar-kecil dari “{use}”, sehingga impor akan menyimpan dua kategori.",
   "inventory.import_category_no_schema": "“{category}” (baris {rows}) belum punya bidang sendiri, jadi barangnya hanya memakai bidang barang umum.",
-  "inventory.import_use_category": "Gunakan {category}"
+  "inventory.import_use_category": "Gunakan {category}",
+  "label.list_count": "{label}: {count}"
 }

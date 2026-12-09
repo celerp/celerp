@@ -150,6 +150,20 @@ def date_range_select(base_url: str, date_from: str, date_to: str, preset: str,
     )
 
 
+def list_footer_totals(totals, *, id: str | None = None, oob: bool = False) -> object:
+    """The list footer's first row (GEN-069): the figures of every match, such as their count.
+    ``id`` and ``oob`` let a live search send it again with the rows it found."""
+    return Div(totals, cls="doc-summary list-footer-totals", id=id, **({"hx_swap_oob": "true"} if oob else {}))
+
+
+def list_footer(totals, pager="", *, selection=None, totals_id: str | None = None) -> object:
+    """The pinned footer of a list page (GEN-069): the figures of every match, or "N selected"
+    with the selected rows' own figures while rows are ticked, over the rows per page, the range
+    and the pager. The page wraps its table and this footer in ``data_list_fill="1"``."""
+    return Div(list_footer_totals(totals, id=totals_id),
+               list_selection_line([]) if selection is None else selection, pager, cls="list-footer")
+
+
 def list_selection_line(sums: list[tuple], *, money: bool = False, currency: str | None = None,
                         units: dict[str, str] | None = None, lang: str | None = None) -> object:
     """The list footer's "N selected" line (GEN-069), hidden until rows are selected; then it

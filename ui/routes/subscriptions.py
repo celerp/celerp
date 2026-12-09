@@ -33,6 +33,7 @@ from celerp_subscriptions.periods import BILLED, COLLECT_MODE, UNRESOLVED, shown
 from celerp_subscriptions.summary import NEEDS_YOU, SUMMARY_WINDOW
 from ui.components.activity import change_text, format_timestamp, register_fields
 from ui.components.icons import import_icon
+from ui.components.list_page import list_footer, list_footer_totals
 from ui.components.operation_key import FIELD, operation_key_vals, operation_key_input, required_operation_key, submitted_operation_key
 from ui.api_client import APIError, error_message
 from ui.components.shell import base_shell, module_active, page_header, toast_header
@@ -1306,6 +1307,18 @@ def _plans_table(plans: list[dict], counts: dict[str, int], price_list: str, cur
                        Tbody(*[_row(p) for p in plans]))
 
 
+def _list_title(state: dict) -> str:
+    """A list view's title: its kind's own, or the side's Subscriptions."""
+    side = "sales" if state["direction"] == "sales" else "purchasing"
+    return t(_LIST_TEXT[state["kind"]].get("title") or f"nav.subscriptions_{side}")
+
+
+def _list_count(state: dict, total: int, *, oob: bool = False) -> FT:
+    """The list footer's count of every agreement the view matches; a live search sends it again."""
+    return list_footer_totals(Span(t("label.list_count", label=_list_title(state), count=total), cls="doc-summary-item"),
+                              id="sub-count", oob=oob)
+
+
 def _listed(items: list[dict], state: dict) -> list[dict]:
     """The agreements a list view shows: those of its status (the default, All Issued, leaves
     drafts out) that match its search."""
@@ -1615,7 +1628,7 @@ def setup_routes(app) -> None:
         side = "sales" if direction == "sales" else "purchasing"
         nav_key = f"subscriptions_{side}" if not kind else path.lstrip("/")
         text = _LIST_TEXT[kind]
-        title = t(text.get("title") or f"nav.subscriptions_{side}")
+        title = _list_title(state)
         company = getattr(request.state, "auth_company", None)
         if company is None:
             try:
@@ -1667,8 +1680,10 @@ def setup_routes(app) -> None:
             _PANEL_ESC_JS,
             _subscriber_form(await _plans(token), state) if text.get("form") else "",
             cards,
-            table,
-            pagination(page, total, per_page, path, extra),
+            # The rows fill a tall window under a pinned footer (GEN-069): the count of every
+            # match over the rows per page, the range and the pager.
+            Div(table, list_footer(_list_count(state, total), pagination(page, total, per_page, path, extra),
+                                   totals_id="sub-count"), data_list_fill="1"),
             cls="page-content",
         )
         return await base_shell(content, title=title, request=request, nav_active=nav_key)
@@ -1770,7 +1785,8 @@ def setup_routes(app) -> None:
         except APIError as exc:
             api.raise_if_signed_out(exc)
             return Div(error_message(exc), id="sub-table", cls="flash flash--warning")
-        return _sub_table(_listed(items, state), state, bool(items))
+        listed = _listed(items, state)
+        return _sub_table(listed, state, bool(items)), _list_count(state, len(listed), oob=True)
 
     # --- Create blank draft → redirect to detail ---
 

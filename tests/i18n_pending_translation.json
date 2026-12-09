@@ -12,7 +12,15 @@
     "th",
     "vi"
   ],
-  "keys": {},
+  "keys": {
+    "label.list_count": {
+      "en": "{label}: {count}",
+      "params": [
+        "count",
+        "label"
+      ]
+    }
+  },
   "modules": {
     "celerp-fixed-assets": {},
     "celerp-labels": {}

@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "ตรวจสอบหมวดหมู่เหล่านี้ก่อนนำเข้า รายการนี้ไม่ได้หยุดการนำเข้า",
   "inventory.import_category_case": "“{category}” (แถว {rows}) ต่างจาก “{use}” เฉพาะตัวพิมพ์ใหญ่เล็ก การนำเข้าจึงจะได้สองหมวดหมู่",
   "inventory.import_category_no_schema": "“{category}” (แถว {rows}) ยังไม่มีฟิลด์ของตัวเอง สินค้าในหมวดนี้จึงมีเฉพาะฟิลด์สินค้าทั่วไป",
-  "inventory.import_use_category": "ใช้ {category}"
+  "inventory.import_use_category": "ใช้ {category}",
+  "label.list_count": "{label}: {count}"
 }

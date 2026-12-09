@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "Kiểm tra các danh mục này trước khi nhập. Không mục nào ở đây chặn việc nhập.",
   "inventory.import_category_case": "“{category}” (dòng {rows}) chỉ khác “{use}” ở chữ hoa, nên lần nhập sẽ giữ hai danh mục.",
   "inventory.import_category_no_schema": "“{category}” (dòng {rows}) chưa có trường riêng, nên hàng hóa của nó chỉ có các trường chung.",
-  "inventory.import_use_category": "Dùng {category}"
+  "inventory.import_use_category": "Dùng {category}",
+  "label.list_count": "{label}: {count}"
 }

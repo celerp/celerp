@@ -9416,5 +9416,6 @@
   "inventory.import_category_warnings": "Prüfen Sie diese Kategorien vor dem Import. Nichts davon hält den Import auf.",
   "inventory.import_category_case": "„{category}“ (Zeilen {rows}) unterscheidet sich nur in der Groß- und Kleinschreibung von „{use}“, daher würde der Import zwei Kategorien behalten.",
   "inventory.import_category_no_schema": "„{category}“ (Zeilen {rows}) hat noch keine eigenen Felder, daher erhalten seine Artikel nur die gemeinsamen Artikelfelder.",
-  "inventory.import_use_category": "{category} verwenden"
+  "inventory.import_use_category": "{category} verwenden",
+  "label.list_count": "{label}: {count}"
 }
