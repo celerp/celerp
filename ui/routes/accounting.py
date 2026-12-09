@@ -34,7 +34,7 @@ from ui.components.report_kit import (
     plain_error_response as _plain_error_response, print_shell as _print_shell,
 )
 from ui.components.journal import (
-    journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
+    journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar, journal_pager, journal_paging,
     journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle, journal_accounts,
     FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_void_toast,
 )
@@ -134,7 +134,11 @@ def setup_routes(app):
                 journal_filter_bar("/accounting", filters, carried,
                                    await journal_accounts(token), get_lang(request)),
             ]
-            data = await api.get_journal(token, params)
+            limit, offset = journal_paging(request)
+            # The page is part of the view the toolbar and the table re-read after a void; print
+            # and export (`params`) ask for every entry.
+            view = {**params, "limit": limit, "offset": offset}
+            data = await api.get_journal(token, view)
             content = Div(
                 *bars,
                 _journal_totals(data, currency,
@@ -155,14 +159,15 @@ def setup_routes(app):
                                params),
                     cls="flex-row flex-between mt-md mb-md",
                 ),
-                journal_bulk_toolbar(params, carried),
+                journal_bulk_toolbar(view, carried),
                 # The table scrolls sideways in its own box; a void swaps the table inside it.
                 Div(journal_table(journal_rows(data, items=False), items=False, currency=currency,
-                                  params=params, select=True,
+                                  params=view, select=True,
                                   filtered=bool(data.get("filtered")),
                                   period=(d_from, d_to, "/accounting?preset=all"),
                                   change_fund=await _changes_fund(request, token, company, data)),
                     cls="table-scroll-wrap"),
+                journal_pager("/accounting", carried, filters, data, limit, offset),
             )
         except APIError as e:
             if e.status == 401:
@@ -400,7 +405,8 @@ def setup_routes(app):
         d_to = request.query_params.get("date_to", "")
         preset = request.query_params.get("preset", "")
         filters = journal_filters(request)
-        params = {**_date_params(d_from, d_to), **filters}
+        limit, offset = journal_paging(request)
+        params = {**_date_params(d_from, d_to), **filters, "limit": limit, "offset": offset}
         company = await api.get_company(token)
         currency = company.get("currency")
         data = (await api.get_extended_journal(token, params) if items

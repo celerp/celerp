@@ -27,6 +27,7 @@ from ui.components.table import (
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
     journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle, journal_accounts,
+    journal_pager, journal_paging,
     journal_rows, journal_table,
 )
 from ui.components.report_kit import (
@@ -1154,19 +1155,24 @@ def setup_routes(app):
                                  extra_params=journal_filter_qs(filters)),
                 journal_filter_bar(path, filters, carried, await journal_accounts(token), get_lang(request)),
             ]
-            data = await api.get_extended_journal(token, params)
+            limit, offset = journal_paging(request)
+            # Print and export (`params`) ask for every entry; the page is part of the view the
+            # toolbar and the table re-read after a void.
+            view = {**params, "limit": limit, "offset": offset}
+            data = await api.get_extended_journal(token, view)
             content = Div(
                 *bars,
                 journal_totals(data, currency,
                                filter_words=journal_filter_words(filters, get_lang(request)),
                                clear_href=href(path, carried)),
                 Div(_bars("extended-journal", params), cls="flex-row mt-md mb-md"),
-                journal_bulk_toolbar(params, carried, items=True),
+                journal_bulk_toolbar(view, carried, items=True),
                 # The table scrolls sideways in its own box; a void swaps the table inside it.
                 Div(journal_table(journal_rows(data, items=True), items=True, currency=currency,
                                   select=True, filtered=bool(data.get("filtered")),
                                   period=(d_from, d_to, f"{path}?preset=all")),
                     cls="table-scroll-wrap"),
+                journal_pager(path, carried, filters, data, limit, offset),
             )
         except APIError as e:
             if e.status == 401:

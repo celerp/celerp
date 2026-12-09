@@ -27,7 +27,10 @@ from ui.components.report_kit import (
     fname_date, fx_line_amounts, href, je_source_label, period_subtitle,
 )
 from ui.components.shell import refusal_fix, toast_header
-from ui.components.table import EMPTY, bulk_toolbar, select_all_th, fmt_money, period_empty_note, searchable_select
+from ui.components.table import (
+    EMPTY, bulk_toolbar, per_page_value, select_all_th, fmt_money, period_empty_note, searchable_select,
+    server_pager,
+)
 from ui.i18n import doc_type_label, refusal_text, t
 from ui.components.encode import as_js, call, safe_url
 
@@ -54,6 +57,27 @@ def journal_filters(request) -> dict:
         if value:
             out[key] = value
     return out
+
+
+JOURNAL_PAGE_SIZE = 50
+
+
+def journal_paging(request) -> tuple[int, int]:
+    """The page of the journal a request asks for: its size and where it starts. The journal reads
+    newest first, so offset 0 is the latest entries."""
+    limit = min(500, per_page_value(request.query_params.get("limit"), JOURNAL_PAGE_SIZE))
+    try:
+        offset = max(0, int(request.query_params.get("offset") or 0))
+    except ValueError:
+        offset = 0
+    return limit, offset
+
+
+def journal_pager(base_url: str, carried: dict, filters: dict, data: dict, limit: int, offset: int):
+    """The pager under a journal page. Its links keep the period and the filters, so a page is an
+    address that can be shared."""
+    return server_pager(offset, limit, int(data.get("total_entries") or 0),
+                        lambda off, size: href(base_url, {**carried, **filters, "limit": size, "offset": off}))
 
 
 def journal_filter_qs(filters: dict) -> str:

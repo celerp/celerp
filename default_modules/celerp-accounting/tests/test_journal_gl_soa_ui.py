@@ -1002,3 +1002,51 @@ async def test_each_entry_shows_its_number(ui_client, page, call):
     assert r.status_code == 200
     assert t("th.number") in r.text
     assert "INV-1-2" in r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page,call,path", [("/accounting", "get_journal", "/accounting"),
+                                            ("/reports/extended-journal", "get_extended_journal",
+                                             "/reports/extended-journal")])
+async def test_the_journal_asks_for_a_page_and_pages_keep_the_filters(ui_client, page, call, path):
+    """ACC-001: a page of the journal is asked for with limit and offset from the URL (50 from
+    the first by default); the pager's links carry the filters and the period, and the totals
+    are those of every match."""
+    payload = _journal_with_total(120)
+    spy = AsyncMock(return_value=payload)
+    r = await _get_spied(ui_client, f"{page}?status=posted&min_amount=5&from=2026-01-01&to=2026-12-31"
+                                    f"&limit=25&offset=50", call, spy)
+    assert r.status_code == 200
+    params = spy.await_args.args[1]
+    assert (params["limit"], params["offset"]) == (25, 50)
+    assert params["status"] == "posted" and params["min_amount"] == "5"
+    assert 'class="pagination"' in r.text.replace("  ", " ") or "pagination" in r.text
+    links = re.findall(r'href="([^"]*offset=[^"]*)"', r.text)
+    assert links, "no pager links"
+    for link in links:
+        link = link.replace("&amp;", "&")
+        assert link.startswith(path) and "status=posted" in link and "min_amount=5" in link
+        assert "from=2026-01-01" in link and "to=2026-12-31" in link and "limit=" in link
+    assert any("offset=75" in l.replace("&amp;", "&") for l in links)  # the next page
+    # Without paging params the first 50 are asked for.
+    spy2 = AsyncMock(return_value=payload)
+    await _get_spied(ui_client, page, call, spy2)
+    assert (spy2.await_args.args[1]["limit"], spy2.await_args.args[1]["offset"]) == (50, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page,call", [("/accounting/export/journal/csv", "get_journal"),
+                                       ("/accounting/print/journal", "get_journal"),
+                                       ("/reports/export/extended-journal/csv", "get_extended_journal"),
+                                       ("/reports/print/extended-journal", "get_extended_journal")])
+async def test_print_and_export_ask_for_every_entry_never_a_page(ui_client, page, call):
+    spy = AsyncMock(return_value=_filtered_payload())
+    await _get_spied(ui_client, f"{page}?limit=25&offset=50", call, spy)
+    params = spy.await_args.args[1]
+    assert "limit" not in params and "offset" not in params
+
+
+def _journal_with_total(total: int) -> dict:
+    out = _filtered_payload()
+    out["total_entries"], out["limit"], out["offset"] = total, 25, 50
+    return out

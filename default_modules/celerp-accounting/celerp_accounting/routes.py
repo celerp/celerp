@@ -1035,6 +1035,25 @@ def _journal_query(
     return _journal_filter(q, account, doc_type, status, min_amount, max_amount)
 
 
+def _journal_page(limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0)) -> tuple[int | None, int]:
+    return limit, offset
+
+
+def _paged(payload: dict, page: tuple[int | None, int]) -> dict:
+    """The page of a journal answer a reader asked for, or the whole answer when no limit was given.
+
+    Pages run newest first, as the journal reads; the entries of a page keep the answer's own
+    oldest-first order. The totals and ``total_entries`` stay those of every entry that matched,
+    so a page never reads as the whole book, and an export or a print sheet (which ask for no
+    limit) never loses an entry."""
+    limit, offset = page
+    if limit is None:
+        return payload
+    entries = payload["entries"]
+    return {**payload, "entries": entries[::-1][offset:offset + limit][::-1],
+            "total_entries": len(entries), "limit": limit, "offset": offset}
+
+
 # Account types whose balance is credit-normal. Every other type, including the
 # unknown type of a code with no chart entry, is reported on the debit side.
 _CREDIT_NORMAL_TYPES = frozenset({"liability", "equity", "revenue"})
@@ -1602,6 +1621,7 @@ async def journal(
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
     filt: _JournalFilter = Depends(_journal_query),
+    page: tuple[int | None, int] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Journal: every entry with its lines, source-doc link, and FX info.
@@ -1613,11 +1633,12 @@ async def journal(
     against an account code, free text, or a figure. `account`, `doc_type` (a document
     type, "payment" or "manual"), `status` ("posted" or "voided"), `min_amount` and
     `max_amount` each narrow further. A narrowed answer says so in `filtered` and its
-    totals are the totals of what it returned.
+    totals are the totals of what it returned. `limit` (1 to 500) and `offset` cut the
+    answer into pages, newest first; without a limit the answer is the whole journal.
     """
     payload, _refs, _base = await _journal_payload(
         session, company_id, date_from, date_to, filt)
-    return payload
+    return _paged(payload, page)
 
 
 # Which side of the books a document's items post to: a sale credits what it
@@ -1792,6 +1813,7 @@ async def extended_journal(
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
     filt: _JournalFilter = Depends(_journal_query),
+    page: tuple[int | None, int] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """The journal with the item behind each posting named, where it can be.
@@ -1811,6 +1833,7 @@ async def extended_journal(
     """
     payload, refs, base = await _journal_payload(
         session, company_id, date_from, date_to, filt)
+    payload = _paged(payload, page)
     for entry in payload["entries"]:
         lines, status = _expand_item_lines(entry["lines"], refs.get(entry["je_id"]), base)
         entry["lines"] = lines

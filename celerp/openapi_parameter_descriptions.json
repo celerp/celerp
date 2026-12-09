@@ -139,7 +139,9 @@
     "query:doc_type": "Kind of record behind the entry: a document type, payment, or manual.",
     "query:status": "Entry status: posted or voided.",
     "query:min_amount": "Smallest posting amount to match, in the books currency.",
-    "query:max_amount": "Largest posting amount to match, in the books currency."
+    "query:max_amount": "Largest posting amount to match, in the books currency.",
+    "query:limit": "Number of entries in each page, from 1 to 500, newest first. Leave out for the whole journal.",
+    "query:offset": "Number of matching entries to skip, newest first, before the page starts."
   },
   "GET /accounting/general-ledger": {
     "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
@@ -155,7 +157,9 @@
     "query:doc_type": "Kind of record behind the entry: a document type, payment, or manual.",
     "query:status": "Entry status: posted or voided.",
     "query:min_amount": "Smallest posting amount to match, in the books currency.",
-    "query:max_amount": "Largest posting amount to match, in the books currency."
+    "query:max_amount": "Largest posting amount to match, in the books currency.",
+    "query:limit": "Number of entries in each page, from 1 to 500, newest first. Leave out for the whole journal.",
+    "query:offset": "Number of matching entries to skip, newest first, before the page starts."
   },
   "GET /accounting/journal-entries/{entity_id}/prefill": {
     "path:entity_id": "Identifier of the journal entry from which to prefill a new entry."
