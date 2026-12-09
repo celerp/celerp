@@ -33367,5 +33367,6 @@
     "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-purchase-editor_notice]": 0.005218656035140157,
     "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-purchase-snapshot_refusal]": 0.005104576935991645,
     "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-sales-editor_notice]": 0.005123439012095332,
-    "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-sales-snapshot_refusal]": 0.005518528167158365
+    "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-sales-snapshot_refusal]": 0.005518528167158365,
+    "tests/test_tax_codes.py::test_issued_invoice_page_shows_no_rate_notice": 1.9030126449652016
 }
