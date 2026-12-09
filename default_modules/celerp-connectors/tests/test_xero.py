@@ -229,6 +229,56 @@ async def test_a_steady_paged_list_is_read_whole_without_xero_stating_its_size(
 
 
 @pytest.mark.asyncio
+async def test_a_burst_of_saves_then_a_slow_feed_still_gives_a_complete_read(
+    xero, ctx_xero, mock_upsert_contact_xero, xero_relay, monkeypatch,
+):
+    """A busy organisation: a page's worth of records is saved during the first read, and a new
+    record arrives at the start of every read after it. No save moves a record off its page, so
+    one plain read of the list is complete. The sync settles and saves every record once: the
+    saves of the first read are no part of what a later pair of reads has to account for."""
+    from datetime import timedelta
+    from email.utils import parsedate_to_datetime
+
+    class Clock(datetime):
+        at = datetime(2026, 12, 7, 1, 0, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at
+
+    def row(record: str) -> dict:
+        return {"ContactID": record, "Name": record, "UpdatedDateUTC": Clock.at.isoformat()}
+
+    monkeypatch.setattr("celerp.connectors.xero.datetime", Clock)
+    monkeypatch.setattr("celerp.connectors.xero._PAGE_SIZE", 3)
+    rows = {record: row(record) for record in "ABCDEFG"}
+    saved = {record: Clock.at - timedelta(days=1) for record in rows}
+    reads = []
+
+    def busy(request):
+        Clock.at += timedelta(minutes=10)
+        since = request.headers.get("If-Modified-Since")
+        page = int(request.url.params["page"])
+        if since is None and page == 1:
+            reads.append(request)
+            if len(reads) > 1:  # the feed: one new record as each later read starts
+                record = f"N{len(reads)}"
+                rows[record], saved[record] = row(record), Clock.at
+        if since is None and page == 2 and len(reads) == 1:  # the burst: the page just read is saved
+            for record in "ABC":
+                rows[record], saved[record] = row(record), Clock.at
+        listed = [rows[r] for r in rows if since is None or saved[r] >= parsedate_to_datetime(since)]
+        return httpx.Response(200, json={"Contacts": listed[(page - 1) * 3:page * 3]})
+
+    with respx.mock:
+        respx.get(f"{xero_relay}/Contacts").mock(side_effect=busy)
+        result = await xero.sync_contacts(ctx_xero)
+    assert result.errors is None
+    synced = [call.args[1] for call in mock_upsert_contact_xero.call_args_list]
+    assert synced == list(rows.values())
+
+
+@pytest.mark.asyncio
 async def test_records_saved_through_every_read_stop_the_sync_by_name_saving_nothing(
     xero, ctx_xero, mock_upsert_contact_xero, xero_relay, monkeypatch,
 ):

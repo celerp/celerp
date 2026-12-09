@@ -233,22 +233,25 @@ class XeroConnector(ConnectorBase):
         record the read before it held: a record a change hid from one read is in the other,
         and a record that left is missing from the later one, so the list is read again. The
         read that passes is then checked by one closing pass of the records modified since the
-        first read began: one saved after its own page was read starts the read over; one only
-        the closing pass saw (created meanwhile) is added."""
+        read before it began: one saved after its own page was read starts the read over; one
+        only the closing pass saw (created meanwhile) is added. A record saved before both of
+        those reads is read as saved by both, so the pass leaves it out, and a burst of saves
+        early on does not keep every later read from settling."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             if not paginated:
                 return await self._pages(client, path, key, since, where, paginated=False)
             id_field = RECORD_IDS[key]
-            began = datetime.now(timezone.utc) - _CLOCK_MARGIN
+            began: datetime | None = None
             held: set[str] | None = None
             for _ in range(_READS):
+                before, began = began, datetime.now(timezone.utc) - _CLOCK_MARGIN
                 rows = await self._pages(client, path, key, since, where)
                 records = {row[id_field]: row for row in rows}
                 whole = len(rows) < _PAGE_SIZE or (held is not None and held <= records.keys())
                 held = set(records)
                 if not whole:
                     continue
-                closing = await self._pages(client, path, key, began, where)
+                closing = await self._pages(client, path, key, before or began, where)
                 if len(closing) < _PAGE_SIZE and all(
                         records.setdefault(row[id_field], row) == row for row in closing):
                     return list(records.values())
