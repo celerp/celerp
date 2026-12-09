@@ -285,6 +285,25 @@ async def test_a_person_applies_a_kept_refund_from_settings_payments_and_undoes_
     assert [k["applied_document_id"] for k in (await _unmatched(co))["refunds"]] == [None]
 
 
+async def test_a_refund_applied_to_an_invoice_that_cannot_take_it_keeps_the_editor_open_with_the_reason(
+        stripe_company):
+    """Refused, the applied-to cell stays the editor with the invoices still offered, the
+    choice refused and the reason beside it, and nothing is applied."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    r = await co.ui.patch("/settings/payments/unmatched-refunds/re_open/1/invoice",
+                          data={"value": "doc:stripe:invoice:in_none"})
+    assert r.status_code == 200, r.text
+    assert '<p class="cell-error">This invoice no longer exists.</p>' in r.text, r.text
+    assert "EX-A" in r.text and "EX-B" in r.text, r.text
+    assert "/settings/payments/unmatched-refunds/re_open/1/invoice" in r.text, r.text
+    assert [k["applied_document_id"] for k in (await _unmatched(co))["refunds"]] == [None]
+
+
 async def test_a_person_sets_the_day_an_unmatched_payment_was_paid_from_settings_payments_and_clears_it(
         stripe_company):
     """The paid-on cell saves the day a person enters for a payment kept with no time it was
