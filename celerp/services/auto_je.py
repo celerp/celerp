@@ -1332,22 +1332,26 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         # unless its revenue ran out); the rest of every share comes from the unlinked lines and
         # what the linked lines left over, in proportion.
         kept = {code: min(amount, max(shares.get(code, _Dec(0)), _Dec(0))) for code, amount in linked.items()}
+
+        def weighed(weights: dict[int, _Dec], amount: _Dec) -> dict[int, _Dec]:
+            """``amount`` over the document lines ``weights`` names, in their proportion (booked_shares)."""
+            return dict(zip(weights, booked_shares([Booked(w, 1) for w in weights.values()], amount, base_currency)))
+
         lines_of = {code: {n: to_decimal(allocations[str(n - 1)]["base"]) for n, c in on_code.items() if c == code}
                     for code in linked}
         pool = {**spread}
         for code, amount in linked.items():
-            for n, base in lines_of[code].items():
-                if amount != kept[code]:
-                    pool[n] = base * (amount - kept[code]) / amount
+            if amount != kept[code]:
+                pool.update(weighed(lines_of[code], amount - kept[code]))
         pool_total = money_total(shares.values()) - money_total(kept.values())
         entries, bases, gifted, exact = [], [], [], []
         ledger = await recognition.run_ledger(session, company_id) if schedules else None
         sold_net = dict(sold_on)
         for code, share in shares.items():
             mine = kept.get(code, _Dec(0))
-            own = {n: base * mine / linked[code] for n, base in lines_of.get(code, {}).items() if mine}
+            own = weighed(lines_of[code], mine) if mine else {}
             unlinked = share - mine
-            spread_on = {n: base * unlinked / pool_total for n, base in pool.items()} if pool_total else {}
+            spread_on = weighed(pool, unlinked) if pool and pool_total else {}
             behind = {**own, **spread_on} or HEADER
             if code not in schedules:
                 # What the invoice posted as gifts comes back as gifts: its gift and the rest of its
@@ -1371,10 +1375,8 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                 "fund_id": part_fund[code]})
                 bases.append(behind)
                 others = {n: w for n, w in behind.items() if n not in gift_linked} if behind is not HEADER else {}
-                others_total = money_total(others.values())
                 gifted.append({**{n: w for n, w in own.items() if n in gift_linked},
-                               **({n: w * spread_gift / others_total for n, w in others.items()}
-                                  if spread_gift and others_total else {})})
+                               **(weighed(others, spread_gift) if spread_gift and others else {})})
                 exact.append(own_gift + spread_gift)
                 continue
             schedule = schedules[code]
@@ -1386,7 +1388,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                 share - deferred)):
                 if part:
                     entries.append({**line, "fund_id": part_fund[code]})
-                    bases.append({n: b * part / share for n, b in behind.items()} if behind is not HEADER else HEADER)
+                    bases.append(weighed(behind, part) if behind is not HEADER else HEADER)
                     gifted.append(None)
                     exact.append(None)
         entries, bases = _stamp_gifts(entries, bases, gifted, base_currency, exact)
