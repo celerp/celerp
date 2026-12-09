@@ -4115,7 +4115,7 @@ async def revert_doc_to_draft(entity_id: str, payload: DocRevertBody, company_id
                 session, company_id=company_id, user_id=user.id, doc_id=entity_id,
                 undo_key=f"revert-{current_revert_count}",
                 held_by_account=_landed_held(entity_id, (r.state for r in lots if in_stock(r.state))),
-                trigger="doc.reverted_to_draft", reason=f"Reversed: {entity_id} reverted to draft",
+                lots=[r.entity_id for r in lots], trigger="doc.reverted_to_draft", reason=f"Reversed: {entity_id} reverted to draft",
                 sent_back=sum(_landed_held(entity_id, (r.state for r in lots if r.entity_id in returned)).values()),
             )
         await _drop_landed(session, company_id, user.id, entity_id, lots, f"revert-{current_revert_count}")
@@ -14070,7 +14070,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     await auto_je.void_landed_capitalisation(
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
         held_by_account=_landed_held(entity_id, (item_rows.get(iid) or {} for iid in [*received_item_ids, *topped_up])),
-        trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
+        lots=[*received_item_ids, *topped_up], trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
     )
     # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
     await auto_je.create_for_receipt_undone(

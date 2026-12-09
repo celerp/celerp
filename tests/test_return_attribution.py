@@ -373,7 +373,7 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
     assert {r.state.get("split_from") or r.entity_id for r in rows} == set(lots), rows
     [code] = {await sold_lot_key(session, cid, row.entity_id, row.state) for row in rows}
     cogs = [{**e, "debit": to_stored_float(e["debit"]), "credit": to_stored_float(e["credit"])}
-            for e in await _cogs_entries(session, cid, {code: amount})]
+            for e in await _cogs_entries(session, cid, {code: amount}, docs=[inv])]
     for row in rows:  # every read before any write: the lock order every writer keeps
         await session.execute(update(Projection).where(
             Projection.company_id == cid, Projection.entity_id == row.entity_id).values(state={

@@ -992,7 +992,7 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
         entries.append(_line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, credit=tax))
         bases.append(_line_tax_basis(doc))
     if cogs > 0:
-        cost = _cogs_lines(settings, acc[R.COGS], cogs_result.by_account, await company_currency(session, company_id))
+        cost = _cogs_lines(settings, {acc[R.COGS]: _Dec(1)}, cogs_result.by_account, await company_currency(session, company_id))
         entries += cost
         bases += [None] * len(cost)
     entries = _document_fund_legs(settings, doc, entries, bases, base_currency)
@@ -3846,31 +3846,63 @@ async def void_for_doc_voided(session, *, company_id, user_id, doc_id: str,
     await _notify_asset_lines(session, company_id, user_id, doc_id, "void")
 
 
-def _cogs_lines(settings: dict, cogs_code: str, by_account: dict[str, float], currency: str) -> list[dict]:
+def _cogs_lines(settings: dict, cogs: Mapping[str, _Dec], by_account: dict[str, float], currency: str) -> list[dict]:
     """Cost of goods sold against the inventory accounts the goods are valued in.
 
     ``by_account`` is a signed amount per inventory account: positive takes goods off
     that account into COGS, negative puts them back. Each amount is rounded once and
-    the COGS line is their sum, so the entry balances once rounded."""
+    the COGS side is their sum, on the cost of sales accounts ``cogs`` (booked_role_weights)
+    split by weight, so the entry balances once rounded."""
     amounts = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
     amounts = {code: a for code, a in amounts.items() if a != 0}
-    total = money_total(amounts.values())
-    lines = []
-    if total != 0:
-        lines.append(_line(cogs_code, R.COGS, debit=max(total, _Dec(0)), credit=max(-total, _Dec(0))))
+    lines = [_line(code, R.COGS, debit=max(a, _Dec(0)), credit=max(-a, _Dec(0)))
+             for code, a in split_on_weights(cogs, money_total(amounts.values()), currency) if a]
     for code, a in amounts.items():
         lines.append(_lot_line(settings, code, debit=max(-a, _Dec(0)), credit=max(a, _Dec(0))))
     return lines
 
 
-async def _cogs_entries(session, company_id, by_account: dict[str, float], *, expense: bool = True) -> list[dict]:
+async def booked_role_weights(session, company_id, rows, role: AccountRole) -> dict[str, _Dec]:
+    """Rule V: the accounts the posted entries ``rows`` booked ``role`` on, each weighted by what
+    they hold there (debit less credit, where that is above nothing), so an amount that trues up
+    or takes back what they booked goes where they put it, never where the role maps to now.
+    Only when none of them booked the role (nothing posted to copy) is it today's mapping."""
+    settings = await current_settings(session, company_id)
+    booked: dict[str, _Dec] = {}
+    for row in rows:
+        for e in (row.state or {}).get("entries") or []:
+            if line_has_role(settings, e, role):
+                booked[e["account"]] = money_total((booked.get(e["account"], _Dec(0)),
+                                                    money_net(e.get("debit"), e.get("credit"))))
+    booked = {code: v for code, v in sorted(booked.items()) if v > 0}
+    return booked or {await resolve(session, company_id, role): _Dec(1)}
+
+
+def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str) -> list[tuple[str, _Dec]]:
+    """``amount`` over the accounts of ``weights`` (booked_role_weights) in their proportions, through
+    booked_shares; a negative amount (a take back) the same way with its sign."""
+    amount = round_money(amount, currency)
+    if not amount:
+        return []
+    sign = -1 if amount < 0 else 1
+    shares = booked_shares([Booked(v, v) for v in weights.values()], abs(amount), currency)
+    return [(code, sign * share) for code, share in zip(weights, shares)]
+
+
+async def docs_posted_entries(session, company_id, doc_ids) -> list[Projection]:
+    """The posted automatic entries of every document of ``doc_ids``."""
+    return [row for doc_id in sorted(set(doc_ids)) for row in await _doc_auto_jes(session, company_id, doc_id, posted=True)]
+
+
+async def _cogs_entries(session, company_id, by_account: dict[str, float], *, docs, expense: bool = True) -> list[dict]:
     """Cost of goods sold against the inventory accounts the goods are valued in:
     ``expense`` moves each account's amount out of stock into COGS, otherwise back
-    from COGS into stock."""
-    cogs_code = await resolve(session, company_id, R.COGS)
+    from COGS into stock. The COGS side goes on the accounts the posted entries of ``docs``
+    (the documents whose cost of sales this trues up or takes back) booked COGS on."""
+    cogs = await booked_role_weights(session, company_id, await docs_posted_entries(session, company_id, docs), R.COGS)
     settings = await current_settings(session, company_id)
     sign = 1 if expense else -1
-    return _cogs_lines(settings, cogs_code, {code: sign * v for code, v in by_account.items()},
+    return _cogs_lines(settings, cogs, {code: sign * v for code, v in by_account.items()},
                        await company_currency(session, company_id))
 
 
@@ -3931,7 +3963,7 @@ async def create_for_doc_cogs_backfill(session, *, company_id, user_id, doc_id: 
         idem_posted=je_idempotency_key(doc_id, "invoice.cogs_backfill", "p"),
         memo=f"Auto JE for {doc_id} COGS backfill",
         ts=ts,
-        entries=await _cogs_entries(session, company_id, by_account),
+        entries=await _cogs_entries(session, company_id, by_account, docs=[doc_id]),
         metadata_={"trigger": "doc.cogs_backfill", "doc_id": doc_id},
     )
 
@@ -5201,8 +5233,10 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
     (a preview) it posts nothing and returns the same notice."""
     if not moving:
         return []
-    cogs_code = await resolve(session, company_id, R.COGS)
     currency = await company_currency(session, company_id)
+    # Rule V: each side on the accounts that invoice's posted entries booked its cost of sales on.
+    cogs_of = {d: await booked_role_weights(session, company_id, await docs_posted_entries(session, company_id, [d]),
+                                            R.COGS) for d in {doc_id, *moving}} if post else {}
     sources = await _recognitions(session, company_id, list(moving))
     rows = await _load_rows(session, company_id, set(moving) | {c.lot_id for cs in moving.values() for c in cs})
     notice: list[dict] = []
@@ -5222,7 +5256,8 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
                 idem_posted=je_idempotency_key(doc_id, f"cost_move:{cycle_tag}:{from_doc}", "p"),
                 memo=f"Cost of {', '.join(skus)} moved from {from_number} to {doc_number}, which shipped them",
                 ts=ts, currency=currency,
-                entries=[_line(cogs_code, R.COGS, debit=amount), _line(cogs_code, R.COGS, credit=amount)],
+                entries=[*(_line(code, R.COGS, debit=a) for code, a in split_on_weights(cogs_of[doc_id], amount, currency)),
+                         *(_line(code, R.COGS, credit=a) for code, a in split_on_weights(cogs_of[from_doc], amount, currency))],
                 metadata_={"trigger": "doc.cost_moved", "doc_id": doc_id, "from_doc_id": from_doc,
                            "from_je": source.je_id,
                            "moves": [{"line": c.line, "lot_id": c.lot_id, "from_lot": c.allocated, "qty": c.qty,
@@ -5531,7 +5566,8 @@ async def create_for_doc_cogs_adjustment(
     rounded = {code: v for code, v in rounded.items() if v != 0}
     if not rounded:
         return
-    entries = await _cogs_entries(session, company_id, {code: to_stored_float(v) for code, v in rounded.items()})
+    entries = await _cogs_entries(session, company_id, {code: to_stored_float(v) for code, v in rounded.items()},
+                                  docs=[doc_id])
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -5811,9 +5847,18 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
         idem_posted=f"je:auto:{doc_id}:{cycle_tag}:posted",
         memo=f"Auto JE for {doc_id} fulfilled (COGS)",
         ts=ts,
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
+        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
+                                    docs=[doc_id]),
         metadata_={"trigger": "doc.fulfilled", "doc_id": doc_id},
     )
+
+
+async def _credited_invoices(session, company_id, cn_ids) -> list[str]:
+    """The invoices the credit notes ``cn_ids`` credit (original_doc_id), whose cost of sales a
+    return takes back."""
+    rows = await _load_rows(session, company_id, set(cn_ids))
+    return sorted({str(row.state["original_doc_id"]) for row in rows.values()
+                   if (row.state or {}).get("original_doc_id")})
 
 
 def _return_je_id(cn_id: str, suffix: str) -> str:
@@ -5834,7 +5879,7 @@ async def create_for_return_received(session, *, company_id, user_id, cn_id: str
     received_at is when the return recorded the goods received; the entry is dated its business day.
     """
     entries = [*await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
-                                    expense=False),
+                                    docs=await _credited_invoices(session, company_id, [cn_id]), expense=False),
                *await stock_gain_lines(session, company_id, await lots_by_account(session, company_id, found_costs))]
     if not entries:
         return
@@ -5865,8 +5910,15 @@ async def create_for_consigned_return_bought(
     (``value``), so that cost goes onto ``account`` and the payable the return recognized
     is cleared against cost of goods sold. Returned goods that went back to the consignor
     are not held, so they add nothing to ``value``. Keyed by the bill and the returned
-    lot, so it posts once."""
-    entries = await _cogs_entries(session, company_id, {account: -value, payable: owed})
+    lot, so it posts once. The cost of goods sold side goes where the sale the return took
+    back booked it: the invoice the returning credit note credits."""
+    from celerp.models.ledger import LedgerEntry
+
+    made = (await session.execute(_select(LedgerEntry.metadata_).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot_id,
+        LedgerEntry.event_type == "item.created"))).scalars().first() or {}
+    entries = await _cogs_entries(session, company_id, {account: -value, payable: owed}, docs=await _credited_invoices(
+        session, company_id, [made["source_return_cn"]] if made.get("source_return_cn") else []))
     if not entries:
         return
     await _emit_auto_posted_je(
@@ -5972,7 +6024,7 @@ async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, 
 
 
 async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: str, undo_key: str,
-                                     held_by_account: dict[str, float], trigger: str, reason: str,
+                                     held_by_account: dict[str, float], lots, trigger: str, reason: str,
                                      sent_back: float | None) -> None:
     """Void the entries that capitalised a bill's landed cost when its receipt is undone or
     the bill goes back to its purchase order (``trigger``, with the void's ``reason``), so
@@ -5983,7 +6035,9 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     stock shrinkage, where the return expensed it, and the rest off cost of goods sold, where
     the sales expensed it. With ``sent_back`` None (an undone receipt) all of it is stock
     shrinkage, so the undo never takes back more than the lots still hold and the books follow
-    the lots."""
+    the lots. Each part comes back off the accounts it was booked on (rule V, booked_role_weights):
+    the shrinkage where the bill's landed-return entries put it, the cost of goods sold where the
+    invoices that sold ``lots`` (the bill's lots) booked theirs."""
     rows = await _posted_landed_caps(session, company_id, doc_id)
     on_lots: dict[str, _Dec] = {}
     lot_roles = {R.INVENTORY_PURCHASED.value, R.INVENTORY_OPENING.value}
@@ -6009,18 +6063,14 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
                            credit=max(-v, _Dec(0))) for code, v in left.items())]
-    # Rule V: the shrinkage comes back off the accounts the returns' landed entries booked it on.
-    expensed: dict[str, _Dec] = {}
-    for row in await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True):
-        for e in row.state.get("entries") or []:
-            if line_has_role(settings, e, R.STOCK_SHRINKAGE):
-                expensed[e["account"]] = money_total((expensed.get(e["account"], _Dec(0)),
-                                                      money_net(e.get("debit"), e.get("credit"))))
-    expensed = {code: v for code, v in sorted(expensed.items()) if v > 0}
-    parts = ([(R.STOCK_SHRINKAGE, code, amount) for code, amount in
-              zip(expensed, booked_shares([Booked(v, v) for v in expensed.values()], shrinkage, currency))] if expensed
-             else [(R.STOCK_SHRINKAGE, await resolve(session, company_id, R.STOCK_SHRINKAGE), shrinkage)])
-    parts.append((R.COGS, await resolve(session, company_id, R.COGS), total - shrinkage))
+    sold = total - shrinkage
+    sellers = {doc for lot in (lots if sold else ()) for doc, _cycle, _line in await allocations_naming_lot(
+        session, company_id, lot)}
+    parts = [*((R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
+                 session, company_id, await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True),
+                 R.STOCK_SHRINKAGE), shrinkage, currency)),
+             *((R.COGS, code, a) for code, a in split_on_weights(await booked_role_weights(
+                 session, company_id, await docs_posted_entries(session, company_id, sellers), R.COGS), sold, currency))]
     for role, code, amount in parts:
         if amount:
             entries.append(_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0))))

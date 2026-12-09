@@ -400,7 +400,7 @@ async def _receipt_entries_as_the_release_posted(session, company_id, lots: dict
                 acc = receipts.setdefault(f"je:auto:{r.entity_id}:return:{r.idempotency_key}", {})
                 acc[code] = acc.get(code, Decimal(0)) + Decimal(str(data["cost_price"])) * Decimal(str(data["quantity"]))
     return {je_id: [{**e, "debit": to_stored_float(e["debit"]), "credit": to_stored_float(e["credit"])}
-                    for e in await _cogs_entries(session, company_id, by_account, expense=False)]
+                    for e in await _cogs_entries(session, company_id, by_account, docs=(), expense=False)]
             for je_id, by_account in receipts.items()}
 
 

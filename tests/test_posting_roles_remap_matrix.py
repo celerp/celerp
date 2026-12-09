@@ -16,6 +16,8 @@ repeated here.
 """
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from celerp.services.account_roles import set_role
@@ -374,3 +376,152 @@ async def test_a_credit_note_application_and_its_unapply_clear_on_the_invoices_o
     doc = (await client.get(f"/docs/{inv}", headers=auth["headers"])).json()
     assert doc["amount_paid"] == 0.0
     assert doc["amount_outstanding"] == 100.0
+
+
+# ── A cost of sales reversal after a cogs remap ─────────────────────────────
+# Every producer that trues up or takes back a cost of sales already posted puts it on the
+# account that posting booked it on (rule V), never on what cogs maps to by then. Each case
+# sets up the sale before the remap and returns the step after it, with the books it ends at.
+
+async def _posted_gross(session, company_id, code: str) -> float:
+    """Every debit and credit the posted entries put on account ``code``."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry"))).scalars().all()
+    return round(sum(float(e.get("debit") or 0) + float(e.get("credit") or 0)
+                     for r in rows if (r.state or {}).get("status") == "posted"
+                     for e in r.state.get("entries") or [] if e.get("account") == code), 2)
+
+
+def test_an_amount_goes_over_the_accounts_it_was_booked_on_in_their_proportions_either_way():
+    """The primitive every cost of sales reversal posts through: a true-up and a take back split
+    over the booked accounts by what each holds, to the cent, and a single account takes it all."""
+    from decimal import Decimal
+
+    from celerp.services.auto_je import split_on_weights
+
+    booked = {"5100": Decimal("30"), "5101": Decimal("10")}
+    assert split_on_weights(booked, Decimal("4.01"), "USD") == [("5100", Decimal("3.01")), ("5101", Decimal("1.00"))]
+    assert split_on_weights(booked, Decimal("-4.01"), "USD") == [("5100", Decimal("-3.01")), ("5101", Decimal("-1.00"))]
+    assert split_on_weights(booked, Decimal("0.004"), "USD") == []
+    assert split_on_weights({"5100": Decimal(1)}, Decimal("0.33"), "USD") == [("5100", Decimal("0.33"))]
+
+
+async def _new_cogs(client, session, auth) -> None:
+    await _account(client, auth, "5101", "cogs", "5000")
+    await _remap(session, auth, "cogs", "5101")
+
+
+async def _credit_note(client, auth, doc: str, sku: str, qty: float, unit_price: float) -> str:
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": doc, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+        "line_items": [{"sku": sku, "name": "Lot", "quantity": qty, "unit_price": unit_price}],
+        "total": qty * unit_price})
+    assert r.status_code == 200, r.text
+    cn = r.json()["id"]
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"])).status_code == 200
+    return cn
+
+
+async def _receive_return(client, auth, cn: str, sku: str, lot: str, qty: float) -> None:
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "item_id": lot, "quantity": qty}], "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+
+
+async def _cost_restated(client, session, auth):
+    """A sold lot's cost corrected: the sale's cost of sales is trued up (create_for_doc_cogs_adjustment)."""
+    from test_cost_restatement import _item, _sell as _sell_shipped, _set_cost
+
+    lot = await _item(client, auth, 30.0)
+    await _sell_shipped(client, session, auth, lot)
+
+    async def act():
+        r = await _set_cost(client, auth, lot, 40.0)
+        assert r.status_code == 200, r.text
+    return act, {"5100": 40.0, "5101": 0.0}
+
+
+async def _return_received(client, session, auth):
+    """Goods a customer returns: their cost comes back off cost of sales (create_for_return_received)."""
+    from test_cost_restatement import _item, _sell as _sell_shipped
+
+    lot = await _item(client, auth, 30.0)
+    doc = await _sell_shipped(client, session, auth, lot)
+    sku = (await _state(session, auth, lot))["sku"]
+    cn = await _credit_note(client, auth, doc, sku, 1, 500.0)
+
+    async def act():
+        await _receive_return(client, auth, cn, sku, lot, 1)
+    return act, {"5100": 0.0, "5101": 0.0}
+
+
+async def _cost_moved(client, session, auth):
+    """A lot one invoice set aside shipped on another: its cost moves off the first (create_for_cost_moves)."""
+    from test_cost_follows_goods import _invoice as _invoice_lots, _lots, _ship
+
+    sku, [lot] = await _lots(client, auth, 40.0)
+    await _invoice_lots(client, auth, [(lot, sku, 1)])
+
+    async def act():
+        other = await _invoice_lots(client, auth, [(lot, sku, 1)])
+        await _ship(client, auth, other, lot)
+    return act, {"5100": 0.0, "5101": 40.0}
+
+
+async def _consigned_return_bought(client, session, auth):
+    """Consigned goods a customer returned, then bought: the payable the return recognized is cleared
+    against cost of sales (create_for_consigned_return_bought)."""
+    from test_consignment_in_sale import _consign, _sell as _sell_consigned
+
+    consignment, lot = await _consign(client, session, auth, cost_price=4.0)
+    doc = await _sell_consigned(client, session, auth, lot)
+    sku = (await _state(session, auth, lot))["sku"]
+    cn = await _credit_note(client, auth, doc, sku, 2, 40.0)
+    await _receive_return(client, auth, cn, sku, lot, 2)
+
+    async def act():
+        r = await client.post(f"/docs/{consignment}/convert", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+    return act, {"5100": 0.0, "5101": 0.0}
+
+
+async def _landed_left(client, session, auth):
+    """An order's bill taken back after a sale and a return: the landed cost the sale expensed comes
+    back off cost of sales (void_landed_capitalisation)."""
+    from test_landed_cost_pools import _post
+    from test_landed_cost_structural import _counted_lot
+    from test_receipt_accounting import _return
+
+    lot, doc, _ = await _counted_lot(client, session, auth)
+    sale = await _sell(client, auth, (lot, 1))
+    r = await client.post(f"/docs/{sale}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [lot]})
+    assert r.status_code == 200, r.text
+    r = await _return(client, auth, doc, lot, 2)
+    assert r.status_code == 200, r.text
+
+    async def act():
+        r = await _post(client, auth, doc, "revert-to-draft")
+        assert r.status_code == 200, r.text
+    return act, {"5100": 0.34, "5101": 0.0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", [_cost_restated, _return_received, _cost_moved, _consigned_return_bought,
+                                  _landed_left], ids=lambda c: c.__name__.strip("_"))
+async def test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it(
+        session, client, auth, case):
+    from stock_books import assert_settled
+
+    act, books = await case(client, session, auth)
+    await _new_cogs(client, session, auth)
+    await act()
+    cid = auth["company_id"]
+    assert {code: await _account_net(session, cid, code) for code in books} == books
+    # No residue on the new account: nothing lands there but a cost of sales first recognized after the remap.
+    assert await _posted_gross(session, cid, "5101") == books["5101"]
+    await assert_settled(client, session, auth)
