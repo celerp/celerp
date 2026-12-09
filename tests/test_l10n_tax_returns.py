@@ -745,3 +745,74 @@ def test_tax_return_pages_without_a_session_go_to_sign_in():
         for path in (LIST, f"{LIST}/303/2026-1T"):
             r = c.get(path, follow_redirects=False)
             assert r.status_code == 302 and r.headers["location"] == "/login", (path, r.status_code, r.text)
+
+
+async def test_filed_return_is_corrected_through_the_step_each_refusal_names(client, session, zz_modules):
+    """A filed return is corrected by amendment, and every refusal on the way names a step that
+    works: tax that arrives after the filing is classified or excluded, a classification that
+    reaches no box is unmarked, and the amendment then records. Only a mark the filed figures
+    used stays; its refusal names the amendment."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Stray 12", 12, "sales", report_tags=["es_303_03"])])
+    vat, stray = c["VAT 12"]["id"], c["Stray 12"]["id"]
+    per = period("zzPH")
+    lines, amend = _path("2550Q", per, "lines"), _path("2550Q", per, "amend")
+
+    async def adjustment(memo: str) -> None:
+        ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+            "ts": day(), "memo": memo, "idempotency_token": uuid.uuid4().hex,
+            "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                        {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+
+    async def marked(action: str, row: dict, digest: str, **body):
+        return await post(client, auth, f"{lines}/{action}", {
+            "doc_id": row["doc_id"], "line_index": row["line_index"], "digest": digest, **body})
+
+    await _issued(client, auth, "invoice", [line(100.0, vat)], day())
+    await adjustment("Before filing")
+    ret = await _prepare(client, auth, "2550Q", per)
+    [used] = ret["unclassified"]
+    ok(await marked("classify", used, ret["digest"], code_id=vat))
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+
+    # The correction: the period is unlocked and tax with no document is posted into it.
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None}))
+    await adjustment("After filing")
+    ret = await _prepare(client, auth, "2550Q", per)
+    [late] = ret["unclassified"]
+    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+
+    # err_unclassified names Classify: it works, here with a code that reaches no box.
+    r = await marked("classify", late, ret["digest"], code_id=stray)
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(row["ref_id"], row["step"]) for row in ret["unboxed"]] == [("After filing", "unmark")]
+    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.no_box_step_unmark" in r.text, r.text
+
+    # The no-box refusal names Unmark: it works on a mark made after the filing.
+    r = await marked("unmark", late, ret["digest"])
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [row["ref_id"] for row in ret["unclassified"]] == ["After filing"]
+
+    # Unmark of a mark the filed figures used is refused, naming the amendment.
+    r = await marked("unmark", used, ret["digest"])
+    assert r.status_code == 422 and "tax_return.err_filed" in r.text, r.text
+
+    # err_unclassified names Exclude: it works, and the amendment the refusals named records.
+    r = await marked("exclude", late, ret["digest"], reason="Not VAT")
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 200 and r.json()["status"] == "amended", r.text
+    assert await _events(session, auth, "tax_return.filed") == [filed]
+
+    # The amendment used the exclusion, so it stays too.
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await marked("unmark", late, ret["digest"])
+    assert r.status_code == 422 and "tax_return.err_filed" in r.text, r.text
