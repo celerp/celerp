@@ -31,7 +31,7 @@ from celerp.services.units import (
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
-from ui.components.list_page import date_range_select, filter_field, filter_panel, list_page_header, list_selection_line, period_fields, select_field
+from ui.components.list_page import date_range_select, filter_field, filter_panel, list_footer, list_page_header, list_selection_line, period_fields, select_field
 from ui.security import not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
@@ -939,13 +939,14 @@ def _lists_content(state: dict[str, str], lists: list[dict], total_count: int,
     list_type = state.get("type", "")
     count = (t("documents.doc_type_count", lang, type=_list_type_label(list_type), count=total_count) if list_type
              else f"{t('page.lists', lang)}: {total_count}")
+    # The rows fill a tall window under their pinned header and footer, as on /docs.
     return Div(
-        _list_table(lists, lang=lang, period=_list_period("lists", state, date_from, date_to),
-                    list_type=list_type),
-        Div(Span(Span(count, cls="doc-summary-item"), id="lists-summary", cls="doc-summary"),
-            pagination(page, total_count, per_page, "/lists", _state_query(state, without=("per_page",))),
-            cls="list-footer"),
-        id="list-content",
+        Div(_list_table(lists, lang=lang, period=_list_period("lists", state, date_from, date_to),
+                        list_type=list_type), cls="table-scroll-wrap"),
+        list_footer(Span(count, cls="doc-summary-item"),
+                    pagination(page, total_count, per_page, "/lists", _state_query(state, without=("per_page",))),
+                    totals_id="lists-summary"),
+        id="list-content", data_list_fill="1",
     )
 
 

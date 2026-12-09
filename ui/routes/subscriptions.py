@@ -300,12 +300,13 @@ def _sub_status_cards(items: list[dict], state: dict) -> FT:
     return Div(status_cards(cards, base, active_status or None, currency=None, show_all_card=False), id="sub-status-cards")
 
 
-def _data_table(*parts, compact: bool = False) -> FT:
+def _data_table(*parts, compact: bool = False, sticky: bool = False) -> FT:
     """A data table in the scroll box every data table has, so a wide row scrolls inside it
     instead of pushing the page wider than the screen. ``compact`` tightens the cell padding
-    for a matrix with a column per month."""
+    for a matrix with a column per month; ``sticky`` keeps a list's column header at the top
+    of its rows (GEN-069)."""
     cls = "data-table data-table--compact" if compact else "data-table"
-    return Div(Table(*parts, cls=cls), cls="table-scroll-wrap")
+    return Div(Table(*parts, cls=cls + (" sticky-head" if sticky else "")), cls="table-scroll-wrap")
 
 
 def _doc_links(docs) -> list:
@@ -358,8 +359,9 @@ def _sub_table(subs: list[dict], state: dict, any_exist: bool) -> FT:
 
     return Div(
         _data_table(
-            Thead(Tr(Th(t("th.name")), Th(t("th.contact")), Th(t("th.frequency")), Th(t("th.next_due")), Th(t("th.status"), style="text-align:center"))),
+            Thead(Tr(Th(t("th.name")), Th(t("th.contact")), Th(t("th.frequency")), Th(t("th.next_due")), Th(t("th.status"), cls="cell--center"))),
             Tbody(*[_row(s) for s in subs]),
+            sticky=True,
         ),
         id="sub-table",
     )

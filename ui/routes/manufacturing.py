@@ -263,7 +263,7 @@ def _demand_table(lines: list[dict], kept_key: str = "", can_create: bool = Fals
             filter_th(t("th.status"), 8, center=True),
         )),
         Tbody(*[_demand_row(l) for l in lines]),
-        cls="data-table", id="mfg-table", **operation_key_attrs(kept_key),
+        cls="data-table sticky-head", id="mfg-table", **operation_key_attrs(kept_key),
     )
 
 
@@ -331,7 +331,7 @@ def _order_table(orders: list[dict], deleted: dict[str, dict], today: str = "", 
             Th(t("manufacturing.th_source_order")), Th(t("manufacturing.run_sheet"), cls="cell--actions"),
         )),
         Tbody(*[_order_row(o, deleted, today) for o in _sched_sort(orders)]),
-        cls="data-table",
+        cls="data-table sticky-head",
         id="mfg-table",
         **operation_key_attrs(kept_key),
     )

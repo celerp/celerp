@@ -41,7 +41,10 @@ def _fill_box(html: str):
     boxes = soup.select("[data-list-fill]")
     assert len(boxes) == 1, f"{len(boxes)} [data-list-fill] boxes"
     box = boxes[0]
-    assert box.select_one(".table-scroll-wrap") is not None, "no table in the box"
+    wrap = box.select_one(".table-scroll-wrap")
+    assert wrap is not None, "no table in the box"
+    # A table's column header stays at the top of its scrolling rows.
+    assert all("sticky-head" in tbl.get("class", []) for tbl in wrap.select("table.data-table")[:1])
     footer = box.select_one(".list-footer")
     assert footer is not None, "no footer in the box"
     assert footer.select_one(".list-footer-selected") is not None
@@ -124,3 +127,18 @@ async def test_planning_board_fills_the_window_with_a_footer_count(client, ui):
         r = await c.get("/manufacturing/to-make-search?q=x")
         oob = BeautifulSoup(r.text, "html.parser").select_one("#mfg-count")
         assert oob is not None and oob.get("hx-swap-oob") == "true"
+
+
+@pytest.mark.asyncio
+async def test_lists_fill_the_window_with_their_footer(client, ui):
+    tok = await register_admin(client)
+    r = await client.post("/lists", json={"list_type": "quotation", "contact_name": "Ann",
+                                          "line_items": [{"name": "Ring", "quantity": 1, "unit_price": 9.0, "line_total": 9.0}]},
+                          headers=_h(tok))
+    assert r.status_code == 200, r.text
+    async with ui(tok) as c:
+        r = await c.get("/lists?type=quotation&status=draft")
+        assert r.status_code == 200
+        box, footer = _fill_box(r.text)
+        assert box.get("id") == "list-content" and box.select_one("#list-table") is not None
+        assert footer.select_one("#lists-summary") is not None
