@@ -500,6 +500,41 @@ async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_retu
     await assert_settled(client, session, auth)
 
 
+async def test_an_undone_costed_receipt_leaves_a_later_zero_cost_receipt_at_zero(client, session, auth):
+    sku = f"RES-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 1, 10.0)
+    inv = await _invoice(client, auth, [(lot, sku, 1)])
+    [sold] = (await _ship(client, auth, inv, lot))["fulfilled"]
+    first = await _unlinked_cn(client, auth, sku, 1)
+    r = await _return(client, auth, first, sku, 1)
+    assert r.status_code == 200, r.text
+    assert await _net(session, auth, "5100") == 0.0
+    # The unit sold is back, so a second note on no invoice takes one in as stock at no cost,
+    # giving back no cost of sales; the sale still cannot be un-shipped over the unit back.
+    second = await _unlinked_cn(client, auth, sku, 1)
+    r = await _return(client, auth, second, sku, 1)
+    assert r.status_code == 200, r.text
+    [later] = [got["item_id"] for got in r.json()["received_items"]]
+    assert float((await _state(session, auth, later))["cost_total"]) == 0.0
+    assert (await _state(session, auth, later))["status"] == "available"
+    assert await _net(session, auth, "5100") == 0.0
+    body = {"line_entity_ids": [sold]}
+    assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
+    await session.rollback()
+    # Undoing the costed receipt books its cost of sales again. The later receipt now fills the
+    # room at no cost: the sale's cost stays on the books (an under-credit, never an
+    # over-credit), and the sale still cannot be un-shipped over the unit that came back.
+    u = await client.delete(f"/docs/{first}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await session.rollback()
+    assert await _net(session, auth, "5100") == 10.0
+    assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
+    await session.rollback()
+    session.expire_all()
+    assert (await _state(session, auth, sold))["status"] == "sold"
+    assert (await _state(session, auth, later))["status"] == "available"
+    await assert_settled(client, session, auth)
+
 
 # reserve-lines names a line by its bound lot only; revert-lines takes any lot the line shipped.
 @pytest.mark.parametrize("named,unship", [("bound-lot", "revert-lines"), ("sibling-lot", "revert-lines"),
