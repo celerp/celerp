@@ -729,13 +729,16 @@ def allocate_pro_rata(amount: _MoneyInput, weights: list[Decimal], currency: str
     the parts with the largest remainders, the earlier part first on a tie (largest
     remainder): 1.00 over three equal parts is 0.34 / 0.33 / 0.33. The shares always sum to
     the rounded amount exactly. A part of weight 0 takes nothing; a negative amount splits
-    as its opposite does, negated. Weights must not be negative and not all 0.
+    as its opposite does, negated. Weights that are negative or all 0 have no proportion to split
+    by and are refused by name (ValueError), a caller's mistake.
     """
+    weights = [to_decimal(w) for w in weights]
+    weight_sum = sum(weights, Decimal(0))
+    if weights and (weight_sum <= 0 or min(weights) < 0):
+        raise ValueError(f"no split over weights {[figure_text(w) for w in weights]}: negative or all 0")
     total = round_money(amount, currency)
     if total < 0:
         return [-share for share in allocate_pro_rata(-total, weights, currency)]
-    weights = [to_decimal(w) for w in weights]
-    weight_sum = sum(weights, Decimal(0))
     quant = Decimal(10) ** -currency_dp(currency)
     units = int(total / quant)
     exact = [units * w / weight_sum for w in weights]
@@ -814,7 +817,8 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
     it would, given the pins so far; a pin past its part's booked value joins the rest. When the
     pins exceed the running total, it is split over the pins. Parts booked the other way (a
     negative booked value, a discount account a sale debited) give their share the other way,
-    from the running total alone (_sided_shares)."""
+    from the running total alone (_sided_shares). A take back (a negative amount) past what a scope
+    booked forward has given is refused by name (ValueError): it would carry parts below nothing."""
     parts = [Booked(None if p.booked is None else to_decimal(p.booked), to_decimal(p.whole), to_decimal(p.given),
                     to_decimal(p.had), p.scope, to_decimal(p.pinned)) for p in parts]
     if not isinstance(take, (Mapping, str, Decimal, int, float)) and take is not None:
@@ -829,6 +833,9 @@ def booked_shares(parts: Sequence[Booked], take: Sequence[_MoneyInput] | Mapping
         mine = [i for i, p in enumerate(parts) if p.scope == scope]
         if not mine:
             raise ValueError(f"no part in scope {scope!r}")
+        given = money_total(parts[i].given for i in mine)
+        if to_decimal(amount) < 0 <= money_total(parts[i].booked or 0 for i in mine) and given + to_decimal(amount) < 0:
+            raise ValueError(f"a take back of {figure_text(amount)} is past the {figure_text(given)} given in scope {scope!r}")
         for i, share in zip(mine, _amount_shares([parts[i] for i in mine], round_money(amount, currency), currency)):
             out[i] = share
     return out
