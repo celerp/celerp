@@ -1806,9 +1806,9 @@ def test_fx_revaluation_adjusts_exact_lines(tmp_path):
     books = build.simulate(transfers=False)
     on = date(2024, 12, 31)
     books.post(on, "Currency Revaluation", [build.Posting("091", Decimal("-37.21"), "Unrealised currency loss"),
-                                            build.Posting("499", Decimal("37.21"), "Unrealised currency loss")])
+                                            build.Posting("497", Decimal("37.21"), "Unrealised currency loss")])
     book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
-    assert _adjustments(book) == {on: [("091", Decimal("-37.21")), ("499", Decimal("37.21"))]}
+    assert _adjustments(book) == {on: [("091", Decimal("-37.21")), ("497", Decimal("37.21"))]}
 
 
 def _without_record(payload: dict, resource: str, missed) -> dict:
@@ -1951,10 +1951,89 @@ def test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carri
         payload = _without_record(payload, "Prepayments", is_missed)
     account = "610 Accounts Receivable" if sales else "800 Accounts Payable"
     refused = _refused(tmp_path, payload)
+    assert _control_difference(refused, on, account) == -amount + (gain if sales and revalued else 0), refused
+
+
+def _open_foreign_bill(books: build.Books, on: date) -> None:
+    """A supplier's bill in a foreign currency, still unpaid on *on*: the payable account then
+    holds a foreign balance that day, as the receivable account does."""
+    issued = on - timedelta(days=10)
+    books.issue(build.Document("BILL-USD", "Bill", build.SUPPLIERS[0][0], "USD", issued, issued + timedelta(days=30),
+                               [build.Line(None, "Imported timber", Decimal(1), Decimal("400.00"), "429", "No VAT",
+                                           "North", "Alpha")], reference="SUSD"))
+
+
+def _prepayments_missed(books: build.Books, on: date, amount: Decimal, *sides: bool) -> dict:
+    """The snapshot of *books* after a prepayment of *amount* on each of *sides* (a customer's
+    when true, a supplier's when not), read without any of them in either of Xero's lists."""
+    for sales in sides:
+        books.prepay("Keystone Imports Inc" if sales else build.SUPPLIERS[0][0], sales, amount,
+                     on - timedelta(days=3), "090")
+    payload = build.snapshot(books)
+    for sales in sides:
+        kind = ("RECEIVE" if sales else "SPEND") + "-PREPAYMENT"
+        is_missed = lambda r: r["Type"] == kind and Decimal(str(r["Total"])) == amount  # noqa: E731
+        payload = _without_record(_without_record(payload, "BankTransactions", is_missed), "Prepayments", is_missed)
+    return payload
+
+
+def _control_difference(refused: str, on: date, account: str) -> Decimal:
     found = re.search(rf"on {on.isoformat()} .* shows {account} at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused)
     assert found, refused
     xero, read = map(Decimal, found.groups())
-    assert xero - read == -amount + (gain if sales and revalued else 0), refused
+    return xero - read
+
+
+def test_xero_supplier_prepayment_missing_from_the_read_is_refused_beside_a_revaluation(tmp_path):
+    """A supplier's prepayment the read missed, with the payable account holding a foreign balance
+    on a day the receivables are revalued: the payable account moves by the prepayment, which no
+    currency gains line carries, so the read is refused naming one of the two accounts and what
+    it differs by: the prepayment, or the revaluation the prepayment keeps from being carried."""
+    amount, gain = Decimal("55.55"), Decimal("12.40")
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    _open_foreign_bill(books, on)
+    books.post(on, "Currency Revaluation", [build.Posting("610", gain, "Unrealised currency gain"),
+                                            build.Posting("499", -gain, "Unrealised currency gain")])
+    refused = _refused(tmp_path, _prepayments_missed(books, on, amount, False))
+    assert _control_difference(refused, on, "(?:610 Accounts Receivable|800 Accounts Payable)") in (gain, -amount), refused
+
+
+def test_xero_prepayments_missing_on_both_sides_are_refused_without_a_revaluation(tmp_path):
+    """A customer's and a supplier's prepayment of the same amount, both missed by the read, move
+    the receivable and the payable account by equal and opposite amounts. Both accounts hold
+    foreign balances, but no currency gains account moved that day, so nothing was revalued and
+    the read is refused naming the first of them."""
+    amount = Decimal("55.55")
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    _open_foreign_bill(books, on)
+    refused = _refused(tmp_path, _prepayments_missed(books, on, amount, True, False))
+    assert _control_difference(refused, on, "610 Accounts Receivable") == -amount, refused
+
+
+@pytest.mark.parametrize("beside", ["bank-revaluation", "payables-revalued-the-other-way"])
+def test_xero_revaluation_of_receivables_is_adjusted_beside_another_revaluation(tmp_path, beside):
+    """The day's revaluation of the receivables is carried by the adjustment whatever else Xero
+    revalued that day: a foreign bank account, which Xero revalues against its Bank Revaluations
+    account, or the payables, which move the other way against the same currency gains account."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    if beside == "bank-revaluation":
+        books.post(on, "Currency Revaluation", [build.Posting("610", Decimal("12.40"), "Unrealised currency gain"),
+                                                build.Posting("499", Decimal("-12.40"), "Unrealised currency gain")])
+        books.post(on, "Currency Revaluation", [build.Posting("091", Decimal("-37.21"), "Unrealised currency loss"),
+                                                build.Posting("497", Decimal("37.21"), "Unrealised currency loss")])
+        carried = [("091", Decimal("-37.21")), ("497", Decimal("37.21")), ("499", Decimal("-12.40")),
+                   ("610", Decimal("12.40"))]
+    else:
+        _open_foreign_bill(books, on)
+        books.post(on, "Currency Revaluation", [build.Posting("610", Decimal("12.40"), "Unrealised currency gain"),
+                                                build.Posting("800", Decimal("-9.10"), "Unrealised currency loss"),
+                                                build.Posting("499", Decimal("-3.30"), "Unrealised currency gain")])
+        carried = [("499", Decimal("-3.30")), ("610", Decimal("12.40")), ("800", Decimal("-9.10"))]
+    assert _adjustments(read_xero(_artifacts(tmp_path, build.snapshot(books))))[on] == carried
 
 
 def test_transfers_reconcile_by_adjustment(tmp_path, books):

@@ -42,6 +42,7 @@ CHART = [
     ("430", "Entertainment", "Overhead", "No VAT"),
     ("469", "Rent", "Overhead", "20% (VAT on Expenses)"),
     ("477", "Wages and Salaries", "Overhead", "No VAT"),
+    ("497", "Bank Revaluations", "Overhead", "No VAT"),
     ("498", "Loss on Disposal", "Overhead", "No VAT"),
     ("499", "Realised Currency Gains", "Overhead", "No VAT"),
     ("610", "Accounts Receivable", "Accounts Receivable", "No VAT"),
@@ -433,7 +434,7 @@ ACCOUNT_TYPES = {"Bank": "BANK", "Revenue": "REVENUE", "Direct Costs": "DIRECTCO
                  "Fixed Asset": "FIXED", "Accounts Payable": "CURRLIAB", "VAT": "CURRLIAB",
                  "Current Liability": "CURRLIAB", "Retained Earnings": "EQUITY", "Equity": "EQUITY"}
 SYSTEM_ACCOUNTS = {"610": "DEBTORS", "800": "CREDITORS", "820": "GST", "960": "RETAINEDEARNINGS",
-                   "499": "REALISEDCURRENCYGAIN"}
+                   "497": "BANKCURRENCYGAIN", "499": "REALISEDCURRENCYGAIN"}
 TAX_TYPES = {"20% (VAT on Income)": ("OUTPUT2", Decimal(20)), "20% (VAT on Expenses)": ("INPUT2", Decimal(20)),
              "20% (VAT on Capital Purchases)": ("CAPEXINPUT2", Decimal(20)),
              "Zero Rated Income": ("ZERORATEDOUTPUT", ZERO), "No VAT": ("NONE", ZERO)}

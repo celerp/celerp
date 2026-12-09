@@ -598,18 +598,16 @@ REFUND_SALES = {"AROVERPAYMENTPAYMENT": True, "ARPREPAYMENTPAYMENT": True,
                 "APOVERPAYMENTPAYMENT": False, "APPREPAYMENTPAYMENT": False}
 
 
-def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> list[tuple[date, str, Decimal]]:
-    """What a refund left to the trial balance moves there, dated: the bank account and the
-    receivable or payable account, each by the payment's amount at the payment's own rate. The
-    adjustment may carry exactly this on those accounts (_check_controls); what the overpayment's
-    or prepayment's own rate adds is a currency gain."""
+def _left_refund(book: Book, row: _Row) -> tuple[date, str, Decimal]:
+    """What a refund left to the trial balance moves on the receivable or payable account, dated:
+    the payment's amount at the payment's own rate. The adjustment may carry exactly this there
+    (_check_controls); what the overpayment's or prepayment's own rate adds is a currency gain."""
     sign = -1 if REFUND_SALES[row.enum("PaymentType", REFUND_SALES)] else 1
     amount = row.amount("Amount")
     if row.get("CurrencyRate") is not None:
         amount = row.base(amount, "", book.base)
     party = book.party_account("invoice" if sign < 0 else "bill")
-    on = row.date("Date")
-    return [(on, _code(accounts, row.child("Account")), sign * amount), (on, party, -sign * amount)]
+    return row.date("Date"), party, -sign * amount
 
 
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
@@ -632,7 +630,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
         if field in CREDIT_FIELDS:
             credit = _credit(book, credits, row, field)
             if credit is None:
-                left += _left_refund(book, accounts, row)
+                left.append(_left_refund(book, row))
                 continue
             sales, refund, currency, contact, number = (credit.sales, True, credit.currency, credit.contact,
                                                         credit.row.text("Reference"))
@@ -928,23 +926,26 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     carries no contact, so it may move a receivable or payable account only by what Xero keeps
     there but does not list, and by no more than that amount: the refunds of overpayments or
     prepayments Xero would not share (*explained*, _left_refund), and a revaluation of foreign
-    balances. A revaluation moves only accounts that hold a foreign balance that day, against a
-    currency gains account (*gains*) or a bank account, so the day's lines on those accounts and
-    the receivable and payable accounts balance among themselves. Any other difference there is a
-    record the read missed, one added or changed in Xero while the list was read: the read is
-    refused naming the account, so no customer or supplier is left owing less than Xero says,
-    unseen."""
+    balances. A revaluation moves only accounts that hold a foreign balance that day, and only
+    against a currency gains account (*gains*): what those accounts move by beyond the refunds
+    is, in total, exactly what the day's lines on the gains accounts carry. No
+    bank account takes part: a bank account is revalued against an account of its own, and a
+    record the read missed moves one too. Any other difference is such a record, one added or
+    changed in Xero while the list was read: the read is refused naming the account, so no
+    customer or supplier is left owing less than Xero says, unseen. With two accounts holding
+    foreign balances, the total is tied to the gains lines and the split between them is not:
+    that needs the day's rate, which Xero does not state."""
     moved: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for ln in lines:
         moved[ln.account] += ln.amount
     for account, amount in explained.items():
         moved[account] -= amount
     control = book.controlled("receivable", "payable")
-    revalued = any(moved[a] for a in gains) and not sum(
-        (moved[a] for a in control | gains | book.controlled("bank")), ZERO)
+    foreign = {a for a in control if moved[a] and _holds_foreign(book, a, on)}
+    revalued = any(moved[a] for a in gains) and not sum((moved[a] for a in foreign | gains), ZERO)
     payable = book.controlled("payable")
-    for account in sorted(control):
-        if moved[account] and not (revalued and _holds_foreign(book, account, on)):
+    for account in sorted(control, key=lambda a: (a in foreign, a)):
+        if moved[account] and not (revalued and account in foreign):
             side = -1 if account in payable else 1
             raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
                               xero=side * stated[account], read=side * running[account]))
