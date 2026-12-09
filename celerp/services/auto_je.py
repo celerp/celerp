@@ -3067,7 +3067,9 @@ async def create_for_receipt_undone(
     taken off the lot) per receipt undone. No more moves off an account than the receipt entries left booked on
     it, so receipts no entry booked move nothing and an undo already accounted for posts nothing.
     Each move copies the fund the line posted with (rule V, _posted_line_funds) and comes off
-    what that fund still holds on the lot's account.
+    what that fund still holds on the lot's account. A line's role goes on the account the bill's
+    standing entry booked that role on (rule V), whatever the role maps to today; only a role that
+    entry never booked (its receipts covered the line whole) takes the account it maps to now.
     """
     settings = await current_settings(session, company_id)
     booked: dict[tuple[str, str | None], _Dec] = {}
@@ -3076,14 +3078,20 @@ async def create_for_receipt_undone(
             booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount))
     line_fund = await _posted_line_funds(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
+    standing = [e for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
+                if suffix.split(":")[0] in ("fin", "bill") and (row.state or {}).get("status") == "posted"
+                for e in row.state.get("entries") or []]
     credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
+    acc: dict = {}
     for code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
-        account = (await resolve(session, company_id, target) if isinstance(target, AccountRole)
-                   else target[0] if isinstance(target, tuple) else target)
+        if isinstance(target, AccountRole) and target not in acc:
+            booked_on = {e["account"] for e in standing if line_has_role(settings, e, target)}
+            acc[target] = booked_on.pop() if len(booked_on) == 1 else await resolve(session, company_id, target)
+        account = acc[target] if isinstance(target, AccountRole) else target[0] if isinstance(target, tuple) else target
         # Only a line the bill books as lot value left the goods on the lot's account.
-        line = _bill_debit_line({target: account} if isinstance(target, AccountRole) else {}, target, 0.0)
+        line = _bill_debit_line(acc, target, 0.0)
         if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES:
             continue
         cell = (code, line_fund.get(index + 1))
@@ -3095,7 +3103,6 @@ async def create_for_receipt_undone(
         debits[target, cell[1]] = money_total((debits.get((target, cell[1]), _Dec(0)), amount))
     if not credits:
         return
-    acc = await resolve_many(session, company_id, [t for t, _ in debits if isinstance(t, AccountRole)])
     await _emit_auto_posted_je(
         session,
         company_id=company_id,

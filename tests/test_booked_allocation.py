@@ -1196,6 +1196,33 @@ async def test_a_receipt_undo_takes_the_goods_off_the_lot_account_in_the_fund_th
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("moved", [False, True])
+async def test_a_receipt_undone_after_the_purchase_account_moved_puts_its_goods_where_the_bill_booked_its_line(
+        client, session, auth, moved):
+    """A lot on its own inventory account takes in 1 of 2 at 10.00 before the order is finalized
+    into its bill, which books the other 10.00 on purchased inventory (1130-P). Purchased
+    inventory then moves to a new account (or stays) and the receipt is undone: its 10.00 joins
+    the bill's line on 1130-P, the account the bill booked it on, never the new one, and reverting
+    the bill then leaves nothing."""
+    from test_landed_cost_pools import _doc, _finalize, _receive
+    from test_posting_roles_lots import _new_inventory_account, _remap
+    await _on_account(client, session, auth, "1134")
+    lot = await _lot(client, auth, f"BAN1-{uuid.uuid4().hex[:6]}", 3, 30.0)
+    doc = await _doc(client, auth, "purchase_order", [{"item_id": lot, "name": "Lot", "quantity": 2, "unit_price": 10.0}])
+    line = {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 1}
+    assert (await _receive(client, auth, doc, line)).status_code == 200
+    await _finalize(client, auth, doc)
+    if moved:
+        await _remap(session, auth, await _new_inventory_account(client, auth, "1137"), "inventory_purchased")
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _doc_cells(session, auth, doc) == {("1130-P", None): 20, ("2110", None): -20}
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert await _doc_cells(session, auth, doc) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", [False, True])
 async def test_a_receipt_undone_after_the_purchase_account_moved_and_its_bill_reverted_leaves_nothing(
         client, session, auth, moved):
     """A lot on its own inventory account takes in 2 at 10.00 from an order finalized into its
