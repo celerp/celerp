@@ -9622,7 +9622,7 @@
   "tax_return.err_stale": "Los importes cambiaron después de preparar esta declaración. Revíselos y vuelva a prepararla.",
   "tax_return.err_reason": "Introduzca un motivo de entre 1 y {limit} caracteres.",
   "tax_return.err_nothing_filed": "No se ha presentado nada para este período, por lo que no hay nada que rectificar. Use Marcar como presentada para presentarla.",
-  "tax_return.err_filed": "Esta línea forma parte de las cifras presentadas en la declaración {type} del período {period}, por lo que su marca se mantiene. Para corregir las cifras presentadas, rectifique la declaración.",
+  "tax_return.err_marked": "La línea {line} de {ref} ya está clasificada o excluida. Para cambiarla, quite primero la marca y después vuelva a clasificarla o excluirla.",
   "tax_return.err_doc": "Celerp no encontró este documento en esta empresa.",
   "tax_return.err_line": "La línea {line} de {ref} no es una línea sin clasificar de esta declaración.",
   "tax_return.err_not_marked": "La línea {line} de {ref} no tiene clasificación ni exclusión que se pueda deshacer.",

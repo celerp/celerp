@@ -9654,7 +9654,7 @@
   "tax_return.err_stale": "The figures changed after this return was prepared. Review them and prepare again.",
   "tax_return.err_reason": "Give a reason of 1 to {limit} characters.",
   "tax_return.err_nothing_filed": "Nothing is filed for this period, so there is nothing to amend. Use Mark filed to file it.",
-  "tax_return.err_filed": "This line is part of the figures filed in the {type} return for {period}, so its mark stays. To correct the filed figures, amend the return.",
+  "tax_return.err_marked": "Line {line} of {ref} is already classified or excluded. To change it, unmark it first, then classify or exclude it again.",
   "tax_return.err_doc": "Celerp couldn't find this document in this company.",
   "tax_return.err_line": "Line {line} of {ref} is not an unclassified line of this return.",
   "tax_return.err_not_marked": "Line {line} of {ref} has no classification or exclusion to undo.",

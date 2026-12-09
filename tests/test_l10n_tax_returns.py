@@ -864,6 +864,45 @@ async def test_line_misclassified_before_filing_is_moved_to_its_box_by_amendment
     assert await _events(session, auth, "tax_return.filed") == [filed]
 
 
+async def test_filed_return_page_moves_a_classified_line_to_another_box(client, session, zz_modules):
+    """On the page of a filed return the lines of a box are ticked and unmarked, classified
+    again with the right code and amended."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Exempt", 12, "sales", report_tags=["ph_exempt"])])
+    per = period("zzPH")
+    page = f"/reports/tax-returns/2550Q/{per}"
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    [row] = (await _prepare(client, auth, "2550Q", per))["unclassified"]
+    picked = f"{row['doc_id']}|{row['line_index']}"
+
+    async def marked(action: str, shown, **fields):
+        r = await ui(auth, "POST", f"{page}/lines/{action}", data={"digest": _digest(shown), "selected": [picked], **fields})
+        assert r.status_code == 200 and 'class="error-banner"' not in r.text, r.text
+        return r
+
+    shown = await marked("classify", await ui(auth, "POST", f"{page}/prepare"), code_id=c["VAT 12"]["id"])
+    filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(await ui(auth, "POST", f"{page}/prepare"))})
+    assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
+
+    # The box's lines carry the tick and the Unmark that takes the classification off.
+    opened = await ui(auth, "GET", page, params={"box": "31A"})
+    lines = opened.text.split('id="tax-return-box-table"')[1].split("</table>")[0]
+    assert f'value="{picked}"' in lines and "Adjustment" in lines, lines
+    assert 'id="bulkbar-tax-return-box"' in opened.text, opened.text
+    shown = await marked("unmark", opened)
+    assert "Next: classify or exclude every unclassified line, then Amend" in shown.text, shown.text
+    await marked("classify", shown, code_id=c["Exempt"]["id"])
+    shown = await ui(auth, "POST", f"{page}/prepare")
+    amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(shown), "reason": "Wrong box"})
+    assert amended.status_code == 200 and 'class="error-banner"' not in amended.text, amended.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert (ret["status"], _box(ret, "31A")[1], _box(ret, "32A")[1]) == ("amended", 0.0, 5.0)
+
+
 _LINE_STATES = ("unclassified", "classified", "excluded")
 _RETURN_STATES = ("prepared", "filed", "amended", "rejected")
 # What a mark action answers on a line in each state: None when it is recorded, else the refusal

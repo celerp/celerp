@@ -147,9 +147,11 @@ def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
                     {2, 3})]
     if box:
         parts += [H3(t("tax_return.box_lines", box=box["box"], label=box["label"])),
-                  _table([t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")],
-                         [[_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
-                           format_value(r["tax"], "money", cur)] for r in box["lines"]], {2, 3})]
+                  _unmark_bar(ret, "tax-return-box"),
+                  _lines_table("tax-return-box", box["lines"],
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
+                                          format_value(r["tax"], "money", cur)],
+                               [t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")], {2, 3})]
     return Div(*parts)
 
 
@@ -176,13 +178,24 @@ def _lines_table(table_id: str, rows: list[dict], cells, head: list, numeric: se
         cls="data-table", id=f"{table_id}-table"), cls="table-scroll-wrap", id=table_id)
 
 
+def _digest_field(ret: dict) -> FT:
+    return Input(type="hidden", name="digest", value=ret.get("digest") or "", cls="bulk-field")
+
+
+def _unmark_bar(ret: dict, table_id: str) -> FT:
+    """The bulk toolbar that takes the classification or exclusion off the ticked lines of ``table_id``."""
+    return bulk_toolbar(table_id, [{
+        "value": "unmark", "label": t("tax_return.btn_unmark"), "method": "post",
+        "url": f"{_return_path(ret['type'], ret['period'])}/lines/unmark", "target": "#tax-return",
+        "swap": "outerHTML"}], [_digest_field(ret)])
+
+
 def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
     path = _return_path(ret["type"], ret["period"])
-    digest = Input(type="hidden", name="digest", value=ret.get("digest") or "", cls="bulk-field")
     head = [t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")]
     parts = [H3(t("tax_return.unclassified_title"))]
     if ret["unclassified"]:
-        fields = [digest,
+        fields = [_digest_field(ret),
                   searchable_select("code_id", [(c["id"], c.get("name") or c["id"]) for c in codes],
                                     placeholder=t("th.code"), aria_label=t("th.code"), cls_extra="bulk-field"),
                   Input(type="text", name="reason", maxlength="500", placeholder=t("label.reason"),
@@ -197,17 +210,15 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
                                           format_value(r["tax"], "money", cur)], head, {2, 3})]
     else:
         parts.append(P(t("tax_return.all_classified"), cls="text-muted"))
-    unmark = [{"value": "unmark", "label": t("tax_return.btn_unmark"), "method": "post",
-               "url": f"{path}/lines/unmark", "target": "#tax-return", "swap": "outerHTML"}]
     if ret["excluded"]:
         parts += [H3(t("tax_return.excluded_title")),
-                  bulk_toolbar("tax-return-excluded", unmark, [digest]),
+                  _unmark_bar(ret, "tax-return-excluded"),
                   _lines_table("tax-return-excluded", ret["excluded"],
                                lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
                                [t("th.document"), t("th.line"), t("label.reason")], set())]
     if ret["unboxed"]:
         parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint"), cls="text-muted"),
-                  bulk_toolbar("tax-return-no-box", unmark, [digest]),
+                  _unmark_bar(ret, "tax-return-no-box"),
                   _lines_table("tax-return-no-box", ret["unboxed"],
                                lambda r: [_doc_link(r), _line_label(r), format_value(r["tax"], "money", cur),
                                           t(f"tax_return.no_box_step_{r['step']}", start=ret["start"],

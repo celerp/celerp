@@ -9622,7 +9622,7 @@
   "tax_return.err_stale": "Die Beträge haben sich nach der Vorbereitung dieser Steuererklärung geändert. Prüfen Sie sie und bereiten Sie die Erklärung erneut vor.",
   "tax_return.err_reason": "Geben Sie eine Begründung mit 1 bis {limit} Zeichen ein.",
   "tax_return.err_nothing_filed": "Für diesen Zeitraum wurde nichts eingereicht; es gibt daher nichts zu berichtigen. Verwenden Sie Als eingereicht markieren, um sie einzureichen.",
-  "tax_return.err_filed": "Diese Position gehört zu den eingereichten Zahlen der Steuererklärung {type} für {period}, daher bleibt ihre Zuordnung bestehen. Um die eingereichten Zahlen zu korrigieren, berichtigen Sie die Steuererklärung.",
+  "tax_return.err_marked": "Position {line} in {ref} ist bereits klassifiziert oder ausgeschlossen. Um das zu ändern, heben Sie zuerst die Markierung auf und klassifizieren Sie die Position dann erneut oder schließen Sie sie aus.",
   "tax_return.err_doc": "Celerp konnte dieses Dokument in diesem Unternehmen nicht finden.",
   "tax_return.err_line": "Position {line} in {ref} ist keine unklassifizierte Position dieser Steuererklärung.",
   "tax_return.err_not_marked": "Für Position {line} in {ref} gibt es keine Zuordnung oder keinen Ausschluss, der rückgängig gemacht werden könnte.",

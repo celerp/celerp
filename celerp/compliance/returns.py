@@ -754,8 +754,9 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
                digest: str, code_id: str | None = None, reason: str | None = None) -> dict:
     """Classify, exclude or unmark one line of the return (``action``); the document stays as it is.
     A line of tax a journal moved with no document (an entry row) is marked by its record id.
-    On a submitted return a mark its newest submission used stays (422) unless its tax reaches
-    no box; every other line is marked as before, and an amendment then records the figures."""
+    A marked line is unmarked before it is marked again (422 naming the step). A submitted
+    return is marked the same way: its submissions keep the figures and marks they recorded,
+    and an amendment then records the new ones."""
     ret = await resolve(session, company, rtype, period)
     figures = await _compute(session, company.id, ret)
     found = await session.get(Projection, {"company_id": company.id, "entity_id": doc_id})
@@ -766,17 +767,20 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
     marked = key in (ret.stored.get("marks") or {})
     if doc is None and line is None and not marked:
         refuse(404, "err_doc")
-    ref = (doc or {}).get("ref_id") or (line or {}).get("ref_id") or doc_id
+    listed = (*figures["unclassified"], *figures["excluded"], *figures["unboxed"],
+              *(row for box in figures["boxes"] for row in box["lines"]))
+    ref = (doc or {}).get("ref_id") or next((row["ref_id"] for row in listed if row["doc_id"] == doc_id
+                                             and row["line_index"] == line_index and row["ref_id"]), doc_id)
     if action == "unmark":
-        unboxed = any(row["doc_id"] == doc_id and row["line_index"] == line_index for row in figures["unboxed"])
-        if not marked and unboxed:
+        if not marked and any(row["doc_id"] == doc_id and row["line_index"] == line_index
+                              for row in figures["unboxed"]):
             raise HTTPException(status_code=422, detail=_no_box(ret, [str(ref)], "credit"))
-        if not unboxed and key in _submission(ret.stored).get("marks", ()):
-            refuse(422, "err_filed", type=rtype, period=period)
         if not marked:
             refuse(422, "err_not_marked", line=line_index + 1, ref=ref)
         data: dict = {}
     else:
+        if marked:
+            refuse(422, "err_marked", line=line_index + 1, ref=ref)
         if line is None:
             refuse(422, "err_line", line=line_index + 1, ref=ref)
         data = {"reason": _reason(reason)} if action == "exclude" else _classified(ret, doc or {
