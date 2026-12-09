@@ -32,7 +32,8 @@ async def _states(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
 
 async def marks(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
     """Every record of *platform* a person marked, as {record id: {"live": the marks that
-    count, oldest first, "latest": the latest mark while it counts, else None}}. A mark counts
+    count, oldest first, "latest": the latest mark while it counts, else None, "newest": the
+    place among the record's marks of the newest one that counts, else None}}. A mark counts
     while the hand entry it names stays posted, or when it names none."""
     from celerp.services.ledger_rows import journal_rows
 
@@ -41,9 +42,11 @@ async def marks(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
     posted = {je for je, _, _ in await journal_rows(session, cid, entry_ids=named)} if named else set()
     out = {}
     for rid, s in states.items():
-        live = [m for m in s.get("marks", []) if m.get("je_id") is None or m["je_id"] in posted]
-        latest = s["marks"][-1] if s.get("marks") else None
-        out[rid] = {"live": live, "latest": latest if latest in live else None}
+        made = s.get("marks", [])
+        counting = [i for i, m in enumerate(made) if m.get("je_id") is None or m["je_id"] in posted]
+        newest = counting[-1] if counting else None
+        out[rid] = {"live": [made[i] for i in counting], "newest": newest,
+                    "latest": made[-1] if newest == len(made) - 1 else None}
     return out
 
 
@@ -69,7 +72,9 @@ async def mark(session, cid: uuid.UUID, platform: str, record_id: str, *, je_id:
 
 
 async def unmark(session, cid: uuid.UUID, platform: str, record_id: str) -> None:
-    """The mark's own Undo: take back the latest mark on the record while it counts (one whose
-    hand entry was voided counts for nothing already). The caller commits."""
-    if (await marks(session, cid, platform)).get(record_id, {}).get("latest") is not None:
-        await _emit(session, cid, platform, record_id, "sys.reconciled_mark.unmarked", {})
+    """The mark's own Undo: take back the newest mark on the record that counts (one whose
+    hand entry was voided counts for nothing already), so every mark a person made can be
+    taken back. The caller commits."""
+    newest = (await marks(session, cid, platform)).get(record_id, {}).get("newest")
+    if newest is not None:
+        await _emit(session, cid, platform, record_id, "sys.reconciled_mark.unmarked", {"mark": newest})

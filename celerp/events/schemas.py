@@ -1483,9 +1483,11 @@ class SysReconciledMarkMarked(BaseModel):
 
 
 class SysReconciledMarkUnmarked(BaseModel):
-    # The mark's own Undo (reconciled_marks.unmark) took back the latest mark.
+    # The mark's own Undo (reconciled_marks.unmark) took back one mark: the newest that
+    # counted then, by its place among the record's marks (0 for the oldest).
     platform: str
     record_id: str
+    mark: int
 
 
 class SysOlderStockPlaced(BaseModel):

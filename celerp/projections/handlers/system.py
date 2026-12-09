@@ -38,7 +38,8 @@ def apply_system_event(state: dict, event_type: str, data: dict) -> dict:
         current.update({"entity_type": "reconciled_mark", "platform": data["platform"], "record_id": data["record_id"],
                         "marks": [*current.get("marks", []), mark], "seq": current.get("seq", 0) + 1})
     elif event_type == "sys.reconciled_mark.unmarked":
-        current.update({"marks": current.get("marks", [])[:-1], "seq": current.get("seq", 0) + 1})
+        marks = current.get("marks", [])
+        current.update({"marks": marks[:data["mark"]] + marks[data["mark"] + 1:], "seq": current.get("seq", 0) + 1})
     else:
         raise ValueError(f"Unsupported system event: {event_type}")
 

@@ -127,6 +127,58 @@ async def test_a_mark_moves_with_the_books_and_a_void_of_its_hand_entry_lists_th
     assert e is not None and not e.get("reconciled") and e["missing"] == 9000, e
 
 
+async def _stored(co) -> dict:
+    """The record's marks as the books hold them: every mark made and not taken back, with
+    how many times the record was marked or unmarked."""
+    from celerp.services import reconciled_marks
+    async with maker(co.engine)() as s:
+        return (await reconciled_marks._states(s, uuid.UUID(str(co.cid)), "stripe"))[TXN]
+
+
+async def _void(co, je: str) -> None:
+    r = await co.api.post(f"/accounting/journal-entries/{je}/void", headers=co.headers, json={"reason": "t"})
+    assert r.status_code == 200, r.text[:200]
+
+
+async def test_undo_takes_back_the_newest_mark_that_still_counts(stripe_company, accounting_running, monkeypatch):
+    """Every mark a person made can be taken back with the mark's own Undo: with two marks and
+    the newer one's hand entry voided, Undo takes back the older, the one still counting, so
+    nothing a person recorded by hand stays counted against the move."""
+    from celerp.services import reconciled_marks
+    co = stripe_company
+    bank, e = await _listed_topup(co, monkeypatch)
+    older = await _hand_entry(co, bank)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": e["signature"]})
+    assert r.status_code == 200, r.text
+    newer = await _hand_entry(co, bank, 10.0)
+    async with maker(co.engine)() as s:
+        await reconciled_marks.mark(s, uuid.UUID(str(co.cid)), "stripe", TXN, je_id=newer, missing=1000, entry=e)
+        await s.commit()
+    assert [m["je_id"] for m in (await _stored(co))["marks"]] == [older, newer]
+    await _void(co, newer)
+
+    r = await co.api.delete(URL, headers=co.headers)
+    assert r.status_code == 200, r.text[:200]
+    assert [m["je_id"] for m in (await _stored(co))["marks"]] == [newer]
+    e = await _entry(co)
+    assert e is not None and not e.get("reconciled") and (e["missing"], e["recorded"]) == (9000, 0), e
+
+
+async def test_undo_with_no_mark_that_counts_takes_nothing_back(stripe_company, accounting_running, monkeypatch):
+    """A mark whose hand entry was voided counts for nothing already: Undo leaves it as it is."""
+    co = stripe_company
+    bank, e = await _listed_topup(co, monkeypatch)
+    je = await _hand_entry(co, bank)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": e["signature"]})
+    assert r.status_code == 200, r.text
+    await _void(co, je)
+    before = await _stored(co)
+
+    r = await co.api.delete(URL, headers=co.headers)
+    assert r.status_code == 200, r.text[:200]
+    assert await _stored(co) == before and [m["je_id"] for m in before["marks"]] == [je]
+
+
 async def test_a_mark_with_no_hand_entry_for_the_listed_amount_is_refused_with_its_way_out(
         stripe_company, accounting_running, monkeypatch):
     co = stripe_company
