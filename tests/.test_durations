@@ -33580,7 +33580,10 @@
     "tests/test_import_xero_snapshot.py::test_xero_revaluation_of_receivables_is_adjusted_beside_another_revaluation[payables-revalued-the-other-way]": 0.2240631110034883,
     "tests/test_import_xero_snapshot.py::test_xero_supplier_prepayment_missing_from_the_read_is_refused_beside_a_revaluation": 0.2863268780056387,
     "tests/test_migration_session_ownership.py::test_an_import_fills_only_a_company_it_created_that_no_connector_has_synced": 6.850302160019055,
-    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_when_a_revaluation_of_its_amount_hides_it[customer]": 0.2543590667191893,
-    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_when_a_revaluation_of_its_amount_hides_it[supplier]": 0.14722736505791545,
-    "tests/test_source_scanners.py::test_a_walk_of_a_named_root_is_seen_beside_the_shared_import": 0.003851949004456401
+    "tests/test_source_scanners.py::test_a_walk_of_a_named_root_is_seen_beside_the_shared_import": 0.003851949004456401,
+    "tests/test_import_xero_snapshot.py::test_a_currency_gain_no_record_explains_imports_and_finishes_once_reviewed": 47.87978601898067,
+    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted_or_refused[customer-prepayment-hidden]": 0.40949660702608526,
+    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted_or_refused[gain-against-bank]": 0.2970966398715973,
+    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted_or_refused[supplier-prepayment-hidden]": 0.3919296753592789,
+    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_keeps_the_refund_xero_did_not_share_for_the_next_day": 0.21496905200183392
 }
