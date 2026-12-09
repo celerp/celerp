@@ -129,6 +129,23 @@ async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status
     assert str(back.data["ts"])[:10] == _at(6).date().isoformat() != _at(30).date().isoformat()
 
 
+@pytest.mark.parametrize("status", ["weird", None])
+async def test_a_payout_in_a_status_the_books_do_not_know_posts_nothing(status, real_engine, real_client,
+                                                                       monkeypatch):
+    """Stripe bank equals Stripe balance on every date: a payout whose status says neither that
+    Stripe took the amount off its balance nor that it returned it moves no money, out or back."""
+    from celerp.db import SessionLocal
+    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.stripe_payouts import record_stripe_payout
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = await _balance(real_client, headers, BANK), await _balance(real_client, headers, PAYOUT_BANK)
+    assert await record_stripe_payout(str(a), {**_payout("paid"), "status": status}) == "noop"
+    async with SessionLocal() as session:
+        for key in ("stripe-payout:po_1", "stripe-payout:po_1:reversed"):
+            assert await posted_transfer(session, a, key, provider=True) is None, key
+    assert (await _balance(real_client, headers, BANK), await _balance(real_client, headers, PAYOUT_BANK)) == before
+
+
 @pytest.mark.parametrize("status", ["failed", "canceled"])
 async def test_a_payout_first_read_already_returned_moves_out_and_back_on_stripes_days(status, real_engine,
                                                                                     real_client, monkeypatch):
