@@ -38,11 +38,12 @@ import uuid
 
 import pytest
 
+from shipped_sources import shipped_sources
 from stock_books import assert_settled
 from test_cost_restatement import _state
 from test_landed_cost_pools import _b, _inv, _po_into, _post, _received, _sell
 from test_landed_cost_removals import _audit, _seed, _split, _writeoff
-from test_landed_cost_structural import (LEGS, _ROOT, _callers, _counted_lot, _family, _goods,
+from test_landed_cost_structural import (LEGS, _callers, _counted_lot, _family, _goods,
                                          _refused_units_sold, _transformed, _undo)
 from test_money_stock_and_contact_invariants import _account_net
 from test_receipt_accounting import _doc, _finalize, _receive, _return
@@ -204,12 +205,12 @@ def _residual_placers() -> set[tuple[str, str]]:
     import re
 
     out = set()
-    for path in [*_ROOT.glob("celerp/**/*.py"), *_ROOT.glob("default_modules/*/celerp_*/**/*.py")]:
+    for rel, path in shipped_sources():
         for fn in ast.walk(ast.parse(path.read_text())):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
                     isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
                     and re.search(r"residual|largest|biggest", n.id) for n in ast.walk(fn)):
-                out.add((str(path.relative_to(_ROOT)), fn.name))
+                out.add((rel, fn.name))
     return out
 
 

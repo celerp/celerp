@@ -32,7 +32,7 @@ from migration_support import (
     scan_upload,
     staged_run,
 )
-from shipped_sources import REPO, shipped_sources, ui_sources
+from shipped_sources import REPO, app_sources, shipped_sources, ui_sources
 from test_helpers import create_item, default_location_id, make_authed_token, register_admin
 from ui.i18n import refusal_text, t
 
@@ -353,7 +353,7 @@ async def test_an_import_fills_only_a_company_it_created_that_no_connector_has_s
         assert r.status_code == 403 and refusal_text(r.json()["detail"]) == STAGED, (path, r.text)
 
     made, runs = [], []
-    for source in sorted({path for _rel, path in shipped_sources()} | {p for p in ui_sources() if "tests" not in p.parts}):
+    for source in app_sources():
         for fn in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

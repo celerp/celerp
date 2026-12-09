@@ -263,13 +263,14 @@ def test_import_outcomes_live_in_a_neutral_module():
     import ast
     import importlib
     import pathlib
+    from shipped_sources import shipped_sources
 
     names = {"RecordOutcome", "ImportOutcome", "OutcomeStatus", "ROUTE_ERROR_LIMIT"}
     results = importlib.import_module("celerp.importers.results")
     assert results.RecordOutcome.__module__ == results.ImportOutcome.__module__ == "celerp.importers.results"
     root = pathlib.Path(__file__).resolve().parents[1]
     stale = []
-    for path in [*root.glob("celerp/**/*.py"), *root.glob("default_modules/*/*/*.py"), *root.glob("tests/*.py")]:
+    for path in [*(p for _rel, p in shipped_sources()), *root.glob("tests/*.py")]:
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if (isinstance(node, ast.ImportFrom) and node.module == "celerp.services.migration_core_sink"

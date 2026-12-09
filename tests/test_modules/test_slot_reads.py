@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from celerp.modules import loader, slots
-from shipped_sources import CORE_ROOT, MODULE_ROOT, UI_ROOT
+from shipped_sources import app_sources
 
 _ROOT = Path(__file__).resolve().parents[2]
 # Readers that take slot names: the registry's own, and the page helpers that
@@ -34,10 +34,7 @@ _ROUTE_SLOT_READER = ("celerp/ai/tools.py", "_any_permission")
 
 
 def _sources() -> list[Path]:
-    files = [*(_ROOT / CORE_ROOT).rglob("*.py"), *(_ROOT / UI_ROOT).rglob("*.py"),
-             *(_ROOT / MODULE_ROOT).glob("*/*/**/*.py")]
-    return sorted(f for f in files if "tests" not in f.relative_to(_ROOT).parts
-                  and f != _ROOT / "celerp" / "modules" / "slots.py")
+    return [f for f in app_sources() if f != _ROOT / "celerp" / "modules" / "slots.py"]
 
 
 def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:

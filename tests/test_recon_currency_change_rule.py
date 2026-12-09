@@ -13,6 +13,7 @@ import re
 import pytest
 from sqlalchemy import text
 
+from shipped_sources import app_sources
 from test_reconciliation_history import (
     admin, bank, complete, completed, deposit, fx_deposit, history, legacy_deposit, legacy_session, start)
 from ui.i18n import refusal_text, t
@@ -128,7 +129,6 @@ async def test_every_writer_of_a_bank_currency_goes_through_the_rule():
                         if isinstance(leaf, ast.Attribute) and leaf.attr == "currency":
                             writers.append((path.name, fn.name))
     assert writers == [("routes.py", "set_bank_currency")], writers
-    sql = [f"{p.relative_to(ROOT)}" for p in [*ROOT.glob("celerp/**/*.py"), *ROOT.glob("default_modules/**/*.py"),
-                                              *ROOT.glob("ui/**/*.py")]
-           if "/tests/" not in str(p) and re.search(r"UPDATE\s+bank_accounts\b", p.read_text(encoding="utf-8"), re.I)]
+    sql = [f"{p.relative_to(ROOT)}" for p in app_sources()
+           if re.search(r"UPDATE\s+bank_accounts\b", p.read_text(encoding="utf-8"), re.I)]
     assert not sql, sql

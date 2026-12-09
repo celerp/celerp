@@ -382,13 +382,10 @@ async def test_one_writer_sets_a_persons_decision_on_an_attention_entry():
     """Mark reconciled, Undo and Import as are written by one function, which replaces every
     earlier decision; no other code in the app sets the decision keys on an existing entry."""
     import ast
-    from pathlib import Path
+    from shipped_sources import shipped_sources
 
-    root = Path(__file__).resolve().parents[1]
     writers = set()
-    for path in [*root.glob("celerp/**/*.py"), *root.glob("default_modules/*/*/**/*.py")]:
-        if "tests" in path.parts:
-            continue
+    for rel, path in shipped_sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -404,7 +401,7 @@ async def test_one_writer_sets_a_persons_decision_on_an_attention_entry():
                          for k in a.keys if isinstance(k, ast.Constant)]
                 keys += [kw.arg for p in pops for kw in node.keywords]
                 if {"reconciled", "import_next"} & set(keys):
-                    writers.add((path.relative_to(root).as_posix(), fn.name))
+                    writers.add((rel, fn.name))
     assert writers == {
         ("default_modules/celerp-connectors/celerp_connectors/routes.py", "_set_held_order_decision"),
         # A fresh entry for a vanished order, mirroring the mark stored on its document.
