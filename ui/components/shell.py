@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
-from ui.config import COOKIE_NAME, get_role
+from ui.config import COOKIE_NAME, get_claims, get_role
 from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
@@ -2932,7 +2932,7 @@ _USER_MENU_JS = """
 
 _SIDEBAR_JS = """
 (function(){
-  var KEY = 'celerp_sidebar_groups';
+  var KEY = 'celerp_sidebar_groups:' + (document.getElementById('sidebar').dataset.user || '');
   function saved() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch(e) { return {}; } }
   function persist(state) { localStorage.setItem(KEY, JSON.stringify(state)); }
   document.querySelectorAll('.sidebar-group').forEach(function(g) {
@@ -3213,6 +3213,8 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
         Script(_SIDEBAR_JS),
         id="sidebar",
         cls="sidebar",
+        # The open groups are kept per signed-in user, not per browser.
+        data_user=str(get_claims(request).get("sub") or "") if request is not None else "",
     )
 
 

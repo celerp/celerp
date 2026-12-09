@@ -256,7 +256,8 @@ a:hover { text-decoration: underline; }
 .sidebar-group-settings-link:hover { color: var(--c-accent); }
 .sidebar-group-title { flex: 1; min-width: 0; display: flex; align-items: center; }
 .sidebar-group-arrow {
-  display: inline-flex; align-items: center; transition: transform 0.2s; cursor: pointer; padding: 4px 4px 4px 8px;
+  /* Symmetric padding keeps the chevron on the box's centre, so turning the box never moves it. */
+  display: inline-flex; align-items: center; transition: transform 0.2s; cursor: pointer; padding: 4px; margin-inline-start: 4px;
   transform: rotate(-90deg);
 }
 .sidebar-group-arrow svg { width: 14px; height: 14px; }

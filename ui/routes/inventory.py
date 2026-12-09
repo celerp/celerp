@@ -5528,21 +5528,27 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
 
 
 def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:
-    """Context-aware empty state: only show import CTA on unfiltered views."""
+    """The shared empty-state card for an empty list, whatever emptied it: the sentence for the
+    view, and on the unfiltered one Add item (the toolbar's own rule) with Import beside it."""
     active_status = p.get("status", "")
     active_q = p.get("q", "")
     scope = _FILTER_SCOPES.get(p.get("filter") or "")
     if scope:
         _label, _basis, empty, permission, withheld = scope
         msg = withheld if permission and not role_has_permission(settings, role, permission) else empty
-        return Div(P(t(msg), cls="empty-state-msg"), cls="empty-state", id="data-table")
+        return Div(empty_state_cta(t(msg)), id="data-table")
     if active_status:
         label = display_enum(active_status, domain="item_status")
-        return Div(P(t("inventory.no_status_items", status=label.lower()), cls="empty-state-msg"), cls="empty-state", id="data-table")
+        return Div(empty_state_cta(t("inventory.no_status_items", status=label.lower())), id="data-table")
     if active_q:
-        return Div(P(t("inventory.no_results_for", q=active_q), cls="search-empty--table"), cls="empty-state", id="data-table")
-    return empty_state_cta(t("msg.no_items_inventory"), t("inventory.import_from_csv"), "/inventory/import",
-                           icon=import_icon())
+        return Div(empty_state_cta(t("inventory.no_results_for", q=active_q)), id="data-table")
+    can_add = role_has_permission(settings, role, "edit_inventory")
+    can_import = role_has_permission(settings, role, "import_export_data")
+    more = (A(import_icon(), t("inventory.import_from_csv"), href="/inventory/import",
+              cls="btn btn--secondary"),) if can_import else ()
+    return Div(empty_state_cta(
+        t("msg.no_items_inventory"), t("btn.add_item") if can_add else None, "/inventory/create-blank",
+        hx_post=True, more=more), id="data-table")
 
 
 def _valuation_bar(aggregates: dict, currency: str | None = None, lang: str = "en") -> FT:
