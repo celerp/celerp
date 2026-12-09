@@ -113,8 +113,63 @@ def test_void_reason_names_the_document_by_number_and_old_text_still_reads():
     assert _void_reason_text({**row, "void_reason": "Reversed: doc:abc123 unvoided"}) == "Reversed: INV-0007 unvoided"
     # An older or unknown reason keeps its words, with the internal id swapped for the number.
     assert _void_reason_text({**row, "void_reason": "Settled on its invoice: doc:abc123"}) == "Settled on its invoice: INV-0007"
-    # A reason naming more than a document stays whole rather than half translated.
+    # A reason naming more than a document reads whole through its own key, never half translated.
     assert _void_reason_text({**row, "void_reason": "Reversed: supplier credit note doc:abc123 voided"}) \
-        == "Reversed: supplier credit note INV-0007 voided"
-    # No number to show: the text is left as it was written.
-    assert _void_reason_text({"doc_id": "doc:abc123", "void_reason": "Reversed: doc:abc123 voided"}) == "Reversed: doc:abc123 voided"
+        == "Reversed: vendor credit memo INV-0007 voided"
+    # No number to show: the reason still reads, and never shows the internal id.
+    assert _void_reason_text({"doc_id": "doc:abc123", "void_reason": "Reversed: doc:abc123 voided"}) \
+        == "Reversed: the document voided"
+
+
+# Every void reason the code stores (wave 3, ACC-003 G): each known pattern reads through its
+# own translation and names the document by number, never by Celerp's internal id.
+_ROW = {"doc_id": "doc:abc123", "doc_ref": "INV-0007"}
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ("Reversed: doc:abc123 voided", "Reversed: INV-0007 voided"),
+    ("Reversed: doc:abc123 reverted to draft", "Reversed: INV-0007 reverted to draft"),
+    ("Reversed: doc:abc123 unvoided", "Reversed: INV-0007 unvoided"),
+    ("Restored: doc:abc123 finalized again", "Restored: INV-0007 finalized again"),
+    ("Refund or application 2 of doc:abc123 undone", "Refund or application 2 of INV-0007 undone"),
+    ("Settled on its invoice: doc:abc123", "Settled on its invoice: INV-0007"),
+    ("Reversed: doc:abc123 is held in the opening balances", "Reversed: INV-0007 is held in the opening balances"),
+    ("Reversed: writeoff list:WO-2612-0003 stock adjustment undone", "Reversed: WO-2612-0003 stock adjustment undone"),
+    ("Reversed: supplier credit note doc:abc123 voided", "Reversed: vendor credit memo INV-0007 voided"),
+    ("Reversed: supplier credit note doc:zzz999 voided", "Reversed: a vendor credit memo was voided"),
+    ("Voided by Smith & Co Accountants", "Voided by Smith & Co Accountants"),
+    ("Depreciation 2026-05 reversed", "Depreciation 2026-05 reversed"),
+    ("Merge undone", "Merge undone"),
+    ("Import undone", "Import undone"),
+    ("Goods received undone", "Goods received undone"),
+    ("Reconciliation line unmatched", "Reconciliation line unmatched"),
+    ("Undone", "Undone"),
+    ("Correction undone", "Correction undone"),
+    ("Disposal undone", "Disposal undone"),
+    ("Transfer undone", "Transfer undone"),
+    ("Fund changed on the document this revenue is recognized from",
+     "Fund changed on the document this revenue is recognized from"),
+    ("opening inventory amount updated", "Opening inventory amount updated"),
+])
+def test_each_stored_void_reason_reads_through_its_key(stored, shown):
+    from ui.components.journal import _VOID_REASONS, _void_reason_text
+
+    assert _void_reason_text({**_ROW, "void_reason": stored}) == shown
+    assert "doc:" not in _void_reason_text({**_ROW, "void_reason": stored})
+    # The text comes from a translation key, not the stored English.
+    assert any(p.fullmatch(stored) for p, *_ in _VOID_REASONS), stored
+
+
+def test_each_void_reason_key_is_translated_in_the_readers_language():
+    from ui.components.journal import _VOID_REASONS
+    from ui.i18n import t
+
+    for _pattern, key, *rest in _VOID_REASONS:
+        for k in (key, *[r for r in rest if isinstance(r, str)]):
+            assert t(k) != k, k
+
+
+def test_an_unknown_void_reason_is_shown_as_written():
+    from ui.components.journal import _void_reason_text
+
+    assert _void_reason_text({**_ROW, "void_reason": "Typed by the bookkeeper"}) == "Typed by the bookkeeper"

@@ -252,24 +252,72 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
     return out
 
 
-_VOID_REASONS = (
-    (re.compile(r"Reversed: (\S+) voided"), "acct.void_reason_voided"),
-    (re.compile(r"Reversed: (\S+) reverted to draft"), "acct.void_reason_reverted"),
-    (re.compile(r"Reversed: (\S+) unvoided"), "acct.void_reason_unvoided"),
+# Every reason the code stores when it voids a journal entry, by the pattern it is written in:
+# (pattern, translation key, key for when the named document has no number to show, parameter
+# names in group order). The document group is shown by number, never by internal id.
+_VOID_REASONS: tuple[tuple[re.Pattern, str, str | None, tuple[str, ...]], ...] = (
+    (re.compile(r"Reversed: (\S+) voided"), "acct.void_reason_voided", None, ("doc",)),
+    (re.compile(r"Reversed: (\S+) reverted to draft"), "acct.void_reason_reverted", None, ("doc",)),
+    (re.compile(r"Reversed: (\S+) unvoided"), "acct.void_reason_unvoided", None, ("doc",)),
+    (re.compile(r"Restored: (\S+) finalized again"), "acct.void_reason_restored", None, ("doc",)),
+    (re.compile(r"Refund or application (\d+) of (\S+) undone"), "acct.void_reason_payment_undone", None,
+     ("n", "doc")),
+    (re.compile(r"Settled on its invoice: (\S+)"), "acct.void_reason_settled_on_invoice", None, ("doc",)),
+    (re.compile(r"Reversed: (\S+) is held in the opening balances"), "acct.void_reason_in_opening", None,
+     ("doc",)),
+    (re.compile(r"Reversed: \S+ (\S+) stock adjustment undone"), "acct.void_reason_stock_adjustment_undone",
+     None, ("doc",)),
+    (re.compile(r"Reversed: supplier credit note (\S+) voided"), "acct.void_reason_supplier_note_voided",
+     "acct.void_reason_supplier_note_voided_unnamed", ("doc",)),
+    (re.compile(r"Voided by (.+)"), "acct.void_reason_voided_by", None, ("name",)),
+    (re.compile(r"Depreciation (\S+) reversed"), "acct.void_reason_depreciation_reversed", None, ("period",)),
+    (re.compile(r"Merge undone"), "acct.void_reason_merge_undone", None, ()),
+    (re.compile(r"Import undone"), "acct.void_reason_import_undone", None, ()),
+    (re.compile(r"Goods received undone"), "acct.void_reason_receipt_undone", None, ()),
+    (re.compile(r"Reconciliation line unmatched"), "acct.void_reason_reconciliation_unmatched", None, ()),
+    (re.compile(r"Undone"), "acct.void_reason_undone", None, ()),
+    (re.compile(r"Correction undone"), "acct.void_reason_correction_undone", None, ()),
+    (re.compile(r"Disposal undone"), "acct.void_reason_disposal_undone", None, ()),
+    (re.compile(r"Transfer undone"), "acct.void_reason_transfer_undone", None, ()),
+    (re.compile(r"Fund changed on the document this revenue is recognized from"),
+     "acct.void_reason_recognition_fund_changed", None, ()),
+    (re.compile(r"opening inventory amount updated"), "acct.void_reason_opening_inventory_updated", None, ()),
 )
+
+# What an internal id looks like in a stored reason: a prefixed entity id or a bare uuid.
+_INTERNAL_ID = re.compile(r"[a-z_]+:\S+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _doc_number(ident: str, row: dict) -> str | None:
+    """The number a reason's document reads by: the entry's own document's number, a list's
+    reference (a list's id is its reference), or the text itself when it is not an id. None
+    when it is an internal id with no number to show."""
+    doc_id, number = row.get("doc_id") or "", row.get("doc_ref") or ""
+    if ident == doc_id:
+        return number if number and number != doc_id else None
+    if ident.startswith("list:"):
+        return ident.removeprefix("list:")
+    return None if _INTERNAL_ID.fullmatch(ident) else ident
 
 
 def _void_reason_text(row: dict) -> str:
     """The reason an entry was voided, in the reader's language and naming the document by
-    its number. Entries posted before the reasons were translated carry English text with
-    the internal document id: a known one is translated, any other keeps its words with the
-    id swapped for the number."""
+    its number. Reasons are stored in English with the internal document id: each pattern the
+    code writes reads through its translation; any other text (typed by a person) is shown as
+    written, with the entry's document id swapped for its number."""
     reason = row.get("void_reason") or ""
-    doc_id, number = row.get("doc_id") or "", row.get("doc_ref") or ""
-    for pattern, key in _VOID_REASONS:
+    for pattern, key, unnamed_key, names in _VOID_REASONS:
         found = pattern.fullmatch(reason)
-        if found:
-            return t(key, doc=number if found.group(1) == doc_id and number else found.group(1))
+        if not found:
+            continue
+        params = dict(zip(names, found.groups()))
+        if "doc" in params:
+            number = _doc_number(params["doc"], row)
+            if number is None and unnamed_key:
+                return t(unnamed_key)
+            params["doc"] = number or t("acct.void_reason_the_document")
+        return t(key, **params)
+    doc_id, number = row.get("doc_id") or "", row.get("doc_ref") or ""
     return reason.replace(doc_id, number) if doc_id and number else reason
 
 
