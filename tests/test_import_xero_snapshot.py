@@ -1814,13 +1814,13 @@ def test_fx_revaluation_adjusts_exact_lines(tmp_path):
 def _without_record(payload: dict, resource: str, missed) -> dict:
     """*payload* as a read of *resource* that missed the one record *missed* is true of (it moved
     between pages while the list was read): the same records less that one, packed into full
-    pages but the last."""
+    pages but the last, which is empty when that one was the only record."""
     from celerp.importers.adapters.exports.xero import PAGE_SIZE
     out = json.loads(json.dumps(payload))
     pages = out["pages"][resource]
     rows = [r for p in pages for r in p["body"][resource] if not missed(r)]
     assert len(rows) == sum(len(p["body"][resource]) for p in pages) - 1
-    chunks = [rows[i:i + PAGE_SIZE] for i in range(0, len(rows), PAGE_SIZE)]
+    chunks = [rows[i:i + PAGE_SIZE] for i in range(0, len(rows), PAGE_SIZE)] or [[]]
     if len(chunks[-1]) == PAGE_SIZE:
         chunks.append([])
     first = pages[0]
@@ -1911,6 +1911,50 @@ def test_xero_revaluation_of_receivables_is_adjusted_not_refused(tmp_path):
                                             build.Posting("499", Decimal("-12.40"), "Unrealised currency gain")])
     book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
     assert _adjustments(book) == {on: [("499", Decimal("-12.40")), ("610", Decimal("12.40"))]}
+
+
+def test_xero_revaluation_beside_bank_transfers_is_adjusted_not_refused(tmp_path):
+    """Money moved between bank accounts is carried by the same day's adjustment as a
+    revaluation of the receivables: the bank lines are no part of what the receivable account
+    may move by, so the read goes on and the receivable line is the revaluation alone."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate()
+    on = build.YEAR_ENDS[-1]
+    books.post(on, "Currency Revaluation", [build.Posting("610", Decimal("12.40"), "Unrealised currency gain"),
+                                            build.Posting("499", Decimal("-12.40"), "Unrealised currency gain")])
+    carried = dict(_adjustments(read_xero(_artifacts(tmp_path, build.snapshot(books))))[on])
+    assert carried["610"] == Decimal("12.40") and carried.keys() & build.BANKS, carried
+
+
+@pytest.mark.parametrize("revalued", [False, True], ids=["plain-day", "revaluation-day"])
+@pytest.mark.parametrize("refused_part", [False, True], ids=["missed-in-both-lists", "prepayments-refused"])
+@pytest.mark.parametrize("sales", [True, False], ids=["customer", "supplier"])
+def test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries(tmp_path, sales, refused_part, revalued):
+    """A prepayment the read missed moves a bank account and the receivable or payable account,
+    and no customer or supplier shows it: both of Xero's lists lack it, or Xero would not share
+    Prepayments and the bank list lacks it. A revaluation of the receivables on the same trial
+    balance day explains its own amount there and nothing more, so the read is refused naming the
+    account, the difference being the prepayment beside the revaluation."""
+    amount, gain = Decimal("55.55"), Decimal("12.40")
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    contact = "Keystone Imports Inc" if sales else build.SUPPLIERS[0][0]
+    books.prepay(contact, sales, amount, on - timedelta(days=3), "090")
+    if revalued:
+        books.post(on, "Currency Revaluation", [build.Posting("610", gain, "Unrealised currency gain"),
+                                                build.Posting("499", -gain, "Unrealised currency gain")])
+    is_missed = lambda r: r["Type"].endswith("-PREPAYMENT") and Decimal(str(r["Total"])) == amount  # noqa: E731
+    payload = _without_record(build.snapshot(books), "BankTransactions", is_missed)
+    if refused_part:
+        payload["pages"]["Prepayments"], payload["progress"]["Prepayments"], payload["unreadable"] = [], 0, ["Prepayments"]
+    else:
+        payload = _without_record(payload, "Prepayments", is_missed)
+    account = "610 Accounts Receivable" if sales else "800 Accounts Payable"
+    refused = _refused(tmp_path, payload)
+    found = re.search(rf"on {on.isoformat()} .* shows {account} at (-?[\d.]+), .* come to (-?[\d.]+)\.", refused)
+    assert found, refused
+    xero, read = map(Decimal, found.groups())
+    assert xero - read == -amount + (gain if sales and revalued else 0), refused
 
 
 def test_transfers_reconcile_by_adjustment(tmp_path, books):
