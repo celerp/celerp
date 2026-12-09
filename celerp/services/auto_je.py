@@ -2454,11 +2454,6 @@ async def _posted_line_funds(session, company_id, doc_id: str) -> dict[int, str 
             for e in row.state.get("entries") or [] for n in e.get("source_lines") or []}
 
 
-def _in_fund(fund: str | None, line: dict) -> dict:
-    """``line`` carried by ``fund`` (none for None)."""
-    return {**line, "fund_id": fund} if fund else line
-
-
 async def landed_role_for_line(session, company_id, li: dict) -> AccountRole | None:
     """The role a landed-cost bill line posts to, or None if it is not one.
 
@@ -2988,8 +2983,10 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     for (_, _, fund), amount in back.items():
         owed[fund] = money_total((owed.get(fund, _Dec(0)), amount))
     payable = {k: v for k, v in payable.items() if k not in ("fund_id", "source_lines")}
-    ap = [_in_fund(fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
-          for fund, total in owed.items() if total]
+    legs = [*((fund, _line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))))
+              for (code, role, fund), v in back.items()),
+            *((fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
+              for fund, total in owed.items() if total)]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2999,8 +2996,8 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         idem_posted=je_idempotency_key(doc_id, f"items.returned.bill:{revert_count}", "p"),
         memo=f"Auto JE for {doc_id} tax and exchange difference of its returns, reversed with the bill",
         ts=await entry_day(session, company_id),
-        entries=[*(_in_fund(fund, _line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))))
-                   for (code, role, fund), v in back.items()), *ap],
+        entries=fund_legs([line for _, line in legs], [Funded(fund, {}) for fund, _ in legs], {}, None,
+                          await company_currency(session, company_id)),
         metadata_={"trigger": "doc.reverted_to_draft", "doc_id": doc_id},
     )
 
@@ -3102,8 +3099,9 @@ async def create_for_receipt_undone(
         idem_posted=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}", "p"),
         memo=f"Auto JE for {doc_id} goods received undone",
         ts=await entry_day(session, company_id),
-        entries=[*(_in_fund(f, _bill_debit_line(acc, t, to_stored_float(a))) for (t, f), a in debits.items()),
-                 *(_in_fund(f, _lot_line(settings, c, credit=a)) for (c, f), a in credits.items())],
+        entries=fund_legs([*(_bill_debit_line(acc, t, to_stored_float(a)) for (t, _), a in debits.items()),
+                           *(_lot_line(settings, c, credit=a) for (c, _), a in credits.items())],
+                          [Funded(f, {}) for _, f in [*debits, *credits]], {}, None, currency),
         metadata_={"trigger": "doc.receive_undone", "doc_id": doc_id},
     )
 
