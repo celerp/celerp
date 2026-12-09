@@ -675,10 +675,26 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
                  and s.get("start", "") <= ret.end and s.get("end", "") >= ret.start), None)
 
 
+async def _submit(session, company, user_id, ret: Return, event: str, data: dict, figures: dict,
+                  digest: str) -> str | None:
+    """Record a submission (the filing or an amendment) with its figures and the marks they
+    used. When the return's module has a ``return`` transport the submission opens the ``return``
+    operation the scheduler sends with these figures; its id is recorded on the event and
+    answered (None without a transport)."""
+    module, operation_id = _module(ret.type)["module"], None
+    if module and "return" in keys_of(module, "authority_transport"):
+        operation_id = await operations.open_operation(
+            session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
+            number=ret.period, module=module, module_version=module_version(module),
+            actor=str(user_id) if user_id else None)
+    await _record(session, company, user_id, ret, event, {
+        **data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "operation_id": operation_id})
+    return operation_id
+
+
 async def file(session, company, user_id, rtype: str, period: str, digest: str) -> dict:
-    """Record the filed figures; the lock date moves to the period end when that is later. When
-    the return's module has a ``return`` transport the filing opens a ``return`` operation the
-    scheduler sends; its id is answered as ``operation_id`` (None without one)."""
+    """Record the filed figures (``_submit``, whose operation id is answered as ``operation_id``);
+    the lock date moves to the period end when that is later."""
     ret = await resolve(session, company, rtype, period)
     today = business_today(ret.settings.get("timezone"))
     if ret.end >= today.isoformat():
@@ -690,16 +706,10 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
     _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
     module = _module(rtype)
-    version = module_version(module["module"]) if module["module"] else ""
     rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
-    await _record(session, company, user_id, ret, "filed", {
-        "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), **module, "module_version": version,
-        "rule_version": rules})
-    operation_id = None
-    if module["module"] and "return" in keys_of(module["module"], "authority_transport"):
-        operation_id = await operations.open_operation(
-            session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{rtype}", number=period,
-            module=module["module"], module_version=version, actor=str(user_id) if user_id else None)
+    operation_id = await _submit(session, company, user_id, ret, "filed", {
+        **module, "module_version": module_version(module["module"]) if module["module"] else "",
+        "rule_version": rules}, figures, digest)
     lock = (company.settings or {}).get("lock_date")
     if not lock or ret.end > lock:
         write_period_lock(company, ret.end, user_id)
@@ -715,7 +725,8 @@ def _reason(reason: str | None) -> str:
 
 
 async def amend(session, company, user_id, rtype: str, period: str, reason: str | None, digest: str) -> dict:
-    """Record new figures beside the filed ones, with the reason; the filed event stays as it is."""
+    """Record new figures beside the filed ones, with the reason (``_submit``, whose operation id
+    is answered as ``operation_id``); the filed event stays as it is."""
     ret = await resolve(session, company, rtype, period)
     text = _reason(reason)
     if not ret.submitted:
@@ -723,11 +734,10 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     figures = await _compute(session, company.id, ret)
     _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
-    await _record(session, company, user_id, ret, "amended", {"reason": text, "boxes": _figures(figures),
-                                                              "digest": digest, "marks": _marks(ret)})
+    operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, figures, digest)
     await session.commit()
-    return _view(await resolve(session, company, rtype, period), figures,
-                 business_today(ret.settings.get("timezone")))
+    return {**_view(await resolve(session, company, rtype, period), figures,
+                    business_today(ret.settings.get("timezone"))), "operation_id": operation_id}
 
 
 async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]:

@@ -1536,6 +1536,7 @@ class TaxReturnFiled(BaseModel):
     boxes: list[dict]
     digest: str
     marks: list[str]  # the keys of the line marks the figures used
+    operation_id: str | None  # the return operation that carries these figures to the authority
     module: str | None
     module_name: str | None
     module_version: str
@@ -1548,6 +1549,7 @@ class TaxReturnAmended(BaseModel):
     boxes: list[dict]
     digest: str
     marks: list[str]  # the keys of the line marks the figures used
+    operation_id: str | None  # the return operation that carries these figures to the authority
     date: str
 
 

@@ -13,7 +13,7 @@ import pytest
 from l10n_b_support import ui
 from l10n_c_support import data_dir  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from tax_money_support import get, ok, pay, post
+from tax_money_support import code, codes, get, ok, pay, post
 from test_l10n_c_issuance import _authority, _draft, _issue, _issued, _lock, _now, _op_state, _run, _setup  # noqa: F401
 
 KINDS = ("invoice", "void", "return", "delivery")
@@ -152,15 +152,100 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
     per = "2026-3T"
     prepared = ok(await post(client, auth, f"/tax-returns/303/{per}/prepare"))
     filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
+    sent = _sent(monkeypatch)
+    await _run()
+    assert sent == [(filed["operation_id"], {**filed["filed"], "type": "303", "period": per, "amendment": False})]
+
+
+def _sent(monkeypatch) -> list[tuple[str, dict]]:
+    """Every (operation id, document) the zzES fixture authority is sent from here on."""
+    import celerp_l10n_zzes.compliance as zzes
+
     sent, answer = [], zzes._answer
 
     def _record(method, operation, handle):
-        sent.append(operation["document"])
+        sent.append((operation["operation_id"], operation["document"]))
         return answer(method, operation, handle)
 
     monkeypatch.setattr(zzes, "_answer", _record)
-    await _run()
-    assert sent == [{**filed["filed"], "type": "303", "period": per}]
+    return sent
+
+
+async def test_amended_return_reaches_the_authority(client, session, zz_modules, data_dir, monkeypatch, _authority):
+    """A return the authority rejected is corrected and amended: the amendment opens one new return
+    operation, the scheduler sends it with the amended figures marked as an amendment, and the
+    return then reads the authority's answer to it. An accepted return's amendment is sent the
+    same way."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    from celerp.compliance import operations
+
+    auth, g, loc = await _setup(client, session, "zzES")
+    iva = (await codes(client, auth, [code("IVA 21", 21, "sales", report_tags=["es_303_03"])]))["IVA 21"]["id"]
+    per, sent = "2026-3T", _sent(monkeypatch)
+    path = f"/tax-returns/303/{per}"
+
+    async def amended(reason: str) -> dict:
+        again = ok(await post(client, auth, f"{path}/prepare"))
+        return ok(await post(client, auth, f"{path}/amend", {"reason": reason, "digest": again["digest"]}))
+
+    async def opened() -> list[str]:
+        session.expire_all()
+        rows = await operations.for_document(session, auth["company_id"], f"tax_return:303:{per}")
+        return [o.operation_id for o in rows if o.kind == "return"]
+
+    zzes.SCRIPT["send"] = "rejected"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    first = filed["operation_id"]
+    assert await _run() == 1 and await _op_state(session, first) == "rejected"
+    assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "rejected"
+    zzes.SCRIPT.clear()
+
+    # The correction: tax posted into the period after the filing, classified into box 03.
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None}))
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": "2026-08-10", "memo": "Late output tax", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0}, {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    late = ok(await post(client, auth, f"{path}/prepare"))
+    [row] = late["unclassified"]
+    ok(await post(client, auth, f"{path}/lines/classify", {
+        "doc_id": row["doc_id"], "line_index": row["line_index"], "digest": late["digest"], "code_id": iva}))
+
+    corrected = await amended("Late output tax")
+    second = corrected["operation_id"]
+    assert second and await opened() == [first, second]
+    boxes = corrected["amendments"][-1]["boxes"]
+    assert boxes != filed["filed"]["boxes"] and corrected["amendments"][-1]["operation_id"] == second
+    assert await _run() == 1
+    assert sent[-1] == (second, {**corrected["amendments"][-1], "type": "303", "period": per, "amendment": True})
+    assert sent[-1][1]["boxes"] == boxes and sent[0][1]["boxes"] == filed["filed"]["boxes"]
+    view = ok(await client.get(path, headers=auth["headers"]))
+    assert view["authority"]["operation"] == second and view["authority"]["state"] == "accepted"
+    assert "Rejected" not in (await ui(auth, "GET", f"/reports/tax-returns/303/{per}")).text
+
+    # An accepted return's amendment is transmitted too.
+    third = (await amended("Second correction"))["operation_id"]
+    assert await opened() == [first, second, third]
+    assert await _run() == 1 and sent[-1][0] == third and sent[-1][1]["amendment"] is True
+    assert await _op_state(session, third) == "accepted"
+
+
+async def test_amendment_made_before_the_filing_is_sent_keeps_each_figures(client, session, zz_modules, data_dir,
+                                                                           monkeypatch, _authority):
+    """A filing still waiting to be sent when the return is amended goes out with the filed
+    figures; the amendment's operation carries the amended ones."""
+    auth, g, loc = await _setup(client, session, "zzES")
+    per, sent = "2026-3T", _sent(monkeypatch)
+    path = f"/tax-returns/303/{per}"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    again = ok(await post(client, auth, f"{path}/prepare"))
+    amended = ok(await post(client, auth, f"{path}/amend", {"reason": "Corrected", "digest": again["digest"]}))
+    assert await _run() == 2
+    assert sorted(sent, key=lambda s: s[1]["amendment"]) == [
+        (filed["operation_id"], {**filed["filed"], "type": "303", "period": per, "amendment": False}),
+        (amended["operation_id"], {**amended["amendments"][-1], "type": "303", "period": per, "amendment": True})]
 
 
 @pytest.mark.parametrize("refusal", [{"void_refused": "The period is locked"}, {"cancel_refused": "Refused"}])

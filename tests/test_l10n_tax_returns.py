@@ -812,6 +812,8 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     ret = await _prepare(client, auth, "2550Q", per)
     r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 200 and r.json()["status"] == "amended", r.text
+    # This module sends no return to an authority, so the amendment opens no operation.
+    assert r.json()["operation_id"] is None
     assert await _events(session, auth, "tax_return.filed") == [filed]
 
     # The amendment used the exclusion, so it stays too.
