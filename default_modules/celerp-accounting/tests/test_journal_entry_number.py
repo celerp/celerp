@@ -93,6 +93,19 @@ async def test_numbers_are_unique_in_a_company_and_kept_by_a_void(client):
 
 
 @pytest.mark.asyncio
+async def test_a_piece_of_an_internal_id_finds_nothing(client):
+    """Only a whole internal id finds its entry: a fragment of one (an amount like -5 typed
+    into the box, part of a uuid) must not match ids the reader never sees."""
+    tok = await _reg(client)
+    entry = await _manual(client, tok, "2026-01-05", "findable")
+    fragment = entry.split(":")[-1][9:18]  # the uuid's middle groups, e.g. "-4a1b-9c2"
+    found = await _journal(client, tok, date_from="2000-01-01", q=fragment)
+    assert found["entries"] == [], fragment
+    found = await _journal(client, tok, date_from="2000-01-01", q="je:manual")
+    assert found["entries"] == []
+
+
+@pytest.mark.asyncio
 async def test_the_search_finds_an_entry_by_its_number_or_its_old_id(client):
     tok = await _reg(client)
     entry = await _manual(client, tok, "2026-01-05", "findable")

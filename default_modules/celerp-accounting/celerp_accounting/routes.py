@@ -925,12 +925,15 @@ class _JournalFilter:
             return True
         haystack = [(entry.get("memo") or "").lower(),
                     ((entry.get("source_doc") or {}).get("doc_ref") or "").lower(),
-                    (entry.get("entry_no") or "").lower(), (entry.get("je_id") or "").lower()]
+                    (entry.get("entry_no") or "").lower()]
         figures: list[Decimal] = []
         for l in lines:
             haystack += [(l.get("account") or "").lower(), (l.get("name") or "").lower()]
             figures += [to_decimal(l.get("debit") or 0), to_decimal(l.get("credit") or 0)]
-        return any(self._term_matches(term, haystack, figures) for term in self.terms)
+        # An old link may carry the entry's internal id: only the whole id finds it, so a piece
+        # of one (an amount like -5, part of a uuid) never matches ids the reader cannot see.
+        je_id = (entry.get("je_id") or "").lower()
+        return any(term == je_id or self._term_matches(term, haystack, figures) for term in self.terms)
 
     def _posting_matches(self, lines: list[dict]) -> bool:
         """Whether some posting is on the chosen account and within the chosen amounts."""
