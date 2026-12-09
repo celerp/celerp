@@ -1724,8 +1724,7 @@ async def party_origin(session, company_id, doc_id: str, role, settings: dict | 
     its balance sits where the bill's does."""
     if settings is None:
         settings = await current_settings(session, company_id)
-    rows = [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
-            if suffix.split(":")[0] in ("fin", "bill")]
+    rows = await _doc_bill_recognition_jes(session, company_id, doc_id)
     posted = [row for row in rows if (row.state or {}).get("status") == "posted"]
     posted += await _doc_receipt_jes(session, company_id, doc_id)
     codes: set[str] = set()
@@ -3078,17 +3077,16 @@ async def create_for_receipt_undone(
             booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount))
     line_fund = await _posted_line_funds(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
-    standing = [e for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
-                if suffix.split(":")[0] in ("fin", "bill") and (row.state or {}).get("status") == "posted"
-                for e in row.state.get("entries") or []]
+    standing = [row for row in await _doc_bill_recognition_jes(session, company_id, doc_id)
+                if (row.state or {}).get("status") == "posted"]
     credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
     acc: dict = {}
     for code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
         if isinstance(target, AccountRole) and target not in acc:
-            booked_on = {e["account"] for e in standing if line_has_role(settings, e, target)}
-            acc[target] = booked_on.pop() if len(booked_on) == 1 else await resolve(session, company_id, target)
+            booked_on = await booked_role_weights(session, company_id, standing, target)
+            acc[target] = next(iter(booked_on)) if len(booked_on) == 1 else await resolve(session, company_id, target)
         account = acc[target] if isinstance(target, AccountRole) else target[0] if isinstance(target, tuple) else target
         # Only a line the bill books as lot value left the goods on the lot's account.
         line = _bill_debit_line(acc, target, 0.0)
@@ -3709,6 +3707,12 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
     return jes
 
 
+async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Projection]:
+    """The document's own recognition entries (its finalize and bill entries), posted or not."""
+    return [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
+            if suffix.split(":")[0] in ("fin", "bill")]
+
+
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
     """JE id suffixes of the doc's receipt (rcv) and supplier-return (rtn) entries."""
     prefix = _doc_je_prefix(doc_id)
@@ -3872,8 +3876,8 @@ async def booked_role_weights(session, company_id, rows, role: AccountRole) -> d
     for row in rows:
         for e in (row.state or {}).get("entries") or []:
             if line_has_role(settings, e, role):
-                booked[e["account"]] = money_total((booked.get(e["account"], _Dec(0)),
-                                                    money_net(e.get("debit"), e.get("credit"))))
+                code = e["account"]
+                booked[code] = money_total((booked.get(code, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
     booked = {code: v for code, v in sorted(booked.items()) if v > 0}
     return booked or {await resolve(session, company_id, role): _Dec(1)}
 
