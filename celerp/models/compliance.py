@@ -25,7 +25,7 @@ class ComplianceCredentialRow(Base):
     """One credential of a company's compliance module. A module holds only the handle; the
     secret is AES-GCM ciphertext with its nonce, shown by label and fingerprint only. A replace
     rewrites ciphertext, nonce and fingerprint under the same handle; ``ended_at`` set means
-    the credential was deleted."""
+    the credential was deleted: its ciphertext and nonce are emptied and the row stays."""
 
     __tablename__ = "compliance_credentials"
 

@@ -160,6 +160,18 @@ async def test_credential_added_replaced_and_deleted_on_the_page(client, session
     assert deleted.status_code == 200 and "Uploaded key" not in deleted.text
     assert ok(await client.get("/compliance/credentials", headers=auth["headers"])) == []
 
+    # The deleted credential's secret is gone from the database; its row stays as the record of
+    # what was stored, by label and fingerprint.
+    from sqlalchemy import select
+
+    from celerp.models.compliance import ComplianceCredentialRow
+    session.expire_all()
+    [row] = (await session.execute(select(ComplianceCredentialRow).where(
+        ComplianceCredentialRow.handle == handle))).scalars().all()
+    assert (bytes(row.ciphertext), bytes(row.nonce)) == (b"", b"")
+    assert (row.label, row.fingerprint) == ("Uploaded key", _fingerprint(b"uploaded-secret-2"))
+    assert row.ended_at is not None
+
 
 async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
     """[X5] Two processes creating the key leave one 0600 file of 32 bytes that both use; an

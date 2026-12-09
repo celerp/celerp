@@ -203,7 +203,10 @@ async def replace(session: AsyncSession, row: ComplianceCredentialRow, *, secret
 
 
 async def end(session: AsyncSession, row: ComplianceCredentialRow) -> None:
+    """Delete the credential: its secret is overwritten with nothing; the row stays as the
+    record of what was stored, by label and fingerprint."""
     row.ended_at = datetime.now(timezone.utc)
+    row.ciphertext = row.nonce = b""
     await session.flush()
     _remember(row)
 
