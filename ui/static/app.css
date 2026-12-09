@@ -389,6 +389,9 @@ a:hover { text-decoration: underline; }
    the row menus and tips a table opens past its edge. A tab strip (.category-tabs) takes the
    same cue. The shell's scroll-cue script sets the
    classes and --scroll-x. */
+/* Registered and non-inherited: the scroll cue writes it on every scroll event, and as a plain custom
+   property it would restyle every cell of the table each time (INV-015). */
+@property --scroll-x { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .scroll-more-left, .scroll-more-right { position: relative; }
 .scroll-more-left::before, .scroll-more-right::after {
   content: ""; position: absolute; top: 0; bottom: 0; width: 20px; z-index: 4; pointer-events: none;
