@@ -33017,5 +33017,6 @@
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[invoice-by-lot]": 0.7471705779898912,
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[invoice-by-sku]": 0.7183791764546186,
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[no-invoice-by-lot]": 0.7262343806214631,
-    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[no-invoice-by-sku]": 0.7073486589360982
+    "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[no-invoice-by-sku]": 0.7073486589360982,
+    "tests/test_credit_and_return_bounds.py::test_an_undone_costed_receipt_leaves_a_later_zero_cost_receipt_at_zero": 1.3447706080041826
 }
