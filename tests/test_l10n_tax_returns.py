@@ -13,9 +13,11 @@ import uuid
 
 import pytest
 from l10n_b_support import ui, zz_company
+from l10n_c_support import data_dir  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import _emit_doc, _old_tax
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post, upload
+from test_l10n_c_issuance import _authority, _run, _setup  # noqa: F401 (fixture)
 from ui.i18n import t
 
 TODAY = dt.date.today()
@@ -603,10 +605,18 @@ async def test_classify_and_exclude_lines(client, session, zz_modules):
     # Totals, snapshots and entries never change.
     assert (await get(client, auth, old), await roles(session, auth)) == before
 
-    # Unmark on a filed period is refused.
+    # A marked line is unmarked before it is marked again: the refusal names the step.
+    r = await post(client, auth, f"{lines}/classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"],
+                                                       "digest": ret["digest"]})
+    assert r.status_code == 422 and "tax_return.err_marked" in r.text and "unmark it first" in r.text, r.text
+
+    # Unmark on a filed period works: the amendment is what records the correction.
     ok(await _file(client, auth, "303", per, ret["digest"]))
-    r = await post(client, auth, f"{lines}/unmark", {"doc_id": old, "line_index": 0, "digest": ret["digest"]})
-    assert r.status_code == 422, r.text
+    ok(await post(client, auth, f"{lines}/unmark", {"doc_id": old, "line_index": 0, "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "303", per)
+    assert len(ret["unclassified"]) == 1 and ret["excluded"] == []
+    r = await post(client, auth, _path("303", per, "amend"), {"reason": "Ours after all", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
 
 
 async def test_certificate_missing_listed(client, session, zz_modules):
@@ -746,8 +756,7 @@ def test_tax_return_pages_without_a_session_go_to_sign_in():
 async def test_filed_return_is_corrected_through_the_step_each_refusal_names(client, session, zz_modules):
     """A filed return is corrected by amendment, and every refusal on the way names a step that
     works: tax that arrives after the filing is classified or excluded, a classification that
-    reaches no box is unmarked, and the amendment then records. Only a mark the filed figures
-    used stays; its refusal names the amendment."""
+    reaches no box is unmarked, and the amendment then records."""
     auth = await zz_company(client, session, "zzPH", "USD")
     c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
                                    code("Stray 12", 12, "sales", report_tags=["es_303_03"])])
@@ -802,10 +811,6 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     ret = await _prepare(client, auth, "2550Q", per)
     assert [row["ref_id"] for row in ret["unclassified"]] == ["After filing"]
 
-    # Unmark of a mark the filed figures used is refused, naming the amendment.
-    r = await marked("unmark", used, ret["digest"])
-    assert r.status_code == 422 and "tax_return.err_filed" in r.text and "amend the return" in r.text, r.text
-
     # err_unclassified names Exclude: it works, and the amendment the refusals named records.
     r = await marked("exclude", late, ret["digest"], reason="Not VAT")
     assert r.status_code == 200, r.text
@@ -816,7 +821,176 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     assert r.json()["operation_id"] is None
     assert await _events(session, auth, "tax_return.filed") == [filed]
 
-    # The amendment used the exclusion, so it stays too.
+
+async def test_line_misclassified_before_filing_is_moved_to_its_box_by_amendment(client, session, zz_modules):
+    """A line classified with the wrong code and filed is unmarked, classified with the right
+    code and amended: the amendment carries the tax in the right box and names the marks it
+    used, and the filing stays as it was recorded."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Exempt", 12, "sales", report_tags=["ph_exempt"])])
+    per = period("zzPH")
+    lines, amend = _path("2550Q", per, "lines"), _path("2550Q", per, "amend")
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
     ret = await _prepare(client, auth, "2550Q", per)
-    r = await marked("unmark", late, ret["digest"])
-    assert r.status_code == 422 and "tax_return.err_filed" in r.text, r.text
+    [row] = ret["unclassified"]
+    body = {"doc_id": row["doc_id"], "line_index": row["line_index"]}
+    key = f"{row['doc_id']}:{row['line_index']}"
+    ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["VAT 12"]["id"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+    assert {b["box"]: b["tax"] for b in filed["boxes"] if b["box"] in ("31A", "32A")} == {"31A": 5.0, "32A": 0.0}
+    assert filed["marks"] == [key]
+
+    # Classify answers with the step to take first; the step works on the mark the filing used.
+    r = await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["Exempt"]["id"]})
+    assert r.status_code == 422 and "tax_return.err_marked" in r.text and "unmark it first" in r.text, r.text
+    ok(await post(client, auth, f"{lines}/unmark", {**body, "digest": ret["digest"]}))
+    # Until the line is marked again the amendment is refused, naming it.
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await post(client, auth, amend, {"reason": "Wrong box", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text and "Adjustment" in r.text, r.text
+    ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["Exempt"]["id"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    amended = ok(await post(client, auth, amend, {"reason": "Wrong box", "digest": ret["digest"]}))
+
+    newest = amended["amendments"][-1]
+    assert {b["box"]: b["tax"] for b in newest["boxes"] if b["box"] in ("31A", "32A")} == {"31A": 0.0, "32A": 5.0}
+    assert newest["marks"] == [key] and newest["reason"] == "Wrong box"
+    assert await _events(session, auth, "tax_return.filed") == [filed]
+
+
+_LINE_STATES = ("unclassified", "classified", "excluded")
+_RETURN_STATES = ("prepared", "filed", "amended", "rejected")
+# What a mark action answers on a line in each state: None when it is recorded, else the refusal
+# and the step it names. The state of the return is not in the key: the answer is the same in all of them.
+_MARK_CONTRACT = {
+    ("unclassified", "classify"): None, ("unclassified", "exclude"): None,
+    ("unclassified", "unmark"): ("err_not_marked", None),
+    **{(state, action): None if action == "unmark" else ("err_marked", "unmark")
+       for state in ("classified", "excluded") for action in ("classify", "exclude", "unmark")}}
+
+
+def test_mark_column_follows_the_live_actions_and_statuses():
+    from ui.routes.tax_returns import _LINE_ACTIONS, _STATUSES
+
+    assert set(_MARK_CONTRACT) == {(state, action) for state in _LINE_STATES for action in _LINE_ACTIONS}
+    assert set(_STATUSES) | {"rejected"} == set(_RETURN_STATES)
+
+
+@pytest.mark.parametrize("state", _RETURN_STATES)
+async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(client, session, zz_modules, data_dir,
+                                                                           _authority, state):
+    """Classify, exclude and unmark on an unclassified, a classified and an excluded line of a
+    return that is prepared, filed, amended or rejected by the authority: each action is
+    recorded or names a step that then is, the answer is the same in every state of the return,
+    and the filing or the amendment then records the figures the marks give."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth, g, loc = await _setup(client, session, "zzES")
+    c = await codes(client, auth, [code("IVA 21", 21, "sales", report_tags=["es_303_03"]),
+                                   code("Other box", 21, "sales", report_tags=["es_303_28"])])
+    first, other = c["IVA 21"]["id"], c["Other box"]["id"]
+    per = "2026-3T"
+    path = f"/tax-returns/303/{per}"
+    cells = [(line_state, action) for line_state in _LINE_STATES for action in ("classify", "exclude", "unmark")]
+    amount = {cell: float(2 ** n) for n, cell in enumerate(cells)}
+    memo = {cell: f"{cell[0]} then {cell[1]}" for cell in cells}
+    where: dict[tuple, dict] = {}
+
+    async def prepared() -> dict:
+        ret = ok(await post(client, auth, f"{path}/prepare"))
+        for row in ret["unclassified"]:
+            where[next(cell for cell in cells if memo[cell] == row["ref_id"])] = {
+                "doc_id": row["doc_id"], "line_index": row["line_index"]}
+        return ret
+
+    async def posted(line_state: str) -> None:
+        for cell in cells:
+            if cell[0] == line_state:
+                ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+                    "ts": "2026-08-10", "memo": memo[cell], "idempotency_token": uuid.uuid4().hex,
+                    "entries": [{"account": "1111", "debit": amount[cell], "credit": 0.0},
+                                {"account": "2120", "debit": 0.0, "credit": amount[cell]}]}))
+
+    async def marked(action: str, cell: tuple, code_id: str = other):
+        body = {"classify": {"code_id": code_id}, "exclude": {"reason": "Not VAT"}, "unmark": {}}[action]
+        return await post(client, auth, f"{path}/lines/{action}", {
+            **where[cell], "digest": (await prepared())["digest"], **body})
+
+    async def submitted(reason: str):
+        ret = await prepared()
+        if state == "prepared":
+            return await post(client, auth, f"{path}/file", {"digest": ret["digest"]})
+        return await post(client, auth, f"{path}/amend", {"reason": reason, "digest": ret["digest"]})
+
+    def figures(ret: dict) -> tuple[float, float, set]:
+        return _box(ret, "03")[1], _box(ret, "28")[1], {e["doc_id"] for e in ret["excluded"]}
+
+    # The lines the return's first figures use: three classified into box 03, three excluded.
+    await posted("classified")
+    await posted("excluded")
+    await prepared()
+    for cell in cells:
+        if cell[0] != "unclassified":
+            assert (await marked({"classified": "classify", "excluded": "exclude"}[cell[0]], cell, first)).status_code == 200
+    used = sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    ret = await prepared()
+    in_first = sum(amount[cell] for cell in cells if cell[0] == "classified")
+    assert figures(ret) == (in_first, 0.0, {where[cell]["doc_id"] for cell in cells if cell[0] == "excluded"})
+
+    # The return reaches its state, and three more lines arrive unclassified.
+    if state != "prepared":
+        zzes.SCRIPT["send"] = "rejected" if state == "rejected" else "accepted"
+        ok(await post(client, auth, f"{path}/file", {"digest": ret["digest"]}))
+        assert await _run() == 1
+        zzes.SCRIPT.clear()
+        if state == "amended":
+            ok(await post(client, auth, f"{path}/amend", {"reason": "Sent again", "digest": ret["digest"]}))
+            assert await _run() == 1
+        view = ok(await client.get(path, headers=auth["headers"]))
+        assert (view["status"], view["authority"]["state"]) == {
+            "filed": ("filed", "accepted"), "amended": ("amended", "accepted"), "rejected": ("filed", "rejected")}[state]
+        assert (view["amendments"] or [view["filed"]])[-1]["marks"] == used
+        ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None}))
+    before = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
+    await posted("unclassified")
+    assert (await prepared())["status"] == ("prepared" if state == "prepared" else state.replace("rejected", "filed"))
+
+    # Every cell: the action is recorded, or its refusal names a step that is and the action then is.
+    for cell in cells:
+        line_state, action = cell
+        r, expected = await marked(action, cell), _MARK_CONTRACT[cell]
+        if expected is None:
+            assert r.status_code == 200, (cell, r.text)
+            continue
+        refusal, step = expected
+        assert r.status_code == 422 and f"tax_return.{refusal}" in r.text, (cell, r.text)
+        if step:
+            assert t(f"tax_return.btn_{step}").lower() in r.json()["detail"]["message"].lower(), (cell, r.text)
+            assert (await marked(step, cell)).status_code == 200, cell
+            assert (await marked(action, cell)).status_code == 200, cell
+
+    # A line left unmarked holds the submission back by name; classified, it lets it through.
+    open_cells = [cell for cell in cells if cell[1] == "unmark"]
+    r = await submitted("Corrected")
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+    assert all(memo[cell] in r.text for cell in open_cells), r.text
+    for cell in open_cells:
+        assert (await marked("classify", cell)).status_code == 200, cell
+    done = ok(await submitted("Corrected"))
+    in_other = sum(amount[cell] for cell in cells if cell[1] != "exclude")
+    assert figures(await prepared()) == (0.0, in_other, {where[cell]["doc_id"] for cell in cells if cell[1] == "exclude"})
+    newest = (done["amendments"] or [done["filed"]])[-1]
+    assert _box(newest, "03")[1] == 0.0 and _box(newest, "28")[1] == in_other
+    assert newest["marks"] == sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    if state != "prepared":
+        # The earlier submissions stay as they were recorded, and the correction reaches the authority.
+        after = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
+        assert after[0] == before[0] and after[1][:-1] == before[1]
+        assert done["operation_id"] and await _run() == 1
+        assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "accepted"
