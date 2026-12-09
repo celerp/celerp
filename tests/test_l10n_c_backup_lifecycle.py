@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy import text
 
+from celerp.services.business_time import business_today
 from company_backup_support import download, read, restore
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
@@ -139,7 +140,7 @@ async def test_restored_copy_issues_no_governed_number_until_its_series_is_confi
     assert sent == 0
     assert not (await get(real_client, copy, draft)).get("legal_facts")
 
-    today = dt.date.today()
+    today = business_today(None)  # the company sets no timezone: its business day is UTC's
     later = (today.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
     r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"next": 1})
     assert r.status_code == 200, r.text
@@ -270,7 +271,7 @@ async def test_the_numbering_page_confirms_every_series_and_period_the_refusal_n
         r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"],
                                     json={"branch_series": {auth["branch_id"]: "{PREFIX}-B1-{YY}{MM}-{####}"}})
         assert r.status_code == 200, r.text
-    today = dt.date.today()
+    today = business_today(None)  # the company sets no timezone: its business day is UTC's
     older = (today.replace(day=1) - dt.timedelta(days=1)).replace(day=3)
     _, r = await _issue(real_client, auth)
     assert r.status_code == 200, r.text

@@ -5,13 +5,12 @@ of the tax accounts. The cause is the tax code (its report tags reach no box), s
 the tax off the list whether or not it names the invoice, a document credited in full is not
 listed, a credit note is never listed against the tax it reverses, and what is left of a part
 credit stays on the document that holds it."""
-import datetime as dt
 import uuid
 
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401
 from tax_money_support import code, codes, line, ok, post
-from test_l10n_tax_returns import _file, _issued, _ph, _prepare, _quarter, day, period
+from test_l10n_tax_returns import TODAY, _file, _issued, _ph, _prepare, _quarter, day, period
 
 
 def _gap(ret, name="tax_output"):
@@ -162,7 +161,7 @@ async def test_credit_dated_after_the_period_leaves_the_invoice_listed_and_the_s
     names the period's days."""
     auth, vat, stray, per = await _setup(client, session)
     invoice = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
-    await _issued(client, auth, "credit_note", [line(100.0, stray)], dt.date.today().isoformat(),
+    await _issued(client, auth, "credit_note", [line(100.0, stray)], TODAY.isoformat(),
                   original_doc_id=invoice["id"])
     ret = await _prepare(client, auth, "2550Q", per)
     assert [(r["ref_id"], r["tax"], r["step"]) for r in ret["unboxed"]] == [(invoice["ref_id"], 12.0, "credit")]

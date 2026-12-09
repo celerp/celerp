@@ -12,7 +12,7 @@ import json
 import re
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -280,7 +280,7 @@ async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, m
 
     # Pending rule changes, soonest first; a change already in force is not pending.
     manifest = next(m for m in loader._loaded if m["name"] == module)
-    today = date.today()
+    today = business_today(None)  # the company sets no timezone: its business day is UTC's
     later, sooner = (today + timedelta(days=90)).isoformat(), (today + timedelta(days=20)).isoformat()
     monkeypatch.setitem(manifest, "rule_changes", [
         {"version": "1", "schema_version": "1", "effective": "2026-01-01", "summary": "Rules in force"},

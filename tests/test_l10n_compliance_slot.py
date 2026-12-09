@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from celerp.services.business_time import business_today
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, contact, doc, finalized, line
 
@@ -135,14 +136,14 @@ async def test_slot_failure_is_contained(client, session, monkeypatch, caplog):
 
         # X3 at prepare: boxes fail: refused naming the module, nothing recorded.
         es = await _zz_company(client, session, "zzES")
-        r = await client.post(f"/tax-returns/303/{dt.date.today().year - 1}-4T/prepare", headers=es["headers"])
+        r = await client.post(f"/tax-returns/303/{business_today(None).year - 1}-4T/prepare", headers=es["headers"])
         assert r.status_code == 409 and "zzES compliance" in r.text, r.text
         assert await _return_events(session, es["company_id"]) == 0
 
         # X4 at export: refused naming the module; the prepared return is unchanged and fileable.
         et = await _zz_company(client, session, "zzET")
         [period, *_] = [p["period"] for p in (await client.get("/tax-returns/et-vat-m/periods", headers=et["headers"])).json()["periods"]
-                        if p["end"] < dt.date.today().isoformat()]
+                        if p["end"] < business_today(None).isoformat()]
         base = f"/tax-returns/et-vat-m/{period}"
         assert (await client.post(f"{base}/prepare", headers=et["headers"])).status_code == 200
         before = (await client.get(base, headers=et["headers"])).json()

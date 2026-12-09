@@ -12,6 +12,7 @@ import json
 import uuid
 
 import pytest
+from celerp.services.business_time import business_today
 from l10n_b_support import ui, zz_company
 from l10n_c_support import data_dir  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
@@ -20,7 +21,9 @@ from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, p
 from test_l10n_c_issuance import _authority, _run, _setup  # noqa: F401 (fixture)
 from ui.i18n import t
 
-TODAY = dt.date.today()
+# The companies here set no timezone, so their business day, the one the app lists periods
+# and locks by, is UTC's and not the machine's.
+TODAY = business_today(None)
 _SUFFIX = {"zzPH": "{y}-Q{q}", "zzES": "{y}-{q}T"}
 
 
