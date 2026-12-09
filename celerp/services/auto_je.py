@@ -3015,7 +3015,7 @@ def _bill_debit_line(acc: dict, target, amount: float) -> dict:
 
 
 async def create_for_receipt_undone(
-    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, dict, float]],
+    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, int, dict, float]],
 ) -> None:
     """Undoing a bill's receipts takes goods its purchase order receipts added to lots on hand
     off those lots. Their receipt entries booked them on the lots' inventory accounts, and the
@@ -3024,19 +3024,24 @@ async def create_for_receipt_undone(
     books outside the lots' accounts took them off when the bill netted its receipts, so it
     moves nothing here. Accounts payable is untouched: the bill still owes for them.
 
-    ``lots`` holds (the lot's inventory account, the bill line, the cost taken off the lot) per
-    receipt undone. No more moves off an account than the receipt entries left booked on it,
-    so receipts no entry booked move nothing and an undo already accounted for posts nothing.
+    ``lots`` holds (the lot's inventory account, the bill line's index and the line, the cost
+    taken off the lot) per receipt undone. No more moves off an account than the receipt entries left booked on
+    it, so receipts no entry booked move nothing and an undo already accounted for posts nothing.
+    Each move copies the fund of the receipt leg it reverses (rule V): the leg on the lot's
+    account that names the line, and comes off what that fund still holds there.
     """
     settings = await current_settings(session, company_id)
-    booked: dict[str, _Dec] = {}
-    for (code, roles, _fund), amount in (await _doc_receipt_booked(session, company_id, doc_id, settings)).items():
+    booked: dict[tuple[str, str | None], _Dec] = {}
+    for (code, roles, fund), amount in (await _doc_receipt_booked(session, company_id, doc_id, settings)).items():
         if set(roles) <= set(_LOT_ROLES):
-            booked[code] = money_total((booked.get(code, _Dec(0)), amount))
+            booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount))
+    leg_fund = {(e["account"], n): e.get("fund_id") or None
+                for row in await _doc_receipt_jes(session, company_id, doc_id)
+                for e in row.state.get("entries") or [] for n in e.get("source_lines") or []}
     currency = await company_currency(session, company_id)
-    credits: dict[str, _Dec] = {}
+    credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
-    for code, li, cost in lots:
+    for code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
         account = (await resolve(session, company_id, target) if isinstance(target, AccountRole)
                    else target[0] if isinstance(target, tuple) else target)
@@ -3044,15 +3049,20 @@ async def create_for_receipt_undone(
         line = _bill_debit_line({target: account} if isinstance(target, AccountRole) else {}, target, 0.0)
         if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES:
             continue
-        amount = min(round_money(cost, currency), max(booked.get(code, _Dec(0)), _Dec(0)))
+        cell = (code, leg_fund.get((code, index + 1)))
+        amount = min(round_money(cost, currency), max(booked.get(cell, _Dec(0)), _Dec(0)))
         if amount <= 0 or account == code:
             continue
-        booked[code] = money_total((booked[code], to_decimal(amount).copy_negate()))
-        credits[code] = money_total((credits.get(code, _Dec(0)), amount))
-        debits[target] = money_total((debits.get(target, _Dec(0)), amount))
+        booked[cell] = money_total((booked[cell], to_decimal(amount).copy_negate()))
+        credits[cell] = money_total((credits.get(cell, _Dec(0)), amount))
+        debits[target, cell[1]] = money_total((debits.get((target, cell[1]), _Dec(0)), amount))
     if not credits:
         return
-    acc = await resolve_many(session, company_id, [t for t in debits if isinstance(t, AccountRole)])
+    acc = await resolve_many(session, company_id, [t for t, _ in debits if isinstance(t, AccountRole)])
+
+    def _in(fund, line: dict) -> dict:
+        return {**line, "fund_id": fund} if fund else line
+
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -3062,8 +3072,8 @@ async def create_for_receipt_undone(
         idem_posted=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}", "p"),
         memo=f"Auto JE for {doc_id} goods received undone",
         ts=await entry_day(session, company_id),
-        entries=[*(_bill_debit_line(acc, t, to_stored_float(a)) for t, a in debits.items()),
-                 *(_lot_line(settings, c, credit=a) for c, a in credits.items())],
+        entries=[*(_in(f, _bill_debit_line(acc, t, to_stored_float(a))) for (t, f), a in debits.items()),
+                 *(_in(f, _lot_line(settings, c, credit=a)) for (c, f), a in credits.items())],
         metadata_={"trigger": "doc.receive_undone", "doc_id": doc_id},
     )
 

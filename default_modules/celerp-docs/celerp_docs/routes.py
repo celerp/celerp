@@ -14075,7 +14075,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
     await auto_je.create_for_receipt_undone(
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
-        lots=[(lot_account(item_rows[x["item_id"]]), lines[index], to_float(x["lot_cost_added"] or 0))
+        lots=[(lot_account(item_rows[x["item_id"]]), index, lines[index], to_float(x["lot_cost_added"] or 0))
               for x, index in topped],
     )
 

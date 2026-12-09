@@ -1147,3 +1147,72 @@ async def test_an_invoice_paid_in_pieces_settles_each_fund_where_one_payment_wou
     assert r.status_code == 200, r.text
     await _pay(client, session, auth, inv, 0.05)
     assert await _receivable_by_fund(session, auth, inv) == once[D("0.05")]
+
+
+# ── Receipt undo: the reversal copies the receipt legs it reverses ─────────
+
+async def _doc_cells(session, auth, doc: str, account: str | None = None) -> dict:
+    """Net debit per (account, fund) of the posted auto entries of ``doc``, nonzero cells only."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.like(f"je:auto:{doc}:%")))).scalars().all()
+    cells: dict = {}
+    for row in rows:
+        if (row.state or {}).get("status") != "posted":
+            continue
+        for e in row.state.get("entries") or []:
+            if account is None or e["account"] == account:
+                key = (e["account"], e.get("fund_id"))
+                cells[key] = cells.get(key, D(0)) + D(str(e.get("debit") or 0)) - D(str(e.get("credit") or 0))
+    return {k: v for k, v in cells.items() if v}
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_undo_takes_the_goods_off_the_lot_account_in_the_fund_the_receipt_booked(client, session, auth):
+    """Funds on. A lot on its own inventory account holds 3 at 30.00; an order line carrying an
+    unrestricted fund adds 2 at 10.00 and the order is finalized into its bill. Undoing the
+    receipt takes the goods off the lot, so the lot's account nets to nothing for the document
+    in every fund, and what moves to the bill line's account stays in that fund."""
+    from test_fund_movements import _setup
+    from test_landed_cost_pools import _doc, _finalize, _receive
+    funds = await _setup(client, auth)
+    await _on_account(client, session, auth, "1134")
+    lot = await _lot(client, auth, f"BAFB-{uuid.uuid4().hex[:6]}", 3, 30.0)
+    doc = await _doc(client, auth, "purchase_order", [{"item_id": lot, "name": "Lot", "quantity": 2,
+                                                       "unit_price": 10.0, "fund_id": funds["U1"]}])
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    cells = await _doc_cells(session, auth, doc)
+    assert {k: v for k, v in cells.items() if k[0] == "1134"} == {}
+    assert {k for k in cells if k[0] == "1130-P"} == {("1130-P", funds["U1"])}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_receipt_undone_after_the_purchase_account_moved_and_its_bill_reverted_leaves_nothing(
+        client, session, auth, moved):
+    """A lot on its own inventory account takes in 2 at 10.00 from an order finalized into its
+    bill; purchased inventory then moves to a new account (or stays), the receipt is undone and
+    the bill reverted to draft. Every account nets to nothing for the document."""
+    from test_landed_cost_pools import _doc, _finalize, _receive
+    from test_posting_roles_lots import _new_inventory_account, _remap
+    await _on_account(client, session, auth, "1134")
+    lot = await _lot(client, auth, f"BAN2-{uuid.uuid4().hex[:6]}", 3, 30.0)
+    doc = await _doc(client, auth, "purchase_order", [{"item_id": lot, "name": "Lot", "quantity": 2, "unit_price": 10.0}])
+    line = {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 2}
+    assert (await _receive(client, auth, doc, line)).status_code == 200
+    await _finalize(client, auth, doc)
+    if moved:
+        await _remap(session, auth, await _new_inventory_account(client, auth, "1137"), "inventory_purchased")
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert await _doc_cells(session, auth, doc) == {}
