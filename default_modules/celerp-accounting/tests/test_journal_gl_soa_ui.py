@@ -989,3 +989,16 @@ async def test_a_refused_amount_keeps_the_filters_on_screen(ui_client, page, cal
     r = await _get_spied(ui_client, f"{page}?min_amount=abc", call, spy)
     assert "Min amount is not a number" in r.text
     assert 'name="min_amount"' in r.text and 'value="abc"' in r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page,call", [("/accounting", "get_journal"),
+                                       ("/reports/extended-journal", "get_extended_journal")])
+async def test_each_entry_shows_its_number(ui_client, page, call):
+    """ACC-004: both journals carry the entry's number in a column of its own."""
+    payload = _filtered_payload()
+    payload["entries"][0]["entry_no"] = "INV-1-2"
+    r = await _get_spied(ui_client, page, call, AsyncMock(return_value=payload))
+    assert r.status_code == 200
+    assert t("th.number") in r.text
+    assert "INV-1-2" in r.text

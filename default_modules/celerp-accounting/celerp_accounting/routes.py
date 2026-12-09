@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import uuid
@@ -923,7 +924,8 @@ class _JournalFilter:
         if not self.terms:
             return True
         haystack = [(entry.get("memo") or "").lower(),
-                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower()]
+                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower(),
+                    (entry.get("entry_no") or "").lower(), (entry.get("je_id") or "").lower()]
         figures: list[Decimal] = []
         for l in lines:
             haystack += [(l.get("account") or "").lower(), (l.get("name") or "").lower()]
@@ -1423,6 +1425,51 @@ def _build_balances(posted: list[tuple[str, dict, str]], date_from: str | None, 
     return balances
 
 
+async def _je_ordinals(session: AsyncSession, company_id: uuid.UUID) -> dict[str, tuple[str, int]]:
+    """Where each journal entry stands in the order it was made: {je_id: (source, n)}.
+
+    ``source`` is the record the entry was posted for (a document, note or list; "" for any
+    other) and ``n`` counts that source's entries, oldest first, in ledger order. The ledger
+    only ever grows, so an entry's place never moves; nothing is stored, and the same read
+    answers the same way every time."""
+    from celerp.models.ledger import LedgerEntry
+
+    rows = (await session.execute(
+        select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == company_id,
+            LedgerEntry.event_type == "acc.journal_entry.created",
+        ).order_by(LedgerEntry.id)
+    )).all()
+    counts: dict[str, int] = {}
+    out: dict[str, tuple[str, int]] = {}
+    for entity_id, meta in rows:
+        if entity_id in out:
+            continue
+        found = source_meta(entity_id, meta or {})
+        source = str(found.get("doc_id") or found.get("cn_id") or found.get("dn_id") or found.get("list_id") or "")
+        counts[source] = counts.get(source, 0) + 1
+        out[entity_id] = (source, counts[source])
+    return out
+
+
+def _entry_number(je_id: str, ref: dict | None, ordinals: dict[str, tuple[str, int]]) -> str:
+    """The number a journal entry is known by. An entry posted for a document reads as that
+    document's number (its later entries -2, -3, ...); any other reads JE-nnnnn. The row that
+    reverses an entry voided out of a locked period takes the entry's number with -R."""
+    original = je_id.removesuffix(REVERSAL_SUFFIX)
+    suffix = "-R" if original != je_id else ""
+    placed = ordinals.get(original)
+    if placed is None:
+        # An entry whose creation is not in the ledger rows read (an older import): a number
+        # worked out from its id alone, so it is still the same every time.
+        return "JE-" + hashlib.sha1(original.encode()).hexdigest()[:8].upper() + suffix
+    source, n = placed
+    if source and ref:
+        base = str(ref.get("doc_ref") or source)
+        return (base if n == 1 else f"{base}-{n}") + suffix
+    return f"JE-{n:05d}{suffix}"
+
+
 async def _journal_payload(
     session: AsyncSession, company_id: uuid.UUID,
     date_from: str | None, date_to: str | None,
@@ -1460,6 +1507,7 @@ async def _journal_payload(
     ).scalars().all()
     account_names = {a.code: a.name for a in accounts}
     refs = await _je_doc_refs(session, company_id, [je_id for je_id, _, _ in rows])
+    ordinals = await _je_ordinals(session, company_id)
     base = await _base_currency(session, company_id)
 
     total_debit = Decimal(0)
@@ -1511,6 +1559,8 @@ async def _journal_payload(
                 lines[-1]["party_id"] = _line_party(refs, je_id, entry, survivors)
         out = {
             "je_id": je_id,
+            # The number it is read by (ACC-004): derived from the ledger, never stored.
+            "entry_no": _entry_number(je_id, ref, ordinals),
             "ts": ts,
             "memo": _je_memo(state.get("memo", ""), ref),
             "status": state.get("status"),

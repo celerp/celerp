@@ -204,6 +204,7 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
         shared = {
             "ts": str(entry.get("ts") or "")[:10],
             "je_id": entry.get("je_id", ""),
+            "entry_no": entry.get("entry_no") or "",
             "doc_id": source.get("doc_id", ""),
             "doc_ref": source.get("doc_ref", ""),
             "href": module.get("href", ""),
@@ -397,6 +398,7 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
                                 hx_target="closest tr", hx_swap="afterend"))
     cells = [
         Td(row["ts"], cls="cell--mono"),
+        Td(row.get("entry_no", ""), cls="cell--mono"),
         Td(_source_cell(row)),
         Td(*memo_bits, cls="cell--muted"),
         Td("", cls="cell--number"),
@@ -419,6 +421,7 @@ def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     debit = float(row.get("debit") or 0)
     credit = float(row.get("credit") or 0)
     cells = [
+        Td(""),
         Td(""),
         Td(""),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip(),
@@ -479,6 +482,7 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     qty = row.get("quantity")
     cells = [
         Td(row["ts"], cls="cell--mono"),
+        Td(row.get("entry_no", ""), cls="cell--mono"),
         Td(_source_cell(row)),
         Td(_item_or_note(row)),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip()),
@@ -503,6 +507,7 @@ def _headers(*, items: bool, has_fx: bool, select: bool) -> list:
     if items:
         headers = [
             Th(t("th.date")),
+            Th(t("th.number")),
             Th(t("th.source")),
             Th(t("th.item")),
             Th(t("th.account")),
@@ -516,6 +521,7 @@ def _headers(*, items: bool, has_fx: bool, select: bool) -> list:
     else:
         headers = [
             Th(t("th.date")),
+            Th(t("th.number")),
             Th(t("th.source")),
             Th(t("th.description")),
             Th(t("th.debit"), cls="cell--number"),

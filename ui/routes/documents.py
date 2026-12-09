@@ -12316,6 +12316,7 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
         voided = entry.get("status") == "void"
         ref = str((entry.get("source_doc") or {}).get("doc_ref") or data.get("doc_ref") or "")
         date = _readable_date(entry.get("ts"))
+        entry_no = str(entry.get("entry_no") or "")
         # What posted the entry and the document number, never an internal entry id; named once,
         # on the entry's first line.
         label = _gl_entry_heading(entry, ref) or t("documents.gl_impact_entry_for", ref=ref, date=date)
@@ -12325,9 +12326,9 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
                 credit_total += Decimal(str(line.get("credit") or 0))
             rows.append(Tr(
                 Td(ref or EMPTY, cls="gl-impact-source"),
-                Td(A(label, href="/accounting?q=" + quote_plus(ref or str(entry.get("je_id") or "")),
-                     cls="table-link") if n == 0 else "",
-                   cls="gl-impact-entry"),
+                Td(A(label, href="/accounting?q=" + quote_plus(entry_no or ref or str(entry.get("je_id") or "")),
+                     cls="table-link"), Span(f" {entry_no}", cls="cell--mono text-muted") if entry_no else "",
+                   cls="gl-impact-entry") if n == 0 else Td("", cls="gl-impact-entry"),
                 Td(date or EMPTY),
                 Td(Span(t("documents.gl_impact_void").upper() if voided else t("documents.gl_impact_posted"),
                         cls="badge badge--void" if voided else "badge badge--accepted")),
