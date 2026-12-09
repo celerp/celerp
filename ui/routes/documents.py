@@ -916,7 +916,7 @@ async def _list_results(token: str, state: dict[str, str], date_from: str, date_
     return lists, result.get("total", len(lists)), summary
 
 
-def _list_cards(state: dict[str, str], summary: dict, *, oob: bool = False) -> FT:
+def _list_cards(state: dict[str, str], summary: dict, *, oob: bool = False, currency: str | None = None) -> FT:
     """The status widgets for a lists page state. They sit above the filters panel, outside the
     area the live search replaces, so a search response sends them again out of band."""
     all_issued = _list_api_params(state, "", "", limit=None).get("all_issued") == "1"
@@ -925,7 +925,7 @@ def _list_cards(state: dict[str, str], summary: dict, *, oob: bool = False) -> F
                            converted_to_type=state.get("converted_to_type", ""),
                            base_url="/lists?" + _state_query(state, without=_LIST_STATUS_KEYS),
                            dates_chosen=any(state.get(k) for k in _DATE_KEYS),
-                           list_type=state.get("type", "")),
+                           list_type=state.get("type", ""), currency=currency),
         id="list-cards", **({"hx_swap_oob": "true"} if oob else {}),
     )
 
@@ -5102,7 +5102,7 @@ def setup_routes(app):
                     export_link,
                     A(import_icon(), t("btn.import"), href="/lists/import", cls="btn btn--secondary", data_import_hint=True) if role_has_permission(_settings, _role, "import_export_data") else "",
                 ),
-                _list_cards(state, summary),
+                _list_cards(state, summary, currency=company.get("currency")),
                 _list_filters(state, date_from, date_to, preset, lang),
                 # Self-explanatory page: the shipping type says what these are and what to do next.
                 (P(t("lists.shipping_intro", lang), cls="section-hint") if list_type == "shipping_doc" else ""),
@@ -5141,7 +5141,7 @@ def setup_routes(app):
         return search_results(
             _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
             "/lists?" + _state_query(state),
-            _list_cards(state, summary, oob=True),
+            _list_cards(state, summary, oob=True, currency=company.get("currency")),
             _export_link("lists", state, can_export, oob=True),
         )
 
@@ -12616,15 +12616,28 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
 
 def _list_status_cards(summary: dict, active_status: str = "", converted_to_type: str = "", base_url: str = "/lists?",
-                       dates_chosen: bool = False, list_type: str = "") -> FT:
+                       dates_chosen: bool = False, list_type: str = "", currency: str | None = None) -> FT:
     """base_url carries the filters a card click keeps (search, type, dates); it always holds a query string.
-    The Draft card counts every draft, like the drafts view it opens, unless the user chose a date range."""
+    The Draft card counts every draft, like the drafts view it opens, unless the user chose a date range.
+    On quotations each card also shows the value quoted (GEN-070) in the company currency; a quotation
+    in another currency is only counted, and the cards say how many the values leave out."""
     count_by_status = summary.get("count_by_status", {})
     draft_cnt          = count_by_status.get("draft", 0) if dates_chosen else summary.get("draft_count", 0)
     all_issued_cnt     = summary.get("all_issued_count", 0)
     memo_cnt           = summary.get("converted_to_memo_count", 0)
     invoice_cnt        = summary.get("converted_to_invoice_count", 0)
     void_cnt           = count_by_status.get("void", 0)
+    valued = list_type == "quotation"
+    by_total = summary.get("total_by_status") or {}
+
+    def value(amount) -> float | None:
+        return float(amount or 0) if valued else None
+
+    draft_total   = value(by_total.get("draft") if dates_chosen else summary.get("draft_total"))
+    issued_total  = value(sum(float(v or 0) for st, v in by_total.items() if st not in ("draft", "void")))
+    memo_total    = value(summary.get("converted_to_memo_total"))
+    invoice_total = value(summary.get("converted_to_invoice_total"))
+    void_total    = value(by_total.get("void"))
 
     if converted_to_type == "memo":
         _active_key = "converted_to_memo"
@@ -12636,13 +12649,17 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
         _active_key = active_status or ""
 
     cards = [
-        {"label": t("status.draft"),                "count": draft_cnt,      "total": None, "status": "draft",            "color": "gray"},
-        {"label": t("status.all_issued"),           "count": all_issued_cnt, "total": None, "status": "all_issued",       "color": "blue",  "_url": f"{base_url}&all_issued=1",              "_active_key": "all_issued"},
-        {"label": t("status.converted_to_memo"),    "count": memo_cnt,       "total": None, "status": "converted_to_memo","color": "green", "_url": f"{base_url}&converted_to_type=memo",    "_active_key": "converted_to_memo"},
-        {"label": t("status.converted_to_invoice"), "count": invoice_cnt,    "total": None, "status": "converted_to_invoice","color": "green","_url": f"{base_url}&converted_to_type=invoice","_active_key": "converted_to_invoice"},
-        {"label": t("enum.doc_status.void"),                 "count": void_cnt,       "total": None, "status": "void",             "color": "gray"},
+        {"label": t("status.draft"),                "count": draft_cnt,      "total": draft_total,   "status": "draft",            "color": "gray"},
+        {"label": t("status.all_issued"),           "count": all_issued_cnt, "total": issued_total,  "status": "all_issued",       "color": "blue",  "_url": f"{base_url}&all_issued=1",              "_active_key": "all_issued"},
+        {"label": t("status.converted_to_memo"),    "count": memo_cnt,       "total": memo_total,    "status": "converted_to_memo","color": "green", "_url": f"{base_url}&converted_to_type=memo",    "_active_key": "converted_to_memo"},
+        {"label": t("status.converted_to_invoice"), "count": invoice_cnt,    "total": invoice_total, "status": "converted_to_invoice","color": "green","_url": f"{base_url}&converted_to_type=invoice","_active_key": "converted_to_invoice"},
+        {"label": t("enum.doc_status.void"),                 "count": void_cnt,       "total": void_total,    "status": "void",             "color": "gray"},
     ]
     # Only a quotation converts to a memo or an invoice; a page of every type holds quotations too.
     if list_type in _LIST_NAV:
         cards = [c for c in cards if not c["status"].startswith("converted_to_")]
-    return status_cards(cards, base_url, _active_key or None, show_all_card=False)
+    shown = status_cards(cards, base_url, _active_key or None, currency=currency, show_all_card=False)
+    unvalued = int(summary.get("unvalued_count") or 0) if valued else 0
+    if not unvalued:
+        return shown
+    return Div(shown, P(t("chip.not_in_totals", n=unvalued), cls="doc-summary-item doc-summary-alert"))

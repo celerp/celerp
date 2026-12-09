@@ -9274,10 +9274,11 @@ async def get_list_summary(
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Status counts for the lists page, over the same type, search and date window as list_lists
-    so the cards count the rows the page shows. The status filters are ignored: the cards split
-    the filtered set by status. draft_count is never date-windowed, because the drafts view the
-    card opens is not."""
+    """Status counts and values for the lists page, over the same type, search and date window as
+    list_lists so the cards count the rows the page shows. The status filters are ignored: the
+    cards split the filtered set by status. draft_count (and draft_total) is never date-windowed,
+    because the drafts view the card opens is not. Values are in the company currency; a list in
+    another currency is counted in unvalued_count and left out of every value."""
     sort_date = _list_sort_date(await _company_tz(session, company_id))
     unsplit = _dc_replace(filters, status=None, exclude_status=None, all_issued=False, converted_to_type=None)
     base_where = _list_index_where(company_id, unsplit, sort_date)
@@ -9286,44 +9287,63 @@ async def get_list_summary(
     # value sum carried per group so total_value is derived without a second scan. total is text
     # in the json state, so read the ->> output as a number - never a jsonb cast.
     total_num = _sql_number(Projection.state["total"].as_string())
+    # The status cards' values (GEN-070) are in the company currency. A list in another currency
+    # carries no rate to convert by, so it is counted but left out of them (unvalued_count).
+    company = await session.get(Company, company_id)
+    base_currency = ((company.settings or {}).get("currency") if company else None) or "USD"
+    list_currency = _func.coalesce(Projection.state["currency"].as_string(), "")
+    valued = _sa.or_(list_currency == "", list_currency == base_currency)
+    valued_sum = _func.coalesce(_func.sum(_sa.case((valued, total_num), else_=0)), 0)
+    unvalued = _func.coalesce(_func.sum(_sa.case((valued, 0), else_=1)), 0)
     grouped = (await session.execute(
         select(status_expr,
                _func.count(),
-               _func.coalesce(_func.sum(total_num), 0))
+               _func.coalesce(_func.sum(total_num), 0),
+               valued_sum, unvalued)
         .where(*base_where)
         .group_by(status_expr)
     )).all()
     count_by_status: dict[str, int] = {}
+    total_by_status: dict[str, float] = {}
     total_count = 0
     total_value = 0.0
-    for st, n, value_sum in grouped:
+    unvalued_count = 0
+    for st, n, value_sum, status_valued, status_unvalued in grouped:
         count_by_status[st] = n
+        total_by_status[st] = float(status_valued or 0)
+        unvalued_count += int(status_unvalued or 0)
         total_count += n
         if st != VOID:
             total_value += float(value_sum or 0)
     all_issued_count = sum(v for k, v in count_by_status.items() if k not in (DRAFT, VOID))
-    draft_count = (await session.execute(
-        select(_func.count()).select_from(Projection)
+    draft_count, draft_total = (await session.execute(
+        select(_func.count(), valued_sum).select_from(Projection)
         .where(*_list_index_where(company_id, _dc_replace(unsplit, status=DRAFT, date_from=None, date_to=None), sort_date))
-    )).scalar_one()
+    )).one()
 
     # Converted outcomes: closed lists whose result is a conversion, split by target type.
     converted_where = base_where + _list_converted()
     ctt_expr = Projection.state["converted_to_type"].as_string()
     converted_rows = (await session.execute(
-        select(ctt_expr, _func.count())
+        select(ctt_expr, _func.count(), valued_sum)
         .where(*converted_where)
         .group_by(ctt_expr)
     )).all()
-    converted_by_type = {ctt: n for ctt, n in converted_rows}
+    converted_by_type = {ctt: (n, float(value or 0)) for ctt, n, value in converted_rows}
     return {
         "total_count": total_count,
         "draft_count": draft_count,
         "all_issued_count": all_issued_count,
         "total_value": total_value,
-        "converted_to_memo_count": converted_by_type.get("memo", 0),
-        "converted_to_invoice_count": converted_by_type.get("invoice", 0),
+        "converted_to_memo_count": converted_by_type.get("memo", (0, 0.0))[0],
+        "converted_to_invoice_count": converted_by_type.get("invoice", (0, 0.0))[0],
         "count_by_status": count_by_status,
+        # Card values in the company currency; lists in another currency are only counted.
+        "total_by_status": total_by_status,
+        "draft_total": float(draft_total or 0),
+        "converted_to_memo_total": converted_by_type.get("memo", (0, 0.0))[1],
+        "converted_to_invoice_total": converted_by_type.get("invoice", (0, 0.0))[1],
+        "unvalued_count": unvalued_count,
     }
 
 
