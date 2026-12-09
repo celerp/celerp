@@ -200,6 +200,7 @@ _BOOKED_READERS = {
     (_AJE, "_revenue_credit"): "a credit note's revenue over the accounts its invoice sold on, from one budget with the other notes",
     (_AJE, "_revenue_credited"): "a historical credit note's revenue on a schedule's account over the schedules there",
     (_AJE, "_credit_note_lines"): "a credit note's gift over its spread lines, after what the other notes gave back",
+    (_AJE, "weighed"): "_credit_note_lines' revenue linked to an account over the invoice lines that account sold on",
     ("celerp/services/fulfill.py", "_return_attribution"): "a sold lot's relief over the returns that bring it back",
     ("celerp/services/fulfill.py", "take"): "_return_attribution's share of one return",
     ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over its lots, inside each account or consignor",

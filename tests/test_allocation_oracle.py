@@ -106,3 +106,24 @@ def test_named_parts_hold_their_names_and_the_rest_walks_within_its_contract(par
         for pins in itertools.product(*(range(b + 1) for b in booked)):
             if any(pins) and sum(booked):
                 _check_walk(list(booked), list(pins))
+
+
+@pytest.mark.parametrize("weights", [[0, 0], [3, -1], [-1, -2]])
+def test_a_split_over_weights_outside_its_domain_is_refused_by_name(weights):
+    """All-zero or negative weights have no proportion to split by: refused by name, never a raw
+    decimal error and never shares past the amount (1.00 over 3 / -1 would give 1.50 / -0.50)."""
+    from celerp.services.money import allocate_pro_rata
+
+    with pytest.raises(ValueError, match="weights"):
+        allocate_pro_rata(Decimal("1.00"), [Decimal(w) for w in weights], CUR)
+
+
+def test_a_take_back_past_what_was_given_is_refused_by_name():
+    """A negative take larger than what the parts gave would put parts below zero: refused by name.
+    Exactly what was given still comes back."""
+    from celerp.services.money import Booked, booked_shares
+
+    parts = [Booked(Decimal("0.50"), 1, Decimal("0.10")), Booked(Decimal("0.50"), 1)]
+    assert booked_shares(parts, Decimal("-0.10"), CUR) == [Decimal("-0.10"), Decimal(0)]
+    with pytest.raises(ValueError, match="given"):
+        booked_shares(parts, Decimal("-0.30"), CUR)
