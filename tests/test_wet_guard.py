@@ -615,6 +615,15 @@ def test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_t
             "work to celerp/services/money.py::") and problems[0].endswith("no money split of its own")
 
 
+def test_a_second_implementation_that_already_called_its_owner_is_accepted_once_its_own_split_is_gone():
+    """A baselined second implementation that called its job's owner beside a split of its own is
+    handed over when the edit deletes that split: the call need not be new since the base."""
+    before = _baseline(set(), ["m.py::share"])
+    assert scan({"m.py": _SPLIT_LEFT_BESIDE_A_NEW_CALL}).by_place["m.py::share"].job == "money split"
+    found = scan({"m.py": _SPLIT_HANDED_TO_KEEP})
+    assert edit_problems(found, {"m.py::share"}, before, CFG, _then(_SPLIT_LEFT_BESIDE_A_NEW_CALL)) == ([], [])
+
+
 def test_an_exempt_place_is_neither_a_copy_nor_a_hit_and_is_free_to_edit():
     found = scan({"m.py": _THREE + _SPLIT}, exempt={"m.py::c", "m.py::share"})
     assert found.groups == [frozenset({"m.py::a", "m.py::b"})] and found.hits == {}

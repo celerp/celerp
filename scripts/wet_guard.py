@@ -42,10 +42,10 @@ Each added entry or exemption needs its own approval text, given in the approval
 per run; reusing an approval already in the baseline is refused.
 
 A baselined copy is never patched. An edited second implementation of a job is accepted only
-when it no longer matches the job's predicate and calls the job's keep (or an owner of any job
-it did not call before): its job went to the primitive. Patching the job's work inline until it
-no longer matches, with no such call, is refused, and so is a new call that leaves the job's
-work beside it. For a copy group, --diff and --file refuse an edit to a member unless the edit
+when it no longer matches the job's predicate and calls one of that job's owners (its owner or
+the owner's functions it may call instead; a call it already made counts, an owner of another
+job does not): its job went to the primitive. Patching the job's work inline until it no longer
+matches, with no such call, is refused, and so is a call that leaves the job's work beside it. For a copy group, --diff and --file refuse an edit to a member unless the edit
 deletes it or makes it an adapter: a function that hands its work to one call (to the keep, an
 owner, or a function it did not call before: the shared one it collapses into, whose own body
 is judged as new code), with under `min_tokens` tokens of its own beside that call and the
@@ -1481,8 +1481,8 @@ def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, then
     """(problems, notices). Problems: baselined copies the change patches instead of deleting
     them or making them adapters (see _hands_over; ``then`` holds the calls each edited place
     made at the base), and baselined second implementations of a job edited while they still
-    match it or without handing the job to a primitive (they call neither the job's keep nor an
-    owner they did not call at the base), judged against ``before`` (the baseline at the base),
+    match it or without handing the job to a primitive (they call none of that job's owners),
+    judged against ``before`` (the baseline at the base),
     so a copy patched until it no longer matches is still refused. Notices: a group's keep edited while its
     copies do not get the change (never refused: the keep may be the fix). ``exempt`` places
     (declared not a copy) are free to edit."""
