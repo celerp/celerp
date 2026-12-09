@@ -7917,7 +7917,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.routes import split_off_child
     from celerp.services.lot_origin import value_moved
-    from celerp_inventory.services import goods_basis
+    from celerp_inventory.services import goods_basis, restated_return
 
     if payload.lines:
         picked = await _return_lines_as_lots(session, company_id, entity_id, row.state, payload.lines)
@@ -8143,14 +8143,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             # the accounts the correction was booked to, never past what it booked there.
             raised, lowered = await auto_je.lot_restatements(session, company_id, it.item_id)
             done_value, done_gain = restated_back.get(it.item_id, (Decimal(0), Decimal(0)))
-            back = loss = Decimal(0)
-            if raised or lowered:
-                if raised != lowered:
-                    back = round_money(raised * (done_value + value) / (raised - lowered), currency) - done_gain
-                else:
-                    back = raised - done_gain if whole else Decimal(0)
-                back = min(max(back, value, Decimal(0)), max(raised - done_gain, Decimal(0)))
-                loss = min(max(back - value, Decimal(0)), max(lowered - (done_gain - done_value), Decimal(0)))
+            back, loss = restated_return(raised, lowered, value, done_value, done_gain, whole, currency)
             gain = money_total((gain, back))
             restated_loss = money_total((restated_loss, loss))
             restated = back - loss

@@ -46,7 +46,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, to_decimal, to_float,
+from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, round_money, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -470,6 +470,27 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
         if 0 <= once <= basis:
             rest = once
     return CostCarve(round_basis(money_net(basis, rest)), part_landed, rest, rest_landed, known)
+
+
+def restated_return(raised: Decimal, lowered: Decimal, value: Decimal, done_value: Decimal, done_gain: Decimal,
+                    whole: bool, currency: str) -> tuple[Decimal, Decimal]:
+    """(back, loss): what goods going back to the supplier take back of the corrections to their
+    lot's cost (auto_je.lot_restatements: ``raised`` booked to stock gains, ``lowered`` to stock
+    shrinkage). ``value`` is the difference this return leaves between what the lot gives up and
+    what the document charged; ``done_value`` and ``done_gain`` are what earlier returns of the lot
+    took back. Gains come back in the share of the net correction the returns reach so far, never
+    past what was raised, and what that leaves beyond ``value`` comes off shrinkage, never past
+    what was lowered. A lot whose corrections cancel out gives back its gains only when it goes
+    back whole."""
+    if not (raised or lowered):
+        return Decimal(0), Decimal(0)
+    if raised != lowered:
+        back = round_money(raised * (done_value + value) / (raised - lowered), currency) - done_gain
+    else:
+        back = raised - done_gain if whole else Decimal(0)
+    back = min(max(back, value, Decimal(0)), max(raised - done_gain, Decimal(0)))
+    loss = min(max(back - value, Decimal(0)), max(lowered - (done_gain - done_value), Decimal(0)))
+    return back, loss
 
 
 def cost_kept(state: dict, new_qty: float, currency: str) -> dict:

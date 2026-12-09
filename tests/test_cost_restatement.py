@@ -685,3 +685,30 @@ async def test_correction_follows_a_set_aside_lot_to_the_invoice_that_shipped_it
     assert (await _set_cost(client, auth, item, 120.0)).status_code == 200
     assert await _doc_cogs(session, auth, shipped) == 120.0
     assert await _doc_cogs(session, auth, waiting) == 0.0
+
+
+@pytest.mark.parametrize("raised, lowered, values, whole, expected", [
+    # Raised more than lowered: each return takes the share of the net correction it reaches, and
+    # the returns of the lot in parts take back exactly what was raised and lowered.
+    ("10", "4", ["3", "3"], False, [("5", "2"), ("5", "2")]),
+    # Raised less than lowered (the net correction is a decrease): the same, the other way.
+    ("2", "6", ["-2", "-2"], False, [("1", "3"), ("1", "3")]),
+    # No correction booked: nothing comes back.
+    ("0", "0", ["3"], True, [("0", "0")]),
+    # Corrections that cancel out come back only when the lot goes back whole.
+    ("5", "5", ["0"], False, [("0", "0")]),
+    ("5", "5", ["0"], True, [("5", "5")]),
+], ids=["raised-over-lowered", "raised-under-lowered", "zero", "equal-part", "equal-whole"])
+def test_goods_sent_back_take_back_their_lots_cost_corrections_in_parts_that_add_up(raised, lowered, values, whole,
+                                                                                  expected):
+    from decimal import Decimal
+
+    from celerp_inventory.services import restated_return
+
+    done_value = done_gain = Decimal(0)
+    got = []
+    for value in values:
+        back, loss = restated_return(Decimal(raised), Decimal(lowered), Decimal(value), done_value, done_gain, whole, "USD")
+        got.append((back, loss))
+        done_value, done_gain = done_value + back - loss, done_gain + back
+    assert got == [(Decimal(b), Decimal(l)) for b, l in expected]
