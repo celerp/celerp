@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Ainda não há notas.",
   "label.no_purchase_orders_yet": "Nenhum pedido ainda.",
   "label.no_receipts_yet": "Nenhum recibo ainda.",
-  "label.no_subscription_templates_found": "Nenhuma assinatura encontrada.",
   "label.no_tag": "Sem tag",
   "label.no_tags_defined_yet": "Nenhuma tag definida ainda.",
   "label.no_templates_found_create_one_in_settings_labels": "Nenhum modelo encontrado. Crie um em Configurações → Etiquetas.",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "Definir como padrão",
   "manufacturing.wc_delete_confirm": "Excluir este centro de trabalho?",
   "manufacturing.no_work_centers": "Ainda não há centros de trabalho.",
-  "manufacturing.demand_intro": "Todas as encomendas em aberto que precisam de algo fabricado e em que medida o estoque atual e as produções em andamento atendem a essa necessidade. Escolha um tipo de documento abaixo ou use os filtros da coluna para filtrar por status ou cliente; marque as linhas desejadas e selecione “Fabricar” para iniciar uma produção para cada produto em falta.",
+  "manufacturing.demand_intro": "Encomendas em aberto que precisam de algo fabricado e em que medida o estoque e as produções em andamento as atendem. Marque as linhas e selecione “Fabricar” para iniciar uma produção para o que falta.",
   "manufacturing.action_make_selected": "Fabricar os selecionados",
   "manufacturing.action_make_complete": "Fabricar e concluir",
   "manufacturing.confirm_make_complete": "Produzir agora os produtos selecionados - retirar os componentes e receber os produtos acabados? Isso atualiza o estoque e contabiliza os lançamentos contábeis.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} de origem",
   "documents.related_created": "{type} criado",
   "inventory.filter_min": "Mín.",
-  "inventory.filter_max": "Máx."
+  "inventory.filter_max": "Máx.",
+  "subscriptions.empty_sales": "Ainda não há assinaturas de vendas.",
+  "subscriptions.empty_purchasing": "Ainda não há assinaturas de compras."
 }

@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Aún no hay notas.",
   "label.no_purchase_orders_yet": "Sin órdenes de compra.",
   "label.no_receipts_yet": "Sin recibos aún.",
-  "label.no_subscription_templates_found": "No se encontraron suscripciones.",
   "label.no_tag": "Sin etiqueta",
   "label.no_tags_defined_yet": "Aún no hay etiquetas definidas.",
   "label.no_templates_found_create_one_in_settings_labels": "No se encontraron plantillas. Cree uno en Configuración → Etiquetas.",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "Establecer como predeterminado",
   "manufacturing.wc_delete_confirm": "¿Desea eliminar este centro de trabajo?",
   "manufacturing.no_work_centers": "Aún no hay centros de trabajo.",
-  "manufacturing.demand_intro": "Todos los pedidos pendientes que requieren la fabricación de algún artículo, y en qué medida las existencias actuales y las órdenes de producción en curso los cubren. Seleccione un tipo de documento a continuación o utilice los filtros de columna para filtrar por estado o cliente; marque las líneas que desee y seleccione «Fabricar» para iniciar una orden de producción para cada producto del que falte stock.",
+  "manufacturing.demand_intro": "Pedidos pendientes que requieren fabricar algo, y en qué medida las existencias y las órdenes en curso los cubren. Marque las líneas y seleccione «Fabricar» para iniciar una orden por lo que falta.",
   "manufacturing.action_make_selected": "Crear selección",
   "manufacturing.action_make_complete": "Crear y completar",
   "manufacturing.confirm_make_complete": "¿Fabricar ahora los productos seleccionados, retirar los componentes y recibir los productos terminados? Esto actualiza las existencias y contabiliza los asientos contables.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} de origen",
   "documents.related_created": "{type} creado",
   "inventory.filter_min": "Mín.",
-  "inventory.filter_max": "Máx."
+  "inventory.filter_max": "Máx.",
+  "subscriptions.empty_sales": "Aún no hay suscripciones de ventas.",
+  "subscriptions.empty_purchasing": "Aún no hay suscripciones de compras."
 }

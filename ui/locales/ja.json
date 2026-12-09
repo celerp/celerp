@@ -951,7 +951,6 @@
   "label.no_notes_yet": "まだメモはありません。",
   "label.no_purchase_orders_yet": "発注書なし",
   "label.no_receipts_yet": "領収書なし",
-  "label.no_subscription_templates_found": "サブスクリプションが見つかりません。",
   "label.no_tag": "タグなし",
   "label.no_tags_defined_yet": "まだタグが定義されていません。",
   "label.no_templates_found_create_one_in_settings_labels": "テンプレートが見つかりませんでした。 「設定」→「ラベル」で作成します。",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "デフォルトに設定",
   "manufacturing.wc_delete_confirm": "この作業センターを削除しますか？",
   "manufacturing.no_work_centers": "まだ作業センターがありません。",
-  "manufacturing.demand_intro": "製造が必要なすべての未完了注文と、現在の在庫および進行中の生産でどれほどカバーできるか。以下の文書タイプを選択するか、列フィルターを使用してステータスや顧客で絞り込みます。対象の行にチェックを入れ、「製造」を選択すると、不足している各製品の生産が開始されます。",
+  "manufacturing.demand_intro": "製造が必要な未完了注文と、在庫・進行中の生産によるカバー状況。行にチェックを入れ「製造」を選択すると、不足分の生産が始まります。",
   "manufacturing.action_make_selected": "選択したものを製造",
   "manufacturing.action_make_complete": "製造して完了",
   "manufacturing.confirm_make_complete": "選択した製品を今すぐ製造しますか（部品を払い出し、完成品を受け入れます）？これにより、在庫が更新され、仕訳が計上されます。",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "元の{type}",
   "documents.related_created": "作成した{type}",
   "inventory.filter_min": "最小",
-  "inventory.filter_max": "最大"
+  "inventory.filter_max": "最大",
+  "subscriptions.empty_sales": "販売サブスクリプションはまだありません。",
+  "subscriptions.empty_purchasing": "購買サブスクリプションはまだありません。"
 }

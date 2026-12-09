@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Chưa có ghi chú nào.",
   "label.no_purchase_orders_yet": "Chưa có đơn mua.",
   "label.no_receipts_yet": "Chưa có biên lai.",
-  "label.no_subscription_templates_found": "Không tìm thấy gói đăng ký nào.",
   "label.no_tag": "Không có thẻ",
   "label.no_tags_defined_yet": "Chưa có thẻ nào được xác định.",
   "label.no_templates_found_create_one_in_settings_labels": "Không tìm thấy mẫu nào. Tạo một cái trong Cài đặt → Nhãn.",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "Đặt làm mặc định",
   "manufacturing.wc_delete_confirm": "Xóa trung tâm sản xuất này?",
   "manufacturing.no_work_centers": "Chưa có trung tâm sản xuất nào.",
-  "manufacturing.demand_intro": "Mọi đơn hàng đang mở cần sản xuất và mức độ đáp ứng của hàng tồn kho hiện tại và các đợt sản xuất đang thực hiện. Chọn một loại tài liệu bên dưới hoặc sử dụng bộ lọc cột để thu hẹp theo trạng thái hoặc khách hàng; đánh dấu vào các dòng bạn muốn và chọn Sản xuất để bắt đầu một đợt sản xuất cho từng sản phẩm đang thiếu.",
+  "manufacturing.demand_intro": "Các đơn hàng đang mở cần sản xuất và mức độ đáp ứng của hàng tồn kho và các đợt sản xuất đang thực hiện. Đánh dấu các dòng và chọn Sản xuất để bắt đầu một đợt sản xuất cho phần đang thiếu.",
   "manufacturing.action_make_selected": "Chọn",
   "manufacturing.action_make_complete": "Thực hiện & hoàn tất",
   "manufacturing.confirm_make_complete": "Sản xuất các sản phẩm đã chọn ngay bây giờ - xuất nguyên vật liệu và nhận hàng thành phẩm? Thao tác này sẽ cập nhật tồn kho và ghi sổ các bút toán.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} nguồn",
   "documents.related_created": "{type} đã tạo",
   "inventory.filter_min": "Tối thiểu",
-  "inventory.filter_max": "Tối đa"
+  "inventory.filter_max": "Tối đa",
+  "subscriptions.empty_sales": "Chưa có đăng ký bán hàng nào.",
+  "subscriptions.empty_purchasing": "Chưa có đăng ký mua hàng nào."
 }

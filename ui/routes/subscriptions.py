@@ -333,7 +333,9 @@ def _sub_table(subs: list[dict], state: dict, any_exist: bool) -> FT:
         return Div(P(t("subscriptions.none_in_view"), cls="text-muted"), id="sub-table")
     if not subs:
         text = _LIST_TEXT[state["kind"]]
-        return Div(empty_state_cta(t(text["empty"]), t(text["new"]), text.get("form") or _new_url(state),
+        # The all-kinds page names the direction it is on (sales or purchasing).
+        empty = text["empty"] or f"subscriptions.empty_{state['direction']}"
+        return Div(empty_state_cta(t(empty), t(text["new"]), text.get("form") or _new_url(state),
                                    hx_post=not text.get("form")), id="sub-table")
 
     def _row(s: dict) -> FT:
@@ -1181,7 +1183,7 @@ async def _all_agreements(token: str, direction: str | None = None, *, review: b
 # Subscribers makes its agreements through its New subscriber form (_subscriber_form), so its New
 # button and empty state lead there.
 _LIST_PATHS = {"": "/subscriptions", "retainer": "/retainers", "subscription": "/subscribers"}
-_LIST_TEXT = {"": {"new": "page.new_subscription", "empty": "label.no_subscription_templates_found"},
+_LIST_TEXT = {"": {"new": "page.new_subscription", "empty": None},
               "retainer": {"new": "page.new_retainer", "empty": "subscriptions.retainers_empty", "title": "nav.retainers"},
               "subscription": {"new": "page.new_subscriber", "empty": "subscriptions.subscribers_empty",
                                "title": "nav.subscribers", "form": "#new-subscriber"}}

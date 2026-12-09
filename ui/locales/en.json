@@ -1169,7 +1169,6 @@
   "label.no_notes_yet": "No notes yet.",
   "label.no_purchase_orders_yet": "No purchase orders yet.",
   "label.no_receipts_yet": "No receipts yet.",
-  "label.no_subscription_templates_found": "No subscriptions found.",
   "label.no_tag": "No tag",
   "label.no_tags_defined_yet": "No tags defined yet.",
   "label.no_templates_found_create_one_in_settings_labels": "No templates found. Create one in Settings → Labels.",
@@ -2485,7 +2484,7 @@
   "manufacturing.wc_set_default": "Set default",
   "manufacturing.wc_delete_confirm": "Delete this work center?",
   "manufacturing.no_work_centers": "No work centers yet.",
-  "manufacturing.demand_intro": "Every open order that needs something made, and how well current stock and in-progress runs cover it. Pick a document type below, or use the column filters to narrow by status or customer; tick the lines you want and choose Make to start a production run for each product that is short.",
+  "manufacturing.demand_intro": "Open orders that need something made, and how well stock and runs in progress cover them. Tick the lines and choose Make to start a run for what is short.",
   "manufacturing.action_make_selected": "Make selected",
   "manufacturing.action_make_complete": "Make & complete",
   "manufacturing.confirm_make_complete": "Build the selected products now - issue components and receive the finished goods? This updates stock and posts journal entries.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "Source {type}",
   "documents.related_created": "Created {type}",
   "inventory.filter_min": "Min",
-  "inventory.filter_max": "Max"
+  "inventory.filter_max": "Max",
+  "subscriptions.empty_sales": "No sales subscriptions yet.",
+  "subscriptions.empty_purchasing": "No purchasing subscriptions yet."
 }

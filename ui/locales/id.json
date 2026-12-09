@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Belum ada catatan.",
   "label.no_purchase_orders_yet": "Belum ada PO.",
   "label.no_receipts_yet": "Belum ada kwitansi.",
-  "label.no_subscription_templates_found": "Tidak ada langganan ditemukan.",
   "label.no_tag": "Tanpa tag",
   "label.no_tags_defined_yet": "Belum ada tag yang ditentukan.",
   "label.no_templates_found_create_one_in_settings_labels": "Tidak ada templat yang ditemukan. Buat satu di Pengaturan → Label.",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "Tetapkan sebagai default",
   "manufacturing.wc_delete_confirm": "Hapus pusat kerja ini?",
   "manufacturing.no_work_centers": "Belum ada pusat kerja.",
-  "manufacturing.demand_intro": "Setiap pesanan terbuka yang memerlukan produksi, serta seberapa baik persediaan saat ini dan proses produksi yang sedang berjalan dapat memenuhinya. Pilih jenis dokumen di bawah ini, atau gunakan filter kolom untuk mempersempit berdasarkan status atau pelanggan; centang baris yang Anda inginkan dan pilih \"Buat\" untuk memulai proses produksi untuk setiap produk yang stoknya kurang.",
+  "manufacturing.demand_intro": "Pesanan terbuka yang memerlukan produksi, dan seberapa baik persediaan serta proses produksi yang berjalan memenuhinya. Centang baris dan pilih \"Buat\" untuk memulai proses produksi bagi yang kurang.",
   "manufacturing.action_make_selected": "Buat yang dipilih",
   "manufacturing.action_make_complete": "Buat & selesaikan",
   "manufacturing.confirm_make_complete": "Produksi produk yang dipilih sekarang - keluarkan komponen dan terima barang jadi? Ini memperbarui stok dan mencatat entri jurnal.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} sumber",
   "documents.related_created": "{type} dibuat",
   "inventory.filter_min": "Minimal",
-  "inventory.filter_max": "Maks"
+  "inventory.filter_max": "Maks",
+  "subscriptions.empty_sales": "Belum ada langganan penjualan.",
+  "subscriptions.empty_purchasing": "Belum ada langganan pembelian."
 }

@@ -951,7 +951,6 @@
   "label.no_notes_yet": "لا توجد ملاحظات حتى الآن.",
   "label.no_purchase_orders_yet": "لا يوجد طلبات شراء بعد.",
   "label.no_receipts_yet": "لا يوجد إيصالات بعد.",
-  "label.no_subscription_templates_found": "لم يتم العثور على اشتراكات.",
   "label.no_tag": "بدون علامة",
   "label.no_tags_defined_yet": "لم يتم تحديد أي علامات حتى الآن.",
   "label.no_templates_found_create_one_in_settings_labels": "لم يتم العثور على قوالب. قم بإنشاء واحد في الإعدادات → التسميات.",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "تعيين كافتراضي",
   "manufacturing.wc_delete_confirm": "هل تريد حذف مركز العمل هذا؟",
   "manufacturing.no_work_centers": "لا توجد مراكز عمل حتى الآن.",
-  "manufacturing.demand_intro": "كل طلب مفتوح يحتاج إلى تصنيع شيء ما، ومدى تغطية المخزون الحالي وعمليات الإنتاج الجارية له. اختر نوع المستند أدناه، أو استخدم عوامل تصفية الأعمدة لتضييق النطاق حسب الحالة أو العميل؛ حدد الأسطر التي تريدها واختر «تصنيع» لبدء عملية إنتاج لكل منتج ناقص.",
+  "manufacturing.demand_intro": "الطلبات المفتوحة التي تحتاج إلى تصنيع شيء ما، ومدى تغطية المخزون وعمليات الإنتاج الجارية لها. حدد الأسطر واختر «تصنيع» لبدء عملية إنتاج لما هو ناقص.",
   "manufacturing.action_make_selected": "«تصنيع» المحدد",
   "manufacturing.action_make_complete": "«تصنيع وإكمال»",
   "manufacturing.confirm_make_complete": "«تصنيع» المنتجات المحددة الآن - صرف المكونات واستلام البضائع الجاهزة؟ يؤدي هذا إلى تحديث المخزون وتسجيل قيود اليومية.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} المصدر",
   "documents.related_created": "{type} المنشأ",
   "inventory.filter_min": "الأدنى",
-  "inventory.filter_max": "الأقصى"
+  "inventory.filter_max": "الأقصى",
+  "subscriptions.empty_sales": "لا توجد اشتراكات مبيعات بعد.",
+  "subscriptions.empty_purchasing": "لا توجد اشتراكات مشتريات بعد."
 }

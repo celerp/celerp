@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Noch keine Notizen.",
   "label.no_purchase_orders_yet": "Noch keine Bestellungen.",
   "label.no_receipts_yet": "Noch keine Quittungen.",
-  "label.no_subscription_templates_found": "Keine Abonnements gefunden.",
   "label.no_tag": "Kein Tag",
   "label.no_tags_defined_yet": "Noch keine Tags definiert.",
   "label.no_templates_found_create_one_in_settings_labels": "Keine Vorlagen gefunden. Erstellen Sie eine unter Einstellungen → Etiketten.",
@@ -2237,7 +2236,7 @@
   "manufacturing.wc_set_default": "Als Standard festlegen",
   "manufacturing.wc_delete_confirm": "Diesen Arbeitsplatz löschen?",
   "manufacturing.no_work_centers": "Noch keine Arbeitsplätze.",
-  "manufacturing.demand_intro": "Alle offenen Aufträge, für die etwas gefertigt werden muss, und wie gut der aktuelle Lagerbestand und die laufenden Fertigungsläufe diese abdecken. Wählen Sie unten einen Dokumenttyp aus oder nutzen Sie die Spaltenfilter, um nach Status oder Kunde einzugrenzen; markieren Sie die gewünschten Zeilen und wählen Sie „Fertigen“, um für jedes Produkt, bei dem ein Mangel besteht, einen Fertigungslauf zu starten.",
+  "manufacturing.demand_intro": "Offene Aufträge, für die etwas gefertigt werden muss, und wie gut Lagerbestand und laufende Fertigungsläufe sie abdecken. Zeilen markieren und „Fertigen“ wählen, um für Fehlendes einen Lauf zu starten.",
   "manufacturing.action_make_selected": "Ausgewählte produzieren",
   "manufacturing.action_make_complete": "Produzieren & abschließen",
   "manufacturing.confirm_make_complete": "Die ausgewählten Produkte jetzt produzieren - Komponenten entnehmen und die Fertigwaren verbuchen? Dadurch werden der Lagerbestand aktualisiert und Journalbuchungen vorgenommen.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "Quell-{type}",
   "documents.related_created": "Erstellt: {type}",
   "inventory.filter_min": "Min.",
-  "inventory.filter_max": "Max."
+  "inventory.filter_max": "Max.",
+  "subscriptions.empty_sales": "Noch keine Verkaufsabonnements.",
+  "subscriptions.empty_purchasing": "Noch keine Einkaufsabonnements."
 }

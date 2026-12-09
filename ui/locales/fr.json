@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Aucune note pour l'instant.",
   "label.no_purchase_orders_yet": "Aucun bon de commande encore.",
   "label.no_receipts_yet": "Aucun reçu encore.",
-  "label.no_subscription_templates_found": "Aucun abonnement trouvé.",
   "label.no_tag": "Aucun tag",
   "label.no_tags_defined_yet": "Aucune balise définie pour l'instant.",
   "label.no_templates_found_create_one_in_settings_labels": "Aucun modèle trouvé. Créez-en un dans Paramètres → Étiquettes.",
@@ -2237,7 +2236,7 @@
   "manufacturing.wc_set_default": "Définir comme valeur par défaut",
   "manufacturing.wc_delete_confirm": "Supprimer ce poste de travail ?",
   "manufacturing.no_work_centers": "Aucun poste de travail pour l'instant.",
-  "manufacturing.demand_intro": "Toutes les commandes en cours nécessitant une fabrication, et dans quelle mesure le stock actuel et les productions en cours permettent de les couvrir. Sélectionnez un type de document ci-dessous, ou utilisez les filtres de colonne pour affiner la recherche par statut ou par client ; cochez les lignes souhaitées et choisissez « Fabriquer » pour lancer une production pour chaque produit en rupture de stock.",
+  "manufacturing.demand_intro": "Commandes en cours nécessitant une fabrication, et dans quelle mesure le stock et les productions en cours les couvrent. Cochez les lignes et choisissez « Fabriquer » pour lancer une production pour ce qui manque.",
   "manufacturing.action_make_selected": "Fabriquer les articles sélectionnés",
   "manufacturing.action_make_complete": "Fabriquer et terminer",
   "manufacturing.confirm_make_complete": "Fabriquer les produits sélectionnés maintenant - sortir les composants et réceptionner les produits finis ? Cette opération met à jour les stocks et enregistre les écritures comptables.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} source",
   "documents.related_created": "{type} créé",
   "inventory.filter_min": "Min.",
-  "inventory.filter_max": "Max."
+  "inventory.filter_max": "Max.",
+  "subscriptions.empty_sales": "Aucun abonnement ventes pour le moment.",
+  "subscriptions.empty_purchasing": "Aucun abonnement achats pour le moment."
 }

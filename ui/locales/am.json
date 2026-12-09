@@ -1015,7 +1015,6 @@
   "label.no_notes_yet": "እስካሁን ማስታወሻዎች የሉም።",
   "label.no_purchase_orders_yet": "እስካሁን የግዢ ትዕዛዞች የሉም።",
   "label.no_receipts_yet": "እስካሁን የክፍያ ደረሰኞች የሉም።",
-  "label.no_subscription_templates_found": "ምንም ምዝገባዎች አልተገኙም።",
   "label.no_tag": "ታግ የለም",
   "label.no_tags_defined_yet": "እስካሁን ታጎች አልተገለጹም።",
   "label.no_templates_found_create_one_in_settings_labels": "ምንም አብነቶች አልተገኙም። በቅንብሮች → መለያዎች ውስጥ አንድ ይፍጠሩ።",
@@ -2407,7 +2406,7 @@
   "manufacturing.wc_set_default": "ነባሪ አዘጋጅ",
   "manufacturing.wc_delete_confirm": "ይህ የስራ ማዕከል ይሰረዝ?",
   "manufacturing.no_work_centers": "እስካሁን ምንም የስራ ማዕከላት የሉም።",
-  "manufacturing.demand_intro": "መመረት ያለበት ዕቃ ያለበትን እያንዳንዱን ክፍት ትዕዛዝ እና አሁን ያለው ክምችት ወይም በሂደት ላይ ያሉ የምርት ዙሮች ምን ያህል እንደሚሸፍኑት ያሳያል። ከታች የሰነድ ዓይነት ይምረጡ ወይም በሁኔታ ወይም በደንበኛ ለማጣራት የአምድ ማጣሪያዎችን ይጠቀሙ። የሚፈልጓቸውን መስመሮች ምልክት ያድርጉ እና ለጎደለው ምርት የምርት ዙር ለመጀመር «አምርት» ይምረጡ።",
+  "manufacturing.demand_intro": "መመረት ያለበት ዕቃ ያለበትን ክፍት ትዕዛዝ እና ክምችት ወይም በሂደት ላይ ያሉ ዙሮች ምን ያህል እንደሚሸፍኑት ያሳያል። መስመሮቹን ምልክት ያድርጉ እና ለጎደለው ምርት ዙር ለመጀመር «አምርት» ይምረጡ።",
   "manufacturing.action_make_selected": "የተመረጡትን አምርት",
   "manufacturing.action_make_complete": "ያድርጉ እና ያጠናቅቁ",
   "manufacturing.confirm_make_complete": "የተመረጡትን ምርቶች አሁን ይመርቱ - ክፍሎችን ከክምችት አውጥተው የተጠናቀቁ ዕቃዎችን ወደ ክምችት ይቀበሉ? ይህ ክምችትን ያዘምናል እና የጆርናል ግቤቶችን ይመዘግባል።",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "ምንጭ {type}",
   "documents.related_created": "የተፈጠረ {type}",
   "inventory.filter_min": "ዝቅተኛ",
-  "inventory.filter_max": "ከፍተኛ"
+  "inventory.filter_max": "ከፍተኛ",
+  "subscriptions.empty_sales": "እስካሁን የሽያጭ ምዝገባዎች የሉም።",
+  "subscriptions.empty_purchasing": "እስካሁን የግዢ ምዝገባዎች የሉም።"
 }

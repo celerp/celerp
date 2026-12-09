@@ -951,7 +951,6 @@
   "label.no_notes_yet": "Nessuna nota ancora.",
   "label.no_purchase_orders_yet": "Nessun OA ancora.",
   "label.no_receipts_yet": "Nessuna ricevuta ancora.",
-  "label.no_subscription_templates_found": "Nessun abbonamento trovato.",
   "label.no_tag": "Nessun tag",
   "label.no_tags_defined_yet": "Nessun tag definito ancora.",
   "label.no_templates_found_create_one_in_settings_labels": "Nessun modello trovato. Creane uno in Impostazioni → Etichette.",
@@ -2237,7 +2236,7 @@
   "manufacturing.wc_set_default": "Imposta come predefinito",
   "manufacturing.wc_delete_confirm": "Eliminare questo centro di lavoro?",
   "manufacturing.no_work_centers": "Nessun centro di lavoro ancora.",
-  "manufacturing.demand_intro": "Tutti gli ordini aperti che richiedono la produzione di qualcosa e in che misura le scorte attuali e i cicli in corso li coprono. Scegli un tipo di documento qui sotto oppure usa i filtri delle colonne per restringere la ricerca in base allo stato o al cliente; spunta le righe desiderate e scegli «Produci» per avviare un ciclo di produzione per ogni prodotto in esaurimento.",
+  "manufacturing.demand_intro": "Ordini aperti che richiedono la produzione di qualcosa e in che misura scorte e cicli in corso li coprono. Spunta le righe e scegli «Produci» per avviare un ciclo per ciò che manca.",
   "manufacturing.action_make_selected": "Produci selezionati",
   "manufacturing.action_make_complete": "Produci e completa",
   "manufacturing.confirm_make_complete": "Realizzare ora i prodotti selezionati - prelevare i componenti e ricevere i prodotti finiti? Questa operazione aggiorna le scorte e registra le scritture contabili.",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type} di origine",
   "documents.related_created": "{type} creato",
   "inventory.filter_min": "Min.",
-  "inventory.filter_max": "Max."
+  "inventory.filter_max": "Max.",
+  "subscriptions.empty_sales": "Ancora nessun abbonamento di vendita.",
+  "subscriptions.empty_purchasing": "Ancora nessun abbonamento di acquisto."
 }

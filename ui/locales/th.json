@@ -951,7 +951,6 @@
   "label.no_notes_yet": "ยังไม่มีบันทึก",
   "label.no_purchase_orders_yet": "ยังไม่มีใบสั่งซื้อ",
   "label.no_receipts_yet": "ยังไม่มีใบเสร็จ",
-  "label.no_subscription_templates_found": "ไม่พบการสมัครสมาชิก",
   "label.no_tag": "ไม่มีแท็ก",
   "label.no_tags_defined_yet": "ยังไม่มีการกำหนดแท็ก",
   "label.no_templates_found_create_one_in_settings_labels": "ไม่พบเทมเพลต สร้างหนึ่งในการตั้งค่า → ป้ายกำกับ",
@@ -2236,7 +2235,7 @@
   "manufacturing.wc_set_default": "ตั้งเป็นค่าเริ่มต้น",
   "manufacturing.wc_delete_confirm": "ลบศูนย์งานนี้หรือไม่?",
   "manufacturing.no_work_centers": "ยังไม่มีศูนย์งาน",
-  "manufacturing.demand_intro": "คำสั่งซื้อที่เปิดอยู่ทั้งหมดที่ต้องผลิตสินค้า พร้อมทั้งแสดงว่าสต๊อกปัจจุบันและใบสั่งผลิตที่กำลังดำเนินการครอบคลุมได้มากน้อยเพียงใด เลือกประเภทเอกสารด้านล่าง หรือใช้ตัวกรองคอลัมน์เพื่อจำกัดตามสถานะหรือลูกค้า จากนั้นเลือกรายการที่ต้องการและกด \"ผลิต\" เพื่อเริ่มใบสั่งผลิตสำหรับสินค้าที่ขาดแต่ละรายการ",
+  "manufacturing.demand_intro": "คำสั่งซื้อที่ต้องผลิตและสต๊อกกับใบสั่งผลิตที่ครอบคลุมได้เพียงใด เลือกรายการแล้วกด \"ผลิต\" เพื่อเริ่มผลิตสิ่งที่ขาด",
   "manufacturing.action_make_selected": "ผลิตรายการที่เลือก",
   "manufacturing.action_make_complete": "ผลิตและเสร็จสิ้น",
   "manufacturing.confirm_make_complete": "ผลิตสินค้าที่เลือกตอนนี้เลยหรือไม่ - ระบบจะเบิกส่วนประกอบและรับสินค้าสำเร็จรูปเข้าคลัง การดำเนินการนี้จะปรับปรุงสต๊อกและบันทึกรายการบัญชี",
@@ -9390,5 +9389,7 @@
   "documents.related_source": "{type}ต้นทาง",
   "documents.related_created": "{type}ที่สร้าง",
   "inventory.filter_min": "ต่ำสุด",
-  "inventory.filter_max": "สูงสุด"
+  "inventory.filter_max": "สูงสุด",
+  "subscriptions.empty_sales": "ยังไม่มีการสมัครสมาชิกการขาย",
+  "subscriptions.empty_purchasing": "ยังไม่มีการสมัครสมาชิกการจัดซื้อ"
 }
