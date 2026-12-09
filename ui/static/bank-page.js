@@ -71,6 +71,8 @@
     var shown = total.toLocaleString('en-US', {minimumFractionDigits: dp, maximumFractionDigits: dp});
     var label = ticked.length === 1 ? button.dataset.labelOne : button.dataset.label;
     button.textContent = label.replace('{n}', ticked.length).replace('{total}', shown);
+    // Like every bulk bar: shown while a line is ticked, or while it carries the last post's outcome.
+    bar.classList.toggle('is-active', ticked.length > 0 || !!bar.querySelector('.bulk-toolbar__outcome'));
   }
 
   function applyStored() {
