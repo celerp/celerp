@@ -200,7 +200,8 @@ class XeroAdapter(BookSourceAdapter):
         balances were read under and how to change it. Records Xero would not share are named
         without a count. Accounts Xero's trial balance left out while the ledger carries a balance
         in them are named with that balance and day, left for the person to review, as are the days
-        whose trial balance lists no account while the records have activity up to them."""
+        whose trial balance lists no account while the records have activity up to them, and the
+        currency gains no record explains, by day, account and amount."""
         accounts = ledger.book.accounts
         lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
                           for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
@@ -212,12 +213,13 @@ class XeroAdapter(BookSourceAdapter):
             rows.append(CIFCoverageEntry(source_type=xero.YEAR_END, count=1,
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                          note=t(xero.YEAR_END_NOTE, start=label)))
-        if unstated := ledger.book.unstated:
-            lines = "; ".join(f"{on.isoformat()}: {steps.account_label(ledger.book, code)} {amount}"
-                              for on, held in sorted(unstated.items()) for code, amount in held.items())
-            rows.append(CIFCoverageEntry(source_type=xero.UNSTATED, count=sum(map(len, unstated.values())),
-                                         coverage_class=CoverageClass.MAPPED_WITH_LOSS,
-                                         note=t(xero.UNSTATED_NOTE, lines=lines)))
+        for label, note, days in ((xero.UNSTATED, xero.UNSTATED_NOTE, ledger.book.unstated),
+                                  (xero.UNEXPLAINED, xero.UNEXPLAINED_NOTE, ledger.book.unexplained)):
+            if days:
+                lines = "; ".join(f"{on.isoformat()}: {steps.account_label(ledger.book, code)} {amount}"
+                                  for on, held in sorted(days.items()) for code, amount in held.items())
+                rows.append(CIFCoverageEntry(source_type=label, count=sum(map(len, days.values())),
+                                             coverage_class=CoverageClass.MAPPED_WITH_LOSS, note=t(note, lines=lines)))
         if unevidenced := ledger.book.unevidenced:
             rows.append(CIFCoverageEntry(source_type=xero.UNEVIDENCED, count=len(unevidenced),
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS,

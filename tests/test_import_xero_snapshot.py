@@ -2011,22 +2011,82 @@ def test_xero_prepayments_missing_on_both_sides_are_refused_without_a_revaluatio
     assert _control_difference(refused, on, "610 Accounts Receivable") == -amount, refused
 
 
-@pytest.mark.parametrize("sales", [True, False], ids=["customer", "supplier"])
-def test_xero_prepayment_missing_from_the_read_is_refused_when_a_revaluation_of_its_amount_hides_it(tmp_path, sales):
-    """A prepayment the read missed and a revaluation of exactly its amount, on the same account
-    and trial balance day, leave that account equal to Xero's: only the bank account and the
-    currency gains account differ. The gains line is a revaluation of the accounts holding foreign
-    balances, and none of them moved by it, so the read is refused naming such an account and the
-    prepayment's amount, never imported with the prepayment gone."""
+def _gain_against_bank(books: build.Books, on: date) -> Decimal:
+    """A line Xero lists no record for, moving a currency gains account against a bank account."""
+    books.post(on, "Realised gain", [build.Posting("090", Decimal("5.00"), "gain"),
+                                     build.Posting("499", Decimal("-5.00"), "gain")])
+    return Decimal("-5.00")
+
+
+def _prepayment_a_revaluation_hides(books: build.Books, on: date, sales: bool) -> tuple[dict, Decimal]:
+    """The snapshot of *books* after a prepayment the read missed and a revaluation of exactly its
+    amount on the same account and day, and what the currency gains account then differs by: the
+    account ties to Xero's, only the bank account and the gains account differ."""
     amount = Decimal("12.40")
-    books = build.simulate(transfers=False)
-    on = build.YEAR_ENDS[-1]
     _open_foreign_bill(books, on)
     account, hides = ("610", amount) if sales else ("800", -amount)
     books.post(on, "Currency Revaluation", [build.Posting(account, hides, "Unrealised currency gain"),
                                             build.Posting("499", -hides, "Unrealised currency gain")])
-    refused = _refused(tmp_path, _prepayments_missed(books, on, amount, sales))
-    assert _control_difference(refused, on, "(?:610 Accounts Receivable|800 Accounts Payable)") == -hides, refused
+    return _prepayments_missed(books, on, amount, sales), -hides
+
+
+@pytest.mark.parametrize("case", ["gain-against-bank", "customer-prepayment-hidden", "supplier-prepayment-hidden"])
+def test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted_or_refused(tmp_path, case):
+    """A currency gains line on a day the receivable or payable account holds a foreign balance,
+    with every such account equal to Xero's: a gain Xero booked against a bank account, or a
+    prepayment the read missed that a revaluation of exactly its amount hides. The records cannot
+    tell the two apart, so the day is neither refused naming an account that ties, nor adjusted
+    with the prepayment gone unseen: no account is adjusted that day or on a later one whose trial
+    balance still carries the gain, the coverage names each day's gains account with its amount,
+    and the verification fails for each day with a check the person may accept on review."""
+    from celerp.importers.adapters.base import MigrationDecisions
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.book import UNEXPLAINED_DAY
+    from celerp.importers.adapters.exports.xero import UNEXPLAINED, UNEXPLAINED_NOTE, read_xero
+    from celerp.importers.schema import CIFMode, CoverageClass
+    from celerp.services.migrations import _reviewable, _unread_row
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    if case == "gain-against-bank":
+        gain = _gain_against_bank(books, on)
+        payload = build.snapshot(books)
+    else:
+        payload, gain = _prepayment_a_revaluation_hides(books, on, case.startswith("customer"))
+    artifacts = _artifacts(tmp_path, payload)
+    book = read_xero(artifacts)
+    days = [day for day in sorted(book.trial_balances) if day >= on]
+    assert len(days) > 1 and book.unexplained == {day: {"499": gain} for day in days}
+    assert not set(days) & set(_adjustments(book))
+    row = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == UNEXPLAINED)
+    assert (row.count, row.coverage_class) == (len(days), CoverageClass.MAPPED_WITH_LOSS)
+    assert row.note == t(UNEXPLAINED_NOTE, lines="; ".join(
+        f"{day.isoformat()}: 499 {book.accounts['499'].name} {gain}" for day in days))
+    assert row.note != UNEXPLAINED_NOTE and "Accounts Receivable" not in row.note and "Accounts Payable" not in row.note
+    expected = XeroAdapter().source_expectations(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    for day in days:
+        key = f"{UNEXPLAINED_DAY} {day.isoformat()}"
+        assert key in expected.unread
+        failed = _unread_row(key, expected.unread[key])
+        assert failed["result"] == "fail" and _reviewable(failed)
+
+
+def test_xero_currency_gain_no_record_explains_keeps_the_refund_xero_did_not_share_for_the_next_day(tmp_path, books):
+    """The day left for review adjusts nothing, so what the refund of an overpayment Xero would
+    not share moves on the receivable account is still the refund's on the next trial balance
+    day: that day is left for review like the first, never refused as a record the read missed."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload, over = _refunded_overpayment(books)
+    on = min(day for day in build.YEAR_ENDS if day >= over.on + timedelta(days=5))
+    _open_foreign_bill(books, on)
+    _gain_against_bank(books, on)
+    refund = payload["pages"]["Payments"][-1]["body"]["Payments"][-1]
+    payload = build.snapshot(books)
+    payload["pages"]["Payments"][-1]["body"]["Payments"].append(refund)
+    payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
+    payload["unreadable"] = ["Overpayments"]
+    book = read_xero(_artifacts(tmp_path, payload))
+    later = min(day for day in book.trial_balances if day > on)
+    assert {on, later} <= set(book.unexplained) and not {on, later} & set(_adjustments(book))
 
 
 @pytest.mark.parametrize("beside", ["bank-revaluation", "payables-revalued-the-other-way"])

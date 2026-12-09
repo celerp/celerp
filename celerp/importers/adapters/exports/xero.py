@@ -156,6 +156,8 @@ TRANSFER = "Bank transfer"
 ADJUSTMENT = "Xero balance adjustment"
 UNSTATED = "Account left out of Xero's trial balance"
 UNSTATED_NOTE = "migration.coverage_xero_unstated_note"
+UNEXPLAINED = "Currency gain or loss no record explains"
+UNEXPLAINED_NOTE = "migration.coverage_xero_unexplained_note"
 YEAR_END = "Financial year end"
 YEAR_END_NOTE = "migration.coverage_xero_year_end_note"
 _CODE = re.compile(r"\(([^()]*)\)\s*$")
@@ -898,15 +900,19 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, Decim
     out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
     no journal that day: any adjustment then would move that account or plug another, so every
     difference of the day stays in the verification for the person to review. So does a day
-    whose report is no evidence (book.unevidenced). *gains* are the currency gains accounts and
-    *left* what the refunds left to the trial balance move (_check_controls)."""
+    whose report is no evidence (book.unevidenced), and a day whose currency gains lines no
+    record explains (book.unexplained, _check_controls), which keeps what the refunds left it
+    for the next day adjusted. *gains* are the currency gains accounts and *left* what the
+    refunds left to the trial balance move (_check_controls)."""
     left = sorted(left)
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
         if on in book.unstated or on in book.unevidenced:
             continue
-        explained: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        due: list[tuple[date, str, Decimal]] = []
         while left and left[0][0] <= on:
-            _, account, amount = left.pop(0)
+            due.append(left.pop(0))
+        explained: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for _, account, amount in due:
             explained[account] += amount
         lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
                  for code in sorted(stated) if stated[code] != running[code]]
@@ -914,14 +920,17 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, Decim
             continue
         if sum((ln.amount for ln in lines), ZERO):
             raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
-        _check_controls(book, on, stated, running, lines, gains, explained)
+        if unexplained := _check_controls(book, on, stated, running, lines, gains, explained):
+            book.unexplained[on] = unexplained
+            left[:0] = due
+            continue
         for ln in lines:
             running[ln.account] += ln.amount
         _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)
 
 
 def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: dict[str, Decimal],
-                    lines: list[GLLine], gains: frozenset[str], explained: dict[str, Decimal]) -> None:
+                    lines: list[GLLine], gains: frozenset[str], explained: dict[str, Decimal]) -> dict[str, Decimal]:
     """Every customer's and supplier's balance ties to Xero's (_check_contacts) and the adjustment
     carries no contact, so what it moves on a receivable or payable account is judged cause by
     cause, never as the account's net: each cause is an amount Xero keeps there but does not list,
@@ -933,11 +942,16 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     that a revaluation of its own amount hides leaves the gains lines carried by no such account.
     On any other day they do not move at all, and an account with no foreign balance never does.
     No bank account takes part: a bank account is revalued against an account of its own, and a
-    record the read missed moves one too. Anything left over is such a record, one added or
-    changed in Xero while the list was read: the read is refused naming the account, so no
-    customer or supplier is left owing less than Xero says, unseen. With two accounts holding
-    foreign balances, the total is tied to the gains lines and the split between them is not:
-    that needs the day's rate, which Xero does not state."""
+    record the read missed moves one too. An account that moved beyond its causes holds such a
+    record, one added or changed in Xero while the list was read: the read is refused naming
+    the account and what the records read come to there, so no customer or supplier is left
+    owing less than Xero says, unseen. Gains lines left over while every such account equals
+    Xero's name no account to refuse: a gain Xero booked elsewhere, or a missed record that a
+    revaluation of its own amount hides, and the records cannot tell which. They are returned,
+    by gains account, for the day to be left unadjusted and reviewed (book.unexplained); nothing
+    is returned when every cause is accounted for. With two accounts holding foreign balances,
+    the total is tied to the gains lines and the split between them is not: that needs the
+    day's rate, which Xero does not state."""
     moved: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for ln in lines:
         moved[ln.account] += ln.amount
@@ -947,12 +961,12 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     foreign = {a for a in control if _holds_foreign(book, a, on)} if any(moved[a] for a in gains) else set()
     left = sum((moved[a] for a in foreign | gains), ZERO) if foreign else ZERO
     payable = book.controlled("payable")
-    for account in sorted(control, key=lambda a: (a in foreign, not moved[a], a)):
-        if left if account in foreign else moved[account]:
+    for account in sorted(control, key=lambda a: (a in foreign, a)):
+        if moved[account] and (left or account not in foreign):
             side = -1 if account in payable else 1
-            read = running[account] if moved[account] else stated[account] - left
             raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
-                              xero=side * stated[account], read=side * read))
+                              xero=side * stated[account], read=side * running[account]))
+    return {account: moved[account] for account in sorted(gains) if moved[account]} if left else {}
 
 
 def _holds_foreign(book: Book, account: str, on: date) -> bool:

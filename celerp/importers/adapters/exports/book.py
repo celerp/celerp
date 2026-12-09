@@ -32,6 +32,8 @@ PROFIT_AND_LOSS = frozenset({"revenue", "expense", "cogs"})
 MONEY_CONTROLS = frozenset({"bank", "clearing"})
 # How the verification names a trial balance day with no evidence of the balances (Book.unevidenced).
 UNEVIDENCED_DAY = "Trial balance with no evidence on"
+# How it names a day whose currency gains lines no record read explains (Book.unexplained).
+UNEXPLAINED_DAY = "Currency gain or loss no record explains on"
 
 
 @dataclass
@@ -227,6 +229,11 @@ class Book:
     # no evidence (steps.roll_up_trial_balances). Nothing is adjusted on them, and each fails the
     # verification as history not read (unread_history) until the person accepts it as incomplete.
     unevidenced: list[date] = field(default_factory=list)
+    # Trial balance date -> currency gains account -> what the source's balance carries there that
+    # no record read explains while every customer and supplier account equals the source's: a gain
+    # the source booked elsewhere, or a record the read missed. Nothing is adjusted on that day, and
+    # it fails the verification as history not read until the person accepts it as incomplete.
+    unexplained: dict[date, dict[str, Decimal]] = field(default_factory=dict)
     tracking: set[str] = field(default_factory=set)          # tracking category names
     year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
@@ -253,8 +260,10 @@ class Book:
 
     def unread_history(self) -> dict[str, int | None]:
         """What the source would not let be read, by name -> how many (None: not counted): its
-        refused records and each trial balance day with no evidence of the balances."""
-        return dict.fromkeys([*self.unreadable, *(f"{UNEVIDENCED_DAY} {on.isoformat()}" for on in self.unevidenced)])
+        refused records, each trial balance day with no evidence of the balances and each day
+        whose currency gains no record explains."""
+        return dict.fromkeys([*self.unreadable, *(f"{UNEVIDENCED_DAY} {on.isoformat()}" for on in self.unevidenced),
+                              *(f"{UNEXPLAINED_DAY} {on.isoformat()}" for on in sorted(self.unexplained))])
 
     def stock_item(self, key: str) -> str:
         """The code of the item whose stock `key` is: a holding's item, else the item itself."""
