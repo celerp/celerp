@@ -11,6 +11,7 @@ owes it.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal as D
 
 import pytest
 
@@ -149,3 +150,28 @@ async def test_shipping_on_a_bill_whose_goods_all_went_back_is_expensed_and_stil
         want = ({"1130-FRT": 0.0, "2110": 0.0, "6970": 0.0} if action == "void"
                 else {"1130-FRT": 0.0, "2110": -5.0, "6970": 5.0})
         assert await _books(session, auth, *want) == want, action
+
+
+@pytest.mark.parametrize("revert", [False, True], ids=["returned", "reverted"])
+async def test_a_return_with_funds_on_takes_payable_and_tax_back_in_each_lines_fund(client, session, auth, revert):
+    """Funds on. An order's taxed line carries one fund and its untaxed line another; it is
+    received and finalized, and 3 of the taxed line's 10 go back: payable and input tax come off
+    in the taxed line's fund. Sending the rest back too and taking the bill back to its order
+    reverses the returns' tax in that fund, so neither account holds anything for the document."""
+    from test_booked_allocation import _doc_cells
+    from test_fund_movements import _setup
+    funds = await _setup(client, auth)
+    vat = [{"code": "VAT", "rate": 10.0, "order": 1, "is_compound": False, "label": "VAT"}]
+    doc, parcels = await _bill(client, session, auth, [_goods(10.0, 10, taxes=vat, fund_id=funds["U1"]),
+                                                       _goods(10.0, 10, fund_id=funds["U2"])], from_order=True)
+    assert (await _return(client, auth, doc, parcels[0], 3)).status_code == 200
+    if revert:
+        assert (await _return(client, auth, doc, parcels[0], 7)).status_code == 200
+        assert (await _return(client, auth, doc, parcels[1], 10)).status_code == 200
+        r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+        assert r.status_code == 200, r.text
+    cells = await _doc_cells(session, auth, doc)
+    owed = {"returned": {("1150", funds["U1"]): D("7.00"), ("2110", funds["U1"]): D("-77.00"),
+                         ("2110", funds["U2"]): D("-100.00")},
+            "reverted": {}}
+    assert {k: v for k, v in cells.items() if k[0] in ("1150", "2110")} == owed["reverted" if revert else "returned"]

@@ -2445,6 +2445,20 @@ async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) 
     return net
 
 
+async def _posted_line_funds(session, company_id, doc_id: str) -> dict[int, str | None]:
+    """The fund each line of a document posted with (rule V): the fund of its posted automatic
+    entries' legs that name the line (fund_legs ``source_lines``, 1-based). A copy of those legs
+    carries that fund, whatever the document's lines say today."""
+    return {n: e.get("fund_id") or None
+            for row in await _doc_auto_jes(session, company_id, doc_id, posted=True)
+            for e in row.state.get("entries") or [] for n in e.get("source_lines") or []}
+
+
+def _in_fund(fund: str | None, line: dict) -> dict:
+    """``line`` carried by ``fund`` (none for None)."""
+    return {**line, "fund_id": fund} if fund else line
+
+
 async def landed_role_for_line(session, company_id, li: dict) -> AccountRole | None:
     """The role a landed-cost bill line posts to, or None if it is not one.
 
@@ -2759,13 +2773,14 @@ class BillOwed:
 class ReturnCharges:
     """What a supplier return takes off a bill beyond the goods' own cost, in the company's
     currency. ``rate`` and ``currency`` are the document's exchange rate and currency. ``tax`` is
-    the tax the bill booked on the goods. ``settles`` is set on the return that sends back the
+    the tax the bill booked on the goods, per document line (0-based index; None for goods no
+    one line stands behind). ``settles`` is set on the return that sends back the
     last of the bill's goods: what all its returns together take off accounts payable and input
     tax. ``owed`` is set for a bill (BillOwed)."""
 
     rate: _Dec
     currency: str
-    tax: float = 0.0
+    tax: dict = field(default_factory=dict)
     settles: dict | None = None
     owed: BillOwed | None = None
 
@@ -2794,7 +2809,8 @@ async def create_for_supplier_return(
 
     ``goods`` is what the goods carried and ``billed`` what the document charged for them after
     its discount, both keyed by the inventory account of the lot the goods leave, or by the role
-    goods not held in stock were received to. Dr AP / Cr goods at what the document charged
+    goods not held in stock were received to; ``billed`` holds it per document line (0-based
+    index; None for goods no one line stands behind). Dr AP / Cr goods at what the document charged
     / Cr input tax for the tax it booked on them (``charges``), AP on
     the account the document recognized its payable on. The return that sends back the last of
     the goods takes what the earlier returns left, so accounts payable and input tax hold
@@ -2817,11 +2833,15 @@ async def create_for_supplier_return(
     currency, to the cent, and off accounts payable that part of what the bill put there
     (received_share, so the parts add up to the whole); where that differs from the goods
     and tax at the company's figures, the difference is an exchange difference. The return
-    of the last goods takes exactly what is left and reverses the earlier differences."""
+    of the last goods takes exactly what is left and reverses the earlier differences.
+
+    Where funds are on, the entry copies the funds the lines behind it posted with (rule V,
+    _posted_line_funds): goods and tax by the lines they come from, any difference by the goods,
+    accounts payable balancing each fund (fund_legs); goods no one line stands behind carry none."""
     currency = await company_currency(session, company_id)
     settings = await current_settings(session, company_id)
     day = await entry_day(session, company_id)
-    rounded = {key: round_money(billed[key] or 0, currency) for key in goods}
+    rounded = {key: round_money(money_total(billed[key].values()), currency) for key in goods}
     revalued = {key: round_money(amount or 0, currency) - rounded[key] for key, amount in goods.items()}
     revalued = {key: change for key, change in revalued.items() if change}
     change = money_total(revalued.values())
@@ -2854,7 +2874,7 @@ async def create_for_supplier_return(
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     credits = dict(rounded)
-    tax_d = round_money(charges.tax, currency)
+    tax_d = round_money(money_total(charges.tax.values()), currency)
     settled: dict = {}
     if charges.settles is not None:
         # The last goods back take what the earlier returns left, so the bill's goods and
@@ -2886,6 +2906,19 @@ async def create_for_supplier_return(
         goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
+        difference_lines = _return_difference_lines(acc, settled)
+        tax_lines = [_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=tax_d)] if tax_d else []
+        entries = await _with_fx_difference(session, company_id, [ap_line, *goods_lines, *difference_lines, *tax_lines])
+        if funds_enabled(settings):
+            def _basis(by_line: dict) -> dict:  # fund_legs numbers lines from 1; 0 names no line
+                return {(n + 1 if n is not None else 0): v for n, v in by_line.items()}
+
+            every = _basis({n: money_total(by[n] for by in billed.values() if n in by)
+                            for n in {n for by in billed.values() for n in by}})
+            bases = [CONTROL, *(_basis(billed[k]) for k, amt in credits.items() if amt),
+                     *([every] * len(difference_lines)), *([_basis(charges.tax)] * len(tax_lines))]
+            entries = fund_legs(entries, [*bases, *([every] * (len(entries) - len(bases)))],
+                                await _posted_line_funds(session, company_id, doc_id), None, currency)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -2895,9 +2928,7 @@ async def create_for_supplier_return(
             idem_posted=je_idempotency_key(doc_id, f"items.returned:{return_key}", "p"),
             memo=f"Auto JE for {doc_id} goods returned to supplier",
             ts=day,
-            entries=await _with_fx_difference(session, company_id, [
-                ap_line, *goods_lines, *_return_difference_lines(acc, settled),
-                *([_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=tax_d)] if tax_d else [])]),
+            entries=entries,
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     landed = {code: round_money(v, currency) for code, v in sorted(landed_by_account.items())}
@@ -2929,10 +2960,11 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     against the payable the order's receipts booked. The input tax they took off and the
     exchange difference they booked belong to the bill, so they reverse with it, against
     accounts payable, in one entry per revert. Finalizing the bill again voids that entry
-    (restore_return_charges), so the returns take off what they did before."""
+    (restore_return_charges), so the returns take off what they did before. Each leg copies the
+    fund of the legs it reverses (rule V), and accounts payable balances each fund."""
     settings = await current_settings(session, company_id)
     charged = {R.TAX_INPUT.value, R.FX_GAIN.value, R.FX_LOSS.value}
-    back: dict[tuple[str, str], _Dec] = {}  # (account, role) -> what reverses, debit positive
+    back: dict[tuple[str, str, str | None], _Dec] = {}  # (account, role, fund) -> what reverses, debit positive
     payable: dict | None = None
     for row in (await session.execute(_select(Projection).where(
             Projection.company_id == company_id,
@@ -2947,13 +2979,17 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         payable = payable or next((e for e in entries if R.PAYABLE.value in line_roles(settings, e)), entries[0])
         for e in entries:
             for role in charged.intersection(line_roles(settings, e)):
-                key = (e["account"], role)
+                key = (e["account"], role, e.get("fund_id") or None)
                 back[key] = money_total((back.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
-    back = {key: amount for key, amount in back.items() if amount}
+    back = {key: amount for key, amount in sorted(back.items(), key=lambda kv: (*kv[0][:2], kv[0][2] or "")) if amount}
     if not back or payable is None:
         return
-    total = money_total(back.values())
-    ap = {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))}
+    owed: dict[str | None, _Dec] = {}
+    for (_, _, fund), amount in back.items():
+        owed[fund] = money_total((owed.get(fund, _Dec(0)), amount))
+    payable = {k: v for k, v in payable.items() if k not in ("fund_id", "source_lines")}
+    ap = [_in_fund(fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
+          for fund, total in owed.items() if total]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2963,8 +2999,8 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         idem_posted=je_idempotency_key(doc_id, f"items.returned.bill:{revert_count}", "p"),
         memo=f"Auto JE for {doc_id} tax and exchange difference of its returns, reversed with the bill",
         ts=await entry_day(session, company_id),
-        entries=[*(_line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0)))
-                   for (code, role), v in sorted(back.items())), ap],
+        entries=[*(_in_fund(fund, _line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))))
+                   for (code, role, fund), v in back.items()), *ap],
         metadata_={"trigger": "doc.reverted_to_draft", "doc_id": doc_id},
     )
 
@@ -3027,17 +3063,15 @@ async def create_for_receipt_undone(
     ``lots`` holds (the lot's inventory account, the bill line's index and the line, the cost
     taken off the lot) per receipt undone. No more moves off an account than the receipt entries left booked on
     it, so receipts no entry booked move nothing and an undo already accounted for posts nothing.
-    Each move copies the fund of the receipt leg it reverses (rule V): the leg on the lot's
-    account that names the line, and comes off what that fund still holds there.
+    Each move copies the fund the line posted with (rule V, _posted_line_funds) and comes off
+    what that fund still holds on the lot's account.
     """
     settings = await current_settings(session, company_id)
     booked: dict[tuple[str, str | None], _Dec] = {}
     for (code, roles, fund), amount in (await _doc_receipt_booked(session, company_id, doc_id, settings)).items():
         if set(roles) <= set(_LOT_ROLES):
             booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount))
-    leg_fund = {(e["account"], n): e.get("fund_id") or None
-                for row in await _doc_receipt_jes(session, company_id, doc_id)
-                for e in row.state.get("entries") or [] for n in e.get("source_lines") or []}
+    line_fund = await _posted_line_funds(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
     credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
@@ -3049,7 +3083,7 @@ async def create_for_receipt_undone(
         line = _bill_debit_line({target: account} if isinstance(target, AccountRole) else {}, target, 0.0)
         if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES:
             continue
-        cell = (code, leg_fund.get((code, index + 1)))
+        cell = (code, line_fund.get(index + 1))
         amount = min(round_money(cost, currency), max(booked.get(cell, _Dec(0)), _Dec(0)))
         if amount <= 0 or account == code:
             continue
@@ -3059,10 +3093,6 @@ async def create_for_receipt_undone(
     if not credits:
         return
     acc = await resolve_many(session, company_id, [t for t, _ in debits if isinstance(t, AccountRole)])
-
-    def _in(fund, line: dict) -> dict:
-        return {**line, "fund_id": fund} if fund else line
-
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -3072,8 +3102,8 @@ async def create_for_receipt_undone(
         idem_posted=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}", "p"),
         memo=f"Auto JE for {doc_id} goods received undone",
         ts=await entry_day(session, company_id),
-        entries=[*(_in(f, _bill_debit_line(acc, t, to_stored_float(a))) for (t, f), a in debits.items()),
-                 *(_in(f, _lot_line(settings, c, credit=a)) for (c, f), a in credits.items())],
+        entries=[*(_in_fund(f, _bill_debit_line(acc, t, to_stored_float(a))) for (t, f), a in debits.items()),
+                 *(_in_fund(f, _lot_line(settings, c, credit=a)) for (c, f), a in credits.items())],
         metadata_={"trigger": "doc.receive_undone", "doc_id": doc_id},
     )
 

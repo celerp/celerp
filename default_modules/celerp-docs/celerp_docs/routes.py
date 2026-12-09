@@ -7996,7 +7996,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     currency = await auto_je.company_currency(session, company_id)
     goods_role = auto_je.po_receipt_role(row.state)
     goods: dict = {}  # cost leaving, per lot inventory account (or role, for goods not held as stock)
-    billed: dict = {}  # what the document charged for those goods, keyed the same way
+    billed: dict = {}  # what the document charged for those goods, keyed the same way, then per line
     # Lots this document's receipts created go back at what it charged for them, whatever their
     # cost was corrected to since: units already sent back from them are counted off first.
     made = await _parcels_made(session, company_id, row.state) if owned else {}
@@ -8013,7 +8013,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     goods_off: dict[str, Decimal] = {}
     # The tax a finalized bill charged on each line's goods, per unit of what they cost.
     charging = await _bill_charge_rates(session, company_id, entity_id, row.state) if owned else None
-    tax = Decimal(0)
+    tax: dict[int | None, Decimal] = {}  # the tax on those goods, per line (_BillCharges.tax_line)
     # A lot whose cost was corrected while on hand goes back through the accounts the
     # corrections were booked to, in step with how much of the correction has gone back.
     restated_back: dict[str, tuple[Decimal, Decimal]] = {}
@@ -8131,7 +8131,10 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             else:
                 billed_lot = at_cost if taken else share
             goods[target] = money_total((goods.get(target, 0), share))
-            billed[target] = money_total((billed.get(target, 0.0), billed_lot))
+            # The line the goods came from, whose fund their return copies (None: no one line).
+            from_line = line_index if line_index is not None else charging.tax_line(root) if charging else None
+            charged_lines = billed.setdefault(target, {})
+            charged_lines[from_line] = money_total((charged_lines.get(from_line, 0.0), billed_lot))
             value = round_money(share, currency) - round_money(billed_lot, currency)
             # The part of that difference a correction to the lot's cost made goes back through
             # the accounts the correction was booked to, never past what it booked there.
@@ -8154,7 +8157,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             if charging:
                 line = charging.tax_line(root, line_index)
                 charged = round_money(billed_lot, currency)
-                tax = money_total((tax, charging.tax_share(line, tax_before.get(line, Decimal(0)), charged, currency)))
+                tax[line] = money_total((tax.get(line, Decimal(0)),
+                                         charging.tax_share(line, tax_before.get(line, Decimal(0)), charged, currency)))
                 tax_before[line] = money_total((tax_before.get(line, Decimal(0)), charged))
                 returned[-1]["billed_returned"] = to_stored_float(charged)
             if root in added:
@@ -8246,7 +8250,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             landed_by_account={code: value - round_money(goods_off.get(code, 0.0), currency)
                                for code, value in lot_moved.items()},
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
-                                          tax=to_stored_float(round_money(tax, currency)), settles=settles and settles[1],
+                                          tax=tax, settles=settles and settles[1],
                                           owed=charging.owed(row.state, rate, currency) if charging else None),
         )
         # What the document owes falls by what the return took off it, in the document's
