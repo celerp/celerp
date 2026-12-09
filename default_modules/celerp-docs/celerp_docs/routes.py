@@ -7917,7 +7917,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.routes import split_off_child
     from celerp.services.lot_origin import value_moved
-    from celerp_inventory.services import goods_basis, restated_return
+    from celerp_inventory.services import carve_cost, goods_basis, restated_return
 
     if payload.lines:
         picked = await _return_lines_as_lots(session, company_id, entity_id, row.state, payload.lines)
@@ -8100,8 +8100,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             others_qty = to_decimal(current_qty) - qty_added
             rest = returning - taken
             # The other units' share of what the lot carries beyond this document's goods.
-            rest_cost = received_share(money_net(basis, cost_added), 0, min(rest, others_qty), others_qty,
-                                       currency) if others_qty > 0 else Decimal(0)
+            lot = {"quantity": current_qty, "cost_base": basis}
+            rest_cost = to_decimal(carve_cost(lot, rest, currency, named_units=(qty_added, cost_added)).part_goods)
             made_qty, made_cost = made.get(root, (0, None))
             own_units = taken if root in added else rest if root in made else Decimal(0)
             origin = lot_account(item.state)
@@ -8118,9 +8118,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 if others_qty > 0 and others_qty == made_q - before:
                     # The lot holds only what this document made it with: its units go at what
                     # they were charged plus their share of any correction to the lot's cost.
-                    rest_cost = billed_rest + received_share(money_total(
-                        (basis, -cost_added, -to_decimal(made_cost), charged_before)), 0, min(rest, others_qty),
-                        others_qty, currency)
+                    # The made units' charge still on the lot is booked by name too.
+                    rest_cost = billed_rest + to_decimal(carve_cost(lot, rest, currency, named_units=(
+                        qty_added, money_total((cost_added, made_cost, -charged_before)))).part_goods)
             # The goods leave stock at that cost, never at more than the lot carries: what the
             # price comes to beyond that goes to stock shrinkage, and the units that stay keep
             # what is left.

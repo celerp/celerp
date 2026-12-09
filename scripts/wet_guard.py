@@ -1507,10 +1507,8 @@ def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, then
             notices.append(f"{keep} changed; its baselined copies {_listing(rest)} do not get the change: make them "
                            f"hand their work to {_name(keep)} (or a new shared function both call), or delete them")
     def handed_to_owner(place, keeps):
-        """The work went to a primitive: it calls the job's keep, or an owner it did not call at the base."""
-        f = present[place]
-        made = then.get(place, f.calls)
-        return bool(f.calls & keeps or (f.calls & owners) - made)
+        """The work went to a primitive: it calls one of its own job's owners (another job's is no hand-over)."""
+        return bool(present[place].calls & keeps)
 
     for job_name, entry in before["jobs"].items():
         job = cfg.job(job_name)

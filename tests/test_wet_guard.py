@@ -589,15 +589,20 @@ def share(amount, part, whole, currency):
     return booked_shares([Booked(piece, 1)], [1], currency)
 '''
 
+_SPLIT_HANDED_TO_ANOTHER_JOBS_OWNER = _SPLIT_HANDED_TO_KEEP.replace(
+    "booked_shares([Booked(amount, sum(sizes))], [sizes[-1]], currency)", "carve_cost(amount, sizes[-1], sum(sizes), currency)")
+
 
 @pytest.mark.parametrize("body, accepted, matches", [
     (_SPLIT_HANDED_TO_KEEP, True, False),
     (_SPLIT_REWRITTEN_INLINE, False, False),
     (_SPLIT_LEFT_BESIDE_A_NEW_CALL, False, True),
-], ids=["split-removed-keep-called", "math-rewritten-inline-no-new-call", "new-call-but-a-split-left"])
+    (_SPLIT_HANDED_TO_ANOTHER_JOBS_OWNER, False, False),
+], ids=["split-removed-keep-called", "math-rewritten-inline-no-new-call", "new-call-but-a-split-left",
+        "split-removed-another-jobs-owner-called"])
 def test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive(body, accepted, matches):
     """Past an adapter's size, an edited baselined second implementation passes only when it no
-    longer matches its job and calls the job's keep (or an owner it did not call before)."""
+    longer matches its job and calls one of that job's owners; an owner of another job is no hand-over."""
     before = _baseline(set(), ["m.py::share"])
     found = scan({"m.py": body})
     assert (found.by_place["m.py::share"].job == "money split") is matches
@@ -1073,8 +1078,7 @@ def test_a_fresh_split_names_the_split_primitive_first():
     line, = new_problems(found.copies(), found.hits, {"x.py::freight_per_line"}, EMPTY, set(), {}, CFG,
                          found.references, found.by_place)
     assert line == ("x.py::freight_per_line is a second money split: call celerp/services/money.py::allocate_pro_rata "
-                    "(or celerp/services/money.py::booked_shares, "
-                    "default_modules/celerp-inventory/celerp_inventory/services.py::restated_return), delete the copy")
+                    "(or celerp/services/money.py::booked_shares), delete the copy")
 
 
 # The collapse of a copy group onto one shared function, each copy keeping its own small part

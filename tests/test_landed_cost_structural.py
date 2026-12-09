@@ -188,6 +188,7 @@ _CARVERS = {
     (_DOCS, "_freight_since_receipt"): "lot_to_lot",
     (_DOCS, "share"): "lot_to_lot",
     (_DOCS, "adjust_audit_record"): "value_moved",
+    (_DOCS, "return_consignment_items"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_issue"): "value_moved",
 }
 

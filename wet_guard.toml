@@ -23,7 +23,7 @@ conversions = ["rate", "hour", "kg", "gram", "weight", "day", "month"]
 [[jobs]]
 name = "money split"
 owner = "celerp/services/money.py::booked_shares"
-also = ["celerp/services/money.py::allocate_pro_rata", "default_modules/celerp-inventory/celerp_inventory/services.py::restated_return"]
+also = ["celerp/services/money.py::allocate_pro_rata"]
 predicate = "share_split"
 vocabulary = ["round_money", "round_places", "currency_dp", "money_total"]
 conversions = ["rate", "hour", "kg", "gram", "weight", "day", "month"]

@@ -46,7 +46,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, round_money, to_decimal, to_float,
+from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, currency_dp, figure_text, money_display, money_number, money_net, money_total, received_share, round_basis, round_money, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -425,7 +425,8 @@ class CostCarve:
 
 
 def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | None = None,
-               landed_of: str | None = None, landed_part: dict[str, float] | None = None) -> CostCarve:
+               landed_of: str | None = None, landed_part: dict[str, float] | None = None,
+               named_units: tuple[Decimal, Decimal] | None = None) -> CostCarve:
     """The one division of a lot's cost when ``part_qty`` of it becomes a lot of its own (a
     split, a return to the supplier, a count). The lot keeps its quantity share of the goods
     cost (unless ``part_goods`` names the part's) and of every landed pool, each to the cent in
@@ -437,7 +438,10 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
     bill's landed pools only: another bill's pool changes only with that bill. A pool named in
     ``landed_part`` gives the part the amount named, never more than the pool holds, in place
     of its quantity share: goods a bill added to a lot carry that bill's landed cost per unit
-    of its own goods, not per unit of the whole lot."""
+    of its own goods, not per unit of the whole lot. ``named_units`` is (units, cost) of the lot that
+    carry their own booked cost, outside the part: the part takes its quantity share of what the
+    lot carries beyond them, signed, as a running share of the other units (received_share), so
+    parts going back one after another sum to exactly that remainder."""
     # The units the lot keeps, subtracted exactly: 1 - 0.7 in floating point is not 0.3.
     qty, part_q = to_decimal(state.get("quantity") or 0), to_decimal(part_qty)
 
@@ -461,6 +465,11 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
     basis, known = goods_basis(state), goods_cost_known(state)
     if basis is None:
         return CostCarve(None, part_landed, None, rest_landed, known)
+    if named_units is not None:
+        units, cost = named_units
+        others = qty - units
+        part_goods = received_share(money_net(basis, cost), 0, min(part_q, others), others,
+                                    currency) if others > 0 else Decimal(0)
     if part_goods is not None:
         part = round_basis(part_goods)
         return CostCarve(part, part_landed, round_basis(money_net(basis, part)), rest_landed, known)
