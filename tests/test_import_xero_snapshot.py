@@ -3558,11 +3558,16 @@ async def _migrated_xero(real_engine, monkeypatch, tmp_path, payload: dict):
     return run
 
 
+def _history_days(run, named: str) -> dict[str, str]:
+    """The verification's history check for each trial balance day it names as *named* -> its result."""
+    return {r["key"].removeprefix(named).strip(): r["result"] for r in run.reconciliation["rows"]
+            if r["check"] == "history_complete" and r["key"].startswith(named)}
+
+
 def _unevidenced_days(run) -> dict[str, str]:
     """The verification's history check for each trial balance day with no evidence -> its result."""
     from celerp.importers.adapters.exports.book import UNEVIDENCED_DAY
-    return {r["key"].removeprefix(UNEVIDENCED_DAY).strip(): r["result"] for r in run.reconciliation["rows"]
-            if r["check"] == "history_complete" and r["key"].startswith(UNEVIDENCED_DAY)}
+    return _history_days(run, UNEVIDENCED_DAY)
 
 
 async def _accept_incomplete(real_engine, run):
@@ -3603,6 +3608,33 @@ async def test_transfers_whose_trial_balance_is_missing_fail_the_verification_un
     assert run.reconciliation["blockers"] == len(_unevidenced_days(run)) > 0
     assert run.status == "ready_to_finalize" and migrations.reviewable_differences(run.reconciliation)
     assert not any(r["check"] == "trial_balance" for r in run.reconciliation["rows"])
+
+
+@pytest.mark.timeout(240)
+async def test_a_currency_gain_no_record_explains_imports_and_finishes_once_reviewed(real_engine, monkeypatch,
+                                                                                    tmp_path):
+    """Books whose trial balance carries a currency gain Xero booked against a bank account, on a
+    day a customer account holds a foreign balance: the import is not refused. It stops ready to
+    finish with one failed history check per day that carries the gain, each one the person may
+    accept, nothing is adjusted to hide the gain (the bank and gains accounts alone differ from
+    Xero's, on those days), and the import finishes once they have reviewed the differences."""
+    from celerp.importers.adapters.exports.book import UNEXPLAINED_DAY
+    from celerp.services import migrations
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    _gain_against_bank(books, on)
+    payload = build.snapshot(books)
+    carried = [r["params"]["date"] for r in payload["pages"]["Reports/TrialBalance"]
+               if r["params"]["date"] >= on.isoformat()]
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    assert _history_days(run, UNEXPLAINED_DAY) == {day: "fail" for day in carried} and carried
+    assert run.status == "ready_to_finalize" and migrations.reviewable_differences(run.reconciliation)
+    failed = {(r["check"], r["key"]) for r in run.reconciliation["rows"]
+              if r["result"] != "pass" and r["check"] != "history_complete"}
+    assert failed == ({("trial_balance", "090"), ("trial_balance", "499"), ("bank_cash", "090")}
+                      | {("trial_balance_at", f"{code}@{day}") for code in ("090", "499") for day in carried})
+    finished = await _accept_incomplete(real_engine, run)
+    assert finished.status == "completed" and finished.reconciliation["reviewed_differences"]
 
 
 @pytest.mark.timeout(240)
