@@ -333,3 +333,43 @@ async def test_migration_runs_only_in_staged_company_without_funds(real_client, 
     assert state["status"] == "posted" and state.get("origin") == "migration"
     assert [e.get("origin") for e in state["entries"]] == ["migration", "migration"]
     assert not any(e.get("fund_id") for e in state["entries"])
+
+
+@pytest.mark.asyncio
+async def test_an_import_fills_only_a_company_it_created_that_no_connector_has_synced(
+        real_client, real_engine, migration_env, connector_modules_running):
+    """An import never lands beside records a connector already synced, so no Xero invoice is
+    written a second time by importing after a sync. A run is made in one place, for a company
+    created there and then, staged and empty; and until the import is finished that company's
+    token reaches no connector route, so nothing is connected to it or synced into it."""
+    import ast
+    from pathlib import Path
+
+    run_id, company_id, user_id = await staged_run(real_engine, start=False)
+    token = await _token(real_engine, user_id, company_id)
+    for path, body in (("/connectors/xero/credentials", {"access_token": "x"}), ("/connectors/xero/sync", {}),
+                       ("/connectors/xero/sync-plan", {}), ("/connectors/xero/first-sync", {})):
+        r = await real_client.post(path, json=body, headers=auth(token))
+        assert r.status_code == 403 and refusal_text(r.json()["detail"]) == STAGED, (path, r.text)
+
+    repo = Path(__file__).resolve().parents[1]
+    made, runs = [], []
+    for root in ("celerp", "default_modules", "ui"):
+        for source in sorted((repo / root).rglob("*.py")):
+            if "tests" in source.parts:
+                continue
+            for fn in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                    name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+                    if name == "MigrationRun":
+                        runs.append((str(source.relative_to(repo)), fn.name))
+                    elif name == "create_run":
+                        company = next(k.value.id for k in call.keywords if k.arg == "company")
+                        source_of = next(ast.unparse(n.value.value.func) for n in ast.walk(fn)
+                                         if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await)
+                                         and any(isinstance(t_, ast.Name) and t_.id == company for t_ in n.targets))
+                        made.append((str(source.relative_to(repo)), fn.name, source_of))
+    assert runs == [("celerp/services/migrations.py", "create_run")], runs
+    assert made == [("celerp/routers/migrations.py", "_stage", "provision_migration_company")], made
