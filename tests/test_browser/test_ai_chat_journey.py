@@ -449,3 +449,82 @@ def test_bulk_confirm_updates_only_the_selected_row_whatever_the_call_ids_hold(p
         if n != 1:
             expect(rows.nth(n).locator(".bulk-select")).to_have_count(1)
             expect(rows.nth(n).locator(".ai-action-table__status")).not_to_contain_text("Applied")
+
+
+# ── Chat layout (GEN-057) ──────────────────────────────────────────────────────
+
+def _page_overflow(page: Page) -> int:
+    return page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+
+_THREAD_AT_END = ("() => { const m = document.getElementById('ai-messages'); "
+                  "return m.scrollHeight - m.scrollTop - m.clientHeight < 2; }")
+
+
+def _add_bubbles(page: Page, n: int) -> None:
+    """Messages arriving in the thread, as a polled reply or a job's progress adds them."""
+    page.evaluate("""n => { const m = document.getElementById('ai-messages');
+        for (let i = 0; i < n; i++) { const d = document.createElement('div');
+          d.className = 'ai-msg ai-msg--ai'; d.textContent = 'line ' + i; m.appendChild(d); } }""", n)
+
+
+def _scroll_thread(page: Page, to: str) -> None:
+    page.locator("#ai-messages").evaluate(
+        "(m, to) => { m.scrollTop = to === 'top' ? 0 : m.scrollHeight; m.dispatchEvent(new Event('scroll')); }", to)
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_the_header_starts_a_new_chat(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _SCRIPT.append(_answer("First thread."))
+    _open_chat(page, ui_server)
+    _send(page, "first question")
+    page.wait_for_url("**/ai?conversation=*")
+    new = page.locator(".ai-chat__header .ai-chat__new")
+    expect(new).to_be_visible()
+    expect(new).to_have_attribute("href", "/ai")
+    box = new.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= width
+    new.click()
+    page.wait_for_url("**/ai")
+    expect(page.locator("#ai-empty-state")).to_be_visible()
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_the_thread_follows_the_newest_message_unless_scrolled_up(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _open_chat(page, ui_server)
+    _add_bubbles(page, 60)
+    page.wait_for_function(_THREAD_AT_END)
+    # Scrolled up to read: a message arriving does not pull the reader down.
+    _scroll_thread(page, "top")
+    _add_bubbles(page, 3)
+    page.wait_for_timeout(200)
+    assert page.locator("#ai-messages").evaluate("m => m.scrollTop") == 0
+    # Back at the end, the thread follows again.
+    _scroll_thread(page, "end")
+    _add_bubbles(page, 3)
+    page.wait_for_function(_THREAD_AT_END)
+    # Sending a question goes to the end, whatever the reader was looking at.
+    _scroll_thread(page, "top")
+    _SCRIPT.append(_answer("A reply to what I asked."))
+    _send(page, "my question")
+    expect(page.locator(".ai-msg--ai").last).to_contain_text("A reply to what I asked.")
+    page.wait_for_function(_THREAD_AT_END)
+    form = page.locator("#ai-chat-form").bounding_box()
+    assert form["y"] + form["height"] <= height
+    assert _page_overflow(page) <= 0
+
+
+def test_a_reloaded_long_thread_opens_at_its_newest_message(page: Page, ui_server):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _SCRIPT.extend(_answer("Answer %d.\n\n" % i + "A paragraph of reply text. " * 30) for i in range(5))
+    _open_chat(page, ui_server)
+    for i in range(5):
+        _send(page, f"question {i}")
+        expect(page.locator(".ai-msg--ai").last).to_contain_text(f"Answer {i}.")
+    page.wait_for_url("**/ai?conversation=*")
+    page.reload(wait_until="load")
+    assert page.locator("#ai-messages").evaluate("m => m.scrollHeight > m.clientHeight")
+    page.wait_for_function(_THREAD_AT_END)
+

@@ -2225,6 +2225,8 @@ def _chat_view(
                 Span(badge, id="ai-quota-display", cls="ai-quota"),
                 *([A(t("msg.buy_more_credits", lang), id="ai-topup-link", href="#",
                      target="_blank", cls="ai-topup-link", style="display:none;")] if paid else []),
+                A(icon("pencil"), Span(t("ai.new_conversation", lang)), href="/ai",
+                  cls="btn btn--secondary btn--sm ai-chat__new"),
                 cls="ai-chat__header",
             ),
             # Messages + empty state
@@ -2331,6 +2333,24 @@ _CHAT_JS = r"""
     }
 })();
 
+// The chat ends at the window's bottom wherever it starts: a phone's topbar wraps onto
+// several rows, so its height is measured rather than taken from --bar-h. What follows the
+// chat (main-content's bottom padding) keeps its room.
+(function() {
+    var chat = document.querySelector('.ai-chat');
+    if (!chat) return;
+    function fit() {
+        var box = chat.getBoundingClientRect();
+        var after = document.documentElement.scrollHeight - (box.bottom + window.scrollY);
+        var h = Math.floor(window.innerHeight - (box.top + window.scrollY) - after);
+        if (h >= 320) chat.style.setProperty('--ai-chat-h', h + 'px');
+        else chat.style.removeProperty('--ai-chat-h');
+    }
+    fit();
+    window.addEventListener('load', fit);
+    window.addEventListener('resize', fit);
+})();
+
 function celerpAiToggleSidebar() {
     var sidebar = document.getElementById('ai-sidebar');
     if (!sidebar) return;
@@ -2397,9 +2417,25 @@ function celerpAiBeforeRequest() {
     typing.appendChild(celerpNode('div', {class: 'ai-typing'}, [0, 1, 2].map(function () {
         return celerpNode('span', {class: 'ai-typing__dot'});
     })));
+    // Asking a question goes to the end of the thread, wherever the reader was.
+    CELERP_AI_FOLLOW = true;
     m.appendChild(typing);
-    m.scrollTop = m.scrollHeight;
 }
+
+// The thread keeps its newest message in view while the reader is at its end; once
+// they scroll up to read, messages that arrive leave them where they are.
+var CELERP_AI_FOLLOW = true;
+(function() {
+    var m = document.getElementById('ai-messages');
+    if (!m) return;
+    function toEnd() { if (CELERP_AI_FOLLOW) m.scrollTop = m.scrollHeight; }
+    m.addEventListener('scroll', function() {
+        CELERP_AI_FOLLOW = m.scrollHeight - m.scrollTop - m.clientHeight < 48;
+    }, {passive: true});
+    new MutationObserver(toEnd).observe(m, {childList: true, subtree: true, characterData: true});
+    toEnd();
+    window.addEventListener('load', toEnd);
+})();
 
 // The query box grows with what is typed, up to its CSS max-height, then scrolls.
 function celerpAiGrow(el) {
@@ -2486,8 +2522,6 @@ function celerpAiAfterRequest(event) {
     var xhr = event && event.detail && event.detail.xhr;
     if (xhr && xhr.getResponseHeader('X-AI-Clear-Composer') === '1') celerpAiResetForm();
     celerpAiRefreshComposer();
-    var m = document.getElementById('ai-messages');
-    if (m) m.scrollTop = m.scrollHeight;
 }
 
 // Drag-and-drop handlers on the drop zone

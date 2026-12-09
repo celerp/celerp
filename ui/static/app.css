@@ -2580,8 +2580,8 @@ th.cell--right { text-align: right !important; }
 /* Chat layout (cloud users) */
 /* Fills the window under the topbar and inside main-content's padding, so the composer sits at the
    bottom of the window and only the thread scrolls. */
-.ai-chat { display: flex; flex: 1; height: calc(100vh - var(--bar-h) - 48px); overflow: hidden; }
-@media (max-width: 768px) { .ai-chat { height: calc(100vh - var(--bar-h) - 32px); } }
+.ai-chat { display: flex; flex: 1; height: var(--ai-chat-h, calc(100vh - var(--bar-h) - 48px)); overflow: hidden; }
+@media (max-width: 768px) { .ai-chat { height: var(--ai-chat-h, calc(100vh - var(--bar-h) - 32px)); } }
 .ai-sidebar { width: 220px; flex-shrink: 0; background: var(--c-bg2); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: 0.75rem 0.75rem 1rem; gap: 0.5rem; overflow-y: auto; overflow-x: hidden; transition: width 0.2s ease, padding 0.2s ease; }
 .ai-sidebar--collapsed { width: 48px; padding: 0.75rem 0.5rem 1rem; overflow-y: hidden; }
 .ai-sidebar__toggle { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius); background: transparent; border: 1px solid var(--c-border); color: var(--c-text2); cursor: pointer; font-size: 1rem; flex-shrink: 0; align-self: flex-end; transition: background 0.1s; margin-bottom: 0.25rem; }
@@ -2839,6 +2839,7 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 /* ── AI quota badge (chat header) ─────────────────────────────────── */
 .ai-chat__header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--c-border); background: var(--c-bg2); }
 .ai-chat__header .ai-quota { font-size: 0.8rem; color: var(--c-text2); }
+.ai-chat__new { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 0.35rem; }
 .ai-quota--low { color: var(--c-danger, #ef4444); font-weight: 600; }
 .ai-topup-link { font-size: 0.78rem; margin-left: 0.75rem; color: var(--c-accent); text-decoration: none; }
 .ai-topup-link:hover { text-decoration: underline; }
