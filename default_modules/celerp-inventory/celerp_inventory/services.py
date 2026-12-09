@@ -46,7 +46,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, round_money, to_decimal, to_float,
+from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, round_money, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -481,11 +481,17 @@ def restated_return(raised: Decimal, lowered: Decimal, value: Decimal, done_valu
     took back. Gains come back in the share of the net correction the returns reach so far, never
     past what was raised, and what that leaves beyond ``value`` comes off shrinkage, never past
     what was lowered. A lot whose corrections cancel out gives back its gains only when it goes
-    back whole."""
+    back whole. The share is booked_shares over the two corrections, shrinkage booked the other way;
+    while the returns so far run against the net correction, no gains come back."""
     if not (raised or lowered):
         return Decimal(0), Decimal(0)
     if raised != lowered:
-        back = round_money(raised * (done_value + value) / (raised - lowered), currency) - done_gain
+        side = 1 if raised > lowered else -1
+        back = Decimal(0)
+        if side * (done_value + value) >= 0:
+            parts = [Booked(side * raised, 1, side * done_gain), Booked(-side * lowered, 1, side * (done_value - done_gain))]
+            share = booked_shares(parts, side * value, currency)[0]
+            back = share if side > 0 else -share
     else:
         back = raised - done_gain if whole else Decimal(0)
     back = min(max(back, value, Decimal(0)), max(raised - done_gain, Decimal(0)))

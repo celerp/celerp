@@ -208,6 +208,7 @@ _BOOKED_READERS = {
     ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
     (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
+    (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",
     (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
     (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
 }
