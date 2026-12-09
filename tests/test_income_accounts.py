@@ -548,6 +548,36 @@ async def test_unlinked_notes_take_gifts_back_the_same_in_pieces_or_whole(client
     assert taken == [0.01, 0.01], taken
 
 
+
+@pytest.mark.parametrize("notes", [
+    ("plain 100", "gift-linked 100"), ("plain 100", "plain-linked 100"),
+    ("gift-linked 100", "plain 100"), ("plain-linked 100", "plain 100"),
+    ("plain 50", "gift-linked 100", "plain 50"), ("plain-linked 50", "plain 100", "gift-linked 50")])
+async def test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice_booked(client, session, auth, notes):
+    """An invoice books a gift 100 and a sale 100 on sales revenue. Credit notes of 200 in all, unlinked
+    ('plain') or linked to the gift or the sale line, in any order or grouping: after each note the
+    gifts taken back stay within the 100 booked, and once the revenue is all credited they are 100."""
+    from income_books import _books
+    items = await _books(client, auth, gift_mapped=False)
+    plain = await _item(client, auth, "Workshop")
+    doc = await _issued(client, auth, "invoice", [_line(items["gift"], "Gift", 100.0), _line(plain, "Workshop", 100.0)])
+    gift_line, plain_line = await _line_ids(client, auth, doc)
+
+    def line(spec: str) -> dict:
+        kind, amount = spec.split()
+        if kind == "gift-linked":
+            return _line(items["gift"], "Gift", float(amount), source_line_id=gift_line)
+        if kind == "plain-linked":
+            return _line(plain, "Workshop", float(amount), source_line_id=plain_line)
+        return _line(None, "Goodwill", float(amount))
+
+    issued, taken = [], []
+    for spec in notes:
+        issued.append(await _issued(client, auth, "credit_note", [line(spec)], original_doc_id=doc))
+        taken.append(await _gifts_credited(session, auth, issued))
+    assert all(t <= 100.0 for t in taken) and taken[-1] == 100.0, taken
+
+
 def _cells(entries: list[dict], into: dict, names: dict) -> dict:
     """Debit less credit per (revenue account, fund) and per receivable fund, added into ``into``."""
     for e in entries:
