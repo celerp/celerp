@@ -1103,8 +1103,7 @@ def test_a_xero_read_row_is_deleted_or_stopped_only_through_end_reads():
     import ast
     from pathlib import Path
     repo = Path(__file__).resolve().parent.parent
-    sources = [*repo.joinpath("celerp").rglob("*.py"), *repo.joinpath("default_modules").glob("*/celerp_*/**/*.py"),
-               *repo.joinpath("ui").rglob("*.py")]
+    sources = sorted({*(p for _, p in shipped_sources()), *ui_sources()})
     ends = (re.compile(r"delete\(\s*MigrationAttachmentFetch\b"),
             re.compile(r"DELETE\s+FROM\s+\"?migration_attachment_fetches", re.I), re.compile(r"status\s*=\s*\"stopped\""))
     cascades = {re.compile(r"DELETE FROM companies\b|_company_deletes\("): "end_company_reads(",
