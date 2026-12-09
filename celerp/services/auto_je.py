@@ -6009,11 +6009,21 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
                            credit=max(-v, _Dec(0))) for code, v in left.items())]
-    for role, amount in ((R.STOCK_SHRINKAGE, shrinkage), (R.COGS, total - shrinkage)):
+    # Rule V: the shrinkage comes back off the accounts the returns' landed entries booked it on.
+    expensed: dict[str, _Dec] = {}
+    for row in await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True):
+        for e in row.state.get("entries") or []:
+            if line_has_role(settings, e, R.STOCK_SHRINKAGE):
+                expensed[e["account"]] = money_total((expensed.get(e["account"], _Dec(0)),
+                                                      money_net(e.get("debit"), e.get("credit"))))
+    expensed = {code: v for code, v in sorted(expensed.items()) if v > 0}
+    parts = ([(R.STOCK_SHRINKAGE, code, amount) for code, amount in
+              zip(expensed, booked_shares([Booked(v, v) for v in expensed.values()], shrinkage, currency))] if expensed
+             else [(R.STOCK_SHRINKAGE, await resolve(session, company_id, R.STOCK_SHRINKAGE), shrinkage)])
+    parts.append((R.COGS, await resolve(session, company_id, R.COGS), total - shrinkage))
+    for role, code, amount in parts:
         if amount:
-            entries.append(_line(await resolve(session, company_id, role), role,
-                                 debit=max(-amount, _Dec(0)),
-                                 credit=max(amount, _Dec(0))))
+            entries.append(_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0))))
     await _emit_auto_posted_je(
         session,
         company_id=company_id,

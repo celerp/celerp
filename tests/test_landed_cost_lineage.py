@@ -197,6 +197,7 @@ _BOOKED_READERS = {
     (_AJE, "payment_return_entries"): "a payment given back, running over the funds its own entry posted on",
     (_AJE, "taken"): "payment_return_entries' running fund shares of what has been given back so far",
     (_AJE, "sale_relief"): "what a sale's standing entries relieved per lot",
+    (_AJE, "void_landed_capitalisation"): "landed cost returns expensed, given back off the shrinkage accounts they booked it on",
     (_AJE, "_revenue_credit"): "a credit note's revenue over the accounts its invoice sold on, from one budget with the other notes",
     (_AJE, "_revenue_credited"): "a historical credit note's revenue on a schedule's account over the schedules there",
     (_AJE, "_credit_note_lines"): "a credit note's gift over its spread lines, after what the other notes gave back",
