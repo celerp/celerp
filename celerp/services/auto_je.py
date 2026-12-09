@@ -1298,11 +1298,11 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         code = by_line.get(source) or (_cell(account, line_funds.get(int(index) + 1)) if account else None)
         if code in cells or code in schedules:
             share["account"] = schedules[code]["account"] if code in schedules else cells[code][0]
-            linked[code] = linked.get(code, _Dec(0)) + to_decimal(share["base"])
+            linked[code] = money_total((linked.get(code, _Dec(0)), share["base"]))
             on_code[int(index) + 1] = code
             if (posted.get(source) or {}).get("gift"):
                 gift_linked.add(int(index) + 1)
-                linked_gift[code] = linked_gift.get(code, _Dec(0)) + to_decimal(share["base"])
+                linked_gift[code] = money_total((linked_gift.get(code, _Dec(0)), share["base"]))
     # The document lines behind each revenue line: a linked line on its own account, every
     # other line (not an asset's) on each account in the proportion that account takes of them.
     spread = {int(i) + 1: to_decimal(share["base"]) for i, share in (allocations or {}).items()

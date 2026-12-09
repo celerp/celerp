@@ -720,8 +720,6 @@ _BASELINE = (
      'held[target][1] += value or ZERO'),  # PR 438 owns the importers
     ('celerp/services/auto_je.py', 'summer +=',
      'own[code] = own.get(code, _Dec(0)) + to_decimal(share["base"])'),
-    ('celerp/services/auto_je.py', 'summer +=',
-     'linked[code] = linked.get(code, _Dec(0)) + to_decimal(share["base"])'),
     ('celerp/services/auto_je.py', 'summer sum',
      'params = {"sku": after.get("sku") or before.get("sku") or lot_id, "qty": f"{sum(held_here.values()):g}",'),
     ('celerp/services/auto_je.py', 'summer +=',
