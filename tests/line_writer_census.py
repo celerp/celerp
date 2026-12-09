@@ -8,8 +8,9 @@ A line writer creates or replaces document lines (``line_items``) or journal lin
 - EMIT: an ``emit_event`` call that can write lines: its ``event_type`` is not a literal (or is a
   ``**`` spread), or is ``acc.journal_entry.created`` or a ``doc.*`` or ``list.*`` event, unless its
   data is a dict literal with none of ``line_items``, ``entries`` and ``fields_changed``.
-- SEND: a function that builds a ``line_items`` or ``entries`` value and hands it to the API
-  client (``api.*``), so its write lands in the EMIT row of the route it calls.
+- SEND: a function that builds a ``line_items`` or ``entries`` value, itself or through a
+  function that returns one (a line builder, such as tax_regimes.taxes_in_force), and hands it to
+  the API client (``api.*``), so its write lands in the EMIT row of the route it calls.
 
 Every writer has one row in ROWS (path::function -> class, reason), and every class has one cell
 per fund key in CELLS (rules LK1 to LK7 of the funds design). HELPERS are the functions the funds
@@ -154,6 +155,8 @@ ROWS: dict[str, tuple[str, str]] = {
     "ui/routes/documents.py::doc_tax_versions": (
         "SEND", "Use the rate in force: stored lines with outdated taxes sent back as their code id"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
+    "ui/routes/subscriptions.py::create_subscription": (
+        "SEND", "New subscriber form: sends the line _subscriber_draft builds from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
     **_many(_UI, "add_items_to_doc add_items_to_list", "SEND", "stored lines plus this company's items"),
@@ -230,15 +233,39 @@ def _passes_origin(call: ast.Call) -> bool:
     return value is not None and not (isinstance(value, ast.Constant) and value.value is None)
 
 
+def _builds_lines(node: ast.AST) -> bool:
+    """``node`` builds a line value: a dict literal with a line key, or a store under one."""
+    if isinstance(node, ast.Dict):
+        return any(isinstance(k, ast.Constant) and k.value in LINE_KEYS for k in node.keys)
+    return isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and \
+        isinstance(node.slice, ast.Constant) and node.slice.value in LINE_KEYS
+
+
+def _functions(tree: ast.AST):
+    return (fn for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))
+
+
+def _returns_lines(fn: ast.AST) -> bool:
+    """``fn`` returns a line value: a dict literal with a line key, or a name it stores one under."""
+    nodes = list(_own_nodes(fn))
+    stored = {node.value.id for node in nodes if _builds_lines(node) and isinstance(node, ast.Subscript)
+              and isinstance(node.value, ast.Name)}
+    return any(isinstance(node, ast.Return) and (
+        (isinstance(node.value, ast.Dict) and _builds_lines(node.value))
+        or (isinstance(node.value, ast.Name) and node.value.id in stored)) for node in nodes)
+
+
 def census() -> tuple[list[Writer], set[str], list[str]]:
     """(every line writer, every function defined as path::function, every connector_upsert
     call that passes no origin= keyword, as path:line)."""
     writers: list[Writer] = []
     defined: set[str] = set()
     bare_upserts: list[str] = []
-    for _module, path in sources():
-        rel = path.relative_to(REPO).as_posix()
-        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    trees = [(path.relative_to(REPO).as_posix(), ast.parse(path.read_text(encoding="utf-8")))
+             for _module, path in sources()]
+    builders = {fn.name for _rel, tree in trees for fn in _functions(tree) if _returns_lines(fn)}
+    for rel, tree in trees:
+        for fn in ast.walk(tree):
             if isinstance(fn, ast.Call) and _called(fn) == "connector_upsert" and \
                     not any(kw.arg == "origin" for kw in fn.keywords):
                 bare_upserts.append(f"{rel}:{fn.lineno}")
@@ -248,14 +275,12 @@ def census() -> tuple[list[Writer], set[str], list[str]]:
             defined.add(key)
             builds, calls, emits = False, set(), []
             for node in _own_nodes(fn):
-                if isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value in LINE_KEYS
-                                                      for k in node.keys):
-                    builds = True
-                if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and \
-                        isinstance(node.slice, ast.Constant) and node.slice.value in LINE_KEYS:
+                if _builds_lines(node):
                     builds = True
                 if not isinstance(node, ast.Call):
                     continue
+                if isinstance(node.func, ast.Name) and node.func.id in builders:
+                    builds = True
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and \
                         node.func.value.id in ("api", "_api"):
                     calls.add(node.func.attr)
