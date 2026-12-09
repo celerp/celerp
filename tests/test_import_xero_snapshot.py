@@ -2012,6 +2012,24 @@ def test_xero_prepayments_missing_on_both_sides_are_refused_without_a_revaluatio
     assert _control_difference(refused, on, "610 Accounts Receivable") == -amount, refused
 
 
+@pytest.mark.parametrize("sales", [True, False], ids=["customer", "supplier"])
+def test_xero_prepayment_missing_from_the_read_is_refused_when_a_revaluation_of_its_amount_hides_it(tmp_path, sales):
+    """A prepayment the read missed and a revaluation of exactly its amount, on the same account
+    and trial balance day, leave that account equal to Xero's: only the bank account and the
+    currency gains account differ. The gains line is a revaluation of the accounts holding foreign
+    balances, and none of them moved by it, so the read is refused naming such an account and the
+    prepayment's amount, never imported with the prepayment gone."""
+    amount = Decimal("12.40")
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    _open_foreign_bill(books, on)
+    account, hides = ("610", amount) if sales else ("800", -amount)
+    books.post(on, "Currency Revaluation", [build.Posting(account, hides, "Unrealised currency gain"),
+                                            build.Posting("499", -hides, "Unrealised currency gain")])
+    refused = _refused(tmp_path, _prepayments_missed(books, on, amount, sales))
+    assert _control_difference(refused, on, "(?:610 Accounts Receivable|800 Accounts Payable)") == -hides, refused
+
+
 @pytest.mark.parametrize("beside", ["bank-revaluation", "payables-revalued-the-other-way"])
 def test_xero_revaluation_of_receivables_is_adjusted_beside_another_revaluation(tmp_path, beside):
     """The day's revaluation of the receivables is carried by the adjustment whatever else Xero

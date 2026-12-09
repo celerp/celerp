@@ -923,14 +923,17 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, Decim
 def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: dict[str, Decimal],
                     lines: list[GLLine], gains: frozenset[str], explained: dict[str, Decimal]) -> None:
     """Every customer's and supplier's balance ties to Xero's (_check_contacts) and the adjustment
-    carries no contact, so it may move a receivable or payable account only by what Xero keeps
-    there but does not list, and by no more than that amount: the refunds of overpayments or
-    prepayments Xero would not share (*explained*, _left_refund), and a revaluation of foreign
-    balances. A revaluation moves only accounts that hold a foreign balance that day, and only
-    against a currency gains account (*gains*): what those accounts move by beyond the refunds
-    is, in total, exactly what the day's lines on the gains accounts carry. No
-    bank account takes part: a bank account is revalued against an account of its own, and a
-    record the read missed moves one too. Any other difference is such a record, one added or
+    carries no contact, so what it moves on a receivable or payable account is judged cause by
+    cause, never as the account's net: each cause is an amount Xero keeps there but does not list,
+    and has its own limit. The refunds of overpayments or prepayments Xero would not share move
+    exactly *explained* (_left_refund). A revaluation of foreign balances moves only the accounts
+    that hold a foreign balance that day, against a currency gains account (*gains*), so on a day
+    the gains accounts moved, those accounts move beyond the refunds by, in total, exactly what
+    the gains lines carry, whether or not any of them shows a difference: a record the read missed
+    that a revaluation of its own amount hides leaves the gains lines carried by no such account.
+    On any other day they do not move at all, and an account with no foreign balance never does.
+    No bank account takes part: a bank account is revalued against an account of its own, and a
+    record the read missed moves one too. Anything left over is such a record, one added or
     changed in Xero while the list was read: the read is refused naming the account, so no
     customer or supplier is left owing less than Xero says, unseen. With two accounts holding
     foreign balances, the total is tied to the gains lines and the split between them is not:
@@ -941,14 +944,15 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     for account, amount in explained.items():
         moved[account] -= amount
     control = book.controlled("receivable", "payable")
-    foreign = {a for a in control if moved[a] and _holds_foreign(book, a, on)}
-    revalued = any(moved[a] for a in gains) and not sum((moved[a] for a in foreign | gains), ZERO)
+    foreign = {a for a in control if _holds_foreign(book, a, on)} if any(moved[a] for a in gains) else set()
+    left = sum((moved[a] for a in foreign | gains), ZERO) if foreign else ZERO
     payable = book.controlled("payable")
-    for account in sorted(control, key=lambda a: (a in foreign, a)):
-        if moved[account] and not (revalued and account in foreign):
+    for account in sorted(control, key=lambda a: (a in foreign, not moved[a], a)):
+        if left if account in foreign else moved[account]:
             side = -1 if account in payable else 1
+            read = running[account] if moved[account] else stated[account] - left
             raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
-                              xero=side * stated[account], read=side * running[account]))
+                              xero=side * stated[account], read=side * read))
 
 
 def _holds_foreign(book: Book, account: str, on: date) -> bool:
