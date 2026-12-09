@@ -211,3 +211,14 @@ async def test_journal_totals_and_pager_sit_in_the_pinned_footer(client, ui, pat
         # The debit and credit totals are the footer's first row, and nowhere else on the page.
         assert footer.select_one(".list-footer-totals #journal-totals") is not None
         assert len(BeautifulSoup(r.text, "html.parser").select("#journal-totals")) == 1
+
+
+@pytest.mark.asyncio
+async def test_received_documents_fill_the_window_with_a_footer_count(client, ui):
+    tok = await register_admin(client)
+    async with ui(tok) as c:
+        r = await c.get("/docs/received")
+        assert r.status_code == 200
+        box, footer = _fill_box(r.text)
+        assert box.select_one("#received-table") is not None
+        assert footer.get_text(" ", strip=True) == t("label.list_count", label=t("received.title"), count=0)

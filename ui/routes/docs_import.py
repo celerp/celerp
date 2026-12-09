@@ -19,6 +19,7 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from celerp.services.money import document_line_amount
 from ui.api_client import APIError
+from ui.components.list_page import list_footer
 from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, fmt_money, format_value, searchable_select
 from ui.config import get_token as _token
@@ -591,7 +592,12 @@ def setup_routes(app):
                 A(t("received.import_shared"), href="/docs/import#shared-import", cls="btn btn--primary"),
             ),
             P(t("received.hint"), cls="text-muted"),
-            received_table(items),
+            # The rows fill a tall window over a pinned footer that counts them (GEN-069). Their
+            # totals are in each sender's currency, so the footer adds none of them up.
+            Div(received_table(items),
+                list_footer(Span(t("label.list_count", label=t("received.title"), count=len(items)),
+                                 cls="doc-summary-item")),
+                data_list_fill="1"),
             title=page_title("received.title"),
             nav_active="docs",
             request=request,
