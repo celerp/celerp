@@ -224,9 +224,9 @@ def _stripe_terms(state: dict, held: dict, tz) -> dict:
     except StripeListed as exc:
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER["schedule"])) from exc
     if (differ := terms_differ(state, terms)) is not None:
-        shown = {"trial_end": _stripe_day(held["trial_end"], tz, "period end").isoformat()} if differ == "trial" else {}
+        shown = {"trial_end": _stripe_day(held["trial_end"], tz, "trial_end").isoformat()} if differ == "trial" else {}
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER[differ], **shown))
-    start, end = _stripe_day(held["current_period_start"], tz, "period end"), _stripe_day(held["current_period_end"], tz, "period end")
+    start, end = _stripe_day(held["current_period_start"], tz, "period_start"), _stripe_day(held["current_period_end"], tz, "period_end")
     schedule = Schedule.from_state(state)
     if (celerp_start := schedule.start(billing.first_celerp_period(schedule, end))) != end:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_anchor_differs",
@@ -381,7 +381,7 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     if not cancel:
         return None
     until = date.fromisoformat(move["until"])
-    if _stripe_day(held["current_period_end"], await company_timezone(session, company_id), "period end") != until:
+    if _stripe_day(held["current_period_end"], await company_timezone(session, company_id), "period_end") != until:
         return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
     try:
         terms = _stripe_terms(proj.state, held, await company_timezone(session, company_id))
@@ -466,7 +466,7 @@ async def _ended_by(session, company_id, ended: SubscriptionEnded, move: dict) -
     if ended.ended_at is None:
         return False
     tz = await company_timezone(session, company_id)
-    return _stripe_day(ended.ended_at, tz, "period end") <= date.fromisoformat(move["until"])
+    return _stripe_day(ended.ended_at, tz, "end_date") <= date.fromisoformat(move["until"])
 
 
 async def _settle_move(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
@@ -646,7 +646,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         tz = await company_timezone(session, company_id)
         await _unlocked(session, company_id, actor)
         held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key, preview=True)
-        stop = _stripe_day(held["current_period_end"], tz, "period end") if cancel else None
+        stop = _stripe_day(held["current_period_end"], tz, "period_end") if cancel else None
         proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
         if not cancel:
             stop = billing.ownership(proj.state).until

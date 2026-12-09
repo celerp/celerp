@@ -133,12 +133,12 @@ def _ends(sub: dict, tz, today: date) -> date | None:
 
     if sub.get("status") == "canceled":
         moment = sub.get("ended_at") or sub.get("canceled_at")
-        return _stripe_day(moment, tz, "end date") if moment else today
+        return _stripe_day(moment, tz, "end_date") if moment else today
     if sub.get("cancel_at"):
-        return _stripe_day(sub["cancel_at"], tz, "cancel date")
+        return _stripe_day(sub["cancel_at"], tz, "cancel_date")
     if sub.get("cancel_at_period_end"):
         end = sub["items"]["data"][0].get("current_period_end")
-        return _stripe_day(end, tz, "period end")
+        return _stripe_day(end, tz, "period_end")
     return None
 
 
@@ -179,7 +179,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             ends = _ends(sub, tz, today)
             if existing is None:
                 code, lines = terms["currency"], terms["line_items"]
-                anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing date").isoformat()
+                anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing_date").isoformat()
                 money = document_money({}, lines, code, keep_unrated_tax=True)
                 ref = await claim_number(session, company, draft_counter("subscription_invoice"))
                 contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None

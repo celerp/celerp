@@ -1386,10 +1386,13 @@ STRIPE_VOIDED = "Voided in Stripe"
 
 def _stripe_int(value, what: str) -> int:
     """An integer Stripe reports, or the invoice is listed: ``what`` (the stripe_field_ key
-    suffix naming the field) is not one."""
+    suffix naming the field) is not one. A suffix the catalog does not hold is refused on
+    every call, so no refusal can read without the name of its field."""
+    field = catalog_refusal(f"connectors.stripe_field_{what}")
+    if not field["message"]:
+        raise LookupError(f"no catalog text for the Stripe field {what!r}")
     if type(value) is not int:
-        raise StripeListed("connectors.stripe_no_usable",
-                           field=catalog_refusal(f"connectors.stripe_field_{what}"))
+        raise StripeListed("connectors.stripe_no_usable", field=field)
     return value
 
 
