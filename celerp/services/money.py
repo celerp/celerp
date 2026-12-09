@@ -848,7 +848,10 @@ def _running_split(amount: Decimal, weights: list[Decimal], currency: str) -> li
     that 0.05 takes back), so a total reached in any pieces lands where one take of it would.
     The parts halve in list order and each half takes its weight's share of what its parent
     holds, rounded half up: a rounded share of a growing amount steps by at most one cent at a
-    time, so neither half ever gives a cent back, and at the full weight each takes exactly it."""
+    time, so neither half ever gives a cent back, and at the full weight each takes exactly it.
+    Each halving rounds by at most half a minor unit, so a part stands within half a unit per
+    halving of its exact share: within one unit up to 4 parts, within ceil(log2 parts) / 2 beyond
+    (tests/test_allocation_oracle.py, _reach)."""
     quant = Decimal(10) ** -currency_dp(currency)
     out = [0] * len(weights)
     weights = [Fraction(to_decimal(w)) for w in weights]
