@@ -36911,5 +36911,11 @@
     "tests/test_income_accounts.py::test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice_booked[shared-notes5]": 0.6481863050721586,
     "tests/test_income_accounts.py::test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice_booked[shared-notes6]": 0.6467421879060566,
     "tests/test_posting_roles_landed.py::test_landed_cost_a_return_expensed_comes_back_off_that_shrinkage_account_after_a_remap": 0.46614312985911965,
-    "tests/test_wet_guard.py::test_a_second_implementation_that_already_called_its_owner_is_accepted_once_its_own_split_is_gone": 0.005719298031181097
+    "tests/test_wet_guard.py::test_a_second_implementation_that_already_called_its_owner_is_accepted_once_its_own_split_is_gone": 0.005719298031181097,
+    "tests/test_posting_roles_remap_matrix.py::test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it[consigned_return_bought]": 2.8719764568377286,
+    "tests/test_posting_roles_remap_matrix.py::test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it[cost_moved]": 0.6516048607882112,
+    "tests/test_posting_roles_remap_matrix.py::test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it[cost_restated]": 0.5659937199670821,
+    "tests/test_posting_roles_remap_matrix.py::test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it[landed_left]": 1.0458108359016478,
+    "tests/test_posting_roles_remap_matrix.py::test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_where_the_sale_booked_it[return_received]": 0.5767878829501569,
+    "tests/test_posting_roles_remap_matrix.py::test_an_amount_goes_over_the_accounts_it_was_booked_on_in_their_proportions_either_way": 0.0066368067637085915
 }
