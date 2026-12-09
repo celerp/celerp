@@ -154,6 +154,8 @@ async def test_add_an_opening_asset_by_hand(owner_ui):
     page = await owner_ui.get(href)
     assert page.status_code == 200 and "Warehouse" in page.text
     assert t("fixed_assets.movement.opening") in page.text and t("fixed_assets.origin.opening") in page.text
+    # A record page: its content keeps within the detail width on a wide window (GEN-026).
+    assert BeautifulSoup(page.text, "html.parser").select_one(".detail-page") is not None
 
 
 async def test_a_review_whose_figures_changed_is_refused_on_confirm(owner_ui):

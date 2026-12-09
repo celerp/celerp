@@ -2609,7 +2609,8 @@ def setup_ui_routes(app) -> None:
                            _disposal_card(asset, movements, currency),
                            Div(_details_card(asset, members),
                                _figures_card(asset, _class_names(classes).get(asset.get("class_id")), currency),
-                               cls="detail-grid"),
+                               # A record page keeps its content within the detail width (GEN-026).
+                               cls="detail-grid detail-page"),
                            _depreciation_card(asset, currency) if asset.get("status") not in ("physical", "undone") else "",
                            "" if asset.get("transferred_from") else _sources_card(asset, first, currency), *physical, upkeep, *extra,
                            Div(H2(t("fixed_assets.movements"), cls="section-title"),

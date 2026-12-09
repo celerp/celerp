@@ -297,12 +297,12 @@ a:hover { text-decoration: underline; }
 @media (max-width: 768px) {
   .main-content { padding: 16px 12px; }
 }
-/* A detail page (the shared tab and list views: documents, items) keeps its content within
-   --detail-max on a wide window; the box's own side padding (28px) comes on top. Narrower
-   windows are under the cap, so their padding rules above stand. Overlays are fixed to the
-   window and keep its width. */
+/* A detail page (the shared tab and list views: documents, items; or a page marked .detail-page:
+   contacts, fixed assets) keeps its content within --detail-max on a wide window; the box's own
+   side padding (28px) comes on top. Narrower windows are under the cap, so their padding rules
+   above stand. Overlays are fixed to the window and keep its width. */
 @media screen {
-  .main-content:has(.detail-views) { max-width: calc(var(--detail-max) + 2 * 28px); }
+  .main-content:has(.detail-views, .detail-page) { max-width: calc(var(--detail-max) + 2 * 28px); }
 }
 /* Up to tablet width the shared rule holds for every page: no box grows past the screen to
    fit its content (a grid's 1fr track or a flex row otherwise widens to its widest child),
@@ -2407,6 +2407,8 @@ th.cell--right { text-align: right !important; }
 
 /* ── Contact detail: two-column layout ────────────────────────────────── */
 .detail-layout { display: flex; gap: 2rem; }
+/* A detail page's cards in one column, in reading order (GEN-026). */
+.detail-layout--single { flex-direction: column; gap: 0; }
 .detail-col-left { flex: 3; min-width: 0; }
 .detail-col-right { flex: 2; min-width: 0; }
 .address-card, .person-card { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 0.75rem; margin-bottom: 0.5rem; position: relative; }

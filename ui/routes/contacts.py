@@ -929,20 +929,16 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
 })();
 """, data_cfg=js_value({'confirm': t('contacts.confirm_delete_contact'), 'cid': cid, 'backHref': back_href, 'failed': t('contacts.delete_failed')}))
 
-    action_bar = Div(
-        Button(t("btn.delete_contact"), id="contact-delete-btn", cls="btn btn--danger",
-               type="button", style="margin-left:auto;") if (show_delete and not is_deleted) else
-        (Span(t("label.deleted"), cls="status-badge status-badge--void") if is_deleted else ""),
-        cls="action-bar",
-        style="display:flex; align-items:center; padding: 0.5rem 0;",
-    )
+    # The header holds the page's action (GEN-026): Delete, or the Deleted mark of a deleted contact.
+    header_action = (Button(t("btn.delete_contact"), id="contact-delete-btn", cls="btn btn--danger", type="button")
+                     if (show_delete and not is_deleted) else
+                     (Span(t("label.deleted"), cls="status-badge status-badge--void") if is_deleted else ""))
 
     return await base_shell(
         breadcrumbs([(t("nav.dashboard"), "/dashboard"), (back_label, back_href),
                      (Span(page_title, id="contact-name-crumb"), None)]),
-        page_header(Span(page_title, id="contact-name-title")),
+        page_header(Span(page_title, id="contact-name-title"), header_action),
         autofocus_script,
-        action_bar,
         delete_btn,
         *([_financial_summary(docs, contact_id=cid, invoice_totals=invoice_totals,
                               consigned_total=consigned_total, on_memo_total=on_memo_total)]
@@ -958,7 +954,8 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
                 _contact_tags_section(contact, vocab, read_only=read_only),
                 cls="detail-col-right",
             ),
-            cls="detail-layout",
+            # One column within the detail width, as every record page (GEN-026).
+            cls="detail-layout detail-layout--single detail-page",
         ),
         *([_addresses_section(contact, read_only=read_only)] if show_contact_addresses else []),
         *(extra_sections or []),
