@@ -2606,10 +2606,13 @@ th.cell--right { text-align: right !important; }
 /* A notice under a reply (.ai-reply-notice) is boxed like a bubble; only a bubble keeps its text's own line breaks. */
 .ai-msg, .ai-reply-notice { padding: 0.65rem 1rem; border-radius: var(--radius); max-width: 78%; font-size: 0.88rem; line-height: 1.6; word-break: break-word; }
 .ai-msg { white-space: pre-wrap; }
+/* A Markdown reply lays out its own blocks: the bubble's markup whitespace is not shown as blank lines. */
+.ai-msg:has(> .ai-md) { white-space: normal; }
 .ai-md { white-space: normal; display: flex; flex-direction: column; gap: 0.5rem; }
 .ai-md p, .ai-md ul, .ai-md ol { margin: 0; }
 .ai-md ul, .ai-md ol { padding-inline-start: 1.25rem; }
-.ai-md pre { margin: 0; white-space: pre-wrap; }
+.ai-md pre { margin: 0; white-space: pre; overflow-x: auto; padding: 0.5rem 0.75rem; background: var(--c-bg3); border-radius: var(--radius); }
+.ai-md code { font-family: var(--font-mono); font-size: 0.85em; }
 .ai-md-heading { font-weight: 600; }
 .ai-md-table { overflow-x: auto; }
 .ai-md-table table { border-collapse: collapse; word-break: normal; }

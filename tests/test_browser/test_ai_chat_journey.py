@@ -590,3 +590,65 @@ def test_a_long_paste_scrolls_inside_the_box(page: Page, ui_server, width, heigh
     assert form["y"] + form["height"] <= height
     assert _page_overflow(page) <= 0
 
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_wide_tables_and_code_scroll_inside_the_reply(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    head = " | ".join(f"Head {i}" for i in range(14))
+    rule = " | ".join("---" for _ in range(14))
+    row = " | ".join(f"column {i} value" for i in range(14))
+    _SCRIPT.append(_answer(
+        "A long sentence " + "that keeps going " * 40 + "\n\n"
+        f"| {head} |\n| {rule} |\n| {row} |\n\n"
+        "```\nselect " + ", ".join(f"column_{i}" for i in range(40)) + " from items\n```\n\n"
+        "- one\n- two\n\n1. first\n2. second"
+    ))
+    _open_chat(page, ui_server)
+    _send(page, "wide reply")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply.locator("table")).to_be_visible()
+    thread = page.locator("#ai-messages").bounding_box()
+    bubble = reply.bounding_box()
+    assert bubble["x"] + bubble["width"] <= thread["x"] + thread["width"] + 1
+    for scroller in (".ai-md-table", "pre"):
+        assert reply.locator(scroller).evaluate("e => e.scrollWidth > e.clientWidth"), scroller
+        assert reply.locator(scroller).evaluate("e => getComputedStyle(e).overflowX") == "auto", scroller
+    expect(reply.locator("ul li")).to_have_count(2)
+    expect(reply.locator("ol li")).to_have_count(2)
+    assert _page_overflow(page) <= 0
+
+
+def test_a_reply_starts_at_the_top_of_its_bubble(page: Page, ui_server):
+    """The bubble's own layout whitespace is not shown as blank lines above or below the reply."""
+    _SCRIPT.append(_answer("Revenue is **12,400.00**.\n\n- Invoices: 14"))
+    _open_chat(page, ui_server)
+    _send(page, "revenue")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply.locator("li")).to_have_text("Invoices: 14")
+    gaps = reply.evaluate("""b => { const md = b.querySelector('.ai-md').getBoundingClientRect();
+        const box = b.getBoundingClientRect(); const s = getComputedStyle(b);
+        return [md.top - box.top - parseFloat(s.paddingTop) - parseFloat(s.borderTopWidth),
+                box.bottom - md.bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth)]; }""")
+    assert all(abs(g) <= 1 for g in gaps), gaps
+
+
+def test_markup_in_a_reply_never_runs(page: Page, ui_server):
+    _SCRIPT.append(_answer(
+        "<script>window.__aiInjected = 1</script>\n\n"
+        "<img src=x onerror=\"window.__aiInjected = 2\">\n\n"
+        "| a |\n|---|\n| <script>window.__aiInjected = 3</script> |\n\n"
+        "```\n<script>window.__aiInjected = 4</script>\n```"
+    ))
+    _open_chat(page, ui_server)
+    _send(page, "markup")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply).to_contain_text("<script>window.__aiInjected = 1</script>")
+    page.wait_for_url("**/ai?conversation=*")
+    for reloaded in (False, True):
+        if reloaded:
+            page.reload(wait_until="load")
+            reply = page.locator(".ai-msg--ai").last
+            expect(reply).to_contain_text("<img src=x")
+        page.wait_for_timeout(300)
+        assert reply.locator("script, img").count() == 0
+        assert page.evaluate("() => window.__aiInjected") is None
