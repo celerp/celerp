@@ -2268,7 +2268,7 @@ def _chat_view(
                         cls="ai-input__field",
                         autocomplete="off",
                         onkeydown="celerpAiQueryKey(event)",
-                        oninput="celerpAiGrow(this)",
+                        oninput="celerpAiGrow(this); celerpAiRefreshComposer();",
                     ),
                     Button(t("btn.send", lang), type="submit", cls="btn btn--primary ai-input__send"),
                     Button(
@@ -2387,7 +2387,10 @@ function celerpAiRefreshComposer() {
     var receiptReady = ids.length > 0 && ids.every(function(id) {
         return CELERP_AI_RECEIPT_FILES[id] === true;
     });
-    if (send) send.disabled = blocked;
+    // Send waits for a question: something typed, or files to read.
+    var query = document.getElementById('ai-query-input');
+    var empty = !(query && query.value.trim()) && ids.length === 0;
+    if (send) send.disabled = blocked || empty;
     if (receipts) receipts.disabled = blocked || !receiptReady;
     if (fileInput) fileInput.disabled = blocked;
     var zone = document.getElementById('ai-chat-dropzone');
@@ -2467,6 +2470,7 @@ function celerpAiFillQuery(text, needsFiles) {
             var inp = document.getElementById('ai-query-input');
             inp.value = text;
             celerpAiGrow(inp);
+            celerpAiRefreshComposer();
             inp.focus();
             return;
         }
@@ -2474,6 +2478,7 @@ function celerpAiFillQuery(text, needsFiles) {
     var inp = document.getElementById('ai-query-input');
     inp.value = text;
     celerpAiGrow(inp);
+    celerpAiRefreshComposer();
     inp.focus();
 }
 

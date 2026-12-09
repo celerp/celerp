@@ -2622,7 +2622,8 @@ th.cell--right { text-align: right !important; }
 /* Input bar (active chat) */
 .ai-input { flex-shrink: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--c-border); background: var(--c-bg); position: relative; }
 .ai-input__attach { min-width: 36px; width: 36px; height: 36px; padding: 0; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0; }
-.ai-input__field { flex: 1; resize: none; max-height: 10rem; overflow-y: auto; font-family: inherit; line-height: 1.4; padding: 0.5rem 0.75rem; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-bg2); color: var(--c-text); font-size: 0.9rem; }
+/* Grows to six lines (line-height 1.4), then scrolls. */
+.ai-input__field { flex: 1; resize: none; max-height: calc(8.4em + 1rem + 2px); overflow-y: auto; font-family: inherit; line-height: 1.4; padding: 0.5rem 0.75rem; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-bg2); color: var(--c-text); font-size: 0.9rem; }
 .ai-input__field:focus { outline: 2px solid var(--c-accent); border-color: var(--c-accent); }
 .ai-input__send { flex-shrink: 0; }
 .ai-input__send:disabled, .ai-input__receipts:disabled { opacity: 0.55; cursor: not-allowed; }

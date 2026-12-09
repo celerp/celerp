@@ -528,3 +528,65 @@ def test_a_reloaded_long_thread_opens_at_its_newest_message(page: Page, ui_serve
     assert page.locator("#ai-messages").evaluate("m => m.scrollHeight > m.clientHeight")
     page.wait_for_function(_THREAD_AT_END)
 
+
+def test_send_waits_for_a_question(page: Page, ui_server):
+    """Send is off while the box is empty or blank and on once a question is typed;
+    Enter on an empty box sends nothing."""
+    _open_chat(page, ui_server)
+    sent = []
+    page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and "/ai/chat" in r.url else None)
+    send = page.locator(".ai-input__send")
+    box = page.locator("#ai-query-input")
+    expect(send).to_be_disabled()
+    box.press("Enter")
+    box.fill("   ")
+    expect(send).to_be_disabled()
+    box.fill("how is stock")
+    expect(send).to_be_enabled()
+    box.fill("")
+    expect(send).to_be_disabled()
+    page.wait_for_timeout(300)
+    assert sent == []
+
+
+def test_an_empty_state_suggestion_enables_send(page: Page, ui_server):
+    _open_chat(page, ui_server)
+    expect(page.locator(".ai-input__send")).to_be_disabled()
+    card = page.locator(".ai-empty-state__card").filter(has_not_text="receipt").first
+    card.click()
+    expect(page.locator("#ai-query-input")).not_to_have_value("")
+    expect(page.locator(".ai-input__send")).to_be_enabled()
+
+
+def test_the_box_grows_to_about_six_lines_then_scrolls(page: Page, ui_server):
+    _open_chat(page, ui_server)
+    box = page.locator("#ai-query-input")
+    box.click()
+    box.type("line 1")
+    line_h = box.evaluate("e => parseFloat(getComputedStyle(e).lineHeight)")
+    for n in range(2, 7):
+        box.press("Shift+Enter")
+        box.type(f"line {n}")
+    # Six lines show whole, without a scrollbar.
+    assert box.evaluate("e => e.scrollHeight <= e.clientHeight + 1")
+    six = box.bounding_box()["height"]
+    for n in range(7, 10):
+        box.press("Shift+Enter")
+        box.type(f"line {n}")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
+    assert box.bounding_box()["height"] < six + line_h / 2
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_a_long_paste_scrolls_inside_the_box(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _open_chat(page, ui_server)
+    box = page.locator("#ai-query-input")
+    box.fill("\n".join(f"line {i} " + "word " * 40 for i in range(200)))
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
+    assert box.evaluate("e => e.getBoundingClientRect().height <= parseFloat(getComputedStyle(e).maxHeight) + 1")
+    expect(page.locator(".ai-input__send")).to_be_enabled()
+    form = page.locator("#ai-chat-form").bounding_box()
+    assert form["y"] + form["height"] <= height
+    assert _page_overflow(page) <= 0
+
