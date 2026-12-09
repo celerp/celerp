@@ -21,7 +21,7 @@ from ui.config import get_role as _get_role, get_token as _token
 from ui.i18n import get_lang, t
 from ui.nav_overrides import apply_nav_overrides, entry_id, group_id, protected
 from ui.routes.settings_general import _section_breadcrumb
-from celerp.services.nav_overrides import FIELDS, KEY
+from celerp.services.nav_overrides import FIELDS, KEY, business_type_default, effective
 from celerp.services.permissions import role_has_permission
 
 _EDITOR_ID = "menu-editor"
@@ -98,7 +98,7 @@ def _entry_row(item: dict, hidden: set[str], first: bool, last: bool) -> FT:
 
 def _editor(settings: dict, notice: FT | str = "") -> FT:
     top, groups = _model(settings)
-    chosen = settings.get(KEY) or {}
+    chosen = effective(settings)
     hidden_entries, hidden_groups = set(chosen.get("hidden_entries") or []), set(chosen.get("hidden_groups") or [])
     sections: list[FT] = []
     if top:
@@ -192,8 +192,14 @@ def setup_routes(app):
         form = await request.form()
 
         async def write(token: str, current: dict, settings: dict) -> dict:
-            chosen = _current(current)
+            # The first change starts from the business type's default (SAL-012), which is not stored.
+            saved = _current(current)
+            chosen = saved if any(saved.values()) else _current(business_type_default(settings))
             change(chosen, settings, form)
+            if not any(chosen.values()) and business_type_default(settings):
+                # Showing the last entry the default hides must not read as a reset back to the
+                # default: the menu's own order, unchanged, is kept as the company's choice.
+                chosen["entry_order"] = [entry_id(i) for i in _entries(settings)]
             return await api.patch_nav_overrides(token, chosen, etag=current["_etag"])
         return await _write(request, write)
 
