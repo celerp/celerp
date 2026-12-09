@@ -6,8 +6,9 @@ machine, keeps its ledger as it was and must still find what it already posted f
 A person's request key is unique only within its company and is keyed with it.
 
 The census reads every shipped source: a key built from a provider-named string (a literal
-starting with a provider's name, or a name assigned one in the same function, or a
-TransferCreate carrying one) never goes into a uuid5 together with a company id, and every
+starting with a provider's name, or a name assigned one in the same function, or a loop's
+name over a list given one, or a TransferCreate carrying one) never goes into a uuid5 together
+with a company id, and every
 transfer posted or looked up under such a key says ``provider=True`` (transfer_journal_id),
 while a person's transfer does not."""
 
@@ -33,16 +34,41 @@ def _provider_literal(node) -> bool:
             and head.value.lower().startswith(PROVIDERS))
 
 
+def _unpack(target, value):
+    """(name, value) for each name a target binds, pairing a tuple target with a tuple value."""
+    if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+        for pair in zip(target.elts, value.elts):
+            yield from _unpack(*pair)
+    elif isinstance(target, ast.Name):
+        yield target, value
+
+
+def _bindings(fn):
+    """(name, value) for every name a function binds: by an assignment, and by a loop over a list
+    written in the function, from each item the list is given (in its literal or appended to it)."""
+    given: dict[str, list] = {}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                yield from _unpack(target, node.value)
+                if isinstance(target, ast.Name) and isinstance(node.value, ast.List):
+                    given.setdefault(target.id, []).extend(node.value.elts)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "append"
+              and isinstance(node.func.value, ast.Name) and len(node.args) == 1):
+            given.setdefault(node.func.value.id, []).append(node.args[0])
+    for node in ast.walk(fn):
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            listed = node.iter.elts if isinstance(node.iter, ast.List) else given.get(_name(node.iter), ())
+            for item in listed:
+                yield from _unpack(node.target, item)
+
+
 class _Scope:
-    """The names a function assigns a provider-named string to, through tuples as well."""
+    """The names a function binds a provider-named string to, through tuples and loops as well."""
 
     def __init__(self, fn):
         self.provider: set[str] = set()
-        pairs = [pair for node in ast.walk(fn) if isinstance(node, ast.Assign) for target in node.targets
-                 for pair in (zip(target.elts, node.value.elts)
-                              if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple)
-                              else [(target, node.value)])
-                 if isinstance(pair[0], ast.Name)]
+        pairs = list(_bindings(fn))
         while grown := {t.id for t, v in pairs if t.id not in self.provider and self.derived(v)}:
             self.provider |= grown
 
@@ -114,3 +140,24 @@ def test_the_census_reads_a_payout_key_through_its_names_and_its_transfer_reques
     scope = _Scope(fn)
     calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _name(n.func) in TRANSFER_KEYS]
     assert [scope.derived(_key_arg(c, *TRANSFER_KEYS[_name(c.func)])) for c in calls] == [True, False]
+
+
+def test_the_census_reads_a_key_through_a_loop_over_the_moves_it_was_listed_in():
+    fn = ast.parse(
+        "async def f(session, cid, po, key, day):\n"
+        "    paid_key, reversed_key = f'stripe-payout:{po}', f'stripe-payout:{po}:reversed'\n"
+        "    moves = []\n"
+        "    moves.append((paid_key, day))\n"
+        "    moves.append((reversed_key, day))\n"
+        "    for move, when in moves:\n"
+        "        await post_transfer(session, cid, None, TransferCreate(date=when, idempotency_key=move))\n"
+        "    for back, when in [(reversed_key, day)]:\n"
+        "        await post_transfer(session, cid, None, TransferCreate(date=when, idempotency_key=back))\n"
+        "    asked = [(key, day)]\n"
+        "    for mine, when in asked:\n"
+        "        await posted_transfer(session, cid, mine)\n"
+        "        await posted_transfer(session, cid, when)\n").body[0]
+    scope = _Scope(fn)
+    calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _name(n.func) in TRANSFER_KEYS]
+    assert ([scope.derived(_key_arg(c, *TRANSFER_KEYS[_name(c.func)])) for c in calls]
+            == [True, True, False, False])
