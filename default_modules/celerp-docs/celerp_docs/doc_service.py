@@ -1,6 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
+from datetime import date
+
 from celerp.accounting_roles import Refused, catalog_refusal
 
 
@@ -1435,16 +1437,18 @@ def _stripe_balance_applied(invoice: dict, currency: str):
     return max(_stripe_money(end - start, currency), Decimal(0))
 
 
-def _stripe_day(epoch, tz, what: str) -> str:
-    from datetime import datetime
+def _stripe_day(epoch, tz, what: str) -> date:
+    """The company's day of a moment Stripe reports (payments.stripe_day), or the object is
+    listed: ``what`` names the field that is no integer (_stripe_int)."""
+    from celerp.services.payments import stripe_day
 
-    return datetime.fromtimestamp(_stripe_int(epoch, what), tz).date().isoformat()
+    return stripe_day(_stripe_int(epoch, what), tz)
 
 
 def _stripe_issue_day(obj: dict, issued, tz, what: str) -> str:
     """The date of issue of a Stripe invoice or credit note: its ``effective_at`` when set
     (Stripe prints it as the date of issue in place of its own), else ``issued``."""
-    return _stripe_day(obj.get("effective_at") or issued, tz, what)
+    return _stripe_day(obj.get("effective_at") or issued, tz, what).isoformat()
 
 
 def stripe_invoice_doc(invoice_id: str) -> str:
@@ -1473,7 +1477,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
     is its amount less its discounts and any tax included in it; tax is every tax Stripe
     charged. A line's service period is kept when it spans days. Listed when the lines do
     not come to the Stripe total."""
-    from datetime import date, timedelta
+    from datetime import timedelta
     from decimal import Decimal
 
     from celerp.services.money import round_money, to_stored_float
@@ -1499,7 +1503,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
                 "line_total": to_stored_float(round_money(net, currency))}
         # Stripe's period ends where the next begins; the line's service ends the day before.
         period = li.get("period")
-        start, end = ((_stripe_day(period.get(k), tz, "service_period") for k in ("start", "end"))
+        start, end = ((_stripe_day(period.get(k), tz, "service_period").isoformat() for k in ("start", "end"))
                       if period is not None else (None, None))
         if start is not None and end > start:
             line["service_start"] = start
@@ -1639,7 +1643,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
             tz = await company_timezone(session, cid)
             issue = _stripe_issue_day(invoice, (invoice.get("status_transitions") or {}).get("finalized_at"), tz,
                                      "finalize_date")
-            due = (_stripe_day(invoice["due_date"], tz, "due_date")
+            due = (_stripe_day(invoice["due_date"], tz, "due_date").isoformat()
                    if invoice.get("due_date") is not None else None)
             # Below zero, Stripe moves the excess to the customer's credit balance: the customer's
             # credit note, which a later invoice paid from that balance uses up.

@@ -129,6 +129,78 @@ async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status
     assert str(back.data["ts"])[:10] == _at(6).date().isoformat() != _at(30).date().isoformat()
 
 
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+async def test_a_payout_first_read_already_returned_moves_out_and_back_on_stripes_days(status, real_engine,
+                                                                                    real_client, monkeypatch):
+    """Stripe bank equals Stripe balance on every date, whichever state the payout is first read
+    in: one first read after it failed or was canceled moves out on the day it was made (day 5)
+    and back on the day Stripe returned it (day 6), so both of its balance moves are carried and
+    nothing is listed for a person. One whose return Stripe has not dated posts neither half."""
+    from celerp.accounting_roles import Refused
+    from celerp.db import SessionLocal
+    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move, record_stripe_payout
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = await _balance(real_client, headers, BANK), await _balance(real_client, headers, PAYOUT_BANK)
+    with pytest.raises(Refused) as refused:
+        await record_stripe_payout(str(a), {**_payout(status), "failure_balance_transaction": "txn_back"})
+    assert refused.value.detail["message_key"] == "connectors.stripe_payout_return_unread"
+    async with SessionLocal() as session:
+        assert await posted_transfer(session, a, "stripe-payout:po_1", provider=True) is None
+    assert await record_stripe_payout(str(a), _payout(status)) == "created"
+    async with SessionLocal() as session:
+        days = [str((await posted_transfer(session, a, key, provider=True)).data["ts"])[:10]
+                for key in ("stripe-payout:po_1", "stripe-payout:po_1:reversed")]
+    assert days == [_at(5).date().isoformat(), _at(6).date().isoformat()]
+    r = await real_client.get(f"/accounting/ledger/{BANK}", headers=headers, params={"date_to": days[0]})
+    assert r.status_code == 200, r.text
+    assert Decimal(str(r.json()["closing_balance"])) == before[0] - Decimal("500.00")
+    assert (await _balance(real_client, headers, BANK), await _balance(real_client, headers, PAYOUT_BANK)) == before
+    back = "payout_failure" if status == "failed" else "payout_cancel"
+    moves = [await record_stripe_balance_move(str(a), _move("txn_out", "payout", "po_1", -50000, 0, 5)),
+             await record_stripe_balance_move(str(a), _move("txn_back", back, "po_1", 50000, 0, 6))]
+    assert [m[0] for m in moves] == ["noop", "noop"], moves
+    assert await record_stripe_payout(str(a), _payout(status)) == "noop"
+    assert (await _balance(real_client, headers, BANK), await _balance(real_client, headers, PAYOUT_BANK)) == before
+
+
+@pytest.mark.parametrize("first", ["paid", "failed"])
+async def test_a_payout_dated_in_a_locked_period_posts_on_the_day_its_sibling_moves_do(first, real_engine,
+                                                                                    real_client, monkeypatch):
+    """One dating rule for everything Stripe posts on its bank: with the period locked over a
+    payout's days, its transfer and its return post on the first open day, the day a fee move
+    of the same Stripe day posts on, whether the lock came before the payout was first read
+    (``first`` its state then) or between its transfer and its return."""
+    from celerp.db import SessionLocal
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.services.auto_je import stripe_balance_key
+    from celerp.services.business_time import company_today
+    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move, record_stripe_payout
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = await _balance(real_client, headers, BANK)
+    assert await record_stripe_payout(str(a), _payout("paid")) == "created"
+    lock = _at(8).date().isoformat()
+    await _company_settings(real_engine, a, lock_date=lock)
+    fee = await record_stripe_balance_move(str(a), _move("txn_fee", "stripe_fee", "", -300, 0, 6))
+    assert fee[0] == "created", fee
+    assert await record_stripe_payout(str(a), _payout("failed")) == "created"
+    late = {**_payout(first), "id": "po_2"}
+    assert await record_stripe_payout(str(a), late) == "created"
+    async with SessionLocal() as session:
+        today = (await company_today(session, a)).isoformat()
+        keys = ["stripe-payout:po_1:reversed", "stripe-payout:po_2"] + (
+            ["stripe-payout:po_2:reversed"] if first == "failed" else [])
+        days = {key: str((await posted_transfer(session, a, key, provider=True)).data["ts"])[:10] for key in keys}
+        fee_day = str((await find_event_by_idempotency(session, a, stripe_balance_key("txn_fee"))).data["ts"])[:10]
+        made = str((await posted_transfer(session, a, "stripe-payout:po_1", provider=True)).data["ts"])[:10]
+    assert today > lock and fee_day == today
+    assert days == dict.fromkeys(keys, today)
+    assert made == _at(5).date().isoformat()
+    gone = Decimal("3.00") + (Decimal(0) if first == "failed" else Decimal("500.00"))
+    assert await _balance(real_client, headers, BANK) == before - gone
+
+
 @pytest.mark.parametrize("case", sorted(CARRIED))
 async def test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net(case, real_engine, real_client,
                                                                          monkeypatch):

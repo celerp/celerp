@@ -137,6 +137,12 @@ def from_stripe_amount(api_amount: int, currency: str) -> Decimal:
     return value
 
 
+def stripe_day(epoch: int, tz) -> date:
+    """The company's day, in its timezone *tz*, of a moment Stripe reports (*epoch*, Unix
+    seconds): the one reading of a Stripe timestamp as a date of the books."""
+    return datetime.fromtimestamp(epoch, tz).date()
+
+
 # ── Payment (customer-facing, via the hosted invoice view) ───────────────────
 
 class CheckoutPaused(Exception):

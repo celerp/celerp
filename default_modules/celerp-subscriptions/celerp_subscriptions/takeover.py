@@ -32,6 +32,7 @@ from celerp.services.business_time import company_timezone, company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.money import document_line_amount, to_stored_float
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
+from celerp_docs.doc_service import _stripe_day
 from celerp_subscriptions import billing
 from celerp_subscriptions.billing import CELERP, MOVING, STRIPE
 from celerp_subscriptions.periods import BILLED, Schedule, term_error
@@ -223,9 +224,9 @@ def _stripe_terms(state: dict, held: dict, tz) -> dict:
     except StripeListed as exc:
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER["schedule"])) from exc
     if (differ := terms_differ(state, terms)) is not None:
-        shown = {"trial_end": _stripe_day(held["trial_end"], tz).isoformat()} if differ == "trial" else {}
+        shown = {"trial_end": _stripe_day(held["trial_end"], tz, "period end").isoformat()} if differ == "trial" else {}
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER[differ], **shown))
-    start, end = _stripe_day(held["current_period_start"], tz), _stripe_day(held["current_period_end"], tz)
+    start, end = _stripe_day(held["current_period_start"], tz, "period end"), _stripe_day(held["current_period_end"], tz, "period end")
     schedule = Schedule.from_state(state)
     if (celerp_start := schedule.start(billing.first_celerp_period(schedule, end))) != end:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_anchor_differs",
@@ -363,11 +364,6 @@ def _unchanged_key(key: str) -> str:
     return f"{key}:unchanged"
 
 
-def _stripe_day(end: int, tz) -> date:
-    from celerp_docs.doc_service import _stripe_day as day
-    return date.fromisoformat(day(end, tz, "period end"))
-
-
 def _approved(shown: dict) -> dict:
     """The preview as the move keeps it: what the confirm showed, without its binding (the
     agreement's version moves with the move's own write), as stored."""
@@ -385,7 +381,7 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     if not cancel:
         return None
     until = date.fromisoformat(move["until"])
-    if _stripe_day(held["current_period_end"], await company_timezone(session, company_id)) != until:
+    if _stripe_day(held["current_period_end"], await company_timezone(session, company_id), "period end") != until:
         return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
     try:
         terms = _stripe_terms(proj.state, held, await company_timezone(session, company_id))
@@ -470,7 +466,7 @@ async def _ended_by(session, company_id, ended: SubscriptionEnded, move: dict) -
     if ended.ended_at is None:
         return False
     tz = await company_timezone(session, company_id)
-    return _stripe_day(ended.ended_at, tz) <= date.fromisoformat(move["until"])
+    return _stripe_day(ended.ended_at, tz, "period end") <= date.fromisoformat(move["until"])
 
 
 async def _settle_move(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
@@ -650,7 +646,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         tz = await company_timezone(session, company_id)
         await _unlocked(session, company_id, actor)
         held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key, preview=True)
-        stop = _stripe_day(held["current_period_end"], tz) if cancel else None
+        stop = _stripe_day(held["current_period_end"], tz, "period end") if cancel else None
         proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
         if not cancel:
             stop = billing.ownership(proj.state).until

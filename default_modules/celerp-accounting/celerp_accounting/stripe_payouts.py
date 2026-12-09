@@ -7,7 +7,7 @@ the Stripe balance on the opening balance date as that bank's opening figure."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date
 
 _TAKEN = ("pending", "in_transit", "paid")
 _REVERSED = ("failed", "canceled")
@@ -28,21 +28,26 @@ async def _bank(session, company_id: uuid.UUID, code: str | None):
 
 async def record_stripe_payout(company_id: str, payout: dict) -> str:
     """Post one Stripe payout once ("created", or "noop" when already posted or nothing to
-    post): Stripe takes a payout off its balance when it creates it, so a pending, in-transit
-    or paid payout moves its amount from the Stripe balance bank to the payout bank on the
-    company's day it was created (key stripe-payout:{id}), which keeps the Stripe bank's books
-    equal to Stripe's balance on every date. A payout created on or before the opening balance
-    date is already outside the Stripe opening figure and posts nothing. One that fails or is
-    canceled after it posted is moved back on the company's day Stripe returned the amount to
-    the balance, its failure balance transaction's (key stripe-payout:{id}:reversed). The bank statement shows the deposit on its arrival date,
-    which the reconciliation matcher pairs with the transfer within its date window. Banks not
-    chosen, a payout currency a bank does not hold, or a refusal of the transfer raise Refused with
-    the reason the sync lists; nothing is written then."""
+    post): Stripe takes a payout off its balance when it creates it, so a payout moves its
+    amount from the Stripe balance bank to the payout bank on the company's day it was created
+    (key stripe-payout:{id}), which keeps the Stripe bank's books equal to Stripe's balance on
+    every date. A payout created on or before the opening balance date is already outside the
+    Stripe opening figure and posts nothing. One that failed or was canceled is moved back,
+    between the banks it was posted between, on the company's day Stripe returned the amount to
+    the balance, its failure balance transaction's (key stripe-payout:{id}:reversed): after the
+    transfer when it was read before it failed, with the transfer when it is first read after.
+    Each posts on its Stripe day, or on the open day a correction posts on when that day is in a
+    locked period (posting_dates.correction_day), as every Stripe posting on the bank does. The
+    bank statement shows the deposit on its arrival date, which the reconciliation matcher pairs
+    with the transfer within its date window. Banks not chosen, a payout currency a bank does
+    not hold, a return Stripe has not dated, or a refusal of a transfer raise Refused with the
+    reason the sync lists; nothing is written then."""
     from celerp.accounting_roles import Refused, refusals_as
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
-    from celerp.services.payments import from_stripe_amount
+    from celerp.services.payments import from_stripe_amount, stripe_day
+    from celerp.services.posting_dates import correction_day
     from celerp_accounting.models import BankAccount
     from celerp_accounting.routes import TransferCreate, post_transfer, posted_transfer
 
@@ -50,31 +55,34 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     po = str(payout["id"])
     status = payout.get("status")
     paid_key, reversed_key = f"stripe-payout:{po}", f"stripe-payout:{po}:reversed"
+    if status not in _TAKEN + _REVERSED:
+        return "noop"
     with refusals_as(Refused):
         async with SessionLocal() as session:
             if await posted_transfer(session, cid, reversed_key, provider=True) is not None:
                 return "noop"
+            tz = await company_timezone(session, cid)
             paid = await posted_transfer(session, cid, paid_key, provider=True)
-            if status in _TAKEN and paid is None:
+            moves = []  # (key, Stripe's day) of the transfer, then of its return
+            if paid is None:
                 # The banks chosen in the books when the payout is posted.
                 settings = (await session.get(Company, cid)).settings or {}
-                day = datetime.fromtimestamp(int(payout["created"]), await company_timezone(session, cid)).date()
+                day = stripe_day(int(payout["created"]), tz)
                 opening = settings.get("opening_balance_date")
                 if opening and day.isoformat() <= opening:
                     return "noop"
                 source = await _bank(session, cid, settings.get("stripe_deposit_account"))
                 target = await _bank(session, cid, settings.get("stripe_payout_bank"))
-                key = paid_key
-            elif status in _REVERSED and paid is not None:
-                # Moved back between the banks the payout was posted between.
-                source = await session.get(BankAccount, uuid.UUID(paid.data["to_bank_account_id"]))
-                target = await session.get(BankAccount, uuid.UUID(paid.data["from_bank_account_id"]))
-                key = reversed_key
+                moves.append((paid_key, day))
+            else:
+                source = await session.get(BankAccount, uuid.UUID(paid.data["from_bank_account_id"]))
+                target = await session.get(BankAccount, uuid.UUID(paid.data["to_bank_account_id"]))
+            if status in _REVERSED:
                 returned = payout.get("failure_balance_transaction")
                 if not isinstance(returned, dict) or returned.get("created") is None:
                     raise Refused("connectors.stripe_payout_return_unread")
-                day = datetime.fromtimestamp(int(returned["created"]), await company_timezone(session, cid)).date()
-            else:
+                moves.append((reversed_key, stripe_day(int(returned["created"]), tz)))
+            if not moves:
                 return "noop"
             if source is None or target is None:
                 raise Refused("connectors.stripe_payout_banks")
@@ -83,11 +91,16 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                 if bank.currency != currency:
                     raise Refused("connectors.stripe_payout_currency", currency=currency, bank_currency=bank.currency)
             amount = from_stripe_amount(int(payout["amount"]), currency)
-            await post_transfer(session, cid, None, TransferCreate(
-                from_bank_id=source.id, to_bank_id=target.id, amount=float(amount), date=day,
-                description=f"Stripe payout {po}", reference=po, idempotency_key=key), provider=True)
+            for key, day in moves:
+                out, to = (target, source) if key == reversed_key else (source, target)
+                when = await correction_day(session, cid, day.isoformat())
+                await post_transfer(session, cid, None, TransferCreate(
+                    from_bank_id=out.id, to_bank_id=to.id, amount=float(amount),
+                    date=date.fromisoformat(when) if when else day,
+                    description=f"Stripe payout {po}", reference=po, idempotency_key=key), provider=True)
             await session.commit()
             return "created"
+
 
 
 # Stripe balance_transaction types that are Stripe's own charges to the account (processing,
@@ -254,7 +267,7 @@ async def record_stripe_balance_move(company_id: str, move: dict,
         _emit_auto_posted_je, ask_about_fee, fee_asked, online_fees_key, stripe_balance_key)
     from celerp.services.business_time import company_timezone
     from celerp.services.company_lock import lock_company
-    from celerp.services.payments import from_stripe_amount
+    from celerp.services.payments import from_stripe_amount, stripe_day
     from celerp.services.posting_dates import correction_day
     from celerp_accounting.routes import _bank_entries, _bank_rate, _base_currency, require_destinations
 
@@ -266,7 +279,7 @@ async def record_stripe_balance_move(company_id: str, move: dict,
             if not await lock_company(session, cid):
                 return "noop", "", None, 0
             settings = (await session.get(Company, cid)).settings or {}
-            day = datetime.fromtimestamp(int(move["created"]), await company_timezone(session, cid)).date().isoformat()
+            day = stripe_day(int(move["created"]), await company_timezone(session, cid)).isoformat()
             opening = settings.get("opening_balance_date")
             if opening and day <= opening:
                 return "noop", day, None, 0
