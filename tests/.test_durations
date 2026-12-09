@@ -33341,6 +33341,7 @@
     "tests/test_l10n_c_issuance.py::test_snapshot_digest_covers_every_tax_list": 0.8085867669433355,
     "tests/test_new_line_tax_ui.py::test_use_the_rate_in_force_saves_against_the_version_it_read": 0.008115558885037899,
     "tests/test_tax_codes.py::test_charge_tax_of_a_dated_first_version_is_in_force": 0.26293857698328793,
+    "tests/test_tax_codes.py::test_use_the_rate_in_force_rebuilds_a_bill_shipping_tax_from_its_purchase_code": 0.5,
     "tests/test_tax_codes.py::test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes": 0.46421301388181746,
     "tests/test_tax_list_readers.py::test_doc_tax_lists_reads_each_line_then_the_shipping_and_document_taxes": 0.005147780990228057,
     "tests/test_tax_list_readers.py::test_rate_in_force_is_not_caught[doc_taxes-purchase-editor_notice]": 0.004613460041582584,

@@ -149,7 +149,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
     naming its reason and next step, in order: the obligation's module running, the branch
     permit valid that day, the module on the approved version, the start-up fixture check
     passed, express authorization of that version, a credential when the module sends to the
-    authority, line taxes in force that day, the module's legal fields and serializers, then
+    authority, every tax the document holds (each line, the shipping and the document taxes) in
+    force that day, the module's legal fields and serializers, then
     every refusal the posting could still meet (period lock, the pack's calendar, ``later``
     checks raising HTTPException) and a branch when the document's counter is
     ``branch_numbered``. None when the document is not governed or every check passes."""
@@ -208,8 +209,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
 async def legal_facts(session: AsyncSession, company: Company, state: dict, contact: dict, day: date,
                       language: str, number: str) -> dict:
     """What a governed issue freezes: issuer and buyer with the identity printed that day,
-    their addresses and subdivisions, the language, the digest of the line tax snapshots,
-    the legal field values, the branch and its permit, the module, its version and the rule
+    their addresses and subdivisions, the language, the digest of every tax the document holds
+    (each line, the shipping and the document taxes), the legal field values, the branch and its permit, the module, its version and the rule
     version in force that day, and the number."""
     settings = company.settings or {}
     ob = obligation.in_force(settings, day)

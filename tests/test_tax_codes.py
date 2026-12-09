@@ -398,6 +398,42 @@ async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client
     assert _tax_version_notice(rebuilt, [vat, levy]) is None
 
 
+async def test_use_the_rate_in_force_rebuilds_a_bill_shipping_tax_from_its_purchase_code(client):
+    """On a bill the page reads the purchase tax codes: a shipping tax built from a purchase
+    code on its earlier rate is named by the notice the bill page renders, and Use the rate in
+    force rebuilds it from that code's version in force, posting to its input account, with the
+    money it charges."""
+    import re
+
+    from l10n_b_support import ui
+
+    h = await _register(client)
+    [vat] = await _saved(client, h, [{**_code("Input VAT", tax_type="purchase", output_account="2120",
+                                               input_account="1150"), "versions": [
+        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}], "purchase")
+    r = await client.post("/docs", headers=h, json={
+        "doc_type": "bill", "issue_date": "2026-06-15", "shipping": 10.0, "shipping_taxes": [{"code_id": vat["id"]}],
+        "line_items": [{"description": "Supplies", "quantity": 1, "unit_price": 100.0, "taxes": []}]})
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    assert (await _patch_doc(client, h, doc_id, "issue_date", "2026-07-15")).status_code == 200
+    moved = await _doc(client, h, doc_id)
+    assert [(tax["rate"], tax["version_from"], tax["account"], tax["amount"])
+            for tax in moved["shipping_taxes"]] == [(7.0, None, "1150", 0.7)]
+
+    page = await ui({"headers": h}, "GET", f"/docs/{doc_id}")
+    assert page.status_code == 200, page.text
+    notice = re.search(r'id="tax-version-notice".*?</div>', page.text, re.S)
+    assert notice and "Shipping" in notice.group(0), "the bill page does not name its outdated shipping tax"
+
+    r = await ui({"headers": h}, "POST", f"/docs/{doc_id}/tax-versions")
+    assert r.status_code == 204, r.text
+    rebuilt = await _doc(client, h, doc_id)
+    assert [(tax["rate"], tax["version_from"], tax["account"], tax["amount"])
+            for tax in rebuilt["shipping_taxes"]] == [(8.0, "2026-07-01", "1150", 0.8)]
+    assert rebuilt["total"] == pytest.approx(moved["total"] + 0.1)
+
+
 async def test_charge_tax_of_a_dated_first_version_is_in_force(client):
     """A shipping tax built from a code whose first version has a start date stores that start,
     as a line tax does, so on a day inside that version neither the snapshot refusal nor the
