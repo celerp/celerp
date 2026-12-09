@@ -73,3 +73,23 @@ def test_nothing_received_offers_no_return(page, ui_server, api):
     page.goto(f"{ui_server}/docs/{po}", wait_until="domcontentloaded")
     page.locator("table.doc-lines").wait_for(timeout=10000)
     assert page.locator("#li-bulk-select option[value='li-revert']").count() == 0
+
+
+def _return_offered(page, ui_server, po) -> bool:
+    page.goto(f"{ui_server}/docs/{po}", wait_until="domcontentloaded")
+    page.locator("table.doc-lines").wait_for(timeout=10000)
+    return page.locator("#li-bulk-select option[value='li-revert']").count() > 0
+
+
+def test_return_goods_is_offered_when_received_and_not_on_a_draft_or_a_void(page, ui_server, api):
+    """PUR-004: a received PO offers Return Goods; a draft has nothing to send back, and a voided
+    PO has no receipts left to return."""
+    assert _return_offered(page, ui_server, _received_po(api))
+    draft = api.post("/docs", json={"doc_type": "purchase_order", "line_items": [
+        {"sku": "DRAFT-1", "name": "Beads", "quantity": 4, "unit_price": 5.0, "line_total": 20.0}]}).json()["id"]
+    assert api.get(f"/docs/{draft}").json()["status"] == "draft"
+    assert not _return_offered(page, ui_server, draft)
+    voided = _received_po(api, received=0)
+    assert api.post(f"/docs/{voided}/void", json={}).status_code in {200, 201}
+    assert api.get(f"/docs/{voided}").json()["status"] == "void"
+    assert not _return_offered(page, ui_server, voided)
