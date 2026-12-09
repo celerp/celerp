@@ -8099,7 +8099,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             [taken_cost] = booked_shares([Booked(cost_added, qty_added)], [taken], currency) if qty_added > 0 else [Decimal(0)]
             others_qty = to_decimal(current_qty) - qty_added
             rest = returning - taken
-            rest_cost = money_net(basis, cost_added) * rest / others_qty if others_qty > 0 else Decimal(0)
+            # The other units' share of what the lot carries beyond this document's goods.
+            rest_cost = received_share(money_net(basis, cost_added), 0, min(rest, others_qty), others_qty,
+                                       currency) if others_qty > 0 else Decimal(0)
             made_qty, made_cost = made.get(root, (0, None))
             own_units = taken if root in added else rest if root in made else Decimal(0)
             origin = lot_account(item.state)
@@ -8116,8 +8118,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 if others_qty > 0 and others_qty == made_q - before:
                     # The lot holds only what this document made it with: its units go at what
                     # they were charged plus their share of any correction to the lot's cost.
-                    rest_cost = billed_rest + money_total(
-                        (basis, -cost_added, -to_decimal(made_cost), charged_before)) * rest / others_qty
+                    rest_cost = billed_rest + received_share(money_total(
+                        (basis, -cost_added, -to_decimal(made_cost), charged_before)), 0, min(rest, others_qty),
+                        others_qty, currency)
             # The goods leave stock at that cost, never at more than the lot carries: what the
             # price comes to beyond that goes to stock shrinkage, and the units that stay keep
             # what is left.
