@@ -520,11 +520,6 @@ async def test_return_export_through_module(client, session, zz_modules):
     assert page_file.status_code == 200 and json.loads(page_file.content) == body, page_file.text
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
 
-    # A line of a filed return no longer changes; the refusal names the way out: amend the return.
-    r = await post(client, auth, _path("2550Q", per, "lines/unmark"),
-                   {"doc_id": "doc:none", "line_index": 0, "digest": ret["digest"]})
-    assert r.status_code == 422 and "amend the return" in r.text, r.text
-
     # Module disabled: the filed return stays readable; prepare, export and amend name the module.
     slots.unregister_module(COUNTRY_MODULE["zzPH"])
     assert (await _return(client, auth, "2550Q", per))["status"] == "filed"
@@ -717,8 +712,9 @@ async def test_return_worked_on_the_page(client, session, zz_modules):
     filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(ready)})
     assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
     assert f'hx-post="{page}/amend"' in filed.text
-    for text in ("Unclassified lines", 'id="tax-return-excluded"', f'hx-post="{page}/file"'):
-        assert text not in filed.text, text
+    # The lines stay on the filed return's page (tax that arrives later is classified there); Mark filed is gone.
+    assert "All lines are classified" in filed.text and 'id="tax-return-excluded"' in filed.text
+    assert f'hx-post="{page}/file"' not in filed.text
 
     again = await ui(auth, "POST", f"{page}/prepare")
     amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(again), "reason": "Corrected sales"})
@@ -785,12 +781,18 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     [late] = ret["unclassified"]
     r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+    # The filed return's page offers the step: the hint names it and the bulk actions are there.
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    for text in ("Next: classify or exclude every unclassified line, then Amend with the reason.",
+                 f"/reports/tax-returns/2550Q/{per}/lines/classify", "After filing"):
+        assert text in page.text, text
 
     # err_unclassified names Classify: it works, here with a code that reaches no box.
     r = await marked("classify", late, ret["digest"], code_id=stray)
     assert r.status_code == 200, r.text
     ret = await _prepare(client, auth, "2550Q", per)
     assert [(row["ref_id"], row["step"]) for row in ret["unboxed"]] == [("After filing", "unmark")]
+    assert "then Amend with the reason" in (await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")).text
     r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 409 and "tax_return.no_box_step_unmark" in r.text, r.text
 
@@ -802,7 +804,7 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
 
     # Unmark of a mark the filed figures used is refused, naming the amendment.
     r = await marked("unmark", used, ret["digest"])
-    assert r.status_code == 422 and "tax_return.err_filed" in r.text, r.text
+    assert r.status_code == 422 and "tax_return.err_filed" in r.text and "amend the return" in r.text, r.text
 
     # err_unclassified names Exclude: it works, and the amendment the refusals named records.
     r = await marked("exclude", late, ret["digest"], reason="Not VAT")

@@ -589,6 +589,17 @@ def _refuse_unfileable(ret: Return, figures: dict) -> None:
         raise HTTPException(status_code=409, detail=detail)
 
 
+def _submission(stored: dict) -> dict:
+    """The newest submission of a return's stored state: its last amendment, else the filing;
+    empty while nothing is filed."""
+    return (stored.get("amendments") or [stored.get("filed") or {}])[-1]
+
+
+def _marks(ret: Return) -> list[str]:
+    """The keys of the marks in force, as a submission records the ones its figures used."""
+    return sorted(ret.stored.get("marks") or {})
+
+
 def _view(ret: Return, figures: dict | None, today) -> dict:
     """The return as a route answers it: the live figures, else (module not in use) the
     figures last recorded."""
@@ -598,7 +609,7 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
             "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name"),
             "authority": ret.authority}
     if figures is None:
-        boxes = (stored.get("amendments") or [stored.get("filed") or stored])[-1].get("boxes") or []
+        boxes = (_submission(stored) or stored).get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
                 "excluded": [], "unboxed": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
     gap = _unreconciled(figures)
@@ -682,7 +693,8 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
     version = module_version(module["module"]) if module["module"] else ""
     rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
     await _record(session, company, user_id, ret, "filed", {
-        "boxes": _figures(figures), "digest": digest, **module, "module_version": version, "rule_version": rules})
+        "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), **module, "module_version": version,
+        "rule_version": rules})
     operation_id = None
     if module["module"] and "return" in keys_of(module["module"], "authority_transport"):
         operation_id = await operations.open_operation(
@@ -712,7 +724,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
     await _record(session, company, user_id, ret, "amended", {"reason": text, "boxes": _figures(figures),
-                                                              "digest": digest})
+                                                              "digest": digest, "marks": _marks(ret)})
     await session.commit()
     return _view(await resolve(session, company, rtype, period), figures,
                  business_today(ret.settings.get("timezone")))
@@ -731,10 +743,10 @@ async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]
 async def mark(session, company, user_id, rtype: str, period: str, action: str, doc_id: str, line_index: int,
                digest: str, code_id: str | None = None, reason: str | None = None) -> dict:
     """Classify, exclude or unmark one line of the return (``action``); the document stays as it is.
-    A line of tax a journal moved with no document (an entry row) is marked by its record id."""
+    A line of tax a journal moved with no document (an entry row) is marked by its record id.
+    On a submitted return a mark its newest submission used stays (422) unless its tax reaches
+    no box; every other line is marked as before, and an amendment then records the figures."""
     ret = await resolve(session, company, rtype, period)
-    if ret.submitted:
-        refuse(422, "err_filed", type=rtype, period=period)
     figures = await _compute(session, company.id, ret)
     found = await session.get(Projection, {"company_id": company.id, "entity_id": doc_id})
     doc = found.state if found is not None and found.entity_type == "doc" and found.state.get(
@@ -746,9 +758,11 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
         refuse(404, "err_doc")
     ref = (doc or {}).get("ref_id") or (line or {}).get("ref_id") or doc_id
     if action == "unmark":
-        if not marked and any(row["doc_id"] == doc_id and row["line_index"] == line_index
-                              for row in figures["unboxed"]):
+        unboxed = any(row["doc_id"] == doc_id and row["line_index"] == line_index for row in figures["unboxed"])
+        if not marked and unboxed:
             raise HTTPException(status_code=422, detail=_no_box(ret, [str(ref)], "credit"))
+        if not unboxed and key in _submission(ret.stored).get("marks", ()):
+            refuse(422, "err_filed", type=rtype, period=period)
         if not marked:
             refuse(422, "err_not_marked", line=line_index + 1, ref=ref)
         data: dict = {}

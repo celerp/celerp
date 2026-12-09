@@ -104,12 +104,13 @@ def _list_content(listing: dict, rows: list[dict]) -> FT:
 # ── S6 and S7: one return ───────────────────────────────────────────────────
 
 def _next_line(ret: dict) -> str:
-    if ret.get("status") in ("filed", "amended"):
-        return t("tax_return.next_amend")
+    filed = ret.get("status") in ("filed", "amended")
     if ret.get("unclassified"):
-        return t("tax_return.next_classify")
+        return t("tax_return.next_classify_amend" if filed else "tax_return.next_classify")
     if ret.get("unreconciled"):
-        return t("tax_return.next_reconcile")
+        return t("tax_return.next_reconcile_amend" if filed else "tax_return.next_reconcile")
+    if filed:
+        return t("tax_return.next_amend")
     if not ret.get("status"):
         return t("tax_return.next_prepare")
     return t("tax_return.next_file", end=ret["end"]) if ret.get("fileable") else t("tax_return.next_wait", end=ret["end"])
@@ -176,8 +177,6 @@ def _lines_table(table_id: str, rows: list[dict], cells, head: list, numeric: se
 
 
 def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
-    if ret.get("status") in ("filed", "amended"):
-        return Div()
     path = _return_path(ret["type"], ret["period"])
     digest = Input(type="hidden", name="digest", value=ret.get("digest") or "", cls="bulk-field")
     head = [t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")]

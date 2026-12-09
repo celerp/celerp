@@ -1535,6 +1535,7 @@ class TaxReturnPrepared(BaseModel):
 class TaxReturnFiled(BaseModel):
     boxes: list[dict]
     digest: str
+    marks: list[str]  # the keys of the line marks the figures used
     module: str | None
     module_name: str | None
     module_version: str
@@ -1546,6 +1547,7 @@ class TaxReturnAmended(BaseModel):
     reason: str
     boxes: list[dict]
     digest: str
+    marks: list[str]  # the keys of the line marks the figures used
     date: str
 
 
