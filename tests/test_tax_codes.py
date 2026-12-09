@@ -354,6 +354,7 @@ async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client
 
     from celerp.compliance.guard import _snapshot_refusal
     from l10n_b_support import ui
+    from ui.i18n import refusal_text
     from ui.routes.documents import _tax_version_notice
 
     h = await _register(client)
@@ -378,9 +379,11 @@ async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client
     assert moved["doc_taxes"][0]["amount"] > 0
     doc_base = moved["doc_taxes"][0]["amount"] / 0.07
     refused = _snapshot_refusal({"taxes": [vat, levy]}, moved, dt.date(2026, 7, 15), doc_id)
-    assert refused and "Shipping" in refused["message"] and "Document tax" in refused["message"], refused
+    assert refused and "is still used on: Shipping, Document tax." in refused["message"], refused
+    # The refusal the user reads names every holder, joined as a list.
+    assert "is still used on: Shipping, Document tax." in refusal_text(refused)
     text = to_xml(_tax_version_notice(moved, [vat, levy]))
-    assert "Shipping" in text and "Document tax" in text
+    assert "The earlier rate is still used on: Shipping, Document tax." in text
 
     r = await ui({"headers": h}, "POST", f"/docs/{doc_id}/tax-versions")
     assert r.status_code == 204, r.text
