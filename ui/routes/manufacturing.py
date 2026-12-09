@@ -20,6 +20,7 @@ from ui.components.operation_key import (
     kept_operation_key, operation_key_attrs, operation_key_vals, required_operation_key,
 )
 from ui.components.deleted_items import deleted_items, deleted_label
+from ui.components.list_page import list_footer, list_footer_totals
 from ui.components.posting_accounts import account_picker, distinct_name
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar,
@@ -288,6 +289,26 @@ def _type_filter_bar(all_lines: list[dict], dtype: str) -> FT:
 
 
 
+# The planning board's and the work orders' footer count (GEN-069): its page's name and the rows
+# shown. Every response that swaps #mfg-table sends it again out of band, so it stays true.
+_PLANNING, _WORK_ORDERS = "manufacturing.demand_planning", "manufacturing.work_in_progress"
+
+
+def _mfg_count(label_key: str, n: int) -> FT:
+    return Span(t("label.list_count", label=t(label_key), count=n), cls="doc-summary-item")
+
+
+def _mfg_list(table: FT, label_key: str, n: int) -> FT:
+    """The table in its scroll box and the footer, in the box that fills a tall window."""
+    return Div(Div(table, cls="table-scroll-wrap"), list_footer(_mfg_count(label_key, n), totals_id="mfg-count"),
+               data_list_fill="1")
+
+
+def _swapped(table: FT, label_key: str, n: int) -> tuple:
+    """A swapped #mfg-table with its footer count."""
+    return table, list_footer_totals(_mfg_count(label_key, n), id="mfg-count", oob=True)
+
+
 async def _deleted_outputs(token: str, orders: list[dict]) -> dict[str, dict]:
     """The deleted products among *orders*' outputs, keyed by id."""
     return await deleted_items(token, [o.get("output_item_id") for o in orders])
@@ -523,7 +544,7 @@ def setup_routes(app):
                  "method": "open", "url": "/manufacturing/requirements"},
             ]),
             # The queue swaps in place by #mfg-table; the wrap stays and scrolls it on a narrow screen.
-            Div(_demand_table(lines, can_create=can_create), cls="table-scroll-wrap"),
+            _mfg_list(_demand_table(lines, can_create=can_create), _PLANNING, len(lines)),
             Script(COLUMN_FILTER_JS),
         )
         return await base_shell(
@@ -589,7 +610,8 @@ def setup_routes(app):
                  "confirm": t("manufacturing.confirm_cancel_runs")},
             ]),
             # The queue swaps in place by #mfg-table; the wrap stays and scrolls it on a narrow screen.
-            Div(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)), cls="table-scroll-wrap"),
+            _mfg_list(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)),
+                      _WORK_ORDERS, len(shown)),
             Script(COLUMN_FILTER_JS),
         )
         return await base_shell(
@@ -651,7 +673,7 @@ def setup_routes(app):
             msg, kind = t(key, n=made), "success"
         else:
             msg, kind = t("manufacturing.nothing_to_make_selected"), "info"
-        return html_response(_demand_table(lines, kept), headers=toast_header(msg, kind))
+        return html_response(_swapped(_demand_table(lines, kept), _PLANNING, len(lines)), headers=toast_header(msg, kind))
 
     @app.get("/manufacturing/requirements")
     async def requirements_print(request: Request):
@@ -733,7 +755,7 @@ def setup_routes(app):
         except APIError:
             rows = []
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
-        return _demand_table(lines)
+        return _swapped(_demand_table(lines), _PLANNING, len(lines))
 
     @app.get("/manufacturing/search")
     async def manufacturing_search(request: Request):
@@ -748,21 +770,23 @@ def setup_routes(app):
         except APIError:
             orders = []
         today = business_today(company.get("timezone")).isoformat()
-        return _order_table(orders, await _deleted_outputs(token, orders), today=today)
+        return _swapped(_order_table(orders, await _deleted_outputs(token, orders), today=today), _WORK_ORDERS, len(orders))
 
     def _runs_for_status(orders: list[dict], status: str) -> list[dict]:
         if status in ("active", "incomplete", "all"):
             return [o for o in orders if str(o.get("status") or "").lower() in INCOMPLETE_RUN_STATUSES]
         return [o for o in orders if str(o.get("status") or "").lower() == status]
 
-    async def _incomplete_runs_table(token: str) -> FT:
-        """The In Production table for the active (incomplete) runs - used after a schedule edit."""
+    async def _incomplete_runs_table(token: str) -> tuple:
+        """The In Production table for the active (incomplete) runs, with its footer count - used
+        after a schedule edit."""
         try:
             orders = (await api.list_mfg_orders(token, {})).get("items", [])
         except APIError:
             orders = []
         runs = _runs_for_status(orders, "active")
-        return _order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token))
+        return _swapped(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token)),
+                        _WORK_ORDERS, len(runs))
 
     # Per-action success toast KEY (R1); each holds a count-neutral "...: {n}" template (R7).
     _BULK_RUN_MSG = {"start": "manufacturing.bulk_started", "issue": "manufacturing.bulk_issued",
@@ -809,8 +833,8 @@ def setup_routes(app):
                                  *(w.rstrip(".") for w in why if w)]) + "."
             kind = "success" if done else "info"
         runs = _runs_for_status(orders, status)
-        return html_response(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token),
-                                kept_key=kept), headers=toast_header(msg, kind))
+        return html_response(_swapped(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token),
+                                                   kept_key=kept), _WORK_ORDERS, len(runs)), headers=toast_header(msg, kind))
 
     async def _reconcile_context(token: str, run_id: str) -> tuple[dict, list[dict]]:
         needs = await api.mfg_reconcile_needs(token, run_id)

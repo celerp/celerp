@@ -511,12 +511,12 @@
   function amount(n) { return (Math.round(n * 1000) / 1000).toLocaleString('en-US'); }
   function entries(root) {
     // The inventory keeps its selection across pages (CelerpSelection); other lists select
-    // the rows on the page.
+    // the rows on the page, ticked by their own box or by a bulk toolbar's (.bulk-select).
     if (root.querySelector('.row-select') && window.CelerpSelection) {
       var all = window.CelerpSelection.all();
       return Object.keys(all).map(function (k) { return all[k] || {}; });
     }
-    return Array.prototype.map.call(root.querySelectorAll('[data-list-row]:checked'), function (cb) {
+    return Array.prototype.map.call(root.querySelectorAll('[data-list-row]:checked, tr:not(.dp-row-hidden) .bulk-select:checked'), function (cb) {
       return cb.dataset;
     });
   }
@@ -558,6 +558,6 @@
   // without a change event.
   document.addEventListener('celerpSelectionClear', function () { setTimeout(refresh, 0); });
   document.addEventListener('click', function (ev) {
-    if (ev.target.closest && ev.target.closest('#bulk-clear-btn')) setTimeout(refresh, 0);
+    if (ev.target.closest && ev.target.closest('#bulk-clear-btn, .bulk-clear')) setTimeout(refresh, 0);
   });
 })();

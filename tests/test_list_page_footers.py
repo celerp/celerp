@@ -77,3 +77,50 @@ async def test_subscriptions_list_fills_the_window_with_a_footer_count(client, u
         oob = soup.select_one("#sub-count")
         assert oob is not None and oob.get("hx-swap-oob") == "true"
         assert oob.get_text(" ", strip=True) == t("label.list_count", label=t("nav.subscriptions_sales"), count=0)
+
+
+async def _item(client, tok, sku: str) -> str:
+    r = await client.post("/items", json={"name": sku, "sku": sku, "quantity": 5, "sell_by": "piece"}, headers=_h(tok))
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _run(client, tok, n: int) -> str:
+    ring, gold = await _item(client, tok, f"FOOT-{n}"), await _item(client, tok, f"GOLD-{n}")
+    r = await client.post("/manufacturing", json={"description": "Make rings", "output_item_id": ring, "quantity": 1,
+                                                  "inputs": [{"item_id": gold, "quantity": 1}]}, headers=_h(tok))
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_work_orders_fill_the_window_with_a_footer_count(client, ui):
+    tok = await register_admin(client)
+    await _run(client, tok, 1)
+    await _run(client, tok, 2)
+    async with ui(tok) as c:
+        r = await c.get("/manufacturing/production")
+        assert r.status_code == 200
+        box, footer = _fill_box(r.text)
+        assert box.select_one("#mfg-table") is not None
+        assert footer.select_one("#mfg-count").get_text(" ", strip=True) == t(
+            "label.list_count", label=t("manufacturing.work_in_progress"), count=2)
+        # The search swaps the rows and sends their count with them.
+        r = await c.get("/manufacturing/search?q=no-such-run")
+        oob = BeautifulSoup(r.text, "html.parser").select_one("#mfg-count")
+        assert oob is not None and oob.get("hx-swap-oob") == "true"
+        assert oob.get_text(" ", strip=True) == t("label.list_count", label=t("manufacturing.work_in_progress"), count=0)
+
+
+@pytest.mark.asyncio
+async def test_planning_board_fills_the_window_with_a_footer_count(client, ui):
+    tok = await register_admin(client)
+    async with ui(tok) as c:
+        r = await c.get("/manufacturing")
+        assert r.status_code == 200
+        _box, footer = _fill_box(r.text)
+        assert footer.select_one("#mfg-count").get_text(" ", strip=True) == t(
+            "label.list_count", label=t("manufacturing.demand_planning"), count=0)
+        r = await c.get("/manufacturing/to-make-search?q=x")
+        oob = BeautifulSoup(r.text, "html.parser").select_one("#mfg-count")
+        assert oob is not None and oob.get("hx-swap-oob") == "true"
