@@ -105,8 +105,6 @@
         <div class="filter-actions">
 <button type="submit" class="btn btn--secondary btn--sm period-custom">Apply</button><a href="/accounting?from=2026-01-01&amp;to=2026-03-31" class="btn btn--ghost btn--sm filter-reset">Reset</a>        </div>
 </form>    </div>
-    <div id="journal-totals" class="valuation-bar">
-<span class="val-chip">Total Debit: ฿210.00</span><span class="val-chip">Total Credit: ฿210.00</span><span class="val-chip">Balanced ✓</span>    </div>
     <div class="flex-row flex-between mt-md mb-md">
       <div class="flex-row gap-sm">
 <a href="/accounting/journal/new?date_from=2026-01-01&amp;date_to=2026-03-31" class="btn btn--primary">New entry</a><a href="/accounting/recognition" class="btn btn--secondary">Revenue recognition</a>      </div>
@@ -205,12 +203,13 @@
   refreshAll();
 })();
 </script>    </div>
-    <div class="table-scroll-wrap">
-      <table id="journal-table" class="data-table">
-        <thead>
-          <tr>
-            <th class="col-checkbox">
-              <input type="checkbox" class="bulk-select-all" title="Select all">
+    <div data-list-fill="1">
+      <div class="table-scroll-wrap">
+        <table id="journal-table" class="data-table sticky-head">
+          <thead>
+            <tr>
+              <th class="col-checkbox">
+                <input type="checkbox" class="bulk-select-all" title="Select all">
 <script>
 (function(){
   if(window.__celerpBulkbar)return;window.__celerpBulkbar=true;
@@ -298,173 +297,180 @@
   document.addEventListener('htmx:afterSwap',function(){refreshAll();});
   refreshAll();
 })();
-</script>            </th>
-            <th>Date</th>
-            <th>Number</th>
-            <th>Source</th>
-            <th>Description</th>
-            <th class="cell--number">Debit</th>
-            <th class="cell--number">Credit</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr class="data-row">
-            <td class="col-checkbox">
-              <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
-            </td>
-            <td class="cell--mono">2026-02-15</td>
-            <td class="cell--mono">JE-00003</td>
-            <td>Manual</td>
-            <td class="cell--muted">
-<span>Late delivery charge</span>            </td>
-            <td class="cell--number"></td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1120 Accounts Receivable</td>
-            <td class="cell--number">฿15.00</td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">4100 Sales Revenue</td>
-            <td class="cell--number"></td>
-            <td class="cell--number">฿15.00</td>
-          </tr>
-          <tr class="data-row">
-            <td class="col-checkbox">
-              <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
-            </td>
-            <td class="cell--mono">2026-02-10</td>
-            <td class="cell--mono">INV-<ref></td>
-            <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>            </td>
-            <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>            </td>
-            <td class="cell--number"></td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1120 Accounts Receivable</td>
-            <td class="cell--number">฿30.00</td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">4100 Sales Revenue</td>
-            <td class="cell--number"></td>
-            <td class="cell--number">฿30.00</td>
-          </tr>
-          <tr class="data-row">
-            <td class="col-checkbox">
-              <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
-            </td>
-            <td class="cell--mono">2026-02-01</td>
-            <td class="cell--mono">JE-00002</td>
-            <td>Manual</td>
-            <td class="cell--muted">
-<span>February rent</span>            </td>
-            <td class="cell--number"></td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">6200 Rent</td>
-            <td class="cell--number">฿25.00</td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
-            <td class="cell--number"></td>
-            <td class="cell--number">฿25.00</td>
-          </tr>
-          <tr class="data-row">
-            <td class="col-checkbox">
-              <input type="checkbox" name="selected" value="je:auto:doc:<id>:pay:0" class="bulk-select">
-            </td>
-            <td class="cell--mono">2026-01-20</td>
-            <td class="cell--mono">INV-<ref>-2</td>
-            <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>            </td>
-            <td class="cell--muted">
-<span>Auto JE for INV-<ref> payment</span>            </td>
-            <td class="cell--number"></td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
-            <td class="cell--number">฿40.00</td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1120 Accounts Receivable</td>
-            <td class="cell--number"></td>
-            <td class="cell--number">฿40.00</td>
-          </tr>
-          <tr class="data-row">
-            <td class="col-checkbox">
-              <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
-            </td>
-            <td class="cell--mono">2026-01-05</td>
-            <td class="cell--mono">INV-<ref></td>
-            <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>            </td>
-            <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>            </td>
-            <td class="cell--number"></td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">1120 Accounts Receivable</td>
-            <td class="cell--number">฿100.00</td>
-            <td class="cell--number"></td>
-          </tr>
-          <tr>
-            <td class="col-checkbox"></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td style="padding-left:2rem">4100 Sales Revenue</td>
-            <td class="cell--number"></td>
-            <td class="cell--number">฿100.00</td>
-          </tr>
-        </tbody>
-      </table>
+</script>              </th>
+              <th>Date</th>
+              <th>Number</th>
+              <th>Source</th>
+              <th>Description</th>
+              <th class="cell--number">Debit</th>
+              <th class="cell--number">Credit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-15</td>
+              <td class="cell--mono">JE-00003</td>
+              <td>Manual</td>
+              <td class="cell--muted">
+<span>Late delivery charge</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿15.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿15.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-10</td>
+              <td class="cell--mono">INV-<ref></td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> finalized</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿30.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿30.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-01</td>
+              <td class="cell--mono">JE-00002</td>
+              <td>Manual</td>
+              <td class="cell--muted">
+<span>February rent</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">6200 Rent</td>
+              <td class="cell--number">฿25.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿25.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:pay:0" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-01-20</td>
+              <td class="cell--mono">INV-<ref>-2</td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> payment</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+              <td class="cell--number">฿40.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿40.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-01-05</td>
+              <td class="cell--mono">INV-<ref></td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> finalized</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿100.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿100.00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="list-footer">
+        <div class="doc-summary list-footer-totals">
+          <div id="journal-totals" class="valuation-bar">
+<span class="val-chip">Total Debit: ฿210.00</span><span class="val-chip">Total Credit: ฿210.00</span><span class="val-chip">Balanced ✓</span>          </div>
+        </div>
+<span hidden aria-live="polite" data-n="{n} selected" data-sums="[]" class="doc-summary list-footer-selected"></span>        <nav class="pagination">
+<span aria-disabled="true" class="page-btn page-btn--disabled">Prev</span><a href="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" aria-current="page" class="page-btn page-btn--active">1</a><span aria-disabled="true" class="page-btn page-btn--disabled">Next</span><span class="page-count">1-5 of 5</span><select onchange='celerpPageSize(this,"","")' class="filter-select per-page-select"><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=25">25 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" selected>50 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=100">100 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=250">250 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=500">500 per page</option></select>        </nav>
+      </div>
     </div>
-    <nav class="pagination">
-<span aria-disabled="true" class="page-btn page-btn--disabled">Prev</span><a href="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" aria-current="page" class="page-btn page-btn--active">1</a><span aria-disabled="true" class="page-btn page-btn--disabled">Next</span><span class="page-count">1-5 of 5</span><select onchange='celerpPageSize(this,"","")' class="filter-select per-page-select"><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=25">25 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" selected>50 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=100">100 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=250">250 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=500">500 per page</option></select>    </nav>
   </div>
 </div>

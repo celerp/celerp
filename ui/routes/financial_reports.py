@@ -20,6 +20,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.components.list_page import list_footer
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
     display_enum, doc_status_badge, empty_mark, empty_state_cta, fmt_money, format_value, period_empty_note, searchable_select,
@@ -1162,17 +1163,19 @@ def setup_routes(app):
             data = await api.get_extended_journal(token, view)
             content = Div(
                 *bars,
-                journal_totals(data, currency,
-                               filter_words=journal_filter_words(filters, get_lang(request)),
-                               clear_href=href(path, carried)),
                 Div(_bars("extended-journal", params), cls="flex-row mt-md mb-md"),
                 journal_bulk_toolbar(view, carried, items=True),
-                # The table scrolls sideways in its own box; a void swaps the table inside it.
-                Div(journal_table(journal_rows(data, items=True), items=True, currency=currency,
-                                  select=True, filtered=bool(data.get("filtered")),
-                                  period=(d_from, d_to, f"{path}?preset=all")),
-                    cls="table-scroll-wrap"),
-                journal_pager(path, carried, filters, data, limit, offset),
+                # The table scrolls sideways in its own box; a void swaps the table inside it. On a
+                # tall window only the rows scroll, over the pinned totals and pager (GEN-069).
+                Div(Div(journal_table(journal_rows(data, items=True), items=True, currency=currency,
+                                      select=True, filtered=bool(data.get("filtered")),
+                                      period=(d_from, d_to, f"{path}?preset=all")),
+                        cls="table-scroll-wrap"),
+                    list_footer(journal_totals(data, currency,
+                                               filter_words=journal_filter_words(filters, get_lang(request)),
+                                               clear_href=href(path, carried)),
+                                journal_pager(path, carried, filters, data, limit, offset)),
+                    data_list_fill="1"),
             )
         except APIError as e:
             if e.status == 401:

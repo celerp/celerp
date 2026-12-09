@@ -25,6 +25,7 @@ from ui.api_client import APIError
 from ui.components.currency import currency_options
 from ui.components.funds import chosen_fund, fund_options, funds_in_use, journal_change_panel
 from celerp.services.peer_lines import UNRESTRICTED
+from ui.components.list_page import list_footer
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD, key_reused
 from ui.components.shell import base_shell, no_access_banner, no_access_text, page_header, page_title, toast_header
 from celerp.services.currencies import CURRENCY_CODES
@@ -141,9 +142,6 @@ def setup_routes(app):
             data = await api.get_journal(token, view)
             content = Div(
                 *bars,
-                _journal_totals(data, currency,
-                                filter_words=journal_filter_words(filters, get_lang(request)),
-                                clear_href=_href("/accounting", carried)),
                 # Toolbar over the table, following the document-list pattern:
                 # creative actions left, export/print right.
                 Div(
@@ -160,14 +158,19 @@ def setup_routes(app):
                     cls="flex-row flex-between mt-md mb-md",
                 ),
                 journal_bulk_toolbar(view, carried),
-                # The table scrolls sideways in its own box; a void swaps the table inside it.
-                Div(journal_table(journal_rows(data, items=False), items=False, currency=currency,
-                                  params=view, select=True,
-                                  filtered=bool(data.get("filtered")),
-                                  period=(d_from, d_to, "/accounting?preset=all"),
-                                  change_fund=await _changes_fund(request, token, company, data)),
-                    cls="table-scroll-wrap"),
-                journal_pager("/accounting", carried, filters, data, limit, offset),
+                # The table scrolls sideways in its own box; a void swaps the table inside it. On a
+                # tall window only the rows scroll, over the pinned totals and pager (GEN-069).
+                Div(Div(journal_table(journal_rows(data, items=False), items=False, currency=currency,
+                                      params=view, select=True,
+                                      filtered=bool(data.get("filtered")),
+                                      period=(d_from, d_to, "/accounting?preset=all"),
+                                      change_fund=await _changes_fund(request, token, company, data)),
+                        cls="table-scroll-wrap"),
+                    list_footer(_journal_totals(data, currency,
+                                                filter_words=journal_filter_words(filters, get_lang(request)),
+                                                clear_href=_href("/accounting", carried)),
+                                journal_pager("/accounting", carried, filters, data, limit, offset)),
+                    data_list_fill="1"),
             )
         except APIError as e:
             if e.status == 401:

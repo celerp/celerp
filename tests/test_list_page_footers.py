@@ -196,3 +196,18 @@ async def test_payments_direction_is_a_status_card_and_the_totals_sit_in_the_foo
         assert len(rows) == 1
         _box, footer = _fill_box(r.text)
         assert t("label.list_count", label=t("documents.payments"), count=1) in footer.get_text(" ", strip=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/accounting?preset=all", "/reports/extended-journal?preset=all"])
+async def test_journal_totals_and_pager_sit_in_the_pinned_footer(client, ui, path):
+    tok = await register_admin(client)
+    await _paid(client, tok, "invoice", 80.0)
+    async with ui(tok) as c:
+        r = await c.get(path)
+        assert r.status_code == 200
+        box, footer = _fill_box(r.text)
+        assert box.select_one("#journal-table") is not None
+        # The debit and credit totals are the footer's first row, and nowhere else on the page.
+        assert footer.select_one(".list-footer-totals #journal-totals") is not None
+        assert len(BeautifulSoup(r.text, "html.parser").select("#journal-totals")) == 1

@@ -665,7 +665,8 @@ def journal_table(rows: list[dict], *, items: bool, currency: str | None = None,
     return Table(
         Thead(Tr(*_headers(items=items, has_fx=has_fx, select=select))),
         Tbody(*body),
-        cls="data-table", id=JOURNAL_TABLE_ID,
+        # On screen (where rows are selected) the header stays at the top of the scrolling rows.
+        cls="data-table sticky-head" if select else "data-table", id=JOURNAL_TABLE_ID,
     )
 
 
