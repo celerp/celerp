@@ -33564,5 +33564,20 @@
     "tests/test_smoke_records.py::test_import_csv_stops_when_no_form_posts_where_it_must": 0.0862390308175236,
     "tests/test_smoke_records.py::test_import_csv_submits_the_hidden_fields_of_the_form_that_posts[/inventory/import/confirm-fields0]": 0.006012331927195191,
     "tests/test_smoke_records.py::test_import_csv_submits_the_hidden_fields_of_the_form_that_posts[/inventory/import/mapped-fields1]": 0.0048773272428661585,
-    "tests/test_import_xero_snapshot.py::test_a_xero_read_stores_and_assembles_its_pages_off_the_event_loop": 0.9269489932339638
+    "tests/test_import_xero_snapshot.py::test_a_xero_read_stores_and_assembles_its_pages_off_the_event_loop": 0.9269489932339638,
+    "default_modules/celerp-connectors/tests/test_xero.py::test_a_burst_of_saves_then_a_slow_feed_still_gives_a_complete_read": 0.06766377878375351,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[customer-missed-in-both-lists-plain-day]": 0.296089184936136,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[customer-missed-in-both-lists-revaluation-day]": 0.25514037697575986,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[customer-prepayments-refused-plain-day]": 0.2128740376792848,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[customer-prepayments-refused-revaluation-day]": 0.34304555389098823,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[supplier-missed-in-both-lists-plain-day]": 0.26086434186436236,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[supplier-missed-in-both-lists-revaluation-day]": 0.2647675038315356,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[supplier-prepayments-refused-plain-day]": 0.3784470718819648,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayment_missing_from_the_read_is_refused_whatever_the_day_carries[supplier-prepayments-refused-revaluation-day]": 0.22223456925712526,
+    "tests/test_import_xero_snapshot.py::test_xero_prepayments_missing_on_both_sides_are_refused_without_a_revaluation": 0.27599947922863066,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_beside_bank_transfers_is_adjusted_not_refused": 0.3766810030210763,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_of_receivables_is_adjusted_beside_another_revaluation[bank-revaluation]": 0.24365931702777743,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_of_receivables_is_adjusted_beside_another_revaluation[payables-revalued-the-other-way]": 0.2240631110034883,
+    "tests/test_import_xero_snapshot.py::test_xero_supplier_prepayment_missing_from_the_read_is_refused_beside_a_revaluation": 0.2863268780056387,
+    "tests/test_migration_session_ownership.py::test_an_import_fills_only_a_company_it_created_that_no_connector_has_synced": 6.850302160019055
 }
