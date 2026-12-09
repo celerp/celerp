@@ -113,6 +113,31 @@
     "inventory.add_recipe": {
       "en": "Add bill of materials",
       "params": []
+    },
+    "inventory.import_category_case": {
+      "en": "“{category}” (rows {rows}) differs only in capital letters from “{use}”, so the import would keep two categories.",
+      "params": [
+        "category",
+        "rows",
+        "use"
+      ]
+    },
+    "inventory.import_category_no_schema": {
+      "en": "“{category}” (rows {rows}) has no fields of its own yet, so its items get only the shared item fields.",
+      "params": [
+        "category",
+        "rows"
+      ]
+    },
+    "inventory.import_category_warnings": {
+      "en": "Check these categories before importing. Nothing here stops the import.",
+      "params": []
+    },
+    "inventory.import_use_category": {
+      "en": "Use {category}",
+      "params": [
+        "category"
+      ]
     }
   },
   "modules": {

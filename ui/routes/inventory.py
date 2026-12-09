@@ -1862,6 +1862,34 @@ def setup_routes(app):
             token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
         )
 
+    @app.post("/inventory/import/use-category")
+    async def inventory_import_use_category(request: Request):
+        """One click from a category warning: every row whose category matches ``category``
+        ignoring case takes ``use`` instead, and the draft is reviewed again (INV-014)."""
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        if not await _import_export_allowed(request, token):
+            return RedirectResponse("/inventory", status_code=302)
+        form = await request.form()
+        csv_ref = str(form.get("csv_ref") or "")
+        loaded = await load_import_draft(token, csv_ref)
+        if loaded is None:
+            return _import_upload_form(error=t("inventory.csv_expired"))
+        rows, cols, draft, _revision = _draft_rows(loaded)
+        folded, use = str(form.get("category") or "").strip().casefold(), str(form.get("use") or "").strip()
+        if folded and use and use.casefold() == folded:
+            rows = [{**r, "category": use} if str(r.get("category") or "").strip().casefold() == folded else r
+                    for r in rows]
+        try:
+            submitted = int(str(form.get("revision") or ""))
+        except ValueError:
+            submitted = -1
+        saved = await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
+        return await _item_import_review(
+            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
+        )
+
     @app.post("/inventory/import/errors")
     async def inventory_import_errors(request: Request):
         token = _token(request)
@@ -8014,8 +8042,37 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
         cancel_action="/inventory/import/cancel",
         upload_href="/inventory/import",
         notice=notice,
-        extra=_import_cost_changes(plan.get("cost_changes") or []),
+        extra=Div(_import_category_warnings(plan.get("category_warnings") or [], csv_ref, revision),
+                  _import_cost_changes(plan.get("cost_changes") or [])),
     )
+
+
+def _import_category_warnings(warnings: list[dict], csv_ref: str, revision: int) -> FT | str:
+    """The plan's category warnings (INV-014), above the rows. They never block the import; a
+    category that differs only by case from another offers one click to use the one to keep."""
+    if not warnings:
+        return ""
+
+    def rows(w: dict) -> str:
+        return ", ".join(str(n) for n in w.get("rows") or [])
+
+    items = []
+    for w in warnings:
+        if w.get("code") == "category_case":
+            items.append(Li(
+                t("inventory.import_category_case", category=w["category"], use=w["use"], rows=rows(w)), " ",
+                Form(Input(type="hidden", name="csv_ref", value=csv_ref),
+                     Input(type="hidden", name="revision", value=str(revision)),
+                     Input(type="hidden", name="category", value=w["category"]),
+                     Input(type="hidden", name="use", value=w["use"]),
+                     Button(t("inventory.import_use_category", category=w["use"]), type="submit",
+                            cls="btn btn--secondary btn--sm", hx_disabled_elt="this"),
+                     hx_post="/inventory/import/use-category", hx_target="#import-preview", hx_swap="outerHTML",
+                     cls="d-inline")))
+        elif w.get("code") == "category_no_schema":
+            items.append(Li(t("inventory.import_category_no_schema", category=w["category"], rows=rows(w))))
+    return Div(P(t("inventory.import_category_warnings"), cls="hint"), Ul(*items),
+               cls="import-category-warnings flash flash--warning", role="status")
 
 
 def _import_cost_changes(changes: list[dict]) -> FT | str:

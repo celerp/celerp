@@ -1946,6 +1946,7 @@ class InventoryImportRowsPreview(BaseModel):
     cost_changes: list[dict]
     decisions: dict
     preview_hash: str
+    category_warnings: list[dict] = []  # INV-014: never blockers; see _category_warnings
 
 
 async def _rows_plan(session, company_id, role: str, settings: dict, body) -> ImportPlan:
@@ -1978,7 +1979,7 @@ async def import_rows_preview(
         errors=plan.errors,
         locations_to_create=plan.locations_to_create,
         counts=plan.counts, summary_rows=plan.summary_rows, duplicate_groups=plan.duplicate_groups,
-        cost_changes=plan.cost_changes, decisions=plan.decisions,
+        cost_changes=plan.cost_changes, decisions=plan.decisions, category_warnings=plan.category_warnings,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
 
