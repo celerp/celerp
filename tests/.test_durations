@@ -36873,5 +36873,21 @@
     "tests/test_supplier_return_charges.py::test_a_return_with_funds_on_takes_payable_and_tax_back_in_each_lines_fund[reverted]": 0.7967685030307621,
     "tests/test_wet_guard.py::test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive[math-rewritten-inline-no-new-call]": 0.007989917183294892,
     "tests/test_wet_guard.py::test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive[new-call-but-a-split-left]": 0.005124297691509128,
-    "tests/test_wet_guard.py::test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive[split-removed-keep-called]": 0.0056667441967874765
+    "tests/test_wet_guard.py::test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive[split-removed-keep-called]": 0.0056667441967874765,
+    "tests/test_carve_cost_named_units.py::test_named_units_returned_in_parts_sum_to_what_the_lot_carries_beyond_them": 0.03276695893146098,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[half-tie-cents]": 0.00300635420717299,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[half-tie-odd-cent]": 0.0027752218302339315,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[half-tie-yen]": 0.003303413512185216,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[negative-half-tie]": 0.002652909839525819,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[negative-thirds]": 0.0026196762919425964,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[negative-yen]": 0.0026010817382484674,
+    "tests/test_carve_cost_named_units.py::test_named_units_take_their_running_share_of_what_the_lot_carries_beyond_them[positive-thirds]": 0.0025554709136486053,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[JPY-2-5-1-2-3]": 0.0025976658798754215,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[JPY-3--7-2--4--3]": 0.0025583698879927397,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[USD-2--0.05-1--0.01--0.04]": 0.0025035077705979347,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[USD-2-0.05-1-0.02-0.03]": 0.002496850909665227,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[USD-2-1.01-1-0.50-0.51]": 0.00248753116466105,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[USD-3--10.00-1--3.32--6.68]": 0.0025146270636469126,
+    "tests/test_carve_cost_named_units.py::test_without_named_units_the_division_is_unchanged[USD-3-100.00-1-33.33-66.67]": 0.0026533459313213825,
+    "tests/test_wet_guard.py::test_an_edited_second_implementation_is_accepted_only_when_its_job_went_to_the_primitive[split-removed-another-jobs-owner-called]": 0.0040544308722019196
 }
