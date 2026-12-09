@@ -33312,5 +33312,9 @@
     "tests/test_ui.py::TestPaymentsSettingsPage::test_applying_a_refund_that_is_no_longer_waiting_says_so_in_its_cell": 0.013106336817145348,
     "tests/test_ui.py::TestPaymentsSettingsPage::test_applying_a_refund_whose_list_read_is_refused_reaches_the_app_handler": 0.04516914486885071,
     "tests/test_held_allocation_lifecycle.py::test_two_copies_restored_as_new_companies_hand_what_a_person_allocated_to_the_oldest_once_the_original_is_reset": 4.4231428490020335,
-    "tests/test_ui.py::TestPaymentsSettingsPage::test_a_refused_apply_keeps_the_invoice_picker_open_on_the_chosen_invoice_with_the_reason": 0.011408061953261495
+    "tests/test_ui.py::TestPaymentsSettingsPage::test_a_refused_apply_keeps_the_invoice_picker_open_on_the_chosen_invoice_with_the_reason": 0.011408061953261495,
+    "tests/test_stripe_balance_carried.py::test_a_payout_dated_in_a_locked_period_posts_on_the_day_its_sibling_moves_do[failed]": 1.926484796917066,
+    "tests/test_stripe_balance_carried.py::test_a_payout_dated_in_a_locked_period_posts_on_the_day_its_sibling_moves_do[paid]": 0.6909365630708635,
+    "tests/test_stripe_balance_carried.py::test_a_payout_first_read_already_returned_moves_out_and_back_on_stripes_days[canceled]": 0.7555361450649798,
+    "tests/test_stripe_balance_carried.py::test_a_payout_first_read_already_returned_moves_out_and_back_on_stripes_days[failed]": 0.7118824669159949
 }
