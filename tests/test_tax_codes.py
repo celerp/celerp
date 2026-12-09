@@ -401,6 +401,28 @@ async def test_use_the_rate_in_force_rebuilds_shipping_and_document_taxes(client
     assert _tax_version_notice(rebuilt, [vat, levy]) is None
 
 
+async def test_issued_invoice_page_shows_no_rate_notice(client):
+    """An issued invoice whose tax is on a rate no longer in force on its date is not offered
+    Use the rate in force: the page shows the invoice without the notice, as the draft before
+    it showed one."""
+    from l10n_b_support import ui
+
+    h = await _register(client)
+    [vat] = await _saved(client, h, [{**_code("VAT"), "versions": [
+        {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}])
+    draft = await _draft_invoice(client, h, vat["id"], "2026-06-15")
+    assert (await _patch_doc(client, h, draft["id"], "issue_date", "2026-07-15")).status_code == 200
+    page = await ui({"headers": h}, "GET", f"/docs/{draft['id']}")
+    assert page.status_code == 200 and 'id="tax-version-notice"' in page.text
+
+    assert (await client.post(f"/docs/{draft['id']}/finalize", headers=h)).status_code == 200
+    issued = await _doc(client, h, draft["id"])
+    assert issued["status"] != "draft" and issued["line_items"][0]["taxes"][0]["rate"] == 7.0
+    page = await ui({"headers": h}, "GET", f"/docs/{draft['id']}")
+    assert page.status_code == 200, page.text
+    assert 'id="tax-version-notice"' not in page.text and "Service" in page.text
+
+
 async def test_use_the_rate_in_force_rebuilds_a_bill_shipping_tax_from_its_purchase_code(client):
     """On a bill the page reads the purchase tax codes: a shipping tax built from a purchase
     code on its earlier rate is named by the notice the bill page renders, and Use the rate in
