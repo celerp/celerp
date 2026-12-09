@@ -1511,9 +1511,12 @@ def setup_routes(app):
         ) if v}
         _search_url = "/inventory/content" + (f"?{urlencode(_search_filters)}" if _search_filters else "")
 
+        # Sold, Archived and Disposed are the same page as Inventory under their own menu entry,
+        # and their title is that entry's name (INV-005).
+        title_key = _STATUS_VIEW_TITLES.get(p.get("status") or "", "page.inventory")
         return await base_shell(
             page_header(
-                t("page.inventory", lang),
+                t(title_key, lang),
                 search_bar(
                     placeholder=t("msg.search_inventory_placeholder", lang),
                     target="#inventory-content",
@@ -1528,7 +1531,7 @@ def setup_routes(app):
             Script(_SPLIT_DELTA_JS),
             Script(_BULK_SPLIT_JS),
             Script(_BULK_TRANSFORM_JS),
-            title=page_title("nav.inventory"),
+            title=page_title(_STATUS_VIEW_TITLES.get(p.get("status") or "", "nav.inventory")),
             nav_active="inventory",
             lang=lang,
             request=request,
@@ -5526,6 +5529,11 @@ def _inventory_filter_bar(p: dict, category_counts: dict, label_map: dict | None
     )
 
 
+# The inventory views with a menu entry of their own, named as that entry (INV-005).
+_STATUS_VIEW_TITLES = {"sold": "nav.sold_inventory", "archived": "nav.archived_inventory",
+                       "disposed": "nav.disposed_inventory"}
+
+
 def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
                             sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None,
                             cost_by_status: dict | None = None) -> FT:
@@ -5553,7 +5561,9 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
         card = {"label": label, "count": total, "status": active_status, "color": "gray"}
         if sold_total is not None:
             card["total"] = sold_total
-        return status_cards([card], base_url, active_status, currency=currency)
+        # Its one card, selected: an All card here would count this view yet lead back to the
+        # whole inventory.
+        return status_cards([card], base_url, active_status, currency=currency, show_all_card=False)
 
     _CARD_DEFS = _vertical_status_card_defs(vertical)
     # Each card's value is its rows at cost, only for a role that may see costs (cost_by_status
