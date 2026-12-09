@@ -41,7 +41,11 @@ longer matches (--write-baseline drops those freely, and renames a member that o
 Each added entry or exemption needs its own approval text, given in the approval variable, one
 per run; reusing an approval already in the baseline is refused.
 
-A baselined copy is never patched. --diff and --file refuse an edit to one unless the edit
+A baselined copy is never patched. An edited second implementation of a job is accepted only
+when it no longer matches the job's predicate and calls the job's keep (or an owner of any job
+it did not call before): its job went to the primitive. Patching the job's work inline until it
+no longer matches, with no such call, is refused, and so is a new call that leaves the job's
+work beside it. For a copy group, --diff and --file refuse an edit to a member unless the edit
 deletes it or makes it an adapter: a function that hands its work to one call (to the keep, an
 owner, or a function it did not call before: the shared one it collapses into, whose own body
 is judged as new code), with under `min_tokens` tokens of its own beside that call and the
@@ -1476,8 +1480,10 @@ def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, then
                   exempt=()) -> tuple[list[str], list[str]]:
     """(problems, notices). Problems: baselined copies the change patches instead of deleting
     them or making them adapters (see _hands_over; ``then`` holds the calls each edited place
-    made at the base), judged against ``before`` (the baseline at the base), so a copy patched
-    until it no longer matches is still refused. Notices: a group's keep edited while its
+    made at the base), and baselined second implementations of a job edited while they still
+    match it or without handing the job to a primitive (they call neither the job's keep nor an
+    owner they did not call at the base), judged against ``before`` (the baseline at the base),
+    so a copy patched until it no longer matches is still refused. Notices: a group's keep edited while its
     copies do not get the change (never refused: the keep may be the fix). ``exempt`` places
     (declared not a copy) are free to edit."""
     present = found.by_place
@@ -1500,17 +1506,23 @@ def edit_problems(found: Scan, edited: set[str], before: dict, cfg: Config, then
         if keep in edited and keep in present and rest:
             notices.append(f"{keep} changed; its baselined copies {_listing(rest)} do not get the change: make them "
                            f"hand their work to {_name(keep)} (or a new shared function both call), or delete them")
+    def handed_to_owner(place, keeps):
+        """The work went to a primitive: it calls the job's keep, or an owner it did not call at the base."""
+        f = present[place]
+        made = then.get(place, f.calls)
+        return bool(f.calls & keeps or (f.calls & owners) - made)
+
     for job_name, entry in before["jobs"].items():
         job = cfg.job(job_name)
         for place in sorted(entry["copies"]):
             f = present.get(place)
             if f is None or place not in edited or place in exempt or (
-                    not f.job and adapter(place, {_name(o) for o in (job.owning if job else ())})):
+                    not f.job and handed_to_owner(place, {_name(o) for o in (job.owning if job else ())})):
                 continue
             if job is not None and job.owner:
-                to = f"hand its work to {_owning(job, place, present)}, {small}, no {job_name} of its own"
+                to = f"hand its work to {_owning(job, place, present)}, no {job_name} of its own"
             else:
-                to = f"hand its work to the shared function, {small}; no function owns this job yet: write it, " \
+                to = "hand its work to the shared function, no function owns this job yet: write it, " \
                     + _naming(job_name, "path.py::name", before, place)
             out.append(f"{place} is a baselined second {job_name}: patching it is refused; delete it, or make it {to}")
     return out, notices

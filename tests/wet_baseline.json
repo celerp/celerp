@@ -467,7 +467,6 @@
    "owner": "default_modules/celerp-inventory/celerp_inventory/services.py::carve_cost",
    "copies": {
     "celerp/services/auto_je.py::_draw_value": "initial inventory",
-    "default_modules/celerp-docs/celerp_docs/routes.py::return_consignment_items": "initial inventory",
     "default_modules/celerp-inventory/celerp_inventory/projections.py::_set_quantity": "initial inventory",
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_receive": "initial inventory",
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_return": "initial inventory"
