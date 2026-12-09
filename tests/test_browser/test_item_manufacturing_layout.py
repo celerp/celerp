@@ -12,7 +12,7 @@ pytestmark = pytest.mark.browser
 def test_manufacturing_cards_share_one_column(page, ui_server, api, width):
     item = api.post("/items", json={"sku": f"LAY-{width}", "name": "Layout", "quantity": 1, "sell_by": "piece"}).json()["id"]
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{ui_server}/inventory/{item}?tab=manufacturing", wait_until="domcontentloaded")
+    page.goto(f"{ui_server}/inventory/{item}?tab=manufacturing&recipe=new", wait_until="domcontentloaded")
     page.wait_for_selector("#recipe-cost-card")
     sid = item.replace(":", "-")
     boxes = [page.locator(sel).bounding_box() for sel in

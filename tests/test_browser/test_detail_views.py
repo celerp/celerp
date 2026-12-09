@@ -96,7 +96,8 @@ def test_a_link_into_a_tab_opens_it(page, ui_server, api):
 def test_item_page_uses_the_same_views(page, ui_server, api, old_tab):
     """GEN-025: the item page shows every section in the shared tab and list views; an old
     ?tab= link still opens that tab, and the item's own controls are all still there."""
-    item = api.post("/items", json={"sku": f"DV-{old_tab}", "name": "Views", "quantity": 3,
+    # A component, so its Manufacturing tab applies (INV-013) and every view has every tab.
+    item = api.post("/items", json={"sku": f"DV-{old_tab}", "name": "Views", "quantity": 3, "inventory_type": "component",
                                     "sell_by": "piece"}).json()["id"]
     page.goto(f"{ui_server}/inventory/{item}?tab={old_tab}", wait_until="load")
     page.evaluate("localStorage.removeItem('celerp_detail_view'); sessionStorage.clear()")

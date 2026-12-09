@@ -9411,5 +9411,6 @@
   "acct.void_reason_transfer_undone": "Transfer undone",
   "acct.void_reason_recognition_fund_changed": "Fund changed on the document this revenue is recognized from",
   "acct.void_reason_opening_inventory_updated": "Opening inventory amount updated",
-  "acct.void_reason_the_document": "the document"
+  "acct.void_reason_the_document": "the document",
+  "inventory.add_recipe": "Add bill of materials"
 }

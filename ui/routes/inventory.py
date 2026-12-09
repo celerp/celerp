@@ -2045,6 +2045,13 @@ def setup_routes(app):
         pricing_fields = [f for f in schema if f.get("key") in pricing_keys]
 
         active_tab = request.query_params.get("tab", "details")
+        _mfg_on = module_active(company.get("settings") or {}, "celerp-manufacturing")
+        _starting_recipe = (request.query_params.get("recipe") == "new" and _mfg_on
+                            and (item.get("inventory_type") or "stocked") == "stocked")
+        _show_mfg = _manufacturing_applies(item, _mfg_on) or _starting_recipe
+        if active_tab == "manufacturing" and not _show_mfg:
+            # An old link to a tab this item no longer shows opens the item instead.
+            return RedirectResponse(f"/inventory/{entity_id}", status_code=302)
 
         units_list = units_resp if isinstance(units_resp, list) else []
         unit_names = [u["name"] for u in units_list]
@@ -2088,6 +2095,10 @@ def setup_routes(app):
                 Div(_make_available_btn, cls="doc-actions-left"),
                 Div(
                     Div(
+                        A(t("inventory.add_recipe"), href=f"/inventory/{entity_id}?tab=manufacturing&recipe=new",
+                          cls="btn btn--secondary")
+                        if _mfg_on and not _show_mfg and (item.get("inventory_type") or "stocked") == "stocked"
+                        and role_has_permission(_item_settings, _item_role, "edit_inventory") else "",
                         A(icon("clipboard-list"), href=f"/inventory/{entity_id}/worksheet/print", target="_blank",
                           cls="btn btn--ghost btn--icon", title=t("inventory.print_production_worksheet")),
                         _print_label_dropdown(entity_id),
@@ -2103,7 +2114,7 @@ def setup_routes(app):
             Script(_SPLIT_DELTA_JS),
             Script(_BULK_SPLIT_JS),
             _item_detail_tabs(entity_id, item, detail_fields, pricing_fields, ledger, currency, active_tab, category_names, price_lists=price_lists, cell_renderers=detail_renderers, base_price_list=base_price_list, split_preview=split_preview, role=_item_role, settings=_item_settings, connected_connectors=_item_connectors,
-                              deleted_parents=deleted_parents, manufacturing=module_active(_item_settings, "celerp-manufacturing")),
+                              deleted_parents=deleted_parents, manufacturing=_show_mfg),
             title=page_title("page.item_detail"),
             nav_active="inventory",
             request=request,
@@ -7451,6 +7462,21 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
     )
 
 
+# INV-013 (option A): the item types a recipe or a production run can be about.
+_MANUFACTURED_TYPES = frozenset({"stocked", "component"})
+
+
+def _manufacturing_applies(item: dict, manufacturing_on: bool) -> bool:
+    """Whether the item's Manufacturing tab is shown: only while the module is on, and only for a
+    stock item that has a recipe (what a production run makes) or a component. A plain stock
+    item starts a recipe from Add recipe instead; nothing new is stored on the item."""
+    kind = item.get("inventory_type") or "stocked"
+    if not manufacturing_on or kind not in _MANUFACTURED_TYPES:
+        return False
+    recipe = item.get("recipe") or {}
+    return kind == "component" or any(recipe.get(k) for k in ("components", "labor", "overhead"))
+
+
 def _item_detail_tabs(
     entity_id: str,
     item: dict,
@@ -7472,7 +7498,7 @@ def _item_detail_tabs(
     manufacturing: bool,
 ) -> FT:
     """The item's sections in the shared tab and list views (GEN-025): Details, Pricing,
-    Manufacturing (only while that module is on), Files and Activity. Every section is in the
+    Manufacturing (only where it applies: _manufacturing_applies), Files and Activity. Every section is in the
     page; ``active_tab`` (an old ?tab= link) opens its tab first."""
     if price_lists:
         # _pricing_form owns its own Cost / Sell-prices grid; no single-column wrapper.

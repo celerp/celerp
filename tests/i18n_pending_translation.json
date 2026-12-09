@@ -109,6 +109,10 @@
       "params": [
         "name"
       ]
+    },
+    "inventory.add_recipe": {
+      "en": "Add bill of materials",
+      "params": []
     }
   },
   "modules": {

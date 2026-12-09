@@ -34,7 +34,7 @@ def recipe_item(api):
 
 
 def _open_tab(page, ui_server, item_id):
-    page.goto(f"{ui_server}/inventory/{item_id}?tab=manufacturing", wait_until="domcontentloaded")
+    page.goto(f"{ui_server}/inventory/{item_id}?tab=manufacturing&recipe=new", wait_until="domcontentloaded")
     page.wait_for_selector("#recipe-form", timeout=10000)
 
 

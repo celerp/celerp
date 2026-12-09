@@ -64,7 +64,7 @@ def test_workflow_station_edit_sortfilter_reorder_ref(page, ui_server, api):
     api.post("/manufacturing/work-centers", json={"name": "Casting"})
     api.post("/manufacturing/work-centers", json={"name": "Bench"})
 
-    page.goto(f"{ui_server}/inventory/{item}?tab=manufacturing", wait_until="domcontentloaded")
+    page.goto(f"{ui_server}/inventory/{item}?tab=manufacturing&recipe=new", wait_until="domcontentloaded")
     page.wait_for_selector("#workflow-section:has-text('Production workflow')", timeout=10000)
 
     # Add a step.
