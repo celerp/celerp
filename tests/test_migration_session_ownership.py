@@ -32,6 +32,7 @@ from migration_support import (
     scan_upload,
     staged_run,
 )
+from shipped_sources import REPO, shipped_sources, ui_sources
 from test_helpers import create_item, default_location_id, make_authed_token, register_admin
 from ui.i18n import refusal_text, t
 
@@ -343,7 +344,6 @@ async def test_an_import_fills_only_a_company_it_created_that_no_connector_has_s
     created there and then, staged and empty; and until the import is finished that company's
     token reaches no connector route, so nothing is connected to it or synced into it."""
     import ast
-    from pathlib import Path
 
     run_id, company_id, user_id = await staged_run(real_engine, start=False)
     token = await _token(real_engine, user_id, company_id)
@@ -352,24 +352,20 @@ async def test_an_import_fills_only_a_company_it_created_that_no_connector_has_s
         r = await real_client.post(path, json=body, headers=auth(token))
         assert r.status_code == 403 and refusal_text(r.json()["detail"]) == STAGED, (path, r.text)
 
-    repo = Path(__file__).resolve().parents[1]
     made, runs = [], []
-    for root in ("celerp", "default_modules", "ui"):
-        for source in sorted((repo / root).rglob("*.py")):
-            if "tests" in source.parts:
+    for source in sorted({path for _rel, path in shipped_sources()} | {p for p in ui_sources() if "tests" not in p.parts}):
+        for fn in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            for fn in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
-                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
-                    name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
-                    if name == "MigrationRun":
-                        runs.append((str(source.relative_to(repo)), fn.name))
-                    elif name == "create_run":
-                        company = next(k.value.id for k in call.keywords if k.arg == "company")
-                        source_of = next(ast.unparse(n.value.value.func) for n in ast.walk(fn)
-                                         if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await)
-                                         and any(isinstance(t_, ast.Name) and t_.id == company for t_ in n.targets))
-                        made.append((str(source.relative_to(repo)), fn.name, source_of))
+            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+                if name == "MigrationRun":
+                    runs.append((str(source.relative_to(REPO)), fn.name))
+                elif name == "create_run":
+                    company = next(k.value.id for k in call.keywords if k.arg == "company")
+                    source_of = next(ast.unparse(n.value.value.func) for n in ast.walk(fn)
+                                     if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await)
+                                     and any(isinstance(t_, ast.Name) and t_.id == company for t_ in n.targets))
+                    made.append((str(source.relative_to(REPO)), fn.name, source_of))
     assert runs == [("celerp/services/migrations.py", "create_run")], runs
     assert made == [("celerp/routers/migrations.py", "_stage", "provision_migration_company")], made
