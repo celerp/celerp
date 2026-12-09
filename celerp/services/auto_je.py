@@ -1337,6 +1337,11 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
             """``amount`` over the document lines ``weights`` names, in their proportion (booked_shares)."""
             return dict(zip(weights, booked_shares([Booked(w, 1) for w in weights.values()], amount, base_currency)))
 
+        def added(*parts: dict[int, _Dec]) -> dict[int, _Dec]:
+            """The document lines' weights of ``parts`` added up per line: a linked line whose
+            account kept part of it and spread the rest is behind both parts."""
+            return {n: money_total(part.get(n, _Dec(0)) for part in parts) for part in parts for n in part}
+
         lines_of = {code: {n: to_decimal(allocations[str(n - 1)]["base"]) for n, c in on_code.items() if c == code}
                     for code in linked}
         pool = {**spread}
@@ -1352,7 +1357,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
             own = weighed(lines_of[code], mine) if mine else {}
             unlinked = share - mine
             spread_on = weighed(pool, unlinked) if pool and pool_total else {}
-            behind = {**own, **spread_on} or HEADER
+            behind = added(own, spread_on) or HEADER
             if code not in schedules:
                 # What the invoice posted as gifts comes back as gifts: its gift and the rest of its
                 # revenue on the cell are two parts of the cell's budget (booked_shares), each pinned
@@ -1374,9 +1379,10 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                 entries.append({**_revenue_line(settings, cells[code][0], **side(to_stored_float(share), True)),
                                 "fund_id": part_fund[code]})
                 bases.append(behind)
-                others = {n: w for n, w in behind.items() if n not in gift_linked} if behind is not HEADER else {}
-                gifted.append({**{n: w for n, w in own.items() if n in gift_linked},
-                               **(weighed(others, spread_gift) if spread_gift and others else {})})
+                own_gifted = {n: w for n, w in own.items() if n in gift_linked}
+                others = ({n: left for n, w in behind.items() if (left := money_net(w, own_gifted.get(n, _Dec(0)))) > 0}
+                          if behind is not HEADER else {})
+                gifted.append(added(own_gifted, weighed(others, spread_gift) if spread_gift and others else {}))
                 exact.append(own_gift + spread_gift)
                 continue
             schedule = schedules[code]

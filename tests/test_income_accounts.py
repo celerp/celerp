@@ -549,19 +549,39 @@ async def test_unlinked_notes_take_gifts_back_the_same_in_pieces_or_whole(client
 
 
 
-@pytest.mark.parametrize("notes", [
+_GIFT_ORDERS = [
     ("plain 100", "gift-linked 100"), ("plain 100", "plain-linked 100"),
     ("gift-linked 100", "plain 100"), ("plain-linked 100", "plain 100"),
-    ("plain 50", "gift-linked 100", "plain 50"), ("plain-linked 50", "plain 100", "gift-linked 50")])
-async def test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice_booked(client, session, auth, notes):
-    """An invoice books a gift 100 and a sale 100 on sales revenue. Credit notes of 200 in all, unlinked
-    ('plain') or linked to the gift or the sale line, in any order or grouping: after each note the
-    gifts taken back stay within the 100 booked, and once the revenue is all credited they are 100."""
+    ("plain 50", "gift-linked 100", "plain 50"), ("plain-linked 50", "plain 100", "gift-linked 50"),
+    ("plain 0.01", "gift-linked 99.99", "plain 99.99 + plain-linked 0.01")]
+
+
+@pytest.mark.parametrize("shape,notes", [
+    *((shape, notes) for shape in ("shared", "alone", "restricted") for notes in _GIFT_ORDERS),
+    *(("restricted", notes) for notes in (("gift-linked 60", "plain 100", "Library 40"),
+                                          ("Library 30", "plain-linked 70 + gift-linked 30", "plain 70"),
+                                          ("plain 0.01", "gift-linked 99.99", "plain 99.99 + Library 0.01")))])
+async def test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice_booked(
+        client, session, auth, shape, notes):
+    """An invoice books a gift 100 and a sale 100: both on sales revenue ('shared'), the sale on its own
+    account so the gift is alone on its account ('alone'), or the gift in the restricted Library fund
+    so it is alone in its cell ('restricted'). Credit notes of 200 in all, unlinked ('plain', or with
+    the Library fund chosen) or linked to the gift or the sale line, in any order or grouping: after
+    each note every (account, fund, gift) cell stays within what the invoice booked there, and once
+    the revenue is all credited each cell, the gifts and each fund's receivable included, is back at
+    exactly what it booked."""
     from income_books import _books
+    from test_fund_movements import _setup
+    f = await _setup(client, auth)
+    names = {f["R"]: "Library", None: "none"}
     items = await _books(client, auth, gift_mapped=False)
-    plain = await _item(client, auth, "Workshop")
-    doc = await _issued(client, auth, "invoice", [_line(items["gift"], "Gift", 100.0), _line(plain, "Workshop", 100.0)])
+    plain = await _item(client, auth, "Workshop", **({"income_account": "4200"} if shape == "alone" else {}))
+    gift_fund = {"fund_id": f["R"]} if shape == "restricted" else {}
+    doc = await _issued(client, auth, "invoice", [_line(items["gift"], "Gift", 100.0, **gift_fund),
+                                                  _line(plain, "Workshop", 100.0)])
     gift_line, plain_line = await _line_ids(client, auth, doc)
+    booked = {cell: -amount for cell, amount in _cells(
+        (await _finalize_entry(session, auth, doc))["entries"], {}, names, gifts=True).items()}
 
     def line(spec: str) -> dict:
         kind, amount = spec.split()
@@ -569,20 +589,24 @@ async def test_linked_and_unlinked_notes_take_back_exactly_the_gifts_the_invoice
             return _line(items["gift"], "Gift", float(amount), source_line_id=gift_line)
         if kind == "plain-linked":
             return _line(plain, "Workshop", float(amount), source_line_id=plain_line)
-        return _line(None, "Goodwill", float(amount))
+        return _line(None, "Goodwill", float(amount), **({"fund_id": f["R"]} if kind == "Library" else {}))
 
-    issued, taken = [], []
+    total: dict = {}
     for spec in notes:
-        issued.append(await _issued(client, auth, "credit_note", [line(spec)], original_doc_id=doc))
-        taken.append(await _gifts_credited(session, auth, issued))
-    assert all(t <= 100.0 for t in taken) and taken[-1] == 100.0, taken
+        note = await _issued(client, auth, "credit_note", [line(s) for s in spec.split(" + ")], original_doc_id=doc)
+        _cells((await _finalize_entry(session, auth, note))["entries"], total, names, gifts=True)
+        for cell, amount in total.items():
+            if cell[0] != "1120":
+                assert cell in booked and 0 <= amount <= booked[cell], (spec, cell, total, booked)
+    assert total == booked, (notes, total, booked)
 
 
-def _cells(entries: list[dict], into: dict, names: dict) -> dict:
-    """Debit less credit per (revenue account, fund) and per receivable fund, added into ``into``."""
+def _cells(entries: list[dict], into: dict, names: dict, *, gifts: bool = False) -> dict:
+    """Debit less credit per (revenue account, fund) and per receivable fund, added into ``into``;
+    with ``gifts`` per (account, fund, gift) over every revenue account."""
     for e in entries:
-        if e["account"] in ("4200", "4300", "1120"):
-            cell = (e["account"], names.get(e.get("fund_id"), e.get("fund_id")))
+        if e["account"] in ("4200", "4300", "1120") or (gifts and e["account"].startswith("4")):
+            cell = (e["account"], names.get(e.get("fund_id"), e.get("fund_id")), *((bool(e.get("gift")),) if gifts else ()))
             into[cell] = round(into.get(cell, 0) + (e.get("debit") or 0) - (e.get("credit") or 0), 2)
     return {cell: amount for cell, amount in into.items() if amount}
 
