@@ -7995,7 +7995,8 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
 
     def fact(label: str, value, key: bool = False) -> FT:
         shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else not_set
-        return Div(Div(label, cls="meta-label"), Div(shown, cls="meta-value"),
+        # Some labels are shared with forms, where they end with a colon; in the strip none does.
+        return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"), Div(shown, cls="meta-value"),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def money(v):
@@ -8009,20 +8010,22 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         return out
 
     ref = edit("reference", doc.get("reference"))
+    # A vendor's document carries the vendor's reference, never "Customer reference".
+    ref_label = t("label.reference") if doc_type in ("bill", "consignment_in") else t("doc.reference")
     issue = edit("issue_date", doc.get("issue_date") or doc.get("date"))
     due = edit("due_date", doc.get("due_date"))
     total = money(doc_value(doc, "total"))
     if doc_type == "quotation" or (doc_type == "list" and doc.get("list_type") == "quotation"):
-        facts = [fact(t("doc.reference"), ref), fact(t("doc.issue_date"), issue),
+        facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue),
                  fact(t("doc.valid_until"), edit("valid_until", doc.get("valid_until"))),
                  fact(t("doc.currency"), currency), fact(t("doc.price_list"), price_list_name),
                  fact(t("th.total"), total, key=True)]
     elif doc_type in ("invoice", "bill"):
-        facts = [fact(t("doc.reference"), ref), fact(t("doc.issue_date"), issue), fact(t("doc.due_date"), due),
+        facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.due_date"), due),
                  fact(t("doc.payment_terms"), doc.get("payment_terms")), fact(t("th.total"), total),
                  fact(t("doc.balance_due"), money(outstanding), key=True)]
     elif doc_type in ("memo", "consignment_in"):
-        facts = [fact(t("doc.reference"), ref), fact(t("doc.issue_date"), issue), fact(t("doc.return_by"), due),
+        facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.return_by"), due),
                  fact(t("th.items"), str(len(doc.get("line_items") or []))), fact(t("th.value"), total, key=True)]
     elif doc_type in ("credit_note", "debit_note"):
         orig = (A(original.get("ref_id") or original.get("doc_number") or doc.get("original_doc_id"),
