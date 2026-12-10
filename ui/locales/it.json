@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Segnato come riconciliato. Resta qui finché l'ordine non cambia nel negozio.",
   "connectors.attention_import_as": "Importa come {number}",
   "connectors.attention_imported_as": "Importato come {number}.",
+  "connectors.attention_awaits_issue": "È arrivata come bozza, perché qui le fatture sono emesse in base a un obbligo verso l'autorità fiscale. Aprila e usa Emetti.",
   "connectors.attention_open_holder": "Apri {holder}",
   "connectors.attention_reconciled_header": "Riconciliati ({n})",
   "connectors.fail_reasons_header": "Perché l'ultima sincronizzazione ha avuto problemi",

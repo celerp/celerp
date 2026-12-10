@@ -384,6 +384,15 @@ def first_sync_metadata(operation: str | None) -> dict:
     return {FIRST_SYNC_METADATA_KEY: operation} if operation else {}
 
 
+class IssueRefused(Exception):
+    """The check before issuing refused a shop order under a tax authority obligation: the
+    order is kept as a draft, and ``detail`` is the refusal Issue on the document answers."""
+
+    def __init__(self, detail):
+        super().__init__(str(detail))
+        self.detail = detail
+
+
 @dataclass
 class SyncResult:
     entity: SyncEntity

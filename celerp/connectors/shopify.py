@@ -30,6 +30,7 @@ from celerp.connectors.base import (
     ConnectorContext,
     EntityFlow,
     FirstSync,
+    IssueRefused,
     RemoteOrder,
     RemoteProduct,
     SyncDirection,
@@ -255,15 +256,20 @@ class ShopifyConnector(ConnectorBase):
             result.errors = [f"Shopify API error: {exc}"]
             return result
 
+        refused: dict[str, Any] = {}
         for order in orders:
             try:
                 result.record(await _upsert.upsert_order_from_shopify(ctx.company_id, order, first_sync))
+            except IssueRefused as exc:
+                # Kept as a draft: listed below with the refusal, and issued by a later run.
+                refused[str(order["id"])] = exc.detail
             except Exception as exc:
                 msg = f"Order {order.get('name')}: {exc}"
                 log.warning("shopify.sync_orders error: %s", msg)
                 errors.append(msg)
 
         result.errors = errors or None
+        result.attention = await _upsert.invoices_awaiting_issue(ctx.company_id, self.name, refused)
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,

@@ -895,6 +895,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "upsert_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
         "upsert_invoice_from_xero", "upsert_order_from_woocommerce",
         "woocommerce_reconciliation_signature", "list_imported_woocommerce_order_ids",
+        "invoices_awaiting_issue",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
         "import_store_product", "list_items_with_external_id",
@@ -946,6 +947,9 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/services/peer_payments.py", "validate_source_payments"): _PEER,
     ("celerp/services/peer_payments.py", "apply_source_payments"): _PEER,
     ("celerp/services/peer_refunds.py", "replay_source_refunds"): _PEER,
+    ("celerp/compliance/guard.py", "refuse_unchecked_issue"):
+        "reads which statuses Documents counts as not issued; the event engine calls it only for a "
+        "document event, which Documents' own projection applies, so it runs only while Documents runs",
     ("ui/routes/contacts.py", "setup_routes"): _OWN_UI,
     **{(_DOCS_UI, name): _OWN_UI for name in (
         "_hold_refusal", "_physical_lots", "_drawable_lots", "_doc_line_actions",

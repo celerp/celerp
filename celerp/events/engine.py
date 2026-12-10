@@ -816,8 +816,7 @@ async def emit_event(
 
         proj = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
         state = proj.state if proj is not None else None
-        if kwargs["event_type"] != "doc.created":
-            refuse_issued_change(state, kwargs["event_type"], kwargs.get("data"))
+        refuse_issued_change(state, kwargs["event_type"], kwargs.get("data"))
         await refuse_unchecked_issue(
             session, kwargs.get("company_id"), state, kwargs.get("data"), lambda: apply_event(
                 copy.deepcopy(state or {}), LedgerEntry(entity_id=kwargs.get("entity_id"), entity_type="doc",

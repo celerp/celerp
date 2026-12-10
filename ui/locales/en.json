@@ -3801,6 +3801,7 @@
   "connectors.attention_reconciled": "Marked reconciled. It stays here until the order changes in the store.",
   "connectors.attention_import_as": "Import as {number}",
   "connectors.attention_imported_as": "Imported as {number}.",
+  "connectors.attention_awaits_issue": "It arrived as a draft, because invoices here are issued under a tax authority obligation. Open it and use Issue.",
   "connectors.attention_open_holder": "Open {holder}",
   "connectors.attention_reconciled_header": "Reconciled ({n})",
   "connectors.fail_reasons_header": "Why the last sync had problems",

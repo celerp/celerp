@@ -23,6 +23,7 @@ CALLEE = "finalize_document"
 
 WRITERS = (
     ("celerp/services/peer_documents.py", "receive_document"),
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_emit_doc"),
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"),
     ("default_modules/celerp-docs/celerp_docs/routes.py", "finalize_doc"),
     ("default_modules/celerp-fixed-assets/celerp_fixed_assets/demo.py", "seed_demo_assets"),

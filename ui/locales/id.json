@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Ditandai sudah direkonsiliasi. Tetap di sini sampai pesanan berubah di toko.",
   "connectors.attention_import_as": "Impor sebagai {number}",
   "connectors.attention_imported_as": "Diimpor sebagai {number}.",
+  "connectors.attention_awaits_issue": "Faktur ini masuk sebagai draf, karena faktur di sini diterbitkan berdasarkan kewajiban kepada otoritas pajak. Buka faktur ini dan gunakan Terbitkan.",
   "connectors.attention_open_holder": "Buka {holder}",
   "connectors.attention_reconciled_header": "Sudah direkonsiliasi ({n})",
   "connectors.fail_reasons_header": "Mengapa sinkronisasi terakhir bermasalah",

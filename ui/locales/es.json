@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Marcado como conciliado. Permanece aquí hasta que el pedido cambie en la tienda.",
   "connectors.attention_import_as": "Importar como {number}",
   "connectors.attention_imported_as": "Importado como {number}.",
+  "connectors.attention_awaits_issue": "Llegó como borrador, porque aquí las facturas se emiten bajo una obligación ante la autoridad fiscal. Ábrala y use Emitir.",
   "connectors.attention_open_holder": "Abrir {holder}",
   "connectors.attention_reconciled_header": "Conciliados ({n})",
   "connectors.fail_reasons_header": "Por qué la última sincronización tuvo problemas",

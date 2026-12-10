@@ -327,6 +327,7 @@ class XeroConnector(ConnectorBase):
                 errors.append(f"Invoice {inv.get('InvoiceNumber')}: {exc}")
 
         result.errors = errors or None
+        result.attention = await _upsert.invoices_awaiting_issue(ctx.company_id, self.name)
         log.info(
             "xero.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),

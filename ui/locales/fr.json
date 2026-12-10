@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Marqué comme rapproché. Il reste ici jusqu'à ce que la commande change dans la boutique.",
   "connectors.attention_import_as": "Importer sous {number}",
   "connectors.attention_imported_as": "Importée sous {number}.",
+  "connectors.attention_awaits_issue": "Elle est arrivée en brouillon, car ici les factures sont émises dans le cadre d'une obligation envers l'administration fiscale. Ouvrez-la et utilisez Émettre.",
   "connectors.attention_open_holder": "Ouvrir {holder}",
   "connectors.attention_reconciled_header": "Rapprochées ({n})",
   "connectors.fail_reasons_header": "Pourquoi la dernière synchronisation a rencontré des problèmes",

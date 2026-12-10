@@ -663,8 +663,11 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
                   A(t("page.period_lock", lang), href=PERIOD_LOCK_PATH)) if entry.get("locked") else Span()
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=held["holder"]),
                          href=safe_url(doc_href(held["holder_id"])))) if held else Span()
+    label = Strong(str(entry.get("label", record_id)))
+    if entry.get("doc_id"):  # the imported document the reason is about
+        label = A(label, href=safe_url(doc_href(entry["doc_id"])))
     return Li(
-        Strong(str(entry.get("label", record_id))), ": ", refusal_text(entry.get("reason", "")),
+        label, ": ", refusal_text(entry.get("reason", "")),
         holder, locked, action, flash(error) if error else Span(), id=item_id,
     )
 

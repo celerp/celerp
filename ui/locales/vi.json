@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Đã đánh dấu đối chiếu. Mục này ở lại đây cho đến khi đơn hàng thay đổi trên cửa hàng.",
   "connectors.attention_import_as": "Nhập với số {number}",
   "connectors.attention_imported_as": "Đã nhập với số {number}.",
+  "connectors.attention_awaits_issue": "Hóa đơn này đến ở dạng bản nháp, vì hóa đơn ở đây được phát hành theo nghĩa vụ với cơ quan thuế. Hãy mở hóa đơn và dùng nút Phát hành.",
   "connectors.attention_open_holder": "Mở {holder}",
   "connectors.attention_reconciled_header": "Đã đối chiếu ({n})",
   "connectors.fail_reasons_header": "Lý do lần đồng bộ gần nhất gặp sự cố",

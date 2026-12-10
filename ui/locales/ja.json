@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "照合済みにしました。ストアで注文が変わるまでここに残ります。",
   "connectors.attention_import_as": "{number} として取り込む",
   "connectors.attention_imported_as": "{number} として取り込みました。",
+  "connectors.attention_awaits_issue": "ここでは請求書が税務当局への義務に基づいて発行されるため、下書きとして取り込まれました。開いて「発行」を使用してください。",
   "connectors.attention_open_holder": "{holder} を開く",
   "connectors.attention_reconciled_header": "照合済み ({n})",
   "connectors.fail_reasons_header": "前回の同期で問題が起きた理由",

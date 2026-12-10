@@ -47,12 +47,20 @@ def _source_rate(value, *, invert: bool = False):
 WOOCOMMERCE_ISSUED_STATUSES = frozenset({"processing", "completed"})
 
 
+# The identity an invoice a sync imports is keyed on, by connector: the prefix, then the
+# platform's own id of the record.
+SYNCED_INVOICE_KEYS = {"shopify": "shopify:order:", "quickbooks": "quickbooks:invoice:", "xero": "xero:invoice:"}
+
+
 async def upsert_order_from_shopify(company_id: str, order: dict, operation: str | None = None) -> str:
     """
     Create/update a doc (invoice) from a Shopify order dict.
     Returns "created", "updated", or "noop".
 
     Idempotency key: shopify:order:{order_id}
+
+    Under a tax authority obligation the order arrives as a draft and is issued the way
+    Issue on the document does it; a refused issue keeps the draft and raises IssueRefused.
 
     Mapping:
       order.name (#1001)      → ref_id
@@ -65,7 +73,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     from celerp.services.doc_balance import amount_due
     from celerp.services.money import to_stored_float
 
-    idem_key = f"shopify:order:{order['id']}"
+    idem_key = f"{SYNCED_INVOICE_KEYS['shopify']}{order['id']}"
 
     async with SessionLocal() as session:
         ref_id = order.get("name") or f"shopify-{order['id']}"
@@ -95,7 +103,64 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             "shopify_order_id": str(order["id"]),
         }
         data["amount_outstanding"] = 0.0 if status == "closed" else to_stored_float(amount_due(data))
-        return await _emit_doc(session, company_id, data, idem_key, operation=operation, origin=None)
+        return await _emit_doc(session, company_id, data, idem_key, operation=operation, origin=None,
+                               issue="Shopify")
+
+
+async def _owner_actor(session, cid, shop: str):
+    """The company's owner, in whose name a sale ``shop`` made is issued and posted."""
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    from celerp.models.accounting import UserCompany
+
+    owner_id = (await session.execute(
+        select(UserCompany.user_id).where(
+            UserCompany.company_id == cid,
+            UserCompany.role == "owner",
+        ).order_by(UserCompany.id).limit(1)
+    )).scalar_one_or_none()
+    if owner_id is None:
+        raise ValueError(f"Company has no owner available to post the {shop} sale")
+    return SimpleNamespace(id=owner_id)
+
+
+async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict | None = None) -> list[dict]:
+    """The attention list of ``connector``'s orders sync: each invoice it imported that is a
+    draft nobody issued in a company under a tax authority obligation. ``refused`` holds,
+    by platform id, the refusal an issue tried in this run met."""
+    import uuid
+
+    from sqlalchemy import select
+
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.compliance import obligation
+    from celerp.db import SessionLocal
+    from celerp.models.company import Company
+    from celerp.models.projections import Projection
+
+    prefix = f"doc:{SYNCED_INVOICE_KEYS[connector]}"
+    cid = uuid.UUID(str(company_id))
+    async with SessionLocal() as session:
+        company = await session.get(Company, cid)
+        if company is None or obligation.named(company.settings or {}) is None:
+            return []
+        rows = (await session.execute(
+            select(Projection.entity_id, Projection.state["ref_id"].as_string()).where(
+                Projection.company_id == cid,
+                Projection.entity_type == "doc",
+                Projection.entity_id.startswith(prefix, autoescape=True),
+                Projection.state["status"].as_string() == "draft",
+                # An issue the authority has yet to answer keeps the status, with its legal facts.
+                Projection.state["legal_facts"].as_string().is_(None),
+            ).order_by(Projection.entity_id)
+        )).all()
+    return [{
+        "id": entity_id[len(prefix):], "label": ref_id or entity_id[len(prefix):], "doc_id": entity_id,
+        "reason": (refused or {}).get(entity_id[len(prefix):])
+        or catalog_refusal("connectors.attention_awaits_issue"),
+    } for entity_id, ref_id in rows]
 
 
 def _imported_invoice_markers() -> tuple[str, ...]:
@@ -197,9 +262,11 @@ async def mark_doc_pushed(
 async def _emit_doc(
     session, company_id: str, data: dict, idem_key: str,
     external_identity: tuple[str, str] | None = None, operation: str | None = None, *, origin: str | None,
-    platform: str | None = None,
+    platform: str | None = None, issue: str | None = None,
 ) -> str:
     # ``operation``: the first sync importing the document, recorded on its creation only.
+    # ``issue``: the shop whose order is a sale made now, so under a tax authority obligation
+    # its draft is issued here; None for an invoice another system already issued.
     # ``platform``: the accounting system an ``accounting_system`` document comes from; its
     # standing fund default, when active, is the document's fund choice at first arrival.
     # connector_upsert keys the projection on idem_key (the unique platform id), NOT the
@@ -208,7 +275,9 @@ async def _emit_doc(
     # Returns "created", "updated", or "noop".
     import uuid
 
-    from celerp.connectors.base import first_sync_metadata
+    from fastapi import HTTPException
+
+    from celerp.connectors.base import IssueRefused, first_sync_metadata
     from celerp.events.engine import connector_upsert
     from celerp.models.projections import Projection
     from celerp.services.journal_accounts import hold_fund_ledger
@@ -219,13 +288,42 @@ async def _emit_doc(
     if origin == "accounting_system":
         await hold_fund_ledger(session, company_id)  # before the document row
         default = await connection_default(session, company_id, origin, platform)
-    outcome = await connector_upsert(
-        session, company_id=company_id, entity_type="doc",
-        event_type="doc.created", idem_key=idem_key, data=data,
+    upsert = dict(
+        company_id=company_id, entity_type="doc", event_type="doc.created", idem_key=idem_key,
         external_identity=external_identity, metadata_=first_sync_metadata(operation), origin=origin,
     )
+    entity_id = f"doc:{idem_key}"
+    try:
+        async with session.begin_nested():
+            outcome = await connector_upsert(session, data=data, **upsert)
+    except HTTPException as refused:
+        # The one place a synchronized invoice meets a tax authority obligation; the event
+        # engine's refusal decides, so the sync holds no second rule of what is governed.
+        key = refused.detail.get("message_key") if isinstance(refused.detail, dict) else None
+        if key in ("compliance.issue_issued", "compliance.issue_sending"):
+            # Issued here already: that invoice is the legal record, and a later change in
+            # the platform never rewrites it.
+            return "noop"
+        if key != "compliance.issue_unchecked":
+            raise
+        # It would arrive issued without the check before issuing, so it arrives as a draft.
+        # An invoice an accounting system already issued stays one until a person presses
+        # Issue: issuing it here would report to the authority a second time an invoice
+        # that system may have reported. A shop order is a sale made now, so it is issued.
+        outcome = await connector_upsert(session, data={**data, "status": "draft"}, **upsert)
+        if issue:
+            from celerp_docs.routes import finalize_document
+
+            cid = uuid.UUID(str(company_id))
+            actor = await _owner_actor(session, cid, issue)
+            try:
+                async with session.begin_nested():
+                    await finalize_document(entity_id, cid, actor, session, commit=False)
+            except HTTPException as unissued:
+                await session.commit()
+                raise IssueRefused(unissued.detail) from unissued
+            outcome = "updated" if outcome == "noop" else outcome
     if outcome == "created" and default is not None:
-        entity_id = f"doc:{idem_key}"
         row = await session.get(Projection, (uuid.UUID(str(company_id)), entity_id), populate_existing=True)
         await write_fund_choices(session, company_id, entity_id, row.state or {}, actor_id=default.set_by,
                                  idempotency_key=f"{idem_key}:{default.source}", source=default.source,
@@ -591,14 +689,11 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
-    from types import SimpleNamespace
-
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
     from celerp.connectors.base import first_sync_metadata
     from celerp.events.engine import connector_upsert, emit_event, find_event_by_idempotency
-    from celerp.models.accounting import UserCompany
     from celerp.models.company import Company
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
@@ -1055,15 +1150,8 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             await session.commit()
             return outcome
 
-        owner_id = (await session.execute(
-            select(UserCompany.user_id).where(
-                UserCompany.company_id == cid,
-                UserCompany.role == "owner",
-            ).order_by(UserCompany.id).limit(1)
-        )).scalar_one_or_none()
-        if owner_id is None:
-            raise ValueError("Company has no owner available to post the WooCommerce sale")
-        actor = SimpleNamespace(id=owner_id)
+        actor = await _owner_actor(session, cid, "WooCommerce")
+        owner_id = actor.id
 
         doc = await _get_doc(session, cid, entity_id, for_update=True)
         changed = outcome != "noop"
@@ -1273,7 +1361,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
     """
     from celerp.db import SessionLocal
 
-    idem_key = f"quickbooks:invoice:{invoice['Id']}"
+    idem_key = f"{SYNCED_INVOICE_KEYS['quickbooks']}{invoice['Id']}"
 
     async with SessionLocal() as session:
         ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
@@ -1332,7 +1420,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
     """
     from celerp.db import SessionLocal
 
-    idem_key = f"xero:invoice:{invoice['InvoiceID']}"
+    idem_key = f"{SYNCED_INVOICE_KEYS['xero']}{invoice['InvoiceID']}"
 
     async with SessionLocal() as session:
         ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")

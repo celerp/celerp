@@ -3734,6 +3734,7 @@
   "connectors.attention_reconciled": "Als abgeglichen markiert. Bleibt hier, bis sich die Bestellung im Shop ändert.",
   "connectors.attention_import_as": "Als {number} importieren",
   "connectors.attention_imported_as": "Als {number} importiert.",
+  "connectors.attention_awaits_issue": "Sie ist als Entwurf angekommen, weil Rechnungen hier unter einer Verpflichtung gegenüber der Steuerbehörde ausgestellt werden. Öffnen Sie sie und verwenden Sie „Ausstellen“.",
   "connectors.attention_open_holder": "{holder} öffnen",
   "connectors.attention_reconciled_header": "Abgeglichen ({n})",
   "connectors.fail_reasons_header": "Warum die letzte Synchronisierung Probleme hatte",
