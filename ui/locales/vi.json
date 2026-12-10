@@ -9921,11 +9921,12 @@
   "tax_return.next_reconcile": "Tiếp theo: một số dòng không thuộc chỉ tiêu nào của tờ khai này (xem Các dòng không thuộc chỉ tiêu nào). Thực hiện bước hiển thị bên cạnh từng dòng, rồi Đánh dấu đã nộp.",
   "tax_return.next_reconcile_amend": "Tiếp theo: một số dòng không thuộc chỉ tiêu nào của tờ khai này (xem Các dòng không thuộc chỉ tiêu nào). Thực hiện bước hiển thị bên cạnh từng dòng, rồi chọn Khai bổ sung kèm lý do.",
   "tax_return.no_box_hint": "Thuế của các dòng này đã được ghi vào tài khoản thuế, nhưng mã thuế của chúng không thuộc chỉ tiêu nào của tờ khai này, nên chưa thể nộp tờ khai cho đến khi sửa xong từng dòng.",
+  "tax_return.no_box_hint_amend": "Thuế của các dòng này đã được ghi vào tài khoản thuế, nhưng mã thuế của chúng không thuộc chỉ tiêu nào của tờ khai này, nên chưa thể khai bổ sung cho đến khi sửa xong từng dòng.",
   "tax_return.no_box_title": "Các dòng không thuộc chỉ tiêu nào",
   "tax_return.no_box_step_unmark": "Bỏ đánh dấu dòng đó, phân loại lại bằng mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
   "tax_return.no_box_step_unmark_amend": "Bỏ đánh dấu dòng đó, phân loại lại bằng mã thuế có chỉ tiêu trong tờ khai này, rồi chọn Khai bổ sung kèm lý do.",
-  "tax_return.no_box_step_credit": "Lập phiếu ghi có cho chứng từ đó với ngày từ {start} đến {end}, phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
-  "tax_return.no_box_step_credit_amend": "Lập phiếu ghi có cho chứng từ đó với ngày từ {start} đến {end}, phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi chọn Khai bổ sung kèm lý do.",
+  "tax_return.no_box_step_credit": "Lập phiếu ghi có cho chứng từ đó với ngày từ {start} đến {end} (nếu sổ sách đang khóa cho những ngày đó, hãy dời ngày khóa sổ trong {place} trước), phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi nộp lại.",
+  "tax_return.no_box_step_credit_amend": "Lập phiếu ghi có cho chứng từ đó với ngày từ {start} đến {end} (nếu sổ sách đang khóa cho những ngày đó, hãy dời ngày khóa sổ trong {place} trước), phát hành lại với mã thuế có chỉ tiêu trong tờ khai này, rồi chọn Khai bổ sung kèm lý do.",
   "tax_return.err_no_box": "Thuế của {refs} không thuộc chỉ tiêu nào của tờ khai này. {step}",
   "tax_return.line_document_tax": "Thuế chứng từ"
 }

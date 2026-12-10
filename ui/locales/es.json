@@ -9921,11 +9921,12 @@
   "tax_return.next_reconcile": "Siguiente: algunas líneas no llegan a ninguna casilla de esta declaración (ver Líneas sin casilla). Sigue el paso indicado junto a cada una y luego Marcar como presentada.",
   "tax_return.next_reconcile_amend": "Siguiente: algunas líneas no llegan a ninguna casilla de esta declaración (ver Líneas sin casilla). Siga el paso indicado junto a cada una y luego use Rectificar indicando el motivo.",
   "tax_return.no_box_hint": "El impuesto de estas líneas se registró en las cuentas tributarias, pero su código de impuesto no llega a ninguna casilla de esta declaración, así que no se puede presentar hasta corregir cada una.",
+  "tax_return.no_box_hint_amend": "El impuesto de estas líneas se registró en las cuentas tributarias, pero su código de impuesto no llega a ninguna casilla de esta declaración, así que no se puede rectificar hasta corregir cada una.",
   "tax_return.no_box_title": "Líneas sin casilla",
   "tax_return.no_box_step_unmark": "Quita la marca de la línea y clasifícala con un código de impuesto que tenga una casilla en esta declaración; después presenta de nuevo.",
   "tax_return.no_box_step_unmark_amend": "Quita la marca de la línea y clasifícala con un código de impuesto que tenga una casilla en esta declaración; después usa Rectificar indicando el motivo.",
-  "tax_return.no_box_step_credit": "Emite una nota de crédito para el documento con fecha entre el {start} y el {end}, vuelve a emitirlo con un código de impuesto que tenga una casilla en esta declaración y después presenta de nuevo.",
-  "tax_return.no_box_step_credit_amend": "Emite una nota de crédito para el documento con fecha entre el {start} y el {end}, vuelve a emitirlo con un código de impuesto que tenga una casilla en esta declaración y después usa Rectificar indicando el motivo.",
+  "tax_return.no_box_step_credit": "Emite una nota de crédito para el documento con fecha entre el {start} y el {end} (si los libros están bloqueados en esas fechas, mueve antes la fecha de bloqueo en {place}), vuelve a emitirlo con un código de impuesto que tenga una casilla en esta declaración y después presenta de nuevo.",
+  "tax_return.no_box_step_credit_amend": "Emite una nota de crédito para el documento con fecha entre el {start} y el {end} (si los libros están bloqueados en esas fechas, mueve antes la fecha de bloqueo en {place}), vuelve a emitirlo con un código de impuesto que tenga una casilla en esta declaración y después usa Rectificar indicando el motivo.",
   "tax_return.err_no_box": "El impuesto de {refs} no llega a ninguna casilla de esta declaración. {step}",
   "tax_return.line_document_tax": "Impuesto del documento"
 }

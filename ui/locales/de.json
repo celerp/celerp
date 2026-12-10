@@ -9921,11 +9921,12 @@
   "tax_return.next_reconcile": "Weiter: Einige Positionen erreichen kein Feld dieser Erklärung (siehe Positionen in keinem Feld). Führen Sie den Schritt neben jeder Position aus, dann Als eingereicht markieren.",
   "tax_return.next_reconcile_amend": "Weiter: Einige Positionen erreichen kein Feld dieser Erklärung (siehe Positionen in keinem Feld). Führen Sie den Schritt neben jeder Position aus, dann mit Angabe des Grundes Berichtigen.",
   "tax_return.no_box_hint": "Die Steuer dieser Positionen wurde auf die Steuerkonten gebucht, ihr Steuercode erreicht aber kein Feld dieser Erklärung. Die Erklärung kann erst eingereicht werden, wenn jede Position berichtigt ist.",
+  "tax_return.no_box_hint_amend": "Die Steuer dieser Positionen wurde auf die Steuerkonten gebucht, ihr Steuercode erreicht aber kein Feld dieser Erklärung. Die Erklärung kann erst berichtigt werden, wenn jede Position berichtigt ist.",
   "tax_return.no_box_title": "Positionen in keinem Feld",
   "tax_return.no_box_step_unmark": "Heben Sie die Markierung der Position auf, klassifizieren Sie sie mit einem Steuercode mit einem Feld dieser Erklärung und reichen Sie dann erneut ein.",
   "tax_return.no_box_step_unmark_amend": "Heben Sie die Markierung der Position auf, klassifizieren Sie sie mit einem Steuercode mit einem Feld dieser Erklärung und wählen Sie dann mit Angabe des Grundes Berichtigen.",
-  "tax_return.no_box_step_credit": "Erstellen Sie zu dem Beleg eine Gutschrift mit Datum vom {start} bis {end}, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und reichen Sie dann erneut ein.",
-  "tax_return.no_box_step_credit_amend": "Erstellen Sie zu dem Beleg eine Gutschrift mit Datum vom {start} bis {end}, stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und wählen Sie dann mit Angabe des Grundes Berichtigen.",
+  "tax_return.no_box_step_credit": "Erstellen Sie zu dem Beleg eine Gutschrift mit Datum vom {start} bis {end} (sind die Bücher für diese Tage gesperrt, verschieben Sie zuerst das Sperrdatum unter {place}), stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und reichen Sie dann erneut ein.",
+  "tax_return.no_box_step_credit_amend": "Erstellen Sie zu dem Beleg eine Gutschrift mit Datum vom {start} bis {end} (sind die Bücher für diese Tage gesperrt, verschieben Sie zuerst das Sperrdatum unter {place}), stellen Sie ihn mit einem Steuercode mit einem Feld dieser Erklärung neu aus und wählen Sie dann mit Angabe des Grundes Berichtigen.",
   "tax_return.err_no_box": "Die Steuer auf {refs} erreicht kein Feld dieser Erklärung. {step}",
   "tax_return.line_document_tax": "Belegsteuer"
 }

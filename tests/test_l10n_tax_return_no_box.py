@@ -8,10 +8,10 @@ credit stays on the document that holds it."""
 import uuid
 
 import pytest
-from l10n_b_support import zz_company
+from l10n_b_support import ui, zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401
 from tax_money_support import code, codes, line, ok, post
-from test_l10n_tax_returns import TODAY, _file, _issued, _ph, _prepare, _quarter, day, period
+from test_l10n_tax_returns import TODAY, _file, _issued, _path, _ph, _prepare, _quarter, day, period
 
 
 def _gap(ret, name="tax_output"):
@@ -171,7 +171,7 @@ async def test_credit_dated_after_the_period_leaves_the_invoice_listed_and_the_s
     start, last = _quarter(-1)[1:3]
     step = r.json()["detail"]["also"][0]["params"]["step"]
     assert step["message_key"] == "tax_return.no_box_step_credit"
-    assert step["params"] == {"start": start.isoformat(), "end": last.isoformat()}, step
+    assert (step["params"]["start"], step["params"]["end"]) == (start.isoformat(), last.isoformat()), step
 
 
 async def test_unmark_on_a_line_to_credit_answers_with_its_own_step(client, session, zz_modules):
@@ -194,6 +194,50 @@ async def test_unreconciled_refusal_states_its_figures_as_money(client, session,
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_unreconciled", r.text
     assert r.json()["detail"]["params"] == {"boxes": "$0.00", "ledger": "$12.00"}, r.text
+
+
+async def test_credit_step_of_a_filed_return_names_the_lock_it_meets(client, session, zz_modules):
+    """Filing locks the books through the period, so a credit memo dated inside it is refused
+    until the lock date moves: the credit step says so and where, the page says the return
+    cannot be amended (it is filed already), and the steps as named end in a recorded amendment."""
+    auth, vat, stray, per = await _setup(client, session)
+
+    async def lock(through):
+        ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": through}))
+
+    await _issued(client, auth, "invoice", [line(100.0, vat)], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    await lock(None)
+    invoice = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    await lock(ret["end"])
+
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(r["ref_id"], r["step"]) for r in ret["unboxed"]] == [(invoice["ref_id"], "credit")]
+    amend = _path("2550Q", per, "amend")
+    r = await post(client, auth, amend, {"reason": "Wrong code", "digest": ret["digest"]})
+    assert r.status_code == 409, r.text
+    [step] = [also["params"]["step"] for also in r.json()["detail"]["also"]]
+    assert step["message_key"] == "tax_return.no_box_step_credit_amend", step
+    assert step["params"]["place"]["message_key"] == "page.period_lock", step
+    assert step["params"]["place"]["message"] in step["message"], step
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    listed = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0]
+    assert f"move the lock date in {step['params']['place']['message']} first" in listed, listed
+    assert "then Amend with the reason." in listed, listed
+    assert "cannot be amended until" in page.text and "cannot be filed until" not in page.text, page.text
+
+    # The credit memo the step asks for meets the lock, and is issued once the lock date moved.
+    credit = {"doc_type": "credit_note", "issue_date": day(), "line_items": [line(100.0, stray)],
+              "original_doc_id": invoice["id"]}
+    r = await client.post("/docs", headers=auth["headers"], json=credit)
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "error.period_locked", r.text
+    await lock(None)
+    await _issued(client, auth, "credit_note", credit["line_items"], day(), original_doc_id=invoice["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unboxed"] == []
+    r = await post(client, auth, amend, {"reason": "Wrong code", "digest": ret["digest"]})
+    assert r.status_code == 200 and r.json()["status"] == "amended", r.text
 
 
 @pytest.mark.parametrize("status", [None, "prepared", "rejected", "filed", "amended"])

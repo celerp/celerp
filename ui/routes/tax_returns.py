@@ -222,12 +222,13 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
                                lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
                                [t("th.document"), t("th.line"), t("label.reason")], set())]
     if ret["unboxed"]:
-        step = "tax_return.no_box_step_{}_amend" if _submitted(ret) else "tax_return.no_box_step_{}"
-        parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint"), cls="text-muted"),
+        amend = "_amend" if _submitted(ret) else ""
+        parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint" + amend), cls="text-muted"),
                   _unmark_bar(ret, "tax-return-no-box"),
                   _lines_table("tax-return-no-box", ret["unboxed"],
                                lambda r: [_doc_link(r), _line_label(r), format_value(r["tax"], "money", cur),
-                                          t(step.format(r["step"]), start=ret["start"], end=ret["end"])],
+                                          t(f"tax_return.no_box_step_{r['step']}{amend}", start=ret["start"], end=ret["end"],
+                                            place=t("page.period_lock"))],
                                [t("th.document"), t("th.line"), t("tax_return.th_tax"), t("th.step")], {2})]
     return Div(*parts)
 

@@ -9921,11 +9921,12 @@
   "tax_return.next_reconcile": "Próximo: algumas linhas não chegam a nenhum campo desta declaração (veja Linhas sem campo). Siga o passo indicado ao lado de cada uma e depois Marcar como apresentada.",
   "tax_return.next_reconcile_amend": "Próximo: algumas linhas não chegam a nenhum campo desta declaração (veja Linhas sem campo). Siga o passo indicado ao lado de cada uma e depois use Retificar informando o motivo.",
   "tax_return.no_box_hint": "O imposto destas linhas foi lançado nas contas de tributos, mas o código de imposto delas não chega a nenhum campo desta declaração, por isso ela não pode ser apresentada até cada linha ser corrigida.",
+  "tax_return.no_box_hint_amend": "O imposto destas linhas foi lançado nas contas de tributos, mas o código de imposto delas não chega a nenhum campo desta declaração, por isso ela não pode ser retificada até cada linha ser corrigida.",
   "tax_return.no_box_title": "Linhas sem campo",
   "tax_return.no_box_step_unmark": "Desmarque a linha e classifique-a com um código de imposto que tenha um campo nesta declaração; depois apresente de novo.",
   "tax_return.no_box_step_unmark_amend": "Desmarque a linha e classifique-a com um código de imposto que tenha um campo nesta declaração; depois use Retificar informando o motivo.",
-  "tax_return.no_box_step_credit": "Emita para o documento uma nota de crédito com data entre {start} e {end}, emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois apresente de novo.",
-  "tax_return.no_box_step_credit_amend": "Emita para o documento uma nota de crédito com data entre {start} e {end}, emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois use Retificar informando o motivo.",
+  "tax_return.no_box_step_credit": "Emita para o documento uma nota de crédito com data entre {start} e {end} (se os livros estiverem bloqueados nessas datas, mova antes a data do bloqueio em {place}), emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois apresente de novo.",
+  "tax_return.no_box_step_credit_amend": "Emita para o documento uma nota de crédito com data entre {start} e {end} (se os livros estiverem bloqueados nessas datas, mova antes a data do bloqueio em {place}), emita-o de novo com um código de imposto que tenha um campo nesta declaração e depois use Retificar informando o motivo.",
   "tax_return.err_no_box": "O imposto de {refs} não chega a nenhum campo desta declaração. {step}",
   "tax_return.line_document_tax": "Tributo do documento"
 }

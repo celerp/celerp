@@ -574,7 +574,8 @@ def _unreconciled(figures: dict) -> dict | None:
 def _no_box(ret: Return, refs: list[str], step: str) -> dict:
     """The refusal naming records whose tax reaches no box, with the step that takes it off."""
     return catalog_refusal("tax_return.err_no_box", refs=", ".join(dict.fromkeys(refs)),
-                           step=catalog_refusal(_NO_BOX_STEPS[step, ret.submitted], start=ret.start, end=ret.end))
+                           step=catalog_refusal(_NO_BOX_STEPS[step, ret.submitted], start=ret.start, end=ret.end,
+                                                place=catalog_refusal("page.period_lock")))
 
 
 def _refuse_unfileable(ret: Return, figures: dict) -> None:

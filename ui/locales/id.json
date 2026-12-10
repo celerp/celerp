@@ -9921,11 +9921,12 @@
   "tax_return.next_reconcile": "Berikutnya: beberapa baris tidak mencapai kolom mana pun di laporan ini (lihat Baris tanpa kolom). Ikuti langkah di samping setiap baris, lalu Tandai sudah dilaporkan.",
   "tax_return.next_reconcile_amend": "Berikutnya: beberapa baris tidak mencapai kolom mana pun di laporan ini (lihat Baris tanpa kolom). Ikuti langkah di samping setiap baris, lalu pilih Buat pembetulan dengan alasannya.",
   "tax_return.no_box_hint": "Pajak pada baris-baris ini sudah dibukukan ke akun pajak, tetapi kode pajaknya tidak mencapai kolom mana pun di laporan ini, sehingga laporan tidak dapat dilaporkan sampai setiap baris diperbaiki.",
+  "tax_return.no_box_hint_amend": "Pajak pada baris-baris ini sudah dibukukan ke akun pajak, tetapi kode pajaknya tidak mencapai kolom mana pun di laporan ini, sehingga pembetulan tidak dapat dibuat sampai setiap baris diperbaiki.",
   "tax_return.no_box_title": "Baris tanpa kolom",
   "tax_return.no_box_step_unmark": "Hapus tanda pada baris tersebut, klasifikasikan dengan kode pajak yang memiliki kolom di laporan ini, lalu laporkan lagi.",
   "tax_return.no_box_step_unmark_amend": "Hapus tanda pada baris tersebut, klasifikasikan dengan kode pajak yang memiliki kolom di laporan ini, lalu pilih Buat pembetulan dengan alasannya.",
-  "tax_return.no_box_step_credit": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end}, terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu laporkan lagi.",
-  "tax_return.no_box_step_credit_amend": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end}, terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu pilih Buat pembetulan dengan alasannya.",
+  "tax_return.no_box_step_credit": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end} (jika pembukuan terkunci untuk tanggal tersebut, pindahkan dulu tanggal penguncian di {place}), terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu laporkan lagi.",
+  "tax_return.no_box_step_credit_amend": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end} (jika pembukuan terkunci untuk tanggal tersebut, pindahkan dulu tanggal penguncian di {place}), terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu pilih Buat pembetulan dengan alasannya.",
   "tax_return.err_no_box": "Pajak pada {refs} tidak mencapai kolom mana pun di laporan ini. {step}",
   "tax_return.line_document_tax": "Pajak dokumen"
 }
