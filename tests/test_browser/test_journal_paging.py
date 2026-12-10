@@ -23,8 +23,9 @@ def _memos(page) -> list[str]:
     return [m for m in page.locator("#journal-table tr.data-row td:nth-child(5)").all_inner_texts()]
 
 
-def test_journal_pages_keep_their_place_and_filters_in_the_address(page, ui_server, api):
-    _entries(api, 7)
+def test_journal_pages_keep_their_place_and_filters_in_the_address(page, ui_server, fresh_company):
+    # A company of its own: on the shared one other tests post entries in the same month.
+    _entries(fresh_company, 7)
     qs = "from=2026-03-01&to=2026-03-31&status=posted&limit=3"
     page.goto(f"{ui_server}/accounting?{qs}", wait_until="load")
     page.locator("#journal-table tr.data-row").first.wait_for()

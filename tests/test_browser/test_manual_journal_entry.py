@@ -33,11 +33,13 @@ def seeded_chart(api):
     assert r.status_code in (200, 409), f"Chart seed failed: {r.text}"
 
 
-@pytest.fixture(scope="module")
-def party(api):
-    """A contact for a hand-posted line to be attributed to."""
-    r = api.post("/crm/contacts",
-                 json={"name": "Browser Party Co", "contact_type": "customer"})
+@pytest.fixture
+def own_books(fresh_company):
+    """A company of its own with a seeded chart and a contact: the journal opens on its newest
+    page, and on the shared company other tests' newer entries would push a journey's own away."""
+    r = fresh_company.post("/accounting/chart/seed")
+    assert r.status_code in (200, 409), f"Chart seed failed: {r.text}"
+    r = fresh_company.post("/crm/contacts", json={"name": "Browser Party Co", "contact_type": "customer"})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -113,7 +115,8 @@ def _clear_currency(page, idx: int) -> None:
     page.fill(f'#je-lines [name="rate_{idx}"]', "")
 
 
-def test_manual_je_post_and_void_journey(page, ui_server, seeded_chart, party):
+def test_manual_je_post_and_void_journey(page, ui_server, own_books):
+    party = own_books
     page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
     page.wait_for_selector("#je-lines", timeout=10000)
 
@@ -172,7 +175,7 @@ def test_manual_je_post_and_void_journey(page, ui_server, seeded_chart, party):
 
 
 def test_manual_je_fx_journey_converts_per_line_and_refuses_to_plug(
-    page, ui_server, seeded_chart
+    page, ui_server, own_books
 ):
     """The foreign-currency journey.
 
