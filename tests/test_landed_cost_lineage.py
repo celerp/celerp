@@ -218,6 +218,7 @@ _BOOKED_READERS = {
 # Functions that put a rounding unit on one part, and why that is not a spread over parts.
 _RESIDUALS = {
     (_AJE, "create_for_landed_capitalisation"): "one rounding unit on the largest expensed role",
+    (_AJE, "landed_debits"): "the same unit, where create_for_landed_capitalisation places it",
     (_AJE, "_base_debits"): "the conversion's rounding unit on the largest goods line",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_expand_item_lines"): "report display",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_split_cash_movement"): "cash flow report",

@@ -2689,16 +2689,24 @@ async def landed_left(session, company_id, doc_id: str, allocation: dict[int, di
             for kind in LANDED_ROLE_BY_KIND}
 
 
-async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amounts: dict[str, _Dec],
-                          currency: str) -> list[dict]:
-    """Each kind of landed cost in ``amounts`` drawn off the clearing account the bill parked
-    it in. Once the bill is posted, a draw is weighed by what each of its clearing accounts
-    still holds of the bill's charge (_held_of_charge), and a draw beyond that is refused by
-    name (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge
-    empties each account exactly, however the goods were split. Where funds are on, the draw on
-    an account comes off the funds the bill parked the charge in there, by what each still
-    holds (_held_by_fund), so the last draw empties each fund too. A charge the bill has not
-    recognized yet draws on the kind's current clearing account, with no fund."""
+async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
+                          drawn: Mapping[int | None, Mapping[str, _Dec]], currency: str) -> list[dict]:
+    """Each kind of landed cost in ``drawn`` (bill line index, None for no line -> kind ->
+    amount) taken off the clearing account the bill parked it in. Once the bill is posted, a
+    draw is weighed by what each of its clearing accounts still holds of the bill's charge
+    (_held_of_charge), and a draw beyond that is refused by name
+    (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge empties
+    each account exactly, however the goods were split. Where funds are on, each line's draw
+    comes off the fund the line posted with (_posted_line_funds), as far as that fund still
+    holds the charge (_held_by_fund), never off another line's fund because both parked theirs
+    on the same account; what a fund no longer holds (a charge part drawn under an earlier
+    release, or a rounding unit) comes off the funds that still hold it, by what each has left,
+    so the last draw empties each fund too. A charge the bill has not recognized yet draws on
+    the kind's current clearing account, with no fund."""
+    amounts: dict[str, _Dec] = {}
+    for kinds in drawn.values():
+        for kind, amt in kinds.items():
+            amounts[kind] = money_total((amounts.get(kind, _Dec(0)), amt))
     bill, held = await _held_of_charge(session, company_id, doc_id, settings)
     parked = {kind: {c: v for c, v in held.get(LANDED_ROLE_BY_KIND[kind].value, {}).items() if v > 0}
               for kind, amt in amounts.items() if amt}
@@ -2718,12 +2726,29 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amou
         role = LANDED_ROLE_BY_KIND[kind]
         codes = codes or {acc[role]: _Dec(1)}
         order = sorted(codes)
-        for code, share in zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)):
-            if share:
-                line = _line(code, role, credit=to_stored_float(share))
-                cells = _held_by_fund(posted, lambda e, code=code: _net_key(settings, e)[0] == code)
-                lines += (_side_by_funds([line], split_on_weights(cells, share, currency), funds, currency)
-                          if cells else [line])
+        if not funded:
+            lines += [_line(code, role, credit=to_stored_float(share)) for code, share in
+                      zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)) if share]
+            continue
+        cells = {code: _held_by_fund(posted, lambda e, code=code: _net_key(settings, e)[0] == code) for code in order}
+        room: dict[str | None, _Dec] = {}
+        for on_code in cells.values():
+            for fund, v in on_code.items():
+                room[fund] = money_total((room.get(fund, _Dec(0)), v))
+        wants: dict[str | None, _Dec] = {}
+        for n, kinds in drawn.items():
+            fund = funds.get(n + 1) if n is not None else None
+            wants[fund] = money_total((wants.get(fund, _Dec(0)), kinds.get(kind) or 0))
+        take = {fund: min(wants.get(fund, _Dec(0)), left) for fund, left in room.items()}
+        spare = {fund: left - take[fund] for fund, left in room.items() if left > take[fund]}
+        for fund, share in split_on_weights(spare, amounts[kind] - money_total(take.values()), currency):
+            take[fund] += share
+        for fund, amount in sorted(take.items(), key=lambda kv: kv[0] or ""):
+            on = {code: by[fund] for code, by in cells.items() if fund in by}
+            for code, share in split_on_weights(on, amount, currency):
+                if share:
+                    lines += _side_by_funds([_line(code, role, credit=to_stored_float(share))], [(fund, share)],
+                                            funds, currency)
     return lines
 
 
@@ -2736,47 +2761,76 @@ async def _landed_on_lots(session, company_id, doc_id: str, settings: dict) -> d
 
 
 async def create_for_landed_capitalisation(
-    session, *, company_id, user_id, doc_id: str, landed_by_kind: dict[str, float],
-    landed_by_account: dict[str, float], receive_suffix: str,
-    expensed: dict[AccountRole, float] | None = None,
+    session, *, company_id, user_id, doc_id: str, landed_by_line: dict[int | None, dict[str, float]],
+    kept_by_line: dict[int | None, dict[str, float]], receive_suffix: str,
+    expensed: dict[int | None, dict[AccountRole, float]] | None = None,
 ) -> None:
     """Capitalise received landed cost from the clearing accounts into goods inventory on receipt:
-    Dr the receiving lots' inventory accounts (``landed_by_account``) / Cr the clearing account
-    the bill parked each kind in. Balances by construction. The share of goods already gone when
-    the bill is finalized after they came in is expensed instead, per role in ``expensed``.
+    Dr the receiving lots' inventory accounts (``kept_by_line``) / Cr the clearing account
+    the bill parked each kind in (``landed_by_line``). Balances by construction. The share of
+    goods already gone when the bill is finalized after they came in is expensed instead, per
+    role in ``expensed``. Each of the three is told per bill line (its index, None for no line).
 
     The bill posting (create_for_bill_conversion) parks freight/insurance/duty/non-recoverable-VAT in
     the clearing accounts; this draws the received portion down into inventory so that COGS, which
     relieves the item's full cost_total (base + landed), reconciles against the same account.
-    Dated today in the company's timezone (entry_day). Where funds are on, the cost keeps the
-    funds the bill parked it in: each clearing account gives it up fund by fund (_clearing_lines)
-    and the debits take it on in the same funds (_side_by_funds).
+    Dated today in the company's timezone (entry_day). Where funds are on, each line's cost
+    keeps the fund the line posted with: the clearing accounts give it up in that fund
+    (_clearing_lines) and that line's lots and expense take it on in the same fund. Only where
+    a fund could not give what its lines drew (_clearing_lines) are the debits shared over the
+    funds that gave it instead (_side_by_funds).
     """
     currency = await company_currency(session, company_id)
-    credits = {kind: round_money(amt or 0, currency) for kind, amt in landed_by_kind.items()}
-    total = money_total(credits.values())  # the debit is the sum of the rounded credits
-    if total <= 0:
+    credits = {n: {kind: round_money(amt or 0, currency) for kind, amt in kinds.items()}
+               for n, kinds in landed_by_line.items()}
+    if money_total(v for kinds in credits.values() for v in kinds.values()) <= 0:
         return
     settings = await current_settings(session, company_id)
-    spent = {role: round_money(amount, currency) for role, amount in (expensed or {}).items()}
-    spent = {role: amount for role, amount in spent.items() if amount}
-    held = total - money_total(spent.values())
-    if spent and not any(v > 0 for v in landed_by_account.values()):
-        # Nothing left on hand: the unit of rounding goes with what was expensed.
-        largest = max(spent, key=lambda r: (spent[r], r.value))
-        spent[largest] = money_total((spent[largest], held))
-        held = _Dec(0)
-    acc = await resolve_many(session, company_id, list(spent)) if spent else {}
+    expensed = expensed or {}
+    roles = sorted({role for by in expensed.values() for role, amount in by.items() if amount}, key=lambda r: r.value)
+    acc = await resolve_many(session, company_id, roles) if roles else {}
+
+    def landed_debits(lines) -> list[dict]:
+        """What the bill lines ``lines`` drew, on their lots' accounts and their expense."""
+        def over(by_line: dict) -> dict:
+            out: dict = {}
+            for n in lines:
+                for key, amount in (by_line.get(n) or {}).items():
+                    out[key] = money_total((out.get(key, _Dec(0)), amount))
+            return out
+
+        total = money_total(over(credits).values())  # the debit is the sum of the rounded credits
+        kept = over(kept_by_line)
+        spent = {role: round_money(amount, currency) for role, amount in over(expensed).items()}
+        spent = {role: amount for role, amount in spent.items() if amount}
+        held = total - money_total(spent.values())
+        if spent and not any(v > 0 for v in kept.values()):
+            # Nothing left on hand: the unit of rounding goes with what was expensed.
+            largest = max(spent, key=lambda r: (spent[r], r.value))
+            spent[largest] = money_total((spent[largest], held))
+            held = _Dec(0)
+        return [*(_inventory_lines(settings, held, kept, currency, debit=True) if held else []),
+                *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items()))]
+
+    every = sorted({*credits, *kept_by_line, *expensed}, key=lambda n: (n is None, n or 0))
     drawn = await _clearing_lines(session, company_id, doc_id, settings, credits, currency)
-    entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
-               *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items()))]
+    entries = landed_debits(every)
     if any("source_lines" in line for line in drawn):
+        funds = await _posted_line_funds(session, company_id, doc_id)
         by_fund: dict[str | None, _Dec] = {}
         for line in drawn:
             fund = line.get("fund_id") or None
             by_fund[fund] = money_total((by_fund.get(fund, _Dec(0)), line["credit"]))
-        entries = _side_by_funds(entries, sorted(by_fund.items(), key=lambda kv: kv[0] or ""),
-                                 await _posted_line_funds(session, company_id, doc_id), currency)
+        of_fund: dict[str | None, list[int | None]] = {}
+        for n in every:
+            of_fund.setdefault(funds.get(n + 1) if n is not None else None, []).append(n)
+        own = {fund: landed_debits(lines) for fund, lines in of_fund.items()}
+        gave = sorted(by_fund.items(), key=lambda kv: kv[0] or "")
+        if all(fund in own and all(to_decimal(line["debit"]) > 0 for line in own[fund])
+               and money_total(line["debit"] for line in own[fund]) == amount for fund, amount in gave):
+            entries = [line for fund, amount in gave for line in _side_by_funds(own[fund], [(fund, amount)], funds, currency)]
+        else:
+            entries = _side_by_funds(entries, gave, funds, currency)
     entries += drawn
     await _emit_auto_posted_je(
         session,
@@ -2948,6 +3002,7 @@ async def create_for_supplier_return(
     session, *, company_id, user_id, doc_id: str, return_key: str, goods: dict[AccountRole | str, float],
     billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: dict[str, _Dec], loss: dict[str, _Dec],
     landed_by_account: dict[str, _Dec],
+    landed_lines: Mapping[int | None, Mapping[str, _Dec]],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
     for them. Returns what the return takes off what the document owes, in the document's
@@ -2973,7 +3028,9 @@ async def create_for_supplier_return(
     cost the goods carried (``landed_by_account``: what each inventory account's lots gave up
     beyond the goods cost, to the cent, either sign), the bill's shipping among it, is a cost of
     goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts,
-    in the funds its capitalisation left it in there (_landed_on_lots).
+    each bill line's part (``landed_lines``: the same by the line the goods came from) in the
+    fund that line posted with, as far as its capitalisation left that fund so much there
+    (_landed_on_lots).
     The bill still owes it. All are dated today in the company's timezone (entry_day).
 
     A bill in another currency owes in that currency, so accounts payable must follow what
@@ -3083,13 +3140,39 @@ async def create_for_supplier_return(
     landed_total = money_total(landed.values())
     if any(landed.values()):
         acc = await resolve_many(session, company_id, [R.STOCK_SHRINKAGE])
-        entries = [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=max(landed_total, _Dec(0)),
-                            credit=max(-landed_total, _Dec(0)))] if landed_total else []),
-                   *(_lot_line(settings, code, debit=max(-v, _Dec(0)), credit=max(v, _Dec(0)))
-                     for code, v in landed.items() if v)]
+
+        def leaving(by_account: Mapping[str, _Dec]) -> list[dict]:
+            total = money_total(by_account.values())
+            return [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=max(total, _Dec(0)),
+                             credit=max(-total, _Dec(0)))] if total else []),
+                    *(_lot_line(settings, code, debit=max(-v, _Dec(0)), credit=max(v, _Dec(0)))
+                      for code, v in by_account.items() if v)]
+
+        entries = leaving(landed)
         if funds_enabled(settings):
-            entries = _carried_by_funds(entries, await _landed_on_lots(session, company_id, doc_id, settings),
-                                        await _posted_line_funds(session, company_id, doc_id), currency)
+            on = await _landed_on_lots(session, company_id, doc_id, settings)
+            funds = await _posted_line_funds(session, company_id, doc_id)
+            # Each line's goods take their landed cost off stock in the fund the line posted
+            # with; where a fund holds less on stock than its lines give up (capitalised under
+            # an earlier release), the entry is carried by the funds as they hold it.
+            weights: dict[str, dict[str | None, _Dec]] = {}
+            for n, by_account in landed_lines.items():
+                fund = funds.get(n + 1) if n is not None else None
+                for code, v in by_account.items():
+                    on_code = weights.setdefault(code, {})
+                    on_code[fund] = money_total((on_code.get(fund, _Dec(0)), v))
+            by_fund: dict[str | None, dict[str, _Dec]] = {}
+            if all(v > 0 and all(w >= 0 for w in weights.get(code, {}).values()) and any(weights.get(code, {}).values())
+                   for code, v in landed.items() if v):
+                for code, v in landed.items():
+                    for fund, part in split_on_weights(weights[code], v, currency) if v else []:
+                        if part:
+                            by_fund.setdefault(fund, {})[code] = part
+            if by_fund and all(on.get(fund, _Dec(0)) >= money_total(part.values()) for fund, part in by_fund.items()):
+                entries = [line for fund, part in sorted(by_fund.items(), key=lambda kv: kv[0] or "")
+                           for line in _carried_by_funds(leaving(part), {fund: on[fund]}, funds, currency)]
+            else:
+                entries = _carried_by_funds(entries, on, funds, currency)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,

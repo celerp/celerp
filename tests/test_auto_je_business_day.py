@@ -86,7 +86,7 @@ async def _stock_adjusted(session, client, auth, instant) -> str:
 async def _landed_capitalised(session, client, auth, instant) -> str:
     await auto_je.create_for_landed_capitalisation(
         session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id="doc:b2",
-        landed_by_kind={"freight": 5.0}, landed_by_account={"1130-P": 5.0}, receive_suffix="r1",
+        landed_by_line={None: {"freight": 5.0}}, kept_by_line={None: {"1130-P": 5.0}}, receive_suffix="r1",
     )
     return "je:auto:doc:b2:landed-cap:r1"
 

@@ -1736,7 +1736,8 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
     """What of a lot's value each fund holds, the rest holding no fund: what each line of the
     documents that added stock to it put there and is still there (line_additions), on the
     fund the line posted with (_posted_line_funds), and of the landed cost the lot carries,
-    each bill's as the funds hold that bill's landed cost on stock (_landed_on_lots)."""
+    each bill's as the funds of the bill's lines that added to the lot hold that bill's landed
+    cost on stock (_landed_on_lots), never another line's fund."""
     from celerp.services.auto_je import _landed_on_lots, _posted_line_funds, split_on_weights
     from celerp.services.document_lines import line_additions
 
@@ -1763,6 +1764,12 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
         by_bill[bill] = money_total((by_bill.get(bill, Decimal("0")), amount))
     for bill, amount in sorted(by_bill.items()):
         on = await _landed_on_lots(session, company_id, bill, settings)
+        doc = await session.get(Projection, {"company_id": company_id, "entity_id": bill})
+        fed = line_additions(doc.state or {}).get(row.entity_id) if doc else None
+        if fed:
+            funds = await _posted_line_funds(session, company_id, bill)
+            own = {funds.get(index + 1) if index is not None else None for index in fed}
+            on = {fund: held_on for fund, held_on in on.items() if fund in own} or on
         for fund, part in split_on_weights(on, amount, currency):
             add(fund, part)
     return held

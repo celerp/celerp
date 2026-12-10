@@ -91,7 +91,7 @@ async def test_half_cent_landed_capitalisation_stays_balanced(session):
     auth = await _company(session, "USD")
     await auto_je.create_for_landed_capitalisation(
         session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id="doc:bill-1",
-        landed_by_kind={"freight": 0.005, "duty": 0.005}, landed_by_account={"1130-P": 0.01},
+        landed_by_line={None: {"freight": 0.005, "duty": 0.005}}, kept_by_line={None: {"1130-P": 0.01}},
         receive_suffix="r1",
     )
     await session.commit()
@@ -108,8 +108,8 @@ async def test_landed_capitalisation_with_nothing_on_hand_expenses_the_rounding_
     auth = await _company(session, "USD")
     await auto_je.create_for_landed_capitalisation(
         session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id="doc:bill-2",
-        landed_by_kind={"freight": 0.005, "duty": 0.005}, landed_by_account={"1130-P": 0.0},
-        receive_suffix="r1", expensed={AccountRole.COGS: 0.014},
+        landed_by_line={None: {"freight": 0.005, "duty": 0.005}}, kept_by_line={None: {"1130-P": 0.0}},
+        receive_suffix="r1", expensed={None: {AccountRole.COGS: 0.014}},
     )
     await session.commit()
     (expense, debit, credit), *clearing = await _je(session, auth, "je:auto:doc:bill-2:landed-cap:r1")

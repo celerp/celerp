@@ -60,7 +60,7 @@ async def _receives_off_the_standing_entry(client, session, auth, bill: str, sku
     with pytest.raises(HTTPException) as refused:
         await auto_je._clearing_lines(session, auth["company_id"], bill,
                                       await current_settings(session, auth["company_id"]),
-                                      {"freight": Decimal("0.01")}, "USD")
+                                      {None: {"freight": Decimal("0.01")}}, "USD")
     assert refused.value.detail["message_key"] == "landed.err_clearing_overdrawn", refused.value.detail
 
 

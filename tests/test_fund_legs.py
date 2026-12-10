@@ -387,7 +387,9 @@ async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(c
     the funded line takes the fund's other 2.96; the line on no fund then takes its own 2.06."""
     import uuid
 
-    from test_receipt_accounting import _doc, _finalize, _receive
+    from test_cost_restatement import _state
+    from test_landed_cost_structural import _undo
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
 
     f = await _setup(client, auth)
     beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
@@ -405,6 +407,53 @@ async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(c
         r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
         assert r.status_code == 200, r.text
         assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P") == held, (name, qty)
+    # The receipts undone put each line's shipping back where it waited, in its own fund, and
+    # the goods received again take it as before.
+    assert (await _undo(client, auth, doc)).status_code == 200
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P") == {
+        ("1130-FRT", "U1"): 4.94, ("1130-FRT", None): 2.06, ("1130-P", "U1"): 120.0, ("1130-P", None): 50.0}
+    for index, sku, name, qty, held in steps:
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P") == held, (name, qty)
+    # Each parcel sent back takes its own line's shipping off stock in its own line's fund.
+    parcels = {}
+    for lot in (await _state(session, auth, doc))["received_item_ids"]:
+        parcels.setdefault((await _state(session, auth, lot))["sku"], lot)
+    held = {("1130-P", "U1"): 124.94, ("1130-P", None): 52.06}
+    for lot, qty, change in ((parcels[beads], 4, {("1130-P", "U1"): 74.96, ("6970", "U1"): 1.98}),
+                             (parcels[wire], 5, {("1130-P", None): 0, ("6970", None): 2.06})):
+        r = await _return(client, auth, doc, lot, qty)
+        assert r.status_code == 200, r.text
+        held = {k: v for k, v in {**held, **change}.items() if v}
+        assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "6970") == held, qty
+
+
+async def test_a_moved_lot_takes_its_own_lines_shipping_in_its_own_lines_fund(client, session, auth):
+    """An order adds 70 on a named unrestricted fund to one lot and 30 on no fund to another, with
+    shipping of 7 shared 4.90 and 2.10. Finalized after its goods came in, each lot's shipping
+    stands in its own line's fund, and moving the fund's lot moves its 74.90 in the fund and
+    nothing of the other line's."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    funded, plain = await _older_company(session, client, auth, [100.0, 100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": funded, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"item_id": plain, "name": "Lot", "quantity": 5, "unit_price": 6.0}], shipping=7.0)
+    for index, lot in enumerate((funded, plain)):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "item_id": lot, "name": "Lot", "quantity_received": 5})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-OB", "1131") == {
+        ("1130-OB", "U1"): 74.9, ("1130-OB", None): 232.1}
+    r = await _move(client, auth, [funded], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-OB", "1131") == {
+        ("1131", "U1"): 74.9, ("1131", None): 100.0, ("1130-OB", None): 132.1}
 
 
 async def test_a_migrated_invoice_taxed_on_two_accounts_holds_all_its_tax_on_one_fund(client, session):

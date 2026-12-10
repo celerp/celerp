@@ -185,7 +185,7 @@ async def test_receipts_undone_and_made_again_in_parts_empty_the_clearing_accoun
         with pytest.raises(HTTPException) as refused:
             await auto_je._clearing_lines(session, auth["company_id"], bill,
                                           await current_settings(session, auth["company_id"]),
-                                          {"freight": one}, currency)
+                                          {None: {"freight": one}}, currency)
         assert refused.value.detail["message_key"] == "landed.err_clearing_overdrawn", refused.value.detail
 
 
