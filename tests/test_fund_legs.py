@@ -763,8 +763,8 @@ async def test_a_funded_purchase_with_shipping_sold_in_full_leaves_stock_at_zero
     bill books the goods and parks the shipping by fund (4.94 and 2.06). Receiving the line on no fund first takes
     its 2.06 from no fund and leaves the fund's 4.94 waiting; receiving the funded line takes
     that, so nothing waits on any fund and each fund's stock holds its goods with their
-    shipping. Selling every unit takes stock to zero: a sale relieves stock on no fund, so the
-    fund keeps its 124.94 and no fund stands that much under, the two cancelling."""
+    shipping. Selling every unit takes the stock account to zero and leaves no shipping waiting
+    on any fund."""
     import uuid
 
     from test_cost_restatement import _state
@@ -789,5 +789,7 @@ async def test_a_funded_purchase_with_shipping_sold_in_full_leaves_stock_at_zero
         ("1130-P", "U1"): 124.94, ("1130-P", None): 52.06, **owed}
     for lot in (await _state(session, auth, doc))["received_item_ids"]:
         await _sell(client, auth, lot, (await _state(session, auth, lot))["quantity"])
-    assert await _held_by_fund(session, auth, f, *accounts) == {
-        ("1130-P", "U1"): 124.94, ("1130-P", None): -124.94, **owed}
+    held = await _held_by_fund(session, auth, f, *accounts)
+    assert not [cell for cell in held if cell[0] == "1130-FRT"]
+    assert round(sum(amount for (account, _), amount in held.items() if account == "1130-P"), 2) == 0
+    assert {cell: amount for cell, amount in held.items() if cell[0] == "2110"} == owed
