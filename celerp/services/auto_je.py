@@ -2781,10 +2781,10 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
             if part > 0:
                 key = (n, cell[0], cell[1], named)
                 credits[key] = money_total((credits.get(key, _Dec(0)), part))
-                owed[n] -= part
-                cell[2] -= part
+                owed[n] = money_net(owed[n], part)
+                cell[2] = money_net(cell[2], part)
                 if named in cell[3]:
-                    cell[3][named] -= part
+                    cell[3][named] = money_net(cell[3][named], part)
 
         for cell in given:  # each line first takes what it parked itself, in its own fund
             for n in owed:
