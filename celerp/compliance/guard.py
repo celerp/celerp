@@ -23,8 +23,9 @@ from celerp.localization.pack_fields import pack_fields
 from celerp.localization.taxcodes import list_fingerprint
 from celerp.models.company import Company, Location
 from celerp.output.document_context import primary_address
+from celerp.services.money import document_line_amount
 from celerp.services.periods import financial_year
-from celerp.tax_regimes import doc_tax_lists, outdated_tax_holders, side_taxes, tax_holder_name
+from celerp.tax_regimes import doc_tax_lists, outdated_tax_holders, side_taxes, tax_entries, tax_holder_name
 
 # Events an issued governed document still takes: what happens to it after issue (payment,
 # sending, collection, files, notes, fulfilment and returns, the cost it books) and the
@@ -114,22 +115,46 @@ def _document_fields(settings: dict, state: dict) -> dict:
     return {k: v for k, v in (state.get("attributes") or {}).items() if k in keys and v not in (None, "")}
 
 
+# What a governed issue freezes of the document itself, whatever file its module sends: the
+# document's dates, currency, discount, shipping, taxes and totals, and of each line what it
+# bills (never what it cost).
+_CONTENT_KEYS = ("currency", "issue_date", "due_date", "discount_amount", "shipping", "shipping_taxes", "doc_taxes",
+                 "subtotal", "tax", "total")
+_LINE_KEYS = ("description", "name", "sku", "quantity", "unit", "unit_price")
+
+
+def _contents(state: dict) -> dict:
+    """The document's own figures as stored: ``_CONTENT_KEYS`` and, per line, ``_LINE_KEYS`` with
+    its amount (document_line_amount) and its taxes."""
+    currency = state.get("currency") or "USD"
+    lines = [li for li in state.get("line_items") or [] if isinstance(li, dict)]
+    return {**{k: state.get(k) for k in _CONTENT_KEYS}, "line_items": [
+        {**{k: li.get(k) for k in _LINE_KEYS}, "amount": str(document_line_amount(li, currency) or 0),
+         "taxes": tax_entries(li.get("taxes"))} for li in lines]}
+
+
 def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> tuple[dict | None, dict | None]:
     """``(refusal, files)`` of the document as it is submitted: ``invoice``, the complete EN 16931
     UBL file (number, dates, currency, lines, taxes and totals), and ``serialized``, each file an
-    ``invoice_serializer`` of the module makes of it (base64 by profile). Refused, with no files,
-    when EN 16931 cannot state the document (exported) or a serializer could not make its file
-    (X10). The pre-issue check runs it on the draft; the issue runs it on the numbered document
-    and freezes the files on its operation (``submission``)."""
+    ``invoice_serializer`` of the module makes of it (base64 by profile). A module declaring an
+    ``invoice_serializer`` sends files made of the EN 16931 one, so with it the document is
+    refused, with no files, when EN 16931 cannot state it (exported) or a serializer could not
+    make its file (X10). A module declaring none is not held to that format: a document EN 16931
+    cannot state has no ``invoice`` and is not refused. The pre-issue check runs it on the draft;
+    the issue runs it on the numbered document and freezes the files on its operation
+    (``submission``)."""
     from celerp.exchange import ubl
     from celerp.exchange.en16931 import Unexportable, exported
 
+    profiles = entries.keys_of(module, "invoice_serializer")
     try:
-        invoice = exported(state, entity_id)
+        xml = ubl.write(exported(state, entity_id))
     except Unexportable as exc:
-        return _reasoned(exc.detail, exc.key.removeprefix("err_")), None
-    xml, serialized = ubl.write(invoice), {}
-    for profile in entries.keys_of(module, "invoice_serializer"):
+        if profiles:
+            return _reasoned(exc.detail, exc.key.removeprefix("err_")), None
+        return None, {"invoice": None, "serialized": {}}
+    serialized = {}
+    for profile in profiles:
         answer = entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"})
         if answer is entries.NOT_CHECKED:
             return _refuse("compliance.issue_serializer", "serializer", module=module, profile=profile), None
@@ -141,11 +166,12 @@ def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> t
 def submission(settings: dict, state: dict, facts: dict, entity_id: str) -> tuple[dict | None, dict | None]:
     """``(refusal, submission)`` of a governed issue: what its operation freezes and every
     transport call carries, the legal facts with the number and type of the numbered document
-    ``state`` and its ``invoice_files``."""
+    ``state``, its own figures (``contents``) and its ``invoice_files``."""
     refused, files = invoice_files(settings, state, facts["module"], entity_id)
     if refused:
         return refused, None
-    return None, {**facts, "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type"), **files}
+    return None, {**facts, "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type"),
+                  "contents": _contents(state), **files}
 
 
 def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:

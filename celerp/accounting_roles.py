@@ -406,7 +406,8 @@ REFUSAL_FIXES = {
                                          "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
     **{f"exchange.err_{reason}": ("/docs/{doc_id}", "compliance.open_document", "edit_documents")
-       for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "unexportable")},
+       for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "line_rate", "shipping_rate",
+                      "unexportable")},
     "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
                                           "manage_company_settings"),
     **{f"compliance.issue_{reason}": fix for reasons, fix in (

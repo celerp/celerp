@@ -251,8 +251,9 @@ def test_cii_missing_a_required_group_is_refused_naming_it():
 def test_self_assessed_tax_exports_with_no_rate_or_amount():
     from celerp.exchange.en16931 import _vat
 
-    assert _vat([{"category": "reverse_charge", "rate": 21, "amount": "21.00"}]) == ("AE", 0, 0, 1)
-    assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"), 1)
+    assert _vat([{"category": "reverse_charge", "rate": 21, "amount": "21.00"}], Decimal(100), round) == ("AE", 0, 0, 1)
+    assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}], Decimal(100), round) == (
+        "S", 21, Decimal("21.00"), 1)
 
 
 def test_a_line_with_only_a_withholding_exports_as_untaxed():
@@ -262,7 +263,8 @@ def test_a_line_with_only_a_withholding_exports_as_untaxed():
 
     for category in ("withholding", "perception"):
         held = [{"category": category, "rate": 3, "amount": "3.00"}]
-        assert _vat(held) == ("Z", 0, 0, 1) and _vat(held, "O") == ("O", 0, 0, 1)
+        assert _vat(held, Decimal(100), round) == ("Z", 0, 0, 1)
+        assert _vat(held, Decimal(100), round, "O") == ("O", 0, 0, 1)
 
 
 def test_every_charged_tax_of_a_line_and_the_shipping_exports():
@@ -303,6 +305,56 @@ def test_line_taxes_no_single_vat_group_states_are_refused(second):
     with pytest.raises(Unexportable) as refused:
         exported(doc, "d1")
     assert refused.value.key == "err_line_taxes" and refused.value.params == {"doc_id": "d1", "line": 1}
+
+
+def _two_taxes_doc(base: str, gst: str, pst: str, **fields) -> dict:
+    taxes = [{"code": "GST", "rate": 5, "amount": gst, "category": "standard"},
+             {"code": "PST", "rate": 7, "amount": pst, "category": "standard", **fields}]
+    tax = Decimal(gst) + Decimal(pst)
+    return {"doc_type": "invoice", "currency": "CAD", "ref_id": "I1", "issue_date": "2026-10-01", "status": "final",
+            "company_name": "Seller", "contact_company_name": "Buyer", "tax": str(tax), "total": str(Decimal(base) + tax),
+            "line_items": [{"description": "x", "quantity": 1, "unit_price": base, "line_total": base, "taxes": taxes}]}
+
+
+@pytest.mark.parametrize("base, gst, pst, fields, states", [
+    ("100.00", "5.00", "7.00", {}, True),      # 12% of 100.00 is the 12.00 charged
+    ("0.30", "0.02", "0.02", {}, True),        # each rounded up, and 12% of 0.30 rounds to the 0.04 charged
+    ("0.10", "0.01", "0.01", {}, False),       # each rounded up to a cent: 0.02 charged, 12% of 0.10 is 0.01
+    ("100.00", "5.00", "7.35", {"is_compound": True}, False),  # 7% of 105.00: 12.35 charged, 12% is 12.00
+    ("100.00", "5.00", "6.99", {}, False),     # one cent under, no tolerance
+])
+def test_taxes_of_one_category_are_one_rate_only_when_it_gives_their_tax_exactly(base, gst, pst, fields, states):
+    """Two charged taxes of one category on a line (and the same pair on the shipping) are stated
+    as their summed rate only when that rate of the taxable amount is exactly their summed tax.
+    Otherwise the file would state a VAT rate no tax charged, so the export is refused naming the
+    line or the shipping."""
+    from celerp.exchange.en16931 import Unexportable, exported
+
+    doc = _two_taxes_doc(base, gst, pst, **fields)
+    shipped = _two_taxes_doc("50.00", "2.50", "3.50")
+    shipped.update(shipping=base, shipping_taxes=doc["line_items"][0]["taxes"],
+                   tax=str(Decimal("6.00") + Decimal(doc["tax"])), total=str(Decimal("56.00") + Decimal(doc["total"])))
+    if states:
+        tax = Decimal(gst) + Decimal(pst)
+        assert [(s.rate, s.tax) for s in exported(doc, "d1").tax_subtotals] == [(Decimal(12), tax)]
+        assert [(s.rate, s.tax) for s in exported(shipped, "d1").tax_subtotals] == [(Decimal(12), tax + 6)]
+        return
+    for held, key, params in ((doc, "err_line_rate", {"doc_id": "d1", "line": 1}),
+                              (shipped, "err_shipping_rate", {"doc_id": "d1"})):
+        with pytest.raises(Unexportable) as refused:
+            exported(held, "d1")
+        assert refused.value.key == key and refused.value.params == params
+        assert refused.value.detail["fix"]["href"] == "/docs/d1"
+
+
+def test_one_tax_whose_rate_rounds_to_another_cent_still_exports():
+    """The exact-rate rule is about several taxes stated as one: a single tax keeps its own rate
+    and the file states the base that rate gives the stored tax on."""
+    from celerp.exchange.en16931 import exported
+
+    doc = _two_taxes_doc("0.10", "0.01", "0.00")
+    doc["line_items"][0]["taxes"].pop()
+    assert [(s.rate, s.tax) for s in exported(doc, "d1").tax_subtotals] == [(Decimal(5), Decimal("0.01"))]
 
 
 def test_export_refuses_a_file_its_own_checks_refuse():

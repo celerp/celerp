@@ -133,14 +133,18 @@ class Invoice:
     customization: str = CUSTOMIZATION  # BT-24
 
 
-def _vat(taxes, untaxed: str = "Z", line: int | None = None) -> tuple[str, Decimal, Decimal, Decimal]:
+def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
+         line: int | None = None) -> tuple[str, Decimal, Decimal, Decimal]:
     """A line's VAT group from its tax snapshots: category, rate, charged amount and the share of
     its amount the rate applies to (tax_share). Every charged tax counts, withholding aside: their
     rates and amounts add up into one group, as EN 16931 gives a line one VAT category and rate. A
     self-assessed tax is not charged, so a line with only such taxes has rate and amount 0 in its
     category; with no tax at all the category is ``untaxed`` at 0%. Charged taxes with a rate in
-    two categories or on two shares of the amount are no single group: _Unstated naming the
-    ``line`` (the shipping when None)."""
+    two categories or on two shares of the amount are no single group, and several taxes are one
+    rate only when their summed rate of ``taxable`` (its share, rounded by ``money``) is exactly
+    their summed amount, as the file would otherwise state a rate no tax charged (taxes rounded
+    one by one, or one compounding on another): _Unstated naming the ``line`` (the shipping when
+    None)."""
     from celerp.localization.taxcodes import tax_share
     from celerp.services.money import to_decimal
     from celerp.tax_regimes import charged, tax_entries
@@ -157,8 +161,11 @@ def _vat(taxes, untaxed: str = "Z", line: int | None = None) -> tuple[str, Decim
     if len(groups) > 1:
         raise _Unstated("err_shipping_taxes") if line is None else _Unstated("err_line_taxes", line=line)
     (category, share), = groups
-    return (category, sum((to_decimal(tx.get("rate") or 0) for tx in billed), ZERO),
-            sum((to_decimal(tx.get("amount") or 0) for tx in billed), ZERO), share)
+    rate = sum((to_decimal(tx.get("rate") or 0) for tx in billed), ZERO)
+    tax = sum((to_decimal(tx.get("amount") or 0) for tx in billed), ZERO)
+    if len(rated) > 1 and money(money(taxable * share) * rate / _HUNDRED) != tax:
+        raise _Unstated("err_shipping_rate") if line is None else _Unstated("err_line_rate", line=line)
+    return category, rate, tax, share
 
 
 def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -> Decimal:
@@ -182,7 +189,7 @@ def mixes_out_of_scope(invoice: Invoice) -> bool:
 def exported(doc: dict, doc_id: str) -> Invoice:
     """The EN 16931 invoice the document ``doc_id`` is sent as (from_document), or Unexportable
     naming it when EN 16931 cannot state it: a line or the shipping whose taxes are no single VAT
-    group, an out-of-scope group beside another (BR-O-11), or a breakdown that does not add up to
+    group or no single rate, an out-of-scope group beside another (BR-O-11), or a breakdown that does not add up to
     the document's tax (BR-CO-14), as a file our own import refuses is never sent."""
     try:
         invoice = from_document(doc)
@@ -229,7 +236,6 @@ def from_document(doc: dict) -> Invoice:
     shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
-        category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], line=n)
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
         net, taxable = amount, amount - share
         included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]
@@ -238,6 +244,7 @@ def from_document(doc: dict) -> Invoice:
             # charge on it, and its taxable share is the discounted gross less what they did charge.
             net = net_of_included(amount, included, currency)
             taxable -= sum((to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)), ZERO)
+        category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], taxable, money, line=n)
         parts = [(category, rate, tax, net, taxable)]
         if fraction != 1:
             taxed_net, taxed = money(net * fraction), money(taxable * fraction)
@@ -260,8 +267,8 @@ def from_document(doc: dict) -> Invoice:
         # Untaxed shipping is a Z 0% group, or joins the O group when every line is out of
         # scope, as an invoice with an O group has no other (BR-O-11).
         out_of_scope = bool(groups) and all(c == "O" for c, _ in groups)
-        category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed],
-                                            "O" if out_of_scope else "Z")
+        category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed], shipping,
+                                            money, "O" if out_of_scope else "Z")
         key = (category, rate)
         taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):

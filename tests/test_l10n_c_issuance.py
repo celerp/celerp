@@ -1083,6 +1083,49 @@ async def test_authority_receives_the_frozen_complete_invoice(client, session, z
     assert row.request_digest == hashlib.sha256(row.request.encode()).hexdigest()
 
 
+async def _no_single_vat_group(client, auth, loc: str) -> str:
+    """A draft EN 16931 cannot state: its line holds a tax on the whole amount beside one on half."""
+    found = await codes(client, auth, [code("VAT 12", 12), code("Half 7", 7, versions=[
+        {"rate": 7, "base_fraction": 0.5}])])
+    return await _draft(client, auth, loc, [line(100.0, found["VAT 12"]["id"], found["Half 7"]["id"])])
+
+
+async def test_module_serializing_the_invoice_needs_the_en16931_file(client, session, zz_modules, data_dir):
+    """zzPH serializes the EN 16931 file for its authority, so a document that file cannot state
+    is refused before a number is claimed, naming the line."""
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _no_single_vat_group(client, auth, loc)
+    detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "line_taxes")
+    assert detail["params"]["line"] == 1
+    assert (await get(client, auth, doc_id))["status"] == "draft" and not await _ops(session, doc_id)
+
+
+async def test_module_with_no_serializer_is_not_held_to_en16931(client, session, zz_modules, data_dir):
+    """zzES declares no invoice_serializer, so its authority format is not EN 16931: a document
+    that file cannot state is issued, and the operation freezes the document's own dates,
+    currency, lines, taxes and totals (``contents``) with no EN 16931 file. A document the file
+    can state carries both."""
+    auth, g, loc = await _setup(client, session, "zzES", secret=b"es-signing-key")
+    doc_id = await _no_single_vat_group(client, auth, loc)
+    plain = await _draft(client, auth, loc, [line(40.0, quantity=2)])
+    for issued in (doc_id, plain):
+        r = await post(client, auth, f"/docs/{issued}/finalize")
+        assert r.status_code == 200, r.text
+    held = await get(client, auth, doc_id)
+    frozen = json.loads((await _ops(session, doc_id))[0].request)
+    assert frozen["invoice"] is None and frozen["serialized"] == {}
+    contents = frozen["contents"]
+    assert (contents["currency"], contents["issue_date"][:10]) == (held["currency"], held["issue_date"][:10])
+    assert Decimal(str(contents["total"])) == Decimal(str(held["total"])) == Decimal("115.50")
+    assert Decimal(str(contents["tax"])) == Decimal("15.50")
+    (only,) = contents["line_items"]
+    assert (only["quantity"], Decimal(only["amount"])) == (1, Decimal("100.00"))
+    assert sorted((tx["rate"], Decimal(str(tx["amount"]))) for tx in only["taxes"]) == [
+        (7, Decimal("3.50")), (12, Decimal("12.00"))]
+    stated = json.loads((await _ops(session, plain))[0].request)
+    assert stated["invoice"] and Decimal(stated["contents"]["line_items"][0]["amount"]) == Decimal("80.00")
+
+
 async def test_statutory_loop_survives_a_failed_run(monkeypatch, caplog):
     """The background loop logs a failed run and waits 30 seconds before the next one."""
     from celerp.compliance import scheduler

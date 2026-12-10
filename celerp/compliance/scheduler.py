@@ -63,9 +63,10 @@ def _step(rows: list[Row], now: datetime) -> str | None:
 
 def _operation(first: Row) -> dict:
     """What a transport receives: the operation and, as ``document``, the submission frozen when
-    it opened. A document's is its legal facts with its number and type, the complete invoice
-    (``invoice``, the EN 16931 UBL file) and each file the module serializes it to
-    (``serialized``, base64 by profile); a return's is its type and period with the figures of
+    it opened. A document's is its legal facts with its number and type, its own dates, currency,
+    lines, taxes and totals (``contents``), the complete invoice (``invoice``, the EN 16931 UBL
+    file; None when the module declares no ``invoice_serializer`` and EN 16931 cannot state the
+    document) and each file the module serializes it to (``serialized``, base64 by profile); a return's is its type and period with the figures of
     the filing or amendment that opened it, ``amendment`` saying which."""
     return {"operation_id": first.operation_id, "idempotency_key": first.idempotency_key, "kind": first.kind,
             "number": first.number, "series": first.series, "company_id": str(first.company_id),
