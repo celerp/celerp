@@ -2742,7 +2742,7 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
         take = {fund: min(wants.get(fund, _Dec(0)), left) for fund, left in room.items()}
         spare = {fund: left - take[fund] for fund, left in room.items() if left > take[fund]}
         for fund, share in split_on_weights(spare, amounts[kind] - money_total(take.values()), currency):
-            take[fund] += share
+            take[fund] = money_total((take[fund], share))
         for fund, amount in sorted(take.items(), key=lambda kv: kv[0] or ""):
             on = {code: by[fund] for code, by in cells.items() if fund in by}
             for code, share in split_on_weights(on, amount, currency):
