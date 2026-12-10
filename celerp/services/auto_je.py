@@ -2827,9 +2827,9 @@ async def create_for_landed_capitalisation(
     relieves the item's full cost_total (base + landed), reconciles against the same account.
     Dated today in the company's timezone (entry_day). Where funds are on, each line's cost
     keeps the fund the line posted with: the clearing accounts give it up in that fund
-    (_clearing_lines) and that line's lots and expense take it on in the same fund. Only where
-    a fund could not give what its lines drew (_clearing_lines) are the debits shared over the
-    funds that gave it instead (_side_by_funds).
+    (_clearing_lines) and that line's lots and expense take it on in the same fund; what another
+    fund gave for a line (_clearing_lines) that line's debits take on in the fund that gave it
+    (_side_by_funds).
     """
     currency = await company_currency(session, company_id)
     credits = {n: {kind: round_money(amt or 0, currency) for kind, amt in kinds.items()}
@@ -2873,14 +2873,9 @@ async def create_for_landed_capitalisation(
             gave.setdefault(n, {})[source] = money_total((gave.setdefault(n, {}).get(source, _Dec(0)), line["credit"]))
         parts = {n: [(fund, amount, dict.fromkeys(named, 0)) for (fund, named), amount in
                      sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
-        own = {n: landed_debits([n]) for n in parts}
-        if all(all(to_decimal(line["debit"]) > 0 for line in own[n])
-               and money_total(line["debit"] for line in own[n]) == money_total(amount for _, amount, _ in parts[n])
-               for n in parts):
-            # Each line's lots and expense take on what that line drew, as its credits name it.
-            entries = [line for n in every if n in parts for line in _side_by_funds(own[n], parts[n], funds, currency)]
-        else:
-            entries = _side_by_funds(entries, [part for n in every if n in parts for part in parts[n]], funds, currency)
+        # Each line's lots and expense take on what that line drew, as its credits name it.
+        entries = [line for n in every if n in parts
+                   for line in _side_by_funds(landed_debits([n]), parts[n], funds, currency)]
     entries += [line for _, line in drawn]
     await _emit_auto_posted_je(
         session,

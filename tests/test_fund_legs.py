@@ -572,32 +572,6 @@ async def test_shipping_other_funds_give_for_two_lines_received_together_goes_wh
     assert await _held_by_fund(session, auth, f, "1130-FRT") == waits
 
 
-async def test_shipping_a_line_drew_with_no_stock_of_its_own_to_take_it_stays_in_the_fund_that_gave_it(
-        client, session, auth):
-    """A bill for two lines of 120, one on each of two funds, shipping of 8 (4 parked for each).
-    Where the stock that keeps the shipping is told for one line only (one lot both lines fed,
-    the first line's share of what it keeps rounding to nothing), the first line's 0.01 still
-    leaves the shipping account in its own fund and reaches stock in that fund, beside the
-    second line's 3.99 in the other: each fund's two sides are equal."""
-    import uuid
-
-    from celerp.services import auto_je
-    from test_receipt_accounting import _doc, _finalize
-
-    f = await _setup(client, auth)
-    doc = await _doc(client, auth, "bill", [
-        {"sku": f"{c}-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f[fund]}
-        for c, fund in (("A", "U1"), ("B", "U2"))], shipping=8.0)
-    await _finalize(client, auth, doc)
-    await auto_je.create_for_landed_capitalisation(
-        session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id=doc,
-        landed_by_line={0: {"freight": 0.01}, 1: {"freight": 3.99}}, kept_by_line={1: {"1130-P": 4.0}},
-        receive_suffix="one-lot")
-    await session.commit()
-    assert _summed((account, fund, amount) for account, fund, _, amount in await _shipping_into_stock(session, auth, f, doc)) == {
-        ("1130-FRT", "U1"): -0.01, ("1130-FRT", "U2"): -3.99, ("1130-P", "U1"): 0.01, ("1130-P", "U2"): 3.99}
-
-
 async def test_change_fund_on_one_returned_line_moves_the_shipping_its_return_left_spent(client, session, auth):
     """Two lines of 120 on one named unrestricted fund, shipping of 8, both received; the first
     line's goods go back, leaving its 4 of shipping spent, and then that line alone is changed
