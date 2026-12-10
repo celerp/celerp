@@ -36960,5 +36960,10 @@
     "tests/test_undo_receipt_moved_on.py::test_a_receipt_whose_value_the_books_hold_where_its_lot_never_stood_is_refused_whole": 0.3610201380215585,
     "tests/test_undo_receipt_moved_on.py::test_of_two_lots_one_bill_added_to_each_is_undone_off_its_own_account": 0.4175681392662227,
     "tests/test_undo_receipt_moved_on.py::test_receipts_before_and_after_a_move_of_their_lot_are_both_undone_off_where_it_stands": 0.4647896902170032,
-    "tests/test_undo_receipt_moved_on.py::test_undo_receipt_and_item_deleted_copy_is_translated_in_every_locale[docs.undo_receipt_books_unclear]": 0.054797302931547165
+    "tests/test_undo_receipt_moved_on.py::test_undo_receipt_and_item_deleted_copy_is_translated_in_every_locale[docs.undo_receipt_books_unclear]": 0.054797302931547165,
+    "tests/test_fund_legs.py::test_a_migrated_invoice_taxed_on_two_accounts_holds_all_its_tax_on_one_fund": 1.2093258840031922,
+    "tests/test_fund_legs.py::test_a_moved_lot_takes_its_own_lines_shipping_in_its_own_lines_fund": 0.5887605778407305,
+    "tests/test_fund_legs.py::test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund": 0.7937541562132537,
+    "tests/test_posting_roles_remap_matrix.py::test_landed_cost_the_sales_expensed_comes_back_by_what_each_lot_carried": 1.4792674388736486,
+    "tests/test_revenue_recognition.py::test_a_note_an_earlier_release_voided_is_restored_on_the_plan_without_its_old_credit": 0.5762937590479851
 }
