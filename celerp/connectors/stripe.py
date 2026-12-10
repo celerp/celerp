@@ -116,7 +116,9 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
       first), and only the rest is left to record by hand here (to_record);
     - neither (the books hold it): while a mark is live (its hand entry stays posted) the
       entry shows the newest live one reconciled, so a source posting after the mark is judged with what the
-      person recorded; otherwise it drops off (None)."""
+      person recorded, and holds what that mark's listing asked to be recorded (to_record), so the
+      entry is the same whether or not an earlier run listed the move here; otherwise it drops
+      off (None)."""
     from celerp.services.payments import from_stripe_amount
 
     tid, kind = str(move["id"]), str(move["type"])
@@ -138,6 +140,7 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
             return None
         shown = latest["entry"]
         was = {**was, "signature": shown["signature"], "label": shown["label"], "missing": latest["missing"],
+               "to_record": shown["to_record"],
                "recorded": int(mark["recorded"]) - int(latest["missing"]), "reconciled": True,
                "marked": True}
     if failed:

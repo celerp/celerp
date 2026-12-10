@@ -255,6 +255,31 @@ async def test_one_hand_entry_carries_one_mark_only(stripe_company, accounting_r
 
 
 @pytest.mark.parametrize("move", MOVES)
+async def test_a_reconciled_move_reads_the_same_and_marks_again_after_undo_wherever_the_books_go(
+        stripe_company, accounting_running, monkeypatch, move):
+    """A balance move shown reconciled from its mark is the same entry whether the last run
+    listed it here or the books came by a reconnect or a restore: it holds what the mark's
+    listing asked to be recorded, so its Undo and a new mark on the same hand entry both work."""
+    co = stripe_company
+    bank, listed = await _listed_topup(co, monkeypatch)
+    je = await _hand_entry(co, bank)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": listed["signature"]})
+    assert r.status_code == 200, r.text
+    await _move(co, move)
+    shown = await _entry(co)
+    assert shown["reconciled"] is True and set(listed) <= set(shown), sorted(set(listed) - set(shown))
+    assert (shown["to_record"], shown["missing"], shown["signature"]) == (
+        listed["to_record"], listed["missing"], listed["signature"])
+    r = await co.api.delete(URL, headers=co.headers)
+    assert r.status_code == 200, r.text
+    undone = r.json()["entry"]
+    assert undone["reconciled"] is False
+    r = await co.api.post(URL, headers=co.headers, json={"signature": undone["signature"]})
+    assert r.status_code == 200, r.text
+    assert [m["je_id"] for m in (await _stored(co))["marks"] if not m.get("undone")][-1:] == [je]
+
+
+@pytest.mark.parametrize("move", MOVES)
 async def test_a_payment_mark_moves_with_the_books_and_the_relay_is_not_asked_again(
         stripe_company, accounting_running, move):
     """A payment the relay refused for good that a person marked reconciled stays listed as
