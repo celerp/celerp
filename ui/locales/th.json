@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "แก้ไขแบบยื่นภาษีที่ยื่นแล้วโดยใช้ตัวเลขปัจจุบันและระบุเหตุผล โดยคงตัวเลขที่เคยยื่นไว้",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "จัดประเภทรายการที่ยังไม่จัดประเภทในแบบยื่นภาษีด้วยรหัสภาษี โดยไม่เปลี่ยนเอกสารต้นทาง",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "ตัดรายการที่ยังไม่จัดประเภทออกจากแบบยื่นภาษีพร้อมเหตุผล โดยไม่เปลี่ยนเอกสารต้นทาง",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "ยกเลิกการจัดประเภทหรือการตัดรายการออกก่อนที่แบบยื่นภาษีจะถูกยื่น",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "ยกเลิกการจัดประเภทหรือการตัดรายการออกจากแบบยื่นภาษี",
   "tool.import_einvoice_docs_import_einvoice_post": "นำเข้าไฟล์ใบกำกับภาษีอิเล็กทรอนิกส์ (UBL หรือ CII) จากผู้ขาย แล้วจัดเก็บในหมวด ได้รับ",
   "field.rtype": "แบบยื่นภาษี",
   "compliance.err_key_unreadable": "ไม่สามารถอ่านไฟล์คีย์ข้อมูลรับรองได้",

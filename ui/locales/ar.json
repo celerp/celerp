@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "تعديل إقرار ضريبي مقدّم باستخدام المبالغ الحالية وسبب التعديل، مع الاحتفاظ بالمبالغ التي سبق تقديمها.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "تصنيف بند غير مصنف في الإقرار الضريبي باستخدام رمز ضريبي؛ ولا يتغير المستند الأصلي.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "استبعاد بند غير مصنف من الإقرار الضريبي مع ذكر السبب؛ ولا يتغير المستند الأصلي.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "التراجع عن تصنيف بند في الإقرار أو استبعاده قبل تقديم الإقرار.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "التراجع عن تصنيف بند في الإقرار أو استبعاده.",
   "tool.import_einvoice_docs_import_einvoice_post": "استيراد ملف فاتورة إلكترونية أرسله مورّد (UBL أو CII) وحفظه ضمن «المستلمة».",
   "field.rtype": "الإقرار الضريبي",
   "compliance.err_key_unreadable": "تعذّرت قراءة ملف مفتاح بيانات الاعتماد",

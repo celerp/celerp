@@ -9719,7 +9719,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Amend a filed tax return with its current figures and a reason; the filed figures stay on record.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Classify an unclassified line of a tax return with a tax code; the document itself is not changed.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Leave an unclassified line out of a tax return, with the reason; the document itself is not changed.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Undo the classification or exclusion of a tax return line before the return is filed.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Undo the classification or exclusion of a tax return line.",
   "tool.import_einvoice_docs_import_einvoice_post": "Import an e-invoice file a supplier sent (UBL or CII) and file it under Received.",
   "field.rtype": "Tax return",
   "compliance.err_key_unreadable": "The credential key file could not be read",

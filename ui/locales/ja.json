@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "提出済みの税務申告書を現在の金額と理由を用いて修正します。以前の提出金額は保存されます。",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "未分類の申告書明細に税コードを割り当てます。元の書類は変更されません。",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "未分類の申告書明細を理由を付けて除外します。元の書類は変更されません。",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "申告書の提出前に明細の分類または除外を取り消します。",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "申告書の明細の分類または除外を取り消します。",
   "tool.import_einvoice_docs_import_einvoice_post": "仕入先から受信した電子請求書ファイル（UBL または CII）をインポートし、「受信済み」に保存します。",
   "field.rtype": "税務申告書",
   "compliance.err_key_unreadable": "認証情報の鍵ファイルを読み取れませんでした",

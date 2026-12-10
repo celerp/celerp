@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Retificar uma declaração apresentada com os valores atuais e um motivo; os valores apresentados anteriormente permanecem registrados.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Classificar uma linha não classificada da declaração com um código tributário; o documento original não é alterado.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Excluir uma linha não classificada da declaração informando o motivo; o documento original não é alterado.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Desfazer a classificação ou exclusão de uma linha antes da apresentação da declaração.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Desfazer a classificação ou exclusão de uma linha da declaração.",
   "tool.import_einvoice_docs_import_einvoice_post": "Importar um arquivo de fatura eletrônica enviado por um fornecedor (UBL ou CII) e arquivá-lo em \"Recebidos\".",
   "field.rtype": "Declaração fiscal",
   "compliance.err_key_unreadable": "Não foi possível ler o arquivo da chave de credencial",

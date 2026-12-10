@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Rectifier une déclaration déposée avec les montants actuels et un motif ; les montants précédemment déposés restent enregistrés.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Classer une ligne non classée d'une déclaration fiscale à l'aide d'un code fiscal ; le document d'origine reste inchangé.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Exclure d'une déclaration fiscale une ligne non classée, avec un motif ; le document d'origine reste inchangé.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Annuler le classement ou l'exclusion d'une ligne de déclaration avant le dépôt de celle-ci.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Annuler le classement ou l'exclusion d'une ligne de déclaration.",
   "tool.import_einvoice_docs_import_einvoice_post": "Importer un fichier de facture électronique reçu d'un fournisseur (UBL ou CII) et le classer dans « Reçus ».",
   "field.rtype": "Déclaration fiscale",
   "compliance.err_key_unreadable": "Impossible de lire le fichier de clé des identifiants d'accès",

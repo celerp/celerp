@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Eingereichte Steuererklärung mit den aktuellen Beträgen und einer Begründung berichtigen. Die ursprünglich eingereichten Beträge bleiben gespeichert.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Nicht klassifizierte Position einer Steuererklärung einem Steuercode zuordnen. Das zugrunde liegende Dokument bleibt unverändert.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Nicht klassifizierte Position mit einer Begründung aus der Steuererklärung ausschließen. Das zugrunde liegende Dokument bleibt unverändert.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Die Zuordnung oder den Ausschluss einer Steuererklärungsposition vor der Einreichung rückgängig machen.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Die Zuordnung oder den Ausschluss einer Steuererklärungsposition rückgängig machen.",
   "tool.import_einvoice_docs_import_einvoice_post": "Eine vom Lieferanten gesendete E-Rechnungsdatei (UBL oder CII) importieren und unter „Empfangen“ ablegen.",
   "field.rtype": "Steuererklärung",
   "compliance.err_key_unreadable": "Die Schlüsseldatei für den Berechtigungsnachweis konnte nicht gelesen werden",

@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Khai bổ sung tờ khai đã nộp bằng số liệu hiện tại và lý do; số liệu đã nộp trước đó vẫn được lưu.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Phân loại dòng chưa phân loại trên tờ khai bằng mã thuế; không thay đổi chứng từ gốc.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Loại trừ dòng chưa phân loại khỏi tờ khai kèm lý do; không thay đổi chứng từ gốc.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Hoàn tác việc phân loại hoặc loại trừ một dòng trước khi nộp tờ khai.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Hoàn tác việc phân loại hoặc loại trừ một dòng của tờ khai.",
   "tool.import_einvoice_docs_import_einvoice_post": "Nhập tệp hóa đơn điện tử do nhà cung cấp gửi (UBL hoặc CII) và lưu trong mục Đã nhận.",
   "field.rtype": "Tờ khai thuế",
   "compliance.err_key_unreadable": "Không thể đọc tệp khóa của thông tin xác thực",

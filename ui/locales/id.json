@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Betulkan laporan yang sudah disampaikan menggunakan angka terkini dan alasan; angka yang sebelumnya dilaporkan tetap tersimpan.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Klasifikasikan baris laporan yang belum diklasifikasikan menggunakan kode pajak; dokumen asal tidak diubah.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Kecualikan baris yang belum diklasifikasikan dari laporan pajak dengan alasan; dokumen asal tidak diubah.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Batalkan klasifikasi atau pengecualian suatu baris sebelum laporan disampaikan.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Batalkan klasifikasi atau pengecualian suatu baris laporan.",
   "tool.import_einvoice_docs_import_einvoice_post": "Impor berkas faktur elektronik yang dikirim pemasok (UBL atau CII) dan simpan di Diterima.",
   "field.rtype": "Laporan pajak",
   "compliance.err_key_unreadable": "Berkas kunci kredensial tidak dapat dibaca",

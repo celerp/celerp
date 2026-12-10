@@ -132,7 +132,7 @@ async def exclude(rtype: str, period: str, payload: Exclude, company_id=Depends(
     return await _mark(session, company_id, user, rtype, period, "exclude", payload, reason=payload.reason)
 
 
-@router.post(_RETURN + "/lines/unmark", openapi_extra=_CHANGE, summary="Undo the classification or exclusion of a tax return line before the return is filed.")
+@router.post(_RETURN + "/lines/unmark", openapi_extra=_CHANGE, summary="Undo the classification or exclusion of a tax return line.")
 async def unmark(rtype: str, period: str, payload: LineRef, company_id=Depends(get_current_company_id),
                  user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                  session: AsyncSession = Depends(get_session)) -> dict:

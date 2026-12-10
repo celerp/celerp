@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "Rettifica una dichiarazione già presentata con gli importi attuali e una motivazione; gli importi originariamente presentati restano registrati.",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "Classifica una riga non classificata della dichiarazione con un codice fiscale; il documento originale non viene modificato.",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Escludi dalla dichiarazione una riga non classificata, indicando il motivo; il documento originale non viene modificato.",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Annulla la classificazione o l'esclusione di una riga prima della presentazione della dichiarazione.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Annulla la classificazione o l'esclusione di una riga della dichiarazione.",
   "tool.import_einvoice_docs_import_einvoice_post": "Importa una fattura elettronica ricevuta da un fornitore (UBL o CII) e archiviala in «Ricevuti».",
   "field.rtype": "Dichiarazione fiscale",
   "compliance.err_key_unreadable": "Impossibile leggere il file della chiave delle credenziali",

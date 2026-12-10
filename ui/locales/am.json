@@ -9687,7 +9687,7 @@
   "tool.amend_tax_returns__rtype___period__amend_post": "የቀረበ የግብር መግለጫን በአሁኑ መጠኖችና በምክንያት አሻሽል፤ ቀድሞ የቀረቡት መጠኖች ተጠብቀው ይቀራሉ።",
   "tool.classify_tax_returns__rtype___period__lines_classify_post": "ያልተመደበ የመግለጫ ረድፍ በግብር ኮድ መድብ፤ ዋናው ሰነድ አይቀየርም።",
   "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "ያልተመደበ ረድፍን ምክንያት በመስጠት ከግብር መግለጫው አስወግድ፤ ዋናው ሰነድ አይቀየርም።",
-  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "መግለጫው ከመቅረቡ በፊት የረድፉን ምደባ ወይም ማስወገድ መልስ።",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "የመግለጫውን ረድፍ ምደባ ወይም ማስወገድ መልስ።",
   "tool.import_einvoice_docs_import_einvoice_post": "ከአቅራቢ የተላከ የኤሌክትሮኒክ ደረሰኝ ፋይል (UBL ወይም CII) አስገባ እና በ«የተቀበሉ» ስር አስቀምጥ።",
   "field.rtype": "የግብር መግለጫ",
   "compliance.err_key_unreadable": "የማረጋገጫ ቁልፍ ፋይል ማንበብ አልተቻለም",

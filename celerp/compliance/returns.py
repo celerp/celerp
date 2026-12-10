@@ -619,8 +619,7 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
                 "excluded": [], "unboxed": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
     gap = _unreconciled(figures)
     fileable = ret.end < today.isoformat() and not figures["unclassified"] and not gap and not ret.submitted
-    return {**base, **figures, "fileable": fileable, "unreconciled": gap,
-            "boxes": [{k: b[k] for k in ("box", "label", "base", "tax")} for b in figures["boxes"]]}
+    return {**base, **figures, "fileable": fileable, "unreconciled": gap, "boxes": _figures(figures)}
 
 
 async def read(session, company, rtype: str, period: str, box: str | None = None) -> dict:
@@ -658,6 +657,7 @@ def _module(rtype: str) -> dict:
 
 
 def _figures(figures: dict) -> list[dict]:
+    """The boxes as a return shows and records them: each box's summary, without its lines."""
     return [{k: b[k] for k in ("box", "label", "base", "tax")} for b in figures["boxes"]]
 
 
