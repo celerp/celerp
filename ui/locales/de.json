@@ -2466,7 +2466,7 @@
   "documents.intro_production_order": "Produktionsaufträge sind interne Aufträge zur Herstellung von Lagerbestand: Sie erstellen den Bedarf selbst, ohne Kundenbezug. Damit planen Sie die Produktion vor oder unabhängig von Verkäufen. Nach Abschluss erscheinen die Artikel auf der Seite Produktionsplanung des Fertigungsmoduls und können zu Arbeitsaufträgen werden.",
   "documents.invalid_returned_quantity": "Die Rückgabemenge für {id} ist keine gültige Zahl. Geben Sie eine Zahl größer als null ein.",
   "documents.is_reserved_on": "ist reserviert auf",
-  "documents.issue": "Ausgabe",
+  "documents.issue": "Ausstellen",
   "documents.keep_lines": "Zeilen beibehalten",
   "documents.line_item_not_found": "Celerp konnte diese Zeile nicht finden. Sie wurde möglicherweise gelöscht. Wählen Sie „Erneut versuchen“.",
   "documents.list_not_found": "Celerp konnte dieses Dokument nicht finden. Möglicherweise wurde es gelöscht. Zurück zu Angebote.",

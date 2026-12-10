@@ -2465,7 +2465,7 @@
   "documents.intro_production_order": "Lệnh sản xuất là lệnh nội bộ để tạo ra hàng tồn kho, với nhu cầu do bạn tự lập và không gắn với khách hàng. Dùng chúng để lên kế hoạch sản xuất trước hoặc độc lập với bán hàng. Khi hoàn tất, các mặt hàng sẽ xuất hiện tại trang Lập kế hoạch sản xuất của mô-đun Sản xuất và có thể chuyển thành lệnh công việc.",
   "documents.invalid_returned_quantity": "Số lượng trả lại của {id} không phải là số hợp lệ. Hãy nhập số lớn hơn 0.",
   "documents.is_reserved_on": "đã được đặt trước trên",
-  "documents.issue": "Vấn đề",
+  "documents.issue": "Phát hành",
   "documents.keep_lines": "Giữ các dòng",
   "documents.line_item_not_found": "Celerp không tìm thấy dòng này. Có thể nó đã bị xóa. Hãy chọn Thử lại.",
   "documents.list_not_found": "Celerp không tìm thấy chứng từ này. Có thể đã bị xóa. Quay lại Báo giá.",

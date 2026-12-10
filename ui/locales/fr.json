@@ -2466,7 +2466,7 @@
   "documents.intro_production_order": "Les ordres de production sont des commandes internes de fabrication de stock : une demande créée par vous-même, sans lien avec un client. Ils servent à planifier la production en amont ou indépendamment des ventes. Une fois finalisés, leurs articles figurent sur la page Planification de production du module Fabrication et peuvent devenir des ordres de travail.",
   "documents.invalid_returned_quantity": "La quantité retournée pour {id} n'est pas un nombre valide. Saisissez un nombre supérieur à zéro.",
   "documents.is_reserved_on": "est réservé sur",
-  "documents.issue": "Problème",
+  "documents.issue": "Émettre",
   "documents.keep_lines": "Conserver les lignes",
   "documents.line_item_not_found": "Celerp n'a pas trouvé cette ligne. Elle a peut-être été supprimée. Sélectionnez « Réessayer ».",
   "documents.list_not_found": "Celerp ne trouve pas ce document. Il a peut-être été supprimé. Retournez aux devis.",

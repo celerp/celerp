@@ -2465,7 +2465,7 @@
   "documents.intro_production_order": "製造指図書は在庫を製造するための社内指示であり、顧客に紐付かない独自の需要です。販売前の生産計画にも、販売とは無関係の生産計画にも使用できます。確定後の品目は製造モジュールの「生産計画」に表示され、作業指図に変換できます。",
   "documents.invalid_returned_quantity": "{id} の返品数量が有効な数値ではありません。0 より大きい数値を入力してください。",
   "documents.is_reserved_on": "は予約済みです",
-  "documents.issue": "問題",
+  "documents.issue": "発行",
   "documents.keep_lines": "行を保持",
   "documents.line_item_not_found": "Celerp でこの行が見つかりませんでした。削除された可能性があります。「再試行」を選んでください。",
   "documents.list_not_found": "Celerp はこの文書を見つけられませんでした。削除された可能性があります。「見積書」に戻ってください。",

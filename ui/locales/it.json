@@ -2466,7 +2466,7 @@
   "documents.intro_production_order": "Gli ordini di produzione sono ordini interni per produrre scorte, una richiesta creata da te e non collegata a un cliente. Servono a pianificare la produzione prima delle vendite o indipendentemente da esse. Quando sono finalizzati, gli articoli appaiono nella pagina Pianificazione della produzione del modulo Produzione e possono diventare ordini di lavoro.",
   "documents.invalid_returned_quantity": "La quantità resa per {id} non è un numero valido. Inserisci un numero maggiore di zero.",
   "documents.is_reserved_on": "è riservato su",
-  "documents.issue": "Problema",
+  "documents.issue": "Emetti",
   "documents.keep_lines": "Mantieni righe",
   "documents.line_item_not_found": "Celerp non ha trovato questa riga. Potrebbe essere stata eliminata. Seleziona Riprova.",
   "documents.list_not_found": "Celerp non trova questo documento. Potrebbe essere stato eliminato. Torna ai Preventivi.",

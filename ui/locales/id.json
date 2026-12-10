@@ -2465,7 +2465,7 @@
   "documents.intro_production_order": "Perintah produksi adalah perintah internal untuk menghasilkan stok, yaitu permintaan yang Anda buat sendiri dan tidak terkait pelanggan. Gunakan untuk merencanakan produksi sebelum penjualan atau secara terpisah. Setelah diselesaikan, barangnya akan muncul di halaman Perencanaan Produksi pada modul Manufaktur dan dapat dijadikan perintah kerja.",
   "documents.invalid_returned_quantity": "Jumlah retur untuk {id} bukan angka yang valid. Masukkan angka lebih dari nol.",
   "documents.is_reserved_on": "telah dipesan pada",
-  "documents.issue": "Pengeluaran",
+  "documents.issue": "Terbitkan",
   "documents.keep_lines": "Pertahankan baris",
   "documents.line_item_not_found": "Celerp tidak dapat menemukan baris ini. Mungkin sudah dihapus. Pilih Coba lagi.",
   "documents.list_not_found": "Celerp tidak menemukan dokumen ini. Mungkin telah dihapus. Kembali ke Penawaran.",
