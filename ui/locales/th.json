@@ -3735,6 +3735,7 @@
   "connectors.attention_import_as": "นำเข้าเป็น {number}",
   "connectors.attention_imported_as": "นำเข้าเป็น {number} แล้ว",
   "connectors.attention_awaits_issue": "ใบแจ้งหนี้นี้เข้ามาเป็นฉบับร่าง เพราะใบแจ้งหนี้ที่นี่ต้องออกภายใต้ภาระผูกพันต่อหน่วยงานภาษี เปิดเอกสารแล้วกดออกเอกสาร",
+  "connectors.sale_needs_owner": "บริษัทนี้ไม่มีเจ้าของสำหรับลงบัญชีการขายจาก {shop}",
   "connectors.attention_open_holder": "เปิด {holder}",
   "connectors.attention_reconciled_header": "กระทบยอดแล้ว ({n})",
   "connectors.fail_reasons_header": "สาเหตุที่การซิงก์ครั้งล่าสุดมีปัญหา",

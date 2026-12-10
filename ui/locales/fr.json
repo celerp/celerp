@@ -3735,6 +3735,7 @@
   "connectors.attention_import_as": "Importer sous {number}",
   "connectors.attention_imported_as": "Importée sous {number}.",
   "connectors.attention_awaits_issue": "Elle est arrivée en brouillon, car ici les factures sont émises dans le cadre d'une obligation envers l'administration fiscale. Ouvrez-la et utilisez Émettre.",
+  "connectors.sale_needs_owner": "Cette société n'a pas de propriétaire pour comptabiliser la vente {shop}.",
   "connectors.attention_open_holder": "Ouvrir {holder}",
   "connectors.attention_reconciled_header": "Rapprochées ({n})",
   "connectors.fail_reasons_header": "Pourquoi la dernière synchronisation a rencontré des problèmes",

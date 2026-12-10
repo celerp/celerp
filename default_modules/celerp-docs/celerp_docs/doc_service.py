@@ -113,6 +113,7 @@ async def _owner_actor(session, cid, shop: str):
 
     from sqlalchemy import select
 
+    from celerp.accounting_roles import Refused
     from celerp.models.accounting import UserCompany
 
     owner_id = (await session.execute(
@@ -122,7 +123,7 @@ async def _owner_actor(session, cid, shop: str):
         ).order_by(UserCompany.id).limit(1)
     )).scalar_one_or_none()
     if owner_id is None:
-        raise ValueError(f"Company has no owner available to post the {shop} sale")
+        raise Refused("connectors.sale_needs_owner", shop=shop)
     return SimpleNamespace(id=owner_id)
 
 
