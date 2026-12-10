@@ -120,6 +120,8 @@ class Document:
     status: str = "Awaiting Payment"
     reference: str = ""
     paid: Decimal = ZERO
+    owed: Decimal = ZERO            # base: what the document put on receivables or payables, less its payments
+    received: Decimal = ZERO        # of paid, the part its payments brought (the rest a credit note or allocation)
 
     @property
     def total(self) -> Decimal:
@@ -223,19 +225,28 @@ class Books:
                                      -sign * ln.tax, ln.region, ln.project))
         party = "610" if doc.sales else "800"
         lines.append(Posting(party, -sum((p.amount for p in lines), ZERO), doc.number, sign * doc.total))
+        doc.owed = sign * lines[-1].amount
         source = {"Sales invoice": "Receivable Invoice", "Sales credit note": "Receivable Credit Note",
                   "Bill": "Payable Invoice", "Bill credit note": "Payable Credit Note"}[doc.kind]
         self.post(doc.issued, source, lines, reference=doc.reference, contact=doc.contact, currency=doc.currency,
                   invoice=doc.number)
 
     def pay(self, doc: Document, amount: Decimal, on: date, bank: str, extra: Decimal = ZERO) -> None:
-        """A receipt or payment of `amount` on `doc`, plus `extra` paid over, in the document's currency."""
+        """A receipt or payment of `amount` on `doc`, plus `extra` paid over, in the document's currency.
+        Each clears its amount at the document's rate. The one that settles a foreign document
+        clears what is left of what the document posted, less the part a credit note settled, as
+        Xero does: nothing stays on receivables or payables, the difference is a currency gain."""
         doc.paid += amount
+        doc.received += amount
         doc.status = "Paid" if doc.paid == doc.total else "Awaiting Payment"
         sign = 1 if doc.sales else -1
         party = "610" if doc.sales else "800"
+        clears = to_base(amount, doc.currency, doc.issued)
+        if doc.status == "Paid" and doc.currency != BASE:
+            clears = doc.owed - to_base(doc.total - doc.received, doc.currency, doc.issued)
+        doc.owed -= clears
         postings = [Posting(bank, sign * to_base(amount, doc.currency, on), doc.number, sign * amount),
-                    Posting(party, -sign * to_base(amount, doc.currency, doc.issued), doc.number, -sign * amount)]
+                    Posting(party, -sign * clears, doc.number, -sign * amount)]
         gain = -sum((p.amount for p in postings), ZERO)
         if gain:
             postings.append(Posting("499", gain, "Currency gain"))

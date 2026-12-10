@@ -561,9 +561,11 @@ def _journal(book: Book, key: str, on: date, source: str, lines: list[GLLine], *
     return journal
 
 
-def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> None:
+def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> dict[str, Decimal]:
     """Each posted invoice, bill and credit note posts as Xero posts it: every line's net and tax
-    at the document's rate, the customer or supplier line their sum."""
+    at the document's rate, the customer or supplier line their sum. Returns that sum by the
+    document's key: what it put on receivables or payables, for its payments to clear."""
+    posted = {}
     for doc, row in docs.values():
         if doc.status != "posted":
             continue
@@ -575,12 +577,50 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> No
             lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.base(tax.amount, doc.currency, book.base),
                              None, ln.description, ln.tracking) for tax in ln.taxes if tax.amount]
         foreign = sign * doc.total if book.is_foreign(doc.currency) else None
-        lines.append(GLLine(book.party_account(doc.doc_type), -sum((ln.amount for ln in lines), ZERO), foreign,
-                            doc.number))
+        posted[doc.key] = -sign * sum((ln.amount for ln in lines), ZERO)
+        lines.append(GLLine(book.party_account(doc.doc_type), sign * posted[doc.key], foreign, doc.number))
         journal = _journal(book, f"J:{doc.file}:{row.id('CreditNoteID' if doc.file == 'CreditNotes' else 'InvoiceID')}",
                            doc.date, DOCUMENT_SOURCES[doc.source_type], lines, reference=doc.reference,
                            invoice=doc.number, contact=doc.contact, currency=doc.currency)
         journal.document = doc.key
+    return posted
+
+
+def _paid(docs: dict[str, tuple[Document, _Row]], row: _Row, field: str) -> tuple[Document, _Row]:
+    """The invoice, bill or credit note a payment names, with its record. One the read lacks is
+    refused naming the payment, never dropped with its money."""
+    paid = docs.get(row.child(field).text(f"{field}ID"))
+    if paid is None:
+        raise row.fail(field)
+    return paid
+
+
+def _settling(book: Book, snapshot: dict, docs: dict[str, tuple[Document, _Row]],
+              posted: dict[str, Decimal]) -> dict[int, Decimal]:
+    """What the last payment of each settled foreign document clears, by the payment's place in
+    Xero's list. Every payment converts at the document's rate and rounds on its own, so together
+    they can come to a little more or less than the document posted. Xero leaves nothing behind:
+    the payment that settles the document clears what is left of it, less any part a credit note
+    settled, and the difference to the bank is a realised currency gain or loss."""
+    paid: dict[str, list[tuple[date, int, Decimal]]] = defaultdict(list)
+    records = {}
+    for row in _Records(snapshot, "Payments"):
+        field = next((f for f in ("Invoice", "CreditNote") if row.get(f) is not None), None)
+        if field is None or row.text("Status") == "DELETED":
+            continue
+        doc, record = _paid(docs, row, field)
+        if doc.status == "posted" and not doc.amount_due and book.is_foreign(doc.currency):
+            paid[doc.key].append((row.date("Date"), row.index, row.amount("Amount")))
+            records[doc.key] = doc, record
+    last = {}
+    for key, parts in paid.items():
+        doc, record = records[key]
+        *earlier, (_, index, _) = sorted(parts)
+        credited = doc.total - sum(amount for _, _, amount in parts)
+        if credited >= 0:
+            last[index] = posted[key] - sum(record.base(amount, doc.currency, book.base)
+                                            for amount in (credited, *(part[2] for part in earlier)))
+    return last
 
 
 def _credit(book: Book, credits: dict[str, _Credit], row: _Row, field: str) -> _Credit | None:
@@ -613,14 +653,16 @@ def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> tuple[date,
     return row.date("Date"), party, _code(accounts, row.child("Account")), -sign * amount
 
 
-def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
-                      docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> dict[str, Decimal]:
+def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs: dict[str, tuple[Document, _Row]],
+                      posted: dict[str, Decimal], credits: dict[str, _Credit]) -> dict[str, Decimal]:
     """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
     prepayment: the bank line at the payment's rate, the customer or supplier line at the
-    record's, the difference a realised currency gain or loss. A refund of an overpayment or
-    prepayment is read as _credit says, and one of an invoice, bill or credit note the read lacks
-    is refused naming the payment. Returns what was refunded of each credit note, by its key,
-    and what the refunds left to the trial balance move there (_left_refund)."""
+    record's (the payment that settles a document clears what is left of it, _settling), the
+    difference a realised currency gain or loss. A refund of an overpayment or prepayment is read
+    as _credit says, and a payment of a document the read lacks is refused (_paid). Returns what
+    was refunded of each credit note, by its key, and what the refunds left to the trial balance
+    move there (_left_refund)."""
+    settling = _settling(book, snapshot, docs, posted)
     refunds: dict[str, Decimal] = {}
     left: list[tuple[date, str, str, Decimal]] = []
     for row in _Records(snapshot, "Payments"):
@@ -639,9 +681,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
                                                         credit.row.text("Reference"))
             party, record, kind = book.party_account("invoice" if sales else "bill"), credit.row, f"{field} Refund"
         else:
-            doc, record = docs.get(row.child(field).text(f"{field}ID"), (None, None))
-            if doc is None:
-                raise row.fail(field)  # paid to a document the read missed: never dropped with its money
+            doc, record = _paid(docs, row, field)
             if doc.status != "posted":
                 continue
             sales, refund, currency, contact, number = (doc.sales, doc.doc_type in ("credit_note", "debit_note"),
@@ -652,10 +692,10 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
         bank = _code(accounts, row.child("Account"))
         foreign = book.is_foreign(currency)
         same = bank in book.accounts and book.accounts[bank].currency == currency
+        clears = settling[row.index] if doc and row.index in settling else record.base(amount, currency, book.base)
         lines = [GLLine(bank, sign * row.base(amount, currency, book.base), sign * amount if foreign and same else None,
                         number),
-                 GLLine(party, -sign * record.base(amount, currency, book.base), -sign * amount if foreign else None,
-                        number)]
+                 GLLine(party, -sign * clears, -sign * amount if foreign else None, number)]
         gain = -sum((ln.amount for ln in lines), ZERO)
         if gain:
             lines.append(GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain"))
@@ -1047,9 +1087,9 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     contacts = _contacts(book, snapshot)
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)
-    _document_journals(book, docs)
+    posted = _document_journals(book, docs)
     credits = _credits(book, snapshot, contacts)
-    refunds, left = _payment_journals(book, snapshot, accounts, docs, credits)
+    refunds, left = _payment_journals(book, snapshot, accounts, docs, posted, credits)
     _allocations(book, docs, refunds)
     for resource in REFUSABLE:
         if RECORD_NAMES[resource] not in book.unreadable:
