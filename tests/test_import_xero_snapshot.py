@@ -2183,6 +2183,28 @@ def test_xero_revaluation_is_adjusted_beside_a_currency_loss_no_record_explains(
     assert _differences(book)[on] == {"090": -loss, "499": loss}
 
 
+def test_xero_revaluation_carried_by_two_gains_accounts_leaves_only_the_gain_beyond_it(tmp_path, monkeypatch):
+    """A year end whose revaluation gain on the customers' balances is carried partly by
+    Unrealised Currency Gains and partly by Realised Currency Gains, which also holds a gain
+    against a bank account that no record explains: each gains account carries its part of the
+    revaluation, in order of code and no more than is left of it, so the adjustment balances
+    and only the gain beyond the revaluation is left for review."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    unrealised = _unrealised_gains_account(monkeypatch)
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    first, second, beyond = Decimal("7.00"), Decimal("5.40"), Decimal("4.00")
+    books.post(on, "Currency Revaluation", [build.Posting("610", first, "Unrealised currency gain"),
+                                            build.Posting(unrealised, -first, "Unrealised currency gain")])
+    books.post(on, "Currency Revaluation", [build.Posting("610", second, "Currency gain"),
+                                            build.Posting("499", -second, "Currency gain")])
+    books.post(on, "Gain", [build.Posting("090", beyond, "gain"), build.Posting("499", -beyond, "gain")])
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert book.unexplained == {on: {"499": -beyond}}
+    assert _adjustments(book).get(on) == [(unrealised, -first), ("499", -second), ("610", first + second)]
+    assert _differences(book)[on] == {"090": beyond, "499": -beyond}
+
+
 def test_xero_record_missed_beside_a_currency_loss_no_record_explains_is_refused(tmp_path, monkeypatch):
     """The realised loss carries nothing against a receivable that rose: with no unrealised gain
     that day, a customer's refund the read missed is refused naming the receivable account,

@@ -33596,5 +33596,6 @@
     "tests/test_import_xero_fx_settlement.py::test_xero_fixture_settling_payment_books_what_xero_books": 0.027888430980965495,
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_invoice_paid_in_two_halves_leaves_nothing_on_receivables": 0.005007289117202163,
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_payment_split_in_two_changes_nothing_but_the_payment": 0.3954856910277158,
-    "tests/test_import_xero_snapshot.py::test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own": 66.36004000273533
+    "tests/test_import_xero_snapshot.py::test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own": 66.36004000273533,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_carried_by_two_gains_accounts_leaves_only_the_gain_beyond_it": 0.13698243093676865
 }
