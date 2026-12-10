@@ -9922,7 +9922,9 @@
   "tax_return.no_box_hint": "The tax on these lines was booked to the tax accounts, but their tax code reaches no box of this return, so the return cannot be filed until each is put right.",
   "tax_return.no_box_title": "Lines in no box",
   "tax_return.no_box_step_unmark": "Unmark the line, then classify it with a tax code that has a box of this return, then file again.",
+  "tax_return.no_box_step_unmark_amend": "Unmark the line, then classify it with a tax code that has a box of this return, then Amend with the reason.",
   "tax_return.no_box_step_credit": "Credit the document with a credit memo dated from {start} to {end}, issue it again with a tax code that has a box of this return, then file again.",
+  "tax_return.no_box_step_credit_amend": "Credit the document with a credit memo dated from {start} to {end}, issue it again with a tax code that has a box of this return, then Amend with the reason.",
   "tax_return.err_no_box": "The tax on {refs} reaches no box of this return. {step}",
   "tax_return.line_document_tax": "Document tax"
 }

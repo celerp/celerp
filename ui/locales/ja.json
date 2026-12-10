@@ -9922,7 +9922,9 @@
   "tax_return.no_box_hint": "これらの明細の税額は税勘定に計上されていますが、税コードがこの申告のどのボックスにも当たりません。すべて直すまで申告できません。",
   "tax_return.no_box_title": "どのボックスにも当たらない明細",
   "tax_return.no_box_step_unmark": "その明細の設定を解除し、この申告にボックスがある税コードで分類してから、もう一度申告してください。",
+  "tax_return.no_box_step_unmark_amend": "その明細の設定を解除し、この申告にボックスがある税コードで分類してから、理由を入力して 修正申告 を押してください。",
   "tax_return.no_box_step_credit": "その書類に {start} から {end} までの日付でクレジットメモを発行し、この申告にボックスがある税コードで発行し直してから、もう一度申告してください。",
+  "tax_return.no_box_step_credit_amend": "その書類に {start} から {end} までの日付でクレジットメモを発行し、この申告にボックスがある税コードで発行し直してから、理由を入力して 修正申告 を押してください。",
   "tax_return.err_no_box": "{refs} の税額はこの申告のどのボックスにも当たりません。{step}",
   "tax_return.line_document_tax": "書類の税"
 }

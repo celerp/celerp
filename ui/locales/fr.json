@@ -9922,7 +9922,9 @@
   "tax_return.no_box_hint": "La taxe de ces lignes a été comptabilisée sur les comptes de taxe, mais leur code de taxe n'atteint aucune case de cette déclaration : elle ne peut pas être déposée tant que chaque ligne n'est pas corrigée.",
   "tax_return.no_box_title": "Lignes hors de toute case",
   "tax_return.no_box_step_unmark": "Retirez le marquage de la ligne, classez-la avec un code de taxe qui a une case dans cette déclaration, puis déposez de nouveau.",
+  "tax_return.no_box_step_unmark_amend": "Retirez le marquage de la ligne, classez-la avec un code de taxe qui a une case dans cette déclaration, puis cliquez sur Rectifier en indiquant le motif.",
   "tax_return.no_box_step_credit": "Établissez pour le document un avoir daté du {start} au {end}, émettez-le de nouveau avec un code de taxe qui a une case dans cette déclaration, puis déposez de nouveau.",
+  "tax_return.no_box_step_credit_amend": "Établissez pour le document un avoir daté du {start} au {end}, émettez-le de nouveau avec un code de taxe qui a une case dans cette déclaration, puis cliquez sur Rectifier en indiquant le motif.",
   "tax_return.err_no_box": "La taxe de {refs} n'atteint aucune case de cette déclaration. {step}",
   "tax_return.line_document_tax": "Taxe du document"
 }

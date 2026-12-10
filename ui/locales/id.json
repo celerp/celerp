@@ -9922,7 +9922,9 @@
   "tax_return.no_box_hint": "Pajak pada baris-baris ini sudah dibukukan ke akun pajak, tetapi kode pajaknya tidak mencapai kolom mana pun di laporan ini, sehingga laporan tidak dapat dilaporkan sampai setiap baris diperbaiki.",
   "tax_return.no_box_title": "Baris tanpa kolom",
   "tax_return.no_box_step_unmark": "Hapus tanda pada baris tersebut, klasifikasikan dengan kode pajak yang memiliki kolom di laporan ini, lalu laporkan lagi.",
+  "tax_return.no_box_step_unmark_amend": "Hapus tanda pada baris tersebut, klasifikasikan dengan kode pajak yang memiliki kolom di laporan ini, lalu pilih Buat pembetulan dengan alasannya.",
   "tax_return.no_box_step_credit": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end}, terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu laporkan lagi.",
+  "tax_return.no_box_step_credit_amend": "Terbitkan nota kredit untuk dokumen tersebut dengan tanggal dari {start} sampai {end}, terbitkan lagi dengan kode pajak yang memiliki kolom di laporan ini, lalu pilih Buat pembetulan dengan alasannya.",
   "tax_return.err_no_box": "Pajak pada {refs} tidak mencapai kolom mana pun di laporan ini. {step}",
   "tax_return.line_document_tax": "Pajak dokumen"
 }

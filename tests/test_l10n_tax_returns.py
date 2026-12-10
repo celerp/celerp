@@ -840,9 +840,19 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     assert r.status_code == 200, r.text
     ret = await _prepare(client, auth, "2550Q", per)
     assert [(row["ref_id"], row["step"]) for row in ret["unboxed"]] == [("After filing", "unmark")]
-    assert "then Amend with the reason" in (await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")).text
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert "then Amend with the reason" in page.text
     r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
-    assert r.status_code == 409 and "tax_return.no_box_step_unmark" in r.text, r.text
+    assert r.status_code == 409, r.text
+    # A filed return cannot be filed again (err_overlap), so the step ends in Amend, in the
+    # refusal and beside the line on the page.
+    [step] = [also["params"]["step"] for also in r.json()["detail"]["also"]]
+    assert step["message_key"] == "tax_return.no_box_step_unmark_amend", step
+    assert step["message"].endswith("then Amend with the reason.") and "file again" not in step["message"], step
+    listed = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0]
+    assert step["message"] in listed and "file again" not in listed, listed
+    again = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert again.status_code == 409 and "tax_return.err_overlap" in again.text, again.text
 
     # The no-box refusal names Unmark: it works on a mark made after the filing.
     r = await marked("unmark", late, ret["digest"])

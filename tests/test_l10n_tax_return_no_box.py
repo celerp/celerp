@@ -7,6 +7,7 @@ listed, a credit note is never listed against the tax it reverses, and what is l
 credit stays on the document that holds it."""
 import uuid
 
+import pytest
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401
 from tax_money_support import code, codes, line, ok, post
@@ -193,3 +194,16 @@ async def test_unreconciled_refusal_states_its_figures_as_money(client, session,
     r = await _file(client, auth, "2550Q", per, ret["digest"])
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_unreconciled", r.text
     assert r.json()["detail"]["params"] == {"boxes": "$0.00", "ledger": "$12.00"}, r.text
+
+
+@pytest.mark.parametrize("status", [None, "prepared", "rejected", "filed", "amended"])
+@pytest.mark.parametrize("step", ["credit", "unmark"])
+def test_no_box_step_ends_in_the_action_the_return_can_take(status, step):
+    """A submitted return is amended, never filed again (err_overlap), so its step ends in Amend."""
+    from celerp.compliance import returns
+
+    ret = returns.Return("2550Q", "2026-Q3", "2026-07-01", "2026-09-30", [], {}, {"status": status}, "USD", None)
+    answer = returns._no_box(ret, ["INV-1"], step)["params"]["step"]
+    submitted = status in ("filed", "amended")
+    assert answer["message_key"] == f"tax_return.no_box_step_{step}" + ("_amend" if submitted else "")
+    assert answer["message"].endswith("then Amend with the reason." if submitted else "then file again."), answer

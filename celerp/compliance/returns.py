@@ -57,8 +57,10 @@ _SUBMITTED = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
 _GAP_PARTS = ("boxes", "excluded", "settled")
 _INTERNAL = ("roles", "posted")
-# The way out of tax in no box (_compute ``unboxed``), by what put it there.
-_NO_BOX_STEPS = {"credit": "tax_return.no_box_step_credit", "unmark": "tax_return.no_box_step_unmark"}
+# The way out of tax in no box (_compute ``unboxed``), by what put it there: the step that ends
+# in filing, then the one a submitted return takes (it is amended, never filed again).
+_NO_BOX_STEPS = {"credit": ("tax_return.no_box_step_credit", "tax_return.no_box_step_credit_amend"),
+                 "unmark": ("tax_return.no_box_step_unmark", "tax_return.no_box_step_unmark_amend")}
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 
@@ -570,7 +572,7 @@ def _unreconciled(figures: dict) -> dict | None:
 def _no_box(ret: Return, refs: list[str], step: str) -> dict:
     """The refusal naming records whose tax reaches no box, with the step that takes it off."""
     return catalog_refusal("tax_return.err_no_box", refs=", ".join(dict.fromkeys(refs)),
-                           step=catalog_refusal(_NO_BOX_STEPS[step], start=ret.start, end=ret.end))
+                           step=catalog_refusal(_NO_BOX_STEPS[step][ret.submitted], start=ret.start, end=ret.end))
 
 
 def _refuse_unfileable(ret: Return, figures: dict) -> None:
