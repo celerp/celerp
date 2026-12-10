@@ -2601,8 +2601,6 @@ def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Collec
         return {**line, **amount, "source_lines": [n for n in of_fund if n in behind] or of_fund,
                 **({"fund_id": fund} if fund else {})}
 
-    if len(parts) == 1:
-        return [carried(line, *parts[0][::2]) for line in lines]
     side = "debit" if any(line.get("debit") for line in lines) else "credit"
     weights = {i: to_decimal(line[side]) for i, line in enumerate(lines) if line.get(side)}
     out, taken = [], _Dec(0)
