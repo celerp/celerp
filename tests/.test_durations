@@ -33597,5 +33597,9 @@
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_invoice_paid_in_two_halves_leaves_nothing_on_receivables": 0.005007289117202163,
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_payment_split_in_two_changes_nothing_but_the_payment": 0.3954856910277158,
     "tests/test_import_xero_snapshot.py::test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own": 66.36004000273533,
-    "tests/test_import_xero_snapshot.py::test_xero_revaluation_carried_by_two_gains_accounts_leaves_only_the_gain_beyond_it": 0.13698243093676865
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_carried_by_two_gains_accounts_leaves_only_the_gain_beyond_it": 0.13698243093676865,
+    "tests/test_import_xero_fx_settlement.py::test_xero_fixture_allocation_books_what_xero_books": 0.027877491898834705,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_credit_note_allocated_at_another_rate_leaves_nothing_on_receivables": 0.008320673136040568,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_prepayment_allocated_at_another_rate_imports_beside_an_open_invoice": 0.004362859996035695,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_prepayment_allocated_at_another_rate_leaves_nothing_on_receivables": 0.00417332979850471
 }
