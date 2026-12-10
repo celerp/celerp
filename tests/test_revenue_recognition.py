@@ -524,6 +524,45 @@ async def test_restoring_a_voided_credit_note_on_a_scheduled_line_credits_the_sc
 
 
 
+async def _roll(client, auth, date_to: str) -> dict:
+    r = await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
+                         params={"date_from": "2026-01-01", "date_to": date_to})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_voided_credit_note_leaves_the_schedule_holding_what_deferred_revenue_holds(
+        client, session, auth, monkeypatch):
+    """A 900 plan over three months, January recognized, then a 100 credit note on the line in
+    February: the schedule and Deferred revenue both hold 490. Voiding the note takes its
+    entry off the books, so Deferred revenue holds 590 again, and the schedule plans 590 with
+    it. The runs posted while the note stands void recognize all of it: Deferred revenue ends
+    at zero with the 900 the invoice sold on the revenue account."""
+    _freeze(monkeypatch, "2026-01-05")
+    plan = await _deferred_item(client, auth)
+    doc = await _invoice(client, auth, [_service(plan, 900)])
+    [schedule] = await _schedules(session, auth, doc)
+    deferred = schedule["deferred_account"]
+    _freeze(monkeypatch, "2026-02-10")
+    assert (await _post_month(client, auth, "2026-01")).status_code == 200
+    note = await _draft(client, auth, "credit_note",
+                        [_line(plan, "Annual plan", 100, source_line_id=schedule["line_id"])], original_doc_id=doc)
+    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    roll = await _roll(client, auth, "2026-02-28")
+    assert (roll["closing"], roll["liability"]) == (490.0, 490.0)
+    assert (await _post(client, auth, f"/docs/{note}/void", {"reason": "Issued in error"})).status_code == 200
+    assert -await _net(session, auth, deferred, prefix="je:") == 590.0
+    roll = await _roll(client, auth, "2026-02-28")
+    assert (roll["closing"], roll["liability"]) == (590.0, 590.0)
+    _freeze(monkeypatch, "2026-04-02")
+    for month in ("2026-02", "2026-03"):
+        assert (await _post_month(client, auth, month)).status_code == 200
+    assert await _net(session, auth, deferred, prefix="je:") == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -900.0
+    roll = await _roll(client, auth, "2026-03-31")
+    assert (roll["closing"], roll["liability"]) == (0.0, 0.0)
+
+
 async def test_unlinked_credit_note_takes_its_share_of_a_scheduled_line(client, session, auth, monkeypatch):
     """A note linked to no line spreads over the invoice's lines by what each sold: the
     scheduled line's share comes off Deferred revenue, and the January run left outstanding
