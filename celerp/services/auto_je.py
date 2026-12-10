@@ -3090,7 +3090,7 @@ async def create_for_receipt_undone(
     for code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
         if isinstance(target, AccountRole) and target not in acc:
-            booked_on = await booked_role_weights(session, company_id, standing, target)
+            booked_on = await booked_role_weights(session, company_id, entry_lines(standing), target)
             acc[target] = next(iter(booked_on)) if len(booked_on) == 1 else await resolve(session, company_id, target)
         account = acc[target] if isinstance(target, AccountRole) else target[0] if isinstance(target, tuple) else target
         # Only a line the bill books as lot value left the goods on the lot's account.
@@ -3871,20 +3871,34 @@ def _cogs_lines(settings: dict, cogs: Mapping[str, _Dec], by_account: dict[str, 
     return lines
 
 
-async def booked_role_weights(session, company_id, rows, role: AccountRole) -> dict[str, _Dec]:
-    """Rule V: the accounts the posted entries ``rows`` booked ``role`` on, each weighted by what
-    they hold there (debit less credit, where that is above nothing), so an amount that trues up
-    or takes back what they booked goes where they put it, never where the role maps to now.
-    Only when none of them booked the role (nothing posted to copy) is it today's mapping."""
-    settings = await current_settings(session, company_id)
-    booked: dict[str, _Dec] = {}
-    for row in rows:
-        for e in (row.state or {}).get("entries") or []:
-            if line_has_role(settings, e, role):
-                code = e["account"]
-                booked[code] = money_total((booked.get(code, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
-    booked = {code: v for code, v in sorted(booked.items()) if v > 0}
-    return booked or {await resolve(session, company_id, role): _Dec(1)}
+def entry_lines(rows) -> list[dict]:
+    """Every line of the entries ``rows``."""
+    return [e for row in rows for e in (row.state or {}).get("entries") or []]
+
+
+def _standing_on(settings: dict, lines, role: AccountRole) -> dict[str, _Dec]:
+    """What ``lines`` leave standing for ``role`` per account (debit less credit, where that is
+    above nothing); once they stand at nothing, what they booked there (their debits), so a
+    later amount still finds the accounts they used. Empty when they never booked the role."""
+    net: dict[str, _Dec] = {}
+    gross: dict[str, _Dec] = {}
+    for e in lines:
+        if line_has_role(settings, e, role):
+            code = e["account"]
+            net[code] = money_total((net.get(code, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
+            gross[code] = money_total((gross.get(code, _Dec(0)), to_decimal(e.get("debit") or 0)))
+    return ({code: v for code, v in sorted(net.items()) if v > 0}
+            or {code: v for code, v in sorted(gross.items()) if v > 0})
+
+
+async def booked_role_weights(session, company_id, lines, role: AccountRole) -> dict[str, _Dec]:
+    """Rule V: the accounts the posted ``lines`` booked ``role`` on, each weighted by what stands
+    there now (_standing_on: what they booked less what was taken back since), so an amount that
+    trues up or takes back what they booked goes where they put it, never where the role maps to
+    now, and take backs in any pieces empty each account exactly. Only when none of them booked
+    the role (nothing posted to copy) is it today's mapping."""
+    standing = _standing_on(await current_settings(session, company_id), lines, role)
+    return standing or {await resolve(session, company_id, role): _Dec(1)}
 
 
 def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str) -> list[tuple[str, _Dec]]:
@@ -3898,17 +3912,56 @@ def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str) -> list
     return [(code, sign * share) for code, share in zip(weights, shares)]
 
 
-async def docs_posted_entries(session, company_id, doc_ids) -> list[Projection]:
-    """The posted automatic entries of every document of ``doc_ids``."""
-    return [row for doc_id in sorted(set(doc_ids)) for row in await _doc_auto_jes(session, company_id, doc_id, posted=True)]
+_COGS_TAKEN = "cogs_taken"  # entry metadata: what it moved on other documents' cost of sales, {doc: {account: debit}}
+
+
+async def cogs_legs(session, company_id, doc_ids) -> list[dict]:
+    """The posted lines that carry the cost of sales of the documents ``doc_ids``, wherever they
+    were posted (the ownership _standing_cogs reads for the inventory side): each document's own
+    entries, without the credit side of a cost move posted under it (that side is the other
+    invoice's cost leaving it, create_for_cost_moves); the credit side of the cost moves that
+    took cost from it, posted under the invoice that shipped; what its credit notes' received
+    returns took back, posted under the note (create_for_return_received); and what another
+    document's entry recorded as moved on its cost of sales (_COGS_TAKEN: a purchase's landed
+    cost taken back, void_landed_capitalisation)."""
+    from celerp.models.ledger import LedgerEntry
+
+    legs: list[dict] = []
+    for doc_id in sorted(set(doc_ids)):
+        prefix = _doc_je_prefix(doc_id)
+        for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
+            moved = row.entity_id[len(prefix):].startswith("cost-move:")
+            legs += [e for e in entry_lines([row]) if not moved or to_decimal(e.get("debit") or 0)]
+        taken_from = (await session.execute(_select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+            Projection.entity_id.like(_COST_MOVE_IDS),
+            Projection.entity_id.endswith(f":{doc_id}", autoescape=True)))).scalars().all()
+        legs += [e for e in entry_lines(row for row in taken_from if (row.state or {}).get("status") == "posted"
+                                        and not row.entity_id.startswith(prefix))
+                 if to_decimal(e.get("credit") or 0)]
+        notes = (await session.execute(_select(Projection.entity_id).where(
+            Projection.company_id == company_id, Projection.entity_type == "doc",
+            Projection.state["doc_type"].as_string() == "credit_note",
+            Projection.state["original_doc_id"].as_string() == doc_id))).scalars().all()
+        for note in sorted(notes):
+            legs += entry_lines(await _doc_auto_jes(session, company_id, note, "return:", posted=True))
+        recorded = (await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+            LedgerEntry.metadata_[_COGS_TAKEN][doc_id].isnot(None)).order_by(LedgerEntry.id))).all()
+        standing = await _load_rows(session, company_id, {je_id for je_id, _ in recorded})
+        for je_id, metadata_ in recorded:
+            if je_id in standing and (standing[je_id].state or {}).get("status") == "posted":
+                legs += [_line(code, R.COGS, debit=max(to_decimal(v), _Dec(0)), credit=max(-to_decimal(v), _Dec(0)))
+                         for code, v in metadata_[_COGS_TAKEN][doc_id].items()]
+    return legs
 
 
 async def _cogs_entries(session, company_id, by_account: dict[str, float], *, docs, expense: bool = True) -> list[dict]:
     """Cost of goods sold against the inventory accounts the goods are valued in:
     ``expense`` moves each account's amount out of stock into COGS, otherwise back
-    from COGS into stock. The COGS side goes on the accounts the posted entries of ``docs``
-    (the documents whose cost of sales this trues up or takes back) booked COGS on."""
-    cogs = await booked_role_weights(session, company_id, await docs_posted_entries(session, company_id, docs), R.COGS)
+    from COGS into stock. The COGS side goes on the accounts the documents ``docs`` (whose
+    cost of sales this trues up or takes back) hold their cost of sales on (cogs_legs)."""
+    cogs = await booked_role_weights(session, company_id, await cogs_legs(session, company_id, docs), R.COGS)
     settings = await current_settings(session, company_id)
     sign = 1 if expense else -1
     return _cogs_lines(settings, cogs, {code: sign * v for code, v in by_account.items()},
@@ -5244,8 +5297,8 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
         return []
     currency = await company_currency(session, company_id)
     # Rule V: each side on the accounts that invoice's posted entries booked its cost of sales on.
-    cogs_of = {d: await booked_role_weights(session, company_id, await docs_posted_entries(session, company_id, [d]),
-                                            R.COGS) for d in {doc_id, *moving}} if post else {}
+    cogs_of = {d: await booked_role_weights(session, company_id, await cogs_legs(session, company_id, [d]), R.COGS)
+               for d in {doc_id, *moving}} if post else {}
     sources = await _recognitions(session, company_id, list(moving))
     rows = await _load_rows(session, company_id, set(moving) | {c.lot_id for cs in moving.values() for c in cs})
     notice: list[dict] = []
@@ -6073,13 +6126,27 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
                            credit=max(-v, _Dec(0))) for code, v in left.items())]
     sold = total - shrinkage
-    sellers = {doc for lot in (lots if sold else ()) for doc, _cycle, _line in await allocations_naming_lot(
-        session, company_id, lot)}
-    parts = [*((R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
-                 session, company_id, await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True),
-                 R.STOCK_SHRINKAGE), shrinkage, currency)),
-             *((R.COGS, code, a) for code, a in split_on_weights(await booked_role_weights(
-                 session, company_id, await docs_posted_entries(session, company_id, sellers), R.COGS), sold, currency))]
+    # What the sales expensed comes back off each sale by the units of these lots it holds, on the
+    # accounts that sale holds its cost of sales on: nothing else an invoice sold weighs in.
+    units: dict[str, _Dec] = {}
+    for lot in (lots if sold else ()):
+        for (seller, _cycle, _index), qty in (await allocations_naming_lot(session, company_id, lot)).items():
+            units[seller] = units.get(seller, _Dec(0)) + to_decimal(qty)
+    held_on = {seller: _standing_on(settings, await cogs_legs(session, company_id, [seller]), R.COGS)
+               for seller, qty in sorted(units.items()) if qty > 0}
+    held_on = {seller: on for seller, on in held_on.items() if on}
+    taken: dict[str, dict[str, str]] = {}
+    parts = [(R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
+        session, company_id, entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)),
+        R.STOCK_SHRINKAGE), shrinkage, currency)]
+    for seller, share in zip(held_on, allocate_pro_rata(sold, [units[d] for d in held_on], currency) if held_on else ()):
+        for code, a in split_on_weights(held_on[seller], share, currency):
+            parts.append((R.COGS, code, a))
+            if a:
+                taken.setdefault(seller, {})[code] = str(-a)
+    if sold and not held_on:
+        parts += [(R.COGS, code, a) for code, a in split_on_weights(
+            await booked_role_weights(session, company_id, [], R.COGS), sold, currency)]
     for role, code, amount in parts:
         if amount:
             entries.append(_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0))))
@@ -6093,7 +6160,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         memo=f"Auto JE for {doc_id} landed cost the lots no longer hold when its capitalisation was reversed",
         ts=await entry_day(session, company_id),
         entries=entries,
-        metadata_={"trigger": trigger, "doc_id": doc_id},
+        metadata_={"trigger": trigger, "doc_id": doc_id, **({_COGS_TAKEN: taken} if taken else {})},
     )
 
 

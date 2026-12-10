@@ -550,19 +550,54 @@ async def test_goods_shipped_through_another_invoice_come_back_off_the_account_t
     await assert_settled(client, session, auth)
 
 
-def test_take_backs_in_pieces_return_each_booked_account_exactly_what_it_holds():
-    """Three returns of 1.00 against cost of sales booked 2.00 and 1.00 on two accounts take back,
-    together, exactly 2.00 and 1.00: each take back reads what the ones before it took."""
+@pytest.mark.parametrize("booked, piece", [
+    ({"5100": "2.00", "5101": "1.00"}, "1.00"), ({"5100": "0.01", "5101": "0.01"}, "0.01"),
+    ({"5100": "1.00", "5101": "1.00", "5102": "1.00"}, "0.50"), ({"5100": "0.67", "5101": "0.33"}, "0.25"),
+])
+def test_take_backs_in_pieces_return_each_booked_account_exactly_what_it_holds(booked, piece):
+    """Cost of sales booked on several accounts and taken back in equal pieces, each piece split
+    over what still stands: no account ever goes below nothing and the pieces together take
+    back exactly what each held."""
     from decimal import Decimal
 
     from celerp.services.auto_je import split_on_weights
 
-    booked = {"5100": Decimal("2.00"), "5101": Decimal("1.00")}
-    taken: dict[str, Decimal] = {}
-    for _ in range(3):
-        for code, share in split_on_weights(booked, Decimal("-1.00"), "USD", taken=taken):
-            taken[code] = taken.get(code, Decimal(0)) - share
-    assert taken == booked
+    standing = {code: Decimal(v) for code, v in booked.items()}
+    for _ in range(int(sum(standing.values()) / Decimal(piece))):
+        for code, share in split_on_weights({c: v for c, v in standing.items() if v > 0}, -Decimal(piece), "USD"):
+            standing[code] += share
+            assert standing[code] >= 0
+    assert set(standing.values()) == {Decimal(0)}
+
+
+@pytest.mark.asyncio
+async def test_a_sales_cost_of_sales_stands_at_what_its_returns_left_of_it(session, client, auth):
+    """An invoice ships two lots costing 40 each and a credit note receives one back: the
+    invoice's cost of sales stands at 40, the return (posted under the note) counted, and at
+    what it booked once everything is back, so a later amount still finds its account."""
+    from decimal import Decimal
+
+    from celerp.services.account_roles import AccountRole
+    from celerp.services.auto_je import booked_role_weights, cogs_legs
+    from test_cost_follows_goods import _invoice as _invoice_lots, _lots, _ship
+
+    cid = auth["company_id"]
+    sku, lots = await _lots(client, auth, 40.0, 40.0)
+    invoice = await _invoice_lots(client, auth, [(lot, sku, 1) for lot in lots])
+    for lot in lots:
+        await _ship(client, auth, invoice, lot)
+
+    async def standing():
+        session.expire_all()
+        return await booked_role_weights(session, cid, await cogs_legs(session, cid, [invoice]), AccountRole.COGS)
+
+    assert await standing() == {"5100": Decimal("80")}
+    cn = await _credit_note(client, auth, invoice, sku, 2, 40.0)
+    await _receive_return(client, auth, cn, sku, lots[0], 1)
+    assert await standing() == {"5100": Decimal("40")}
+    await _receive_return(client, auth, cn, sku, lots[1], 1)
+    assert await standing() == {"5100": Decimal("80")}
+    assert await _account_net(session, cid, "5100") == 0.0
 
 
 @pytest.mark.asyncio
