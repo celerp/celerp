@@ -6441,12 +6441,12 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
                 shipped[seller] = shipped.get(seller, _Dec(0)) + to_decimal(qty)
             for seller in shipped:
                 shipped[seller] = max(shipped[seller] - waiting.pop((seller, lot), _Dec(0)), _Dec(0))
-        units = sum(shipped.values(), _Dec(0))
-        for seller, qty in shipped.items():
-            if let_go > 0 and qty > 0:
-                carried[seller] = carried.get(seller, _Dec(0)) + to_decimal(let_go) * qty / units
+        sellers = sorted(seller for seller, qty in shipped.items() if qty > 0)
+        if let_go > 0 and sellers:
+            for seller, part in zip(sellers, allocate_pro_rata(let_go, [shipped[d] for d in sellers], currency)):
+                carried[seller] = money_total((carried.get(seller, _Dec(0)), part))
     held_on = {seller: _standing_on(settings, await cogs_legs(session, company_id, [seller]), R.COGS)
-               for seller in sorted(carried)}
+               for seller in sorted(carried) if carried[seller] > 0}
     held_on = {seller: on for seller, on in held_on.items() if on}
     taken: dict[str, dict[str, str]] = {}
     went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
