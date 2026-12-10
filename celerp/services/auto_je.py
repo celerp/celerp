@@ -1148,10 +1148,7 @@ async def _revenue_credited(session, company_id, original: str, doc_id: str, set
     each schedule's credit took off it (its amendment naming the note) and, of revenue on a
     schedule's account the invoice sold nothing else on, each schedule's share by its posted
     base (money.booked_shares inside that account)."""
-    notes = (await session.execute(_select(Projection.entity_id).where(
-        Projection.company_id == company_id, Projection.entity_type == "doc",
-        Projection.state["doc_type"].as_string() == "credit_note",
-        Projection.state["original_doc_id"].as_string() == original, Projection.entity_id != doc_id))).scalars().all()
+    notes = [note for note in await _notes_on(session, company_id, original, "credit_note") if note != doc_id]
     given: dict[str, _Dec] = {}
     linked_before: dict[str, _Dec] = {}
     gift_given: dict[str, _Dec] = {}
@@ -1272,7 +1269,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     funds_on = funds_enabled(settings)
     line_funds = leg_funds(carried)[0] if funds_on else {}
     roles = [r for r, have in ((R.RECEIVABLE, ar), (R.SALES_REVENUE, sold_on)) if not have]
-    acc = await resolve_many(session, company_id, [*roles, *([R.TAX_OUTPUT] if tax else [])])
+    acc = await resolve_many(session, company_id, roles)
 
     def side(amount: float, debit: bool) -> dict:
         debit = (debit != releasing) != (amount < 0)
@@ -1419,8 +1416,14 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     entries += clearing
     bases += _clearing_bases(doc, allocations, clearing)
     if tax:
-        entries.append(_line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, **side(tax, True)))
-        bases.append(_line_tax_basis(doc))
+        # Tax goes back off the accounts the invoice holds it on; a release, off those the note's
+        # own entry took it to.
+        held = (entry_lines(await _doc_auto_jes(session, company_id, doc_id, posted=True)) if releasing and doc_id
+                else await held_legs(session, company_id, original, "credit_note", doc_id) if original else [])
+        for code, part in split_on_weights(await booked_role_weights(session, company_id, held, R.TAX_OUTPUT,
+                                                                     credit=not releasing), tax, base_currency):
+            entries.append(_origin_line(settings, code, R.TAX_OUTPUT, **side(to_stored_float(part), True)))
+            bases.append(_line_tax_basis(doc))
     entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(total, False)) if ar
                    else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(total, False)))
     entries = _document_fund_legs(settings, carried, entries, [*bases, CONTROL], base_currency)
@@ -1483,14 +1486,26 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
         return
     original = str(doc.get("original_doc_id") or "")
     ap = await party_origin(session, company_id, original, R.PAYABLE, settings) if original else None
-    entries = []
-    for e in built[0]:
-        swapped = {**e, "debit": e.get("credit", 0.0), "credit": e.get("debit", 0.0)}
-        if ap and line_has_role(settings, e, R.PAYABLE):
-            swapped = _origin_line(settings, ap, R.PAYABLE, debit=swapped["debit"])
-        entries.append(swapped)
+    held = await held_legs(session, company_id, original, "debit_note", doc_id) if original else []
+    entries, bases = [], []
+    for e, basis in zip(built[0], _bill_bases(doc, built), strict=True):
+        back = swapped(e)
+        code, roles, _ = _net_key(settings, e)
+        if ap and str(R.PAYABLE) in roles:
+            parts = [_origin_line(settings, ap, R.PAYABLE, debit=back["debit"])]
+        elif held and len(roles) == 1 and code == await resolve(session, company_id, roles[0]):
+            # A line booked for a role (tax, expense, an asset) goes back off the accounts the
+            # bill holds that role on, never where the role maps to now.
+            role = AccountRole(roles[0])
+            parts = [_origin_line(settings, code, role, credit=to_stored_float(part))
+                     for code, part in split_on_weights(await booked_role_weights(session, company_id, held, role),
+                                                        back["credit"], base_currency)]
+        else:
+            parts = [back]
+        entries += parts
+        bases += [basis] * len(parts)
     entries = _document_fund_legs(settings, await _note_with_posted_funds(session, company_id, doc), entries,
-                                  _bill_bases(doc, built), base_currency)
+                                  bases, base_currency)
     cycle_suffix, je_type_key = _finalize_cycle(doc, "debit_note")
     await _emit_auto_posted_je(
         session,
@@ -1519,7 +1534,7 @@ async def release_credit_note_open(session, *, company_id, user_id, doc_id: str,
         return
     tax = to_decimal(round_money(to_decimal(doc.get("tax") or 0) * amount / total, currency))
     share = {**doc, "total": to_stored_float(amount), "tax": to_stored_float(tax)}
-    built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True)
+    built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True, doc_id=doc_id)
     if not built:
         return
     entries = built[0]
@@ -2904,7 +2919,6 @@ async def create_for_supplier_return(
         ap = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
         roles = [k for k, amt in credits.items() if amt and isinstance(k, AccountRole)]
         acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE]),
-                                                       *([R.TAX_INPUT] if tax_d else []),
                                                        *(role for role, amt in settled.items() if amt)])
         ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=payable_d) if ap
                    else _line(acc[R.PAYABLE], R.PAYABLE, debit=payable_d))
@@ -2912,7 +2926,9 @@ async def create_for_supplier_return(
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
         difference_lines = _return_difference_lines(acc, settled)
-        tax_lines = [_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=tax_d)] if tax_d else []
+        tax_lines = [_origin_line(settings, code, R.TAX_INPUT, credit=part) for code, part in split_on_weights(
+            await booked_role_weights(session, company_id, await held_legs(session, company_id, doc_id, "debit_note"),
+                                      R.TAX_INPUT), tax_d, currency)]
         entries = await _with_fx_difference(session, company_id, [ap_line, *goods_lines, *difference_lines, *tax_lines])
         if funds_enabled(settings):
             def _basis(by_line: dict) -> dict:  # fund_legs numbers lines from 1; 0 names no line
@@ -3876,29 +3892,52 @@ def entry_lines(rows) -> list[dict]:
     return [e for row in rows for e in (row.state or {}).get("entries") or []]
 
 
-def _standing_on(settings: dict, lines, role: AccountRole) -> dict[str, _Dec]:
+def _standing_on(settings: dict, lines, role: AccountRole, *, credit: bool = False) -> dict[str, _Dec]:
     """What ``lines`` leave standing for ``role`` per account (debit less credit, where that is
-    above nothing); once they stand at nothing, what they booked there (their debits), so a
-    later amount still finds the accounts they used. Empty when they never booked the role."""
+    above nothing; credit less debit for a role booked on the ``credit`` side); once they stand
+    at nothing, what they booked there (their debits, or credits), so a later amount still finds
+    the accounts they used. Empty when they never booked the role."""
     net: dict[str, _Dec] = {}
     gross: dict[str, _Dec] = {}
+    sign = -1 if credit else 1
     for e in lines:
-        if line_has_role(settings, e, role):
-            code = e["account"]
-            net[code] = money_total((net.get(code, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
-            gross[code] = money_total((gross.get(code, _Dec(0)), to_decimal(e.get("debit") or 0)))
+        code, roles, _ = _net_key(settings, e)
+        if str(role) in roles:
+            net[code] = money_total((net.get(code, _Dec(0)), sign * money_net(e.get("debit"), e.get("credit"))))
+            gross[code] = money_total((gross.get(code, _Dec(0)), to_decimal(e.get("credit" if credit else "debit") or 0)))
     return ({code: v for code, v in sorted(net.items()) if v > 0}
             or {code: v for code, v in sorted(gross.items()) if v > 0})
 
 
-async def booked_role_weights(session, company_id, lines, role: AccountRole) -> dict[str, _Dec]:
+async def booked_role_weights(session, company_id, lines, role: AccountRole, *,
+                              credit: bool = False) -> dict[str, _Dec]:
     """Rule V: the accounts the posted ``lines`` booked ``role`` on, each weighted by what stands
     there now (_standing_on: what they booked less what was taken back since), so an amount that
     trues up or takes back what they booked goes where they put it, never where the role maps to
     now, and take backs in any pieces empty each account exactly. Only when none of them booked
     the role (nothing posted to copy) is it today's mapping."""
-    standing = _standing_on(await current_settings(session, company_id), lines, role)
+    standing = _standing_on(await current_settings(session, company_id), lines, role, credit=credit)
     return standing or {await resolve(session, company_id, role): _Dec(1)}
+
+
+async def _notes_on(session, company_id, doc_id: str, doc_type: str) -> list[str]:
+    """The ids of the notes of ``doc_type`` (credit_note, debit_note) issued on document ``doc_id``."""
+    return sorted((await session.execute(_select(Projection.entity_id).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == doc_type,
+        Projection.state["original_doc_id"].as_string() == doc_id))).scalars().all())
+
+
+async def held_legs(session, company_id, doc_id: str, note_type: str, but: str = "") -> list[dict]:
+    """Every posted line of document ``doc_id``'s automatic entries and of those of the notes of
+    ``note_type`` issued on it (other than the note ``but``): what the document booked with
+    what was taken back of it since, for booked_role_weights to weigh a further take back of
+    its tax or of a line's account."""
+    rows = await _doc_auto_jes(session, company_id, doc_id, posted=True)
+    for note in await _notes_on(session, company_id, doc_id, note_type):
+        if note != but:
+            rows += await _doc_auto_jes(session, company_id, note, posted=True)
+    return entry_lines(rows)
 
 
 def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str) -> list[tuple[str, _Dec]]:
@@ -3933,23 +3972,18 @@ async def cogs_legs(session, company_id, doc_ids) -> list[dict]:
             moved = row.entity_id[len(prefix):].startswith("cost-move:")
             legs += [e for e in entry_lines([row]) if not moved or to_decimal(e.get("debit") or 0)]
         taken_from = (await session.execute(_select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-            Projection.entity_id.like(_COST_MOVE_IDS),
+            Projection.company_id == company_id, Projection.entity_id.like(_COST_MOVE_IDS),
             Projection.entity_id.endswith(f":{doc_id}", autoescape=True)))).scalars().all()
         legs += [e for e in entry_lines(row for row in taken_from if (row.state or {}).get("status") == "posted"
                                         and not row.entity_id.startswith(prefix))
                  if to_decimal(e.get("credit") or 0)]
-        notes = (await session.execute(_select(Projection.entity_id).where(
-            Projection.company_id == company_id, Projection.entity_type == "doc",
-            Projection.state["doc_type"].as_string() == "credit_note",
-            Projection.state["original_doc_id"].as_string() == doc_id))).scalars().all()
-        for note in sorted(notes):
+        for note in await _notes_on(session, company_id, doc_id, "credit_note"):
             legs += entry_lines(await _doc_auto_jes(session, company_id, note, "return:", posted=True))
-        recorded = (await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-            LedgerEntry.metadata_[_COGS_TAKEN][doc_id].isnot(None)).order_by(LedgerEntry.id))).all()
-        standing = await _load_rows(session, company_id, {je_id for je_id, _ in recorded})
-        for je_id, metadata_ in recorded:
+        recorded = dict((await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == company_id,
+            LedgerEntry.metadata_[_COGS_TAKEN][doc_id].isnot(None)).order_by(LedgerEntry.id))).all())
+        standing = await _load_rows(session, company_id, set(recorded))
+        for je_id, metadata_ in recorded.items():
             if je_id in standing and (standing[je_id].state or {}).get("status") == "posted":
                 legs += [_line(code, R.COGS, debit=max(to_decimal(v), _Dec(0)), credit=max(-to_decimal(v), _Dec(0)))
                          for code, v in metadata_[_COGS_TAKEN][doc_id].items()]

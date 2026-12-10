@@ -1673,7 +1673,6 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::_reversal_template x2',
            'celerp/services/auto_je.py::_standing_cogs x2',
            'celerp/services/auto_je.py::book_opening_inventory x2',
-           'celerp/services/auto_je.py::booked_role_weights',
            'celerp/services/auto_je.py::compute_doc_cogs x2',
            'celerp/services/auto_je.py::create_for_bill_conversion x2',
            'celerp/services/auto_je.py::create_for_doc_finalized x2',

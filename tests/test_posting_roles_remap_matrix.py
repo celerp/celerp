@@ -681,6 +681,22 @@ async def _taxed_invoice_credited(client, session, auth):
     return "tax_output", "liability", act
 
 
+async def _taxed_invoice_credited_in_two_parts(client, session, auth):
+    """An invoice of 100 plus 7 tax, credited in two notes of 50 plus 3.50 after the output tax
+    role moved."""
+    inv = await _invoice(client, auth, 100.0, **_VAT)
+
+    async def act():
+        for _ in range(2):
+            r = await client.post("/docs", headers=auth["headers"], json={
+                "doc_type": "credit_note", "original_doc_id": inv, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+                "line_items": [{"name": "Service", "quantity": 1, "unit_price": 50.0}], "total": 53.5, **_VAT})
+            assert r.status_code == 200, r.text
+            r = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"])
+            assert r.status_code == 200, r.text
+    return "tax_output", "liability", act
+
+
 async def _taxed_bill_credited(client, session, auth):
     """A bill of 100 plus 7 tax, credited in full by a supplier credit note after the input tax role moved."""
     from test_receipt_accounting import _doc, _finalize
@@ -732,7 +748,8 @@ async def _taxed_goods_sent_back(client, session, auth):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", [_taxed_invoice_credited, _taxed_bill_credited, _taxed_goods_sent_back,
+@pytest.mark.parametrize("case", [_taxed_invoice_credited, _taxed_invoice_credited_in_two_parts,
+                                  _taxed_bill_credited, _taxed_goods_sent_back,
                                   _bill_line_credited("general_expense", "expense", receive_as="expense"),
                                   _bill_line_credited("fixed_assets", "asset", receive_as="asset")],
                          ids=lambda case: case.__name__.strip("_"))
