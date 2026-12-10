@@ -1012,7 +1012,7 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
 
     async def submitted(reason: str):
         ret = await prepared()
-        if state == "prepared":
+        if state in ("prepared", "rejected"):  # a rejected filing was never accepted: it is filed again
             return await post(client, auth, f"{path}/file", {"digest": ret["digest"]})
         return await post(client, auth, f"{path}/amend", {"reason": reason, "digest": ret["digest"]})
 
@@ -1079,6 +1079,8 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     if state != "prepared":
         # The earlier submissions stay as they were recorded, and the correction reaches the authority.
         after = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
-        assert after[0] == before[0] and after[1][:-1] == before[1]
+        again = state == "rejected"  # filed again: one more filing, no amendment
+        assert after[0][:len(before[0])] == before[0] and len(after[0]) == len(before[0]) + again
+        assert after[1][:len(before[1])] == before[1] and len(after[1]) == len(before[1]) + (not again)
         assert done["operation_id"] and await _run() == 1
         assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "accepted"

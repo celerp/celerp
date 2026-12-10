@@ -196,11 +196,19 @@ async def test_amendment_sent_again_is_the_same_submission(client, session, zz_m
     assert events == 2 and len(opened) == 3 and len({key for _, key in opened}) == 3
 
 
-def _submitted(recorded: dict, period: str, amendment: bool) -> dict:
+def _cited(authority: dict | None) -> dict | None:
+    """An earlier submission as a later one cites it, from where the return stood with the authority."""
+    return authority and {"operation_id": authority["operation"], "state": authority["state"],
+                          "authority_ids": authority["ids"]}
+
+
+def _submitted(recorded: dict, period: str, amendment: bool, previous: dict | None = None,
+               accepted: dict | None = None) -> dict:
     """What the operation of a recorded filing or amendment carries: its figures, type and period
-    (the operation names itself, so its id is not among them)."""
+    (the operation names itself, so its id is not among them), whether it amends, and the
+    submissions before it that it cites: the newest and the newest the authority accepted."""
     return {**{k: v for k, v in recorded.items() if k != "operation_id"}, "type": "303", "period": period,
-            "amendment": amendment}
+            "amendment": amendment, "previous": previous, "accepted": accepted}
 
 
 def _sent(monkeypatch) -> list[tuple[str, dict]]:
@@ -217,11 +225,12 @@ def _sent(monkeypatch) -> list[tuple[str, dict]]:
     return sent
 
 
-async def test_amended_return_reaches_the_authority(client, session, zz_modules, data_dir, monkeypatch, _authority):
-    """A return the authority rejected is corrected and amended: the amendment opens one new return
-    operation, the scheduler sends it with the amended figures marked as an amendment, and the
-    return then reads the authority's answer to it. An accepted return's amendment is sent the
-    same way."""
+async def test_rejected_return_is_filed_again_and_an_accepted_one_amended(client, session, zz_modules, data_dir,
+                                                                          monkeypatch, _authority):
+    """A filing the authority rejected was never accepted: it cannot be amended, and it is
+    corrected and filed again as an original that cites the rejected submission. Once accepted
+    the return is corrected by an amendment, which cites the accepted submission and its
+    authority ids. Each opens one new return operation with its own figures."""
     import celerp_l10n_zzes.compliance as zzes
 
     from celerp.compliance import operations
@@ -258,23 +267,49 @@ async def test_amended_return_reaches_the_authority(client, session, zz_modules,
     ok(await post(client, auth, f"{path}/lines/classify", {
         "doc_id": row["doc_id"], "line_index": row["line_index"], "digest": late["digest"], "code_id": iva}))
 
-    corrected = await amended("Late output tax")
+    # Rejected, the return was never accepted: there is nothing to amend, and it is filed again.
+    rejected = ok(await client.get(path, headers=auth["headers"]))
+    assert rejected["fileable"] and rejected["status"] == "filed" and not rejected["submitted"], rejected
+    page = (await ui(auth, "GET", f"/reports/tax-returns/303/{per}")).text
+    assert f"{path}/file" in page and f"{path}/amend" not in page
+    r = await post(client, auth, f"{path}/amend", {"reason": "Late output tax", "digest": rejected["digest"]})
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_nothing_filed", r.text
+    assert await opened() == [first]
+    again = ok(await post(client, auth, f"{path}/prepare"))
+    corrected = ok(await post(client, auth, f"{path}/file", {"digest": again["digest"]}))
     second = corrected["operation_id"]
-    assert second and await opened() == [first, second]
-    boxes = corrected["amendments"][-1]["boxes"]
-    assert boxes != filed["filed"]["boxes"] and corrected["amendments"][-1]["operation_id"] == second
+    assert second and await opened() == [first, second] and corrected["amendments"] == []
+    boxes = corrected["filed"]["boxes"]
+    assert boxes != filed["filed"]["boxes"] and corrected["filed"]["operation_id"] == second
     assert await _run() == 1
-    assert sent[-1] == (second, _submitted(corrected["amendments"][-1], per, True))
+    assert sent[0] == (first, _submitted(filed["filed"], per, False))
+    assert sent[-1] == (second, _submitted(corrected["filed"], per, False, _cited(rejected["authority"])))
     assert sent[-1][1]["boxes"] == boxes and sent[0][1]["boxes"] == filed["filed"]["boxes"]
     view = ok(await client.get(path, headers=auth["headers"]))
     assert view["authority"]["operation"] == second and view["authority"]["state"] == "accepted"
-    assert "Rejected" not in (await ui(auth, "GET", f"/reports/tax-returns/303/{per}")).text
+    assert view["submitted"] and not view["fileable"] and view["authority"]["ids"], view
+    page = (await ui(auth, "GET", f"/reports/tax-returns/303/{per}")).text
+    assert "Rejected" not in page and f"{path}/amend" in page and f"{path}/file" not in page
 
-    # An accepted return's amendment is transmitted too.
+    # Accepted, the return is corrected by an amendment that cites the accepted submission.
     third = (await amended("Second correction"))["operation_id"]
     assert await opened() == [first, second, third]
-    assert await _run() == 1 and sent[-1][0] == third and sent[-1][1]["amendment"] is True
+    cited = _cited(view["authority"])
+    assert await _run() == 1 and sent[-1][0] == third
+    assert (sent[-1][1]["amendment"], sent[-1][1]["previous"], sent[-1][1]["accepted"]) == (True, cited, cited)
     assert await _op_state(session, third) == "accepted"
+
+    # A rejected amendment is amended again; it still cites the accepted filing.
+    zzes.SCRIPT["send"] = "rejected"
+    fourth = (await amended("Third correction"))["operation_id"]
+    assert await _run() == 1 and await _op_state(session, fourth) == "rejected"
+    zzes.SCRIPT.clear()
+    refused = ok(await client.get(path, headers=auth["headers"]))
+    assert refused["submitted"] and not refused["fileable"]
+    fifth = (await amended("Fourth correction"))["operation_id"]
+    assert await _run() == 1 and sent[-1][0] == fifth and sent[-1][1]["amendment"] is True
+    assert sent[-1][1]["previous"] == _cited(refused["authority"])
+    assert sent[-1][1]["accepted"]["operation_id"] == third
 
 
 async def test_amendment_waits_for_the_answer_to_the_submission_before_it(client, session, zz_modules, data_dir,
@@ -316,10 +351,12 @@ async def test_amendment_waits_for_the_answer_to_the_submission_before_it(client
     ok(await post(client, auth, f"/compliance/operations/{filed['operation_id']}/outcome",
                   {"state": "accepted", "reference": "AEAT-1"}))
     zzes.SCRIPT.clear()
+    cited = _cited(ok(await client.get(path, headers=auth["headers"]))["authority"])
+    assert cited["state"] == "accepted" and cited["authority_ids"]
     amended = ok(await post(client, auth, f"{path}/amend", request))
     assert amended["operation_id"] not in (None, filed["operation_id"])
     assert await _run(24 * 60 + 2, t0) == 1
-    assert sent[-1] == (amended["operation_id"], _submitted(amended["amendments"][-1], per, True))
+    assert sent[-1] == (amended["operation_id"], _submitted(amended["amendments"][-1], per, True, cited, cited))
     assert {s[0] for s in sent[:-1]} == {filed["operation_id"]}
     assert all(s[1] == _submitted(filed["filed"], per, False) for s in sent[:-1])
 

@@ -100,7 +100,15 @@ class Return:
 
     @property
     def submitted(self) -> bool:
-        return self.stored.get("status") in _SUBMITTED
+        return _stands(self.stored, self.authority)
+
+
+def _stands(stored: dict, authority: dict | None) -> bool:
+    """Whether a return stands as submitted: filed or amended, unless the tax authority rejected
+    the filing itself. A rejected filing was never accepted, so it is filed again, not amended;
+    a rejected amendment leaves the accepted return it amends standing."""
+    status = stored.get("status")
+    return status in _SUBMITTED and not (status == "filed" and (authority or {}).get("state") == "rejected")
 
 
 def _module_failed(rtype: str):
@@ -122,15 +130,24 @@ async def _stored(session, company_id, entity: str) -> dict:
     return dict(row.state) if row is not None and row.entity_type == ENTITY else {}
 
 
+async def _sent(session, company_id, entity: str) -> list[dict]:
+    """Every ``return`` operation of the return at its newest state, oldest first: the
+    authority's message and ids."""
+    rows = [await operations.newest(session, company_id, o.operation_id)
+            for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
+    return [{"operation": row.operation_id, "state": row.state, "message": row.response or "",
+             "ids": json.loads(row.authority_ref or "{}")} for row in rows]
+
+
 async def _authority(session, company_id, entity: str) -> dict | None:
-    """The newest ``return`` operation of the return at its state: the authority's message and
-    ids, or None when no filing was sent."""
-    opened = [o for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
-    if not opened:
-        return None
-    row = await operations.newest(session, company_id, opened[-1].operation_id)
-    return {"operation": row.operation_id, "state": row.state, "message": row.response or "",
-            "ids": json.loads(row.authority_ref or "{}")}
+    """Where the return's newest submission stands with the authority, or None when none was sent."""
+    return next(reversed(await _sent(session, company_id, entity)), None)
+
+
+def _cited(sent: dict | None) -> dict | None:
+    """An earlier submission as a later one cites it to the module: its operation, where it
+    stands with the authority and the ids the authority gave it."""
+    return sent and {"operation_id": sent["operation"], "state": sent["state"], "authority_ids": sent["ids"]}
 
 
 async def resolve(session, company, rtype: str, period: str, *, live: bool = True) -> Return:
@@ -613,7 +630,7 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
     figures last recorded."""
     stored = ret.stored
     base = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end,
-            "status": stored.get("status"), "filed": stored.get("filed"),
+            "status": stored.get("status"), "submitted": ret.submitted, "filed": stored.get("filed"),
             "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name"),
             "authority": ret.authority}
     if figures is None:
@@ -684,12 +701,16 @@ def _current(ret: Return, figures: dict, digest: str) -> None:
 
 
 async def _overlap(session, company_id, ret: Return) -> str | None:
-    """The period of a submitted return of the same type whose dates meet this one's."""
-    rows = (await session.execute(select(Projection.state).where(
+    """The period of a return of the same type that stands as submitted (``_stands``) and whose
+    dates meet this one's."""
+    rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == ENTITY,
-        Projection.entity_id.startswith(f"{ENTITY}:{ret.type}:", autoescape=True)))).scalars().all()
-    return next((s.get("period") for s in rows if s.get("status") in _SUBMITTED
-                 and s.get("start", "") <= ret.end and s.get("end", "") >= ret.start), None)
+        Projection.entity_id.startswith(f"{ENTITY}:{ret.type}:", autoescape=True)))).all()
+    for entity, s in rows:
+        if (s.get("start", "") <= ret.end and s.get("end", "") >= ret.start
+                and _stands(s, await _authority(session, company_id, entity))):
+            return s.get("period")
+    return None
 
 
 async def _submit(session, company, user_id, ret: Return, event: str, data: dict, figures: dict,
@@ -697,22 +718,29 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
     """Record a submission (the filing or an amendment) with its figures and the marks they
     used. When the return's module has a ``return`` transport the submission opens the ``return``
     operation, which freezes these figures and is what the scheduler sends; its id is recorded on the event and
-    answered (None without a transport)."""
+    answered (None without a transport). The operation says whether it amends (``amendment``:
+    a filing, also one filed again after a rejection, does not) and cites the return's earlier
+    submissions (``_cited``; None where there is none): ``previous``, the newest, and
+    ``accepted``, the newest the authority accepted, which is what an amendment amends."""
     module, operation_id = _module(ret.type)["module"], None
     submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
     if module and operations.awaits_transport(module, "return"):
+        earlier = await _sent(session, company.id, ret.entity_id)
         operation_id = await operations.open_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
             number=ret.period, module=module, module_version=module_version(module),
             actor=str(user_id) if user_id else None,
-            submission={**submitted, "type": ret.type, "period": ret.period, "amendment": event == "amended"})
+            submission={**submitted, "type": ret.type, "period": ret.period, "amendment": event == "amended",
+                        "previous": _cited(next(reversed(earlier), None)),
+                        "accepted": _cited(next((s for s in reversed(earlier) if s["state"] == "accepted"), None))})
     await _record(session, company, user_id, ret, event, {**submitted, "operation_id": operation_id}, **identity)
     return operation_id
 
 
 async def file(session, company, user_id, rtype: str, period: str, digest: str) -> dict:
     """Record the filed figures (``_submit``, whose operation id is answered as ``operation_id``);
-    the lock date moves to the period end when that is later."""
+    the lock date moves to the period end when that is later. A filing the tax authority
+    rejected is filed again the same way, as a new filing."""
     ret = await resolve(session, company, rtype, period)
     today = business_today(ret.settings.get("timezone"))
     if ret.end >= today.isoformat():
@@ -748,7 +776,8 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     by its place after the submissions before it with its figures and reason, so the same request
     sent again (its answer was lost) is the amendment already recorded, with its event and its
     operation; one the authority rejected is sent again as a new amendment. A new amendment is
-    refused (409) while the authority has not answered the return's newest submission."""
+    refused (409) while the authority has not answered the return's newest submission, and a
+    return whose filing the authority rejected has nothing to amend (409): it is filed again."""
     ret = await resolve(session, company, rtype, period)
     text = _reason(reason)
     if not ret.submitted:

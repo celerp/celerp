@@ -103,13 +103,8 @@ def _list_content(listing: dict, rows: list[dict]) -> FT:
 
 # ── S6 and S7: one return ───────────────────────────────────────────────────
 
-def _submitted(ret: dict) -> bool:
-    """Filed or amended: the return is corrected by Amend, never filed again."""
-    return ret.get("status") in ("filed", "amended")
-
-
 def _next_line(ret: dict) -> str:
-    filed = _submitted(ret)
+    filed = ret.get("submitted")
     if ret.get("unclassified"):
         return t("tax_return.next_classify_amend" if filed else "tax_return.next_classify")
     if ret.get("unreconciled"):
@@ -129,7 +124,7 @@ def _actions(ret: dict) -> FT:
     digest = Input(type="hidden", name="digest", value=ret.get("digest") or "")
     parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
              A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
-    if _submitted(ret):
+    if ret.get("submitted"):
         parts.append(Form(digest, Input(type="text", name="reason", required=True, maxlength="500",
                                         placeholder=t("label.reason"), aria_label=t("label.reason"),
                                         cls="form-input form-input--sm"),
@@ -222,7 +217,7 @@ def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
                                lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
                                [t("th.document"), t("th.line"), t("label.reason")], set())]
     if ret["unboxed"]:
-        amend = "_amend" if _submitted(ret) else ""
+        amend = "_amend" if ret.get("submitted") else ""
         parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint" + amend), cls="text-muted"),
                   _unmark_bar(ret, "tax-return-no-box"),
                   _lines_table("tax-return-no-box", ret["unboxed"],
@@ -265,7 +260,8 @@ def _authority(ret: dict) -> FT | str:
     if state == "accepted":
         return P(t("compliance.doc_accepted", ids=", ".join(authority["ids"].values())), cls="badge badge--active")
     if state == "rejected":
-        return P(t("compliance.return_rejected", message=authority["message"]), cls="badge badge--amber")
+        return P(t("compliance.return_amendment_rejected" if ret.get("submitted") else "compliance.return_rejected",
+                   message=authority["message"]), cls="badge badge--amber")
     if state == "outcome_unknown":
         return P(t("compliance.op_no_answer"), cls="badge badge--amber")
     return P(t("compliance.issue_sending"), cls="badge badge--amber")
