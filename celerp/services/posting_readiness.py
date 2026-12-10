@@ -253,10 +253,12 @@ def _ranked(role: str, chart: dict[str, dict], controls: list[str]) -> list[dict
 
 def _suggested(role: str, ranked: list[dict], controls: list[str]) -> str | None:
     """The account the finish step proposes for ``role`` when the source names no single
-    control: the best ranked control or name match of the role's own type. Only the
-    picker shows it; finishing never sets it unless the user submits it."""
-    return next((a["code"] for a in ranked
-                 if (a["code"] in controls or _named(role, a)) and _same_side(role, a)), None)
+    control: the best ranked control or name match of the role's own type, else the one
+    account of the role's own side when the chart holds exactly one. Only the picker shows
+    it; finishing never sets it unless the user submits it."""
+    own = [a for a in ranked if _same_side(role, a)]
+    match = next((a["code"] for a in own if a["code"] in controls or _named(role, a)), None)
+    return match or (own[0]["code"] if len(own) == 1 else None)
 
 
 def _proposals(chart: dict[str, dict], reserved: set[str]) -> dict[str, dict]:

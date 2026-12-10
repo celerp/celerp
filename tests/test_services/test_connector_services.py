@@ -34,9 +34,13 @@ def _mock_session_ctx():
     return cm
 
 
+_COMPANY = "3f0b7c1e-6f0e-4c58-9d0b-2a4d1b7e9c11"
+
+
 @contextlib.contextmanager
 def _patch_upsert(outcome="created"):
-    """Patch SessionLocal + connector_upsert; yields the captured upsert kwargs."""
+    """Patch SessionLocal + connector_upsert; yields the captured upsert kwargs. The
+    contact writer's own look-up finds no contact yet."""
     captured: dict = {}
 
     async def _fake(session, **kwargs):
@@ -45,6 +49,8 @@ def _patch_upsert(outcome="created"):
 
     with patch("celerp.db.SessionLocal", return_value=_mock_session_ctx()), \
          patch("celerp.events.engine.connector_upsert", new=_fake), \
+         patch("celerp.events.engine.connector_entity_id", new=AsyncMock(return_value=(None, False))), \
+         patch("celerp_contacts.references.lock_contacts", new=AsyncMock(return_value={})), \
          patch("celerp_inventory.services.current_settings", new=AsyncMock(return_value={})):
         yield captured
 
@@ -168,7 +174,7 @@ class TestUpsertContactFromShopify:
         }
 
         with _patch_upsert("created") as captured:
-            result = await upsert_contact_from_shopify("company-1", customer)
+            result = await upsert_contact_from_shopify(_COMPANY, customer)
 
         assert result == "created"
         assert captured["idem_key"] == "shopify:customer:12345"
@@ -181,7 +187,7 @@ class TestUpsertContactFromShopify:
         customer = {"id": 99999, "email": "dup@example.com", "first_name": "", "last_name": ""}
 
         with _patch_upsert("noop"):
-            result = await upsert_contact_from_shopify("company-1", customer)
+            result = await upsert_contact_from_shopify(_COMPANY, customer)
 
         assert result == "noop"
 
@@ -194,10 +200,10 @@ class TestUpsertContactFromShopify:
         customer = {"id": 12345, "email": "x@example.com"}
 
         with _patch_upsert("created") as captured:
-            result = await upsert_contact_from_shopify("company-A", customer)
+            result = await upsert_contact_from_shopify(_COMPANY, customer)
 
         assert result == "created"
-        assert captured["company_id"] == "company-A"
+        assert captured["company_id"] == _COMPANY
         assert captured["idem_key"] == "shopify:customer:12345"
 
     @pytest.mark.asyncio
@@ -208,7 +214,7 @@ class TestUpsertContactFromShopify:
         customer = {"id": 7, "email": "fallback@example.com", "first_name": "", "last_name": ""}
 
         with _patch_upsert("created") as captured:
-            await upsert_contact_from_shopify("company-1", customer)
+            await upsert_contact_from_shopify(_COMPANY, customer)
 
         assert captured["data"]["name"] == "fallback@example.com"
 
@@ -219,7 +225,7 @@ class TestUpsertContactFromShopify:
         customer = {"id": 42, "first_name": "", "last_name": ""}
 
         with _patch_upsert("created") as captured:
-            await upsert_contact_from_shopify("company-1", customer)
+            await upsert_contact_from_shopify(_COMPANY, customer)
 
         assert captured["data"]["name"] == "shopify:42"
 

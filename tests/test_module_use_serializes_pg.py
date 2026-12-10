@@ -654,13 +654,10 @@ async def test_every_change_to_modules_takes_its_company_locks_through_the_one_h
     take_company_locks, and changes a company's settings only after it, so none of them
     waits on a company past the cap or changes settings it never locked."""
     import ast
-    from test_helpers import REPO_ROOT
+    from shipped_sources import shipped_sources
 
-    sources = [*REPO_ROOT.glob("celerp/**/*.py"), *REPO_ROOT.glob("default_modules/*/*/**/*.py")]
     holders, stray = [], []
-    for path in sources:
-        if "tests" in path.parts:
-            continue
+    for rel, path in shipped_sources():
         for fn in ast.walk(ast.parse(path.read_text())):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or not any(
                     _call_name(n) == "hold_module_state" for n in ast.walk(fn)):
@@ -671,10 +668,10 @@ async def test_every_change_to_modules_takes_its_company_locks_through_the_one_h
             for node in ast.walk(fn):
                 name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
                 if name in _COMPANY_LOCKS and id(node) not in inside:
-                    stray.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} {fn.name} takes {name} itself")
+                    stray.append(f"{rel}:{node.lineno} {fn.name} takes {name} itself")
                 if (isinstance(node, ast.Assign) and not helper and any(
                         isinstance(t, ast.Attribute) and t.attr == "settings" for t in node.targets)):
-                    stray.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} {fn.name} changes settings unlocked")
+                    stray.append(f"{rel}:{node.lineno} {fn.name} changes settings unlocked")
     assert {"enable_module", "disable_module", "restore_company", "set_business_type",
             "enable_starter_modules", "apply_preset", "_enable_for_every_company"} <= set(holders), holders
     assert not stray, stray

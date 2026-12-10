@@ -34,19 +34,22 @@ from datetime import date
 from decimal import Decimal
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
-    MONEY_CONTROLS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
+    MONEY_CONTROLS, NOTE_TARGETS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
 from celerp.importers.schema import CIFMode
 from celerp.services.money import checked_exchange_rate, round_money, split_to_base
 from ui.i18n import t
 
 # Journal kinds, as each source reader names them on `GLJournal.kind`.
-DOCUMENT_KINDS = ("receivable invoice", "receivable credit note", "payable invoice", "payable credit note")
-SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment"}
+DOCUMENT_KIND_TYPES = {"receivable invoice": "invoice", "receivable credit note": "credit_note",
+                       "payable invoice": "bill", "payable credit note": "debit_note"}
+DOCUMENT_KINDS = tuple(DOCUMENT_KIND_TYPES)
+SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment",
+                    "receivable allocation": "receipt", "payable allocation": "payment"}
 TRANSFER_KINDS = ("bank transfer",)
-# The document type each kind of note applies to.
-NOTE_TARGETS = {"credit_note": "invoice", "debit_note": "bill"}
+GENERAL_JOURNAL = "general journal"            # posts accounts directly, through no document
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,7 @@ class Settlement:
     kind: str                                  # receipt or payment
     date: date
     contact: str
-    bank: str
+    bank: str                                  # the account that pays: a bank, or the contact's own for a credit they hold
     currency: str
     rate: Decimal                              # base per settlement unit
     allocations: tuple[tuple[str, Decimal], ...]   # document key, amount in the documents' currency
@@ -138,17 +141,20 @@ class Ledger:
         return [s for s in self.settlements.values() if docs.issuperset(s.documents)]
 
 
-def find_document(book: Book, sales: bool, number: str, contact: str) -> Document | None:
+def find_document(book: Book, sales: bool, number: str, contact: str,
+                  types: frozenset[str] | None = None) -> Document | None:
     """The document of `number` on one side of the books that is `contact`'s: keyed by number
-    and contact where numbers repeat, else by number alone. Never another contact's document;
-    when the contact has two documents of that number, the reference names neither, and the set
-    is refused rather than one chosen."""
+    and contact where numbers repeat, by number and type where the same number and contact
+    carries more than one document type, else by number alone. Never another contact's
+    document; never, when `types` is given, a document of a type not in it."""
     side = "S" if sales else "P"
-    if (side, number, contact) in book.repeated:
-        raise ScanError(t("migration.err_export_reference_ambiguous", number=number, contact=contact))
-    for key in (f"{side}:{number}|{contact}", f"{side}:{number}"):
+    candidates = [f"{side}:{number}|{contact}|{dt}" for dt in types] if types else []
+    candidates += [f"{side}:{number}|{contact}"]
+    candidates += [f"{side}:{number}|{dt}" for dt in types] if types else []
+    candidates += [f"{side}:{number}"]
+    for key in candidates:
         doc = book.documents.get(key)
-        if doc is not None and (not contact or doc.contact == contact):
+        if doc is not None and (not contact or doc.contact == contact) and (not types or doc.doc_type in types):
             return doc
     return None
 
@@ -222,16 +228,18 @@ def _note_difference(book: Book, note: Document) -> list[Posting]:
 
 
 def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
-    """Per allocation, the bank moves at the settlement's rate and the document is relieved at its own."""
+    """Per allocation, the paying account moves at the settlement's rate and the document is
+    relieved at its own. A credit the contact holds pays from their own balance."""
     bank_sign = 1 if s.kind == "receipt" else -1
     out: list[Posting] = []
     for key, amount in s.allocations:
         doc = book.documents[key]
         relieved = round_money(amount * doc.rate, book.base)
         moved = round_money(amount * s.rate, book.base)
+        payer = s.contact if s.bank in _party(book, doc.doc_type) else None
         out += [Posting(s.key, "settlement", s.date, book.party_account(doc.doc_type), -bank_sign * relieved,
                         s.contact, document=key, native=-bank_sign * amount),
-                Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, document=key,
+                Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, payer, document=key,
                         native=bank_sign * amount)]
         if moved != relieved:
             out.append(Posting(s.key, "fx", s.date, book.fx_account, -bank_sign * (moved - relieved), document=key))
@@ -250,7 +258,8 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
     if j.kind not in DOCUMENT_KINDS:
         return None
     doc = book.documents.get(j.document) if j.document else \
-        find_document(book, j.kind.startswith("receivable"), j.invoice, j.contact)
+        find_document(book, j.kind.startswith("receivable"), j.invoice, j.contact,
+                      frozenset({DOCUMENT_KIND_TYPES[j.kind]}))
     if doc is None or doc.status != "posted" or doc.journal is not None:
         return None
     party = [ln for ln in j.lines if ln.account in _party(book, doc.doc_type)]
@@ -265,8 +274,9 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
 
 def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settlement | None:
     """A receipt or payment journal settling carried invoices or bills of one contact and
-    currency from one bank account in that currency or the base currency, each within what
-    is still owed on it. What the journal did not apply stays on the contact."""
+    currency from one bank account in that currency or the base currency, or from a credit
+    the contact holds on their own account, each within what is still owed on it. What the
+    journal did not apply stays on the contact."""
     kind = SETTLEMENT_KINDS.get(j.kind)
     if kind is None or not j.settles:
         return None
@@ -279,6 +289,10 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
         return None
     banks = [ln for ln in j.lines if book.accounts[ln.account].control in MONEY_CONTROLS]
     party = [ln for ln in j.lines if ln.account in _party(book, doc_type)]
+    if not banks and len(party) == 2:
+        # A credit the contact holds pays the document: the paying line is on their own account.
+        sign = 1 if kind == "receipt" else -1
+        banks, party = [ln for ln in party if sign * ln.amount > 0], [ln for ln in party if sign * ln.amount < 0]
     if len(banks) != 1 or len(party) != 1:
         return None
     bank: GLLine = banks[0]
@@ -405,14 +419,16 @@ def _latest_rates(book: Book) -> None:
 
 
 def _link_notes(book: Book) -> None:
-    """A note applies what its source says it applied, else its whole total to the document its
-    reference names: always an invoice (bill for a supplier's note) of its contact and currency."""
+    """A note applies what its source says it applied; when the source names the document only by
+    the note's reference, its whole total to that document: always an invoice (bill for a
+    supplier's note) of its contact and currency."""
     for note in book.documents.values():
         if note.doc_type not in NOTE_TARGETS:
             continue
         applied = dict(note.applied)
-        if not applied and note.reference:
-            target = find_document(book, note.sales, note.reference, note.contact)
+        if not applied and note.reference and not book.notes_applied_as_stated:
+            target = find_document(book, note.sales, note.reference, note.contact,
+                                   frozenset({NOTE_TARGETS[note.doc_type]}))
             applied = {target.key: note.total} if target is not None else {}
         note.applications = {k: a for k, a in applied.items() if a > 0 and k in book.documents
                              and book.documents[k].doc_type == NOTE_TARGETS[note.doc_type]
@@ -421,7 +437,9 @@ def _link_notes(book: Book) -> None:
 
 
 def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
-    """The postings and imported records for one migration."""
+    """The postings and imported records for one migration, from trial balances that state
+    every account the ledger carries a balance in (steps.check_trial_balances)."""
+    steps.check_trial_balances(book)
     cutover = _check_cutover(book, decisions.cutover_date) if decisions.mode == CIFMode.CUTOVER else None
     for doc in book.documents.values():
         doc.journal, doc.rate, doc.applications = None, None, {}
@@ -433,13 +451,9 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         if doc is not None:
             booked[j.key] = doc, _actual(book, j, doc.key, "document", doc.key)
     for doc in book.documents.values():
-        # A note applies only to documents that post. Celerp carries a debit note as a payment of
-        # its whole total on one bill; any other is booked as the journal it is.
+        # A note applies only to documents that post.
         doc.applications = {k: a for k, a in doc.applications.items()
                             if doc.journal and book.documents[k].journal}
-        if doc.doc_type == "debit_note" and doc.journal and list(doc.applications.values()) != [doc.total]:
-            booked.pop(doc.journal)
-            doc.journal, doc.applications = None, {}
     _latest_rates(book)
     posted = [d.key for d in sorted(book.documents.values(), key=lambda d: (d.date, d.key)) if d.journal]
     owing = {k: book.documents[k].total - book.documents[k].withheld_total for k in posted}

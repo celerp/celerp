@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54]
 
     services:
       postgres:
@@ -64,7 +64,7 @@ jobs:
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run tests (shard ${{ matrix.group }}/44)
+      - name: Run tests (shard ${{ matrix.group }}/54)
         env:
           ALLOW_INSECURE_JWT: "true"
           CELERP_LOCK_RANK_DIR: lockgraph
@@ -88,7 +88,7 @@ jobs:
         run: >
           timeout 630 pytest tests/ default_modules/*/tests/ -n auto -q --tb=short --no-cov
           -m "not browser and not embedded_pg and not process and not integration and not real_packs"
-          --splits 44 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 54 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
@@ -150,9 +150,13 @@ jobs:
           retention-days: 30
 
   process:
-    name: Process tests
+    name: Process tests ${{ matrix.group }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
 
     services:
       postgres:
@@ -186,7 +190,9 @@ jobs:
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run process tests
+      # Split by tests/.test_durations like the unit shards, under the same slow-runner
+      # budget (tests/test_ci_shard_split.py).
+      - name: Run process tests (shard ${{ matrix.group }}/2)
         env:
           ALLOW_INSECURE_JWT: "true"
           CELERP_LOCK_RANK_DIR: lockgraph
@@ -195,6 +201,8 @@ jobs:
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
         run: >
           timeout 600 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
+          --splits 2 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --durations-path tests/.test_durations
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
 
@@ -202,7 +210,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lockgraph-process
+          name: lockgraph-process-${{ matrix.group }}
           path: lockgraph/
           if-no-files-found: ignore
 
@@ -210,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: census-shard-process
+          name: census-shard-process-${{ matrix.group }}
           path: ${{ runner.temp }}/mutation-census
           if-no-files-found: error
           retention-days: 7
@@ -424,6 +432,20 @@ jobs:
           pytest tests/test_embedded_pg_modes.py tests/test_embedded_pg_manager.py
           tests/test_embedded_pg_integration.py tests/test_default_modules_boot.py tests/test_backup_dump_script.py
           tests/test_win_restricted_launch.py tests/test_embedded_pg_ledger_lookup_plan.py
+          --noconftest -o addopts="" -p no:cacheprovider --timeout=300 -q
+      # Staging an uploaded spreadsheet on this platform's Python (the Windows app bundles
+      # 3.12, which lacks POSIX-only calls such as os.fchmod, and writes text with its own
+      # line ends): write, read, edit and clean up a stage in a temporary folder, with no
+      # database; the import pages run in the shards and in
+      # the packaged app's boot smoke (smoke_records.py import-csv).
+      - name: Run import staging tests
+        env:
+          ALLOW_INSECURE_JWT: "true"
+        run: >
+          pytest tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_is_written_where_python_has_no_fchmod
+          tests/test_import_stage_invariants.py::TestStagePrivacy::test_a_stage_stores_exactly_the_bytes_it_was_given_on_windows_too
+          tests/test_import_stage_invariants.py::TestStageCleanup::test_orphan_csv_is_cleaned_after_ttl
+          tests/test_import_stage_invariants.py::TestStageCleanup::test_orphan_meta_is_cleaned_after_ttl
           --noconftest -o addopts="" -p no:cacheprovider --timeout=300 -q
 
   # Electron unit tests (incl. the L0 packaged-requires gate). Nothing ran these in

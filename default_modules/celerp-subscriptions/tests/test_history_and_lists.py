@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 
 from agreement_kit import agreement, company_id, freeze_day, generate_due, schedule, tick
 from celerp_subscriptions.billing import write_agreement
+from shipped_sources import app_sources
 from ui.i18n import sentence, t
 
 REPO = Path(__file__).resolve().parents[3]
@@ -184,7 +185,7 @@ def test_every_select_all_box_is_the_shared_one():
     """Class guard: a table's select-all header comes from ``select_all_th``, which names
     it and brings the script that ticks the rows."""
     hits = []
-    for path in [*REPO.glob("ui/**/*.py"), *REPO.glob("default_modules/*/celerp_*/**/*.py")]:
+    for path in app_sources():
         if path.name == "table.py" and path.parent.name == "components":
             continue
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

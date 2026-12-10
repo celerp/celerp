@@ -17,12 +17,12 @@ receipts, and restated transforms that book their restatement.
 from __future__ import annotations
 
 import ast
-import pathlib
 import uuid
 from decimal import Decimal
 
 import pytest
 
+from shipped_sources import shipped_sources
 from stock_books import assert_settled
 from test_cost_restatement import _item, _state
 from test_landed_cost_pools import _b, _cost, _inv, _po_into, _post, _received, _sell
@@ -32,7 +32,6 @@ from test_receipt_accounting import _OPENING, _doc, _finalize, _receive, _return
 _VAT = {"doc_taxes": [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}]}
 _ORDERS = pytest.mark.parametrize("from_order", [False, True], ids=["bill_first", "order_first"])
 LEGS = ("1130-OB", "1130-P", "1130-FRT", "1150", "2110", "4300", "5100", "6970")
-_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _goods(price: float, qty: float) -> dict:
@@ -162,13 +161,13 @@ def _callers(*targets: str) -> dict[tuple[str, str], set[str]]:
     """Every production function calling one of ``targets``: (module path, function) -> the
     names it calls."""
     out = {}
-    for path in [*_ROOT.glob("celerp/**/*.py"), *_ROOT.glob("default_modules/*/celerp_*/**/*.py")]:
+    for rel, path in shipped_sources():
         tree = ast.parse(path.read_text())
         for fn in ast.walk(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 called = _calls(fn)
                 if called & set(targets):
-                    out[(str(path.relative_to(_ROOT)), fn.name)] = called
+                    out[(rel, fn.name)] = called
     return out
 
 

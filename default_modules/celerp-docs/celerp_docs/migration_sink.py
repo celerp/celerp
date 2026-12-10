@@ -9,9 +9,8 @@ in place of Celerp's default posting. An issued document arrives unpaid; its pai
 state comes from the settlements imported after it, from the credit and debit notes
 applied to it, and from the amount its source books record as paid before they
 started, which settles it on its own control account since the starting balances
-already carry that money. A debit note has no Celerp document: its entry posts on the
-bill it notes as a journal fallback, applied to the bill as a payment. A sold line
-that carries its cost of sales posts it too, from inventory.
+already carry that money. A sold line that carries its cost of sales posts it too,
+from inventory.
 
 A migration's stock arrives as inventory positions and adjustments, never through a
 document. A bill records each receipt of its goods as a receipt onto the item's lot, and
@@ -40,7 +39,7 @@ from celerp.importers.schema import (
 from celerp.importers.sinks import DestinationMeasurement, SinkBatchResult, SinkContext
 from celerp.models.company import Company
 from celerp.models.projections import Projection
-from celerp.services.account_roles import current_settings, source_control
+from celerp.services.account_roles import current_settings, source_control, source_controls
 from celerp.services.doc_balance import outstanding_balance
 from celerp.services.migration_core_sink import (
     acting_member,
@@ -52,6 +51,7 @@ from celerp.services.migration_core_sink import (
 )
 from celerp.services.money import round_money, split_to_base, to_stored_float
 from celerp_docs import import_service
+from celerp_docs.doc_service import imported_invoice_markers
 from celerp_docs.import_service import DOC_CREATED
 from celerp_docs.routes import (
     DocImportRecord,
@@ -62,7 +62,6 @@ from celerp_docs.routes import (
 )
 
 DOC = "doc"
-JOURNAL = "journal_entry"
 SETTLEMENT = "settlement"
 ITEM = "item"
 CONTACT = "contact"
@@ -77,6 +76,7 @@ _PARTY_ROLE = {"invoice": AccountRole.RECEIVABLE, "credit_note": AccountRole.REC
 _STATUS = {
     DocumentType.INVOICE: {"draft": "draft", "awaiting_payment": "final", "paid": "final", "void": "void"},
     DocumentType.CREDIT_NOTE: {"draft": "draft", "awaiting_payment": "final", "paid": "final", "void": "void"},
+    DocumentType.DEBIT_NOTE: {"draft": "draft", "awaiting_payment": "final", "paid": "final", "void": "void"},
     DocumentType.BILL: {"draft": "draft", "awaiting_payment": "awaiting_payment", "paid": "awaiting_payment", "void": "void"},
     DocumentType.PURCHASE_ORDER: {"draft": "draft", "awaiting_payment": "sent", "paid": "sent", "void": "void"},
     DocumentType.QUOTATION: {"draft": "draft", "awaiting_payment": "sent", "paid": "sent", "void": "void"},
@@ -198,11 +198,7 @@ async def _import_documents(context: SinkContext, records: Sequence[CIFSourceRec
         row = await context.session.get(Projection, (context.company_id, item_id))
         state = (row.state or {}) if row else {}
         identities[item_id] = {k: state[k] for k in ("sku", "name") if state.get(k)}
-    prepared = [
-        "" if isinstance(r, CIFDocument) and r.doc_type == DocumentType.DEBIT_NOTE
-        else _doc_record(context, r, base, contacts, items, identities, accounts, taxes, names)
-        for r in records
-    ]
+    prepared = [_doc_record(context, r, base, contacts, items, identities, accounts, taxes, names) for r in records]
 
     async def write(ready: list[DocImportRecord]):
         return await import_service.import_doc_records(
@@ -210,18 +206,14 @@ async def _import_documents(context: SinkContext, records: Sequence[CIFSourceRec
             origin="migration", post_ledger=False,
         )
 
-    outcomes = await import_prepared([p for p in prepared if p != ""], write)
-    written = iter(outcomes)
-    outcomes = [None if p == "" else next(written) for p in prepared]
+    outcomes = await import_prepared(prepared, write)
     imported = {r.source_external_id: o.entity_id for r, o in zip(records, outcomes)
-                if o is not None and o.status in ("created", "skipped")}
+                if o.status in ("created", "skipped")}
     imported = {**await mapped_targets(context, DOC, [k for d in docs for k in d.metadata.get("applications") or {}]),
                 **imported}
     result = []
     for record, outcome in zip(records, outcomes):
-        if outcome is None:
-            outcome = await _import_debit_note(context, record, base, contacts, accounts, imported)
-        elif outcome.status in ("created", "skipped"):
+        if outcome.status in ("created", "skipped"):
             outcome = await _post_document(context, record, base, contacts, accounts, items, imported, outcome)
         result.append(outcome)
     return result
@@ -288,6 +280,8 @@ def _doc_record(
     data = {
         "doc_type": record.doc_type.value,
         "status": status,
+        # The platform record a connector knows this document by, when the source named it.
+        **{m: record.metadata[m] for m in imported_invoice_markers() if record.metadata.get(m)},
         **_conversion(context, record),
         "valid_until": record.metadata.get("valid_until"),
         "contact_id": contact_id,
@@ -400,7 +394,7 @@ async def _post_document(
     items: dict[str, str], imported: dict[str, str], outcome: RecordOutcome,
 ) -> RecordOutcome:
     """Post an issued document's entry, record the receipts and deliveries that moved its
-    goods, apply a credit note to its invoices, and record what was paid on it before the
+    goods, apply a note to the invoices or bills it credits, and record what was paid on it before the
     source books started. An invoice's entry carries the cost of
     sales each line booked, so later deliveries, returns and cost corrections true it up."""
     from celerp.services import auto_je
@@ -420,14 +414,14 @@ async def _post_document(
                 cogs_allocations=_cogs_allocations(record, base, delivered),
             )
             await _record_movements(context, record, items, outcome.entity_id, delivered)
-            for invoice, amount in (record.metadata.get("applications") or {}).items():
-                if invoice not in imported:
-                    raise ValueError(f"invoice {invoice} was not imported.")
+            for target, amount in (record.metadata.get("applications") or {}).items():
+                if target not in imported:
+                    raise ValueError(f"document {target} was not imported.")
                 await apply_credit_note(
-                    context.session, context.company_id, outcome.entity_id, imported[invoice],
+                    context.session, context.company_id, outcome.entity_id, imported[target],
                     _money(Decimal(amount), _currency(record, base)), payment_date=_date(record),
                     actor_id=context.user_id, source="migration",
-                    idempotency_key=context.idempotency_key(record, f"applied:{invoice}"),
+                    idempotency_key=context.idempotency_key(record, f"applied:{target}"),
                 )
             if paid := record.metadata.get("paid_at_start"):
                 await apply_doc_payment(
@@ -458,49 +452,6 @@ async def _party_account(context: SinkContext, record: CIFDocument) -> str:
     """The source books' control account for the document's customer or supplier balance."""
     return source_control(await current_settings(context.session, context.company_id),
                           _PARTY_ROLE[record.doc_type.value])
-
-
-async def _import_debit_note(
-    context: SinkContext, record: CIFDocument, base: str, contacts: dict[str, str], accounts: dict[str, str],
-    imported: dict[str, str],
-) -> RecordOutcome:
-    """Post a debit note as a journal fallback on its bill and apply it as a payment."""
-    from celerp.services import auto_je
-
-    label = catalog_refusal("migration.label.debit_note", ref=record.ref or record.source_external_id)
-    if _currency(record, base) != base and record.exchange_rate is None:
-        return RecordOutcome("", "rejected", catalog_refusal("migration.record.no_exchange_rate", label=label,
-                                                             currency=record.currency))
-    applications = record.metadata.get("applications") or {}
-    bill_id = imported.get(next(iter(applications), ""))
-    if bill_id is None or len(applications) != 1:
-        return RecordOutcome("", "rejected", catalog_refusal("migration.record.bill_not_imported", label=label))
-    problem = _posting_problem(record, label, contacts, accounts)
-    if problem is not None:
-        return RecordOutcome("", "rejected", problem)
-    suffix = f"dn:{deterministic_id(context, record.source_type, record.source_external_id)}"
-    try:
-        async with context.session.begin_nested():
-            payable = await _party_account(context, record)
-            await auto_je.create_for_imported_document(
-                context.session, company_id=context.company_id, user_id=context.user_id,
-                doc_id=bill_id, doc_type=record.doc_type.value,
-                contact_id=contacts.get(record.contact_external_id or ""),
-                party_account=payable,
-                entries=_entries(record, base, accounts), ts=_date(record), suffix=suffix,
-            )
-            entry, _amount = await apply_doc_payment(
-                context.session, context.company_id, bill_id,
-                {"amount": _money(record.total, _currency(record, base)), "payment_date": _date(record),
-                 "bank_account": payable, "method": "debit_note", "conversion_rate": _rate(record, base)},
-                source="migration", actor_id=context.user_id,
-                idempotency_key=context.idempotency_key(record, "applied"), commit=False,
-                moves_cash=False,
-            )
-    except Exception as exc:
-        return RecordOutcome("", "failed", row_refusal(label, exc))
-    status = "skipped" if getattr(entry, "was_deduped", False) else "created"
-    return RecordOutcome(f"je:auto:{bill_id}:{suffix}", status, entity_type=JOURNAL)
 
 
 def _moved(line: dict, items: dict[str, str]) -> dict:
@@ -622,8 +573,12 @@ async def _settlement_problem(
 async def _settle(
     context: SinkContext, record: CIFSettlement, docs: dict[str, str], bank_code: str, base: str
 ) -> RecordOutcome:
-    """Record every allocation as a payment on its document, all or none."""
+    """Record every allocation as a payment on its document, all or none. A settlement from
+    the source books' own customer or supplier account is a credit the contact held there:
+    it settles the document against that account and no money moves."""
     settlement_id = str(deterministic_id(context, record.source_type, record.source_external_id))
+    held = source_controls(await current_settings(context.session, context.company_id),
+                           _PARTY_ROLE[_SETTLES[record.settlement_type].value])
     applied = 0
     try:
         async with context.session.begin_nested():
@@ -642,6 +597,7 @@ async def _settle(
                     actor_id=context.user_id,
                     idempotency_key=context.idempotency_key(record, f"allocation:{index}"),
                     commit=False,
+                    moves_cash=bank_code not in held,
                 )
                 if not getattr(entry, "was_deduped", False):
                     applied += 1

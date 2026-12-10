@@ -168,21 +168,25 @@ def _callees(pkg: _Package, name: str, seen: set[str]) -> set[str]:
     return seen
 
 
-def _entries(pkg: _Package, entries: dict[str, str], function: str) -> list[str]:
-    return sorted(label for name, label in entries.items() if name == function or function in _callees(pkg, name, set()))
+def _doors(pkg: _Package):
+    """function name -> the sorted entry points that reach it; each entry point's callees are
+    followed once, not again for every function asked about."""
+    entries = entry_points(pkg)
+    reach = {name: _callees(pkg, name, set()) | {name} for name in entries}
+    return lambda function: sorted(label for name, label in entries.items() if function in reach[name])
 
 
 def agreement_writes() -> list[tuple[str, str, list[str], list[str], list[str]]]:
     """[(file:line, function, status and consent-term keys, unresolved, entry points)] for every
     write_agreement call in the module (owned_fields_census resolves the keys)."""
     pkg, fields = _Package(PACKAGE), mode_fields()
-    entries = entry_points(pkg)
+    doors = _doors(pkg)
     found = []
     for row in writes():
         if row.through_sink:
             where, function = row.where.split(" ")
             found.append((where.rsplit("/", 1)[1], function, sorted((row.sets | row.drops) & fields), row.unresolved,
-                          _entries(pkg, entries, function)))
+                          doors(function)))
     return found
 
 
@@ -190,13 +194,13 @@ def scheduled_callers() -> list[tuple[str, str, list[str]]]:
     """[(file:line, function, entry points)] for every locked_agreement call that asks for an
     agreement on a schedule: ``scheduled`` left out or anything but False."""
     pkg, found = _Package(PACKAGE), []
-    entries = entry_points(pkg)
+    doors = _doors(pkg)
     for path, call in pkg.calls(LOCK):
         flag = _kw(call, "scheduled")
         if isinstance(flag, ast.Constant) and flag.value is False:
             continue
         fn = pkg.enclosing(call)
-        found.append((f"{path.name}:{call.lineno}", fn.name, _entries(pkg, entries, fn.name)))
+        found.append((f"{path.name}:{call.lineno}", fn.name, doors(fn.name)))
     return found
 
 

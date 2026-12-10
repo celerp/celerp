@@ -38,11 +38,12 @@ import uuid
 
 import pytest
 
+from shipped_sources import shipped_sources
 from stock_books import assert_settled
 from test_cost_restatement import _state
 from test_landed_cost_pools import _b, _inv, _po_into, _post, _received, _sell
 from test_landed_cost_removals import _audit, _seed, _split, _writeoff
-from test_landed_cost_structural import (LEGS, _ROOT, _callers, _counted_lot, _family, _goods,
+from test_landed_cost_structural import (LEGS, _callers, _counted_lot, _family, _goods,
                                          _refused_units_sold, _transformed, _undo)
 from test_money_stock_and_contact_invariants import _account_net
 from test_receipt_accounting import _doc, _finalize, _receive, _return
@@ -178,7 +179,7 @@ _SPREADERS = {
     (_INV, "kept"): "carve_cost's share of one amount",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
-    ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
+    ("celerp/importers/adapters/exports/steps.py", "spread_taxes"): "a document's tax per code over the lines it was charged on",
     (_AJE, "payment_return_entries"): "a payment given back over the funds its own entry posted on",
     (_AJE, "taken"): "payment_return_entries' fund shares of what has been given back so far",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",
@@ -204,12 +205,12 @@ def _residual_placers() -> set[tuple[str, str]]:
     import re
 
     out = set()
-    for path in [*_ROOT.glob("celerp/**/*.py"), *_ROOT.glob("default_modules/*/celerp_*/**/*.py")]:
+    for rel, path in shipped_sources():
         for fn in ast.walk(ast.parse(path.read_text())):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
                     isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
                     and re.search(r"residual|largest|biggest", n.id) for n in ast.walk(fn)):
-                out.add((str(path.relative_to(_ROOT)), fn.name))
+                out.add((rel, fn.name))
     return out
 
 

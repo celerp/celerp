@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import io
 import struct
+import sys
 import types
 import zipfile
 from pathlib import Path
@@ -40,16 +41,27 @@ DAMAGED_TAILS = {
 }
 
 # Every function that opens an uploaded zip, each behind the zip preflight, and each way an upload
-# reaches it.
+# reaches it: each way must run that function's preflight (test below), so a way refused before it
+# fails here rather than passing on the earlier refusal. Xero is not an upload way of files.py:_members:
+# a Xero snapshot is fetched by its sign-in, and an upload naming Xero is refused before any file is read.
 PREFLIGHT_CALLERS = {
     "celerp/importers/tabular.py:_xlsx_lines": ("read_table", "read_table_at_header", "workbook_lines"),
-    "celerp/importers/adapters/exports/files.py:_members": ("scan", "scan:xero", "scan:quickbooks_online"),
+    "celerp/importers/adapters/exports/files.py:_members": ("scan", "scan:quickbooks_online"),
     "celerp/importers/adapters/odoo/dump.py:__init__": ("scan:odoo",),
+    "celerp/importers/adapters/sage50/book.py:_members": ("scan:sage50",),
+    # Detection runs every adapter, so the plain scan way reaches these too.
+    "celerp/importers/adapters/sage50/book.py:matches": ("scan",),
+    "celerp/importers/adapters/express/adapter.py:matches": ("scan", "scan:express"),
+    # No upload way: an upload reaches this open only after matches above opened the same file
+    # behind the same preflight, so a damaged directory is refused there first.
+    "celerp/importers/adapters/express/adapter.py:_zip_files": (),
     "celerp/modules/importer.py:install_from_zip": ("install_from_zip",),
     "celerp/services/company_backup.py:read_backup": ("read_backup",),
     f"{ATTACHMENTS}:bulk_attach_files": ("files/bulk",),
 }
-WAYS = [way for ways in PREFLIGHT_CALLERS.values() for way in ways]
+WAYS = list(dict.fromkeys(way for ways in PREFLIGHT_CALLERS.values() for way in ways))
+# The name each scan way uploads under: a Sage 50 backup is read by its .ptb name, whatever it holds.
+UPLOAD_NAMES = {"scan:sage50": "books.ptb"}
 
 # The zip opens that read no upload, so neither the preflight nor a damaged-zip refusal applies.
 TRUSTED_OPENS = {
@@ -129,7 +141,7 @@ async def _refusal(way: str, data: bytes, client, monkeypatch, tmp_path) -> str:
 
     reads = {"read_table": lambda: tabular.read_table(data, "items.xlsx"),
              "read_table_at_header": lambda: tabular.read_table_at_header(data, "items.xlsx"),
-             "workbook_lines": lambda: tabular.workbook_lines(data, files.LIMITS),
+             "workbook_lines": lambda: tabular.workbook_lines(data, files.LIMITS, tabular.Holding(len(data), tabular._too_large())),
              "install_from_zip": lambda: install_from_zip(data)}
     if way in reads:
         with pytest.raises((tabular.TabularError, ModuleImportError)) as refused:
@@ -146,13 +158,33 @@ async def _refusal(way: str, data: bytes, client, monkeypatch, tmp_path) -> str:
         r = await _bulk(client, data)
     else:
         monkeypatch.setattr(settings, "data_dir", tmp_path)
-        r = await scan_upload(client, data, name="books.zip", source=way.partition(":")[2] or None)
+        r = await scan_upload(client, data, name=UPLOAD_NAMES.get(way, "books.zip"),
+                              source=way.partition(":")[2] or None)
     assert r.status_code == 422, r.text
     return refusal_text(r.json()["detail"])
 
 
+def _preflighted(monkeypatch) -> set[str]:
+    """Each function (as PREFLIGHT_CALLERS names it) that runs the zip preflight from now on."""
+    from celerp.importers import tabular
+
+    fits, callers = tabular.zip_directory_fits, set()
+
+    def spy(file):
+        code = sys._getframe(1).f_code
+        callers.add(f"{Path(code.co_filename).resolve().relative_to(ROOT).as_posix()}:{code.co_name}")
+        return fits(file)
+
+    for module in list(sys.modules.values()):
+        if getattr(module, "zip_directory_fits", None) is fits:
+            monkeypatch.setattr(module, "zip_directory_fits", spy)
+    return callers
+
+
 def _unreadable(way: str) -> tuple[str, ...]:
     """What `way` says of a zip it cannot read, as main says it."""
+    if way == "scan:sage50":
+        return (t("migration.err_ptb_unreadable", name=UPLOAD_NAMES[way]),)
     if way.startswith("scan"):
         return ('Celerp cannot read "books.zip" yet.',) if way == "scan" else ('"books.zip" is not a',)
     return {"install_from_zip": (t("module_import.not_zip"),),
@@ -168,6 +200,16 @@ async def test_a_zip_whose_end_records_do_not_parse_is_refused_as_unreadable(cli
     attachment zip read such a file as zipfile does: unreadable, never a server error."""
     message = await _refusal(way, DAMAGED_TAILS[tail], client, monkeypatch, tmp_path)
     assert message.startswith(_unreadable(way)), message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("where", "way"), [(where, way) for where, ways in PREFLIGHT_CALLERS.items() for way in ways])
+async def test_each_way_runs_the_preflight_of_the_open_it_is_listed_for(client, monkeypatch, tmp_path, where, way):
+    """A way refused before the open's preflight probes nothing there, so it fails here instead of
+    passing the damaged-zip test above on the earlier refusal."""
+    preflighted = _preflighted(monkeypatch)
+    message = await _refusal(way, DAMAGED_TAILS["directory_of_300_mib_after_a_body"], client, monkeypatch, tmp_path)
+    assert where in preflighted, f"{way} never reached the preflight of {where}: {message}"
 
 
 def _damaged_member(name: str, damage: str) -> bytes:
@@ -288,7 +330,55 @@ def test_every_file_the_app_reads_out_of_a_zip_goes_through_the_member_check():
     for where in PREFLIGHT_CALLERS:
         path, _, name = where.partition(":")
         tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
-        assert _names(tree) & {"open_zip_member", "read_zip_member", "check_zip_member", "_open"}, where
+        assert _names(tree) & {"open_zip_member", "read_zip_member", "check_zip_member", "BoundedZip"}, where
+
+
+# Under the importers, every file of a zip is read through tabular.BoundedZip, which charges it to
+# what one upload may make them hold or unpack before a byte of it is unpacked; no other archive
+# module unpacks anything there (lzma is imported only for its error).
+IMPORTERS = "celerp/importers"
+BOUNDED_READER = {f"{IMPORTERS}/tabular.py:{name}" for name in ("read_zip_member", "read", "read_all", "open")}
+OTHER_ARCHIVES = {"tarfile", "gzip", "bz2", "lzma", "shutil.unpack_archive", "zipfile.Path"}
+
+
+def importer_archive_reads(root: Path = ROOT / IMPORTERS) -> set[str]:
+    """Each function under `root` calling a member reader below BoundedZip, and each place
+    unpacking with another archive module."""
+    found: set[str] = set()
+    for file in sorted(root.rglob("*.py")):
+        where = (ROOT / IMPORTERS / file.relative_to(root)).relative_to(ROOT).as_posix()
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                    _names(node) & {"open_zip_member", "read_zip_member"}:
+                found.add(f"{where}:{node.name}")
+            elif isinstance(node, ast.Call) and any(ast.unparse(node.func) == m or ast.unparse(node.func).startswith(
+                    m + ".") for m in OTHER_ARCHIVES):
+                found.add(f"{where}:{node.lineno}")
+            elif isinstance(node, ast.Import | ast.ImportFrom) and any(
+                    (a.name if isinstance(node, ast.Import) else node.module or "") in ("tarfile", "gzip", "bz2")
+                    for a in node.names):
+                found.add(f"{where}:{node.lineno}")
+    return found
+
+
+def test_every_importer_reads_a_zip_through_the_bounded_reader():
+    """With the check above (only open_zip_member opens a file of a zip), no importer unpacks a
+    file of an upload outside BoundedZip, so none holds past MAX_HELD or unpacks past MAX_UNPACKED."""
+    assert importer_archive_reads() == BOUNDED_READER
+
+
+@pytest.mark.parametrize("source", [
+    "def f(z):\n    return read_zip_member(z, 'a')\n",
+    "def f(z):\n    with tabular.open_zip_member(z, 'a') as m:\n        return m.read()\n",
+    "import tarfile\n",
+    "from gzip import open as g\n",
+    "def f(p):\n    return lzma.open(p).read()\n",
+    "def f(p, d):\n    shutil.unpack_archive(p, d)\n",
+])
+def test_the_importer_guard_sees_each_way_round_the_reader(tmp_path, source):
+    (tmp_path / "reader.py").write_text(source)
+    assert importer_archive_reads(tmp_path)
 
 
 def _plain_zip(entries: dict[str, bytes]) -> bytes:
@@ -345,7 +435,7 @@ async def test_a_file_packed_with_another_method_or_a_password_is_refused_before
             path = tmp_path / "books.zip"
             path.write_bytes(data)
             try:
-                files._members("books.zip", path)
+                files._members("books.zip", path, tabular.Holding(0, ScanError("too large")))
             except ScanError as exc:
                 return str(exc)
             return None

@@ -28,7 +28,14 @@ from pathlib import Path
 from typing import IO
 
 from celerp.importers.adapters.base import ScanError, SourceRevisionError
-from celerp.importers.tabular import ZIP_ERRORS, ZipMemberRefused, open_zip_member, zip_directory_fits
+from celerp.importers.tabular import (
+    ZIP_ERRORS,
+    BoundedZip,
+    Holding,
+    MemberTooLarge,
+    ZipMemberRefused,
+    zip_directory_fits,
+)
 from ui.i18n import t
 
 MANIFEST = "manifest.json"
@@ -43,13 +50,12 @@ ENCRYPTED = "migration.err_odoo_backup_encrypted"
 DAMAGED = "migration.err_odoo_dump_damaged"
 TOO_LARGE = "migration.err_file_too_large"
 HELD_TOO_LARGE = "migration.err_odoo_backup_too_large"
-# What one backup may make the server unpack and hold. A database's dump packs about ten to one;
-# a far higher ratio is a file made to unpack large, not a database. The most text one row keeps
-# is an attachment stored in it: up to 25 MB as hex, twice the characters, and the rest of its row.
-MAX_DUMP_BYTES = 20 * 1024 ** 3  # ten times the largest upload
-MAX_RATIO = 100
+# What one backup may make the server unpack and hold is shared by every reader of a packed file
+# (MAX_RATIO, MAX_HELD, MAX_UNPACKED in tabular). The most text one row keeps is an attachment
+# stored in it: up to 25 MB as hex, twice the characters, and the rest of its row.
 MAX_LINE = 64_000_000  # characters of the columns kept from one row
 MAX_MANIFEST = 1024 ** 2  # Odoo's is a few kilobytes
+MANIFEST_MARKER, MANIFEST_HEAD = b'"odoo_dump"', 1024  # the member Odoo writes first, and where to look for it
 ID_DIGITS = 19  # the most a PostgreSQL bigint id writes
 # The largest amount or quantity read, as a power of ten: no book holds one larger, and one
 # larger cannot be carried to the cent in Decimal's 28 digits.
@@ -58,10 +64,9 @@ MAX_MAGNITUDE = 20
 # digits, so this reads any down to 1e-31, far below a cent of any amount; a number written with
 # more, such as 1e-999999, is not one a database holds, and would be spelled in as many digits.
 MAX_SCALE = 48
-# What the rows read may take of the server's memory, in bytes, counted as Python holds them:
-# each row a tuple of its kept values, each distinct value a string held once in its table, at
-# its own size (one, two or four bytes a character, by its widest one, and its header).
-MAX_HELD = 1024 ** 3
+# The rows read are charged to MAX_HELD as Python holds them: each row a tuple of its kept
+# values, each distinct value a string held once in its table, at its own size (one, two or four
+# bytes a character, by its widest one, and its header).
 ROW_BYTES, FIELD_BYTES = 64, 8
 # What the read builds from its rows, beyond the rows, is charged to the same budget, so whatever
 # the rows are the whole read stays within about two and a half times it. Measured in bytes
@@ -329,12 +334,14 @@ def _long_row(first: str, lines: IO[str], limits: Mapping[int, float]) -> tuple[
     return fields, over, ended
 
 
-def _open(archive: zipfile.ZipFile, name: str) -> IO[bytes]:
+def _open(files: BoundedZip, name: str) -> IO[bytes]:
     """One file of the zip, open for reading. Raises SourceRevisionError when it is packed with
     a password, which a backup must be made again without, or with a method Odoo does not zip
-    with (see ZIP_METHODS)."""
+    with (see ZIP_METHODS), or when it would unpack past the shared limits (BoundedZip)."""
     try:
-        return open_zip_member(archive, name)
+        return files.open(name)
+    except MemberTooLarge as exc:
+        raise SourceRevisionError(t(TOO_LARGE)) from exc
     except ZipMemberRefused as exc:
         raise SourceRevisionError(t(ENCRYPTED if exc.password else UNREADABLE)) from exc
 
@@ -364,31 +371,34 @@ def _root(archive: zipfile.ZipFile) -> str | None:
     return None
 
 
-def _manifest(archive: zipfile.ZipFile, root: str) -> dict | None:
+def _manifest(files: BoundedZip, root: str) -> dict | None:
     """The backup's manifest, or None when the files are not an Odoo backup. Raises
     SourceRevisionError when they are one without its dump, with a dump that does not start as
     a plain SQL dump (damaged, as a broken stream can unpack to wrong bytes before its checksum
     is reached, or pg_dump custom format), or with a manifest or dump that would unpack beyond
     what the server reads; the sizes are the ones the zip declares, which unpacking never goes past."""
-    if archive.getinfo(root + MANIFEST).file_size > MAX_MANIFEST:
+    if files.archive.getinfo(root + MANIFEST).file_size > MAX_MANIFEST:
+        # Odoo writes its marker as the manifest's first member: a larger file without it is
+        # another program's manifest, not an Odoo backup too large to read.
+        with _open(files, root + MANIFEST) as f:
+            if MANIFEST_MARKER not in f.read(MANIFEST_HEAD):
+                return None
         raise SourceRevisionError(t(TOO_LARGE))
     try:
-        with _open(archive, root + MANIFEST) as f:
+        with _open(files, root + MANIFEST) as f:
             manifest = json.loads(f.read())
     except ValueError:
         return None
     if not isinstance(manifest, dict) or "odoo_dump" not in manifest or _major(manifest) is None:
         return None
     try:
-        info = archive.getinfo(root + DUMP)
+        info = files.archive.getinfo(root + DUMP)
     except KeyError as exc:
         raise SourceRevisionError(t(UNREADABLE)) from exc
-    if info.file_size > min(MAX_DUMP_BYTES, MAX_RATIO * info.compress_size):
-        raise SourceRevisionError(t(TOO_LARGE))
-    with _open(archive, info.filename) as dump:
+    with _open(files, info.filename) as dump:
         head = dump.read(256).decode("utf-8", "replace")
     if DUMP_HEADER not in head:
-        _refuse_custom_format([partial(_open, archive, info.filename)])
+        _refuse_custom_format([partial(_open, files, info.filename)])
         raise SourceRevisionError(t(UNREADABLE))
     return manifest
 
@@ -417,6 +427,8 @@ class Backup:
             if not fits:
                 raise SourceRevisionError(t(TOO_LARGE))
             self.archive = zipfile.ZipFile(path)
+            self.holding = Holding(0, too_large())
+            self.files = BoundedZip(self.archive, self.holding)
         except OSError as exc:
             raise ScanError(t("migration.err_odoo_not_backup")) from exc
         except ZIP_ERRORS as exc:
@@ -425,21 +437,23 @@ class Backup:
                 raise SourceRevisionError(t(UNREADABLE)) from exc
             raise ScanError(t("migration.err_odoo_not_backup")) from exc
         except MemoryError as exc:
+            # The zip's directory, not yet known to be a backup's, is more than the server holds:
+            # refused as the directory past the budget is, by the file's size, for every source.
             freed(exc)
             fits = False
         if not fits:
-            raise too_large(SourceRevisionError)
+            raise SourceRevisionError(t(TOO_LARGE))
         # A damaged backup is still recognised as one, so detection gives the reason it cannot be read.
         try:
             with _intact(SourceRevisionError):
                 self.root = _root(self.archive)
-                manifest = None if self.root is None else _manifest(self.archive, self.root)
+                manifest = None if self.root is None else _manifest(self.files, self.root)
         except SourceRevisionError:
             self.archive.close()
             raise
         if manifest is None:
             with self.archive:
-                _refuse_custom_format(partial(_open, self.archive, n) for n in self.archive.namelist()
+                _refuse_custom_format(partial(_open, self.files, n) for n in self.archive.namelist()
                                       if n.count("/") <= 1 and not n.endswith("/"))
             raise ScanError(t("migration.err_odoo_not_backup"))
         self.version = _major(manifest)
@@ -454,29 +468,17 @@ class Backup:
             self.archive.close()
             raise SourceRevisionError(t(DAMAGED))
         self.modules = frozenset(modules)
-        self.held = self.longest = 0
-
-    def hold(self, size: int) -> None:
-        """Counts `size` bytes more held from this backup, and refuses it past MAX_HELD."""
-        self.held += size
-        if self.held > MAX_HELD:
-            raise too_large()
-
-    def fits(self, size: int) -> None:
-        """Refuses the backup when `size` bytes more, held only for a moment, would take what it
-        holds past MAX_HELD."""
-        if self.held + size > MAX_HELD:
-            raise too_large()
+        self.longest = 0
 
     def decodable(self, text: str) -> str:
         """`text`, JSON, once decoding it (json_size) fits the budget (fits)."""
-        self.fits(json_size(text))
+        self.holding.fits(json_size(text))
         return text
 
     def hold_text(self, *parts: str, sep: str = "") -> None:
         """Counts a string built per record from values the backup holds, `parts` joined by `sep`,
         before it is built, so building it never takes more than the budget allows."""
-        self.hold(TEXT_COPIES * text_size(parts, sep))
+        self.holding.hold(TEXT_COPIES * text_size(parts, sep))
 
     def held_text(self, *parts: str, sep: str = "") -> str:
         """`parts` joined by `sep`, a string built per record from values the backup holds,
@@ -526,12 +528,12 @@ class Backup:
         declaring: str | None = None
         copying: str | None = None
         complete = False
-        with _intact(), _open(self.archive, self.root + DUMP) as raw:
+        with _intact(), _open(self.files, self.root + DUMP) as raw:
             lines = io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
             rows: list[Row] | None = None
             for line in iter(partial(lines.readline, MAX_LINE + 1), ""):
                 if (size := sys.getsizeof(line)) > self.longest:
-                    self.hold(LINE_COPIES * (size - self.longest))
+                    self.holding.hold(LINE_COPIES * (size - self.longest))
                     self.longest = size
                 if len(line) > MAX_LINE and not line.endswith("\n"):
                     if rows is None:
@@ -568,7 +570,7 @@ class Backup:
                                 fields[n] = name
                         if keep is not None and not keep(shape(fields)):
                             continue
-                        self.hold(row_bytes + sum(map(sys.getsizeof, {f for f in fields if f is not None and f not in seen})))
+                        self.holding.hold(row_bytes + sum(map(sys.getsizeof, {f for f in fields if f is not None and f not in seen})))
                         rows.append(shape(map(seen.setdefault, fields, fields)))
                     continue
                 if declaring is not None:
@@ -616,5 +618,5 @@ class Backup:
         if info.file_size > limit:
             return None
         # A file that does not unpack refuses the whole backup, not just the file: the zip is damaged.
-        with _intact(SourceRevisionError), _open(self.archive, name) as f:
+        with _intact(SourceRevisionError), _open(self.files, name) as f:
             return f.read()

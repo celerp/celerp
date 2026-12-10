@@ -29,6 +29,18 @@ def shipped_sources() -> list[tuple[str, pathlib.Path]]:
             if not any(p in {"tests", "__pycache__"} or p.startswith("test_") for p in rel.parts)]
 
 
+def suite_sources() -> list[pathlib.Path]:
+    """Every Python file of the tests: the core tests and each bundled module's own."""
+    files = [*REPO.glob("tests/**/*.py"), *(REPO / MODULE_ROOT).glob("*/tests/**/*.py")]
+    return sorted(path for path in files if "__pycache__" not in path.parts)
+
+
+def app_sources() -> list[pathlib.Path]:
+    """Every Python file of the server code and the UI, tests left out."""
+    return sorted({path for _rel, path in shipped_sources()}
+                  | {path for path in ui_sources() if "tests" not in path.relative_to(REPO).parts})
+
+
 def ui_sources() -> list[pathlib.Path]:
     """Every UI Python file: the core UI and each bundled module's UI files."""
     return sorted({*(REPO / UI_ROOT).glob("**/*.py"), *(REPO / MODULE_ROOT).glob("*/*/ui*.py"),

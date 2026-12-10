@@ -4348,8 +4348,13 @@ async def write_import_batch(
     body: BatchImportRequest,
     *,
     operation_key: str | None = None,
+    connector_keys: dict[str, str] | None = None,
 ) -> tuple[ImportOutcome, str | None]:
     """Write item import records through one bounded, company-scoped writer.
+
+    ``connector_keys`` (a migration only) gives, by entity id, the key a connector of the
+    source finds an item by; an item created here carries it, so a later sync of that
+    connector updates the item and adds no second one. A record never sets it itself.
 
     Reports one outcome per record and the import batch id, and leaves the
     commit to the caller: `import_items` and `commit_import_batch` for the
@@ -4609,7 +4614,7 @@ async def write_import_batch(
             continue
 
         if event_type != "item.patched":
-            data["idempotency_key"] = idem_key
+            data["idempotency_key"] = (connector_keys or {}).get(entity_id) or idem_key
 
         loc_id: uuid.UUID | None = None
         raw_loc = data.get("location_id")

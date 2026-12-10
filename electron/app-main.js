@@ -240,7 +240,7 @@ const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
 const { windowsStartFailure, clusterStartFailure, logSince } = require("./windows-start-errors");
-const { initialiseClusterOnce, postgresPaths } = require("./windows-initdb");
+const { DataDirUnreadable, initialiseClusterOnce, postgresPaths } = require("./cluster-setup");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -341,7 +341,7 @@ function windowsPrivateRoot() {
 
 let windowsPgPathsCache = null;
 
-/** Windows: the folders Postgres runs from and keeps its data in (windows-initdb.js postgresPaths). */
+/** Windows: the folders Postgres runs from and keeps its data in (cluster-setup.js postgresPaths). */
 function windowsPgPaths() {
   windowsPgPathsCache ??= postgresPaths({
     dataDir: PG_DATA_DIR,
@@ -361,7 +361,21 @@ function pgDataDir() {
   return process.platform === "win32" && !IS_DEV ? windowsPgPaths().dataDir : PG_DATA_DIR;
 }
 
-// Windows-only first-boot initdb that mirrors embedded-postgres's initialise()
+/**
+ * The setup moved a data folder it could not identify aside (cluster-setup.js moveAside): say where,
+ * in a box the user cannot miss, while the start goes on.
+ */
+function tellDataMoved(dataDir) {
+  return (moved) => {
+    const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+    const message = t("notice.database_folder_moved", { folder: dataDir, moved });
+    console.log("[db] " + message);
+    dialog.showMessageBox({ type: "warning", title: "Celerp", message })
+      .catch((err) => console.error("[db] could not show the moved folder:", err?.message ?? String(err)));
+  };
+}
+
+// Windows first-boot initdb that mirrors embedded-postgres's initialise()
 // (same args/auth so the cluster is identical and .start() can connect), but with
 // stdio disabled so initdb's stderr cannot fill an unread pipe and deadlock.
 // initialiseClusterOnce runs it into a setup folder that is moved into place only
@@ -406,7 +420,7 @@ async function initialisePostgresWindows(password) {
       try { fs.rmSync(pwfile, { force: true }); } catch { /* ignore */ }
     }
   };
-  await initialiseClusterOnce({ dataDir, runInitdb });
+  await initialiseClusterOnce({ dataDir, runInitdb, onMoved: tellDataMoved(dataDir) });
 }
 
 /**
@@ -447,7 +461,7 @@ async function startPostgres(dbPort) {
 
   const dbPassword = getBundledDbPassword();
   const pgOutput = outputTail();
-  pgInstance = new EmbeddedPostgres({
+  const options = {
     databaseDir: dataDir,
     // Windows runs the server from a path it can read (windowsPgPaths).
     ...(process.platform === "win32" && !IS_DEV && { postgresBinary: path.join(windowsPgPaths().nativeDir, "bin", "postgres.exe") }),
@@ -460,21 +474,21 @@ async function startPostgres(dbPort) {
     initdbFlags: ["--encoding=UTF8"],
     launcher: postgresLauncher(),
     onLog: (message) => { pgOutput.add(message); console.log(message); },
-  });
+  };
+  pgInstance = new EmbeddedPostgres(options);
 
-  // Only run initdb on first boot — PG_VERSION is written by initdb and
-  // signals that the cluster is already initialised. Calling initialise()
-  // on an existing data directory causes initdb to exit non-zero and crash.
-  const pgVersionFile = path.join(dataDir, "PG_VERSION");
-  if (!fs.existsSync(pgVersionFile)) {
-    // First boot: create the cluster. On Windows we initialise it ourselves (see
-    // initialisePostgresWindows) because embedded-postgres is ESM and imports the
-    // builtin child_process.spawn — our spawn wrapper can't reach it — and its
-    // initialise() leaves initdb's stderr unread, which deadlocks initdb on
-    // Windows (tiny pipe buffer). Both paths run only when PG_VERSION is absent.
-    await (process.platform === "win32"
-      ? initialisePostgresWindows(dbPassword)
-      : pgInstance.initialise());
+  // First boot: create the cluster in a setup folder that is moved into place only
+  // once initdb finished (cluster-setup.js), so a setup cut off at any step is run
+  // again on the next start. On Windows we run initdb ourselves (see
+  // initialisePostgresWindows) because embedded-postgres is ESM and imports the
+  // builtin child_process.spawn (our spawn wrapper can't reach it) and its
+  // initialise() leaves initdb's stderr unread, which deadlocks initdb on
+  // Windows (tiny pipe buffer).
+  if (process.platform === "win32") {
+    await initialisePostgresWindows(dbPassword);
+  } else {
+    const runInitdb = (target) => new EmbeddedPostgres({ ...options, databaseDir: target }).initialise();
+    await initialiseClusterOnce({ dataDir, runInitdb, onMoved: tellDataMoved(dataDir) });
   }
   try {
     await pgInstance.start();
@@ -706,6 +720,8 @@ function serverEnv(dbUrl, cfg) {
     CELERP_DATA_DIR: DATA_DIR,
     CELERP_CONFIG: PYTHON_CONFIG_PATH,
     CELERP_MODE: "desktop",
+    // The app starts the API again when it asks for a restart (the restart sentinel).
+    CELERP_SUPERVISED: "1",
     // The install channel: the API refuses a pip self-update in the desktop app, and the UI
     // server picks the desktop's update texts and Settings cards by it.
     CELERP_INSTALL_CHANNEL: "electron",
@@ -1305,6 +1321,16 @@ async function _doUninstallDeleteData() {
   app.quit();
 }
 
+/** What the start-failure dialog says for `err`: a database folder that cannot be read in the
+ * user's language with what to check, anything else as the error reads. */
+function startFailureText(err) {
+  if (err instanceof DataDirUnreadable) {
+    const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+    return t("error.database_folder_unreadable", { folder: err.dataDir });
+  }
+  return err?.message ?? String(err);
+}
+
 /**
  * Show an error to the user. Strips verbose Alembic INFO/DEBUG noise so only
  * the actual failure is visible. Uses a scrollable BrowserWindow instead of
@@ -1766,7 +1792,7 @@ app.whenReady().then(async () => {
     // Record why startup failed so it is recoverable from the data dir after the
     // error dialog is dismissed.
     try { fs.appendFileSync(path.join(LOG_DIR, "startup-error.log"), `${new Date().toISOString()} ${err?.stack ?? err}\n`); } catch { /* ignore */ }
-    showError("Celerp failed to start", err?.message ?? String(err));
+    showError("Celerp failed to start", startFailureText(err));
     app.quit();
   }
 });

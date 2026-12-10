@@ -43,7 +43,6 @@
     {"owner": "numpy", "path": "resources/python-x64/python/Lib/site-packages/numpy/testing/tests", "why": "package tests"},
     {"owner": "numpy", "path": "resources/python-x64/python/Lib/site-packages/numpy/tests", "why": "package tests"},
     {"owner": "numpy", "path": "resources/python-x64/python/Lib/site-packages/numpy/typing/tests", "why": "package tests"},
-    {"owner": "passlib", "path": "resources/python-x64/python/Lib/site-packages/passlib/tests", "why": "package tests"},
     {"owner": "qrcode", "path": "resources/python-x64/python/Lib/site-packages/qrcode/tests", "why": "package tests"},
     {"owner": "postgres", "path": "resources/app.asar.unpacked/node_modules/@embedded-postgres/windows-x64/native/bin", "match": "^(wx(base|msw)329u_.*|libcurl)\\.dll$", "why": "StackBuilder GUI libraries (wxWidgets, libcurl); postgres.exe does not link them, and dropping them drops the wxWindows Licence"},
     {"owner": "postgres", "path": "resources/app.asar.unpacked/node_modules/@embedded-postgres/windows-x64/native/share/locale", "why": "server message translations; the server reports in English without them"},

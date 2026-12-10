@@ -36,7 +36,8 @@
 #                  with the app open (its processes and API checked alive first); it must
 #                  end exactly those processes, leave a whole install, and boot again.
 #   -Demo          once the app is ready, moves the sample company in, with the account's
-#                  name as a customer, the invoice number prefix and an attachment name;
+#                  name as a customer, the invoice number prefix and an attachment name,
+#                  and imports a 3-row spreadsheet through the UI's Inventory import pages;
 #                  the attachment, the invoice PDF, the CSV exports and a company backup
 #                  restored as a new company must all carry it (smoke_records.py demo).
 #                  Then keeps records and an attachment named in Thai, Arabic and Chinese,
@@ -324,6 +325,17 @@ function ForceQuit([string]$dir, [string]$port, [string]$what) {
   Write-Host "force-quit OK on Windows ($smoke, $what): the API and the database stopped ($before processes before)"
 }
 
+# The UI server's port: the app publishes only the API's, so it is the other port a Python of
+# this install listens on that serves the sign-in page.
+function UiPort([string]$dir, [string]$apiPort) {
+  $ids = @(Ours $dir | Where-Object { $_.Name -eq "python" } | ForEach-Object { $_.Id })
+  $ports = @(Get-NetTCPConnection -State Listen -EA SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and "$($_.LocalPort)" -ne $apiPort } | ForEach-Object { $_.LocalPort } | Sort-Object -Unique)
+  foreach ($p in $ports) {
+    try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$p/login"; if ($r.Content -match '<html') { return "$p" } } catch { }
+  }
+  Fail "no UI server among the ports this install's Python listens on ($($ports -join ', '); API $apiPort)"
+}
+
 # Business records through the running copy's API, from the repository's scripts folder.
 function Records([string]$command, [string]$port, [string]$out, [string]$folder) {
   python ..\scripts\smoke_records.py $command "http://127.0.0.1:$port" @(if ($folder) { $folder }) > $out
@@ -399,6 +411,12 @@ if ($Demo) {
   Get-Content $demoOut -EA SilentlyContinue | Write-Host
   if ($demoCode -ne 0) { Fail "smoke_records.py demo exited $demoCode" }
   $port = (Get-Content $pf.FullName -Raw).Trim()
+  # A spreadsheet import through the UI's pages stages the file with the bundled Python.
+  $ui = UiPort $installDir $port
+  python ..\scripts\smoke_records.py import-csv "http://127.0.0.1:$port" "http://127.0.0.1:$ui" > (Join-Path $pub "celerp-import.out")
+  $importCode = $LASTEXITCODE
+  Get-Content (Join-Path $pub "celerp-import.out") -EA SilentlyContinue | Write-Host
+  if ($importCode -ne 0) { Fail "smoke_records.py import-csv exited $importCode" }
   Records backup-restore $port (Join-Path $pub "celerp-recovery.out") $work
   Get-Content (Join-Path $pub "celerp-recovery.out") | Write-Host
   # The restart moves the API to a new port: the app must publish it, and serve there.

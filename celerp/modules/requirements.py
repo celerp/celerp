@@ -137,8 +137,13 @@ def prepare(plan: RequirementPlan, *, consent: frozenset[str] = frozenset()) -> 
 
 def schedule_restart() -> bool:
     """Restart Celerp half a second from now, after the current response has gone out, so a
-    changed module set loads. Returns whether the restart was scheduled."""
+    changed module set loads. Returns whether the restart was scheduled; without a launcher
+    to start Celerp again nothing is stopped, since stopping would leave it stopped."""
+    from celerp.config import is_supervised
     from celerp.routers.system import _restart_sentinel_path, _send_sigterm
+    if not is_supervised():
+        log.info("No launcher to restart Celerp; the owner restarts it by hand")
+        return False
     try:
         sentinel = _restart_sentinel_path()
         sentinel.parent.mkdir(parents=True, exist_ok=True)

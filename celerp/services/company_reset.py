@@ -51,6 +51,7 @@ INSTALL_WIDE = {
     "payment_recoveries": "the installation's System Recovery restores, as Celerp Connect must learn of them",
     "unmatched_payments": "online payments received for a company or invoice that no longer exists",
     "unmatched_refunds": "refunds of online payments kept until their payment is on its invoice",
+    "migration_relay_closes": "Xero access closes the relay has not confirmed, which outlive the company",
 }
 
 AI_BATCH_ACTIVE = ("Wait for the assistant to finish its work before resetting this company. "
@@ -91,9 +92,11 @@ class ResetRefused(Exception):
 @dataclass(frozen=True)
 class Reset:
     """What a reset leaves for its caller once the transaction ends: the cleanup task
-    to run, and the payment closure to settle (``payments.settle_company_closure``)."""
+    to run, the payment closure to settle (``payments.settle_company_closure``) and the
+    scans of the Xero reads it ended, to forget (``migration_xero_attachments.forget_scans``)."""
     task_id: uuid.UUID
     closure: uuid.UUID | None
+    scans: list[str]
     issued: dict | None = None
 
 
@@ -337,8 +340,8 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
     files for deletion after the commit. The caller holds the connector maintenance lock,
     took ``lock_company_for_deletion`` before any other company lock, and ends the
     transaction; then, whether it committed or rolled back, settles the payment closure
-    (also when this raises ResetRefused carrying one) and, after a commit, runs the
-    cleanup task. Nothing is written unless every check passes, and a company connected
+    (also when this raises ResetRefused carrying one), forgets the scans of the Xero reads
+    it ended and, after a commit, runs the cleanup task. Nothing is written unless every check passes, and a company connected
     to Celerp Connect has its online payments closed there first; a database failure part
     way leaves the transaction to roll back. *next_session* issues the caller's next session
     without committing, or returns None when the caller has no other company; it runs under
@@ -401,6 +404,11 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         left = [u for u in members if await first_usable_company_link(session, u, company.id) is None]
         if left:
             await session.execute(delete(SessionRegistry).where(SessionRegistry.user_id.in_(left)))
+        # Every Xero read the company started ends with it, open or not and whoever started
+        # it: its access at the relay is owed a close once these deletes commit, and the
+        # pages it stored are the caller's to forget then.
+        from celerp.services import migration_xero_attachments as xero_reads
+        scans = await xero_reads.end_company_reads(session, company.id)
         for statement in _company_deletes(keys):
             await session.execute(text(statement), {"c": cid})
         task = MigrationCleanupTask(company_id=company.id, run_ids=run_ids)
@@ -412,4 +420,4 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         if isinstance(exc, DBAPIError) and sqlstate(exc) in BUSY:
             raise ResetRefused(409, _busy().detail, closure) from exc
         raise ResetRefused(500, t("settings.reset_not_done"), closure) from exc
-    return Reset(task.id, closure, issued)
+    return Reset(task.id, closure, scans, issued)

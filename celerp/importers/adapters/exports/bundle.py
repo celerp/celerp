@@ -33,9 +33,9 @@ from celerp.importers.schema import (
     CIFLocation,
     CIFSettlement,
     CIFTaxCode,
-    DEBIT_NOTE_NOTE,
     CoverageClass,
 )
+from celerp.output.doc_print import fmt_money
 from celerp.services.money import checked_exchange_rate
 from ui.i18n import t
 
@@ -48,6 +48,8 @@ OPENING_NARRATION = "Opening balances at the cutover date."
 TRACKING = "Tracking category"
 TRACKING_NOTE = "migration.coverage_tracking_note"
 FALLBACK_NOTE = "migration.coverage_fallback_note"
+INACTIVE = "Inactive account with a balance"
+INACTIVE_NOTE = "migration.coverage_inactive_balance_note"
 
 
 class Source:
@@ -61,16 +63,26 @@ class Source:
                 "source_ref": ref or None}
 
 
-def _accounts(book: Book, src: Source) -> list[CIFAccount]:
+def _inactive_with_balance(ledger: Ledger) -> list[str]:
+    """Codes of accounts the source marks inactive that still hold a balance: they import
+    active, so the balance stays reachable in pickers and reports."""
+    balances = ledger.balances()
+    return sorted(code for code, a in ledger.book.accounts.items() if not a.active and balances.get(code, ZERO))
+
+
+def _accounts(ledger: Ledger, src: Source) -> list[CIFAccount]:
+    book = ledger.book
+    revived = set(_inactive_with_balance(ledger))
     return [CIFAccount(**src("Account", a.code, a.code), code=a.code, name=a.name, account_type=a.account_type,
                        control=a.control, currency=a.currency if book.is_foreign(a.currency) else None,
-                       is_active=a.active)
+                       is_active=a.active or a.code in revived)
             for a in sorted(book.accounts.values(), key=lambda a: a.code)]
 
 
 def _contacts(book: Book, src: Source) -> list[CIFContact]:
     return [CIFContact(**src("Contact", c.name), name=c.name, roles=sorted(c.roles), email=c.email, phone=c.phone,
-                       address=c.address, tax_id=c.tax_id, currency=c.currency)
+                       address=c.address, tax_id=c.tax_id, currency=c.currency,
+                       metadata=dict([c.identity]) if c.identity else {})
             for c in sorted(book.contacts.values(), key=lambda c: c.name)]
 
 
@@ -94,7 +106,7 @@ def _items(book: Book, src: Source) -> list[CIFItem]:
     items = [CIFItem(**src("Item", i.code, i.code), sku=i.code, name=i.name, description=i.description,
                      retail_price=i.price, sell_by="piece",
                      status="available" if i.active and not product_only(i.code) else "archived",
-                     location_name=home)
+                     location_name=home, metadata=dict([i.identity]) if i.identity else {})
              for i in sorted(book.items.values(), key=lambda i: i.code)]
     for h in sorted(book.holdings.values(), key=lambda h: h.key):
         item = book.items[h.item]
@@ -113,6 +125,8 @@ def _document(book: Book, ledger: Ledger, doc: Document, src: Source) -> CIFDocu
         metadata["applications"] = {key: str(amount) for key, amount in doc.applications.items()}
     if doc.withheld:
         metadata["withheld"] = {account: str(amount) for account, amount in doc.withheld.items()}
+    if doc.identity:
+        metadata.update([doc.identity])
     lines = [CIFLineItem(item_external_id=ln.item, description=ln.description or None,
                          account_external_id=ln.account,
                          taxes=[CIFLineTax(tax_code_external_id=x.code,
@@ -219,7 +233,7 @@ def build_bundle(ledger: Ledger, src: Source) -> CIFImportBundle:
     return CIFImportBundle(
         company=company,
         currencies=_currencies(book, src),
-        accounts=_accounts(book, src),
+        accounts=_accounts(ledger, src),
         locations=[CIFLocation(**src("Location", name), name=name) for name in book.locations],
         tax_codes=[CIFTaxCode(**src("Tax rate", tc.name), name=tc.name, rate_percent=tc.rate,
                               account_external_id=tc.account) for tc in book.tax_codes.values()],
@@ -239,9 +253,7 @@ def coverage(ledger: Ledger, skipped: dict[str, CoverageClass],
     book = ledger.book
     mapped: Counter = Counter({"Account": len(book.accounts), "Contact": len(book.contacts),
                                "Item": len(book.items), "Tax rate": len(book.tax_codes)})
-    noted = Counter(d.source_type for d in book.documents.values() if d.journal and d.doc_type == "debit_note")
-    mapped.update(d.source_type for d in book.documents.values()
-                  if (d.journal and d.doc_type != "debit_note") or d.status != "posted")
+    mapped.update(d.source_type for d in book.documents.values() if d.journal or d.status != "posted")
     mapped.update(j.source for j in ledger.journals.values())
     mapped.update(s.source for s in ledger.settlements.values())
     mapped.update("Bank Transfer" for _ in ledger.transfers)
@@ -249,8 +261,6 @@ def coverage(ledger: Ledger, skipped: dict[str, CoverageClass],
                         for record in {p.record for p in ledger.postings if p.part == "fallback"})
     rows = [CIFCoverageEntry(source_type=label, count=count, coverage_class=CoverageClass.MAPPED)
             for label, count in mapped.items() if count]
-    rows += [CIFCoverageEntry(source_type=label, count=count, coverage_class=CoverageClass.MAPPED_WITH_LOSS,
-                              note=DEBIT_NOTE_NOTE) for label, count in noted.items()]
     rows += [CIFCoverageEntry(source_type=FALLBACK.format(label), count=count,
                               coverage_class=CoverageClass.MAPPED_WITH_LOSS, note=t(FALLBACK_NOTE))
              for label, count in fallbacks.items()]
@@ -258,6 +268,13 @@ def coverage(ledger: Ledger, skipped: dict[str, CoverageClass],
     rows += [CIFCoverageEntry(source_type=label, count=count, coverage_class=skipped[label],
                               note=t(notes[label]) if label in notes else None)
              for label, count in book.skipped.items() if count]
+    if revived := _inactive_with_balance(ledger):
+        balances = ledger.balances()
+        names = ", ".join(f"{code} {book.accounts[code].name} ({fmt_money(balances[code], book.base)})"
+                          for code in revived)
+        rows.append(CIFCoverageEntry(source_type=INACTIVE, count=len(revived),
+                                     coverage_class=CoverageClass.MAPPED_WITH_LOSS,
+                                     note=t(INACTIVE_NOTE, accounts=names)))
     if book.tracking:
         rows.append(CIFCoverageEntry(source_type=TRACKING, count=len(book.tracking),
                                      coverage_class=CoverageClass.UNSUPPORTED_NONFINANCIAL, note=t(TRACKING_NOTE)))

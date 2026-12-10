@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from celerp.events.engine import emit_event, find_event_by_idempotency
-from celerp.importers.results import ImportOutcome, failure_reason, record_refused, row_refusal
+from celerp.importers.results import ImportOutcome, failure_reason, message_text, record_refused, row_refusal
 from celerp.models.projections import Projection
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.currencies import require_currency_code, require_email, require_phone
@@ -41,6 +41,8 @@ class CRMImportRecord(BaseModel):
     idempotency_key: str
     source_ts: str | None = None
     source_revision: SourceRevision = None  # a connected company's records only
+    # The key a connector of the source finds a contact by; a contact this record creates carries it.
+    connector_key: str | None = None
 
 
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
@@ -167,7 +169,8 @@ async def import_contact_records(
                 state.update({k: c["new"] for k, c in changes.items()})
                 outcome.add(contact_id, "updated")
                 continue
-            data = {"contact_type": "customer", **incoming}
+            data = {"contact_type": "customer", **incoming,
+                    **({"idempotency_key": rec.connector_key} if rec.connector_key else {})}
             entry = await emit_event(
                 session, company_id=company_id, entity_id=rec.entity_id, entity_type="contact",
                 event_type=rec.event_type, data=data, actor_id=actor_id, location_id=None,
@@ -226,12 +229,39 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
     return await _emit_contact(company_id, idem_key, data)
 
 
+class ContactGone(ValueError):
+    """A connector's record names a contact a person merged into another or deleted.
+    Nothing was written. ``kept`` is the live contact the merge kept, when there is one."""
+
+    def __init__(self, contact_id: str, kept: str | None):
+        super().__init__(message_text(catalog_refusal("import.record.contact_gone", contact_id=contact_id)))
+        self.contact_id, self.kept = contact_id, kept
+
+
+async def _kept_contact(session, company_id, state: dict) -> str | None:
+    """The live contact at the end of a merged contact's ``merged_into`` trail, or None."""
+    seen: set[str] = set()
+    while (kept := state.get("merged_into")) and kept not in seen:
+        seen.add(kept)
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": kept})
+        if row is None or row.entity_type != "contact":
+            return None
+        state = dict(row.state or {})
+        if _live(state):
+            return kept
+    return None
+
+
 async def _emit_contact(company_id: str, idem_key: str, data: dict) -> str:
     """Shared contact create-or-update: drop None fields, then upsert (content-based
     dedup, resolved to the contact's stable idem_key). Returns "created", "updated",
-    or "noop"; a changed re-import updates the same contact."""
+    or "noop"; a changed re-import updates the same contact. A contact a person merged
+    into another or deleted is theirs to keep that way: the record is refused with
+    ContactGone and nothing is written, the rule import_contact_records applies. The
+    contact is locked first, as a merge and a delete lock it."""
     from celerp.db import SessionLocal
-    from celerp.events.engine import connector_upsert
+    from celerp.events.engine import connector_entity_id, connector_upsert
+    from celerp_contacts.references import lock_contacts
 
     data = {k: v for k, v in data.items() if v is not None}
     try:
@@ -239,7 +269,12 @@ async def _emit_contact(company_id: str, idem_key: str, data: dict) -> str:
         require_contact_fields(data)
     except HTTPException as exc:
         raise ValueError(failure_reason(exc)) from None
+    cid = uuid.UUID(str(company_id))
     async with SessionLocal() as session:
+        contact_id, _ = await connector_entity_id(session, cid, "contact", idem_key)
+        row = (await lock_contacts(session, cid, [contact_id])).get(contact_id)
+        if row is not None and not _live(dict(row.state or {})):
+            raise ContactGone(contact_id, await _kept_contact(session, cid, dict(row.state or {})))
         outcome = await connector_upsert(
             session, company_id=company_id, entity_type="contact",
             event_type="crm.contact.created", idem_key=idem_key, data=data, origin=None,
@@ -313,7 +348,9 @@ async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str
 
 async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
     """Create/update a CRM contact from a Xero Contact dict. Idempotency: xero:contact:{ContactID}."""
-    idem_key = f"xero:contact:{contact['ContactID']}"
+    from celerp.connectors.xero import contact_identity
+
+    _, idem_key = contact_identity(contact["ContactID"])
     phones = contact.get("Phones") or []
     phone = next(
         (p.get("PhoneNumber") for p in phones if p.get("PhoneType") == "DEFAULT" and p.get("PhoneNumber")),

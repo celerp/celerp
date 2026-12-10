@@ -28,7 +28,7 @@ from test_peer_fund_holds import (
 from test_peer_sync_end_to_end import _company_of, _route_to_app
 from test_peer_two_way_sync import _from_firm, _journals, _pair_journals, _two_way
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 BANK, EXPENSE = "1111", "6200"
 ROUTE = "/accounting/funds/connection-defaults"

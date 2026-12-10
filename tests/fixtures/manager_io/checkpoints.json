@@ -63,6 +63,10 @@
           "USD",
           2
         ],
+        "debit_note": [
+          "USD",
+          1
+        ],
         "quotation": [
           "USD",
           1
@@ -81,6 +85,10 @@
           "USD",
           "94.00"
         ],
+        "debit_note": [
+          "USD",
+          "4.40"
+        ],
         "quotation": [
           "USD",
           "0.00"
@@ -90,6 +98,7 @@
         "invoice:paid": 1,
         "invoice:awaiting_payment": 2,
         "credit_note:paid": 1,
+        "debit_note:paid": 1,
         "bill:paid": 1,
         "bill:awaiting_payment": 1,
         "quotation:awaiting_payment": 1
@@ -219,6 +228,10 @@
           "USD",
           1
         ],
+        "debit_note": [
+          "USD",
+          1
+        ],
         "quotation": [
           "USD",
           1
@@ -237,6 +250,10 @@
           "USD",
           "44.00"
         ],
+        "debit_note": [
+          "USD",
+          "4.40"
+        ],
         "quotation": [
           "USD",
           "0.00"
@@ -245,6 +262,7 @@
       "document_status": {
         "invoice:awaiting_payment": 2,
         "credit_note:paid": 1,
+        "debit_note:paid": 1,
         "bill:awaiting_payment": 1,
         "quotation:awaiting_payment": 1
       },
@@ -416,12 +434,14 @@
       "ap_by_supplier": {"ESUPP": "-37.80"},
       "bank_cash": {"EBANK": ["USD", "9.40"], "MBANK": ["USD", "26.00"]},
       "tax_control": {"@BalanceSheetTaxPayableAccount": "0.00"},
-      "document_count": {"invoice": ["EUR", 2], "credit_note": ["EUR", 1], "bill": ["EUR", 2]},
-      "document_total": {"invoice": ["EUR", "130.03"], "credit_note": ["EUR", "10.00"], "bill": ["EUR", "120.00"]},
+      "document_count": {"invoice": ["EUR", 2], "credit_note": ["EUR", 1], "bill": ["EUR", 2], "debit_note": ["EUR", 1]},
+      "document_total": {"invoice": ["EUR", "130.03"], "credit_note": ["EUR", "10.00"], "bill": ["EUR", "120.00"],
+                         "debit_note": ["EUR", "10.00"]},
       "document_status": {
         "invoice:paid": 1,
         "invoice:awaiting_payment": 1,
         "credit_note:paid": 1,
+        "debit_note:paid": 1,
         "bill:paid": 1,
         "bill:awaiting_payment": 1
       },
@@ -451,11 +471,13 @@
       "ap_by_supplier": {"ESUPP": "-37.80"},
       "bank_cash": {"EBANK": ["USD", "9.40"], "MBANK": ["USD", "26.00"]},
       "tax_control": {"@BalanceSheetTaxPayableAccount": "0.00"},
-      "document_count": {"invoice": ["EUR", 1], "credit_note": ["EUR", 1], "bill": ["EUR", 2]},
-      "document_total": {"invoice": ["EUR", "30.03"], "credit_note": ["EUR", "10.00"], "bill": ["EUR", "120.00"]},
+      "document_count": {"invoice": ["EUR", 1], "credit_note": ["EUR", 1], "bill": ["EUR", 2], "debit_note": ["EUR", 1]},
+      "document_total": {"invoice": ["EUR", "30.03"], "credit_note": ["EUR", "10.00"], "bill": ["EUR", "120.00"],
+                         "debit_note": ["EUR", "10.00"]},
       "document_status": {
         "invoice:awaiting_payment": 1,
         "credit_note:paid": 1,
+        "debit_note:paid": 1,
         "bill:paid": 1,
         "bill:awaiting_payment": 1
       },

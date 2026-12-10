@@ -24,7 +24,7 @@ from test_peer_two_way_sync import _attention, _from_firm, _journals, _notices, 
 from test_helpers import refused_records
 from ui.i18n import refusal_text
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 DAY = "2026-03-31"
 BANK, EXPENSE = "1111", "6200"

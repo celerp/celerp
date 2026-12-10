@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from migration_support import (
     RUN_ROUTES,
+    run_route,
     OWNER_EMAIL,
     OWNER_PASSWORD,
     auth,
@@ -31,6 +32,7 @@ from migration_support import (
     scan_upload,
     staged_run,
 )
+from shipped_sources import REPO, app_sources, shipped_sources, ui_sources
 from test_helpers import create_item, default_location_id, make_authed_token, register_admin
 from ui.i18n import refusal_text, t
 
@@ -159,7 +161,7 @@ async def test_only_the_creator_controls_a_run(real_client, real_engine, migrati
     other_token = await _token(real_engine, other.id, run.company_id)
 
     for method, path in RUN_ROUTES:
-        r = await getattr(real_client, method)(f"/migrations/{run_id}{path}", headers=auth(other_token))
+        r = await run_route(real_client, method, f"/migrations/{run_id}{path}", auth(other_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     # The same answer for a run that is gone and one that is someone else's, so it names
     # both and gives no advice another user cannot follow.
@@ -332,3 +334,38 @@ async def test_migration_runs_only_in_staged_company_without_funds(real_client, 
     assert state["status"] == "posted" and state.get("origin") == "migration"
     assert [e.get("origin") for e in state["entries"]] == ["migration", "migration"]
     assert not any(e.get("fund_id") for e in state["entries"])
+
+
+@pytest.mark.asyncio
+async def test_an_import_fills_only_a_company_it_created_that_no_connector_has_synced(
+        real_client, real_engine, migration_env, connector_modules_running):
+    """An import never lands beside records a connector already synced, so no Xero invoice is
+    written a second time by importing after a sync. A run is made in one place, for a company
+    created there and then, staged and empty; and until the import is finished that company's
+    token reaches no connector route, so nothing is connected to it or synced into it."""
+    import ast
+
+    run_id, company_id, user_id = await staged_run(real_engine, start=False)
+    token = await _token(real_engine, user_id, company_id)
+    for path, body in (("/connectors/xero/credentials", {"access_token": "x"}), ("/connectors/xero/sync", {}),
+                       ("/connectors/xero/sync-plan", {}), ("/connectors/xero/first-sync", {})):
+        r = await real_client.post(path, json=body, headers=auth(token))
+        assert r.status_code == 403 and refusal_text(r.json()["detail"]) == STAGED, (path, r.text)
+
+    made, runs = [], []
+    for source in app_sources():
+        for fn in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+                if name == "MigrationRun":
+                    runs.append((str(source.relative_to(REPO)), fn.name))
+                elif name == "create_run":
+                    company = next(k.value.id for k in call.keywords if k.arg == "company")
+                    source_of = next(ast.unparse(n.value.value.func) for n in ast.walk(fn)
+                                     if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await)
+                                     and any(isinstance(t_, ast.Name) and t_.id == company for t_ in n.targets))
+                    made.append((str(source.relative_to(REPO)), fn.name, source_of))
+    assert runs == [("celerp/services/migrations.py", "create_run")], runs
+    assert made == [("celerp/routers/migrations.py", "_stage", "provision_migration_company")], made

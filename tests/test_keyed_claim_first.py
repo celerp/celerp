@@ -2,10 +2,12 @@
 commits or does anything another person can see (an email, a notice), so a second request
 under the key waits on the claim or is refused before any effect, and a retry finds the key.
 
-Run as a script for the census table: python tests/test_keyed_claim_first.py
+Run as a script for the census table: python -m tests.test_keyed_claim_first
 """
 import ast
 from pathlib import Path
+
+from shipped_sources import shipped_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 # The calls that claim a key, each by the module that owns it: the bank replay store, the AI
@@ -49,8 +51,7 @@ def _defined(module: str) -> set[str]:
 
 def _files() -> list[Path]:
     """Every module of each package that owns a claim store or calls a public claim."""
-    sources = [p for p in [*ROOT.glob("celerp/**/*.py"), *ROOT.glob("default_modules/*/celerp_*/**/*.py")]
-               if "tests" not in p.parts]
+    sources = [p for _rel, p in shipped_sources()]
     public = {n for n in CLAIMS if not n.startswith("_")}
     packages = {(ROOT / m).parent for m in CLAIM_OWNERS} | {
         p.parent for p in sources
