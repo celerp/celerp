@@ -945,7 +945,9 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     exactly *explained* there and its opposite on their bank accounts (_left_refund). A revaluation of foreign balances moves only the accounts
     that hold a foreign balance that day, against a currency gains account (*gains*), so on a day
     the gains accounts moved, those accounts move beyond the refunds by, in total, no more than
-    the gains lines carry against them. On any other day they do not move at all, and an account
+    the gains accounts that moved the other way carry against them: Xero keeps unrealised gains
+    apart from realised ones, so a gains account that moved the same way, a realised loss beside
+    a revaluation gain, neither carries the revaluation nor cancels the one that does. On any other day they do not move at all, and an account
     with no foreign balance never does. No bank account takes part: a bank account is revalued
     against an account of its own, and a record the read missed moves one too. An account that
     moved beyond its causes holds such a record, one added or changed in Xero while the list was
@@ -968,9 +970,10 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
     foreign = {a for a in control if _holds_foreign(book, a, on)} if any(moved[a] for a in gains) else set()
     revalued = sum((moved[a] for a in foreign), ZERO)
     left = revalued + sum((moved[a] for a in gains), ZERO) if foreign else ZERO
+    short = revalued + sum((moved[a] for a in gains if moved[a] * revalued < 0), ZERO)
     payable = book.controlled("payable")
     for account in sorted(control, key=lambda a: (a in foreign, a)):
-        if moved[account] and (account not in foreign or left * revalued > 0):
+        if moved[account] and (account not in foreign or short * revalued > 0):
             side = -1 if account in payable else 1
             raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
                               xero=side * stated[account], read=side * running[account]))

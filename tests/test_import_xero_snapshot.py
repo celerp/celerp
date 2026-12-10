@@ -2156,6 +2156,53 @@ def test_xero_revaluation_is_adjusted_on_the_day_of_a_currency_gain_no_record_ex
     assert not any(day > on for day in _adjustments(book))
 
 
+def _unrealised_gains_account(monkeypatch) -> str:
+    """The books' chart with an Unrealised Currency Gains account of its own, as Xero keeps it:
+    apart from Realised Currency Gains. Returns its code."""
+    monkeypatch.setitem(build.SYSTEM_ACCOUNTS, "430", "UNREALISEDCURRENCYGAIN")
+    return "430"
+
+
+def test_xero_revaluation_is_adjusted_beside_a_currency_loss_no_record_explains(tmp_path, monkeypatch):
+    """Xero books a revaluation to Unrealised Currency Gains and a realised loss to Realised
+    Currency Gains. A year end with a revaluation gain on the customers' balances and a larger
+    realised loss against a bank account that no record explains: the unrealised gains line
+    carries the revaluation whole, so it is adjusted as it is alone, and the loss is left for
+    review on its own account. The read is not refused as a record it missed."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    unrealised = _unrealised_gains_account(monkeypatch)
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    loss, gain = Decimal("20.00"), Decimal("12.40")
+    books.post(on, "Realised loss", [build.Posting("090", -loss, "loss"), build.Posting("499", loss, "loss")])
+    books.post(on, "Currency Revaluation", [build.Posting("610", gain, "Unrealised currency gain"),
+                                            build.Posting(unrealised, -gain, "Unrealised currency gain")])
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert book.unexplained == {on: {"499": loss}}
+    assert _adjustments(book).get(on) == [(unrealised, -gain), ("610", gain)]
+    assert _differences(book)[on] == {"090": -loss, "499": loss}
+
+
+def test_xero_record_missed_beside_a_currency_loss_no_record_explains_is_refused(tmp_path, monkeypatch):
+    """The realised loss carries nothing against a receivable that rose: with no unrealised gain
+    that day, a customer's refund the read missed is refused naming the receivable account,
+    whatever the realised gains account moved against the bank account."""
+    unrealised = _unrealised_gains_account(monkeypatch)
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    _open_foreign_bill(books, on)
+    amount, short = Decimal("12.40"), Decimal("3.00")
+    books.post(on, "Realised loss", [build.Posting("090", Decimal("-20.00"), "loss"),
+                                     build.Posting("499", Decimal("20.00"), "loss")])
+    books.post(on, "Missed", [build.Posting("610", amount, "missed"), build.Posting("090", -amount, "missed")])
+    refused = _refused(tmp_path, build.snapshot(books))
+    assert _control_difference(refused, on, "610 Accounts Receivable") == amount, refused
+    books.post(on, "Currency Revaluation", [build.Posting("610", short, "Unrealised currency gain"),
+                                            build.Posting(unrealised, -short, "Unrealised currency gain")])
+    refused = _refused(tmp_path, build.snapshot(books))
+    assert _control_difference(refused, on, "610 Accounts Receivable") == amount + short, refused
+
+
 def test_xero_record_missed_after_a_currency_gain_no_record_explains_is_still_refused(tmp_path):
     """The gain left for review at an earlier year end excuses nothing later: a customer's
     prepayment the read missed before the next year end is refused naming the receivable account
