@@ -418,6 +418,44 @@ async def test_change_fund_on_one_received_line_moves_all_of_its_shipping_and_no
         ("1130-P", "U1"): 124.0, ("1130-P", "U2"): 124.0, ("2110", "U1"): -124.0, ("2110", "U2"): -124.0}
 
 
+async def _order_onto_two_stock_accounts(client, session, auth, goods: list[dict], *more: dict,
+                                         shipping: float) -> tuple[str, list[dict]]:
+    """A purchase order whose two ``goods`` lines each add to an older lot, the first kept on
+    1130-OB and the second on 1131, with the lines ``more`` after them: the order and the lots."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc
+
+    lots = [{"item_id": lot} for lot in await _older_company(session, client, auth, [100.0, 100.0])]
+    await _startup(session)
+    r = await _move(client, auth, [lots[1]["item_id"]], await _new_inventory_account(client, auth, "1131"))
+    assert r.status_code == 200, r.text
+    return await _doc(client, auth, "purchase_order", [
+        *({**lot, "name": "Goods", **line} for lot, line in zip(lots, goods)), *more], shipping=shipping), lots
+
+
+async def _shipping_into_stock(session, auth, f: dict, doc: str) -> list[tuple]:
+    """Every line of the posted entries that put the purchase ``doc``'s shipping into stock:
+    account, fund (by its name in ``f``), the purchase lines it is booked for, debit less credit."""
+    from sqlalchemy import select
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars().all()
+    names = {fund: name for name, fund in f.items()}
+    return [(e["account"], names.get(e.get("fund_id")), tuple(e["source_lines"]), (e.get("debit") or 0) - (e.get("credit") or 0))
+            for row in rows if row.state.get("status") == "posted" for e in row.state["entries"]]
+
+
+def _summed(parts) -> dict:
+    """``parts`` (key..., amount) added up by key, zeros left out."""
+    out: dict = {}
+    for *key, amount in parts:
+        out[tuple(key)] = round(out.get(tuple(key), 0) + amount, 2)
+    return {k: v for k, v in out.items() if v}
+
+
 @pytest.mark.parametrize("accounts, changed, changes", [
     ("one stock account", 0, 1), ("one stock account", 1, 1), ("one stock account", 0, 3),
     ("one stock account", 1, 3), ("two stock accounts", None, 0)])
@@ -435,9 +473,7 @@ async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_
     import uuid
 
     from test_change_fund import _change_doc, _issued_import, _state
-    from test_older_stock_placement import _move, _older_company, _startup
-    from test_posting_roles_lots import _new_inventory_account
-    from test_receipt_accounting import _doc, _finalize, _receive
+    from test_receipt_accounting import _finalize, _receive
 
     f = await _setup(client, auth)
     if accounts == "one stock account":
@@ -451,36 +487,21 @@ async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_
         assert r.status_code == 200 and r.json()["created"] == 1, r.text
     else:
         first, second = "1130-OB", "1131"
-        lots = [{"item_id": lot} for lot in await _older_company(session, client, auth, [100.0, 100.0])]
-        await _startup(session)
-        r = await _move(client, auth, [lots[1]["item_id"]], await _new_inventory_account(client, auth, second))
-        assert r.status_code == 200, r.text
-        doc = await _doc(client, auth, "purchase_order", [
-            {**lot, "name": "Goods", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]} for lot in lots], shipping=8.0)
+        doc, lots = await _order_onto_two_stock_accounts(
+            client, session, auth, [{"quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]}] * 2, shipping=8.0)
 
     async def took() -> tuple[dict, dict]:
         """What the entries that put the bill's shipping into stock hold by account and fund,
         and what still waits on the shipping account by fund."""
-        from sqlalchemy import select
-
         waits = await _held_by_fund(session, auth, f, "1130-FRT")
-        rows = (await session.execute(select(Projection).where(
-            Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
-            Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars().all()
-        names = {fund: name for name, fund in f.items()}
-        booked.clear()
-        booked.extend((e["account"], tuple(e["source_lines"]), (e.get("debit") or 0) - (e.get("credit") or 0))
-                      for row in rows if row.state.get("status") == "posted" for e in row.state["entries"])
-        return cells(*((e["account"], names.get(e.get("fund_id")), (e.get("debit") or 0) - (e.get("credit") or 0))
-                       for row in rows if row.state.get("status") == "posted" for e in row.state["entries"])), waits
+        lines = await _shipping_into_stock(session, auth, f, doc)
+        booked[:] = [(account, source, amount) for account, _, source, amount in lines]
+        return cells(*((account, fund, amount) for account, fund, _, amount in lines)), waits
 
     booked: list[tuple] = []  # the same entries' lines: account, the bill lines each is booked for, amount
 
     def cells(*parts: tuple) -> dict:
-        out: dict = {}
-        for account, fund, amount in parts:
-            out[account, fund] = round(out.get((account, fund), 0) + amount, 2)
-        return {k: v for k, v in out.items() if v}
+        return {(account, fund): v for (account, fund), v in _summed(parts).items()}
 
     r = await _receive(client, auth, doc, {"po_line_index": 0, **lots[0], "name": "Goods", "quantity_received": 10},
                        {"po_line_index": 1, **lots[1], "name": "Goods", "quantity_received": 5})
@@ -504,6 +525,77 @@ async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_
     assert r.status_code == 200, r.text
     assert await took() == (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -4.0),
                                   (second, two, 4.0)), {})
+
+
+@pytest.mark.parametrize("second, into_stock, waits", [
+    (20, {("1130-OB", "U1", (1,)): 6.0, ("1130-OB", "U3", (3,)): 1.0, ("1130-OB", "U3", (4,)): 1.0,
+          ("1131", "U2", (2,)): 6.0, ("1131", "U3", (4,)): 2.0}, {}),
+    (5, {("1130-OB", "U1", (1,)): 6.0, ("1130-OB", "U2", (2,)): 1.0, ("1130-OB", "U3", (3,)): 1.0,
+         ("1131", "U2", (2,)): 2.0}, {("1130-FRT", "U2"): 3.0, ("1130-FRT", "U3"): 3.0}),
+], ids=["all of both", "all of the first and part of the second"])
+async def test_shipping_other_funds_give_for_two_lines_received_together_goes_where_each_line_drew_it(
+        client, session, auth, second, into_stock, waits):
+    """An order for goods of 120 on one fund and 120 (20 at 6) on a second, each line's lot on
+    its own stock account, and services of 20 and 60 on a third fund, shipping of 16: the bill
+    parks 6, 6, 1 and 3 for the four lines and only the goods take shipping into stock, 8 a
+    line in full. Received together in full, each goods line takes its own 6 and 2 of the 4 on
+    the services' fund: the first line the 1 of the first service and 1 of the second, the
+    second line the 2 then left of the second service, and nothing waits. With only 5 of the
+    second line's 20 received (2 of its 8), the first line still takes 8: its own 6, and the 2
+    its fund cannot give come by what the other funds have left after the lines' own draws (4
+    and 4), 1 of the second line's and 1 of the first service's; the second line takes 2 of its
+    own, and 3 wait on each of the other two funds. Every part is on the stock account of the
+    line that drew it, in the fund that gave it, booked for the line that parked it."""
+    import uuid
+
+    from test_receipt_accounting import _finalize, _receive
+
+    f = await _setup(client, auth)
+    r = await client.post("/accounting/funds", headers=auth["headers"], json={
+        "request_key": uuid.uuid4().hex, "name": "Equipment reserve", "restricted": False, "purpose": None})
+    assert r.status_code == 200, r.text
+    f["U3"] = r.json()["id"]
+    doc, lots = await _order_onto_two_stock_accounts(
+        client, session, auth,
+        [{"quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]}, {"quantity": 20, "unit_price": 6.0, "fund_id": f["U2"]}],
+        {"name": "Handling service", "quantity": 1, "unit_price": 20.0, "fund_id": f["U3"]},
+        {"name": "Inspection service", "quantity": 1, "unit_price": 60.0, "fund_id": f["U3"]}, shipping=16.0)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, **lots[0], "name": "Goods", "quantity_received": 10},
+                       {"po_line_index": 1, **lots[1], "name": "Goods", "quantity_received": second})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    lines = await _shipping_into_stock(session, auth, f, doc)
+    assert _summed(line for line in lines if line[0] != "1130-FRT") == into_stock
+    # The shipping account gives up, per fund and line, exactly what went into stock for them.
+    assert _summed((fund, source, -amount) for account, fund, source, amount in lines if account == "1130-FRT") == _summed(
+        (fund, source, amount) for (_, fund, source), amount in into_stock.items())
+    assert await _held_by_fund(session, auth, f, "1130-FRT") == waits
+
+
+async def test_shipping_a_line_drew_with_no_stock_of_its_own_to_take_it_stays_in_the_fund_that_gave_it(
+        client, session, auth):
+    """A bill for two lines of 120, one on each of two funds, shipping of 8 (4 parked for each).
+    Where the stock that keeps the shipping is told for one line only (one lot both lines fed,
+    the first line's share of what it keeps rounding to nothing), the first line's 0.01 still
+    leaves the shipping account in its own fund and reaches stock in that fund, beside the
+    second line's 3.99 in the other: each fund's two sides are equal."""
+    import uuid
+
+    from celerp.services import auto_je
+    from test_receipt_accounting import _doc, _finalize
+
+    f = await _setup(client, auth)
+    doc = await _doc(client, auth, "bill", [
+        {"sku": f"{c}-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f[fund]}
+        for c, fund in (("A", "U1"), ("B", "U2"))], shipping=8.0)
+    await _finalize(client, auth, doc)
+    await auto_je.create_for_landed_capitalisation(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id=doc,
+        landed_by_line={0: {"freight": 0.01}, 1: {"freight": 3.99}}, kept_by_line={1: {"1130-P": 4.0}},
+        receive_suffix="one-lot")
+    await session.commit()
+    assert _summed((account, fund, amount) for account, fund, _, amount in await _shipping_into_stock(session, auth, f, doc)) == {
+        ("1130-FRT", "U1"): -0.01, ("1130-FRT", "U2"): -3.99, ("1130-P", "U1"): 0.01, ("1130-P", "U2"): 3.99}
 
 
 async def test_change_fund_on_one_returned_line_moves_the_shipping_its_return_left_spent(client, session, auth):
