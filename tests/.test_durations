@@ -33430,5 +33430,8 @@
     "tests/test_l10n_c_issue_entry_points.py::test_shop_order_whose_issue_is_refused_waits_as_a_draft_with_the_reason": 0.803840147331357,
     "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[quickbooks-record1]": 0.3634185390546918,
     "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[shopify-record0]": 0.4567009590100497,
-    "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[xero-record2]": 0.3137982371263206
+    "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[xero-record2]": 0.3137982371263206,
+    "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[doc_taxes]": 0.032481265952810645,
+    "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[line]": 0.003802824765443802,
+    "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[shipping_taxes]": 0.0029880038928240538
 }

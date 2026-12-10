@@ -150,10 +150,15 @@ _LINE_KEYS = ("description", "name", "sku", "quantity", "unit", "unit_price")
 
 def _contents(state: dict) -> dict:
     """The document's own figures as stored: ``_CONTENT_KEYS`` and, per line, ``_LINE_KEYS`` with
-    its amount (document_line_amount) and its taxes."""
+    its amount (document_line_amount) and its taxes. Every tax holder (line, shipping, document)
+    reads through ``tax_entries``, so a shape an older write left behind comes out as no taxes
+    here too, the same as it already does on a page or printout, rather than reaching a module
+    without an ``invoice_serializer`` raw."""
     currency = state.get("currency") or "USD"
     lines = [li for li in state.get("line_items") or [] if isinstance(li, dict)]
-    return {**{k: state.get(k) for k in _CONTENT_KEYS}, "line_items": [
+    return {**{k: state.get(k) for k in _CONTENT_KEYS},
+            "shipping_taxes": tax_entries(state.get("shipping_taxes")),
+            "doc_taxes": tax_entries(state.get("doc_taxes")), "line_items": [
         {**{k: li.get(k) for k in _LINE_KEYS}, "amount": str(document_line_amount(li, currency) or 0),
          "taxes": tax_entries(li.get("taxes"))} for li in lines]}
 

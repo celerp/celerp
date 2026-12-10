@@ -73,3 +73,21 @@ def test_doc_tax_lists_reads_each_line_then_the_shipping_and_document_taxes():
     a, b, ship, whole = [{"code": "A"}], [{"code": "B"}], [{"code": "S"}], [{"code": "D"}]
     doc = {"line_items": [{"taxes": a}, {"taxes": b}], "shipping_taxes": ship, "doc_taxes": whole}
     assert doc_tax_lists(doc) == [a, b, ship, whole]
+
+
+@pytest.mark.parametrize("holder", HOLDERS)
+def test_contents_reads_every_holder_through_tax_entries_not_raw(holder):
+    """_contents freezes the operation's submission to the tax authority (guard.submission);
+    an unreadable shape stored under any holder must come out as no taxes, the same way an
+    unreadable line tax already does, not leaked raw into what a module without an
+    invoice_serializer sends out."""
+    from celerp.compliance.guard import _contents
+
+    garbage = "unreadable"  # a shape tax_entries drops, as an older write could have stored
+    doc = {"currency": "EUR", "shipping": 10.0,
+           "line_items": [{"description": "x", "quantity": 1, "unit_price": 100.0,
+                           "taxes": garbage if holder == "line" else []}],
+           **{key: garbage if holder == key else [] for key in HOLDERS[1:]}}
+    contents = _contents(doc)
+    read = contents["line_items"][0]["taxes"] if holder == "line" else contents[holder]
+    assert read == [], f"{holder} leaked {read!r} instead of being read through tax_entries"
