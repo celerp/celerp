@@ -291,12 +291,12 @@ async def _emit_doc(
         default = await connection_default(session, company_id, origin, platform)
     upsert = dict(
         company_id=company_id, entity_type="doc", event_type="doc.created", idem_key=idem_key,
-        external_identity=external_identity, metadata_=first_sync_metadata(operation), origin=origin,
+        external_identity=external_identity, metadata_=first_sync_metadata(operation),
     )
     entity_id = f"doc:{idem_key}"
     try:
         async with session.begin_nested():
-            outcome = await connector_upsert(session, data=data, **upsert)
+            outcome = await connector_upsert(session, data=data, origin=origin, **upsert)
     except HTTPException as refused:
         # The one place a synchronized invoice meets a tax authority obligation; the event
         # engine's refusal decides, so the sync holds no second rule of what is governed.
@@ -311,7 +311,7 @@ async def _emit_doc(
         # An invoice an accounting system already issued stays one until a person presses
         # Issue: issuing it here would report to the authority a second time an invoice
         # that system may have reported. A shop order is a sale made now, so it is issued.
-        outcome = await connector_upsert(session, data={**data, "status": "draft"}, **upsert)
+        outcome = await connector_upsert(session, data={**data, "status": "draft"}, origin=origin, **upsert)
         if issue:
             from celerp_docs.routes import finalize_document
 
