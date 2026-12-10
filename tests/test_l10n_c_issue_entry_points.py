@@ -201,3 +201,39 @@ async def test_sync_outside_an_obligation_imports_the_invoice_as_issued(
     result = await _sync_orders(monkeypatch, auth, platform, [record])
     [invoice] = await _docs(real_engine, auth)
     assert invoice["status"] == "open" and result.errors is None and not result.attention, (invoice, result)
+
+
+STATUTORY_FIELDS = {"legal_facts": {"operation": "op_forged", "posting_refused": True},
+                    "statutory_issue": {"ref_id": "FORGED-1"}, "void_numbers": ["FORGED-1"],
+                    "statutory_message": "forged"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", sorted(STATUTORY_FIELDS))
+async def test_statutory_facts_are_written_by_the_app_only(real_client, real_engine, field):
+    """What the tax authority's record of a document holds is written at issue and by the
+    authority's answers, never taken from a request: an import, a batch import, a create and an
+    edit that send one of those fields are refused by name and store nothing."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    sent = {field: STATUTORY_FIELDS[field]}
+
+    def record() -> dict:
+        return {"entity_id": f"doc:{uuid.uuid4().hex[:8]}", "event_type": "doc.created", "source": "import",
+                "idempotency_key": uuid.uuid4().hex,
+                "data": {"doc_type": "invoice", "status": "draft", "currency": "USD", "line_items": [line(100.0)],
+                         **sent}}
+
+    def refused(r) -> bool:
+        return r.status_code == 422 and "documents.err_server_only_fields" in r.text and field in r.text
+
+    assert refused(await post(real_client, auth, "/docs/import", record())), field
+    assert refused(await post(real_client, auth, "/docs/import/batch", {"records": [record()]})), field
+    assert refused(await post(real_client, auth, "/docs", {
+        "doc_type": "invoice", "issue_date": "2026-09-10", "line_items": [line(100.0)], **sent})), field
+    assert await _docs(real_engine, auth) == []
+    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    r = await real_client.patch(f"/docs/{doc_id}", headers=auth["headers"],
+                                json={"fields_changed": {field: {"old": None, "new": sent[field]}}})
+    assert refused(r), r.text
+    assert field not in await get(real_client, auth, doc_id)

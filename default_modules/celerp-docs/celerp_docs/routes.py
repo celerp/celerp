@@ -271,9 +271,12 @@ def _require_iso_dates(values, new=lambda v: v):
 
 
 # Fields only Celerp writes, from a source no request can supply: the tax a received e-invoice
-# states is set by booking or updating from that file. Every external writer refuses them by name:
+# states is set by booking or updating from that file, and a governed document's statutory record
+# (its legal facts, what waits to post, the numbers a rejection voided, the authority's message) by
+# its issue and the tax authority's answers. Every external writer refuses them by name:
 # create and import through _doc_state_payload, an edit through _refuse_protected_fields.
-SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD})
+SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD, "legal_facts", "statutory_issue", "void_numbers",
+                                "statutory_message"})
 
 
 def _server_only_refusal(data) -> dict | None:
