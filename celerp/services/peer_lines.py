@@ -715,7 +715,9 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     (rule LG): a leg takes the fund of the lines behind it, split by their gross shares
     (bill_line_charges) when several stand behind it, a leg no line stands behind the
     document's fund, the receivable or payable each fund's balancing figure, a stock or cost
-    leg no fund (rule 7); last, legs of one account and fund are regrouped."""
+    leg no line stands behind no fund, as it posted (the goods a line bought carry the line's
+    fund as its purchase posting gave it, _post_po_receipt; rule 7 refuses a restricted one);
+    last, legs of one account and fund are regrouped."""
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
     from celerp.services.auto_je import bill_line_charges
@@ -727,11 +729,10 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     control = scope_codes(dict(settings), AccountRole.RECEIVABLE) | scope_codes(dict(settings), AccountRole.PAYABLE)
 
     def kind(leg: Mapping):
-        if leg["account"] in stock:
-            return None
         if leg["account"] in control:
             return CONTROL
-        return tuple(leg.get("source_lines") or ()) or HEADER
+        lines = tuple(leg.get("source_lines") or ())
+        return lines or (None if leg["account"] in stock else HEADER)
 
     def relabel(lines: list[dict]) -> list[dict]:
         # A document's entry is laid out afresh by its lines' funds, so no line keeps a number.

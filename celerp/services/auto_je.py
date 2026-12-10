@@ -2529,6 +2529,56 @@ def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], 
             for code, share in zip(codes, shares) if share]
 
 
+def _held_by_fund(lines, on) -> dict[str | None, _Dec]:
+    """What each fund (None for no fund) holds, debit less credit, on the posted ``lines`` that
+    ``on`` picks, the funds that hold nothing or less left out."""
+    net: dict[str | None, _Dec] = {}
+    for e in lines:
+        if on(e):
+            fund = e.get("fund_id") or None
+            net[fund] = money_total((net.get(fund, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
+    return {fund: v for fund, v in sorted(net.items(), key=lambda kv: kv[0] or "") if v > 0}
+
+
+def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec]], funds: Mapping[int, str | None],
+                   currency: str) -> list[dict]:
+    """``lines``, all on one side, written once per fund of ``parts`` (fund, amount; the amounts
+    adding up to the lines' total): each fund's lines add up to its amount and each line's parts
+    to the line (split_on_weights, every fund taking after the ones before it). A part names the
+    document lines that posted with its fund (``funds``, _posted_line_funds) as its source, so
+    Change fund carries it with them."""
+    def carried(line: dict, fund, **amount) -> dict:
+        return {**line, **amount, "source_lines": sorted(n for n, f in funds.items() if f == fund),
+                **({"fund_id": fund} if fund else {})}
+
+    if len(parts) == 1:
+        return [carried(line, parts[0][0]) for line in lines]
+    side = "debit" if any(line.get("debit") for line in lines) else "credit"
+    weights = {i: to_decimal(line[side]) for i, line in enumerate(lines) if line.get(side)}
+    out, taken = [], _Dec(0)
+    for fund, amount in parts:
+        out += [carried(lines[i], fund, **{side: to_stored_float(share)})
+                for i, share in split_on_weights(weights, amount, currency, taken) if share]
+        taken += amount
+    return out
+
+
+def _carried_by_funds(entries: list[dict], held: Mapping[str | None, _Dec], funds: Mapping[int, str | None],
+                      currency: str) -> list[dict]:
+    """A balanced entry that moves value ``held`` by fund (_held_by_fund) carried by those
+    funds: each side shared over them as they hold it (_side_by_funds), so each fund balances
+    and gives up no more than its part. Nothing held by any fund: the entry as it is."""
+    if not held:
+        return entries
+    out: list[dict] = []
+    for side in SIDES:
+        lines = [e for e in entries if e.get(side)]
+        if lines:
+            out += _side_by_funds(lines, split_on_weights(held, money_total(e[side] for e in lines), currency),
+                                  funds, currency)
+    return out
+
+
 _LANDED_ROLES = frozenset(role.value for role in LANDED_ROLE_BY_KIND.values())
 
 
@@ -2609,8 +2659,10 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amou
     it in. Once the bill is posted, a draw is weighed by what each of its clearing accounts
     still holds of the bill's charge (_held_of_charge), and a draw beyond that is refused by
     name (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge
-    empties each account exactly, however the goods were split. A charge the bill has not
-    recognized yet draws on the kind's current clearing account."""
+    empties each account exactly, however the goods were split. Where funds are on, the draw on
+    an account comes off the funds the bill parked the charge in there, by what each still
+    holds (_held_by_fund), so the last draw empties each fund too. A charge the bill has not
+    recognized yet draws on the kind's current clearing account, with no fund."""
     bill, held = await _held_of_charge(session, company_id, doc_id, settings)
     parked = {kind: {c: v for c, v in held.get(LANDED_ROLE_BY_KIND[kind].value, {}).items() if v > 0}
               for kind, amt in amounts.items() if amt}
@@ -2622,6 +2674,9 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amou
                               amount=money_text(amounts[kind], currency), left=money_text(left, currency))
     unheld = [LANDED_ROLE_BY_KIND[kind] for kind, codes in parked.items() if not codes]
     acc = await resolve_many(session, company_id, unheld) if unheld else {}
+    funded = funds_enabled(settings) and bill is not None
+    posted = entry_lines([bill, *await _posted_landed_caps(session, company_id, doc_id)]) if funded else []
+    funds = await _posted_line_funds(session, company_id, doc_id) if funded else {}
     lines = []
     for kind, codes in parked.items():
         role = LANDED_ROLE_BY_KIND[kind]
@@ -2629,8 +2684,19 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amou
         order = sorted(codes)
         for code, share in zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)):
             if share:
-                lines.append(_line(code, role, credit=to_stored_float(share)))
+                line = _line(code, role, credit=to_stored_float(share))
+                cells = _held_by_fund(posted, lambda e, code=code: _net_key(settings, e)[0] == code)
+                lines += (_side_by_funds([line], split_on_weights(cells, share, currency), funds, currency)
+                          if cells else [line])
     return lines
+
+
+async def _landed_on_lots(session, company_id, doc_id: str, settings: dict) -> dict[str | None, _Dec]:
+    """What each fund holds on inventory accounts of the landed cost a bill's receipts
+    capitalised: what those entries put there less what its goods sent back took off again."""
+    rows = [*await _posted_landed_caps(session, company_id, doc_id),
+            *await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)]
+    return _held_by_fund(entry_lines(rows), lambda e: bool(set(_LOT_ROLES) & set(line_roles(settings, e))))
 
 
 async def create_for_landed_capitalisation(
@@ -2646,7 +2712,9 @@ async def create_for_landed_capitalisation(
     The bill posting (create_for_bill_conversion) parks freight/insurance/duty/non-recoverable-VAT in
     the clearing accounts; this draws the received portion down into inventory so that COGS, which
     relieves the item's full cost_total (base + landed), reconciles against the same account.
-    Dated today in the company's timezone (entry_day).
+    Dated today in the company's timezone (entry_day). Where funds are on, the cost keeps the
+    funds the bill parked it in: each clearing account gives it up fund by fund (_clearing_lines)
+    and the debits take it on in the same funds (_side_by_funds).
     """
     currency = await company_currency(session, company_id)
     credits = {kind: round_money(amt or 0, currency) for kind, amt in landed_by_kind.items()}
@@ -2663,9 +2731,17 @@ async def create_for_landed_capitalisation(
         spent[largest] = money_total((spent[largest], held))
         held = _Dec(0)
     acc = await resolve_many(session, company_id, list(spent)) if spent else {}
+    drawn = await _clearing_lines(session, company_id, doc_id, settings, credits, currency)
     entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
-               *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items())),
-               *await _clearing_lines(session, company_id, doc_id, settings, credits, currency)]
+               *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items()))]
+    if any("source_lines" in line for line in drawn):
+        by_fund: dict[str | None, _Dec] = {}
+        for line in drawn:
+            fund = line.get("fund_id") or None
+            by_fund[fund] = money_total((by_fund.get(fund, _Dec(0)), line["credit"]))
+        entries = _side_by_funds(entries, sorted(by_fund.items(), key=lambda kv: kv[0] or ""),
+                                 await _posted_line_funds(session, company_id, doc_id), currency)
+    entries += drawn
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2860,7 +2936,8 @@ async def create_for_supplier_return(
     loss; cost of sales already recognised never moves. Landed
     cost the goods carried (``landed_by_account``: what each inventory account's lots gave up
     beyond the goods cost, to the cent, either sign), the bill's shipping among it, is a cost of
-    goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts.
+    goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts,
+    in the funds its capitalisation left it in there (_landed_on_lots).
     The bill still owes it. All are dated today in the company's timezone (entry_day).
 
     A bill in another currency owes in that currency, so accounts payable must follow what
@@ -2977,6 +3054,9 @@ async def create_for_supplier_return(
                             credit=max(-landed_total, _Dec(0)))] if landed_total else []),
                    *(_lot_line(settings, code, debit=max(-v, _Dec(0)), credit=max(v, _Dec(0)))
                      for code, v in landed.items() if v)]
+        if funds_enabled(settings):
+            entries = _carried_by_funds(entries, await _landed_on_lots(session, company_id, doc_id, settings),
+                                        await _posted_line_funds(session, company_id, doc_id), currency)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
