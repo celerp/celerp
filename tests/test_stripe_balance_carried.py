@@ -107,6 +107,25 @@ CARRIED = {
 }
 
 
+@pytest.mark.parametrize("status", ["paid", "failed"])
+@pytest.mark.parametrize("minor", [50000, -10000])
+async def test_a_payout_moves_the_stripe_bank_as_stripe_moved_its_balance(minor, status, real_engine, real_client,
+                                                                          monkeypatch):
+    """Stripe bank equals Stripe balance after a payout in either direction: a payout takes
+    its amount off the balance into the payout bank, a negative one (Stripe debits the payout
+    bank to cover a negative balance) puts it on the balance from the payout bank, and one
+    that failed leaves both banks where they were."""
+    from celerp_accounting.stripe_payouts import record_stripe_payout
+    headers, a, _invoice, _cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = {code: await _balance(real_client, headers, code) for code in (BANK, PAYOUT_BANK)}
+    assert await record_stripe_payout(str(a), {**_payout("paid"), "amount": minor}) == "created"
+    if status == "failed":
+        assert await record_stripe_payout(str(a), {**_payout("failed"), "amount": minor}) == "created"
+    left_stripe = Decimal(minor) / 100 if status == "paid" else Decimal(0)
+    moved = {code: await _balance(real_client, headers, code) - before[code] for code in (BANK, PAYOUT_BANK)}
+    assert moved == {BANK: -left_stripe, PAYOUT_BANK: left_stripe}
+
+
 @pytest.mark.parametrize("status", ["failed", "canceled"])
 async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status, real_engine, real_client,
                                                                           monkeypatch):

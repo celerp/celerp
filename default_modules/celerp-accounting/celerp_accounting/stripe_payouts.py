@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
-"""Stripe payouts as transfers from the Stripe balance bank account to the bank account
+"""Stripe payouts as transfers between the Stripe balance bank account and the bank account
 payouts arrive in, both chosen in the books (stripe_deposit_account, stripe_payout_bank), and
 the Stripe balance on the opening balance date as that bank's opening figure."""
 
@@ -31,7 +31,9 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     post): Stripe takes a payout off its balance when it creates it, so a payout moves its
     amount from the Stripe balance bank to the payout bank on the company's day it was created
     (key stripe-payout:{id}), which keeps the Stripe bank's books equal to Stripe's balance on
-    every date. A payout created on or before the opening balance date is already outside the
+    every date. A payout with a negative amount is Stripe debiting the payout bank to cover a
+    negative balance: the same transfer the other way, from the payout bank to the Stripe
+    balance bank. A payout created on or before the opening balance date is already outside the
     Stripe opening figure and posts nothing. One that failed or was canceled is moved back,
     between the banks it was posted between, on the company's day Stripe returned the amount to
     the balance, its failure balance transaction's (key stripe-payout:{id}:reversed): after the
@@ -46,7 +48,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
-    from celerp.services.payments import from_stripe_amount, stripe_day
+    from celerp.services.payments import signed_stripe_amount, stripe_day
     from celerp.services.posting_dates import correction_day
     from celerp_accounting.models import BankAccount
     from celerp_accounting.routes import TransferCreate, post_transfer, posted_transfer
@@ -90,7 +92,12 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             for bank in (source, target):
                 if bank.currency != currency:
                     raise Refused("connectors.stripe_payout_currency", currency=currency, bank_currency=bank.currency)
-            amount = from_stripe_amount(int(payout["amount"]), currency)
+            amount = signed_stripe_amount(int(payout["amount"]), currency)
+            if not amount:
+                return "noop"
+            if amount < 0 and paid is None:
+                source, target = target, source
+            amount = abs(amount)
             for key, day in moves:
                 out, to = (target, source) if key == reversed_key else (source, target)
                 when = await correction_day(session, cid, day.isoformat())
