@@ -2068,27 +2068,44 @@ def test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted
     assert failed["result"] == "fail" and _reviewable(failed)
 
 
-def test_xero_currency_gain_no_record_explains_leaves_the_days_refund_for_review_with_it(tmp_path, books):
-    """The day left for review adjusts nothing, so what the refund of an overpayment Xero would
-    not share moves on the receivable account stays a difference of that day: every later trial
-    balance day, which still carries it, is neither refused as a record the read missed nor
-    named as a second gain, and adjusts neither the receivable nor the gains account for it."""
-    from celerp.importers.adapters.exports.xero import read_xero
-    payload, over = _refunded_overpayment(books)
-    on = min(day for day in build.YEAR_ENDS if day >= over.on + timedelta(days=5))
-    _open_foreign_bill(books, on)
-    _gain_against_bank(books, on)
-    refund = payload["pages"]["Payments"][-1]["body"]["Payments"][-1]
-    payload = build.snapshot(books)
-    payload["pages"]["Payments"][-1]["body"]["Payments"].append(refund)
-    payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
-    payload["unreadable"] = ["Overpayments"]
-    book = read_xero(_artifacts(tmp_path, payload))
-    adjustments = _adjustments(book)
-    assert set(book.unexplained) == {on} and on not in adjustments
-    assert any(day > on for day in book.trial_balances)
-    assert not [(day, line) for day, lines in adjustments.items() if day > on
-                for line in lines if line[0] in ("610", "499")]
+def _differences(book) -> dict[date, dict[str, Decimal]]:
+    """Where the rebuilt ledger, adjustments included, differs from Xero's trial balance, by day."""
+    from celerp.importers.adapters.exports import steps
+    return {on: found for on, stated, running in steps.held_trial_balances(book)
+            if (found := {code: stated[code] - running[code] for code in sorted(stated)
+                          if stated[code] != running[code]})}
+
+
+def test_xero_currency_gain_no_record_explains_holds_only_itself_beside_the_days_refund(tmp_path):
+    """The refund of an overpayment Xero would not share names its bank account and its amount,
+    so the records explain what it moves: on a day left for review it is adjusted exactly as in
+    the same books without the gain. Only the gain is held: the ledger differs from Xero's on
+    that day and every later one by the gain alone, on the gains account and the bank account,
+    never on the receivable account, and the coverage names exactly that amount."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import UNEXPLAINED, UNEXPLAINED_NOTE, read_xero
+    read = {}
+    for name in ("plain", "gain"):
+        each = build.simulate(transfers=False)
+        payload, over = _refunded_overpayment(each)
+        on = min(day for day in build.YEAR_ENDS if day >= over.on + timedelta(days=5))
+        _open_foreign_bill(each, on)
+        gain = _gain_against_bank(each, on) if name == "gain" else None
+        refund = payload["pages"]["Payments"][-1]["body"]["Payments"][-1]
+        payload = build.snapshot(each)
+        payload["pages"]["Payments"][-1]["body"]["Payments"].append(refund)
+        payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
+        payload["unreadable"] = ["Overpayments"]
+        read[name] = _artifacts(tmp_path, payload, f"{name}.json")
+    without, book = read_xero(read["plain"]), read_xero(read["gain"])
+    refunded = _adjustments(without)[on]
+    assert not _differences(without) and "610" in dict(refunded) and book.unexplained == {on: {"499": gain}}
+    assert _adjustments(book).get(on) == refunded
+    later = [day for day in sorted(book.trial_balances) if day >= on]
+    assert len(later) > 1
+    assert _differences(book) == {day: {"090": -gain, "499": gain} for day in later}
+    row = next(r for r in XeroAdapter().inspect(read["gain"]).coverage if r.source_type == UNEXPLAINED)
+    assert row.note == t(UNEXPLAINED_NOTE, lines=f"{on.isoformat()}: 499 {book.accounts['499'].name} {gain}")
 
 
 def _revalued(books: build.Books, on: date) -> list[tuple[str, Decimal]]:
