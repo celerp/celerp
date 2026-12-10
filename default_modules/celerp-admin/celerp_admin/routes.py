@@ -82,13 +82,14 @@ def _refusal_reason(exc: HTTPException) -> str:
     return refusal_text(exc.detail) or str(exc.detail)
 
 
-async def _repair_one(session: AsyncSession, detail: dict, label: str, emit) -> bool:
-    """Run one repair on its own savepoint: a refusal or an unexpected error is reported on
-    *detail* and undoes only that repair's writes, never the run's other repairs. An
-    unexpected error is logged with *label* and the exception, never shown in the reply."""
+async def _repair_one(session: AsyncSession, detail: dict, label: str, *steps) -> bool:
+    """Run one repair, its *steps* in turn, on its own savepoint: a refusal or an unexpected
+    error is reported on *detail* and undoes only that repair's writes, never the run's other
+    repairs. An unexpected error is logged with *label* and the exception, never shown in the reply."""
     try:
         async with session.begin_nested():
-            await emit()
+            for step in steps:
+                await step()
     except HTTPException as exc:
         detail["blocked_reason"] = _refusal_reason(exc)
         return False
@@ -372,6 +373,8 @@ async def _check_uncaused_recognition_jes(
     entry it never earned. Such an entry names a finalize or receipt the
     document's history does not have. The fix voids only those entries; the
     documents and every other entry are left as they are."""
+    from celerp.services.auto_je import withdraw_schedule_credits
+
     caused, unrecorded = await _documents_with_posting_event(session, company_id)
     created = (await session.execute(
         select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
@@ -410,7 +413,7 @@ async def _check_uncaused_recognition_jes(
             actor_id=user_id, location_id=None, source="doctor",
             idempotency_key=f"doctor:void-uncaused:{je_id}",
             metadata_={"voided_by": "doctor", "doc_id": doc_id},
-        )):
+        ), lambda: withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, "doctor")):
             fixed += 1
 
     return {

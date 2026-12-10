@@ -763,6 +763,29 @@ async def test_voiding_a_note_again_takes_its_credit_back_once(client, session, 
     assert await _held(client, session, auth, deferred) == 590.0
 
 
+async def test_a_note_s_entry_the_doctor_voids_for_want_of_an_issue_gives_its_credit_back(
+        client, session, auth, monkeypatch):
+    """A note whose history holds no issue keeps an entry it never earned. The doctor voids that
+    entry, and the 100 the note took off the plan goes back on the schedule with it."""
+    from sqlalchemy import delete
+
+    from celerp.models.ledger import LedgerEntry
+
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    assert await _held(client, session, auth, deferred) == 490.0
+    await session.execute(delete(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == note,
+        LedgerEntry.event_type == "doc.finalized"))
+    await session.commit()
+    r = await client.post("/admin/doctor?checks=uncaused_recognition_jes&fix=true", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    [found] = [c for c in r.json()["results"] if c["check"] == "uncaused_recognition_jes"]
+    assert (found["found"], found["fixed"]) == (1, 1), found
+    assert await _held(client, session, auth, deferred) == 590.0
+    assert await _credits(session, auth, doc) == [100.0, -100.0]
+
+
 async def test_change_fund_on_a_credited_plan_keeps_each_fund_reconciled_through_the_note_s_void(
         client, session, auth, monkeypatch):
     """An imported invoice of a plan on one fund, January recognized, and a note crediting 100.

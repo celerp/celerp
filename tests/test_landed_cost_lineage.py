@@ -190,6 +190,7 @@ _SPREADERS = {
 _BOOKED_READERS = {
     (_JA, "fund_open_shares"): "a settlement of a document over what it posted to each fund, less what earlier settlements took",
     (_AJE, "_identified"): "a sale's cost of sales over the lots it was booked on",
+    (_AJE, "release_credit_note_open"): "a credit note's tax over the part of its total left open when its invoice is void",
     (_AJE, "unshipped_claims"): "an allocated lot's claim over the parts its goods were split into, by the value each carries",
     (_AJE, "_take"): "a cost claim taken off the lots that hold it",
     (_AJE, "_recognized_by_account"): "what a sale recognised per account, partly shipped",

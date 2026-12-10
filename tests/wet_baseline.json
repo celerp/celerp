@@ -479,7 +479,6 @@
     "celerp/importers/adapters/manager_io/reconcile.py::_stock_from_source": "initial inventory",
     "celerp/importers/adapters/odoo/book.py::_Reader.read_stock": "initial inventory",
     "celerp/importers/adapters/odoo/book.py::_shares": "initial inventory",
-    "celerp/services/auto_je.py::release_credit_note_open": "initial inventory",
     "celerp/services/landed_cost.py::landed_received": "initial inventory",
     "default_modules/celerp-accounting/celerp_accounting/routes.py::_split_cash_movement": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines": "initial inventory",

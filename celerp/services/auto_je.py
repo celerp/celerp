@@ -1441,7 +1441,7 @@ async def _record_schedule_credits(session, company_id, user_id, doc_id: str, cr
                                            key=f"{sid}:credit:{doc_id}:{generation}", source=source)
 
 
-async def _withdraw_schedule_credits(session, company_id, user_id, doc_id: str, je_id: str, source: str) -> None:
+async def withdraw_schedule_credits(session, company_id, user_id, doc_id: str, je_id: str, source: str) -> None:
     """A credit note's entry just voided gives back what it took off its invoice's revenue
     schedules (recognition.withdraw_credits). Every door that voids an automatic entry of a
     document calls this; any other entry is left alone."""
@@ -1552,7 +1552,7 @@ async def release_credit_note_open(session, *, company_id, user_id, doc_id: str,
     amount = to_decimal(round_money(amount or 0, currency))
     if amount <= 0 or total <= 0:
         return
-    tax = to_decimal(round_money(to_decimal(doc.get("tax") or 0) * amount / total, currency))
+    [tax] = booked_shares([Booked(to_decimal(round_money(doc.get("tax") or 0, currency)), total)], [amount], currency)
     share = {**doc, "total": to_stored_float(amount), "tax": to_stored_float(tax)}
     built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True, doc_id=doc_id)
     if not built:
@@ -3752,7 +3752,7 @@ async def correct_earlier_import(session, *, company_id, doc_id: str, doc: dict)
             idempotency_key=f"{_CORRECTION}:void:{je_id}:{latest.get(je_id)}",
             metadata_={"trigger": _CORRECTION_TRIGGER, "doc_id": doc_id, **marker},
         )
-        await _withdraw_schedule_credits(session, company_id, None, doc_id, je_id, _CORRECTION_TRIGGER)
+        await withdraw_schedule_credits(session, company_id, None, doc_id, je_id, _CORRECTION_TRIGGER)
 
     for je_id in imported.posted_origins:
         await void(je_id)
@@ -3810,7 +3810,7 @@ async def _void_je_if_posted(session, *, company_id, user_id, doc_id: str, je_id
         idempotency_key=idem_key,
         metadata_={"trigger": trigger, "doc_id": doc_id},
     )
-    await _withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, trigger)
+    await withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, trigger)
     return True
 
 
@@ -4005,7 +4005,7 @@ async def void_record_postings(session, *, company_id, user_id, doc_id: str, tri
             idempotency_key=je_idempotency_key(doc_id, f"voided:{batch}:{suffix}", "void"),
             metadata_={"trigger": trigger, "doc_id": doc_id, "void_batch": batch},
         )
-        await _withdraw_schedule_credits(session, company_id, user_id, doc_id, row.entity_id, trigger)
+        await withdraw_schedule_credits(session, company_id, user_id, doc_id, row.entity_id, trigger)
     return batch
 
 
@@ -5960,7 +5960,7 @@ async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[l
     restore lands where reverting it to draft and issuing it again lands: it never takes an
     account past the revenue the invoice booked there, nor deferred revenue past what its
     schedule still plans (the void gave the note's earlier credit back,
-    _withdraw_schedule_credits). None for any other document."""
+    withdraw_schedule_credits). None for any other document."""
     row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     if row is None or (row.state or {}).get("doc_type") != "credit_note":
         return None
