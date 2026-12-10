@@ -499,6 +499,36 @@ async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(c
         assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "6970") == held, qty
 
 
+async def test_shipping_parked_on_a_service_lines_fund_goes_into_stock_on_that_fund(client, session, auth):
+    """A bill for 10 at 12 on one fund and a service of 80 on another, shipping of 10. The bill
+    parks the shipping by fund (6 and 4) and only the goods can take it into stock. Receiving 4
+    units takes 4 from the goods' own fund; receiving the other 6 takes that fund's last 2 and
+    the 4 parked on the service's fund, which goes into stock on the service's fund. Nothing
+    waits on either fund and each fund still owes the supplier what the bill charged it."""
+    import uuid
+
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    beads = f"A-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"name": "Handling service", "quantity": 1, "unit_price": 80.0, "fund_id": f["U2"]}], shipping=10.0)
+    await _finalize(client, auth, doc)
+    accounts = ("1130-FRT", "1130-P", "2110")
+    owed = {("2110", "U1"): -126.0, ("2110", "U2"): -84.0}
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-FRT", "U1"): 6.0, ("1130-FRT", "U2"): 4.0, ("1130-P", "U1"): 120.0, **owed}
+    for qty, held in (
+        (4, {("1130-FRT", "U1"): 2.0, ("1130-FRT", "U2"): 4.0, ("1130-P", "U1"): 124.0}),
+        (6, {("1130-P", "U1"): 126.0, ("1130-P", "U2"): 4.0}),
+    ):
+        r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": beads, "name": "Beads",
+                                               "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        assert await _held_by_fund(session, auth, f, *accounts) == {**held, **owed}
+
+
 async def test_a_moved_lot_takes_its_own_lines_shipping_in_its_own_lines_fund(client, session, auth):
     """An order adds 70 on a named unrestricted fund to one lot and 30 on no fund to another, with
     shipping of 7 shared 4.90 and 2.10. Finalized after its goods came in, each lot's shipping
