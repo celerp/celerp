@@ -120,8 +120,7 @@ class Document:
     status: str = "Awaiting Payment"
     reference: str = ""
     paid: Decimal = ZERO
-    owed: Decimal = ZERO            # base: what the document put on receivables or payables, less its payments
-    received: Decimal = ZERO        # of paid, the part its payments brought (the rest a credit note or allocation)
+    owed: Decimal = ZERO            # base: what the document put on receivables or payables, less what settled it
 
     @property
     def total(self) -> Decimal:
@@ -203,13 +202,37 @@ class Books:
         self.post(on, f"{credit.source} Refund", postings, reference="Refund", contact=credit.contact,
                   currency=credit.currency, credit=credit.number)
 
-    def allocate(self, credit: Journal, doc: Document, amount: Decimal, on: date) -> None:
-        """`amount` of a base-currency overpayment or prepayment applied to an open document of its
-        contact: Xero posts nothing, the document's amount due and the credit left both fall."""
-        assert credit.currency == doc.currency == BASE and credit.contact == doc.contact
+    def _clears(self, doc: Document, amount: Decimal) -> Decimal:
+        """What `amount` settled of `doc` clears of what the document posted: the amount at the
+        document's rate, or for the part that settles a foreign document what is left of it, as
+        Xero does, so nothing stays on receivables or payables."""
         doc.paid += amount
         doc.status = "Paid" if doc.paid == doc.total else "Awaiting Payment"
-        self.allocations.append((credit.number, doc.number, amount, on))
+        settles = doc.status == "Paid" and doc.currency != BASE
+        clears = doc.owed if settles else to_base(amount, doc.currency, doc.issued)
+        doc.owed -= clears
+        return clears
+
+    def allocate(self, credit: Journal | Document, doc: Document, amount: Decimal, on: date) -> None:
+        """`amount` of a credit note, overpayment or prepayment applied to an open document of its
+        contact: the document's amount due and the credit left both fall. In the base currency
+        Xero posts nothing. In a foreign one each side leaves receivables or payables at its own
+        rate, and the difference is a realised currency gain or loss."""
+        assert credit.currency == doc.currency and credit.contact == doc.contact
+        cleared = self._clears(doc, amount)
+        if isinstance(credit, Document):
+            credited, reference = self._clears(credit, amount), credit.number
+        else:
+            credited, reference = to_base(amount, credit.currency, credit.on), credit.reference
+            self.allocations.append((credit.number, doc.number, amount, on))
+        if credited == cleared:
+            return
+        sign, party = (1, "610") if doc.sales else (-1, "800")
+        self.post(on, f"{'Receivable' if doc.sales else 'Payable'} Allocation",
+                  [Posting(party, sign * credited, reference, sign * amount),
+                   Posting(party, -sign * cleared, doc.number, -sign * amount),
+                   Posting("499", sign * (cleared - credited), "Currency gain")],
+                  reference=reference, contact=doc.contact, currency=doc.currency)
 
     def issue(self, doc: Document) -> None:
         self.documents.append(doc)
@@ -233,18 +256,11 @@ class Books:
 
     def pay(self, doc: Document, amount: Decimal, on: date, bank: str, extra: Decimal = ZERO) -> None:
         """A receipt or payment of `amount` on `doc`, plus `extra` paid over, in the document's currency.
-        Each clears its amount at the document's rate. The one that settles a foreign document
-        clears what is left of what the document posted, less the part a credit note settled, as
-        Xero does: nothing stays on receivables or payables, the difference is a currency gain."""
-        doc.paid += amount
-        doc.received += amount
-        doc.status = "Paid" if doc.paid == doc.total else "Awaiting Payment"
+        Each clears its part of the document (_clears); the difference between that and what
+        the bank moves is a currency gain."""
         sign = 1 if doc.sales else -1
         party = "610" if doc.sales else "800"
-        clears = to_base(amount, doc.currency, doc.issued)
-        if doc.status == "Paid" and doc.currency != BASE:
-            clears = doc.owed - to_base(doc.total - doc.received, doc.currency, doc.issued)
-        doc.owed -= clears
+        clears = self._clears(doc, amount)
         postings = [Posting(bank, sign * to_base(amount, doc.currency, on), doc.number, sign * amount),
                     Posting(party, -sign * clears, doc.number, -sign * amount)]
         gain = -sum((p.amount for p in postings), ZERO)
@@ -332,9 +348,7 @@ def simulate(transfers: bool = True) -> Books:
                                     paid_on, [Line(None, "Damaged on delivery", Decimal(1), lines[0].unit, "200",
                                                    lines[0].tax_type, region, project)], reference=doc.number)
                     books.issue(note)
-                    note.status = "Paid"
-                    note.paid = note.total
-                    doc.paid += note.total
+                    books.allocate(note, doc, note.total, paid_on)
                     books.pay(doc, doc.total - doc.paid, paid_on + timedelta(days=2), bank)
                 elif n != 17:
                     books.pay(doc, doc.total, paid_on, bank)
@@ -358,9 +372,7 @@ def simulate(transfers: bool = True) -> Books:
                                         [Line(None, "Short delivery", Decimal(1), Decimal("40.00"), account, tax,
                                               "South", "Alpha")], reference=bill.number)
                         books.issue(note)
-                        note.status = "Paid"
-                        note.paid = note.total
-                        bill.paid += note.total
+                        books.allocate(note, bill, note.total, note.issued)
                     books.pay(bill, bill.total - bill.paid, issued + timedelta(days=14), "090")
             end = month_ends(year)[month - 1]
             books.post(end, "Spend Money", [Posting("404", Decimal("12.50"), "Monthly fee"),

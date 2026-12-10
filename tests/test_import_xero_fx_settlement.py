@@ -139,3 +139,113 @@ def test_xero_foreign_payment_split_in_two_changes_nothing_but_the_payment(tmp_p
                     sum(ln.amount for ln in j.lines if ln.account == after.party_account(settled[key].doc_type)))
     assert len(cleared) > 5 and max(len(parts) for parts in cleared.values()) >= 2
     assert {key: -sum(parts) for key, parts in cleared.items()} == {key: posted[key] for key in cleared}
+
+
+def _prepaid_and_allocated(books: Books) -> tuple[Document, Decimal, Decimal]:
+    """A 100.00 USD invoice issued in January at 1.26 (79.37) and a 100.00 USD prepayment received
+    in March at 1.28 (78.13), allocated to it in full on the 15th. Xero's own postings for the
+    allocation are written out rather than taken from Books.allocate: each side clears at its
+    own rate and the 1.24 between them is a realised currency gain."""
+    doc = Document("INV-0001", "Sales invoice", "Keystone Imports Inc", "USD", date(2023, 1, 5), date(2023, 2, 5),
+                   [_line("100.00")])
+    books.issue(doc)
+    owed, received = Decimal("79.37"), Decimal("78.13")
+    assert books.journals[-1].postings[-1].amount == owed
+    pre = books.post(date(2023, 3, 10), "Receivable Prepayment",
+                     [Posting("091", received, "Prepayment", Decimal("100.00")),
+                      Posting("610", -received, "Prepayment", Decimal("-100.00"))],
+                     reference="prepaid", contact=doc.contact, currency="USD")
+    books.allocations.append((pre.number, doc.number, Decimal("100.00"), date(2023, 3, 15)))
+    doc.paid = doc.total
+    doc.status = "Paid"
+    books.post(date(2023, 3, 15), "Receivable Allocation",
+               [Posting("610", received - owed, "Currency gain"), Posting("499", owed - received, "Currency gain")],
+               contact=doc.contact)
+    return doc, owed, received
+
+
+def _nothing_left_to_the_trial_balance(book) -> None:
+    assert not book.unstated and not book.unexplained
+    assert not [j for j in book.journals if j.source == "Xero balance adjustment"]
+
+
+def test_xero_foreign_prepayment_allocated_at_another_rate_leaves_nothing_on_receivables(tmp_path):
+    books = Books()
+    _, owed, received = _prepaid_and_allocated(books)
+    assert books.balances(date(2023, 12, 31))["610"] == 0
+
+    book = _read(tmp_path, books)
+
+    assert _on(book, "610") == 0
+    assert _on(book, "499") == owed - received
+    _nothing_left_to_the_trial_balance(book)
+
+
+def test_xero_foreign_prepayment_allocated_at_another_rate_imports_beside_an_open_invoice(tmp_path):
+    """Another customer owes a base currency invoice, so Xero's report lists receivables: the
+    book is a consistent Xero book and is read, not refused."""
+    books = Books()
+    _, owed, received = _prepaid_and_allocated(books)
+    books.issue(Document("INV-0002", "Sales invoice", "Abbott Joinery", "GBP", date(2023, 2, 1), date(2023, 3, 1),
+                         [_line("10.00")]))
+    assert books.balances(date(2023, 12, 31))["610"] == Decimal("10.00")
+
+    book = _read(tmp_path, books)
+
+    assert _on(book, "610") == Decimal("10.00")
+    assert _on(book, "499") == owed - received
+    _nothing_left_to_the_trial_balance(book)
+
+
+def test_xero_foreign_credit_note_allocated_at_another_rate_leaves_nothing_on_receivables(tmp_path):
+    """A 40.00 USD credit note raised in March at 1.28 (31.25) is allocated to the January invoice,
+    where 40.00 USD is 31.75: Xero books the 0.50 between them when it allocates. The 60.00 USD
+    that settles the invoice then clears the 47.62 left of it and banks 46.88."""
+    books = Books()
+    doc = Document("INV-0001", "Sales invoice", "Keystone Imports Inc", "USD", date(2023, 1, 5), date(2023, 2, 5),
+                   [_line("100.00")])
+    books.issue(doc)
+    note = Document("CN-0001", "Sales credit note", doc.contact, "USD", date(2023, 3, 10), date(2023, 3, 10),
+                    [_line("40.00")], reference=doc.number)
+    books.issue(note)
+    assert books.journals[-1].postings[-1].amount == Decimal("-31.25")
+    note.paid, note.status = note.total, "Paid"
+    books.post(date(2023, 3, 10), "Receivable Allocation",
+               [Posting("610", Decimal("-0.50"), "Currency gain"), Posting("499", Decimal("0.50"), "Currency gain")],
+               contact=doc.contact)
+    doc.paid, doc.status = doc.total, "Paid"
+    books.post(date(2023, 3, 20), "Receivable Payment",
+               [Posting("091", Decimal("46.88"), doc.number, Decimal("60.00")),
+                Posting("610", Decimal("-47.62"), doc.number, Decimal("-60.00")),
+                Posting("499", Decimal("0.74"), "Currency gain")],
+               reference=doc.number, contact=doc.contact, currency="USD", invoice=doc.number)
+    assert books.balances(date(2023, 12, 31))["610"] == 0
+
+    book = _read(tmp_path, books)
+
+    assert _on(book, "610") == 0
+    assert _on(book, "499") == Decimal("1.24")
+    _nothing_left_to_the_trial_balance(book)
+
+
+def test_xero_fixture_allocation_books_what_xero_books():
+    """The fixture's own allocations follow the same rule, so its trial balances are Xero's."""
+    books = Books()
+    doc = Document("INV-0001", "Sales invoice", "Keystone Imports Inc", "USD", date(2023, 1, 5), date(2023, 2, 5),
+                   [_line("100.00")])
+    books.issue(doc)
+    note = Document("CN-0001", "Sales credit note", doc.contact, "USD", date(2023, 3, 10), date(2023, 3, 10),
+                    [_line("40.00")], reference=doc.number)
+    books.issue(note)
+    books.allocate(note, doc, Decimal("40.00"), date(2023, 3, 10))
+    assert [(p.account, p.amount) for p in books.journals[-1].postings] == [
+        ("610", Decimal("31.25")), ("610", Decimal("-31.75")), ("499", Decimal("0.50"))]
+    pre = books.post(date(2023, 3, 12), "Receivable Prepayment",
+                     [Posting("091", Decimal("46.88"), "Prepayment", Decimal("60.00")),
+                      Posting("610", Decimal("-46.88"), "Prepayment", Decimal("-60.00"))],
+                     reference="prepaid", contact=doc.contact, currency="USD")
+    books.allocate(pre, doc, Decimal("60.00"), date(2023, 3, 15))
+    assert [(p.account, p.amount) for p in books.journals[-1].postings] == [
+        ("610", Decimal("46.88")), ("610", Decimal("-47.62")), ("499", Decimal("0.74"))]
+    assert (note.status, doc.status, books.credit_left(pre)) == ("Paid", "Paid", 0)
+    assert not books.balances(date(2023, 12, 31))["610"]

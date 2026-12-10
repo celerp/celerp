@@ -13,7 +13,8 @@ and the record's position.
 
 Xero does not share its ledger through the API, so the ledger is rebuilt: each document,
 payment, bank transaction and manual journal posts its own journal, converted at the rate
-Xero gives the record, as Xero posts it. What Xero keeps but does not list (a revaluation,
+Xero gives the record, as Xero posts it, and so does a foreign credit applied to a document
+at another rate. What Xero keeps but does not list (a revaluation,
 a transfer between bank accounts, a conversion balance) is carried by one adjustment at
 each trial balance date, account by account, so the rebuilt ledger equals Xero's trial
 balance there.
@@ -531,11 +532,21 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
     return by_id
 
 
+def _allocated_to(docs: dict[str, tuple[Document, _Row]], row: _Row, part: _Row, doc_type: str, contact: str,
+                  currency: str) -> tuple[Document, _Row]:
+    """The document one allocation of the credit `row` applies to, by its Xero id, with its
+    record: a posted invoice or bill (`doc_type`) of the credit's contact and currency. Any
+    other allocation is refused, never dropped or read from the credit's reference."""
+    target, record = docs.get(part.child("Invoice").text("InvoiceID"), (None, None))
+    if (target is None or target.status != "posted" or target.doc_type != doc_type or target.contact != contact
+            or target.currency != currency):
+        raise row.fail("Allocations")
+    return target, record
+
+
 def _allocations(book: Book, docs: dict[str, tuple[Document, _Row]], refunds: dict[str, Decimal]) -> None:
     """Each posted credit note applies what Xero's allocations state, to each document by its Xero
-    id: an invoice (bill for a supplier's note) of the note's contact and currency. Allocated and
-    refunded together they are the credit Xero says was used; any other allocation is refused,
-    never dropped or read from the note's reference."""
+    id (_allocated_to). Allocated and refunded together they are the credit Xero says was used."""
     book.notes_applied_as_stated = True
     for note, row in docs.values():
         if note.file != "CreditNotes" or note.status != "posted":
@@ -543,13 +554,42 @@ def _allocations(book: Book, docs: dict[str, tuple[Document, _Row]], refunds: di
         if row.get("Allocations") is None and note.paid:
             raise row.fail("Allocations")
         for part in row.children("Allocations"):
-            target, _ = docs.get(part.child("Invoice").text("InvoiceID"), (None, None))
-            if (target is None or target.status != "posted" or target.doc_type != NOTE_TARGETS[note.doc_type]
-                    or target.contact != note.contact or target.currency != note.currency):
-                raise row.fail("Allocations")
+            target, _ = _allocated_to(docs, row, part, NOTE_TARGETS[note.doc_type], note.contact, note.currency)
             note.applied[target.key] = note.applied.get(target.key, ZERO) + part.amount("Amount")
         if sum(note.applied.values(), refunds.get(note.key, ZERO)) != note.paid:
             raise row.fail("Allocations")
+
+
+class _Allocation(NamedTuple):
+    """Part of a foreign credit note, overpayment or prepayment applied to an invoice or bill."""
+    part: tuple                 # which part it is: the credit's resource, its Xero id and the allocation's place
+    on: date
+    amount: Decimal             # in the credit's and the document's currency
+    credit: _Row                # the credit's record, whose rate its side clears at
+    note: str | None            # the credit's key where it is a credit note, which then settles as a document does
+    reference: str
+    target: Document
+    record: _Row                # the document's record, whose rate its side clears at
+
+
+def _foreign_allocations(book: Book, docs: dict[str, tuple[Document, _Row]],
+                         credits: dict[str, _Credit]) -> list[_Allocation]:
+    """Every allocation Xero states of a posted foreign credit note or a live foreign overpayment
+    or prepayment, each to its document (_allocated_to)."""
+    held = [(note.file, row.id("CreditNoteID"), row, note.key, note.number, NOTE_TARGETS[note.doc_type], note.contact,
+             note.currency) for note, row in docs.values() if note.file == "CreditNotes" and note.status == "posted"]
+    held += [(CREDIT_FIELDS[credit.name][0], xero_id, credit.row, None, credit.row.text("Reference"),
+              "invoice" if credit.sales else "bill", credit.contact, credit.currency)
+             for xero_id, credit in credits.items()]
+    out = []
+    for resource, xero_id, row, note, reference, doc_type, contact, currency in held:
+        if not book.is_foreign(currency):
+            continue
+        for place, part in enumerate(row.children("Allocations")):
+            target, record = _allocated_to(docs, row, part, doc_type, contact, currency)
+            out.append(_Allocation((resource, xero_id, place), part.date("Date"), part.amount("Amount"), row, note,
+                                   reference, target, record))
+    return out
 
 
 def _code(accounts: dict[str, str], ref: _Row) -> str:
@@ -599,32 +639,77 @@ def _paid(docs: dict[str, tuple[Document, _Row]], row: _Row, field: str) -> tupl
     return paid
 
 
-def _settling(book: Book, snapshot: dict, docs: dict[str, tuple[Document, _Row]],
-              posted: dict[str, Decimal]) -> dict[int, Decimal]:
-    """What the last payment of each settled foreign document clears, by the payment's place in
-    Xero's list. Every payment converts at the document's rate and rounds on its own, so together
-    they can come to a little more or less than the document posted. Xero leaves nothing behind:
-    the payment that settles the document clears what is left of it, less any part a credit note
-    settled, and the difference to the bank is a realised currency gain or loss."""
-    paid: dict[str, list[tuple[date, int, Decimal]]] = defaultdict(list)
+def _settling(book: Book, snapshot: dict, docs: dict[str, tuple[Document, _Row]], posted: dict[str, Decimal],
+              allocations: list[_Allocation]) -> dict[tuple[str, tuple], Decimal]:
+    """What the last part of each settled foreign document clears, by the document's key and the
+    part: a payment, by its place in Xero's list, or an allocation, of a credit to an invoice or
+    bill or of a credit note to the documents it went to. Every part converts at the document's
+    rate and rounds on its own, so together they can come to a little more or less than the
+    document posted. Xero leaves nothing behind: the part that settles the document clears what
+    is left of it, less any part the read does not list, and for a payment the difference to the
+    bank is a realised currency gain or loss."""
+    parts: dict[str, list[tuple[date, tuple, Decimal]]] = defaultdict(list)
     records = {}
     for row in _Records(snapshot, "Payments"):
         field = next((f for f in ("Invoice", "CreditNote") if row.get(f) is not None), None)
         if field is None or row.text("Status") == "DELETED":
             continue
         doc, record = _paid(docs, row, field)
-        if doc.status == "posted" and not doc.amount_due and book.is_foreign(doc.currency):
-            paid[doc.key].append((row.date("Date"), row.index, row.amount("Amount")))
-            records[doc.key] = doc, record
+        parts[doc.key].append((row.date("Date"), ("Payments", row.index), row.amount("Amount")))
+        records[doc.key] = doc, record
+    for a in allocations:
+        parts[a.target.key].append((a.on, a.part, a.amount))
+        records[a.target.key] = a.target, a.record
+        if a.note is not None:
+            parts[a.note].append((a.on, a.part, a.amount))
+            records[a.note] = book.documents[a.note], a.credit
     last = {}
-    for key, parts in paid.items():
+    for key, settled in parts.items():
         doc, record = records[key]
-        *earlier, (_, index, _) = sorted(parts)
-        credited = doc.total - sum(amount for _, _, amount in parts)
-        if credited >= 0:
-            last[index] = posted[key] - sum(record.base(amount, doc.currency, book.base)
-                                            for amount in (credited, *(part[2] for part in earlier)))
+        if doc.status != "posted" or doc.amount_due or not book.is_foreign(doc.currency):
+            continue
+        *earlier, (_, part, _) = sorted(settled)
+        unlisted = doc.total - sum(amount for _, _, amount in settled)
+        if unlisted >= 0:
+            last[key, part] = posted[key] - sum(record.base(amount, doc.currency, book.base)
+                                                for amount in (unlisted, *(e[2] for e in earlier)))
     return last
+
+
+def _clears(book: Book, settling: dict[tuple[str, tuple], Decimal], key: str | None, part: tuple, record: _Row,
+            amount: Decimal, currency: str) -> Decimal:
+    """What one part clears of the record it settles: its amount at the record's rate, or what
+    is left of the document it settles (_settling)."""
+    if (key, part) in settling:
+        return settling[key, part]
+    return record.base(amount, currency, book.base)
+
+
+def _with_gain(book: Book, lines: list[GLLine]) -> list[GLLine]:
+    """The lines with what they leave unbalanced as a realised currency gain or loss."""
+    gain = -sum((ln.amount for ln in lines), ZERO)
+    return lines + [GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain")] if gain else lines
+
+
+def _allocation_journals(book: Book, allocations: list[_Allocation],
+                         settling: dict[tuple[str, tuple], Decimal]) -> None:
+    """Each allocation of a foreign credit to a document issued at another rate, as Xero books
+    it on the allocation's date: the credit's side leaves receivables or payables at the
+    credit's rate, the document's at the document's (_clears), and the difference is a
+    realised currency gain or loss. At one rate the sides cancel and nothing is booked."""
+    for a in allocations:
+        doc = a.target
+        sign = 1 if doc.sales else -1
+        party = book.party_account(doc.doc_type)
+        lines = _with_gain(book, [
+            GLLine(party, sign * _clears(book, settling, a.note, a.part, a.credit, a.amount, doc.currency),
+                   sign * a.amount, a.reference),
+            GLLine(party, -sign * _clears(book, settling, doc.key, a.part, a.record, a.amount, doc.currency),
+                   -sign * a.amount, doc.number)])
+        if len(lines) == 3:
+            _journal(book, f"J:Allocations:{':'.join(map(str, a.part))}", a.on,
+                     f"{'Receivable' if doc.sales else 'Payable'} Allocation", lines, reference=a.reference,
+                     invoice=doc.number, contact=doc.contact, currency=doc.currency)
 
 
 def _credit(book: Book, credits: dict[str, _Credit], row: _Row, field: str) -> _Credit | None:
@@ -658,15 +743,14 @@ def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> tuple[date,
 
 
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs: dict[str, tuple[Document, _Row]],
-                      posted: dict[str, Decimal], credits: dict[str, _Credit]) -> dict[str, Decimal]:
+                      credits: dict[str, _Credit], settling: dict[tuple[str, tuple], Decimal]) -> dict[str, Decimal]:
     """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
     prepayment: the bank line at the payment's rate, the customer or supplier line at the
-    record's (the payment that settles a document clears what is left of it, _settling), the
+    record's (_clears), the
     difference a realised currency gain or loss. A refund of an overpayment or prepayment is read
     as _credit says, and a payment of a document the read lacks is refused (_paid). Returns what
     was refunded of each credit note, by its key, and what the refunds left to the trial balance
     move there (_left_refund)."""
-    settling = _settling(book, snapshot, docs, posted)
     refunds: dict[str, Decimal] = {}
     left: list[tuple[date, str, str, Decimal]] = []
     for row in _Records(snapshot, "Payments"):
@@ -696,15 +780,13 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs
         bank = _code(accounts, row.child("Account"))
         foreign = book.is_foreign(currency)
         same = bank in book.accounts and book.accounts[bank].currency == currency
-        clears = settling[row.index] if doc and row.index in settling else record.base(amount, currency, book.base)
+        clears = _clears(book, settling, doc and doc.key, ("Payments", row.index), record, amount, currency)
         lines = [GLLine(bank, sign * row.base(amount, currency, book.base), sign * amount if foreign and same else None,
                         number),
                  GLLine(party, -sign * clears, -sign * amount if foreign else None, number)]
-        gain = -sum((ln.amount for ln in lines), ZERO)
-        if gain:
-            lines.append(GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain"))
         journal = _journal(book, f"J:Payments:{row.id('PaymentID')}", row.date("Date"),
-                           f"{'Receivable' if sales else 'Payable'} {kind}", lines, reference=row.text("Reference"),
+                           f"{'Receivable' if sales else 'Payable'} {kind}", _with_gain(book, lines),
+                           reference=row.text("Reference"),
                            invoice=number if doc else "", contact=contact, currency=currency)
         if doc is None:
             continue
@@ -1093,8 +1175,11 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     docs = _documents(book, snapshot, contacts, taxes)
     posted = _document_journals(book, docs)
     credits = _credits(book, snapshot, contacts)
-    refunds, left = _payment_journals(book, snapshot, accounts, docs, posted, credits)
+    allocations = _foreign_allocations(book, docs, credits)
+    settling = _settling(book, snapshot, docs, posted, allocations)
+    refunds, left = _payment_journals(book, snapshot, accounts, docs, credits, settling)
     _allocations(book, docs, refunds)
+    _allocation_journals(book, allocations, settling)
     for resource in REFUSABLE:
         if RECORD_NAMES[resource] not in book.unreadable:
             if allocated := sum(len(row.children("Allocations")) for row in _Records(snapshot, resource)
