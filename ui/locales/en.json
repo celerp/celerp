@@ -6139,6 +6139,7 @@
   "docs.undo_receipt_split": "SKU {sku} was split since this document received it, so the receipt cannot be undone. Use Return to supplier.",
   "docs.undo_receipt_not_its_own": "These goods were received on another document, so the receipt cannot be undone here. Undo it on the document that received them.",
   "docs.undo_receipt_cost_changed": "The cost of SKU {sku} was changed since this document received it, so the receipt cannot be undone. Set the cost back first, or use Return to supplier.",
+  "docs.undo_receipt_books_unclear": "The books do not show one account that holds what this document received for SKU {sku}, so the receipt cannot be undone. Use Return to supplier.",
   "docs.undo_lot_missing": "A lot this document brought in is no longer in stock.",
   "docs.undo_lot_sold": "SKU {sku} was sold. Take the sale back first.",
   "docs.undo_lot_on_memo": "SKU {sku} is out on a memo. Take it back on the memo first.",

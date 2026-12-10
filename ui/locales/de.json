@@ -6052,6 +6052,7 @@
   "docs.undo_receipt_split": "Die SKU {sku} wurde geteilt, nachdem dieser Beleg sie empfangen hat, daher kann der Wareneingang nicht rückgängig gemacht werden. Verwenden Sie Rücksendung an Lieferanten.",
   "docs.undo_receipt_not_its_own": "Diese Waren wurden auf einem anderen Beleg empfangen, daher kann der Wareneingang hier nicht rückgängig gemacht werden. Machen Sie ihn auf dem Beleg rückgängig, der sie empfangen hat.",
   "docs.undo_receipt_cost_changed": "Die Kosten der SKU {sku} wurden geändert, nachdem dieser Beleg sie empfangen hat, daher kann der Wareneingang nicht rückgängig gemacht werden. Setzen Sie die Kosten zuerst zurück oder verwenden Sie Rücksendung an Lieferanten.",
+  "docs.undo_receipt_books_unclear": "Die Bücher zeigen kein einzelnes Konto, das hält, was dieser Beleg für SKU {sku} empfangen hat, daher kann der Wareneingang nicht rückgängig gemacht werden. Verwenden Sie Rücksendung an Lieferanten.",
   "docs.undo_lot_missing": "Eine Charge, die dieser Beleg hereingebracht hat, ist nicht mehr auf Lager.",
   "docs.undo_lot_sold": "Die SKU {sku} wurde verkauft. Nehmen Sie den Verkauf zuerst zurück.",
   "docs.undo_lot_on_memo": "Die SKU {sku} ist auf einem Memo ausgegeben. Nehmen Sie sie zuerst auf dem Memo zurück.",

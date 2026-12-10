@@ -6052,6 +6052,7 @@
   "docs.undo_receipt_split": "SKU {sku} telah dipecah setelah dokumen ini menerimanya, jadi penerimaan tidak dapat dibatalkan. Gunakan Retur ke pemasok.",
   "docs.undo_receipt_not_its_own": "Barang ini diterima pada dokumen lain, jadi penerimaan tidak dapat dibatalkan di sini. Batalkan di dokumen yang menerimanya.",
   "docs.undo_receipt_cost_changed": "Biaya SKU {sku} diubah setelah dokumen ini menerimanya, jadi penerimaan tidak dapat dibatalkan. Kembalikan biaya terlebih dahulu atau gunakan Retur ke pemasok.",
+  "docs.undo_receipt_books_unclear": "Pembukuan tidak menunjukkan satu akun yang memegang apa yang diterima dokumen ini untuk SKU {sku}, jadi penerimaan tidak dapat dibatalkan. Gunakan Retur ke pemasok.",
   "docs.undo_lot_missing": "Satu lot yang dimasukkan dokumen ini sudah tidak ada di stok.",
   "docs.undo_lot_sold": "SKU {sku} sudah terjual. Batalkan dulu penjualannya.",
   "docs.undo_lot_on_memo": "SKU {sku} sedang keluar di memo. Tarik dulu kembali di memo.",

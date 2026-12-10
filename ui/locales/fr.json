@@ -6052,6 +6052,7 @@
   "docs.undo_receipt_split": "Le SKU {sku} a été divisé après sa réception sur ce document, la réception ne peut donc pas être annulée. Utilisez Retour au fournisseur.",
   "docs.undo_receipt_not_its_own": "Ces marchandises ont été reçues sur un autre document, la réception ne peut donc pas être annulée ici. Annulez-la sur le document qui les a reçues.",
   "docs.undo_receipt_cost_changed": "Le coût du SKU {sku} a été modifié après sa réception sur ce document, la réception ne peut donc pas être annulée. Rétablissez d'abord le coût ou utilisez Retour au fournisseur.",
+  "docs.undo_receipt_books_unclear": "Les livres ne montrent pas un compte unique portant ce que ce document a reçu pour le SKU {sku}, la réception ne peut donc pas être annulée. Utilisez Retour au fournisseur.",
   "docs.undo_lot_missing": "Un lot que ce document a fait entrer n'est plus en stock.",
   "docs.undo_lot_sold": "Le SKU {sku} a été vendu. Annulez d'abord la vente.",
   "docs.undo_lot_on_memo": "Le SKU {sku} est sorti sur un mémo. Reprenez-le d'abord sur le mémo.",

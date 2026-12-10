@@ -6052,6 +6052,7 @@
   "docs.undo_receipt_split": "O SKU {sku} foi dividido depois de este documento o receber, por isso a receção não pode ser anulada. Use Devolver ao fornecedor.",
   "docs.undo_receipt_not_its_own": "Estes artigos foram recebidos noutro documento, por isso a receção não pode ser anulada aqui. Anule-a no documento que os recebeu.",
   "docs.undo_receipt_cost_changed": "O custo do SKU {sku} foi alterado depois de este documento o receber, por isso a receção não pode ser anulada. Reponha primeiro o custo ou use Devolver ao fornecedor.",
+  "docs.undo_receipt_books_unclear": "Os livros não mostram uma única conta com o que este documento recebeu para o SKU {sku}, por isso a receção não pode ser anulada. Use Devolver ao fornecedor.",
   "docs.undo_lot_missing": "Um lote que este documento deu entrada já não está em stock.",
   "docs.undo_lot_sold": "O SKU {sku} foi vendido. Anule primeiro a venda.",
   "docs.undo_lot_on_memo": "O SKU {sku} está fora num memo. Recupere-o primeiro no memo.",

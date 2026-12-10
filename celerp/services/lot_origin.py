@@ -1699,22 +1699,35 @@ async def _open_day(session: AsyncSession, company_id) -> str:
     return day
 
 
+async def left_since_added(session: AsyncSession, company_id, doc_id: str, lots) -> dict[str, list[str]]:
+    """Per lot of ``lots`` to which document ``doc_id`` added stock while it was on hand, the
+    inventory accounts it stood on and left since the document first added to it, oldest
+    first: the account each recorded move (_move) after that took it off. A lot's recorded
+    account changes by a move only (the event boundary refuses any other change), so these
+    and the account it stands on today are everywhere the document's stock value has been."""
+    lots = sorted(set(lots))
+    added = dict((await session.execute(select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(lots),
+        LedgerEntry.event_type == "item.quantity.adjusted",
+        LedgerEntry.metadata_["source_doc"].as_string() == doc_id).group_by(LedgerEntry.entity_id))).all())
+    left: dict[str, list[str]] = {lot: [] for lot in added}
+    if added:
+        for lot, at, account in (await session.execute(
+                select(LedgerEntry.entity_id, LedgerEntry.id, LedgerEntry.data["from_account"].as_string()).where(
+                    LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(list(added)),
+                    LedgerEntry.event_type == MOVED).order_by(LedgerEntry.id))).all():
+            if at > added[lot]:
+                left[lot].append(account)
+    return left
+
+
 async def moved_since_added(session: AsyncSession, company_id, doc_id: str, lots) -> bool:
     """True when one of ``lots``, to which document ``doc_id`` added stock while it was on
     hand, stands on another inventory account than it did then: moved since (_move) and
     not put back. The move carried the document's funds with the value (_value_by_fund)."""
-    for lot in sorted(lots):
-        added = await session.scalar(select(func.min(LedgerEntry.id)).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot,
-            LedgerEntry.event_type == "item.quantity.adjusted",
-            LedgerEntry.metadata_["source_doc"].as_string() == doc_id))
-        if added is None:
-            continue
-        left = await session.scalar(select(LedgerEntry.data["from_account"].as_string()).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot, LedgerEntry.event_type == MOVED,
-            LedgerEntry.id > added).order_by(LedgerEntry.id).limit(1))
+    for lot, left in (await left_since_added(session, company_id, doc_id, lots)).items():
         row = await session.get(Projection, {"company_id": company_id, "entity_id": lot})
-        if left is not None and row is not None and (row.state or {}).get(LOT_ACCOUNT_FIELD) != left:
+        if left and row is not None and (row.state or {}).get(LOT_ACCOUNT_FIELD) != left[0]:
             return True
     return False
 

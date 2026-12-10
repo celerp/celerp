@@ -132,7 +132,8 @@ _REASON_KEYS = ("docs.undo_lot_missing", "docs.undo_lot_sold", "docs.undo_lot_on
                 "docs.undo_return_lot_holds_more",
                 "docs.undo_lot_reserved", "docs.undo_lot_short")
 _WRAPPER_KEYS = ("docs.undo_receipt_blocked", "docs.undo_return_blocked")
-_NEW_KEYS = ("docs.undo_receipt_split", "docs.undo_receipt_cost_changed", "item.deleted",
+_NEW_KEYS = ("docs.undo_receipt_split", "docs.undo_receipt_cost_changed", "docs.undo_receipt_books_unclear",
+             "item.deleted",
              *_REASON_KEYS, *_WRAPPER_KEYS)
 
 
@@ -403,3 +404,139 @@ async def test_a_receipt_into_a_lot_since_moved_to_another_stock_account_is_undo
     assert float((await _state(session, auth, lot))["quantity"]) == 1.0
     assert (await _account_net(session, cid, "1131"), await _account_net(session, cid, "1130-OB"),
             await _account_net(session, cid, "1130-P")) == (100.0, 0.0, 70.0)
+
+
+async def _stock_accounts(session, auth) -> tuple[float, float, float]:
+    """What stands on the new stock account, the older-stock account and the purchases one."""
+    from test_money_stock_and_contact_invariants import _account_net
+
+    cid = auth["company_id"]
+    return (await _account_net(session, cid, "1131"), await _account_net(session, cid, "1130-OB"),
+            await _account_net(session, cid, "1130-P"))
+
+
+async def _older_lots(session, client, auth, costs: list[float]) -> list[str]:
+    from test_older_stock_placement import _older_company, _startup
+
+    lots = await _older_company(session, client, auth, costs)
+    await _startup(session)
+    return lots
+
+
+async def _moved(client, auth, lots: list[str]) -> str:
+    """Move ``lots`` to a new stock account; the move's id."""
+    from test_older_stock_placement import _move
+    from test_posting_roles_lots import _new_inventory_account
+
+    r = await _move(client, auth, lots, await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    return r.json()["result"]["move_id"]
+
+
+@pytest.mark.asyncio
+async def test_receipts_before_and_after_a_move_of_their_lot_are_both_undone_off_where_it_stands(
+        client, session, auth):
+    """One part of an order comes in before the lot moves and the rest after: each receipt
+    booked on the account the lot stood on that day, and the move took the first along. The
+    undo takes both off the account of today and leaves the first account as the move left it.
+    The account moved to has held opening stock before, so its lines read as stock."""
+    from test_older_stock_placement import _move
+    from test_posting_roles_lots import _new_inventory_account, _remap
+
+    [lot] = await _older_lots(session, client, auth, [100.0])
+    await _remap(session, auth, await _new_inventory_account(client, auth))
+    await _remap(session, auth, "1130-OB")
+    doc = await _doc(client, auth, "purchase_order", [{"item_id": lot, "name": "Lot", "quantity": 5,
+                                                       "unit_price": 14.0}])
+    part = {"po_line_index": 0, "item_id": lot, "name": "Lot"}
+    assert (await _receive(client, auth, doc, {**part, "quantity_received": 2})).status_code == 200
+    assert (await _move(client, auth, [lot], "1131")).status_code == 200
+    assert (await _receive(client, auth, doc, {**part, "quantity_received": 3})).status_code == 200
+    await _finalize(client, auth, doc)
+    assert await _stock_accounts(session, auth) == (170.0, 0.0, 0.0)
+    r = await _undo(client, auth, doc)
+    assert r.status_code == 200, r.text
+    assert float((await _state(session, auth, lot))["quantity"]) == 1.0
+    assert await _stock_accounts(session, auth) == (100.0, 0.0, 70.0)
+
+
+@pytest.mark.asyncio
+async def test_of_two_lots_one_bill_added_to_each_is_undone_off_its_own_account(client, session, auth):
+    """One lot moved and the other did not: each receipt comes off the account its lot stands on."""
+    moved, stayed = await _older_lots(session, client, auth, [100.0, 50.0])
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": moved, "name": "Moved", "quantity": 5, "unit_price": 14.0},
+        {"item_id": stayed, "name": "Stayed", "quantity": 2, "unit_price": 10.0}])
+    r = await _receive(client, auth, doc,
+                       {"po_line_index": 0, "item_id": moved, "name": "Moved", "quantity_received": 5},
+                       {"po_line_index": 1, "item_id": stayed, "name": "Stayed", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    await _moved(client, auth, [moved])
+    assert await _stock_accounts(session, auth) == (170.0, 70.0, 0.0)
+    r = await _undo(client, auth, doc)
+    assert r.status_code == 200, r.text
+    assert await _stock_accounts(session, auth) == (100.0, 50.0, 90.0)
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_into_a_lot_moved_and_put_back_is_undone_off_the_account_it_came_in_on(
+        client, session, auth):
+    [lot] = await _older_lots(session, client, auth, [100.0])
+    doc = await _po_into(client, auth, lot, 5, 14.0)
+    move = await _moved(client, auth, [lot])
+    r = await client.post(f"/accounting/older-stock/moves/{move}/undo", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _stock_accounts(session, auth) == (0.0, 170.0, 0.0)
+    r = await _undo(client, auth, doc)
+    assert r.status_code == 200, r.text
+    assert await _stock_accounts(session, auth) == (0.0, 100.0, 70.0)
+
+
+async def _assert_books_unclear(client, session, auth, doc: str, lot: str, before: tuple) -> None:
+    """The undo is refused whole: it names the stock and the way back, and nothing changed."""
+    r = await _undo(client, auth, doc)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    sku = (await _state(session, auth, lot))["sku"]
+    assert detail["message_key"] == "docs.undo_receipt_books_unclear" and detail["params"] == {"sku": sku}, detail
+    assert sku in detail["message"] and "Return to supplier" in detail["message"], detail
+    assert float((await _state(session, auth, lot))["quantity"]) == 6.0
+    assert await _stock_accounts(session, auth) == before
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_whose_value_the_books_hold_where_its_lot_never_stood_is_refused_whole(
+        client, session, auth, monkeypatch):
+    """The receipt entries hold the goods on an account no recorded move ties to the lot (the
+    move's record is withheld here): the undo does not skip the entry, it refuses and leaves
+    the stock and the books as they were."""
+    from celerp.services import auto_je
+
+    [lot] = await _older_lots(session, client, auth, [100.0])
+    doc = await _po_into(client, auth, lot, 5, 14.0)
+    await _moved(client, auth, [lot])
+
+    async def no_record(*a, **k):
+        return {}
+
+    monkeypatch.setattr(auto_je, "left_since_added", no_record)
+    await _assert_books_unclear(client, session, auth, doc, lot, (170.0, 0.0, 0.0))
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_whose_bill_holds_its_line_on_two_accounts_is_refused_whole(
+        client, session, auth, monkeypatch):
+    """A bill whose standing entry holds one kind of line on two accounts gives the undo no
+    single account to put the goods' value on, and today's mapping is not one of them by right."""
+    from celerp.services import auto_je
+
+    [lot] = await _older_lots(session, client, auth, [100.0])
+    doc = await _po_into(client, auth, lot, 5, 14.0)
+    booked = auto_je.booked_role_weights
+
+    async def on_two(*a, **k):
+        return {**await booked(*a, **k), "1130-P": 1, "1130": 1}
+
+    monkeypatch.setattr(auto_je, "booked_role_weights", on_two)
+    await _assert_books_unclear(client, session, auth, doc, lot, (0.0, 170.0, 0.0))

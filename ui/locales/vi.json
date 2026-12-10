@@ -6052,6 +6052,7 @@
   "docs.undo_receipt_split": "SKU {sku} đã được tách sau khi chứng từ này nhận hàng, nên không thể hoàn tác việc nhận hàng. Hãy dùng Trả hàng cho nhà cung cấp.",
   "docs.undo_receipt_not_its_own": "Hàng này được nhận trên một chứng từ khác, nên không thể hoàn tác việc nhận hàng ở đây. Hãy hoàn tác trên chứng từ đã nhận hàng.",
   "docs.undo_receipt_cost_changed": "Giá vốn của SKU {sku} đã bị thay đổi sau khi chứng từ này nhận hàng, nên không thể hoàn tác việc nhận hàng. Hãy khôi phục lại giá vốn trước, hoặc dùng Trả hàng cho nhà cung cấp.",
+  "docs.undo_receipt_books_unclear": "Sổ sách không cho thấy một tài khoản duy nhất giữ giá trị chứng từ này đã nhận cho SKU {sku}, nên không thể hoàn tác việc nhận hàng. Hãy dùng Trả hàng cho nhà cung cấp.",
   "docs.undo_lot_missing": "Một lô mà chứng từ này đã nhập không còn trong kho.",
   "docs.undo_lot_sold": "SKU {sku} đã được bán. Hãy hủy việc bán trước.",
   "docs.undo_lot_on_memo": "SKU {sku} đang xuất theo một phiếu ký gửi. Hãy thu hồi nó trên phiếu đó trước.",

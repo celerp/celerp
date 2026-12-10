@@ -70,8 +70,8 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import booked_value, held_value, in_stock, is_stock_type, recorded_value, value_moved
-from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.lot_origin import booked_value, held_value, in_stock, is_stock_type, left_since_added, recorded_value, value_moved
+from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -3170,8 +3170,14 @@ def _bill_debit_line(acc: dict, target, amount: float) -> dict:
     return {"account": target, "debit": amount, "credit": 0.0}
 
 
+async def _undo_books_unclear(session, company_id, lot: str) -> HTTPException:
+    """The refusal of a receipt undo whose value the books do not place on one account."""
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": lot})
+    return refused(409, "docs.undo_receipt_books_unclear", sku=((row.state if row else None) or {}).get("sku") or lot)
+
+
 async def create_for_receipt_undone(
-    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, int, dict, float]],
+    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, str, int, dict, float]],
 ) -> None:
     """Undoing a bill's receipts takes goods its purchase order receipts added to lots on hand
     off those lots. Their receipt entries booked them on the lots' inventory accounts, and the
@@ -3180,13 +3186,21 @@ async def create_for_receipt_undone(
     books outside the lots' accounts took them off when the bill netted its receipts, so it
     moves nothing here. Accounts payable is untouched: the bill still owes for them.
 
-    ``lots`` holds (the lot's inventory account, the bill line's index and the line, the cost
-    taken off the lot) per receipt undone. No more moves off an account than the receipt entries left booked on
-    it, so receipts no entry booked move nothing and an undo already accounted for posts nothing.
-    Each move copies the fund the line posted with (rule V, _posted_line_funds) and comes off
-    what that fund still holds on the lot's account. A line's role goes on the account the bill's
-    standing entry booked that role on (rule V), whatever the role maps to today; only a role that
-    entry never booked (its receipts covered the line whole) takes the account it maps to now.
+    ``lots`` holds (the lot, its inventory account, the bill line's index and the line, the cost
+    taken off the lot) per receipt undone. The value comes off the account the lot stands on
+    today: a move of the lot to another inventory account took the receipt's value along, so
+    what the receipt entries booked is read over every account the lot stood on since the
+    document first added to it (left_since_added). No more moves than those entries left
+    booked there, so receipts no entry booked move nothing and an undo already accounted for
+    posts nothing. Each move copies the fund the line posted with (rule V, _posted_line_funds)
+    and comes off what that fund still holds on those accounts. A line's role goes on the
+    account the bill's standing entry booked that role on (rule V), whatever the role maps to
+    today; a role that entry never booked (its receipts covered the line whole) takes the
+    account it maps to now.
+
+    Refused whole (docs.undo_receipt_books_unclear) where the books cannot say which account
+    to use: the bill's standing entry holds a line's role on several accounts, or the receipt
+    entries hold the goods' value on an account the lot never stood on.
     """
     settings = await current_settings(session, company_id)
     booked: dict[tuple[str, str | None], _Dec] = {}
@@ -3200,23 +3214,45 @@ async def create_for_receipt_undone(
     credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
     acc: dict = {}
-    for code, index, li, cost in lots:
+    left = await left_since_added(session, company_id, doc_id, [lot for lot, *_ in lots])
+    # Per fund: what a receipt's cost was not found for, the first such lot, and every account looked on.
+    short: dict[str | None, _Dec] = {}
+    unclear: dict[str | None, str] = {}
+    looked: set[str] = set()
+    for lot, code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
         if isinstance(target, AccountRole) and target not in acc:
             booked_on = await booked_role_weights(session, company_id, entry_lines(standing), target)
-            acc[target] = next(iter(booked_on)) if len(booked_on) == 1 else await resolve(session, company_id, target)
+            if len(booked_on) > 1:
+                raise await _undo_books_unclear(session, company_id, lot)
+            acc[target] = next(iter(booked_on)) if booked_on else await resolve(session, company_id, target)
         account = acc[target] if isinstance(target, AccountRole) else target[0] if isinstance(target, tuple) else target
         # Only a line the bill books as lot value left the goods on the lot's account.
         line = _bill_debit_line(acc, target, 0.0)
-        if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES:
+        looked.add(account)
+        if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES or account == code:
             continue
-        cell = (code, line_fund.get(index + 1))
-        amount = min(round_money(cost, currency), max(booked.get(cell, _Dec(0)), _Dec(0)))
-        if amount <= 0 or account == code:
+        fund = line_fund.get(index + 1)
+        stood = dict.fromkeys([*left.get(lot, ()), code])
+        looked.update(stood)
+        want = round_money(cost, currency)
+        amount = min(want, max(money_total(booked.get((a, fund), _Dec(0)) for a in stood), _Dec(0)))
+        if amount < want:
+            short[fund] = money_total((short.get(fund, _Dec(0)), want, amount.copy_negate()))
+            unclear.setdefault(fund, lot)
+        if amount <= 0:
             continue
-        booked[cell] = money_total((booked[cell], to_decimal(amount).copy_negate()))
-        credits[cell] = money_total((credits.get(cell, _Dec(0)), amount))
-        debits[target, cell[1]] = money_total((debits.get((target, cell[1]), _Dec(0)), amount))
+        # The entry credits the account of today, so the next receipt reads what this one left.
+        booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount.copy_negate()))
+        credits[code, fund] = money_total((credits.get((code, fund), _Dec(0)), amount))
+        debits[target, fund] = money_total((debits.get((target, fund), _Dec(0)), amount))
+    # A cent a line apart is rounding between the lots' cost and the entries; more of a receipt's
+    # cost missing while the entries hold that much on an account no lot stood on is not.
+    cents = _Dec(1).scaleb(-currency_dp(currency)) * len(lots)
+    for fund, gap in short.items():
+        elsewhere = money_total(max(v, _Dec(0)) for (a, f), v in booked.items() if f == fund and a not in looked)
+        if min(gap, elsewhere) > cents:
+            raise await _undo_books_unclear(session, company_id, unclear[fund])
     if not credits:
         return
     await _emit_auto_posted_je(
