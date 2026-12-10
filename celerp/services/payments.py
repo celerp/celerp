@@ -137,6 +137,16 @@ def from_stripe_amount(api_amount: int, currency: str) -> Decimal:
     return value
 
 
+def signed_stripe_amount(api_amount: int, currency: str) -> Decimal:
+    """*api_amount*, a signed amount as Stripe reports a balance move, a credit note part or
+    a total of them, as an amount of *currency*: 0 is 0, and any other size is read by
+    ``from_stripe_amount`` with its sign kept."""
+    if api_amount == 0:
+        return stripe_amount(0, currency)
+    value = from_stripe_amount(abs(api_amount), currency)
+    return value if api_amount > 0 else -value
+
+
 def stripe_day(epoch: int, tz) -> date:
     """The company's day, in its timezone *tz*, of a moment Stripe reports (*epoch*, Unix
     seconds): the one reading of a Stripe timestamp as a date of the books."""

@@ -33348,5 +33348,21 @@
     "tests/test_stripe_connector_sync.py::test_an_uncollectible_invoice_nothing_was_paid_on_asks_for_no_payment": 0.4687139121815562,
     "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_invoice_is_recorded_whatever_its_stripe_status[open]": 0.5242584832012653,
     "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_invoice_is_recorded_whatever_its_stripe_status[uncollectible]": 0.5855515762232244,
-    "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_uncollectible_invoice_the_relay_refuses_is_listed": 0.5058338511735201
+    "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_uncollectible_invoice_the_relay_refuses_is_listed": 0.5058338511735201,
+    "tests/test_connector_entities.py::test_unrecorded_totals_render_when_listed_nets_cancel": 0.029960271902382374,
+    "tests/test_connectors_proxy.py::test_a_stripe_mark_that_leaves_the_open_moves_at_net_zero_answers_with_the_totals": 0.00721911177970469,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[-500-JPY--500]": 0.002413662848994136,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[-5000-USD--50.00]": 0.0022563838865607977,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[-5120-KWD--5.120]": 0.002347479807212949,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[0-JPY-0]": 0.002330525778234005,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[0-KWD-0.000]": 0.0022144420072436333,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[0-USD-0.00]": 0.002201701980084181,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit[5000-USD-50.00]": 0.002178749768063426,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[5124-BHD]": 0.00261689187027514,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[5124-JOD]": 0.0022314260713756084,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[5124-KWD]": 0.002242563059553504,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[5124-OMR]": 0.0022473118733614683,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[5124-TND]": 0.00223784102126956,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[550-ISK]": 0.0029294199775904417,
+    "tests/test_payments_stripe.py::test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way[550-UGX]": 0.002620887942612171
 }

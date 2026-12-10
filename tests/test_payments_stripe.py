@@ -131,6 +131,23 @@ def test_a_stripe_amount_that_does_not_convert_exactly_is_refused(api, currency)
         from_stripe_amount(api, currency)
 
 
+@pytest.mark.parametrize("api,currency,amount", [
+    (0, "USD", "0.00"), (0, "JPY", "0"), (0, "KWD", "0.000"),
+    (-5000, "USD", "-50.00"), (5000, "USD", "50.00"), (-500, "JPY", "-500"), (-5120, "KWD", "-5.120"),
+])
+def test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit(api, currency, amount):
+    from celerp.services.payments import signed_stripe_amount
+    assert str(signed_stripe_amount(api, currency)) == amount
+
+
+@pytest.mark.parametrize("api,currency", [(a, c) for a, c in _NOT_RECORDABLE if a > 0])
+def test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way(api, currency):
+    from celerp.services.payments import signed_stripe_amount
+    for sign in (1, -1):
+        with pytest.raises(ValueError):
+            signed_stripe_amount(sign * api, currency)
+
+
 async def _invoice(client: AsyncClient, tok: str, total: float = 100000.0,
                        currency: str = "IDR") -> tuple[str, str]:
     """A finalized, shared invoice for *total* in a company that keeps its books in *currency*."""

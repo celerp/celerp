@@ -119,7 +119,7 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
       person recorded, and holds what that mark's listing asked to be recorded (to_record), so the
       entry is the same whether or not an earlier run listed the move here; otherwise it drops
       off (None)."""
-    from celerp.services.payments import from_stripe_amount
+    from celerp.services.payments import signed_stripe_amount
 
     tid, kind = str(move["id"]), str(move["type"])
     mark = mark or {}
@@ -127,13 +127,10 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
         missing, day, fee = listed
         recorded, currency = int(mark.get("recorded") or 0), str(move["currency"]).upper()
 
-        def signed(minor: int) -> str:
-            return f"{'-' if minor < 0 else ''}{from_stripe_amount(abs(minor), currency)}"
-
         was = {**was, "signature": tid, "reconciled": False, "marked": mark.get("latest") is not None,
                "missing": missing, "recorded": recorded,
                "to_record": missing - fee if fee and told and not recorded else missing,
-               "label": f"{kind} {signed(missing)} {currency} {day}"}
+               "label": f"{kind} {signed_stripe_amount(missing, currency)} {currency} {day}"}
     elif failed is None:
         latest = mark.get("latest")
         if latest is None:
@@ -146,9 +143,10 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
     if failed:
         reason = failed
     elif listed is not None and fee and not was.get("recorded"):
-        reason = [catalog_refusal(_BALANCE_FEE_NOTICED if told else _BALANCE_FEE, amount=signed(fee),
-                                  currency=currency),
-                  *([catalog_refusal(_BALANCE_REST, kind=kind, amount=signed(missing - fee), currency=currency)]
+        reason = [catalog_refusal(_BALANCE_FEE_NOTICED if told else _BALANCE_FEE,
+                                  amount=str(signed_stripe_amount(fee, currency)), currency=currency),
+                  *([catalog_refusal(_BALANCE_REST, kind=kind, currency=currency,
+                                     amount=str(signed_stripe_amount(missing - fee, currency)))]
                     if missing != fee else []),
                   catalog_refusal(_BALANCE_THEN_MARK)]
     else:

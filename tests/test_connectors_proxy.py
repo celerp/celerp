@@ -583,6 +583,35 @@ def reconcile_ui():
 
 
 @pytest.mark.asyncio
+async def test_a_stripe_mark_that_leaves_the_open_moves_at_net_zero_answers_with_the_totals():
+    """Marking one Stripe balance move reconciled while the moves still open cancel each other
+    answers with the marked row and a totals line of 0."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+    from ui.app import app as ui_app
+    from ui.routes import settings_connectors as routes
+
+    def move(tid: str, net: int, **more) -> dict:
+        return {"id": tid, "label": f"topup {tid}", "reason": "Record it", "signature": tid,
+                "move": {"id": tid, "currency": "usd", "net": net, "type": "topup"}, **more}
+
+    marked = move("txn_a", 900, reconciled=True)
+    token = make_test_token(role="owner")
+    with patch("ui.api_client.get_company", AsyncMock(return_value={
+                "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"})), \
+         patch("ui.api_client.set_stripe_balance_move_reconciled", AsyncMock(return_value={"entry": marked})), \
+         patch.object(routes, "_attention", AsyncMock(return_value=[
+             marked, move("txn_hold", -5000), move("txn_release", 5000)])):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
+            client.cookies.update({"celerp_token": token})
+            r = await client.post("/settings/connectors/stripe/attention/txn_a/reconciled",
+                                  data={"signature": "txn_a"})
+    assert r.status_code == 200
+    assert 'hx-delete="/settings/connectors/stripe/attention/txn_a/reconciled"' in r.text
+    assert "not in the books yet: 2, totalling 0.00 USD" in r.text
+
+
+@pytest.mark.asyncio
 async def test_mark_reconciled_route_sends_the_reviewed_signature(reconcile_ui):
     client, cookies, setter = reconcile_ui
     async with client:

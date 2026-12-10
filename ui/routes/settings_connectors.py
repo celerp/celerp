@@ -752,7 +752,7 @@ def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> F
     """One line per currency for the Stripe balance moves listed for a person to record and
     not yet marked reconciled: how many, and what they add to or take from the Stripe balance
     that the books do not show yet."""
-    from celerp.services.payments import from_stripe_amount
+    from celerp.services.payments import signed_stripe_amount
 
     totals: dict[str, list[int]] = {}
     for e in open_entries:
@@ -762,7 +762,7 @@ def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> F
             n_net[0] += 1
             n_net[1] += int(move["net"])
     return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=n, currency=currency,
-                     total=f"{'-' if net < 0 else ''}{from_stripe_amount(abs(net), currency)}"),
+                     total=signed_stripe_amount(net, currency)),
                    cls="text-muted")
                  for currency, (n, net) in sorted(totals.items())], id=_STRIPE_TOTALS_ID, **attrs)
 

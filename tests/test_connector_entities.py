@@ -101,6 +101,19 @@ async def test_attention_items_show_document_numbers(client, session, monkeypatc
         assert entry["label"] == numbers[entry["id"]], entry
 
 
+def test_unrecorded_totals_render_when_listed_nets_cancel():
+    """Listed Stripe balance moves whose nets cancel (a reserve held then released, a refund
+    and its failure) still draw the totals line, so the page holding their Mark reconciled
+    buttons loads."""
+    from fasthtml.common import to_xml
+    from ui.routes.settings_connectors import _attention_list
+
+    moves = [{"id": tid, "label": f"reserve_transaction {tid}", "reason": "Record it", "signature": tid,
+              "move": {"id": tid, "currency": "usd", "net": net, "type": "reserve_transaction"}}
+             for tid, net in (("txn_hold", -5000), ("txn_release", 5000))]
+    assert "not in the books yet: 2, totalling 0.00 USD" in to_xml(_attention_list("stripe", moves))
+
+
 def test_status_view_names_records_and_aligns_numbers():
     from fasthtml.common import to_xml
     from ui.routes.settings_connectors import _attention_list, _entity_status_table

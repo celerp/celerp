@@ -207,7 +207,7 @@ async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
     from celerp.accounting_roles import Refused
     from celerp.models.company import Company
     from celerp.services import reconciled_marks
-    from celerp.services.payments import from_stripe_amount
+    from celerp.services.payments import signed_stripe_amount
     from celerp_accounting.routes import _je_entries_for_account
 
     tid, move = str(entry["id"]), entry.get("move") or {}
@@ -222,7 +222,7 @@ async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
                 and await _held(session, cid, bank, [r["je_id"]], currency) == to_record]
         if not rows:
             raise Refused("connectors.stripe_balance_no_hand_entry", kind=str(move.get("type") or ""),
-                          amount=f"{'-' if to_record < 0 else ''}{from_stripe_amount(abs(to_record), currency)}",
+                          amount=str(signed_stripe_amount(to_record, currency)),
                           currency=currency)
         je_id = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
     await reconciled_marks.mark(session, cid, "stripe", tid, je_id=je_id, missing=int(entry["missing"]),

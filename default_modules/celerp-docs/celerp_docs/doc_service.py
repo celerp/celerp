@@ -1397,16 +1397,10 @@ def _stripe_int(value, what: str) -> int:
 
 
 def _stripe_money(api_amount, currency: str):
-    """A signed Stripe amount as an exact amount of ``currency`` (from_stripe_amount for its size)."""
-    from decimal import Decimal
+    """The Stripe field ``amount``, a signed integer, as an exact amount of ``currency``."""
+    from celerp.services.payments import signed_stripe_amount
 
-    from celerp.services.payments import from_stripe_amount
-
-    amount = _stripe_int(api_amount, "amount")
-    if amount == 0:
-        return Decimal(0)
-    value = from_stripe_amount(abs(amount), currency)
-    return value if amount > 0 else -value
+    return signed_stripe_amount(_stripe_int(api_amount, "amount"), currency)
 
 
 def _stripe_note_parts(note: dict, currency: str) -> tuple:
