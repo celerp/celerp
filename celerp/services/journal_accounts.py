@@ -1243,6 +1243,22 @@ class Funded(NamedTuple):
     lines: Mapping
 
 
+def line_legs(leg: dict, weights: Mapping, base: str) -> list[dict]:
+    """``leg``, one fund's part of an entry line, written once per document line behind it
+    (``weights``: line n, numbered from 1 -> what that line has of the leg), each part naming
+    its one line in ``source_lines``: so Change fund on one line moves what that line had and
+    nothing of another's (document_relabel). A line with no weight has no part; where no line
+    has one, nothing says how they share the leg and it names them all."""
+    from celerp.services.money import LINE_AMOUNT_KEYS, to_decimal
+
+    held = [(n, to_decimal(w)) for n, w in sorted(weights.items()) if to_decimal(w) > 0]
+    if len(held) < 2:
+        return [{**leg, "source_lines": [n for n, _ in held] or sorted(weights)}]
+    parts = [{**part, "source_lines": [n]} for part, (n, _) in zip(
+        split_lines_by_fund([leg], [(leg.get("fund_id") or None, w) for _, w in held], base), held)]
+    return [part for part in parts if any(part.get(key) for key in LINE_AMOUNT_KEYS)] or parts[:1]
+
+
 def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None], header_fund: str | None,
               base: str) -> list[dict]:
     """A document's entry with each line carried by the funds of the document lines behind it
@@ -1250,7 +1266,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
 
     ``bases[i]`` says where ``entries[i]`` belongs: a mapping {document line n (1-based):
     weight} splits it over those lines' funds (``funds`` gives each line's fund, None for no
-    fund) in proportion to the weights, every leg naming its ``source_lines``; ``HEADER`` gives
+    fund) in proportion to the weights, each fund's part once per line (line_legs); ``HEADER`` gives
     it ``header_fund``; a ``Funded`` basis gives it that fund; ``CONTROL`` writes it once per
     fund as the figure that balances that fund's other legs, with that fund's lines as its
     source; None leaves it without a fund (a stock or cost line). So every fund balances on its own as the whole entry did."""
@@ -1275,8 +1291,8 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
                 groups[funds.get(n)] = (total + max(to_decimal(weight), Decimal(0)), [*lines, n])
             shares = [(fund, weight if any(w for w, _ in groups.values()) else Decimal(1))
                       for fund, (weight, _) in groups.items()]
-            for leg, (fund, (_, lines)) in zip(split_lines_by_fund([line], shares, base), groups.items()):
-                legs.append({**leg, "source_lines": lines})
+            for leg, (_, lines) in zip(split_lines_by_fund([line], shares, base), groups.values()):
+                legs += line_legs(leg, {n: basis[n] for n in lines}, base)
     if control is None:
         return [leg for leg in legs if leg is not None]
 

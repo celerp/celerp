@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from datetime import date, datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable, Collection, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
 from decimal import Decimal as _Dec
 
 from celerp.accounting_roles import (
@@ -65,7 +65,7 @@ from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
     CONTROL, HEADER, Funded, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
-    fund_open_shares, funds_enabled, income_account_of, lock_accounts, note_fund_lines, posted_copies,
+    fund_open_shares, funds_enabled, income_account_of, line_legs, lock_accounts, note_fund_lines, posted_copies,
     posted_fund_shares, require_income_account,
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
@@ -2586,36 +2586,37 @@ def _held_by_line(lines, on, gross: Mapping[int, _Dec], currency: str) -> dict[i
     return {int(n): v for n, v in _held_by_fund(apart, lambda e: True).items()}
 
 
-def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Collection[int]]],
+def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Mapping[int, _Dec]]],
                    funds: Mapping[int, str | None], currency: str) -> list[dict]:
     """``lines``, all on one side, written once per part of ``parts`` (fund, amount, the
-    document lines the part is for, numbered from 1; the amounts adding up to the lines'
-    total): each part's lines add up to its amount and each line's parts to the line
-    (split_on_weights, every part taking after the ones before it). A part names as its source
-    the lines it is for that posted with its fund (``funds``, _posted_line_funds), so Change
-    fund carries it with those lines and not with another line of the fund; a fund none of
+    document lines the part is for, numbered from 1, each with what it has of the part, 0
+    where one line has it all; the amounts adding up to the lines' total): each part's lines
+    add up to its amount and each line's parts to the line (split_on_weights, every part
+    taking after the ones before it). A part is written once per line it is for that posted
+    with its fund (``funds``, _posted_line_funds; line_legs), so Change fund carries each
+    line's share with that line and not with another line of the fund; a fund none of
     them posted with (it gave for another fund's line, or the part is for no line) names
     every line that posted with it."""
-    def carried(line: dict, fund, behind, **amount) -> dict:
+    def carried(line: dict, fund, behind, **amount) -> list[dict]:
         of_fund = sorted(n for n, f in funds.items() if f == fund)
-        return {**line, **amount, "source_lines": [n for n in of_fund if n in behind] or of_fund,
-                **({"fund_id": fund} if fund else {})}
+        return line_legs({**line, **amount, **({"fund_id": fund} if fund else {})},
+                         {n: behind[n] for n in of_fund if n in behind} or dict.fromkeys(of_fund, 0), currency)
 
     side = "debit" if any(line.get("debit") for line in lines) else "credit"
     weights = {i: to_decimal(line[side]) for i, line in enumerate(lines) if line.get(side)}
     out, taken = [], _Dec(0)
     for fund, amount, behind in parts:
-        out += [carried(lines[i], fund, behind, **{side: to_stored_float(share)})
-                for i, share in split_on_weights(weights, amount, currency, taken) if share]
+        out += [leg for i, share in split_on_weights(weights, amount, currency, taken) if share
+                for leg in carried(lines[i], fund, behind, **{side: to_stored_float(share)})]
         taken += amount
     return out
 
 
 def _carried_by_funds(entries: list[dict], held: Mapping[str | None, _Dec], funds: Mapping[int, str | None],
-                      currency: str, behind: Collection[int] = ()) -> list[dict]:
+                      currency: str, behind: Mapping[int, _Dec]) -> list[dict]:
     """A balanced entry that moves value ``held`` by fund (_held_by_fund) carried by those
     funds: each side shared over them as they hold it (_side_by_funds, ``behind`` the document
-    lines the entry is for), so each fund balances and gives up no more than its part. Nothing
+    lines the entry is for, each with what it has of it), so each fund balances and gives up no more than its part. Nothing
     held by any fund: the entry as it is."""
     if not held:
         return entries
@@ -2798,7 +2799,7 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
         for (n, code, fund, named), part in credits.items():
             lines += [(n, line) for line in _side_by_funds(
                 [_line(code, role, credit=to_stored_float(part))],
-                [(fund, part, () if named is None else (named,))], funds, currency)]
+                [(fund, part, {} if named is None else {named: 0})], funds, currency)]
     return lines
 
 
@@ -2870,7 +2871,7 @@ async def create_for_landed_capitalisation(
         for n, line in drawn:
             source = (line.get("fund_id") or None, tuple(line["source_lines"]))
             gave.setdefault(n, {})[source] = money_total((gave.setdefault(n, {}).get(source, _Dec(0)), line["credit"]))
-        parts = {n: [(fund, amount, named) for (fund, named), amount in
+        parts = {n: [(fund, amount, dict.fromkeys(named, 0)) for (fund, named), amount in
                      sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
         own = {n: landed_debits([n]) for n in parts}
         if all(all(to_decimal(line["debit"]) > 0 for line in own[n])
@@ -3208,25 +3209,29 @@ async def create_for_supplier_return(
             on = await _landed_on_lots(session, company_id, doc_id, settings)
             funds = await _posted_line_funds(session, company_id, doc_id)
             # Each line's goods take their landed cost off stock in the fund the line posted
-            # with; where a fund holds less on stock than its lines give up (capitalised under
-            # an earlier release), the entry is carried by the funds as they hold it.
-            weights: dict[str, dict[str | None, _Dec]] = {}
-            behind = {n + 1 for n in landed_lines if n is not None}
+            # with, line by line; where a fund holds less on stock than its lines give up
+            # (capitalised under an earlier release), the entry is carried by the funds as they
+            # hold it, each line by what its goods give up.
+            weights: dict[str, dict[int | None, _Dec]] = {}
+            behind = {n + 1: money_total(by_account.values()) for n, by_account in landed_lines.items() if n is not None}
+            fund_of = {n: funds.get(n + 1) if n is not None else None for n in landed_lines}
             for n, by_account in landed_lines.items():
-                fund = funds.get(n + 1) if n is not None else None
                 for code, v in by_account.items():
-                    on_code = weights.setdefault(code, {})
-                    on_code[fund] = money_total((on_code.get(fund, _Dec(0)), v))
-            by_fund: dict[str | None, dict[str, _Dec]] = {}
+                    weights.setdefault(code, {})[n] = v
+            by_line: dict[int | None, dict[str, _Dec]] = {}
             if all(v > 0 and all(w >= 0 for w in weights.get(code, {}).values()) and any(weights.get(code, {}).values())
                    for code, v in landed.items() if v):
                 for code, v in landed.items():
-                    for fund, part in split_on_weights(weights[code], v, currency) if v else []:
+                    for n, part in split_on_weights(weights[code], v, currency) if v else []:
                         if part:
-                            by_fund.setdefault(fund, {})[code] = part
-            if by_fund and all(on.get(fund, _Dec(0)) >= money_total(part.values()) for fund, part in by_fund.items()):
-                entries = [line for fund, part in sorted(by_fund.items(), key=lambda kv: kv[0] or "")
-                           for line in _carried_by_funds(leaving(part), {fund: on[fund]}, funds, currency, behind)]
+                            by_line.setdefault(n, {})[code] = part
+            gives: dict[str | None, _Dec] = {}
+            for n, part in by_line.items():
+                gives[fund_of[n]] = money_total((gives.get(fund_of[n], _Dec(0)), *part.values()))
+            if by_line and all(on.get(fund, _Dec(0)) >= amount for fund, amount in gives.items()):
+                entries = [line for n, part in sorted(by_line.items(), key=lambda kv: (fund_of[kv[0]] or "", kv[0] is None, kv[0] or 0))
+                           for line in _carried_by_funds(leaving(part), {fund_of[n]: on[fund_of[n]]}, funds, currency,
+                                                         behind if n is None else {n + 1: _Dec(0)})]
             else:
                 entries = _carried_by_funds(entries, on, funds, currency, behind)
         await _emit_auto_posted_je(
@@ -6525,7 +6530,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         on_stock = {**by_fund, None: money_total((by_fund.get(None, _Dec(0)), sold))}
 
         def ordered(shares: dict) -> list:
-            return [(fund, v, ()) for fund, v in sorted(shares.items(), key=lambda kv: kv[0] or "") if v]
+            return [(fund, v, {}) for fund, v in sorted(shares.items(), key=lambda kv: kv[0] or "") if v]
         entries = _side_by_funds(entries, ordered(on_stock), funds, currency)
         expensed[R.STOCK_SHRINKAGE] = _side_by_funds(expensed[R.STOCK_SHRINKAGE], ordered(by_fund), funds, currency)
     entries += [*expensed[R.STOCK_SHRINKAGE], *expensed[R.COGS]]

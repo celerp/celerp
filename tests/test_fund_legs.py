@@ -630,6 +630,51 @@ async def test_change_fund_on_one_returned_line_moves_the_shipping_its_return_le
     assert await _held_by_fund(session, auth, f, *accounts) == {("1130-P", "U1"): 124.0, ("6970", "U2"): 4.0}
 
 
+@pytest.mark.parametrize("together", [True, False])
+@pytest.mark.parametrize("shipping", [8.0, 0.0])
+async def test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left(
+        client, session, auth, shipping, together):
+    """Two lines of 120 on one named unrestricted fund, shipping of 8 (4 a line), both received.
+    All 10 of the first line and 5 of the 10 of the second go back, in one return or in two:
+    the second line keeps 60 of goods and 2 of shipping in stock, and 4 and 2 of shipping are
+    spent. Change fund on the first line then moves the 4 its own goods left spent and nothing
+    of the second line's; with no shipping the first line holds nothing, so nothing moves."""
+    import uuid
+
+    from test_change_fund import _change_doc, _issued_import, _state
+    from test_receipt_accounting import _receive
+
+    f = await _setup(client, auth)
+    doc, beads, wire = f"doc:IMP-{uuid.uuid4().hex[:8]}", f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    record = _issued_import(doc, [
+        {**_line(None, name, 120), "sku": sku, "quantity": 10, "unit_price": 12.0, "receive_as": "stock"}
+        for name, sku in (("Beads", beads), ("Wire", wire))])
+    record["data"].update(doc_type="bill", contact_id="supplier:1", shipping=shipping, total=240.0 + shipping,
+                          amount_outstanding=240.0 + shipping)
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    for index, sku, name in ((0, beads, "Beads"), (1, wire, "Wire")):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": 10})
+        assert r.status_code == 200, r.text
+    state = await _state(session, auth, doc)
+    lots = {(await _state(session, auth, lot))["sku"]: lot for lot in state["received_item_ids"]}
+    back = [{"item_id": lots[beads], "quantity_returned": 10}, {"item_id": lots[wire], "quantity_returned": 5}]
+    for items in ([back] if together else [[item] for item in back]):
+        r = await client.post(f"/docs/{doc}/return-items", headers=auth["headers"], json={"items": items})
+        assert r.status_code == 200, r.text
+    accounts = ("1130-FRT", "1130-P", "6970")
+    held = {("1130-P", "U1"): 62.0, ("6970", "U1"): 6.0} if shipping else {("1130-P", "U1"): 60.0}
+    assert await _held_by_fund(session, auth, f, *accounts) == held
+    r = await _change_doc(client, session, auth, doc, lines={state["line_items"][0]["line_id"]: f["U2"]})
+    if shipping:
+        assert r.status_code == 200, r.text
+        held = {("1130-P", "U1"): 62.0, ("6970", "U1"): 2.0, ("6970", "U2"): 4.0}
+    else:
+        assert r.status_code == 422 and r.json()["detail"]["message_key"] == "posting.fund.change_moves_nothing", r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == held
+
+
 async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(client, session, auth):
     """Shipping of 7 on a bill of 120 on a named unrestricted fund and 50 on no fund is shared
     4.94 and 2.06. Receiving 4 of the 10 funded units takes 1.98 of the fund's shipping into
