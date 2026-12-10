@@ -5959,8 +5959,8 @@ async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[l
     notes standing now and the runs posted since leave them (_credit_note_lines), so the
     restore lands where reverting it to draft and issuing it again lands: it never takes an
     account past the revenue the invoice booked there, nor deferred revenue past what its
-    schedule still plans (the void gave the note's earlier credit back,
-    withdraw_schedule_credits). None for any other document."""
+    schedule still plans (the void, or the restore for a note an earlier release voided, gave
+    the note's earlier credit back, withdraw_schedule_credits). None for any other document."""
     row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     if row is None or (row.state or {}).get("doc_type") != "credit_note":
         return None
@@ -6064,6 +6064,9 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)
         ts = state.get("ts") if relabel is not None else await correction_day(session, company_id, state.get("ts")) or state.get("ts")
+        # A release that voided a credit note kept its credit on the schedules: that goes back first,
+        # so the note takes what they plan without it. A void made since left nothing to give back.
+        await withdraw_schedule_credits(session, company_id, user_id, doc_id, voided_je_id, trigger)
         budgeted = await _credit_note_restored(session, company_id, doc_id, ts)
         credits = {}
         # A note recorded before notes kept their spread is copied as posted, unless it credits a

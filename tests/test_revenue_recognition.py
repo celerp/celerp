@@ -720,6 +720,32 @@ async def test_a_note_posted_before_notes_recorded_their_spread_is_restored_on_w
     assert await _net(session, auth, "4100", prefix="je:") == -800.0
 
 
+async def test_a_note_an_earlier_release_voided_is_restored_on_the_plan_without_its_old_credit(
+        client, session, auth, monkeypatch):
+    """An earlier release voided a note and left its 100 on the schedule. Restored now, the note
+    takes 100 off the plan once: the schedule holds what Deferred revenue holds, through a
+    second void and restore too."""
+    from celerp.services import auto_je
+
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+
+    async def kept(*args, **kwargs):
+        return None
+
+    with monkeypatch.context() as earlier_release:
+        earlier_release.setattr(auto_je, "withdraw_schedule_credits", kept)
+        await _void(client, auth, note)
+    assert await _credits(session, auth, doc) == [100.0]
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 490.0
+    assert await _credits(session, auth, doc) == [100.0, -100.0, 100.0]
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 590.0
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 490.0
+
+
 async def test_a_note_restored_into_a_locked_period_credits_the_schedule_on_the_day_it_posts(
         client, session, auth, monkeypatch):
     """February is locked while the note stands void. Restoring it posts its entry on an open
