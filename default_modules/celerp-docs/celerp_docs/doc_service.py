@@ -1596,6 +1596,12 @@ async def link_stripe_invoice(session, cid, doc_id: str, service: dict) -> None:
                      idempotency_key=f"stripe:place:{doc_id}")
 
 
+# Stripe invoice states that are a Celerp invoice (a draft is not one yet): each imports, and
+# each has the payments Stripe holds for it recorded, so an uncollectible invoice keeps what
+# the customer paid and only its unpaid rest is left to write off.
+_STRIPE_ISSUED = frozenset({"open", "paid", "uncollectible"})
+
+
 async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: str | None = None,
                                      place=None) -> str:
     """Import one finalized Stripe invoice as a finalized Celerp invoice under Stripe's own
@@ -1627,7 +1633,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     cust = invoice.get("customer")
     if isinstance(cust, str):
         cust = {"id": cust}
-    if status in ("open", "paid", "uncollectible") and isinstance(cust, dict) and cust.get("id"):
+    if status in _STRIPE_ISSUED and isinstance(cust, dict) and cust.get("id"):
         from celerp_contacts.services import upsert_contact_from_stripe
         _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
     with _stripe_refusals_listed():
@@ -1639,7 +1645,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
                     raise StripeListed("connectors.stripe_changed")
                 return "noop"
-            if status not in ("open", "paid", "uncollectible"):
+            if status not in _STRIPE_ISSUED:
                 return "skipped"
 
             code = _stripe_currency(invoice, "invoice")
@@ -1825,7 +1831,7 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
     imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
-    it (credit settled it, or it is open with nothing paid) and it holds no share of a split
+    it (credit settled it, or it is open or uncollectible with nothing paid) and it holds no share of a split
     payment Stripe has since moved (_stripe_share_moved), it is not a live imported invoice, every payment of it is already on
     it or recorded on an invoice by a person, or (paid outside Stripe) the invoice needs nothing
     more in Celerp (_settled_in_celerp). An invoice that embeds only the first page of its
@@ -1839,7 +1845,7 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     from celerp_docs.routes_payments import payment_books
 
     status = invoice.get("status")
-    if status not in ("open", "paid"):
+    if status not in _STRIPE_ISSUED:
         return None
     # Paid with nothing paid and not outside Stripe: credit (the customer's balance, a credit
     # note) settled it, which settle_stripe_customer_credit follows.

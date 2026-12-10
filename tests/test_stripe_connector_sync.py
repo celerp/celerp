@@ -829,6 +829,46 @@ async def test_stripe_uncollectible_stays_open_with_notice(stripe_company):
     assert (await doc_of(co, "in_u"))["status"] not in ("void", "paid")
 
 
+@pytest.mark.parametrize("status", ("open", "uncollectible"))
+async def test_the_paid_part_of_an_invoice_is_recorded_whatever_its_stripe_status(stripe_company, status):
+    """A partly paid Stripe invoice has what the customer paid recorded, whether it is still
+    open or Stripe has marked it uncollectible: only the unpaid rest is left to write off."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_part", status=status, amount=10000,
+                         paid_parts=[("pi_part", 4000, "2026-03-02T10:00:00")]))
+    result = await sync(co)
+    assert result.ok
+    await co.relay.deliver()
+    doc = await doc_of(co, "in_part")
+    assert (float(doc["amount_paid"]), float(doc["amount_outstanding"])) == (40.0, 60.0), co.relay.adopted
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 1
+    assert ("Marked uncollectible in Stripe" in reasons(result)) == (status == "uncollectible")
+
+
+async def test_an_uncollectible_invoice_nothing_was_paid_on_asks_for_no_payment(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_none", status="uncollectible", amount=10000))
+    assert (await sync(co)).ok
+    assert co.relay.adopted == []
+
+
+async def test_the_paid_part_of_an_uncollectible_invoice_the_relay_refuses_is_listed(stripe_company):
+    """A relay that does not record the payments of an uncollectible invoice answers that it
+    is not paid: the invoice is listed with that answer, to be settled in Celerp by hand."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_part", status="uncollectible", amount=10000,
+                         paid_parts=[("pi_part", 4000, "2026-03-02T10:00:00")]))
+    co.relay.adopt_answer["in_part"] = httpx.Response(
+        409, json={"detail": {"code": "not_paid", "message": "This invoice is not paid."}})
+    result = await sync(co)
+    assert result.ok
+    assert "Stripe payment not recorded: not_paid" in reasons(result), reasons(result)
+    assert float((await doc_of(co, "in_part"))["amount_paid"]) == 0.0
+
+
 async def test_uncollectible_invoice_celerp_already_settled_is_not_listed(stripe_company):
     """Stripe marks an invoice uncollectible after Celerp has settled it: the run that reads the
     change asks nothing of a person about it, as the Celerp invoice needs nothing more."""
