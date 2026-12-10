@@ -464,6 +464,37 @@ async def test_return_amend_never_edits_filed(client, session, zz_modules):
     assert len(await _events(session, auth, "tax_return.amended")) == 1
 
 
+async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, session, zz_modules, monkeypatch):
+    """The digest a return is filed or amended by covers where each figure is reported: when the
+    module moves a tax to another box with the accounting unchanged, the digest of the earlier
+    preparation is refused until the return is prepared again."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth, c = await _es(client, session)
+    per = period("zzES")
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    old = await _prepare(client, auth, "303", per)
+    assert _box(old, "03") == (100.0, 21.0)
+
+    def moved(boxes):
+        return lambda return_type: [{"box": "07", "label": "Output VAT 21% (new box)", "tags": ["es_303_03"]},
+                                    *(b for b in boxes(return_type) if b["box"] != "03")]
+
+    monkeypatch.setattr(zzes.Modelo303, "boxes", staticmethod(moved(zzes.Modelo303.boxes)))
+    stale = await _file(client, auth, "303", per, old["digest"])
+    assert stale.status_code == 409 and "tax_return.err_stale" in stale.text, stale.text
+    assert not await _events(session, auth, "tax_return.filed")
+    new = await _prepare(client, auth, "303", per)
+    assert new["digest"] != old["digest"] and _box(new, "07") == (100.0, 21.0)
+    ok(await _file(client, auth, "303", per, new["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+    assert {b["box"]: b["tax"] for b in filed["boxes"]} == {"07": 21.0, "28": 0.0}
+
+    monkeypatch.undo()
+    amended = await post(client, auth, _path("303", per, "amend"), {"reason": "Box", "digest": new["digest"]})
+    assert amended.status_code == 409 and "tax_return.err_stale" in amended.text, amended.text
+
+
 async def test_return_filing_refused_with_unclassified(client, session, zz_modules):
     auth, c = await _es(client, session)
     per = period("zzES")

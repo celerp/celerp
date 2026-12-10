@@ -15,8 +15,9 @@ the boxes, the excluded lines and the settlements add up to the accounts' moveme
 no document to carry it is a line the return classifies or excludes like any other, unless it
 left the tax account for the bank, a payable or the other tax account (_compute).
 
-Every figure a return shows comes from one function (``_compute``), and its digest covers the
-placed lines and the marks, so filing or amending is refused when anything moved since the
+Every figure a return shows comes from one function (``_compute``), and its digest covers what is
+filed and where: the period's dates, the module's boxes, each box's figures, the reconciliation,
+the placed lines and the marks. Filing or amending is refused when any of them moved since the
 return was prepared. Filing records the figures once and moves the lock date to the period end
 when that is later; an amendment adds new figures beside the filed ones."""
 from __future__ import annotations
@@ -190,7 +191,7 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
 async def _compute(session, company_id, ret: Return) -> dict:
     """The return's figures as the books stand: placed tax rows, box totals, unclassified and
     excluded lines, missing withholding certificates, the reconciliation to the tax accounts
-    and the digest of the placed rows and marks.
+    and the digest of them all with the period's dates and the module's box definitions.
 
     The tax figures come from the posted tax lines of the period (_movement), never beside them:
     what a return document's entries moved on a tax role is spread over its rows there
@@ -257,7 +258,9 @@ async def _compute(session, company_id, ret: Return) -> dict:
     reconciliation = _reconciliation(ret, [placed[n] for n in sorted(in_box)], excluded, ledger, settled)
     unboxed = _unboxed([row for n, row in enumerate(placed) if n not in in_box], reconciliation, docs, tz)
     digest = hashlib.sha256(json.dumps(
-        {"type": ret.type, "period": ret.period, "placed": placed, "unclassified": unclassified, "marks": marks},
+        {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end, "definitions": ret.boxes,
+         "boxes": boxes, "reconciliation": reconciliation, "placed": placed, "unclassified": unclassified,
+         "marks": marks},
         sort_keys=True, default=str).encode()).hexdigest()
     for row in (*unclassified, *excluded):
         for key in _INTERNAL:
