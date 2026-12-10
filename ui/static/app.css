@@ -393,11 +393,14 @@ a:hover { text-decoration: underline; }
    property it would restyle every cell of the table each time (INV-015). */
 @property --scroll-x { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .scroll-more-left, .scroll-more-right { position: relative; }
+/* The two shades take it from their box on purpose: being non-inherited, they would otherwise sit at
+   0px and scroll out of view with the rows. Moved by transform, so a scroll repaints two
+   pseudo-elements and lays out nothing. */
 .scroll-more-left::before, .scroll-more-right::after {
-  content: ""; position: absolute; top: 0; bottom: 0; width: 20px; z-index: 4; pointer-events: none;
+  --scroll-x: inherit; content: ""; position: absolute; top: 0; bottom: 0; width: 20px; z-index: 4; pointer-events: none;
 }
-.scroll-more-left::before { left: var(--scroll-x, 0px); background: linear-gradient(to right, rgba(26,29,46,0.3), transparent); }
-.scroll-more-right::after { right: calc(-1 * var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(26,29,46,0.3), transparent); }
+.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(26,29,46,0.3), transparent); }
+.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(26,29,46,0.3), transparent); }
 @media print { .scroll-more-left::before, .scroll-more-right::after { content: none; } }
 /* An empty table's message wraps within the width its scroll box shows, and stays in view,
    rather than running on under the columns scrolled out of sight on a narrow screen. Only an
