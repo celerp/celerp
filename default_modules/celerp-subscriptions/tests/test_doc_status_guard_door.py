@@ -76,7 +76,10 @@ def test_only_emit_event_builds_or_applies_a_live_event():
 def test_emit_event_hands_every_document_status_change_to_the_guard():
     tree = ast.parse(ENGINE.read_text(encoding="utf-8"))
     fns = {n.name: n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)}
-    applied = [n for n in ast.walk(fns["emit_event"]) if isinstance(n, ast.Call) and _callee(n) == "apply_event"]
+    # The stored application is the projection engine's; the pure apply_event previews an event
+    # for the check before issuing and stores nothing.
+    applied = [n for n in ast.walk(fns["emit_event"]) if isinstance(n, ast.Call) and _callee(n) == "apply_event"
+               and isinstance(n.func, ast.Attribute)]
     assert len(applied) == 1
     assert "_doc_applied" in {_callee(n) for n in ast.walk(fns["emit_event"]) if isinstance(n, ast.Call)}
     reads = {n.value for n in ast.walk(fns["_doc_applied"]) if isinstance(n, ast.Constant)}

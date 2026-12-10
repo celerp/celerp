@@ -237,12 +237,13 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
                                                          "reason": "Not ours", "digest": ret["digest"]}))
         ret = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
         exported = await client.get(_path(RTYPE, prev, "export"), headers=auth["headers"])
+        # A return is filed once the module's credential is stored: without one nothing could be sent.
+        ok(await store_credential(client, auth, "celerp_l10n_zzes"))
         filed = ok(await post(client, auth, _path(RTYPE, prev, "file"), {"digest": ret["digest"]}))
         lock_after = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         edit = await post(client, auth, f"/docs/{d['draft']}/finalize")
         # The authority answers the filing before it is amended.
         from celerp.compliance.scheduler import send_due
-        ok(await store_credential(client, auth, "celerp_l10n_zzes"))
         assert await send_due(dt.datetime.now(dt.timezone.utc)) == 1
         again = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
         amended = ok(await post(client, auth, _path(RTYPE, prev, "amend"),

@@ -284,6 +284,10 @@ def compliance_token(api_server, zz_modules, data_dir, monkeypatch):  # noqa: F8
     async def seed(client, session):
         auth = await zz_company(client, session, "zzPH")
         h = auth["headers"]
+        # The invoices an earlier version issued are in the books before the obligation starts:
+        # under it an invoice is issued only with Issue on the document.
+        excluded = await old_invoice(session, auth, return_day(-1), "OLD-1", "USD")
+        await old_invoice(session, auth, return_day(-1, 20), "OLD-2", "USD")
         await governed(client, auth)
         unanswered = await doc(client, auth, "invoice", [line(100.0)], issue_date=today.isoformat(),
                                from_location_id=await first_location(client, auth))
@@ -302,8 +306,6 @@ def compliance_token(api_server, zz_modules, data_dir, monkeypatch):  # noqa: F8
         ok(await client.post(f"/tax-returns/2550Q/{filed}/file", headers=h, json={
             "digest": ok(await post(client, auth, f"/tax-returns/2550Q/{filed}/prepare"))["digest"]}))
         prepared = return_period("zzPH", -1)
-        excluded = await old_invoice(session, auth, return_day(-1), "OLD-1", "USD")
-        await old_invoice(session, auth, return_day(-1, 20), "OLD-2", "USD")
         ret = ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/prepare"))
         ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/lines/exclude", {
             "doc_id": excluded, "line_index": 0, "reason": "Sold by the branch we closed", "digest": ret["digest"]}))
