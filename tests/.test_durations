@@ -33388,10 +33388,7 @@
     "tests/test_l10n_c_issuance.py::test_module_with_no_serializer_is_not_held_to_en16931": 0.5206055091693997,
     "tests/test_l10n_c_issuance.py::test_serializer_failing_on_the_numbered_document_refuses_the_issue": 0.29551708116196096,
     "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[import_as_issued]": 0.9592348700389266,
-    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[quickbooks_invoice]": 1.0205551169347018,
     "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[send_a_draft]": 0.9137830461841077,
-    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[shopify_order]": 1.0648944578133523,
-    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[xero_invoice]": 0.7802912080660462,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[delivery]": 0.2389604200143367,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[invoice]": 0.22341805486939847,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[return]": 0.23258057492785156,
@@ -33426,5 +33423,12 @@
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_shipping_rate-None]": 0.0027273669838905334,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_shipping_rate-settings1]": 0.00268455408513546,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_shipping_rate-settings2]": 0.003425134113058448,
-    "tests/test_l10n_tax_return_no_box.py::test_credit_step_of_a_filed_return_names_the_lock_it_meets": 1.6687348519917578
+    "tests/test_l10n_tax_return_no_box.py::test_credit_step_of_a_filed_return_names_the_lock_it_meets": 1.6687348519917578,
+    "tests/test_l10n_c_issue_entry_points.py::test_accounting_system_invoice_in_a_governed_company_waits_for_issue[quickbooks-record0-QB-9001]": 1.5512553919106722,
+    "tests/test_l10n_c_issue_entry_points.py::test_accounting_system_invoice_in_a_governed_company_waits_for_issue[xero-record1-XR-9001]": 0.8951636701822281,
+    "tests/test_l10n_c_issue_entry_points.py::test_shop_order_in_a_governed_company_is_issued_through_the_check": 0.6522234720177948,
+    "tests/test_l10n_c_issue_entry_points.py::test_shop_order_whose_issue_is_refused_waits_as_a_draft_with_the_reason": 0.803840147331357,
+    "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[quickbooks-record1]": 0.3634185390546918,
+    "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[shopify-record0]": 0.4567009590100497,
+    "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[xero-record2]": 0.3137982371263206
 }
