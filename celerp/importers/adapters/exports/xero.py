@@ -418,11 +418,15 @@ def _contacts(book: Book, snapshot: dict) -> dict[str, str]:
 
 
 def _items(book: Book, snapshot: dict) -> None:
+    """Items. Each carries the identity the Xero connector knows it by, so a later product
+    sync updates it and adds no second item of its code."""
+    from celerp.connectors.xero import item_identity  # the connectors load the importers
     for row in _Records(snapshot, "Items"):
         code = row.text("Code") or row.id("ItemID")
         sales = row.child("SalesDetails") if row.get("SalesDetails") is not None else None
         price = sales.amount("UnitPrice") if sales is not None and sales.get("UnitPrice") is not None else None
-        book.items[code] = Item(code, row.text("Name") or code, row.text("Description") or None, price)
+        book.items[code] = Item(code, row.text("Name") or code, row.text("Description") or None, price,
+                                identity=item_identity(row.id("ItemID")))
 
 
 def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:

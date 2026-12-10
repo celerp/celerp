@@ -195,6 +195,12 @@ def contact_identity(contact_id: str) -> tuple[str, str]:
     return "idempotency_key", f"xero:contact:{contact_id}"
 
 
+def item_identity(item_id: str) -> tuple[str, str]:
+    """The state field and value a Celerp item carries for one Xero item, whether a sync
+    created it or a Xero snapshot did: the key a sync finds the item by and updates."""
+    return "idempotency_key", f"xero:item:{item_id}"
+
+
 class XeroConnector(ConnectorBase):
     name = "xero"
     display_name = "Xero"
@@ -312,7 +318,7 @@ class XeroConnector(ConnectorBase):
                 result.skipped += 1
                 continue
 
-            idempotency_key = f"xero:item:{xero_item['ItemID']}"
+            _, idempotency_key = item_identity(xero_item["ItemID"])
 
             try:
                 from celerp_inventory.routes import ItemCreate

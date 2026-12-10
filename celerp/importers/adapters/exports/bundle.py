@@ -106,7 +106,7 @@ def _items(book: Book, src: Source) -> list[CIFItem]:
     items = [CIFItem(**src("Item", i.code, i.code), sku=i.code, name=i.name, description=i.description,
                      retail_price=i.price, sell_by="piece",
                      status="available" if i.active and not product_only(i.code) else "archived",
-                     location_name=home)
+                     location_name=home, metadata=dict([i.identity]) if i.identity else {})
              for i in sorted(book.items.values(), key=lambda i: i.code)]
     for h in sorted(book.holdings.values(), key=lambda h: h.key):
         item = book.items[h.item]

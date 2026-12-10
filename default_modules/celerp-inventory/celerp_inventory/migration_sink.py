@@ -102,11 +102,14 @@ async def _import_items(context: SinkContext, items: Sequence[CIFItem]) -> list[
     products.update(await mapped_targets(context, ITEM, [i.product_external_id for i in items
                                                          if i.product_external_id not in products]))
     prepared = [_item_record(context, item, by_name, default, products) for item in items]
+    # The key a connector of the source finds an item by, when the source gave its own id for it.
+    connector_keys = {_entity_id(context, i): i.metadata["idempotency_key"]
+                      for i in items if i.metadata.get("idempotency_key")}
 
     async def write(ready: list[ImportRecord]):
         outcome, _batch_id = await services.write_import_batch(
             context.session, context.company_id, member.user, member.role, member.settings,
-            BatchImportRequest(records=ready, filename="migration"),
+            BatchImportRequest(records=ready, filename="migration"), connector_keys=connector_keys,
         )
         return outcome
 

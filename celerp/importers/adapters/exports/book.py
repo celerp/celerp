@@ -77,6 +77,7 @@ class Item:
     description: str | None = None
     price: Decimal | None = None
     active: bool = True
+    identity: tuple[str, str] | None = None     # as Document.identity
 
 
 @dataclass(frozen=True)

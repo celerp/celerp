@@ -3854,3 +3854,39 @@ async def test_xero_records_imported_from_a_snapshot_are_the_connectors_own(
     (now,) = [c for c in after if c["name"] == contact["Name"]]
     assert now["contact_type"] == mine[0]["contact_type"]
     assert now["attributes"]["xero_id"] == wanted
+
+
+@pytest.mark.asyncio
+async def test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own(
+        real_engine, connector_modules_running, monkeypatch, tmp_path, books):
+    """A company imported from a Xero snapshot that then turns on the Xero product sync keeps each
+    item once: the sync finds the imported item by its Xero id and adds no second item of its code."""
+    import celerp.db
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.xero import XeroConnector
+    from celerp.models.projections import Projection
+    from test_migration_e2e import _passing
+    payload = build.snapshot(books)
+    xero_items = [r for p in payload["pages"]["Items"] for r in p["body"]["Items"]]
+    assert xero_items
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    _passing(run)
+    monkeypatch.setattr(celerp.db, "SessionLocal", maker(real_engine))
+
+    async def skus() -> list[str]:
+        async with maker(real_engine)() as s:
+            return sorted(state["sku"] for state in (await s.execute(select(Projection.state).where(
+                Projection.company_id == run.company_id, Projection.entity_type == "item"))).scalars().all())
+
+    async def items(self, ctx, path, key, **_kw):
+        assert (path, key) == ("/Items", "Items")
+        return xero_items
+
+    monkeypatch.setattr(XeroConnector, "_paginate", items)
+    before = await skus()
+    assert {i["Code"] for i in xero_items} <= set(before)
+    result = await XeroConnector().sync_products(
+        ConnectorContext(company_id=str(run.company_id), access_token="", store_handle="t"))
+    assert result.errors is None
+    assert (result.created, result.updated + result.skipped) == (0, len(xero_items))
+    assert await skus() == before
