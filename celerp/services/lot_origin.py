@@ -1786,8 +1786,8 @@ async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection,
         value = booked_value(row, currency)
         funded = await _value_by_fund(session, company_id, row, settings)
         for fund, part in [*funded.items(), (None, money_net(value, money_total(funded.values())))]:
-            net[new, fund] = net.get((new, fund), Decimal("0")) + part
-            net[old, fund] = net.get((old, fund), Decimal("0")) - part
+            net[new, fund] = money_total((net.get((new, fund), 0), part))
+            net[old, fund] = money_net(net.get((old, fund), 0), part)
         await emit_event(session, company_id=company_id, entity_id=row.entity_id, entity_type="item",
                          event_type=MOVED, data={LOT_ACCOUNT_FIELD: new, "from_account": old}, actor_id=actor_id,
                          location_id=None, source="system", idempotency_key=f"lot-move:{move_id}:{row.entity_id}",
