@@ -6271,9 +6271,9 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
                for seller, qty in sorted(units.items()) if qty > 0}
     held_on = {seller: on for seller, on in held_on.items() if on}
     taken: dict[str, dict[str, str]] = {}
+    went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
     parts = [(R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
-        session, company_id, entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)),
-        R.STOCK_SHRINKAGE), shrinkage, currency)]
+        session, company_id, went_back, R.STOCK_SHRINKAGE), shrinkage, currency)]
     for seller, share in zip(held_on, allocate_pro_rata(sold, [units[d] for d in held_on], currency) if held_on else ()):
         for code, a in split_on_weights(held_on[seller], share, currency):
             parts.append((R.COGS, code, a))
@@ -6282,9 +6282,22 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     if sold and not held_on:
         parts += [(R.COGS, code, a) for code, a in split_on_weights(
             await booked_role_weights(session, company_id, [], R.COGS), sold, currency)]
-    for role, code, amount in parts:
-        if amount:
-            entries.append(_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0))))
+    expensed = {role: [_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0)))
+                       for part, code, amount in parts if part is role and amount]
+                for role in (R.STOCK_SHRINKAGE, R.COGS)}
+    # The shrinkage comes back in the funds the returns expensed it in, onto stock in the same
+    # funds; what the sales expensed carries no fund, as the sales booked it.
+    by_fund = dict(split_on_weights(
+        _held_by_fund(went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e)), shrinkage, currency))
+    if shrinkage > 0 and any(by_fund) and all(v > 0 for v in left.values()):
+        funds = await _posted_line_funds(session, company_id, doc_id)
+        on_stock = {**by_fund, None: money_total((by_fund.get(None, _Dec(0)), sold))}
+
+        def ordered(shares: dict) -> list:
+            return [(fund, v) for fund, v in sorted(shares.items(), key=lambda kv: kv[0] or "") if v]
+        entries = _side_by_funds(entries, ordered(on_stock), funds, currency)
+        expensed[R.STOCK_SHRINKAGE] = _side_by_funds(expensed[R.STOCK_SHRINKAGE], ordered(by_fund), funds, currency)
+    entries += [*expensed[R.STOCK_SHRINKAGE], *expensed[R.COGS]]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,

@@ -275,3 +275,106 @@ async def test_change_fund_waits_for_moved_stock_to_be_put_back(client, session,
     r = await _change_doc(client, session, auth, po, document=f["U2"])
     assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, "1130-OB", "1131") == {("1130-OB", "U2"): added, ("1130-OB", None): 100.0}
+
+
+async def test_a_moved_lot_takes_the_shipping_its_purchase_put_on_it_in_the_purchases_fund(client, session, auth):
+    """A purchase on a named unrestricted fund adds 70 of goods and 7 of shipping to a lot that
+    held 100 on no fund. Moving the lot moves the 77 in the fund and the 100 in none."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]}], shipping=7.0)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-OB", "1131") == {
+        ("1130-OB", "U1"): 77.0, ("1130-OB", None): 100.0}
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-OB", "1131") == {
+        ("1131", "U1"): 77.0, ("1131", None): 100.0}
+
+
+async def test_a_receipt_undone_gives_shipping_back_to_the_fund_it_was_charged_to(client, session, auth):
+    """A bill of 120 on a named unrestricted fund and 50 on no fund carries shipping of 7. A
+    receipt of its goods undone leaves stock holding nothing and the shipping waiting, in each
+    fund, as before the goods came in."""
+    import uuid
+
+    from test_landed_cost_structural import _undo
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"sku": wire, "name": "Wire", "quantity": 5, "unit_price": 10.0}], shipping=7.0)
+    await _finalize(client, auth, doc)
+    before = await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110")
+    assert (before["1130-FRT", "U1"], before["1130-FRT", None]) == (4.94, 2.06)
+    for index, sku, name, qty in ((0, beads, "Beads", 10), (1, wire, "Wire", 5)):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        assert (await _undo(client, auth, doc)).status_code == 200
+        assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110") == before
+
+
+@pytest.mark.parametrize("kind", ["purchase_order", "bill"])
+async def test_a_bill_taken_back_to_draft_after_its_goods_went_back_leaves_no_fund_holding_its_shipping(
+        client, session, auth, kind):
+    """A bill of 120 on a named unrestricted fund and 50 on no fund carries shipping of 7. Once
+    every unit went back and the bill is a draft again, no account holds anything of it in any fund."""
+    import uuid
+
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, kind, [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"sku": wire, "name": "Wire", "quantity": 5, "unit_price": 10.0}], shipping=7.0)
+    if kind == "bill":
+        await _finalize(client, auth, doc)
+    for index, sku, name, qty in ((0, beads, "Beads", 10), (1, wire, "Wire", 5)):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+    if kind != "bill":
+        await _finalize(client, auth, doc)
+    for parcel in (await _state(session, auth, doc))["received_item_ids"]:
+        r = await _return(client, auth, doc, parcel, float((await _state(session, auth, parcel))["quantity"]))
+        assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110", "6970") == {}
+
+
+async def test_change_fund_on_a_purchase_with_shipping_moves_the_shipping_with_the_goods(client, session, auth):
+    """An imported bill for stock with shipping of 7, on one named unrestricted fund, is changed
+    to another once its goods are in: every account holds on the fund chosen what it held on the first."""
+    import uuid
+
+    from test_change_fund import _change_doc, _issued_import
+    from test_receipt_accounting import _receive
+
+    f = await _setup(client, auth)
+    doc, sku = f"doc:IMP-{uuid.uuid4().hex[:8]}", f"F-{uuid.uuid4().hex[:6]}"
+    record = _issued_import(doc, [{**_line(None, "Beads", 120), "sku": sku, "quantity": 10,
+                                   "unit_price": 12.0, "receive_as": "stock"}])
+    record["data"].update(doc_type="bill", contact_id="supplier:1", shipping=7.0, total=127.0, amount_outstanding=127.0)
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    accounts = ("1130-FRT", "1130-P", "2110")
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 10})
+    assert r.status_code == 200, r.text
+    before = await _held_by_fund(session, auth, f, *accounts)
+    assert before == {("1130-P", "U1"): 127.0, ("2110", "U1"): -127.0}
+    r = await _change_doc(client, session, auth, doc, document=f["U2"])
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1130-P", "U2"): 127.0, ("2110", "U2"): -127.0}
