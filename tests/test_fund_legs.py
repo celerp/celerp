@@ -405,3 +405,74 @@ async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(c
         r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
         assert r.status_code == 200, r.text
         assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P") == held, (name, qty)
+
+
+async def test_a_migrated_invoice_taxed_on_two_accounts_holds_all_its_tax_on_one_fund(client, session):
+    """A migrated invoice can hold tax on two tax accounts, but never on two funds: Change fund
+    on one of its lines moves nothing and is refused, Change fund on the document moves both
+    tax accounts together, and a linked credit note takes tax back inside that fund."""
+    import uuid
+    from decimal import Decimal
+
+    from test_helpers import make_authed_token
+    from test_posting_roles_migration_sinks import _PROVENANCE, _SOURCE_CHART, _import_chart, _staged_context, _via
+
+    from celerp.importers.schema import CIFContact, CIFDocument, CIFLineItem, CIFLineTax
+    from celerp.models.projections import Projection
+    from celerp.services.account_roles import current_settings, role_map
+    from celerp.services.posting_readiness import apply_choices, readiness
+    from migration_support import posting_choices_from
+
+    context = await _staged_context(session)
+    await _import_chart(context, [*_SOURCE_CHART, ("pst-out", "221", "PST payable", "liability", "tax")])
+    contact = CIFContact(**_PROVENANCE, source_type="Customer", source_external_id="party-1", name="Harbor", roles=["customer"])
+    assert (await _via(context, "contacts", [contact])).errors == []
+    doc = CIFDocument(
+        **_PROVENANCE, source_type="SalesInvoice", source_external_id="inv-1", doc_type="invoice",
+        status="awaiting_payment", contact_external_id="party-1", ref="INV-1", issue_date="2026-01-04",
+        total=Decimal("220"), amount_paid=Decimal("0"), amount_outstanding=Decimal("220"),
+        line_items=[
+            CIFLineItem(description="a", account_external_id="sales", quantity=Decimal("1"), unit_price=Decimal("100"),
+                        total_price=Decimal("100"), taxes=[CIFLineTax(tax_account_external_id="vat-out", amount=Decimal("10"))]),
+            CIFLineItem(description="b", account_external_id="sales", quantity=Decimal("1"), unit_price=Decimal("100"),
+                        total_price=Decimal("100"), taxes=[CIFLineTax(tax_account_external_id="pst-out", amount=Decimal("10"))])])
+    result = await _via(context, "documents", [doc])
+    assert result.errors == [], result.errors
+    if not role_map(await current_settings(session, context.company_id)):
+        await apply_choices(session, context.company_id, posting_choices_from(await readiness(session, context.company_id) or []))
+    from celerp.models.company import Company
+    company = await session.get(Company, context.company_id)
+    company.is_migration_staged, company.is_active = False, True  # the move finished
+    await session.commit()
+    inv = result.mappings[0].target_entity_id
+    token = await make_authed_token(session, str(context.user_id), str(context.company_id), "admin")
+    auth = {"headers": {"Authorization": f"Bearer {token}"}, "company_id": context.company_id, "user_id": context.user_id}
+    from celerp.services.account_roles import set_role
+    r = await client.post("/accounting/accounts", headers=auth["headers"], json={"code": "330", "name": "Restricted", "account_type": "equity"})
+    assert r.status_code == 200, r.text
+    await set_role(session, context.company_id, "restricted_net_assets", "330")
+    await session.commit()
+    f = await _setup(client, auth)
+    state = (await session.get(Projection, (context.company_id, inv), populate_existing=True)).state
+    r = await client.get(f"/docs/{inv}", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    line_ids = [li.get("line_id") for li in state["line_items"]]
+    r = await client.post(f"/docs/{inv}/change-fund", headers=auth["headers"], json={
+        "expected_version": r.json().get("version"), "request_key": uuid.uuid4().hex, "reason": "Grant",
+        "lines": {line_ids[0]: f["U1"]}})
+    assert r.status_code == 422 and "posting.fund.change_moves_nothing" in r.text
+    v = (await client.get(f"/docs/{inv}", headers=auth["headers"])).json().get("version")
+    r = await client.post(f"/docs/{inv}/change-fund", headers=auth["headers"], json={
+        "expected_version": v, "request_key": uuid.uuid4().hex, "reason": "Grant", "document": f["U1"]})
+    assert r.status_code == 200, r.text
+    cells = await _held_by_fund(session, auth, f, "220", "221")
+    assert cells == {("220", "U1"): -10.0, ("221", "U1"): -10.0}
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": inv, "ref_id": "CN-1",
+        "line_items": [{"name": "back", "quantity": 1, "unit_price": 50.0, "source_line_id": line_ids[0]}],
+        "subtotal": 50.0, "tax": 5.0, "total": 55.0})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    cells = await _held_by_fund(session, auth, f, "220", "221")
+    assert {fund for _, fund in cells} == {"U1"} and sum(cells.values()) == -15.0
