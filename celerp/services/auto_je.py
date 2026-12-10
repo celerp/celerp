@@ -2808,8 +2808,7 @@ async def create_for_landed_capitalisation(
 
         total = money_total(over(credits).values())  # the debit is the sum of the rounded credits
         kept = over(kept_by_line)
-        spent = {role: round_money(amount, currency) for role, amount in over(expensed).items()}
-        spent = {role: amount for role, amount in spent.items() if amount}
+        spent = {role: share for role, amount in over(expensed).items() if (share := round_money(amount, currency))}
         held = total - money_total(spent.values())
         if spent and not any(v > 0 for v in kept.values()):
             # Nothing left on hand: the unit of rounding goes with what was expensed.
