@@ -355,3 +355,31 @@ async def test_a_migrated_transfer_whose_amounts_imply_no_usable_rate_is_refused
     assert result.created == 1
     [refused] = result.errors
     assert "acct.err_fx_rate_invalid" in refusal_keys([refused.message]), refused.message
+
+
+@pytest.mark.asyncio
+async def test_a_credit_note_with_lines_on_an_imported_invoice_with_a_discount_line_is_issued_in_parts_and_in_full(session):
+    """The same invoice (100 on 4000, 20 on 400, a 20 discount debited on 4010; net 100) credited by
+    notes that carry lines, as issuing one does: a part moves each account its share, the discount
+    account the other way, and the notes together return every account to where it was."""
+    from celerp.services import auto_je
+    from celerp.services.auto_je import company_currency
+
+    context = await _staged_context(session)
+    await _import_chart(context, _TWO_REVENUE_CHART)
+    invoice = await _imported_invoice(context, {"sales-a": "100.00", "sales-b": "-20.00", "sales": "20.00"})
+    base = await company_currency(session, context.company_id)
+    moved: dict[str, Decimal] = {}
+    for amount in (40.0, 60.0):
+        note = f"doc:CN-{uuid.uuid4().hex[:6]}"
+        doc = {"doc_type": "credit_note", "original_doc_id": invoice, "currency": base, "total": amount, "tax": 0,
+               "subtotal": amount,
+               "line_items": [{"description": "returned", "quantity": 1, "unit_price": amount, "line_total": amount}]}
+        await auto_je.create_for_credit_note_finalized(session, company_id=context.company_id, user_id=context.user_id,
+                                                       doc_id=note, doc=doc, base_currency=base)
+        for e in await _entries(context, f"je:auto:{note}:fin"):
+            if e["account"] in ("4000", "4010", "400"):
+                moved[e["account"]] = moved.get(e["account"], Decimal(0)) + Decimal(str(e["debit"])) - Decimal(str(e["credit"]))
+        if amount == 40.0:
+            assert moved == {"400": Decimal("8"), "4000": Decimal("40"), "4010": Decimal("-8")}
+    assert moved == {"400": Decimal("20"), "4000": Decimal("100"), "4010": Decimal("-20")}

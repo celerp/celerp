@@ -525,3 +525,104 @@ async def test_a_cost_of_sales_taken_back_or_trued_up_after_a_cogs_remap_lands_w
     # No residue on the new account: nothing lands there but a cost of sales first recognized after the remap.
     assert await _posted_gross(session, cid, "5101") == books["5101"]
     await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_goods_shipped_through_another_invoice_come_back_off_the_account_their_cost_moved_onto(
+        session, client, auth):
+    """One invoice set a lot aside and another shipped it, so its cost moved to the shipper on the
+    cost of sales account of the day. After cost of sales moves to a new account the customer
+    returns the lot: its cost comes back off the account the move put it on, and the new account
+    is never touched."""
+    from stock_books import assert_settled
+    from test_cost_follows_goods import _invoice as _invoice_lots, _lots, _ship
+
+    cid = auth["company_id"]
+    sku, [lot] = await _lots(client, auth, 40.0)
+    await _invoice_lots(client, auth, [(lot, sku, 1)])
+    shipper = await _invoice_lots(client, auth, [(lot, sku, 1)])
+    await _ship(client, auth, shipper, lot)
+    assert await _account_net(session, cid, "5100") == 40.0
+    await _new_cogs(client, session, auth)
+    cn = await _credit_note(client, auth, shipper, sku, 1, 40.0)
+    await _receive_return(client, auth, cn, sku, lot, 1)
+    assert (await _account_net(session, cid, "5100"), await _posted_gross(session, cid, "5101")) == (0.0, 0.0)
+    await assert_settled(client, session, auth)
+
+
+def test_take_backs_in_pieces_return_each_booked_account_exactly_what_it_holds():
+    """Three returns of 1.00 against cost of sales booked 2.00 and 1.00 on two accounts take back,
+    together, exactly 2.00 and 1.00: each take back reads what the ones before it took."""
+    from decimal import Decimal
+
+    from celerp.services.auto_je import split_on_weights
+
+    booked = {"5100": Decimal("2.00"), "5101": Decimal("1.00")}
+    taken: dict[str, Decimal] = {}
+    for _ in range(3):
+        for code, share in split_on_weights(booked, Decimal("-1.00"), "USD", taken=taken):
+            taken[code] = taken.get(code, Decimal(0)) - share
+    assert taken == booked
+
+
+@pytest.mark.asyncio
+async def test_landed_cost_two_sales_expensed_comes_back_off_each_sales_own_account_by_what_it_took(
+        session, client, auth):
+    """A lot of 4 carrying 1.00 of an order's freight (0.25 a unit) sells one unit on an invoice that
+    also sells unrelated goods costing 1,000, and one unit on a second invoice after cost of sales
+    moved to a new account. The order's bill is then taken back with its two units returned: the
+    0.50 the sales expensed comes back 0.25 off each sale's account, whatever else the first
+    invoice sold."""
+    from test_landed_cost_pools import _post
+    from test_landed_cost_structural import _po_into, _seed
+    from test_receipt_accounting import _return
+
+    cid = auth["company_id"]
+    await _seed(session, auth)
+    r = await client.post("/companies/me/locations", headers=auth["headers"],
+                          json={"name": f"W-{uuid.uuid4().hex[:4]}", "type": "warehouse"})
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"LCS-{uuid.uuid4().hex[:6]}", "name": "Counted", "quantity": 2, "sell_by": "piece",
+        "status": "available", "location_id": r.json()["id"], "cost_total": 1.0})
+    assert r.status_code == 200, r.text
+    lot = r.json()["id"]
+    doc = await _po_into(client, auth, lot, 2, 0.25, shipping=1.0)
+    unrelated = await _lot(client, auth, 1000.0)
+    first = await _sell(client, auth, (lot, 1), (unrelated, 1))
+    r = await client.post(f"/docs/{first}/fulfill-lines", headers=auth["headers"],
+                          json={"line_entity_ids": [lot, unrelated]})
+    assert r.status_code == 200, r.text
+    await _new_cogs(client, session, auth)
+    second = await _sell(client, auth, (lot, 1))
+    r = await client.post(f"/docs/{second}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [lot]})
+    assert r.status_code == 200, r.text
+    assert (await _account_net(session, cid, "5100"), await _account_net(session, cid, "5101")) == (1000.62, 0.63)
+    r = await _return(client, auth, doc, lot, 2)
+    assert r.status_code == 200, r.text
+    r = await _post(client, auth, doc, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    assert (await _account_net(session, cid, "5100"), await _account_net(session, cid, "5101")) == (1000.37, 0.38)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost, role, old, new, kind, parts", [
+    (150.0, "stock_gain", "4300", "4301", "revenue", (10,)), (150.0, "stock_gain", "4300", "4301", "revenue", (4, 6)),
+    (90.0, "stock_shrinkage", "6970", "6971", "expense", (10,)), (90.0, "stock_shrinkage", "6970", "6971", "expense", (4, 6)),
+])
+async def test_goods_sent_back_take_a_cost_correction_back_off_the_account_it_was_booked_on(
+        session, client, auth, cost, role, old, new, kind, parts):
+    """A parcel billed at 120 had its cost corrected (a gain or a loss booked on the account of the
+    day). After that role moves to a new account every unit goes back to the supplier, whole or in
+    parts: the correction comes back off the account it was booked on and the new account is never
+    touched."""
+    from test_supplier_return_settles_bill import _restated_bill, _send_back
+
+    cid = auth["company_id"]
+    doc, line_id, parcel = await _restated_bill(client, session, auth, from_order=False, cost=cost)
+    assert abs(await _account_net(session, cid, old)) == 30.0
+    await _account(client, auth, new, kind)
+    await _remap(session, auth, role, new)
+    for qty in parts:
+        r = await _send_back(client, auth, doc, line_id, parcel, qty, "line")
+        assert r.status_code == 200, r.text
+    assert (await _account_net(session, cid, old), await _posted_gross(session, cid, new)) == (0.0, 0.0)
