@@ -9,10 +9,16 @@ from __future__ import annotations
 
 import copy
 import json
+from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+import pytest
+
+from celerp.importers.adapters.base import MigrationDecisions
+from celerp.importers.adapters.exports.ledger import build_ledger
 from celerp.importers.adapters.exports.xero import read_xero
+from celerp.importers.schema import CIFMode
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
 from fixtures.xero_snapshot.build import Books, Document, Line, Posting
@@ -249,3 +255,93 @@ def test_xero_fixture_allocation_books_what_xero_books():
         ("610", Decimal("46.88")), ("610", Decimal("-47.62")), ("499", Decimal("0.74"))]
     assert (note.status, doc.status, books.credit_left(pre)) == ("Paid", "Paid", 0)
     assert not books.balances(date(2023, 12, 31))["610"]
+
+
+def _states(book, mode=CIFMode.FULL_HISTORY, cutover=None):
+    ledger = build_ledger(book, MigrationDecisions(mode=mode, cutover_date=cutover))
+    return ledger, {book.documents[key].number: state for key, state in ledger.states.items()}
+
+
+def _settled_by_credit(ledger, book, number: str) -> list[tuple[str, str, Decimal]]:
+    """The settlements of the document paid from the contact's own account: kind, account, amount."""
+    key = next(d.key for d in book.documents.values() if d.number == number)
+    return [(s.kind, s.bank, amount) for s in ledger.imported_settlements() for k, amount in s.allocations
+            if k == key and s.bank == book.party_account(book.documents[key].doc_type)]
+
+
+@pytest.mark.parametrize("kind,account,settles", [("Sales invoice", "610", "receipt"), ("Bill", "800", "payment")])
+@pytest.mark.parametrize("allocated", ["100.00", "40.00"])
+def test_xero_document_paid_by_a_prepayment_imports_as_open_as_xero_shows_it(tmp_path, kind, account, settles,
+                                                                           allocated):
+    """A base currency invoice or bill of 100.00 that Xero paid, in full or in part, from the
+    contact's prepayment imports with what Xero shows as still due, settled from the contact's
+    credit. Coverage has nothing to say about it: nothing is left for the user to apply."""
+    books = Books()
+    doc = Document("DOC-0001", kind, "Abbott Joinery", "GBP", date(2023, 2, 1), date(2023, 3, 1), [_line("100.00")])
+    books.issue(doc)
+    pre = books.prepay(doc.contact, doc.sales, Decimal("100.00"), date(2023, 1, 20), "090")
+    books.allocate(pre, doc, Decimal(allocated), date(2023, 2, 5))
+    due = Decimal("100.00") - Decimal(allocated)
+
+    book = _read(tmp_path, books)
+    ledger, states = _states(book)
+
+    assert next(d for d in book.documents.values() if d.number == doc.number).amount_due == due
+    assert (states[doc.number].amount_outstanding, states[doc.number].status) == (
+        due, "awaiting_payment" if due else "paid")
+    assert _settled_by_credit(ledger, book, doc.number) == [(settles, account, Decimal(allocated))]
+    assert not [name for name in book.skipped if "allocation" in name.lower()]
+    assert _on(book, account) == 0
+    _nothing_left_to_the_trial_balance(book)
+
+
+def test_xero_foreign_document_paid_by_a_prepayment_imports_paid(tmp_path):
+    """The foreign prepayment allocated at another rate settles its invoice as well: the invoice
+    imports paid, the credit's side at its own rate, the difference a realised currency gain."""
+    books = Books()
+    doc, owed, received = _prepaid_and_allocated(books)
+
+    book = _read(tmp_path, books)
+    ledger, states = _states(book)
+
+    assert (states[doc.number].amount_outstanding, states[doc.number].status) == (0, "paid")
+    assert _settled_by_credit(ledger, book, doc.number) == [("receipt", "610", Decimal("100.00"))]
+    posted = defaultdict(lambda: ZERO)
+    for p in ledger.imported_postings():
+        posted[p.account] += p.amount
+    assert (posted["610"], posted["499"]) == (0, owed - received)
+
+
+def test_xero_every_document_imports_as_open_as_xero_shows_it(tmp_path):
+    """Across the whole fixture, payments, credit notes, overpayments and prepayments included,
+    every posted invoice and bill imports with exactly what Xero shows as still due."""
+    books = build.every_kind(build.simulate())
+    assert books.allocations
+
+    book = _read(tmp_path, books)
+    ledger, _ = _states(book)
+
+    checked = {key: (state.amount_outstanding, book.documents[key].amount_due) for key, state in ledger.states.items()
+               if book.documents[key].doc_type in ("invoice", "bill")}
+    assert len(checked) > len(books.allocations)
+    assert {key: pair for key, pair in checked.items() if pair[0] != pair[1]} == {}
+
+
+def test_xero_document_paid_before_the_cutover_by_a_prepayment_is_not_carried_open(tmp_path):
+    """Importing from a cutover date after the allocation, the invoice the prepayment paid is not
+    brought over as an open invoice."""
+    books = Books()
+    doc = Document("INV-0001", "Sales invoice", "Abbott Joinery", "GBP", date(2023, 2, 1), date(2023, 3, 1),
+                   [_line("100.00")])
+    books.issue(doc)
+    pre = books.prepay(doc.contact, True, Decimal("100.00"), date(2023, 1, 20), "090")
+    books.allocate(pre, doc, Decimal("100.00"), date(2023, 2, 5))
+    books.issue(Document("INV-0002", "Sales invoice", "Abbott Joinery", "GBP", date(2023, 6, 1), date(2023, 7, 1),
+                         [_line("10.00")]))
+
+    book = _read(tmp_path, books)
+    ledger, states = _states(book, CIFMode.CUTOVER, date(2023, 3, 31))
+
+    key = next(d.key for d in book.documents.values() if d.number == doc.number)
+    assert states[doc.number].status == "paid"
+    assert key not in ledger.documents

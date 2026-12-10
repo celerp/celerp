@@ -674,6 +674,24 @@ async def test_xero_read_before_a_future_dated_record_migrates(real_engine, monk
     _passing(run)
 
 
+async def test_xero_document_paid_by_a_prepayment_is_as_open_in_celerp_as_in_xero(real_engine, monkeypatch, tmp_path):
+    """An invoice and a bill each part paid in Xero from the contact's prepayment arrive in
+    Celerp owing what Xero shows as still due, with every check of the import passing: nothing
+    is left for the user to apply by hand."""
+    from test_migration_e2e import _passing, _projections, migrate_set
+    books = build.every_kind(build.simulate(transfers=False))
+    paid = {number: amount for _, number, amount, _ in books.allocations}
+    due = {d.number: d.total - d.paid for d in books.documents if d.number in paid}
+    assert len(due) == 2 and all(due.values()) and {d.sales for d in books.documents if d.number in paid} == {True, False}
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", build.snapshot_bytes(books))],
+                                      {"mode": "full_history"}, monkeypatch, tmp_path, fetched=True)
+    assert rejected == []
+    _passing(run)
+    docs = {state.get("doc_number"): state for state in (await _projections(real_engine, run, "doc")).values()}
+    assert {number: Decimal(str(docs[number]["amount_outstanding"])) for number in due} == due
+    assert all(any(Decimal(str(p["amount"])) == paid[number] for p in docs[number]["payments"]) for number in due)
+
+
 def test_xero_read_mid_year_equals_xero_at_the_read_and_the_latest_record(tmp_path, books):
     """Two trial balances in one financial year (the read, then a record dated after it) are
     both that year so far: the imported balances equal Xero's at each, bank transfers since
@@ -3607,22 +3625,24 @@ def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_alloca
     assert _refused(tmp_path, payload) == t(xero.FIELD, resource="CreditNotes", index=index, field="Allocations")
 
 
-def test_xero_overpayment_allocations_are_named_in_coverage(tmp_path, books):
-    """An overpayment or prepayment Xero applied to invoices is carried as the payment and the
-    credit it leaves the contact; which documents it paid is not carried, and coverage says so
-    with how many allocations and what to do."""
-    from celerp.importers.adapters.exports import xero
+def test_xero_overpayment_allocations_settle_their_documents_and_coverage_lists_them_as_imported(tmp_path, books):
+    """An overpayment Xero applied to an invoice settles that invoice in the import, each
+    allocation for its amount. Coverage lists the allocations as imported, with nothing for the
+    user to do."""
     from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import read_xero
     payload = build.snapshot(books)
     over = payload["pages"]["Overpayments"][0]["body"]["Overpayments"][0]
     invoices = payload["pages"]["Invoices"][0]["body"]["Invoices"]
     target = next(i for i in invoices if i["Contact"]["ContactID"] == over["Contact"]["ContactID"])
     over["Allocations"] = [_allocation(target, 1), _allocation(target, 2)]
-    rows = [r for r in XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage if r.source_type == xero.ALLOCATED]
-    assert [(r.count, r.coverage_class.value, r.note) for r in rows] == [
-        (2, "mapped_with_loss", t(xero.ALLOCATED_NOTE))]
-    assert xero.ALLOCATED not in {r.source_type for r in XeroAdapter().inspect(
-        _artifacts(tmp_path, build.snapshot(books))).coverage}
+    book = read_xero(_artifacts(tmp_path, payload))
+    settled = [amount for j in book.journals if j.key.startswith("J:Allocations:Overpayments:")
+               for key, amount in j.settles.items() if book.documents[key].number == target["InvoiceNumber"]]
+    assert settled == [Decimal(1), Decimal(2)]
+    coverage = XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage
+    assert [(r.source_type, r.count, r.coverage_class.value, r.note) for r in coverage
+            if "allocation" in r.source_type.lower()] == [("Receivable Allocation", 2, "mapped", None)]
 
 
 async def test_xero_read_that_breaks_unexpectedly_ends_with_its_reason(real_engine, real_client, relay, data_dir,

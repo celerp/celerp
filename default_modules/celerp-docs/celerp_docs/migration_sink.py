@@ -39,7 +39,7 @@ from celerp.importers.schema import (
 from celerp.importers.sinks import DestinationMeasurement, SinkBatchResult, SinkContext
 from celerp.models.company import Company
 from celerp.models.projections import Projection
-from celerp.services.account_roles import current_settings, source_control
+from celerp.services.account_roles import current_settings, source_control, source_controls
 from celerp.services.doc_balance import outstanding_balance
 from celerp.services.migration_core_sink import (
     acting_member,
@@ -573,8 +573,12 @@ async def _settlement_problem(
 async def _settle(
     context: SinkContext, record: CIFSettlement, docs: dict[str, str], bank_code: str, base: str
 ) -> RecordOutcome:
-    """Record every allocation as a payment on its document, all or none."""
+    """Record every allocation as a payment on its document, all or none. A settlement from
+    the source books' own customer or supplier account is a credit the contact held there:
+    it settles the document against that account and no money moves."""
     settlement_id = str(deterministic_id(context, record.source_type, record.source_external_id))
+    held = source_controls(await current_settings(context.session, context.company_id),
+                           _PARTY_ROLE[_SETTLES[record.settlement_type].value])
     applied = 0
     try:
         async with context.session.begin_nested():
@@ -593,6 +597,7 @@ async def _settle(
                     actor_id=context.user_id,
                     idempotency_key=context.idempotency_key(record, f"allocation:{index}"),
                     commit=False,
+                    moves_cash=bank_code not in held,
                 )
                 if not getattr(entry, "was_deduped", False):
                     applied += 1

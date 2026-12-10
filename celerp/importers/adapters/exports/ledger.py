@@ -46,7 +46,8 @@ from ui.i18n import t
 DOCUMENT_KIND_TYPES = {"receivable invoice": "invoice", "receivable credit note": "credit_note",
                        "payable invoice": "bill", "payable credit note": "debit_note"}
 DOCUMENT_KINDS = tuple(DOCUMENT_KIND_TYPES)
-SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment"}
+SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment",
+                    "receivable allocation": "receipt", "payable allocation": "payment"}
 TRANSFER_KINDS = ("bank transfer",)
 GENERAL_JOURNAL = "general journal"            # posts accounts directly, through no document
 
@@ -70,7 +71,7 @@ class Settlement:
     kind: str                                  # receipt or payment
     date: date
     contact: str
-    bank: str
+    bank: str                                  # the account that pays: a bank, or the contact's own for a credit they hold
     currency: str
     rate: Decimal                              # base per settlement unit
     allocations: tuple[tuple[str, Decimal], ...]   # document key, amount in the documents' currency
@@ -227,16 +228,18 @@ def _note_difference(book: Book, note: Document) -> list[Posting]:
 
 
 def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
-    """Per allocation, the bank moves at the settlement's rate and the document is relieved at its own."""
+    """Per allocation, the paying account moves at the settlement's rate and the document is
+    relieved at its own. A credit the contact holds pays from their own balance."""
     bank_sign = 1 if s.kind == "receipt" else -1
     out: list[Posting] = []
     for key, amount in s.allocations:
         doc = book.documents[key]
         relieved = round_money(amount * doc.rate, book.base)
         moved = round_money(amount * s.rate, book.base)
+        payer = s.contact if s.bank in _party(book, doc.doc_type) else None
         out += [Posting(s.key, "settlement", s.date, book.party_account(doc.doc_type), -bank_sign * relieved,
                         s.contact, document=key, native=-bank_sign * amount),
-                Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, document=key,
+                Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, payer, document=key,
                         native=bank_sign * amount)]
         if moved != relieved:
             out.append(Posting(s.key, "fx", s.date, book.fx_account, -bank_sign * (moved - relieved), document=key))
@@ -271,8 +274,9 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
 
 def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settlement | None:
     """A receipt or payment journal settling carried invoices or bills of one contact and
-    currency from one bank account in that currency or the base currency, each within what
-    is still owed on it. What the journal did not apply stays on the contact."""
+    currency from one bank account in that currency or the base currency, or from a credit
+    the contact holds on their own account, each within what is still owed on it. What the
+    journal did not apply stays on the contact."""
     kind = SETTLEMENT_KINDS.get(j.kind)
     if kind is None or not j.settles:
         return None
@@ -285,6 +289,10 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
         return None
     banks = [ln for ln in j.lines if book.accounts[ln.account].control in MONEY_CONTROLS]
     party = [ln for ln in j.lines if ln.account in _party(book, doc_type)]
+    if not banks and len(party) == 2:
+        # A credit the contact holds pays the document: the paying line is on their own account.
+        sign = 1 if kind == "receipt" else -1
+        banks, party = [ln for ln in party if sign * ln.amount > 0], [ln for ln in party if sign * ln.amount < 0]
     if len(banks) != 1 or len(party) != 1:
         return None
     bank: GLLine = banks[0]
