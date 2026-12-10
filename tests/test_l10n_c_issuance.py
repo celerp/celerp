@@ -663,7 +663,8 @@ class NoCancel:
 
 async def test_governed_void_with_cancel(client, session, zz_modules, data_dir, _authority):
     """[S4] [V4] [X15] With cancel: cancel_pending, issued until cancelled, then doc.voided with
-    statutory_operation_id and the reversal; a void beside cancel_pending 409; unvoid refused;
+    statutory_operation_id and the reversal, once, when the cancel call times out and the query
+    answers cancelled; a void beside cancel_pending 409; unvoid refused;
     a refused cancel leaves it issued with the message shown; the number is kept."""
     auth, g, loc = await _setup(client, session)
     doc_id = await _issued(client, auth, loc)
@@ -677,10 +678,14 @@ async def test_governed_void_with_cancel(client, session, zz_modules, data_dir, 
     again = await post(client, auth, f"/docs/{doc_id}/void", {"idempotency_key": uuid.uuid4().hex})
     assert again.status_code == 409 and "Cancellation already sent" in again.text
 
-    _authority.SCRIPT["cancel"] = "cancelled"
+    # The cancellation call gets no answer; the scheduler's later query learns it was cancelled.
+    await _run()
+    assert await _op_state(session, op) == "sent" and _authority.CALLS[-1][:2] == ("cancel", op)
     _authority.SCRIPT["query"] = "cancelled"
     await _run(2)
-    assert await _op_state(session, op) == "cancelled"
+    assert await _op_state(session, op) == "cancelled" and _authority.CALLS[-1][:2] == ("query", op)
+    calls = len(_authority.CALLS)
+    assert await _run(10) == 0 and len(_authority.CALLS) == calls
     voided = await get(client, auth, doc_id)
     assert voided["status"] == "void" and voided["ref_id"] == number
     [event] = await _events(session, auth, doc_id, "doc.voided")

@@ -72,7 +72,7 @@ def ask(kind: str, key: str, settings: dict | None, method: str | None, *args):
         return None
     handler = SLOT.get(kind, key)
     try:
-        return validate_answer(kind, (getattr(handler, method) if method else handler)(*copy.deepcopy(args)), method)
+        return validate_answer(kind, (getattr(handler, method) if method else handler)(*copy.deepcopy(args)), method, key)
     except InvalidAnswer:
         failure = "wrong shape"
     except Exception as exc:  # a module's own code: contained, never fatal
