@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import KeyedRefusal, catalog_refusal
 from celerp.compliance import credentials, entries, operations
 from celerp.compliance.guard import posting_accepted, submission
 from celerp.events.engine import emit_event
@@ -92,9 +92,10 @@ async def open_issue(session: AsyncSession, company: Company, entity_id: str, st
 
     issue = {k: v for k, v in finalize_data.items() if k != "legal_facts"}
     numbered, _ = await doc_routes._prepared_doc(session, company.id, {**state, **issue, "entity_id": entity_id})
-    refused, submitted = submission(company.settings or {}, numbered, facts, entity_id)
-    if refused:
-        raise HTTPException(status_code=409, detail=refused)
+    try:
+        submitted = submission(company.settings or {}, numbered, facts, entity_id)
+    except KeyedRefusal as e:
+        raise HTTPException(status_code=409, detail=e.detail) from None
     operation = await _open_chained(session, company, entity_id, "invoice", series, facts, actor, submitted)
     if operations.awaits_transport(facts["module"], "invoice"):
         await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,

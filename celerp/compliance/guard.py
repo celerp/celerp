@@ -133,12 +133,12 @@ def _contents(state: dict) -> dict:
          "taxes": tax_entries(li.get("taxes"))} for li in lines]}
 
 
-def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> tuple[dict | None, dict | None]:
-    """``(refusal, files)`` of the document as it is submitted: ``invoice``, the complete EN 16931
+def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> dict:
+    """The files of the document as it is submitted: ``invoice``, the complete EN 16931
     UBL file (number, dates, currency, lines, taxes and totals), and ``serialized``, each file an
     ``invoice_serializer`` of the module makes of it (base64 by profile). A module declaring an
     ``invoice_serializer`` sends files made of the EN 16931 one, so with it the document is
-    refused, with no files, when EN 16931 cannot state it (exported) or a serializer could not
+    refused (KeyedRefusal) when EN 16931 cannot state it (exported) or a serializer could not
     make its file (X10). A module declaring none is not held to that format: a document EN 16931
     cannot state has no ``invoice`` and is not refused. The pre-issue check runs it on the draft;
     the issue runs it on the numbered document and freezes the files on its operation
@@ -151,27 +151,24 @@ def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> t
         xml = ubl.write(exported(state, entity_id))
     except Unexportable as exc:
         if profiles:
-            return _reasoned(exc.detail, exc.key.removeprefix("err_")), None
-        return None, {"invoice": None, "serialized": {}}
+            raise KeyedRefusal.of(_reasoned(exc.detail, exc.key.removeprefix("err_"))) from None
+        return {"invoice": None, "serialized": {}}
     serialized = {}
     for profile in profiles:
         answer = entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"})
         if answer is entries.NOT_CHECKED:
-            return _refuse("compliance.issue_serializer", "serializer", module=module, profile=profile), None
+            raise KeyedRefusal.of(_refuse("compliance.issue_serializer", "serializer", module=module, profile=profile))
         if answer is not None:
             serialized[profile] = base64.b64encode(answer).decode()
-    return None, {"invoice": xml.decode(), "serialized": serialized}
+    return {"invoice": xml.decode(), "serialized": serialized}
 
 
-def submission(settings: dict, state: dict, facts: dict, entity_id: str) -> tuple[dict | None, dict | None]:
-    """``(refusal, submission)`` of a governed issue: what its operation freezes and every
-    transport call carries, the legal facts with the number and type of the numbered document
-    ``state``, its own figures (``contents``) and its ``invoice_files``."""
-    refused, files = invoice_files(settings, state, facts["module"], entity_id)
-    if refused:
-        return refused, None
-    return None, {**facts, "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type"),
-                  "contents": _contents(state), **files}
+def submission(settings: dict, state: dict, facts: dict, entity_id: str) -> dict:
+    """The submission of a governed issue: what its operation freezes and every transport call
+    carries, the legal facts with the number and type of the numbered document ``state``, its
+    own figures (``contents``) and its ``invoice_files``, whose refusal it raises."""
+    return {**facts, "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type"),
+            "contents": _contents(state), **invoice_files(settings, state, facts["module"], entity_id)}
 
 
 def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
@@ -184,7 +181,11 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
     if answer:
         return _refuse("compliance.issue_legal_fields", "legal_fields", module=module, doc_id=entity_id,
                        problems="; ".join(f"{k}: {m}" for k, m in sorted(answer.items())))
-    return invoice_files(settings, state, module, entity_id)[0]
+    try:
+        invoice_files(settings, state, module, entity_id)
+    except KeyedRefusal as e:
+        return e.detail
+    return None
 
 
 async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: str, state: dict, day: date,

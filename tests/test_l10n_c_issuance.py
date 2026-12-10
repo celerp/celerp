@@ -836,6 +836,36 @@ async def test_not_checked_refuses_governed_issue(client, session, monkeypatch, 
         assert (await post(client, plain, f"/docs/{plain_doc}/finalize")).status_code == 200
 
 
+_SERIALIZED: list[int] = []
+
+
+def _raises_on_the_numbered_document(*args, **kwargs):
+    """A serializer that fails the second time it is asked: the draft passes the check before
+    issuing, the numbered document does not."""
+    _SERIALIZED.append(1)
+    if len(_SERIALIZED) == 2:
+        raise RuntimeError("the module failed")
+    return b"<file/>"
+
+
+async def test_serializer_failing_on_the_numbered_document_refuses_the_issue(client, session, monkeypatch, data_dir):
+    """The files are made again of the numbered document as the operation opens. A serializer
+    failing there refuses the issue as it would before it: nothing is recorded, the draft keeps
+    no number, and the same request issues once the module answers."""
+    _SERIALIZED.clear()
+    for _ in admit(monkeypatch, "celerp_l10n_zzph",
+                   handlers={("invoice_serializer", "zz-peppol"): "test_l10n_c_issuance:_raises_on_the_numbered_document"}):
+        auth, g, loc = await _setup(client, session)
+        doc_id = await _draft(client, auth, loc)
+        before = await get(client, auth, doc_id)
+        detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "serializer")
+        assert len(_SERIALIZED) == 2 and detail["message_key"] == "compliance.issue_serializer", (_SERIALIZED, detail)
+        after = await get(client, auth, doc_id)
+        assert (after["status"], after["ref_id"]) == ("draft", before["ref_id"]) and await _ops(session, doc_id) == []
+        await _issue(client, auth, doc_id)
+        assert len(await _ops(session, doc_id)) == 1
+
+
 async def test_governed_issue_of_an_out_of_scope_group_beside_another_is_refused(client, session, monkeypatch, data_dir):
     """A governed issue whose module serializes an EN 16931 file is refused when the invoice states
     an out-of-scope (O) group beside another group, which EN 16931 does not allow (BR-O-11): the
@@ -1090,13 +1120,21 @@ async def _no_single_vat_group(client, auth, loc: str) -> str:
     return await _draft(client, auth, loc, [line(100.0, found["VAT 12"]["id"], found["Half 7"]["id"])])
 
 
-async def test_module_serializing_the_invoice_needs_the_en16931_file(client, session, zz_modules, data_dir):
+def _unreached():
+    raise AssertionError("a number was claimed for a document the check before issuing refuses")
+
+
+async def test_module_serializing_the_invoice_needs_the_en16931_file(client, session, zz_modules, data_dir, monkeypatch):
     """zzPH serializes the EN 16931 file for its authority, so a document that file cannot state
     is refused before a number is claimed, naming the line."""
+    import celerp_docs.routes as doc_routes
+
     auth, g, loc = await _setup(client, session)
     doc_id = await _no_single_vat_group(client, auth, loc)
+    claimed = []
+    monkeypatch.setattr(doc_routes, "claim_number", lambda *a, **k: claimed.append(a) or _unreached())
     detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "line_taxes")
-    assert detail["params"]["line"] == 1
+    assert detail["params"]["line"] == 1 and claimed == []
     assert (await get(client, auth, doc_id))["status"] == "draft" and not await _ops(session, doc_id)
 
 
