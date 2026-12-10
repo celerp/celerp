@@ -33592,5 +33592,9 @@
     "tests/test_migration_batch_contract.py::test_a_result_name_imported_from_the_sink_helpers_is_found_in_every_source_and_test": 0.004395057680085301,
     "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_holds_only_itself_beside_the_days_refund": 0.4846373258624226,
     "tests/test_import_xero_snapshot.py::test_xero_record_missed_beside_a_currency_loss_no_record_explains_is_refused": 0.27893409808166325,
-    "tests/test_import_xero_snapshot.py::test_xero_revaluation_is_adjusted_beside_a_currency_loss_no_record_explains": 0.11495163105428219
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_is_adjusted_beside_a_currency_loss_no_record_explains": 0.11495163105428219,
+    "tests/test_import_xero_fx_settlement.py::test_xero_fixture_settling_payment_books_what_xero_books": 0.027888430980965495,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_invoice_paid_in_two_halves_leaves_nothing_on_receivables": 0.005007289117202163,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_payment_split_in_two_changes_nothing_but_the_payment": 0.3954856910277158,
+    "tests/test_import_xero_snapshot.py::test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own": 66.36004000273533
 }
