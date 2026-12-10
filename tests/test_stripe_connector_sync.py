@@ -986,6 +986,18 @@ async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_compa
     assert when["in_paid"] == epoch("2026-03-01T10:00:00")
 
 
+async def test_stripe_first_sync_preview_shows_the_total_of_an_invoice_for_nothing(stripe_company):
+    """An invoice that totals 0 (a trial, a full discount), which the sync imports, shows
+    its total in the first sync's preview."""
+    co = stripe_company
+    await connected(co.cid, "stripe", {"invoices": "inbound"}, first_sync="pending")
+    co.relay.add(invoice("in_trial", number="EX-0500", amount=0))
+    r = await co.api.get("/connectors/stripe/first-sync/preview", headers=co.headers,
+                         params={"orders_from": IMPORT_FROM.isoformat()})
+    assert r.status_code == 200, r.text
+    assert {o["id"]: o["total"] for o in r.json()["orders"]} == {"in_trial": 0.0}
+
+
 async def test_stripe_change_to_a_customer_never_imported_is_left_alone(stripe_company):
     """A change to a Stripe customer no imported invoice names creates no contact, even
     when the company keeps a contact with the same email."""
