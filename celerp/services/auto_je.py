@@ -1334,8 +1334,13 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         kept = {code: min(amount, max(shares.get(code, _Dec(0)), _Dec(0))) for code, amount in linked.items()}
 
         def weighed(weights: dict[int, _Dec], amount: _Dec) -> dict[int, _Dec]:
-            """``amount`` over the document lines ``weights`` names, in their proportion (booked_shares)."""
-            return dict(zip(weights, booked_shares([Booked(w, 1) for w in weights.values()], amount, base_currency)))
+            """``amount`` over the document lines ``weights`` names, in their proportion: a first
+            split of what this note moves on an account, never a take from what those lines gave
+            before. An amount the other way (the share of an account the sale debited, a discount)
+            splits as its opposite does, negated, so it is not read as a take back past nothing."""
+            sign = -1 if amount < 0 else 1
+            return dict(zip(weights, (sign * share for share in booked_shares(
+                [Booked(w, 1) for w in weights.values()], abs(amount), base_currency))))
 
         def added(*parts: dict[int, _Dec]) -> dict[int, _Dec]:
             """The document lines' weights of ``parts`` added up per line: a linked line whose

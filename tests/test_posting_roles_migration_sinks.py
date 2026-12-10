@@ -383,3 +383,12 @@ async def test_a_credit_note_with_lines_on_an_imported_invoice_with_a_discount_l
         if amount == 40.0:
             assert moved == {"400": Decimal("8"), "4000": Decimal("40"), "4010": Decimal("-8")}
     assert moved == {"400": Decimal("20"), "4000": Decimal("100"), "4010": Decimal("-20")}
+    # The second note taken back gives its share back to every account, the discount account
+    # included, and a note issued in its place takes the same again.
+    await auto_je.void_for_doc_finalized(session, company_id=context.company_id, user_id=context.user_id, doc_id=note)
+    again = f"doc:CN-{uuid.uuid4().hex[:6]}"
+    await auto_je.create_for_credit_note_finalized(session, company_id=context.company_id, user_id=context.user_id,
+                                                   doc_id=again, doc=doc, base_currency=base)
+    assert {e["account"]: Decimal(str(e["debit"])) - Decimal(str(e["credit"]))
+            for e in await _entries(context, f"je:auto:{again}:fin") if e["account"] in moved} == {
+        "400": Decimal("12"), "4000": Decimal("60"), "4010": Decimal("-12")}
