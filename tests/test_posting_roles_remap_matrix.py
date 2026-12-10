@@ -626,3 +626,72 @@ async def test_goods_sent_back_take_a_cost_correction_back_off_the_account_it_wa
         r = await _send_back(client, auth, doc, line_id, parcel, qty, "line")
         assert r.status_code == 200, r.text
     assert (await _account_net(session, cid, old), await _posted_gross(session, cid, new)) == (0.0, 0.0)
+
+
+# ── Tax taken back after a tax role remap ───────────────────────────────────
+_VAT = {"doc_taxes": [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}]}
+
+
+async def _taxed_invoice_credited(client, session, auth):
+    """An invoice of 100 plus 7 tax, credited in full after the output tax role moved."""
+    inv = await _invoice(client, auth, 100.0, **_VAT)
+
+    async def act():
+        r = await client.post("/docs", headers=auth["headers"], json={
+            "doc_type": "credit_note", "original_doc_id": inv, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+            "line_items": [{"name": "Service", "quantity": 1, "unit_price": 100.0}], "total": 107.0, **_VAT})
+        assert r.status_code == 200, r.text
+        r = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+    return "tax_output", "liability", act
+
+
+async def _taxed_bill_credited(client, session, auth):
+    """A bill of 100 plus 7 tax, credited in full by a supplier credit note after the input tax role moved."""
+    from test_receipt_accounting import _doc, _finalize
+
+    line = {"name": "Handling", "quantity": 1, "unit_price": 100.0}
+    bill = await _doc(client, auth, "bill", [line], **_VAT)
+    await _finalize(client, auth, bill)
+
+    async def act():
+        await _finalize(client, auth, await _doc(client, auth, "debit_note", [line], original_doc_id=bill, **_VAT))
+    return "tax_input", "asset", act
+
+
+async def _taxed_goods_sent_back(client, session, auth):
+    """Goods billed at 120 plus tax, every unit sent back to the supplier after the input tax role moved."""
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    sku = f"TAX-{uuid.uuid4().hex[:6]}"
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "Beads", "quantity": 10, "unit_price": 12.0}], **_VAT)
+    await _finalize(client, auth, bill)
+    r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 10})
+    assert r.status_code == 200, r.text
+    [parcel] = (await _state(session, auth, bill))["received_item_ids"]
+
+    async def act():
+        for qty in (4, 6):
+            r = await _return(client, auth, bill, parcel, qty)
+            assert r.status_code == 200, r.text
+    return "tax_input", "asset", act
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", [_taxed_invoice_credited, _taxed_bill_credited, _taxed_goods_sent_back],
+                         ids=lambda case: case.__name__.strip("_"))
+async def test_tax_taken_back_after_a_tax_role_remap_comes_off_the_account_it_was_booked_on(
+        session, client, auth, case):
+    """A document's tax is booked on the account the tax role named that day. A credit note, a
+    supplier credit note or goods sent back after the role moved take the tax back off that
+    account, and the account the role names now is never touched."""
+    from celerp.services.account_roles import resolve
+
+    cid = auth["company_id"]
+    role, kind, act = await case(client, session, auth)
+    old = await resolve(session, cid, role)
+    assert await _account_net(session, cid, old) != 0.0
+    await _account(client, auth, "9871", kind)
+    await _remap(session, auth, role, "9871")
+    await act()
+    assert (await _account_net(session, cid, old), await _posted_gross(session, cid, "9871")) == (0.0, 0.0)
