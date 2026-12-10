@@ -126,6 +126,19 @@ async def test_a_payout_moves_the_stripe_bank_as_stripe_moved_its_balance(minor,
     assert moved == {BANK: -left_stripe, PAYOUT_BANK: left_stripe}
 
 
+async def test_a_payout_of_zero_posts_no_transfer(real_engine, real_client, monkeypatch):
+    """A payout Stripe made for 0 moved no money: nothing is posted under its key and both
+    banks stay where they were."""
+    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.stripe_payouts import record_stripe_payout
+    headers, a, _invoice, _cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = {code: await _balance(real_client, headers, code) for code in (BANK, PAYOUT_BANK)}
+    assert await record_stripe_payout(str(a), {**_payout("paid"), "amount": 0}) == "noop"
+    async with maker(real_engine)() as s:
+        assert await posted_transfer(s, a, "stripe-payout:po_1", provider=True) is None
+    assert {code: await _balance(real_client, headers, code) for code in (BANK, PAYOUT_BANK)} == before
+
+
 @pytest.mark.parametrize("status", ["failed", "canceled"])
 async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status, real_engine, real_client,
                                                                           monkeypatch):

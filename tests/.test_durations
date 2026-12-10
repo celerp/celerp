@@ -33369,5 +33369,6 @@
     "tests/test_stripe_balance_carried.py::test_a_payout_moves_the_stripe_bank_as_stripe_moved_its_balance[-10000-paid]": 0.5027705319225788,
     "tests/test_stripe_balance_carried.py::test_a_payout_moves_the_stripe_bank_as_stripe_moved_its_balance[50000-failed]": 0.5975474140141159,
     "tests/test_stripe_balance_carried.py::test_a_payout_moves_the_stripe_bank_as_stripe_moved_its_balance[50000-paid]": 0.5440584281459451,
-    "tests/test_stripe_connector_sync.py::test_stripe_first_sync_preview_shows_the_total_of_an_invoice_for_nothing": 0.3588205424603075
+    "tests/test_stripe_connector_sync.py::test_stripe_first_sync_preview_shows_the_total_of_an_invoice_for_nothing": 0.3588205424603075,
+    "tests/test_stripe_balance_carried.py::test_a_payout_of_zero_posts_no_transfer": 1.2747095068916678
 }
