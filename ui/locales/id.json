@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "{module} {version} sedang berjalan, tetapi versi yang disetujui adalah {approved}, dan {version} belum mendapat izin untuk perusahaan ini. Catat klasifikasi dan pengajuannya di Kepatuhan pajak > Persetujuan atau kembali ke {approved}.",
   "compliance.issue_startup_check": "Pemeriksaan saat mulai menemukan keluaran modul kepatuhan yang tidak sesuai ({failures}), sehingga dokumen yang tunduk pada kewajiban otoritas pajak tidak dapat diterbitkan. Buka Kepatuhan pajak untuk petunjuk.",
   "compliance.issue_authorization": "Perusahaan ini belum mengotorisasi {module} {version}. Catat otorisasi di Kepatuhan pajak > Persetujuan, lalu terbitkan dokumen kembali.",
-  "compliance.issue_credential": "{module} mengirim dokumen ke otoritas pajak, tetapi tidak ada kredensial yang tersimpan untuknya. Tambahkan di Kepatuhan pajak > Kredensial.",
+  "compliance.issue_credential": "{module} mengirim dokumen ke otoritas pajak, tetapi tidak memiliki kredensial yang dapat dibaca. Tambahkan atau masukkan ulang di Kepatuhan pajak > Kredensial.",
   "compliance.issue_snapshot": "Tarif pajak yang tidak berlaku pada {date} masih dipakai pada: {lines}. Gunakan tarif yang berlaku pada dokumen, lalu terbitkan lagi.",
   "compliance.issue_legal_fields": "{module} tidak menerima isian hukum dokumen ini: {problems}. Perbaiki pada dokumen, lalu terbitkan lagi.",
   "compliance.issue_not_checked": "{module} tidak dapat memeriksa isian hukum dokumen ini, sehingga dokumen tidak dapat diterbitkan berdasarkan kewajiban otoritas pajak. Periksa modul di Modul, lalu coba lagi.",

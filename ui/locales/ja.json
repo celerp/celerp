@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "{module} {version} が稼働していますが、承認済みバージョンは {approved} であり、{version} はこの会社で許可されていません。「税務コンプライアンス > 承認」で分類と提出を記録するか、{approved} に戻してください。",
   "compliance.issue_startup_check": "起動時の検証でコンプライアンスモジュールの結果に不一致が見つかりました（{failures}）。そのため、税務当局の義務が適用される書類を発行できません。「税務コンプライアンス」を開いて対処方法を確認してください。",
   "compliance.issue_authorization": "この会社は {module} {version} の使用を許可していません。「税務コンプライアンス > 承認」で使用許可を記録し、書類を再発行してください。",
-  "compliance.issue_credential": "{module} は税務当局に書類を送信しますが、認証情報が保存されていません。「税務コンプライアンス > 認証情報」で追加してください。",
+  "compliance.issue_credential": "{module} は税務当局に書類を送信しますが、読み取れる認証情報がありません。「税務コンプライアンス > 認証情報」で追加するか、再入力してください。",
   "compliance.issue_snapshot": "次の項目には {date} 時点で有効でない税率が残っています：{lines}。書類の日付に有効な税率を設定し、再発行してください。",
   "compliance.issue_legal_fields": "{module} がこの書類の法定項目を受け付けませんでした：{problems}。書類上で修正し、再発行してください。",
   "compliance.issue_not_checked": "{module} がこの書類の法定項目を確認できなかったため、税務当局の義務に従って発行できません。「モジュール」でモジュールを確認し、再試行してください。",

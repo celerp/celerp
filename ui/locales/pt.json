@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "{module} {version} está em execução, mas a versão aprovada é {approved} e {version} ainda não foi liberada para esta empresa. Registre a classificação e as apresentações em Conformidade tributária > Aprovação ou volte para {approved}.",
   "compliance.issue_startup_check": "A verificação na inicialização encontrou resultados incorretos do módulo de conformidade ({failures}); por isso, documentos sujeitos à obrigação tributária não podem ser emitidos. Abra Conformidade tributária para ver as orientações.",
   "compliance.issue_authorization": "Esta empresa não autorizou {module} {version}. Registre a autorização em Conformidade tributária > Aprovação e emita o documento novamente.",
-  "compliance.issue_credential": "{module} envia documentos à autoridade tributária, mas nenhuma credencial está armazenada para ele. Adicione uma em Conformidade tributária > Credenciais.",
+  "compliance.issue_credential": "{module} envia documentos à autoridade tributária, mas não tem nenhuma credencial que possa ser lida. Adicione uma ou insira-a novamente em Conformidade tributária > Credenciais.",
   "compliance.issue_snapshot": "Uma alíquota que não está vigente em {date} ainda é usada em: {lines}. Use a alíquota vigente no documento e emita-o novamente.",
   "compliance.issue_legal_fields": "{module} não aceitou os campos legais deste documento: {problems}. Corrija-os no documento e emita-o novamente.",
   "compliance.issue_not_checked": "{module} não conseguiu verificar os campos legais deste documento; portanto, ele não pode ser emitido sob a obrigação tributária. Verifique o módulo em Módulos e tente novamente.",

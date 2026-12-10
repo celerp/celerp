@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "{module} {version} እየሠራ ነው፣ ግን የተጸደቀው ስሪት {approved} ነው እና {version} ለዚህ ኩባንያ ፈቃድ አላገኘም። ምደባውንና ማቅረቦቹን በግብር ተገዢነት > ማጽደቅ ውስጥ ይመዝግቡ፣ ወይም ወደ {approved} ይመለሱ።",
   "compliance.issue_startup_check": "በመነሻ ጊዜ ምርመራው የተገዢነት ሞጁሉ ውጤቶች ከሚጠበቀው የተለዩ መሆናቸውን አግኝቷል ({failures})፤ ስለዚህ በግብር ግዴታ ሥር ሰነዶች ማውጣት አይቻልም። ምን ማድረግ እንደሚገባ ለማየት የግብር ተገዢነትን ይክፈቱ።",
   "compliance.issue_authorization": "ይህ ኩባንያ ለ {module} {version} ፈቃድ አልሰጠም። ፈቃዱን በግብር ተገዢነት > ማጽደቅ ውስጥ ይመዝግቡ እና ሰነዱን እንደገና ያውጡ።",
-  "compliance.issue_credential": "{module} ሰነዶችን ለግብር ባለስልጣን ይልካል፣ ግን ለእሱ የተቀመጠ የማረጋገጫ መረጃ የለም። በግብር ተገዢነት > የማረጋገጫ መረጃ ውስጥ ይጨምሩ።",
+  "compliance.issue_credential": "{module} ሰነዶችን ለግብር ባለስልጣን ይልካል፣ ግን ሊነበብ የሚችል የማረጋገጫ መረጃ የለውም። በግብር ተገዢነት > የማረጋገጫ መረጃ ውስጥ ይጨምሩ ወይም እንደገና ያስገቡ።",
   "compliance.issue_snapshot": "በ {date} የማይሠራ የግብር ተመን አሁንም በእነዚህ ላይ ይሠራል፦ {lines}። በሰነዱ ቀን የሚሠራውን ተመን ይጠቀሙ፣ ከዚያ እንደገና ያውጡ።",
   "compliance.issue_legal_fields": "{module} የዚህን ሰነድ ሕጋዊ መስኮች አልተቀበለም፦ {problems}። በሰነዱ ያስተካክሉ እና እንደገና ያውጡ።",
   "compliance.issue_not_checked": "{module} የዚህን ሰነድ ሕጋዊ መስኮች ማረጋገጥ አልቻለም፤ ስለዚህ በግብር ግዴታ ሥር ማውጣት አይቻልም። ሞጁሉን በሞጁሎች ውስጥ ይፈትሹ እና እንደገና ይሞክሩ።",

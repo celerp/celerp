@@ -216,6 +216,33 @@ async def test_pre_issue_guard_refusals(client, session, zz_modules, data_dir, m
     assert len(await _events(session, auth, doc_id)) == events
 
 
+@pytest.mark.parametrize("key", ["wrong", "missing"])
+async def test_issue_needs_the_credential_the_scheduler_can_read(client, session, zz_modules, data_dir, key):
+    """A stored credential that cannot be decrypted (another key in the key file, or no key
+    file) refuses the issue like a missing one, before a number or an operation is claimed:
+    the scheduler could never send it. With the key back the document is issued."""
+    from celerp.compliance.credentials import key_path, readable_handle
+
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    before, events, kept = await get(client, auth, doc_id), len(await _events(session, auth, doc_id)), key_path().read_bytes()
+    if key == "wrong":
+        key_path().write_bytes(bytes(b ^ 0xFF for b in kept))
+    else:
+        key_path().unlink()
+    assert await readable_handle(session, auth["company_id"], "celerp_l10n_zzph") is None
+
+    _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "credential")
+    after = await get(client, auth, doc_id)
+    assert after["status"] == "draft" and after["ref_id"] == before["ref_id"] and not after.get("legal_facts")
+    assert await _ops(session, doc_id) == [] and len(await _events(session, auth, doc_id)) == events
+
+    key_path().write_bytes(kept)
+    key_path().chmod(0o600)
+    op = await _issue(client, auth, doc_id)
+    assert await _run() == 1 and await _op_state(session, op) == "accepted"
+
+
 async def test_snapshot_digest_covers_every_tax_list(client, session, zz_modules, data_dir):
     """[S3] The snapshot digest a governed issue freezes covers every tax list the document
     holds: drafts with the same lines but a tax on their shipping, on the document itself or on

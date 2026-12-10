@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "{module} {version} è attivo, ma la versione approvata è {approved} e {version} non è stata ancora autorizzata per l'azienda. Registra la classificazione e le presentazioni in Conformità fiscale > Approvazione oppure torna a {approved}.",
   "compliance.issue_startup_check": "La verifica all'avvio ha rilevato risultati del modulo di conformità diversi da quelli previsti ({failures}), quindi non è possibile emettere documenti soggetti all'obbligo fiscale. Apri Conformità fiscale per le istruzioni.",
   "compliance.issue_authorization": "L'azienda non ha autorizzato {module} {version}. Registra l'autorizzazione in Conformità fiscale > Approvazione, quindi riemetti il documento.",
-  "compliance.issue_credential": "{module} invia documenti all'autorità fiscale, ma non sono memorizzate credenziali per questo modulo. Aggiungile in Conformità fiscale > Credenziali.",
+  "compliance.issue_credential": "{module} invia documenti all'autorità fiscale, ma non ha credenziali leggibili. Aggiungile o reinseriscile in Conformità fiscale > Credenziali.",
   "compliance.issue_snapshot": "Un'aliquota non in vigore il {date} è ancora usata su: {lines}. Applica l'aliquota valida alla data del documento, poi riemettilo.",
   "compliance.issue_legal_fields": "{module} non ha accettato i campi previsti dalla legge per questo documento: {problems}. Correggili sul documento, quindi riemettilo.",
   "compliance.issue_not_checked": "{module} non è riuscito a verificare i campi obbligatori per legge del documento, che quindi non può essere emesso in base all'obbligo fiscale. Controlla il modulo in Moduli e riprova.",

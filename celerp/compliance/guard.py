@@ -167,8 +167,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
     """The refusal holding the governed issue of ``state`` on ``day`` (its tax point), each
     naming its reason and next step, in order: the obligation's module running, the branch
     permit valid that day, the module on the approved version, the start-up fixture check
-    passed, express authorization of that version, a credential when the module sends to the
-    authority, every tax the document holds (each line, the shipping and the document taxes) in
+    passed, express authorization of that version, a credential the scheduler can read when the module
+    sends to the authority, every tax the document holds (each line, the shipping and the document taxes) in
     force that day, the module's legal fields and the files the document is submitted as, then
     every refusal the posting could still meet (period lock, the pack's calendar, ``later``
     checks raising HTTPException) and a branch when the document's counter is
@@ -196,8 +196,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
     if not records.has_authorization(found, version):
         return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
-    if entries.keys_of(module, "authority_transport") and not [
-            row for row in await credentials._live(session, company.id) if row.module == module]:
+    if entries.keys_of(module, "authority_transport") and await credentials.readable_handle(
+            session, company.id, module) is None:
         return _refuse("compliance.issue_credential", "credential", module=module)
     if refused := _snapshot_refusal(settings, state, day, entity_id):
         return refused

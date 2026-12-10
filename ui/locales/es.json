@@ -9784,7 +9784,7 @@
   "compliance.issue_approved_version": "Está activo {module} {version}, pero la versión aprobada es {approved} y {version} todavía no está autorizada para esta empresa. Registre su clasificación y presentaciones en Cumplimiento tributario > Aprobación o vuelva a {approved}.",
   "compliance.issue_startup_check": "La comprobación de inicio detectó resultados incorrectos del módulo de cumplimiento ({failures}), por lo que no se pueden emitir documentos bajo la obligación tributaria. Abra Cumplimiento tributario para ver cómo resolverlo.",
   "compliance.issue_authorization": "Esta empresa no ha autorizado {module} {version}. Registre la autorización en Cumplimiento tributario > Aprobación y vuelva a emitir el documento.",
-  "compliance.issue_credential": "{module} envía documentos a la autoridad tributaria, pero no tiene credenciales guardadas. Añada una en Cumplimiento tributario > Credenciales.",
+  "compliance.issue_credential": "{module} envía documentos a la autoridad tributaria, pero no tiene ninguna credencial que se pueda leer. Añada una o vuelva a introducirla en Cumplimiento tributario > Credenciales.",
   "compliance.issue_snapshot": "Un tipo impositivo que no está vigente el {date} se sigue usando en: {lines}. Utilice el tipo vigente en el documento y vuelva a emitirlo.",
   "compliance.issue_legal_fields": "{module} rechazó los campos legales de este documento: {problems}. Corríjalos en el documento y vuelva a emitirlo.",
   "compliance.issue_not_checked": "{module} no pudo comprobar los campos legales del documento; por tanto, no puede emitirse bajo la obligación tributaria. Revise el módulo en Módulos y vuelva a intentarlo.",
