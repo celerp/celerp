@@ -79,7 +79,7 @@ async def open_operation(session: AsyncSession, company_id, *, document_id: str,
     that hash into the stored signature. An operation the scheduler sends is refused
     (``credential_refusal``) while the module's credential cannot be read, before anything is written."""
     if refused := await credential_refusal(session, company_id, module, kind):
-        raise KeyedRefusal(refused["message_key"], refused["message"], **refused["params"])
+        raise KeyedRefusal.of(refused)
     earlier = await session.scalar(select(func.count()).select_from(Row).where(
         Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
     key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()

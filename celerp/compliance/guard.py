@@ -6,7 +6,6 @@ an issued governed document as it was issued."""
 from __future__ import annotations
 
 import base64
-import copy
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
@@ -72,15 +71,13 @@ def _only_lots_change(state: dict, data: dict | None) -> bool:
     return bool(old) and len(old) == len(new) and all(issued(a) == issued(b) for a, b in zip(old, new))
 
 
-async def refuse_unchecked_issue(session: AsyncSession, company_id, entity_id: str, state: dict | None,
-                                 event_type: str, data: dict | None) -> None:
+async def refuse_unchecked_issue(session: AsyncSession, company_id, state: dict | None, data: dict | None,
+                                 after: Callable[[], dict]) -> None:
     """Refuse (409) an event that would leave a document of a governed type issued without the
     check before issuing: only an issue that froze its legal facts (``pre_issue_refusal``, then
     ``legal_facts``) takes one out of draft or void, whichever path writes the event to
-    ``state`` (None for a document being created)."""
-    from celerp.events.engine import apply_event
+    ``state`` (None for a document being created). ``after`` answers the state the event leaves."""
     from celerp.localization.identity import document_day
-    from celerp.models.ledger import LedgerEntry
     from celerp_docs.doc_projections import UNISSUED_STATUSES
 
     data = data or {}
@@ -92,10 +89,9 @@ async def refuse_unchecked_issue(session: AsyncSession, company_id, entity_id: s
     settings = (company.settings or {}) if company is not None else {}
     if obligation.named(settings) is None:
         return
-    after = apply_event(copy.deepcopy(state or {}), LedgerEntry(
-        entity_id=entity_id, entity_type="doc", event_type=event_type, data=data))
-    if after.get("status", "draft") not in UNISSUED_STATUSES and obligation.governs(
-            settings, after.get("doc_type"), document_day(after.get("issue_date"), settings)):
+    left = after()
+    if left.get("status", "draft") not in UNISSUED_STATUSES and obligation.governs(
+            settings, left.get("doc_type"), document_day(left.get("issue_date"), settings)):
         raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_unchecked"))
 
 
