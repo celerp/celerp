@@ -1704,6 +1704,19 @@ async def test_a_payment_refused_for_good_can_be_marked_reconciled_and_unmarked(
     assert recorded.ok and not recorded.attention, recorded.attention
 
 
+async def test_a_relay_refusal_that_is_not_a_json_object_is_listed(stripe_company):
+    """A relay refusal whose body is JSON but not an object (a list) names no code: the
+    invoice is listed as not recorded and the sync goes on."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_odd", number="EX-0400"))
+    co.relay.adopt_answer["in_odd"] = httpx.Response(409, json=[])
+    result = await sync(co)
+    assert result.ok
+    [entry] = result.attention
+    assert entry["id"] == "in_odd" and reason_text(entry).startswith("Stripe payment not recorded"), entry
+
+
 @pytest.mark.parametrize("refused", sorted(set(_ADOPT_REFUSALS) - set(_held_for_good())))
 async def test_a_payment_refused_for_now_offers_no_mark(stripe_company, refused):
     """A refusal Stripe, the relay or the books can still lift is asked again on every sync and

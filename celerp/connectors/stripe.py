@@ -327,11 +327,19 @@ def _api_base() -> str:
     return _relay("api")
 
 
-def _detail(resp: httpx.Response) -> dict[str, Any]:
+def _body(resp: httpx.Response) -> dict[str, Any]:
+    """A relay answer's JSON object; {} for any other body (not JSON, or a list)."""
     try:
-        detail = resp.json().get("detail")
+        body = resp.json()
     except ValueError:
         return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _detail(resp: httpx.Response) -> dict[str, Any]:
+    """The one reader of a relay refusal's detail (its code and message); {} when the answer
+    carries none."""
+    detail = _body(resp).get("detail")
     return detail if isinstance(detail, dict) else {}
 
 

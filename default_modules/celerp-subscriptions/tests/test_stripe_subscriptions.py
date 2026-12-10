@@ -561,6 +561,8 @@ async def test_takeover_writes_nothing_when_relay_fails(stripe_company, subscrip
     for answer, status, says in (
             (httpx.Response(502, json={"detail": "Stripe is unavailable"}), 502, "Stripe is unavailable"),
             (httpx.Response(500, text="upstream fault"), 502, "Stripe answered 500"),
+            (httpx.Response(409, json=[]), 502, "Stripe answered 409"),
+            (httpx.Response(404, json=[]), 409, "Stripe isn't connected through Celerp Connect"),
             (httpx.Response(402, json={"detail": "connect_lapsed"}), 402, "Celerp Connect has ended"),
             (httpx.Response(409, json={"detail": {"code": "subscription_ended"}}), 409,
              "This Stripe subscription has already ended"),

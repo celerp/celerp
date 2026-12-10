@@ -90,7 +90,9 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     payments wait for a System Recovery restore). A relay that cannot ask Stripe for this
     installation (signed out of Celerp Connect, no Stripe account connected or access to it
     lost) refuses as Stripe does (StripeRefused)."""
-    from celerp.connectors.stripe import _PAUSED_CODES, RELAY_REFUSED, _object_missing, set_cancel_at_period_end
+    from celerp.connectors.stripe import (
+        _PAUSED_CODES, RELAY_REFUSED, _body, _detail, _object_missing, set_cancel_at_period_end,
+    )
 
     try:
         resp = await set_cancel_at_period_end(sub_id, company_id=str(company_id), cancel=cancel,
@@ -124,19 +126,6 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
         raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
     raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
         detail.get("message") or str(_body(resp).get("detail") or f"Stripe answered {resp.status_code}"))))
-
-
-def _body(resp: httpx.Response) -> dict:
-    try:
-        body = resp.json()
-    except ValueError:
-        return {}
-    return body if isinstance(body, dict) else {}
-
-
-def _detail(resp: httpx.Response) -> dict:
-    detail = _body(resp).get("detail")
-    return detail if isinstance(detail, dict) else {}
 
 
 async def _celerp_bill_in_stripe_period(session, company_id, state: dict, until: date) -> bool:
