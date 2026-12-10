@@ -157,6 +157,42 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
     assert sent == [(filed["operation_id"], _submitted(filed["filed"], per, False))]
 
 
+async def test_amendment_sent_again_is_the_same_submission(client, session, zz_modules, data_dir, _authority):
+    """An amendment whose answer was lost and is sent again (the same figures and reason) is the
+    amendment already recorded: one event, one return operation and one key for the authority.
+    Another reason is another amendment."""
+    from sqlalchemy import func, select
+
+    from celerp.compliance import operations
+    from celerp.models.ledger import LedgerEntry
+
+    auth, g, loc = await _setup(client, session, "zzES")
+    path = "/tax-returns/303/2026-3T"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    again = ok(await post(client, auth, f"{path}/prepare"))
+    request = {"reason": "Corrected", "digest": again["digest"]}
+
+    async def recorded() -> tuple[int, list[tuple[str, str]]]:
+        session.expire_all()
+        events = await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.amended"))
+        rows = await operations.for_document(session, auth["company_id"], "tax_return:303:2026-3T")
+        return events, [(o.operation_id, o.idempotency_key) for o in rows]
+
+    first = ok(await post(client, auth, f"{path}/amend", request))
+    once = await recorded()
+    retried = ok(await post(client, auth, f"{path}/amend", request))
+    assert retried["operation_id"] == first["operation_id"] != filed["operation_id"]
+    assert retried["amendments"] == first["amendments"] and len(first["amendments"]) == 1
+    assert await recorded() == once and once[0] == 1 and len(once[1]) == 2
+
+    other = ok(await post(client, auth, f"{path}/amend", {**request, "reason": "Corrected again"}))
+    events, opened = await recorded()
+    assert other["operation_id"] not in (first["operation_id"], filed["operation_id"])
+    assert events == 2 and len(opened) == 3 and len({key for _, key in opened}) == 3
+
+
 def _submitted(recorded: dict, period: str, amendment: bool) -> dict:
     """What the operation of a recorded filing or amendment carries: its figures, type and period
     (the operation names itself, so its id is not among them)."""

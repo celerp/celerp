@@ -34,7 +34,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
 from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version, rule_version
-from celerp.events.engine import emit_event, write_period_lock
+from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
@@ -631,10 +631,15 @@ async def read(session, company, rtype: str, period: str, box: str | None = None
     return {"box": box, "label": found["label"], "lines": found["lines"]}
 
 
-async def _record(session, company, user_id, ret: Return, event: str, data: dict) -> None:
+async def _record(session, company, user_id, ret: Return, event: str, data: dict, *, key: str | None = None,
+                  request: dict | None = None) -> None:
+    """Record ``event`` on the return; under ``key`` bound to ``request`` when the event has an
+    identity a repeat resolves to (``keyed_event``)."""
     await emit_event(session, company_id=company.id, entity_id=ret.entity_id, entity_type=ENTITY,
                      event_type=f"{ENTITY}.{event}", actor_id=user_id, location_id=None, source="api",
-                     idempotency_key=uuid.uuid4().hex, metadata_={}, data={**data, "date": _today(ret)})
+                     idempotency_key=key or uuid.uuid4().hex,
+                     metadata_={"request": request_fingerprint(request)} if request else {},
+                     data={**data, "date": _today(ret)})
 
 
 def _today(ret: Return) -> str:
@@ -680,7 +685,7 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
 
 
 async def _submit(session, company, user_id, ret: Return, event: str, data: dict, figures: dict,
-                  digest: str) -> str | None:
+                  digest: str, **identity) -> str | None:
     """Record a submission (the filing or an amendment) with its figures and the marks they
     used. When the return's module has a ``return`` transport the submission opens the ``return``
     operation, which freezes these figures and is what the scheduler sends; its id is recorded on the event and
@@ -693,7 +698,7 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
             number=ret.period, module=module, module_version=module_version(module),
             actor=str(user_id) if user_id else None,
             submission={**submitted, "type": ret.type, "period": ret.period, "amendment": event == "amended"})
-    await _record(session, company, user_id, ret, event, {**submitted, "operation_id": operation_id})
+    await _record(session, company, user_id, ret, event, {**submitted, "operation_id": operation_id}, **identity)
     return operation_id
 
 
@@ -731,7 +736,10 @@ def _reason(reason: str | None) -> str:
 
 async def amend(session, company, user_id, rtype: str, period: str, reason: str | None, digest: str) -> dict:
     """Record new figures beside the filed ones, with the reason (``_submit``, whose operation id
-    is answered as ``operation_id``); the filed event stays as it is."""
+    is answered as ``operation_id``); the filed event stays as it is. An amendment is identified
+    by its place after the submissions before it with its figures and reason, so the same request
+    sent again (its answer was lost) is the amendment already recorded, with its event and its
+    operation; one the authority rejected is sent again as a new amendment."""
     ret = await resolve(session, company, rtype, period)
     text = _reason(reason)
     if not ret.submitted:
@@ -739,7 +747,14 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     figures = await _compute(session, company.id, ret)
     _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
-    operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, figures, digest)
+    request, amendments = {"digest": digest, "reason": text}, ret.stored.get("amendments") or []
+    newest = amendments[-1] if amendments else {}
+    repeat = {k: newest.get(k) for k in request} == request and (
+        await operations.state(session, newest["operation_id"]) if newest.get("operation_id") else None) != "rejected"
+    key = f"{ret.entity_id}:amended:{len(amendments) - repeat}"
+    stored = await keyed_event(session, company.id, key, request)
+    operation_id = stored.data.get("operation_id") if stored is not None else await _submit(
+        session, company, user_id, ret, "amended", {"reason": text}, figures, digest, key=key, request=request)
     await session.commit()
     return {**_view(await resolve(session, company, rtype, period), figures,
                     business_today(ret.settings.get("timezone"))), "operation_id": operation_id}
