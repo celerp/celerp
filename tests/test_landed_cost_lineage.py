@@ -28,7 +28,8 @@ return and a revert take off the books.
   bill, and finalizing it again puts them back.
 - Goods in a lot split off before the receipt never came in on it, so they cannot go back on it.
 - Taking a bill back to its order gives each sale back the landed cost of the bill its shipped
-  units carried, also when a later receipt into the lot changed what a unit carried.
+  units carried, also when a later receipt into the lot changed what a unit carried, and
+  leaves a sale shipped before the bill came in as it was.
 - Finalizing a bill again after taking it back to its order puts its freight where it was:
   the units still held carry it, the units sold expensed it and the units sent back
   shrank it.
@@ -675,4 +676,22 @@ async def test_revert_gives_each_sale_back_the_landed_cost_its_units_carried(cli
     assert (await _post(client, auth, a, "revert-to-draft")).status_code == 200
     after = [await _cost_of_sales(session, auth, sale) for sale in (first, second)]
     assert [round(was - now, 2) for was, now in zip(before, after)] == [5.0, 5.0]
+    await assert_settled(client, session, auth)
+
+
+# A sale ships 5 of the lot before bill A comes into it, so its units carry none of A's
+# shipping. 5 of the lot are then written off, taking 5.00 of the 15.00 along, and A's 10 go
+# back to the supplier. Taken back to its order, A leaves the sale's cost as it was: the sale
+# never held any of A's shipping.
+async def test_revert_leaves_a_sale_shipped_before_the_bill_as_it_was(client, session, auth):
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 10, 10.0)
+    early = await _sell(client, auth, lot, 5)
+    a = await _po_into(client, auth, lot, 10, 1.0, shipping=15.0)
+    await _writeoff(client, auth, lot, 5)
+    assert (await _return(client, auth, a, lot, 10)).status_code == 200
+    before = await _cost_of_sales(session, auth, early)
+    r = await _post(client, auth, a, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    assert await _cost_of_sales(session, auth, early) == before
     await assert_settled(client, session, auth)

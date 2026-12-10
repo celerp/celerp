@@ -504,10 +504,12 @@ async def test_shipping_parked_on_a_service_lines_fund_goes_into_stock_on_that_f
     parks the shipping by fund (6 and 4) and only the goods can take it into stock. Receiving 4
     units takes 4 from the goods' own fund; receiving the other 6 takes that fund's last 2 and
     the 4 parked on the service's fund, which goes into stock on the service's fund. Nothing
-    waits on either fund and each fund still owes the supplier what the bill charged it."""
+    waits on either fund and each fund still owes the supplier what the bill charged it. The
+    goods sent back take the shipping off stock in the fund that holds it there."""
     import uuid
 
-    from test_receipt_accounting import _doc, _finalize, _receive
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
 
     f = await _setup(client, auth)
     beads = f"A-{uuid.uuid4().hex[:6]}"
@@ -527,6 +529,11 @@ async def test_shipping_parked_on_a_service_lines_fund_goes_into_stock_on_that_f
                                                "quantity_received": qty})
         assert r.status_code == 200, r.text
         assert await _held_by_fund(session, auth, f, *accounts) == {**held, **owed}
+    for lot in (await _state(session, auth, doc))["received_item_ids"]:
+        r = await _return(client, auth, doc, lot, float((await _state(session, auth, lot))["quantity"]))
+        assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "6970") == {
+        ("6970", "U1"): 6.0, ("6970", "U2"): 4.0}
 
 
 @pytest.mark.parametrize("changed", [0, 1])
