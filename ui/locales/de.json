@@ -9801,6 +9801,7 @@
   "compliance.doc_no_answer": "Die Antwort der Steuerbehörde steht noch aus. Das Dokument kann erst geändert werden, wenn die Antwort erfasst wurde.",
   "compliance.issue_issued": "Dieses Dokument wurde im Rahmen einer behördlichen Verpflichtung ausgestellt und kann nicht mehr geändert werden. Korrigieren Sie es mit einer Gutschrift.",
   "compliance.issue_import_draft": "Dokumente dieses Typs unterliegen bei der Ausstellung einer behördlichen Verpflichtung und können daher nicht als bereits ausgestellt importiert werden. Importieren Sie das Dokument als Entwurf und stellen Sie es anschließend aus.",
+  "compliance.issue_unchecked": "Dokumente dieses Typs unterliegen bei der Ausstellung einer behördlichen Verpflichtung und werden daher nur über „Ausstellen“ im Dokument selbst ausgestellt. Behalten Sie es als Entwurf und stellen Sie es anschließend aus.",
   "compliance.void_cancel_pending": "Die Stornierung wurde bereits an die Steuerbehörde gesendet. Warten Sie auf deren Antwort, bevor Sie das Dokument erneut stornieren.",
   "compliance.doc_cancelling": "Stornierung bei der Steuerbehörde läuft. Das Dokument bleibt ausgestellt, bis die Behörde es storniert.",
   "compliance.doc_void_refused": "Von der Steuerbehörde storniert, aber in der Buchführung noch nicht storniert: {detail} Beheben Sie das genannte Problem und stornieren Sie es erneut.",

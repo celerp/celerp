@@ -9801,6 +9801,7 @@
   "compliance.doc_no_answer": "Cơ quan thuế chưa phản hồi. Không thể sửa tài liệu cho đến khi phản hồi được ghi nhận.",
   "compliance.issue_issued": "Tài liệu đã được phát hành theo nghĩa vụ với cơ quan thuế nên không thể sửa nữa. Hãy điều chỉnh bằng phiếu ghi có.",
   "compliance.issue_import_draft": "Tài liệu loại này phải phát hành theo nghĩa vụ với cơ quan thuế nên không thể nhập ở trạng thái đã phát hành. Hãy nhập dưới dạng bản nháp rồi phát hành.",
+  "compliance.issue_unchecked": "Tài liệu thuộc loại này được phát hành theo nghĩa vụ với cơ quan thuế, nên chỉ được phát hành bằng nút Phát hành trên chính tài liệu đó. Hãy giữ ở dạng bản nháp rồi phát hành.",
   "compliance.void_cancel_pending": "Yêu cầu hủy đã gửi đến cơ quan thuế. Hãy chờ phản hồi trước khi thử hủy tài liệu lần nữa.",
   "compliance.doc_cancelling": "Đang yêu cầu cơ quan thuế hủy. Tài liệu vẫn ở trạng thái đã phát hành cho đến khi cơ quan thuế hủy.",
   "compliance.doc_void_refused": "Cơ quan thuế đã hủy nhưng chưa hủy ghi sổ: {detail} Khắc phục vấn đề được nêu rồi thực hiện hủy ghi sổ lần nữa.",

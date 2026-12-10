@@ -9833,6 +9833,7 @@
   "compliance.doc_no_answer": "No answer from the tax authority yet. The document cannot be changed until the answer is recorded.",
   "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit memo.",
   "compliance.issue_import_draft": "Documents of this type are issued under a tax authority obligation, so they cannot be imported as issued. Import it as a draft, then issue it.",
+  "compliance.issue_unchecked": "Documents of this type are issued under a tax authority obligation, so one is issued only with Issue on the document itself. Keep it as a draft, then issue it.",
   "compliance.void_cancel_pending": "Cancellation already sent to the tax authority. Wait for its answer before voiding this document again.",
   "compliance.doc_cancelling": "Cancelling with the tax authority. The document stays issued until the authority cancels it.",
   "compliance.doc_void_refused": "Cancelled by the tax authority; not voided in the books: {detail} Clear what is named, then void it again.",

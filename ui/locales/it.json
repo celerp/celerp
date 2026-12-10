@@ -9801,6 +9801,7 @@
   "compliance.doc_no_answer": "Nessuna risposta dall'autorità fiscale al momento. Il documento non può essere modificato finché la risposta non viene registrata.",
   "compliance.issue_issued": "Questo documento è stato emesso in base a un obbligo fiscale e non può più essere modificato. Correggilo tramite nota di credito.",
   "compliance.issue_import_draft": "I documenti di questo tipo sono emessi in base a un obbligo fiscale e non possono essere importati come già emessi. Importali come bozze e poi emettili.",
+  "compliance.issue_unchecked": "I documenti di questo tipo sono emessi in base a un obbligo verso l'autorità fiscale, quindi vengono emessi solo con Emetti sul documento stesso. Tienilo come bozza, poi emettilo.",
   "compliance.void_cancel_pending": "La richiesta di annullamento è già stata inviata all'autorità fiscale. Attendi la risposta prima di tentare nuovamente di annullare questo documento.",
   "compliance.doc_cancelling": "Annullamento in corso presso l'autorità fiscale. Il documento resta emesso finché l'autorità non lo annulla.",
   "compliance.doc_void_refused": "Annullato dall'autorità fiscale, ma non stornato in contabilità: {detail} Risolvi il problema indicato e ripeti lo storno.",

@@ -9801,6 +9801,7 @@
   "compliance.doc_no_answer": "Aucune réponse de l'administration fiscale pour le moment. Le document ne peut pas être modifié tant que la réponse n'est pas enregistrée.",
   "compliance.issue_issued": "Ce document a été émis dans le cadre d'une obligation fiscale et ne peut plus être modifié. Corrigez-le au moyen d'un avoir.",
   "compliance.issue_import_draft": "Les documents de ce type sont émis dans le cadre d'une obligation fiscale et ne peuvent pas être importés comme déjà émis. Importez ce document comme brouillon, puis émettez-le.",
+  "compliance.issue_unchecked": "Les documents de ce type sont émis dans le cadre d'une obligation envers l'administration fiscale ; ils ne sont donc émis qu'avec Émettre sur le document lui-même. Conservez-le en brouillon, puis émettez-le.",
   "compliance.void_cancel_pending": "La demande d'annulation a déjà été transmise à l'administration fiscale. Attendez sa réponse avant de tenter à nouveau d'annuler ce document.",
   "compliance.doc_cancelling": "Annulation en cours auprès de l'administration fiscale. Le document reste émis tant que l'administration ne l'a pas annulé.",
   "compliance.doc_void_refused": "Annulé par l'administration fiscale, mais pas dans la comptabilité : {detail} Corrigez le problème indiqué, puis annulez de nouveau le document.",

@@ -9801,6 +9801,7 @@
   "compliance.doc_no_answer": "A autoridade tributária ainda não respondeu. O documento não pode ser alterado até que a resposta seja registrada.",
   "compliance.issue_issued": "Este documento foi emitido sob uma obrigação tributária e não pode mais ser alterado. Corrija-o com uma nota de crédito.",
   "compliance.issue_import_draft": "Documentos deste tipo são emitidos sob obrigação tributária e não podem ser importados como já emitidos. Importe como rascunho e depois emita.",
+  "compliance.issue_unchecked": "Os documentos deste tipo são emitidos sob uma obrigação perante a autoridade fiscal, por isso só são emitidos com Emitir no próprio documento. Mantenha-o como rascunho e depois emita-o.",
   "compliance.void_cancel_pending": "O cancelamento já foi enviado à autoridade tributária. Aguarde a resposta antes de tentar cancelar este documento novamente.",
   "compliance.doc_cancelling": "Cancelamento em andamento na autoridade tributária. O documento permanece emitido até que ela o cancele.",
   "compliance.doc_void_refused": "Cancelado pela autoridade tributária, mas não estornado na escrituração: {detail} Resolva o problema indicado e estorne novamente.",

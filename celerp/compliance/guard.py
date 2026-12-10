@@ -6,6 +6,8 @@ an issued governed document as it was issued."""
 from __future__ import annotations
 
 import base64
+import copy
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -68,6 +70,33 @@ def _only_lots_change(state: dict, data: dict | None) -> bool:
         return {k: v for k, v in li.items() if k not in _LOT_KEYS}
 
     return bool(old) and len(old) == len(new) and all(issued(a) == issued(b) for a, b in zip(old, new))
+
+
+async def refuse_unchecked_issue(session: AsyncSession, company_id, entity_id: str, state: dict | None,
+                                 event_type: str, data: dict | None) -> None:
+    """Refuse (409) an event that would leave a document of a governed type issued without the
+    check before issuing: only an issue that froze its legal facts (``pre_issue_refusal``, then
+    ``legal_facts``) takes one out of draft or void, whichever path writes the event to
+    ``state`` (None for a document being created)."""
+    from celerp.events.engine import apply_event
+    from celerp.localization.identity import document_day
+    from celerp.models.ledger import LedgerEntry
+    from celerp_docs.doc_projections import UNISSUED_STATUSES
+
+    data = data or {}
+    if ((state or data).get("doc_type") not in obligation.GOVERNED_TYPES or data.get("legal_facts")
+            or (state is not None and (state.get("legal_facts")
+                                       or state.get("status", "draft") not in UNISSUED_STATUSES))):
+        return
+    company = await session.get(Company, uuid.UUID(str(company_id)))
+    settings = (company.settings or {}) if company is not None else {}
+    if obligation.named(settings) is None:
+        return
+    after = apply_event(copy.deepcopy(state or {}), LedgerEntry(
+        entity_id=entity_id, entity_type="doc", event_type=event_type, data=data))
+    if after.get("status", "draft") not in UNISSUED_STATUSES and obligation.governs(
+            settings, after.get("doc_type"), document_day(after.get("issue_date"), settings)):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_unchecked"))
 
 
 def mismatched_modules() -> list[str]:
