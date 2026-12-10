@@ -76,7 +76,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.document_lines import (
     DrawnLine, MemoDraw, MemoReturn, assert_line_holds_respected, assert_new_references_eligible,
-    line_id_counts, line_item_id, linked_items, memo_out_refusal, out_on_another_memo, received_line_index,
+    line_additions, line_id_counts, line_item_id, linked_items, memo_out_refusal, out_on_another_memo, received_line_index, received_lot_of, take_off_lines,
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
@@ -2013,7 +2013,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
             by_line, shared, kept, held, split_lots = traced[:5]
             sent_back: dict[str, float] = {}
             for x in doc.get("returned_items") or []:
-                lot = _received_lot_of(x)
+                lot = received_lot_of(x)
                 sent_back[lot] = sent_back.get(lot, 0.0) + float(x.get("quantity_returned") or 0)
             lines = list(doc.get("line_items") or [])
             for i, lots in by_line.items():
@@ -6372,7 +6372,7 @@ def _own_units(returned: dict, made: dict) -> float:
     lot already on hand, or all of them from a lot it made."""
     if "lot_quantity_taken" in returned:
         return float(returned["lot_quantity_taken"] or 0)
-    return float(returned.get("quantity_returned") or 0) if _received_lot_of(returned) in made else 0.0
+    return float(returned.get("quantity_returned") or 0) if received_lot_of(returned) in made else 0.0
 
 
 def _own_units_back(state: dict, made: dict) -> dict[str, Decimal]:
@@ -6380,7 +6380,7 @@ def _own_units_back(state: dict, made: dict) -> dict[str, Decimal]:
     split off it (_own_units), summed exactly (sum_quantities)."""
     back: dict[str, Decimal] = {}
     for x in state.get("returned_items") or []:
-        lot = _received_lot_of(x)
+        lot = received_lot_of(x)
         back[lot] = sum_quantities((back.get(lot, 0), _own_units(x, made)))
     return back
 
@@ -6611,7 +6611,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
                if first is not None else [])
     # The bill's own units in each lot sent back, and the line they went back on.
     own_of = {x.get("returned_lot_id") or x["item_id"]: (to_decimal(_own_units(x, made)), x.get("source_line_index"))
-              for x in state.get("returned_items") or [] if _received_lot_of(x) == lot_id}
+              for x in state.get("returned_items") or [] if received_lot_of(x) == lot_id}
     # A removal and its own reversal net, at the first of them.
     netted: dict[tuple[str, str], Decimal] = {}
     for e in entries:
@@ -6712,10 +6712,6 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     return _FreightSpread(sold, back, kept, {rows[lot]: kinds_ for lot, kinds_ in sent.items() if rows[lot] is not None})
 
 
-def _received_lot_of(returned: dict) -> str:
-    """The lot a document's receipt brought a returned item's goods into: the lot sent back
-    from, or the lot it was split off when the goods went back from a part split off it."""
-    return returned.get("received_lot_id") or returned["item_id"]
 
 
 async def _receipt_lot(session: AsyncSession, company_id, item_id: str, received: dict,
@@ -6900,50 +6896,15 @@ async def _drop_landed(session: AsyncSession, company_id, user_id, doc_id: str, 
                 )
 
 
-def _line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]]]:
-    """Lot id -> document line -> (stock quantity, cost) the line's receipts added to the lot,
-    a lot already on hand, and that is still there: what came in, less what went back. A
-    return names its line when it went back by line; one by lot comes off the lot's lines in
-    line order, at each line's own cost per unit."""
-    lines = doc.get("line_items") or []
-    added: dict[str, dict[int | None, tuple[Decimal, Decimal]]] = {}
-    for x in doc.get("received_items") or []:
-        if "lot_quantity_added" in x:
-            by_line = added.setdefault(x["item_id"], {})
-            index = received_line_index(lines, x)
-            qty, cost = by_line.get(index, (Decimal(0), Decimal(0)))
-            by_line[index] = (sum_quantities((qty, x["lot_quantity_added"])), money_total((cost, x["lot_cost_added"])))
-    for x in doc.get("returned_items") or []:
-        if (lot := _received_lot_of(x)) in added and "lot_quantity_taken" in x:
-            _take_off_lines(added[lot], x["lot_quantity_taken"], x["lot_cost_taken"] or 0, x.get("source_line_index"))
-    return {lot: {index: (to_float(max(Decimal(0), qty)), max(0.0, round_basis(cost, refuse=False)))
-                  for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
 
 
-def _take_off_lines(by_line: dict, units, cost, line: int | None) -> None:
-    """Take ``units`` costing ``cost`` that went back off what each line added to a lot (line ->
-    (stock quantity, cost)): off the line named, else off the lines in line order, each at its
-    share of the cost. Quantities and costs are read exactly (to_decimal) and kept as Decimals,
-    and the last line taken from takes what the others left of ``cost``, so the parts taken
-    off always sum to it."""
-    order = [line] if line in by_line else sorted(by_line, key=lambda i: (i is None, i or 0))
-    units, cost = to_decimal(units), to_decimal(cost)
-    left, cost_left = units, cost
-    for n, index in enumerate(order):
-        qty, line_cost = (to_decimal(v) for v in by_line[index])
-        take = left if n == len(order) - 1 else min(left, max(Decimal(0), qty))
-        if take <= 0:
-            continue
-        part = cost_left if take == left else cost * take / units
-        by_line[index] = (qty - take, money_net(line_cost, part))
-        left, cost_left = left - take, money_net(cost_left, part)
 
 
 def _lot_additions(doc: dict) -> dict[str, tuple[float, float]]:
     """Lot id -> (stock quantity, cost) the document's receipts added to lots already on hand
-    and that is still there: what came in, less what went back (_line_additions, all lines)."""
+    and that is still there: what came in, less what went back (line_additions, all lines)."""
     return {lot: (to_float(sum_quantities(qty for qty, _ in by_line.values())), round_basis(money_total(c for _, c in by_line.values()), refuse=False))
-            for lot, by_line in _line_additions(doc).items()}
+            for lot, by_line in line_additions(doc).items()}
 
 
 def _line_quantities_received(doc: dict) -> dict[int, Decimal]:
@@ -7249,7 +7210,7 @@ async def _returnable_quantities(session: AsyncSession, company_id, doc_id: str,
     for item_id, (qty, _cost) in (await _parcels_made(session, company_id, doc)).items():
         got[item_id] = sum_quantities((got.get(item_id), qty))
     for x in doc.get("returned_items") or []:
-        if (lot := _received_lot_of(x)) in got:
+        if (lot := received_lot_of(x)) in got:
             got[lot] -= to_decimal(x.get("quantity_returned"))
     return {lot: to_float(qty) for lot, qty in got.items()}
 
@@ -7539,10 +7500,10 @@ async def _line_return_lots(session: AsyncSession, company_id, doc_id: str, doc:
         return None
     lots_by_line, fed = traced
     # A lot more than one line fed keeps each line's goods apart when every receipt into it
-    # says what it added (_line_additions); otherwise its lines cannot be told apart.
+    # says what it added (line_additions); otherwise its lines cannot be told apart.
     shared = {into[0] for x, into in zip(doc.get("received_items") or [], lots)
               if into is not None and into[0] in fed and "lot_quantity_added" not in x}
-    line_added = _line_additions(doc)
+    line_added = line_additions(doc)
     line_parts: dict[tuple[str, int], tuple[float, float]] = {}
     for x, into in zip(doc.get("received_items") or [], lots):
         if into is not None and into[0] in fed and into[0] not in shared:
@@ -7980,7 +7941,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     owned = doc_type != "consignment_in"
     lots = await lock_projections(session, company_id, [it.item_id for it in items])
     added = _lot_additions(row.state)
-    line_added = _line_additions(row.state)
+    line_added = line_additions(row.state)
     if not payload.lines:
         # By lot, the goods of lines at different prices in one lot cannot be told apart, so
         # which price they go back at would be a guess: they go back by line.
@@ -8002,7 +7963,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     made = await _parcels_made(session, company_id, row.state) if owned else {}
     made_gone: dict[str, Decimal] = {}
     for x in row.state.get("returned_items") or []:
-        if (lot := _received_lot_of(x)) in made:
+        if (lot := received_lot_of(x)) in made:
             made_gone[lot] = (sum_quantities((made_gone.get(lot, Decimal(0)), x.get("quantity_returned")))
                               - to_decimal(x.get("lot_quantity_taken") or 0))
     # The document's own units each lot it brought goods into has sent back (_own_units_back).
@@ -8169,7 +8130,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 # Later goods in this return count these off what the document added.
                 lot_qty, lot_cost = added[root]
                 added[root] = (to_decimal(lot_qty) - taken, money_net(lot_cost, taken_cost))
-                _take_off_lines(by_line, taken, taken_cost, line_index)
+                take_off_lines(by_line, taken, taken_cost, line_index)
             if freight_of is None:
                 freight_of = await _bill_freight(session, company_id, entity_id, row.state, currency)
             if (freight := freight_of.get(root)) is not None and own_units > 1e-12:

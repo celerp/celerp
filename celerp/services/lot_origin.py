@@ -528,9 +528,10 @@ async def _locked(session: AsyncSession, company_id, roles: list[str]) -> tuple[
     Returns the settings and each role's account, or None for the accounts when one of
     them cannot take an entry (unmapped, inactive, the wrong type) or two share an account."""
     from celerp.services.company_lock import locked_company
-    from celerp.services.journal_accounts import lock_accounts
+    from celerp.services.journal_accounts import held_fund_ledger, lock_accounts
 
     company = await locked_company(session, company_id)
+    await held_fund_ledger(session, company_id)
     settings = dict(company.settings or {})
     current = role_map(settings)
     accounts = await lock_accounts(session, company_id, {current[r] for r in roles if current.get(r)})
@@ -1648,10 +1649,10 @@ def _debits(state: dict | None, currency: str) -> str:
 async def _locked_lots(session: AsyncSession, company_id, item_ids) -> list[Projection]:
     """The lots ``item_ids`` locked for update in id order, as the database holds them
     now. A lot the company does not hold is refused (404)."""
+    from celerp.services.company_lock import lock_projections
+
     ids = sorted(set(item_ids))
-    rows = list((await session.execute(select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
-        .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars())
+    rows = [r for r in (await lock_projections(session, company_id, ids)).values() if r.entity_type == "item"]
     if len(rows) != len(ids):
         raise _refused(404, "posting.older_stock.no_item", "Item not found.")
     return rows
@@ -1698,30 +1699,91 @@ async def _open_day(session: AsyncSession, company_id) -> str:
     return day
 
 
+async def moved_since_added(session: AsyncSession, company_id, doc_id: str, lots) -> bool:
+    """True when one of ``lots``, to which document ``doc_id`` added stock while it was on
+    hand, stands on another inventory account than it did then: moved since (_move) and
+    not put back. The move carried the document's funds with the value (_value_by_fund)."""
+    for lot in sorted(lots):
+        added = await session.scalar(select(func.min(LedgerEntry.id)).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot,
+            LedgerEntry.event_type == "item.quantity.adjusted",
+            LedgerEntry.metadata_["source_doc"].as_string() == doc_id))
+        if added is None:
+            continue
+        left = await session.scalar(select(LedgerEntry.data["from_account"].as_string()).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot, LedgerEntry.event_type == MOVED,
+            LedgerEntry.id > added).order_by(LedgerEntry.id).limit(1))
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": lot})
+        if left is not None and row is not None and (row.state or {}).get(LOT_ACCOUNT_FIELD) != left:
+            return True
+    return False
+
+
+async def _value_by_fund(session: AsyncSession, company_id, row: Projection, settings: dict) -> dict[str, Decimal]:
+    """What of a lot's value each fund holds, the rest holding no fund: what each line of the
+    documents that added stock to it put there and is still there (line_additions), on the
+    fund the line posted with (_posted_line_funds), and of the landed cost the lot carries,
+    each bill's as the funds hold that bill's landed cost on stock (_landed_on_lots)."""
+    from celerp.services.auto_je import _landed_on_lots, _posted_line_funds, split_on_weights
+    from celerp.services.document_lines import line_additions
+
+    currency = books_currency(settings)
+    held: dict[str, Decimal] = {}
+
+    def add(fund: str | None, amount) -> None:
+        if fund:
+            held[fund] = money_total((held.get(fund, Decimal("0")), round_money(amount, currency)))
+
+    docs = (await session.execute(select(LedgerEntry.metadata_["source_doc"].as_string()).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == row.entity_id,
+        LedgerEntry.event_type == "item.quantity.adjusted").distinct())).scalars()
+    for doc_id in sorted(d for d in docs if d):
+        doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+        by_line = line_additions(doc.state or {}).get(row.entity_id) if doc else None
+        if by_line:
+            funds = await _posted_line_funds(session, company_id, doc_id)
+            for index, (_, cost) in by_line.items():
+                add(funds.get(index + 1) if index is not None else None, cost)
+    by_bill: dict[str, Decimal] = {}
+    for pool, amount in ((row.state or {}).get("landed_costs") or {}).items():
+        bill = pool.partition("::")[0]
+        by_bill[bill] = money_total((by_bill.get(bill, Decimal("0")), amount))
+    for bill, amount in sorted(by_bill.items()):
+        on = await _landed_on_lots(session, company_id, bill, settings)
+        for fund, part in split_on_weights(on, amount, currency):
+            add(fund, part)
+    return held
+
+
 async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection, str, str]], move_id: str,
                 actor_id, day: str, undo_of: str | None = None, request: str | None = None) -> str:
     """Move each lot (row, from account, to account) and its value: one event per lot
     and one entry, dated ``day``, debiting each account by what arrives and crediting
-    each by what leaves. ``request`` (_request_id) is kept on each event. Returns the
+    each by what leaves, fund by fund as the lots hold their value (_value_by_fund), so
+    each fund's part moves with the goods. ``request`` (_request_id) is kept on each event. Returns the
     value moved as an answer sends it (money_text in the books currency)."""
     from celerp.events.engine import emit_event
     from celerp.services.auto_je import _emit_auto_posted_je, _lot_line
 
     settings = await current_settings(session, company_id)
     currency = books_currency(settings)
-    net: dict[str, Decimal] = {}
+    net: dict[tuple[str, str | None], Decimal] = {}
     total = Decimal("0")
     for row, old, new in moves:
         value = booked_value(row, currency)
+        funded = await _value_by_fund(session, company_id, row, settings)
+        for fund, part in [*funded.items(), (None, money_net(value, money_total(funded.values())))]:
+            net[new, fund] = net.get((new, fund), Decimal("0")) + part
+            net[old, fund] = net.get((old, fund), Decimal("0")) - part
         await emit_event(session, company_id=company_id, entity_id=row.entity_id, entity_type="item",
                          event_type=MOVED, data={LOT_ACCOUNT_FIELD: new, "from_account": old}, actor_id=actor_id,
                          location_id=None, source="system", idempotency_key=f"lot-move:{move_id}:{row.entity_id}",
                          metadata_={"move": move_id, **({"undo_of": undo_of} if undo_of else {}),
                                     **({"request": request} if request else {})})
-        net[new], net[old] = net.get(new, Decimal("0")) + value, net.get(old, Decimal("0")) - value
         total = money_total((total, value))
-    lines = ([_lot_line(settings, c, debit=v) for c, v in sorted(net.items()) if v > 0]
-             + [_lot_line(settings, c, credit=-v) for c, v in sorted(net.items()) if v < 0])
+    cells = sorted(net.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))
+    lines = [{**_lot_line(settings, code, **({"debit": v} if v > 0 else {"credit": -v})),
+              **({"fund_id": fund} if fund else {})} for (code, fund), v in cells if v]
     if lines:
         await _emit_auto_posted_je(
             session, company_id=company_id, user_id=actor_id, je_id=_move_je(move_id), record_id=None,

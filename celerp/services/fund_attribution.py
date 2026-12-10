@@ -76,7 +76,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp.services.auto_je:void_record_postings": "X",
     "celerp.services.auto_je:repost_record_postings": "V",
     "celerp.services.auto_je:void_landed_capitalisation": "V",
-    "celerp.services.lot_origin:_move": "U-stock",
+    "celerp.services.lot_origin:_move": "B",
     "celerp.services.lot_origin:_normalize": "U-stock",
     "celerp.services.lot_origin:_place": "U-stock",
     "celerp.services.lot_origin:book_lot_value": "U-stock",
@@ -254,7 +254,8 @@ SETTLED = "a payment's split by fund: Change fund refuses a document a payment o
 NOTE_LINES = "a linked note's lines, copied when the note is made: the note keeps its own funds"
 READ = "reads the posted lines, or a record's history, to show or choose from them; stores nothing"
 DRAFT = "a draft line's starting fund, the user's to change; finalizing checks it against its source (rule P)"
-FUND_COPY_REASONS = frozenset({JOURNAL_LINE, OWN_CHOICE, STANDING, SETTLED, NOTE_LINES, READ, DRAFT})
+MOVED_STOCK = "a moved lot's value by fund: Change fund refuses a document whose stock stands moved to another account"
+FUND_COPY_REASONS = frozenset({JOURNAL_LINE, OWN_CHOICE, STANDING, SETTLED, MOVED_STOCK, NOTE_LINES, READ, DRAFT})
 _ASSETS = DEPENDENT + "celerp_fixed_assets.fundchange:dependents"
 _SCHEDULES = DEPENDENT + "celerp_accounting.recognition:dependents"
 
@@ -266,6 +267,7 @@ FUND_COPIES: dict[str, str] = {
     "celerp.services.auto_je:create_for_doc_payment": SETTLED,
     "celerp.services.journal_accounts:fund_legs": JOURNAL_LINE,
     "celerp.services.journal_accounts:split_lines_by_fund": JOURNAL_LINE,
+    "celerp.services.lot_origin:_move": MOVED_STOCK,
     "celerp.services.peer_lines:posted_line_funds": NOTE_LINES,
     "celerp.services.peer_lines:require_fund_choices": OWN_CHOICE,
     "celerp.services.recognition:schedule_records": _SCHEDULES,

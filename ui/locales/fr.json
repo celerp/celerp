@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Modifier le fonds est réservé aux enregistrements provenant de l'extérieur. Annulez le document ou contrepassez l'écriture du journal.",
   "posting.fund.change_not_posted": "Cet enregistrement n'est pas encore comptabilisé. Choisissez son fonds avant la comptabilisation.",
   "posting.fund.change_settled": "Un paiement ou un avoir a été enregistré sur ce document. Annulez-le, changez le fonds, puis enregistrez-le à nouveau.",
+  "posting.fund.change_stock_moved": "Le stock entré par {document} a depuis été déplacé vers un autre compte de stock. Annulez ce déplacement dans Stock initial, changez le fonds, puis déplacez à nouveau le stock.",
   "posting.fund.change_opening_held": "Les soldes d'ouverture contiennent {document} : contrepassez son solde initial et saisissez-le à nouveau avec le fonds.",
   "posting.fund.change_backing": "La levée de restriction {release} s'appuie sur cette écriture : contrepassez d'abord la levée.",
   "posting.fund.change_needs_reallocation": "Le transfert de sommes de {fund} vers {to} exige l'autorisation Réaffecter des fonds soumis à restrictions et un objet identique pour les deux fonds.",

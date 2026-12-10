@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Cambiar fondo solo sirve para registros procedentes del exterior. Anule el documento o revierta el asiento del diario.",
   "posting.fund.change_not_posted": "Este registro todavía no se ha contabilizado. Seleccione su fondo antes de contabilizarlo.",
   "posting.fund.change_settled": "Hay un pago o una nota registrados contra este documento. Anúlelos, cambie el fondo y vuelva a registrarlos.",
+  "posting.fund.change_stock_moved": "Las existencias que ingresó {document} se han movido después a otra cuenta de inventario. Deshaga ese movimiento en Existencias iniciales, cambie el fondo y vuelva a mover las existencias.",
   "posting.fund.change_opening_held": "Los saldos de apertura incluyen {document}: revierta su saldo inicial y regístrelo otra vez con el fondo.",
   "posting.fund.change_backing": "La liberación {release} está respaldada por este asiento: revierta primero la liberación.",
   "posting.fund.change_needs_reallocation": "Mover dinero de {fund} a {to} requiere el permiso Reasignar fondos restringidos y que ambos fondos tengan la misma finalidad.",

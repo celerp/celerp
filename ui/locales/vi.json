@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Đổi quỹ chỉ dành cho bản ghi từ bên ngoài. Hãy hủy chứng từ hoặc đảo bút toán nhật ký.",
   "posting.fund.change_not_posted": "Bản ghi này chưa được ghi sổ. Hãy chọn quỹ trước khi ghi sổ.",
   "posting.fund.change_settled": "Đã ghi nhận thanh toán hoặc giấy điều chỉnh cho chứng từ này. Hãy hủy, đổi quỹ rồi ghi nhận lại.",
+  "posting.fund.change_stock_moved": "Hàng tồn kho do {document} nhập vào đã được chuyển sang tài khoản hàng tồn kho khác. Hãy hoàn tác lần chuyển đó trong Tồn kho đầu kỳ, đổi quỹ, rồi chuyển hàng lại.",
   "posting.fund.change_opening_held": "Số dư đầu kỳ có {document}: hãy đảo số dư đầu kỳ của chứng từ rồi nhập lại cùng quỹ.",
   "posting.fund.change_backing": "Lần giải phóng {release} dựa trên bút toán này: hãy đảo lần giải phóng trước.",
   "posting.fund.change_needs_reallocation": "Chuyển tiền từ {fund} sang {to} yêu cầu quyền Phân bổ lại quỹ bị hạn chế và cả hai quỹ phải có cùng mục đích.",

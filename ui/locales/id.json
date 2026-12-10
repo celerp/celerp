@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Ubah dana hanya untuk catatan yang berasal dari luar. Gunakan pembatalan dokumen atau pembalikan jurnal.",
   "posting.fund.change_not_posted": "Catatan ini belum dibukukan. Pilih dana sebelum membukukannya.",
   "posting.fund.change_settled": "Sudah ada pembayaran atau nota yang dicatat terhadap dokumen ini. Batalkan, ubah dana, lalu catat kembali.",
+  "posting.fund.change_stock_moved": "Stok yang dibawa masuk oleh {document} telah dipindahkan ke akun persediaan lain. Batalkan pemindahan itu di Persediaan Awal, ubah dana, lalu pindahkan stok lagi.",
   "posting.fund.change_opening_held": "Saldo awal memuat {document}: balikkan saldo awalnya dan masukkan kembali dengan dana.",
   "posting.fund.change_backing": "Pelepasan {release} didukung oleh jurnal ini: balikkan pelepasan terlebih dahulu.",
   "posting.fund.change_needs_reallocation": "Memindahkan uang dari {fund} ke {to} memerlukan izin Realokasi dana terikat dan tujuan yang sama untuk kedua dana.",

@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "「基金を変更」は外部由来のレコード専用です。それ以外は書類の無効化または仕訳の逆仕訳を使用してください。",
   "posting.fund.change_not_posted": "このレコードはまだ計上されていません。計上前に基金を選択してください。",
   "posting.fund.change_settled": "この書類には支払または調整通知が記録されています。それを無効化して基金を変更し、再度記録してください。",
+  "posting.fund.change_stock_moved": "{document} で入庫した在庫は、その後別の在庫勘定に移動されています。「期首在庫」でその移動を元に戻し、基金を変更してから、在庫をもう一度移動してください。",
   "posting.fund.change_opening_held": "期首残高に {document} が含まれています。その期首残高を逆仕訳で取り消し、基金を設定して再入力してください。",
   "posting.fund.change_backing": "制限解除 {release} はこの仕訳を根拠にしています。先に制限解除を逆仕訳してください。",
   "posting.fund.change_needs_reallocation": "{fund} から {to} への資金移動には「使途制限付き基金の再配分」権限が必要で、両基金の目的が一致する必要があります。",

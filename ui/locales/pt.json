@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Alterar fundo serve apenas para registros recebidos de fora. Use a anulação do documento ou o estorno do lançamento contábil.",
   "posting.fund.change_not_posted": "Este registro ainda não foi contabilizado. Escolha seu fundo antes de contabilizá-lo.",
   "posting.fund.change_settled": "Há um pagamento ou uma nota registrado contra este documento. Anule-o, altere o fundo e registre-o novamente.",
+  "posting.fund.change_stock_moved": "O estoque que {document} trouxe foi movido depois para outra conta de estoque. Desfaça essa movimentação em Estoque inicial, altere o fundo e mova o estoque novamente.",
   "posting.fund.change_opening_held": "Os saldos de abertura incluem {document}: estorne o saldo inicial e lance-o novamente com o fundo.",
   "posting.fund.change_backing": "A liberação {release} é respaldada por este lançamento: estorne primeiro a liberação.",
   "posting.fund.change_needs_reallocation": "Mover dinheiro de {fund} para {to} requer a permissão Realocar fundos restritos e a mesma finalidade nos dois fundos.",

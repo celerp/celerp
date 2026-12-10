@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Fonds ändern gilt nur für Datensätze von außen. Verwenden Sie die Dokumentstornierung oder die Gegenbuchung im Journal.",
   "posting.fund.change_not_posted": "Dieser Datensatz ist noch nicht gebucht. Wählen Sie seinen Fonds vor der Buchung aus.",
   "posting.fund.change_settled": "Eine Zahlung oder Gutschrift wurde diesem Dokument zugeordnet. Stornieren Sie sie, ändern Sie den Fonds und erfassen Sie sie erneut.",
+  "posting.fund.change_stock_moved": "Bestand, den {document} eingebracht hat, wurde seitdem auf ein anderes Bestandskonto verschoben. Machen Sie diese Verschiebung unter Anfangsbestand rückgängig, ändern Sie den Fonds und verschieben Sie den Bestand dann erneut.",
   "posting.fund.change_opening_held": "Die Eröffnungssalden enthalten {document}: Machen Sie diesen Eröffnungssaldo rückgängig und erfassen Sie ihn erneut mit Fonds.",
   "posting.fund.change_backing": "Die Freigabe {release} stützt sich auf diese Buchung: Machen Sie zuerst die Freigabe rückgängig.",
   "posting.fund.change_needs_reallocation": "Das Verschieben von Geld aus {fund} nach {to} erfordert die Berechtigung Zweckgebundene Fonds umverteilen und denselben Zweck beider Fonds.",

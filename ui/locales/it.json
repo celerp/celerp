@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Cambia fondo è disponibile solo per record provenienti dall'esterno. Usa l'annullamento del documento o lo storno della registrazione contabile.",
   "posting.fund.change_not_posted": "Questo record non è ancora contabilizzato. Scegli il fondo prima di contabilizzarlo.",
   "posting.fund.change_settled": "A questo documento è associato un pagamento o una nota. Annullalo, cambia il fondo e registralo di nuovo.",
+  "posting.fund.change_stock_moved": "Le scorte entrate con {document} sono state poi spostate su un altro conto di magazzino. Annulla lo spostamento in Giacenze iniziali, cambia il fondo e sposta di nuovo le scorte.",
   "posting.fund.change_opening_held": "I saldi iniziali includono {document}: storna il saldo iniziale e inseriscilo nuovamente con il fondo.",
   "posting.fund.change_backing": "Lo svincolo {release} è giustificato da questa registrazione: storna prima lo svincolo.",
   "posting.fund.change_needs_reallocation": "Lo spostamento di denaro da {fund} a {to} richiede il permesso Riassegna fondi vincolati e la stessa finalità per entrambi i fondi.",

@@ -206,3 +206,72 @@ async def test_shipping_on_a_purchase_keeps_each_lines_fund_into_stock_and_back_
         assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110", "6970") == {
         ("6970", "U1"): 4.94, ("6970", None): 2.06, ("2110", "U1"): -4.94, ("2110", None): -2.06}
+
+
+async def test_a_lot_move_undone_puts_each_funds_value_back(client, session, auth):
+    """Undoing the move of a lot that holds 70 on a named unrestricted fund and 100 on no fund
+    leaves each account holding in each fund what it held before the move."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]}])
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    before = await _held_by_fund(session, auth, f, "1130-OB", "1131")
+    assert before == {("1130-OB", "U1"): 70.0, ("1130-OB", None): 100.0}
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    move = r.json()["result"]["move_id"]
+    r = await client.post(f"/accounting/older-stock/moves/{move}/undo", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1131") == before
+
+
+async def test_change_fund_waits_for_moved_stock_to_be_put_back(client, session, auth):
+    """A purchase order from outside adds 50 on a named unrestricted fund to a lot that held 100
+    on no fund, and the lot is moved to another stock account. Change fund is refused, changing
+    nothing, while the stock stands moved; once the move is undone it moves the 50 to the fund chosen."""
+    from test_change_fund import _change_doc, _key
+    from test_credit_note_settlement_owned import _post
+    import uuid
+
+    from test_imported_document_cutover import _receive, _snapshot
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_outside_lines import _choose
+    from test_posting_roles_lots import _new_inventory_account
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    po = f"doc:{uuid.uuid4()}"
+    r = await client.post("/docs/import", headers=auth["headers"], json={
+        "entity_id": po, "event_type": "doc.created", "source": "test", "idempotency_key": uuid.uuid4().hex,
+        "data": {**_snapshot(lot, "purchase_order", 5, 0), "status": "sent"}})
+    assert r.status_code == 200, r.text
+    assert (await _choose(client, auth, po, document=f["U1"])).status_code == 200
+    r = await _post(client, auth, f"/docs/{po}/receive", **_receive(5, lot))
+    assert r.status_code == 200, r.text
+    r = await _post(client, auth, f"/docs/{po}/finalize")
+    assert r.status_code == 200, r.text
+    before = await _held_by_fund(session, auth, f, "1130-OB", "1131")
+    assert set(before) == {("1130-OB", "U1"), ("1130-OB", None)}
+    added = before["1130-OB", "U1"]
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    move = r.json()["result"]["move_id"]
+    moved = await _held_by_fund(session, auth, f, "1130-OB", "1131")
+    assert moved == {("1131", "U1"): added, ("1131", None): 100.0}
+    r = await _change_doc(client, session, auth, po, document=f["U2"])
+    assert r.status_code == 422 and _key(r) == "posting.fund.change_stock_moved", r.text
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1131") == moved
+    r = await client.post(f"/accounting/older-stock/moves/{move}/undo", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    r = await _change_doc(client, session, auth, po, document=f["U2"])
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1131") == {("1130-OB", "U2"): added, ("1130-OB", None): 100.0}

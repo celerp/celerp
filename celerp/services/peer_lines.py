@@ -793,8 +793,9 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
     from celerp.events.engine import _check_period_lock, emit_event, keyed_event, request_fingerprint
     from celerp.models.company import Company
     from celerp.models.projections import Projection
-    from celerp.services import auto_je, doc_posting_dependents
+    from celerp.services import auto_je, doc_posting_dependents, lot_origin
     from celerp.services.company_lock import lock_fund_ledger, lock_projections
+    from celerp.services.document_lines import line_additions
     from celerp.services.je_keys import je_void_data
     from celerp.services.journal_accounts import fund_change_action, funds_by_id, funds_enabled
     from celerp.services.permissions import locked_authority
@@ -848,6 +849,8 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
         name = str(state.get("ref_id") or record_id)
         if await auto_je.imported_carriage(session, company_id, record_id):
             raise refused(422, "posting.fund.change_opening_held", document=name)
+        if await lot_origin.moved_since_added(session, company_id, record_id, line_additions(state)):
+            raise refused(422, "posting.fund.change_stock_moved", document=name)
         prefix = f"je:auto:{record_id}:"
         dates = list((await session.scalars(select(Projection.state["ts"].as_string()).where(
             Projection.company_id == company_id,

@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "«ፈንድ ቀይር» ከውጭ ለመጡ መዝገቦች ብቻ ነው። ለሌሎች ሰነዱን ያስሰርዙ ወይም የዕለታዊ መዝገቡን ይቀልብሱ።",
   "posting.fund.change_not_posted": "ይህ መዝገብ እስካሁን አልተመዘገበም። ከመመዝገቡ በፊት ፈንዱን ይምረጡ።",
   "posting.fund.change_settled": "በዚህ ሰነድ ላይ ክፍያ ወይም ማስታወሻ ተመዝግቧል። ያንን ያስሰርዙ፣ ፈንዱን ይቀይሩ እና እንደገና ይመዝግቡ።",
+  "posting.fund.change_stock_moved": "{document} ያስገባው ክምችት ከዚያ በኋላ ወደ ሌላ የክምችት ሒሳብ ተዛውሯል። ያንን ዝውውር በ«የመጀመሪያ ክምችት» ሥር ይቀልብሱ፣ ፈንዱን ይቀይሩ፣ ከዚያም ክምችቱን እንደገና ያዛውሩ።",
   "posting.fund.change_opening_held": "የመክፈቻ ቀሪዎች {document} ይዘዋል፤ የመክፈቻ ቀሪውን ይቀልብሱና ከፈንድ ጋር እንደገና ያስገቡ።",
   "posting.fund.change_backing": "የገደብ መልቀቅ {release} በዚህ ምዝገባ ተደግፏል፤ መጀመሪያ መልቀቁን ይቀልብሱ።",
   "posting.fund.change_needs_reallocation": "ገንዘብን ከ{fund} ወደ {to} ለማንቀሳቀስ «የተገደቡ ፈንዶችን እንደገና መመደብ» ፈቃድና በሁለቱ ፈንዶች ተመሳሳይ ዓላማ ያስፈልጋል።",

@@ -7683,6 +7683,7 @@
   "posting.fund.change_not_outside": "Change fund is only for records that came from outside. Use the document void or the journal reverse.",
   "posting.fund.change_not_posted": "This record has not posted yet. Choose its fund before it posts.",
   "posting.fund.change_settled": "A payment or note is recorded against this document. Void it, change the fund, then record it again.",
+  "posting.fund.change_stock_moved": "Stock that {document} brought in has since been moved to another inventory account. Undo that move under Opening inventory, change the fund, then move the stock again.",
   "posting.fund.change_opening_held": "The opening balances hold {document}: reverse its opening balance and enter it again with the fund.",
   "posting.fund.change_backing": "Release {release} is backed by this entry: reverse the release first.",
   "posting.fund.change_needs_reallocation": "Moving money of {fund} to {to} needs the Reallocate restricted funds permission and the same purpose on both funds.",
