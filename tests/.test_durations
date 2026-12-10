@@ -36965,5 +36965,9 @@
     "tests/test_fund_legs.py::test_a_moved_lot_takes_its_own_lines_shipping_in_its_own_lines_fund": 0.5887605778407305,
     "tests/test_fund_legs.py::test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund": 0.7937541562132537,
     "tests/test_posting_roles_remap_matrix.py::test_landed_cost_the_sales_expensed_comes_back_by_what_each_lot_carried": 1.4792674388736486,
-    "tests/test_revenue_recognition.py::test_a_note_an_earlier_release_voided_is_restored_on_the_plan_without_its_old_credit": 0.5762937590479851
+    "tests/test_revenue_recognition.py::test_a_note_an_earlier_release_voided_is_restored_on_the_plan_without_its_old_credit": 0.5762937590479851,
+    "tests/test_fund_legs.py::test_a_funded_purchase_with_shipping_sold_in_full_leaves_stock_at_zero_and_no_shipping_waiting": 1.4145485358312726,
+    "tests/test_fund_legs.py::test_change_fund_on_one_received_line_moves_all_of_its_shipping_and_none_of_its_neighbours": 0.481665613129735,
+    "tests/test_fund_legs.py::test_change_fund_on_one_returned_line_moves_the_shipping_its_return_left_spent": 0.5588209361303598,
+    "tests/test_landed_cost_lineage.py::test_revert_gives_each_sale_back_the_landed_cost_its_units_carried": 1.0223731889855117
 }
