@@ -44,20 +44,10 @@ def _qbo(tmp_path, monkeypatch):
     import io
     import zipfile
 
-    import openpyxl
-
     from fixtures.qbo_export import build
-    edits = {"Sales by Customer Detail.xlsx": {"C1141": "INV-0001"}, "Journal.xlsx": {"C7986": "INV-0001"}}
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as z:
-        for name, data in build.files().items():
-            if name in edits:
-                book = openpyxl.load_workbook(io.BytesIO(data))
-                for coordinate, value in edits[name].items():
-                    book.active[coordinate] = value
-                saved = io.BytesIO()
-                book.save(saved)
-                data = saved.getvalue()
+        for name, data in build.renumbered("CN-0006", "INV-0001").items():
             z.writestr(name, data)
     return _write(tmp_path, "export.zip", archive.getvalue()), FULL
 

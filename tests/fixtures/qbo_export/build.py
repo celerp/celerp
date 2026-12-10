@@ -261,6 +261,22 @@ def files(books: Books | None = None) -> dict[str, bytes]:
     return out
 
 
+def renumbered(old: str, new: str) -> dict[str, bytes]:
+    """The export set with document `old` carrying the number `new` on its lines and in its
+    journal. The document is found by its number, so the set's rows are free to move."""
+    out = files()
+    for name in ("Sales by Customer Detail.xlsx", "Journal.xlsx"):
+        book = openpyxl.load_workbook(io.BytesIO(out[name]))
+        cells = [c for c in book.active["C"] if c.value == old]
+        assert cells, f"{name} has no document numbered {old}"
+        for cell in cells:
+            cell.value = new
+        saved = io.BytesIO()
+        book.save(saved)
+        out[name] = saved.getvalue()
+    return out
+
+
 def export_zip(books: Books | None = None, *, omit: tuple[str, ...] = (), folder: str = COMPANY) -> bytes:
     """The one zip Settings > Export data downloads: every file above under one folder,
     less the files named in `omit`."""

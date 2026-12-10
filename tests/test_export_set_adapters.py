@@ -460,22 +460,13 @@ def test_a_damaged_workbook_is_named_as_unreadable(tmp_path):
 
 def _qbo_cell(name: str, coordinate: str, value: str) -> list[tuple[str, bytes]]:
     """The QuickBooks Online set with one cell of one workbook set to `value`."""
-    return _qbo_cells({name: {coordinate: value}})
-
-
-def _qbo_cells(edits: dict[str, dict[str, str]]) -> list[tuple[str, bytes]]:
-    """The QuickBooks Online set with cells of one or more workbooks set to new values."""
-    out = []
-    for n, data in _qbo():
-        if n in edits:
-            book = openpyxl.load_workbook(io.BytesIO(data))
-            for coordinate, value in edits[n].items():
-                book.active[coordinate] = value
-            saved = io.BytesIO()
-            book.save(saved)
-            data = saved.getvalue()
-        out.append((n, data))
-    return out
+    files = dict(_qbo())
+    book = openpyxl.load_workbook(io.BytesIO(files[name]))
+    book.active[coordinate] = value
+    saved = io.BytesIO()
+    book.save(saved)
+    files[name] = saved.getvalue()
+    return list(files.items())
 
 
 def _refused(tmp_path, files) -> str:
@@ -526,8 +517,7 @@ def test_quickbooks_online_amounts_are_kept_exact(tmp_path):
 def test_a_number_shared_by_an_invoice_and_a_credit_memo_for_one_customer_is_two_documents(tmp_path):
     """QuickBooks Online lets an invoice and a credit memo share a number for the same customer;
     the transaction type tells them apart, so both are read as their own document."""
-    files = _qbo_cells({"Sales by Customer Detail.xlsx": {"C1141": "INV-0001"},
-                        "Journal.xlsx": {"C7986": "INV-0001"}})
+    files = list(qbo.renumbered("CN-0006", "INV-0001").items())
     manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
     docs = {d.source_external_id: d for d in manifest.bundle.documents if d.source_external_id.startswith("S:INV-0001")}
     assert set(docs) == {"S:INV-0001|invoice", "S:INV-0001|credit_note"}
@@ -555,8 +545,7 @@ def test_one_number_on_invoices_for_two_customers_is_two_documents(tmp_path):
 def test_two_invoices_for_one_customer_sharing_a_number_are_refused(tmp_path):
     """Nothing in a QuickBooks Online export tells two invoices of the same number and customer
     apart, so Celerp refuses rather than merging their lines, payments and journal into one."""
-    files = _qbo_cells({"Sales by Customer Detail.xlsx": {"C30": "INV-0001"},
-                        "Journal.xlsx": {"C114": "INV-0001"}})
+    files = list(qbo.renumbered("INV-0013", "INV-0001").items())
     with pytest.raises(ScanError) as refused:
         _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
     assert str(refused.value) == t("migration.err_source_document_number_repeated", source="QuickBooks Online",
