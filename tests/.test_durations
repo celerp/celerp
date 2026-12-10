@@ -33337,5 +33337,6 @@
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[period_end-period end]": 0.0022648677695542574,
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[period_start-period start]": 0.0022947657853364944,
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[service_period-service period]": 0.002289456780999899,
-    "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[trial_end-trial end]": 0.002833218779414892
+    "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[trial_end-trial end]": 0.002833218779414892,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_the_page_offers_undo_wherever_a_mark_that_counts_exists": 2.272961472859606
 }
