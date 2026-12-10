@@ -88,3 +88,14 @@ async def test_a_saved_layout_never_shows_a_column_the_role_may_not_see(client, 
         html = page.text
     assert 'data-key="cost_price"' not in html and 'data-key="cost_price_total"' not in html
     assert "GATE-1" in html
+
+
+async def test_the_company_profile_carries_no_user_layouts(client, session):
+    """Layouts are each user's own: the company profile any role (and the assistant) reads
+    never lists them, nor the user ids they are kept under."""
+    h = await _admin(client)
+    other = {"Authorization": f"Bearer {await invite_user(client, session, h, 'peek@example.com', 'operator')}"}
+    await client.put("/companies/me/column-layouts/inventory", headers=h, json={"visible": {"sku": False}})
+    me = await client.get("/companies/me", headers=other)
+    assert me.status_code == 200, me.text
+    assert "column_layouts" not in (me.json()["settings"] or {})

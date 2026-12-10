@@ -481,7 +481,9 @@ async def me(
         "id": str(company.id),
         "name": company.name,
         "slug": company.slug,
-        "settings": company.settings,
+        # Each user's list layouts stay out: they are read one view at a time by their owner
+        # (GET /companies/me/column-layouts/{view}), never by every role through the profile.
+        "settings": {k: v for k, v in (company.settings or {}).items() if k != COLUMN_LAYOUTS},
         "current_role": role,
     }
 
