@@ -2036,9 +2036,10 @@ def test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted
     with every such account equal to Xero's: a gain Xero booked against a bank account, or a
     prepayment the read missed that a revaluation of exactly its amount hides. The records cannot
     tell the two apart, so the day is neither refused naming an account that ties, nor adjusted
-    with the prepayment gone unseen: no account is adjusted that day or on a later one whose trial
-    balance still carries the gain, the coverage names each day's gains account with its amount,
-    and the verification fails for each day with a check the person may accept on review."""
+    with the prepayment gone unseen: no account is adjusted that day, and no later day adjusts the
+    gain its trial balance still carries. The coverage names the gains account with its amount
+    once, on the day it arose, and the verification fails for that day with a check the person
+    may accept on review."""
     from celerp.importers.adapters.base import MigrationDecisions
     from celerp.importers.adapters.exports.adapter import XeroAdapter
     from celerp.importers.adapters.exports.book import UNEXPLAINED_DAY
@@ -2055,25 +2056,23 @@ def test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted
     artifacts = _artifacts(tmp_path, payload)
     book = read_xero(artifacts)
     days = [day for day in sorted(book.trial_balances) if day >= on]
-    assert len(days) > 1 and book.unexplained == {day: {"499": gain} for day in days}
+    assert len(days) > 1 and book.unexplained == {on: {"499": gain}}
     assert not set(days) & set(_adjustments(book))
     row = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == UNEXPLAINED)
-    assert (row.count, row.coverage_class) == (len(days), CoverageClass.MAPPED_WITH_LOSS)
-    assert row.note == t(UNEXPLAINED_NOTE, lines="; ".join(
-        f"{day.isoformat()}: 499 {book.accounts['499'].name} {gain}" for day in days))
+    assert (row.count, row.coverage_class) == (1, CoverageClass.MAPPED_WITH_LOSS)
+    assert row.note == t(UNEXPLAINED_NOTE, lines=f"{on.isoformat()}: 499 {book.accounts['499'].name} {gain}")
     assert row.note != UNEXPLAINED_NOTE and "Accounts Receivable" not in row.note and "Accounts Payable" not in row.note
     expected = XeroAdapter().source_expectations(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-    for day in days:
-        key = f"{UNEXPLAINED_DAY} {day.isoformat()}"
-        assert key in expected.unread
-        failed = _unread_row(key, expected.unread[key])
-        assert failed["result"] == "fail" and _reviewable(failed)
+    assert [key for key in expected.unread if key.startswith(UNEXPLAINED_DAY)] == [f"{UNEXPLAINED_DAY} {on.isoformat()}"]
+    failed = _unread_row(*next((key, count) for key, count in expected.unread.items() if key.startswith(UNEXPLAINED_DAY)))
+    assert failed["result"] == "fail" and _reviewable(failed)
 
 
-def test_xero_currency_gain_no_record_explains_keeps_the_refund_xero_did_not_share_for_the_next_day(tmp_path, books):
+def test_xero_currency_gain_no_record_explains_leaves_the_days_refund_for_review_with_it(tmp_path, books):
     """The day left for review adjusts nothing, so what the refund of an overpayment Xero would
-    not share moves on the receivable account is still the refund's on the next trial balance
-    day: that day is left for review like the first, never refused as a record the read missed."""
+    not share moves on the receivable account stays a difference of that day: every later trial
+    balance day, which still carries it, is neither refused as a record the read missed nor
+    named as a second gain, and adjusts neither the receivable nor the gains account for it."""
     from celerp.importers.adapters.exports.xero import read_xero
     payload, over = _refunded_overpayment(books)
     on = min(day for day in build.YEAR_ENDS if day >= over.on + timedelta(days=5))
@@ -2085,8 +2084,71 @@ def test_xero_currency_gain_no_record_explains_keeps_the_refund_xero_did_not_sha
     payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
     payload["unreadable"] = ["Overpayments"]
     book = read_xero(_artifacts(tmp_path, payload))
-    later = min(day for day in book.trial_balances if day > on)
-    assert {on, later} <= set(book.unexplained) and not {on, later} & set(_adjustments(book))
+    adjustments = _adjustments(book)
+    assert set(book.unexplained) == {on} and on not in adjustments
+    assert any(day > on for day in book.trial_balances)
+    assert not [(day, line) for day, lines in adjustments.items() if day > on
+                for line in lines if line[0] in ("610", "499")]
+
+
+def _revalued(books: build.Books, on: date) -> list[tuple[str, Decimal]]:
+    """A revaluation of the customers' foreign balances on *on*, and the adjustment that carries it."""
+    gain = Decimal("12.40")
+    books.post(on, "Currency Revaluation", [build.Posting("610", gain, "Unrealised currency gain"),
+                                            build.Posting("499", -gain, "Unrealised currency gain")])
+    return [("499", -gain), ("610", gain)]
+
+
+@pytest.mark.parametrize("later", ["revaluation", "nothing"])
+def test_xero_currency_gain_no_record_explains_is_kept_out_of_every_later_day(tmp_path, later):
+    """A trial balance is cumulative, so a gain left for review at one year end is still in every
+    later one. It is named once, on the day it arose, and each later day is judged and adjusted on
+    what that day adds: a revaluation of the customers' balances at the next year end is adjusted
+    exactly as in the same books without the gain, never refused as a record the read missed."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import UNEXPLAINED, read_xero
+    earlier, on = build.YEAR_ENDS[-2], build.YEAR_ENDS[-1]
+    plain, books = build.simulate(transfers=False), build.simulate(transfers=False)
+    gain = _gain_against_bank(books, earlier)
+    revaluation = [_revalued(each, on) for each in (plain, books)][0] if later == "revaluation" else None
+    without = _adjustments(read_xero(_artifacts(tmp_path, build.snapshot(plain), "plain.json")))
+    artifacts = _artifacts(tmp_path, build.snapshot(books))
+    book = read_xero(artifacts)
+    assert book.unexplained == {earlier: {"499": gain}}
+    assert earlier not in _adjustments(book)
+    assert {day: lines for day, lines in _adjustments(book).items() if day > earlier} == \
+        {day: lines for day, lines in without.items() if day > earlier}
+    assert _adjustments(book).get(on) == revaluation
+    row = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == UNEXPLAINED)
+    assert row.count == 1 and row.note.count(str(gain)) == 1 and on.isoformat() not in row.note
+
+
+def test_xero_revaluation_is_adjusted_on_the_day_of_a_currency_gain_no_record_explains(tmp_path):
+    """A year end that revalues the customers' balances and also carries a gain no record
+    explains: the revaluation moves the receivable account by less than the gains lines carry,
+    so it is adjusted against them as it is alone, and what the gains lines carry beyond it is
+    left for review with every other difference of the day. The read is not refused."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate(transfers=False)
+    on = build.YEAR_ENDS[-1]
+    gain = _gain_against_bank(books, on)
+    revaluation = _revalued(books, on)
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert book.unexplained == {on: {"499": gain}}
+    assert _adjustments(book).get(on) == revaluation
+    assert not any(day > on for day in _adjustments(book))
+
+
+def test_xero_record_missed_after_a_currency_gain_no_record_explains_is_still_refused(tmp_path):
+    """The gain left for review at an earlier year end excuses nothing later: a customer's
+    prepayment the read missed before the next year end is refused naming the receivable account
+    and what the records read come to there, which differ from Xero's by the prepayment alone."""
+    amount = Decimal("55.55")
+    books = build.simulate(transfers=False)
+    _gain_against_bank(books, build.YEAR_ENDS[-2])
+    on = build.YEAR_ENDS[-1]
+    refused = _refused(tmp_path, _prepayments_missed(books, on, amount, True))
+    assert _control_difference(refused, on, "610 Accounts Receivable") == -amount, refused
 
 
 @pytest.mark.parametrize("beside", ["bank-revaluation", "payables-revalued-the-other-way"])
@@ -3615,19 +3677,22 @@ async def test_a_currency_gain_no_record_explains_imports_and_finishes_once_revi
                                                                                     tmp_path):
     """Books whose trial balance carries a currency gain Xero booked against a bank account, on a
     day a customer account holds a foreign balance: the import is not refused. It stops ready to
-    finish with one failed history check per day that carries the gain, each one the person may
-    accept, nothing is adjusted to hide the gain (the bank and gains accounts alone differ from
-    Xero's, on those days), and the import finishes once they have reviewed the differences."""
+    finish with one failed history check, for the day the gain arose, which the person may accept.
+    Nothing is adjusted to hide the gain: the bank and gains accounts alone differ from Xero's,
+    on that day and on every later one, while the revaluation of the customers' balances at the
+    next year end is adjusted, so the receivable account equals Xero's throughout. The import
+    finishes once they have reviewed the differences."""
     from celerp.importers.adapters.exports.book import UNEXPLAINED_DAY
     from celerp.services import migrations
     books = build.simulate(transfers=False)
-    on = build.YEAR_ENDS[-1]
+    on = build.YEAR_ENDS[-2]
     _gain_against_bank(books, on)
+    _revalued(books, build.YEAR_ENDS[-1])
     payload = build.snapshot(books)
     carried = [r["params"]["date"] for r in payload["pages"]["Reports/TrialBalance"]
                if r["params"]["date"] >= on.isoformat()]
     run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
-    assert _history_days(run, UNEXPLAINED_DAY) == {day: "fail" for day in carried} and carried
+    assert _history_days(run, UNEXPLAINED_DAY) == {on.isoformat(): "fail"} and len(carried) > 1
     assert run.status == "ready_to_finalize" and migrations.reviewable_differences(run.reconciliation)
     failed = {(r["check"], r["key"]) for r in run.reconciliation["rows"]
               if r["result"] != "pass" and r["check"] != "history_complete"}

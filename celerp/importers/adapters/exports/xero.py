@@ -900,57 +900,62 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, Decim
     out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
     no journal that day: any adjustment then would move that account or plug another, so every
     difference of the day stays in the verification for the person to review. So does a day
-    whose report is no evidence (book.unevidenced), and a day whose currency gains lines no
-    record explains (book.unexplained, _check_controls), which keeps what the refunds left it
-    for the next day adjusted. *gains* are the currency gains accounts and *left* what the
-    refunds left to the trial balance move (_check_controls)."""
+    whose report is no evidence (book.unevidenced). A day whose currency gains lines no record
+    explains (book.unexplained) gets only the journal _check_controls allows it, a revaluation
+    of the customers' and suppliers' balances, and every other difference of that day is held
+    for review: a trial balance is cumulative, so every later one still carries what is held,
+    and each later day is judged and adjusted on what it adds to that, never on it again.
+    *gains* are the currency gains accounts and *left* what the refunds left to the trial
+    balance move (_check_controls)."""
     left = sorted(left)
+    held: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
         if on in book.unstated or on in book.unevidenced:
             continue
-        due: list[tuple[date, str, Decimal]] = []
-        while left and left[0][0] <= on:
-            due.append(left.pop(0))
         explained: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        for _, account, amount in due:
+        while left and left[0][0] <= on:
+            _, account, amount = left.pop(0)
             explained[account] += amount
-        lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
-                 for code in sorted(stated) if stated[code] != running[code]]
+        lines = [GLLine(code, stated[code] - running[code] - held[code], None, ADJUSTMENT)
+                 for code in sorted(stated) if stated[code] - running[code] != held[code]]
         if not lines:
             continue
         if sum((ln.amount for ln in lines), ZERO):
             raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
-        if unexplained := _check_controls(book, on, stated, running, lines, gains, explained):
+        unexplained, adjusted = _check_controls(book, on, stated, running, lines, gains, explained)
+        if unexplained:
             book.unexplained[on] = unexplained
-            left[:0] = due
-            continue
-        for ln in lines:
+            for ln, sign in [(ln, 1) for ln in lines] + [(ln, -1) for ln in adjusted]:
+                held[ln.account] += sign * ln.amount
+        for ln in adjusted:
             running[ln.account] += ln.amount
-        _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)
+        if adjusted:
+            _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, adjusted, reference=ADJUSTMENT)
 
 
 def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: dict[str, Decimal],
-                    lines: list[GLLine], gains: frozenset[str], explained: dict[str, Decimal]) -> dict[str, Decimal]:
+                    lines: list[GLLine], gains: frozenset[str],
+                    explained: dict[str, Decimal]) -> tuple[dict[str, Decimal], list[GLLine]]:
     """Every customer's and supplier's balance ties to Xero's (_check_contacts) and the adjustment
     carries no contact, so what it moves on a receivable or payable account is judged cause by
     cause, never as the account's net: each cause is an amount Xero keeps there but does not list,
     and has its own limit. The refunds of overpayments or prepayments Xero would not share move
     exactly *explained* (_left_refund). A revaluation of foreign balances moves only the accounts
     that hold a foreign balance that day, against a currency gains account (*gains*), so on a day
-    the gains accounts moved, those accounts move beyond the refunds by, in total, exactly what
-    the gains lines carry, whether or not any of them shows a difference: a record the read missed
-    that a revaluation of its own amount hides leaves the gains lines carried by no such account.
-    On any other day they do not move at all, and an account with no foreign balance never does.
-    No bank account takes part: a bank account is revalued against an account of its own, and a
-    record the read missed moves one too. An account that moved beyond its causes holds such a
-    record, one added or changed in Xero while the list was read: the read is refused naming
-    the account and what the records read come to there, so no customer or supplier is left
-    owing less than Xero says, unseen. Gains lines left over while every such account equals
-    Xero's name no account to refuse: a gain Xero booked elsewhere, or a missed record that a
-    revaluation of its own amount hides, and the records cannot tell which. They are returned,
-    by gains account, for the day to be left unadjusted and reviewed (book.unexplained); nothing
-    is returned when every cause is accounted for. With two accounts holding foreign balances,
-    the total is tied to the gains lines and the split between them is not: that needs the
+    the gains accounts moved, those accounts move beyond the refunds by, in total, no more than
+    the gains lines carry against them. On any other day they do not move at all, and an account
+    with no foreign balance never does. No bank account takes part: a bank account is revalued
+    against an account of its own, and a record the read missed moves one too. An account that
+    moved beyond its causes holds such a record, one added or changed in Xero while the list was
+    read: the read is refused naming the account and what the records read come to there, so no
+    customer or supplier is left owing less than Xero says, unseen. Gains lines left over once
+    the accounts' movement is taken from them name no account to refuse: a gain Xero booked
+    elsewhere, or a missed record that a revaluation hides, and the records cannot tell which.
+    Returns what is left over, by gains account, for the person to review (book.unexplained),
+    and the lines the day's journal carries: every line of *lines* when nothing is left over,
+    else only the accounts' movement beyond the refunds against the gains lines that carry it,
+    taken from the gains accounts in order of code. With two accounts holding foreign balances
+    or two gains accounts, the total is tied and the split between them is not: that needs the
     day's rate, which Xero does not state."""
     moved: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for ln in lines:
@@ -959,14 +964,27 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
         moved[account] -= amount
     control = book.controlled("receivable", "payable")
     foreign = {a for a in control if _holds_foreign(book, a, on)} if any(moved[a] for a in gains) else set()
-    left = sum((moved[a] for a in foreign | gains), ZERO) if foreign else ZERO
+    revalued = sum((moved[a] for a in foreign), ZERO)
+    left = revalued + sum((moved[a] for a in gains), ZERO) if foreign else ZERO
     payable = book.controlled("payable")
     for account in sorted(control, key=lambda a: (a in foreign, a)):
-        if moved[account] and (left or account not in foreign):
+        if moved[account] and (account not in foreign or left * revalued > 0):
             side = -1 if account in payable else 1
             raise ScanError(t(CONTROL_BALANCE, date=on.isoformat(), account=book.accounts[account].label,
                               xero=side * stated[account], read=side * running[account]))
-    return {account: moved[account] for account in sorted(gains) if moved[account]} if left else {}
+    if not left:
+        return {}, lines
+    carried = {a: moved[a] for a in sorted(foreign) if moved[a]}
+    unexplained = {}
+    for account in sorted(gains):
+        carries = moved[account] if moved[account] * revalued < 0 else ZERO
+        carries = max(carries, -revalued) if revalued > 0 else min(carries, -revalued)
+        if carries:
+            carried[account] = carries
+            revalued += carries
+        if moved[account] != carries:
+            unexplained[account] = moved[account] - carries
+    return unexplained, [GLLine(account, amount, None, ADJUSTMENT) for account, amount in sorted(carried.items())]
 
 
 def _holds_foreign(book: Book, account: str, on: date) -> bool:
