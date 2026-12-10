@@ -12,7 +12,7 @@ over its service period only when its own flag says so; nothing that existed bef
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -496,34 +496,6 @@ async def test_cancellation_credit_note_reduces_unrecognized_first(client, sessi
     assert all(run["amount"] == 0 for run in await _runs(client, auth) if run["month"] == "2026-03")
 
 
-async def test_restoring_a_voided_credit_note_on_a_scheduled_line_credits_the_schedule_once(
-        client, session, auth, monkeypatch):
-    """The schedule keeps the credit a note recorded at issue through the note's void, so the
-    runs posted while it stands void recognize only what the invoice still sells. Restoring the
-    note puts back the Deferred revenue it took at issue: Deferred revenue ends at zero and the
-    revenue account holds what the invoice sold less the note, with one credit on the schedule."""
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    doc = await _invoice(client, auth, [_service(plan, 900)])
-    [schedule] = await _schedules(session, auth, doc)
-    deferred = schedule["deferred_account"]
-    _freeze(monkeypatch, "2026-02-10")
-    assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    note = await _draft(client, auth, "credit_note",
-                        [_line(plan, "Annual plan", 100, source_line_id=schedule["line_id"])], original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    assert (await _post(client, auth, f"/docs/{note}/void", {"reason": "Issued in error"})).status_code == 200
-    _freeze(monkeypatch, "2026-04-02")
-    for month in ("2026-02", "2026-03"):
-        assert (await _post_month(client, auth, month)).status_code == 200
-    assert (await _post(client, auth, f"/docs/{note}/unvoid", {})).status_code == 200
-    assert await _net(session, auth, deferred, prefix="je:") == 0.0
-    assert await _net(session, auth, "4100", prefix="je:") == -800.0
-    [s] = await _schedules(session, auth, doc)
-    assert [a["note_id"] for a in s["amendments"] if a["kind"] == "credit"] == [note]
-
-
-
 async def _roll(client, auth, date_to: str) -> dict:
     r = await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
                          params={"date_from": "2026-01-01", "date_to": date_to})
@@ -531,96 +503,282 @@ async def _roll(client, auth, date_to: str) -> dict:
     return r.json()
 
 
-async def test_a_voided_credit_note_leaves_the_schedule_holding_what_deferred_revenue_holds(
-        client, session, auth, monkeypatch):
-    """A 900 plan over three months, January recognized, then a 100 credit note on the line in
-    February: the schedule and Deferred revenue both hold 490. Voiding the note takes its
-    entry off the books, so Deferred revenue holds 590 again, and the schedule plans 590 with
-    it. The runs posted while the note stands void recognize all of it: Deferred revenue ends
-    at zero with the 900 the invoice sold on the revenue account."""
+async def _held(client, session, auth, deferred: str, date_to: str = "2026-12-31") -> float:
+    """What the schedules still hold unrecognized, which is what Deferred revenue holds: on the
+    roll-forward through ``date_to`` and, to the end of the year, on the account itself."""
+    roll = await _roll(client, auth, date_to)
+    assert roll["closing"] == roll["liability"], roll
+    if date_to == "2026-12-31":
+        assert -await _net(session, auth, deferred, prefix="je:") == roll["closing"]
+    return roll["closing"]
+
+
+async def _credited_plan(client, session, auth, monkeypatch, amount=100, on="2026-02-10"):
+    """A 900 plan over January to March invoiced on 5 January, then on day ``on`` every month
+    ended is recognized and a note credits ``amount`` on the plan's line: (invoice, schedule,
+    note, item)."""
     _freeze(monkeypatch, "2026-01-05")
     plan = await _deferred_item(client, auth)
     doc = await _invoice(client, auth, [_service(plan, 900)])
+    [schedule] = await _schedules(session, auth, doc)
+    _freeze(monkeypatch, on)
+    if on > "2026-02":
+        assert (await _post_month(client, auth, "2026-01")).status_code == 200
+    note = await _note(client, auth, doc, [_line(plan, "Annual plan", amount, source_line_id=schedule["line_id"])])
+    return doc, schedule, note, plan
+
+
+async def _note(client, auth, doc: str, lines: list[dict]) -> str:
+    note = await _draft(client, auth, "credit_note", lines, original_doc_id=doc)
+    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    return note
+
+
+async def _void(client, auth, note: str):
+    r = await _post(client, auth, f"/docs/{note}/void", {"reason": "Issued in error"})
+    assert r.status_code == 200, r.text
+
+
+async def _unvoid(client, auth, note: str):
+    r = await _post(client, auth, f"/docs/{note}/unvoid", {})
+    assert r.status_code == 200, r.text
+
+
+async def _credits(session, auth, doc: str) -> list[float]:
+    [s] = await _schedules(session, auth, doc)
+    return [a["amount"] for a in s["amendments"] if a["kind"] == "credit"]
+
+
+async def test_restoring_a_voided_credit_note_credits_what_the_schedule_plans_then(client, session, auth, monkeypatch):
+    """A note takes 100 off the plan, is voided, and both months left are recognized while it
+    stands void: all 590 goes to revenue. Restoring it then finds nothing planned, so its 100
+    comes off the revenue account. The schedule holds what Deferred revenue holds at every step,
+    and the runs posted are the ones still standing."""
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    assert await _held(client, session, auth, deferred) == 490.0
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 590.0
+    _freeze(monkeypatch, "2026-04-02")
+    for month, left in (("2026-02", 310.0), ("2026-03", 0.0)):
+        assert (await _post_month(client, auth, month)).status_code == 200
+        assert await _held(client, session, auth, deferred) == left
+    runs = sorted(e["id"] for e in await _run_entries(session, auth) if e["status"] == "posted")
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -800.0
+    assert await _credits(session, auth, doc) == [100.0, -100.0, 0.0]
+    assert sorted(e["id"] for e in await _run_entries(session, auth) if e["status"] == "posted") == runs
+    for day in ("2026-01-31", "2026-02-09", "2026-02-10", "2026-02-28", "2026-03-31"):
+        await _held(client, session, auth, deferred, day)
+
+
+async def test_a_note_voided_after_its_months_were_recognized_plans_its_credit_on_the_next_open_day(
+        client, session, auth, monkeypatch):
+    """The plan's months are all recognized with the note standing, then the note is voided:
+    the 100 it took is owed again and the service has ended, so it is planned on the first day
+    no run covers and April's run recognizes it. Restoring the note before that run takes it
+    off Deferred revenue again."""
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    _freeze(monkeypatch, "2026-04-02")
+    for month in ("2026-02", "2026-03"):
+        assert (await _post_month(client, auth, month)).status_code == 200
+    assert await _held(client, session, auth, deferred) == 0.0
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 100.0
+    [s] = await _schedules(session, auth, doc)
+    assert s["segments"][-1] == {"start": "2026-04-01", "end": "2026-04-01", "amount": 100.0}
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+    await _void(client, auth, note)
+    _freeze(monkeypatch, "2026-05-02")
+    assert (await _post_month(client, auth, "2026-04")).status_code == 200
+    assert await _held(client, session, auth, deferred) == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -900.0
+
+
+async def test_a_note_issued_while_another_stands_void_leaves_the_restored_one_what_is_left(
+        client, session, auth, monkeypatch):
+    """One note is void when a second credits 500 of the 590 still planned. Restoring the first
+    takes the 90 left off Deferred revenue and its other 10 off revenue; voiding the second
+    then plans its 500 again."""
+    doc, schedule, note, plan = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    await _void(client, auth, note)
+    second = await _note(client, auth, doc, [_line(plan, "Annual plan", 500, source_line_id=schedule["line_id"])])
+    assert await _held(client, session, auth, deferred) == 90.0
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -300.0
+    await _void(client, auth, second)
+    assert await _held(client, session, auth, deferred) == 500.0
+    assert await _net(session, auth, "4100", prefix="je:") == -300.0
+
+
+async def test_a_note_taken_back_to_draft_and_issued_again_credits_the_schedule_once(client, session, auth, monkeypatch):
+    """Back to draft gives the plan its 100 again; issuing the note again takes it off once."""
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    r = await _post(client, auth, f"/docs/{note}/revert-to-draft", {})
+    assert r.status_code == 200, r.text
+    assert await _held(client, session, auth, deferred) == 590.0
+    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
+    assert await _held(client, session, auth, deferred) == 490.0
+    assert await _credits(session, auth, doc) == [100.0, -100.0, 100.0]
+
+
+async def test_a_plan_credited_in_full_keeps_its_period_through_void_and_restore(client, session, auth, monkeypatch):
+    """A note credits the whole plan in its first month: the schedule plans
+    nothing and keeps its period. Voiding the note plans the 900 over the same days again,
+    restoring it plans nothing again, and the months post nothing."""
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch, amount=900, on="2026-01-20")
+    deferred = schedule["deferred_account"]
+    assert await _held(client, session, auth, deferred) == 0.0
+    [s] = await _schedules(session, auth, doc)
+    assert s["segments"] == [{"start": "2026-01-01", "end": "2026-03-31", "amount": 0.0}]
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 900.0
+    [s] = await _schedules(session, auth, doc)
+    assert s["segments"] == [{"start": "2026-01-01", "end": "2026-03-31", "amount": 900.0}]
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == 0.0
+    _freeze(monkeypatch, "2026-04-02")
+    assert all(run["amount"] == 0 for run in await _runs(client, auth))
+
+
+async def test_a_schedule_left_with_no_segment_takes_its_voided_credit_back(client, session, auth, monkeypatch):
+    """A schedule an earlier release credited in full holds no segment. Voiding that note plans
+    its 900 again on the first day of the note's month, and restoring it takes it off again."""
+    from celerp.events.engine import emit_event
+
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch, amount=900, on="2026-01-20")
+    deferred = schedule["deferred_account"]
+    await emit_event(session, company_id=auth["company_id"], entity_id=schedule["id"], entity_type="rev_schedule",
+                     event_type="rev_schedule.amended", actor_id=None, location_id=None, source="test",
+                     idempotency_key=uuid.uuid4().hex, metadata_={},
+                     data={"segments": [], "amendment": {"kind": "amend", "effective": "2026-01-20", "at": "2026-01-20T00:00:00+00:00"}})
+    await session.commit()
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 900.0
+    [s] = await _schedules(session, auth, doc)
+    assert s["segments"] == [{"start": "2026-01-01", "end": "2026-01-01", "amount": 900.0}]
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+
+
+async def test_a_voided_note_on_a_plan_and_a_sale_gives_each_its_part_back(client, session, auth, monkeypatch):
+    """An invoice of a 900 plan and 100 of room hire, January recognized, and an unlinked note
+    of 200: the plan's share comes off Deferred revenue and the room hire's off its account.
+    Voiding the note gives both back, restoring it takes the same parts again."""
+    _freeze(monkeypatch, "2026-01-05")
+    plan = await _deferred_item(client, auth)
+    hire = await _item(client, auth, "Room hire", income_account="4300")
+    doc = await _invoice(client, auth, [_service(plan, 900), _line(hire, "Room hire", 100)])
     [schedule] = await _schedules(session, auth, doc)
     deferred = schedule["deferred_account"]
     _freeze(monkeypatch, "2026-02-10")
     assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    note = await _draft(client, auth, "credit_note",
-                        [_line(plan, "Annual plan", 100, source_line_id=schedule["line_id"])], original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    roll = await _roll(client, auth, "2026-02-28")
-    assert (roll["closing"], roll["liability"]) == (490.0, 490.0)
-    assert (await _post(client, auth, f"/docs/{note}/void", {"reason": "Issued in error"})).status_code == 200
-    assert -await _net(session, auth, deferred, prefix="je:") == 590.0
-    roll = await _roll(client, auth, "2026-02-28")
-    assert (roll["closing"], roll["liability"]) == (590.0, 590.0)
+    note = await _note(client, auth, doc, [_line(None, "Goodwill", 200)])
+    assert await _held(client, session, auth, deferred) == 410.0
+    assert await _net(session, auth, "4300", prefix="je:") == -80.0
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 590.0
+    assert await _net(session, auth, "4300", prefix="je:") == -100.0
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 410.0
+    assert await _net(session, auth, "4300", prefix="je:") == -80.0
+    assert await _net(session, auth, "4100", prefix="je:") == -310.0
+
+
+async def test_a_note_posted_before_notes_recorded_their_spread_is_restored_on_what_is_planned(
+        client, session, auth, monkeypatch):
+    """A note whose entry holds no record of its spread is voided, the plan's last months are
+    recognized, and it is restored: it reads what the schedule plans then, as a note issued
+    today does, never the 100 its first entry took off Deferred revenue."""
+    from sqlalchemy import update
+
+    from celerp.models.ledger import LedgerEntry
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    rows = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == f"je:auto:{note}:fin",
+        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
+    assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
+    for row in rows:
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
+            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
+    await session.commit()
+    await _void(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 590.0
     _freeze(monkeypatch, "2026-04-02")
     for month in ("2026-02", "2026-03"):
         assert (await _post_month(client, auth, month)).status_code == 200
-    assert await _net(session, auth, deferred, prefix="je:") == 0.0
-    assert await _net(session, auth, "4100", prefix="je:") == -900.0
-    roll = await _roll(client, auth, "2026-03-31")
-    assert (roll["closing"], roll["liability"]) == (0.0, 0.0)
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 0.0
+    assert await _net(session, auth, "4100", prefix="je:") == -800.0
 
 
-async def test_unlinked_credit_note_takes_its_share_of_a_scheduled_line(client, session, auth, monkeypatch):
-    """A note linked to no line spreads over the invoice's lines by what each sold: the
-    scheduled line's share comes off Deferred revenue, and the January run left outstanding
-    keeps its own amount."""
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    plain = await _item(client, auth, "Setup")
-    doc = await _invoice(client, auth, [_service(plan, 900), _line(plain, "Setup", 100)])
-    [schedule] = await _schedules(session, auth, doc)
-    _freeze(monkeypatch, "2026-02-10")
-    note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 100)], original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    assert await _net(session, auth, schedule["deferred_account"], prefix="je:") == -810.0
-    assert await _net(session, auth, "4100", prefix="je:") == -90.0
+async def test_a_note_restored_into_a_locked_period_credits_the_schedule_on_the_day_it_posts(
+        client, session, auth, monkeypatch):
+    """February is locked while the note stands void. Restoring it posts its entry on an open
+    day and credits the schedule that day, so the roll-forward reconciles before and after."""
+    doc, schedule, note, _ = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    await _void(client, auth, note)
+    _freeze(monkeypatch, "2026-03-05")
+    assert (await _post_month(client, auth, "2026-02")).status_code == 200
+    r = await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": "2026-02-28"})
+    assert r.status_code == 200, r.text
+    await _unvoid(client, auth, note)
+    assert await _held(client, session, auth, deferred) == 210.0
+    assert await _held(client, session, auth, deferred, "2026-02-28") == 310.0
     [s] = await _schedules(session, auth, doc)
-    assert s["segments"] == [{"start": "2026-01-01", "end": "2026-01-31", "amount": 310.0},
-                             {"start": "2026-02-01", "end": "2026-03-31", "amount": 500.0}]
-    issued = (await session.get(Projection, {"company_id": auth["company_id"], "entity_id": note})).state
-    assert {k: s["amendments"][-1][k] for k in ("kind", "note_id", "amount", "effective")} == {
-        "kind": "credit", "note_id": note, "amount": 90.0, "effective": str(finalized_entry_day(issued))[:10]}
-    assert _by_month(await _runs(client, auth))["2026-01"] == [(0, 310.0, "outstanding")]
+    [copy] = [r for r in (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{note}:%unvoid%")))).scalars()]
+    posted_on = str(copy.state["ts"])[:10]
+    assert posted_on > "2026-02-28" and s["amendments"][-1]["effective"] == posted_on
+    day_before = (date.fromisoformat(posted_on) - timedelta(days=1)).isoformat()
+    assert await _held(client, session, auth, deferred, day_before) == 310.0
+    assert await _held(client, session, auth, deferred, posted_on) == 210.0
 
 
-async def test_recognition_stops_for_void_source(client, session, auth, monkeypatch):
-    """Voiding the invoice plans no further run; the roll-forward lists the schedule under its
-    void source with both posted runs, and reversing them takes Deferred revenue to zero."""
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    doc = await _invoice(client, auth, [_service(plan, 900)])
-    [schedule] = await _schedules(session, auth, doc)
-    _freeze(monkeypatch, "2026-03-02")
-    for month in ("2026-01", "2026-02"):
-        assert (await _post_month(client, auth, month)).status_code == 200
-    assert (await _post(client, auth, f"/docs/{doc}/void", {"reason": "Issued in error"})).status_code == 200
-    _freeze(monkeypatch, "2026-04-02")
-    assert (await _authorize(client, auth["headers"])).status_code == 200
-    await _tick(session, auth, "2026-04-02")
-    r = await _post_month(client, auth, "2026-03")
-    assert r.status_code == 200 and r.json()["runs"] == [], r.text
-    assert len(await _run_entries(session, auth)) == 2
-    roll = (await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
-                             params={"date_from": "2026-01-01", "date_to": "2026-04-30"})).json()
-    [void] = roll["void_source"]
-    assert void["schedule_id"] == schedule["id"] and sorted(r["month"] for r in void["posted"]) == ["2026-01", "2026-02"]
-    for month in ("2026-01", "2026-02"):
-        assert (await _reverse_month(client, auth, month)).status_code == 200
-    assert await _net(session, auth, schedule["deferred_account"], prefix="je:") == 0.0
+async def test_voiding_a_note_again_takes_its_credit_back_once(client, session, auth, monkeypatch):
+    """The void's posting step run a second time finds the note credited nowhere and writes
+    nothing; a second note issued beside the first takes what the first left."""
+    from celerp.services import auto_je
+
+    doc, schedule, note, plan = await _credited_plan(client, session, auth, monkeypatch)
+    deferred = schedule["deferred_account"]
+    second = await _note(client, auth, doc, [_line(plan, "Annual plan", 50, source_line_id=schedule["line_id"])])
+    assert await _held(client, session, auth, deferred) == 440.0
+    await _void(client, auth, note)
+    for _ in range(2):
+        await auto_je.void_for_doc_voided(session, company_id=auth["company_id"], user_id=None, doc_id=note)
+        await session.commit()
+    assert await _held(client, session, auth, deferred) == 540.0
+    assert await _credits(session, auth, doc) == [100.0, 50.0, -100.0]
+    await _void(client, auth, second)
+    assert await _held(client, session, auth, deferred) == 590.0
 
 
-async def test_change_fund_moves_schedule_and_posted_runs(client, session, auth, monkeypatch):
-    """Change fund on an imported invoice with a deferred line: the schedule takes the line's
-    new fund, a run standing posted is voided and posted again on it at its own date, a run
-    posted and reversed stays as it was, and Reverse afterwards reverses the copy."""
-    from decimal import Decimal
-
-    from test_change_fund import _change_doc, _standing
+async def test_change_fund_on_a_credited_plan_keeps_each_fund_reconciled_through_the_note_s_void(
+        client, session, auth, monkeypatch):
+    """An imported invoice of a plan on one fund, January recognized, and a note crediting 100.
+    Change fund on the invoice waits for the note to be voided; with it void the plan moves to
+    the new fund holding its 590, and the note restored takes its 100 off that fund: the
+    schedule holds what Deferred revenue holds, in total and fund by fund, at every step."""
+    from test_change_fund import _change_doc
     from test_fund_movements import _setup
     from test_outside_lines import _issued_import
+
+    async def held() -> float:
+        r = await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
+                             params={"date_from": "2026-01-01", "date_to": "2026-12-31", "by_fund": "true"})
+        assert r.status_code == 200, r.text
+        assert all(b["closing"] == b["liability"] for b in [r.json(), *r.json()["by_fund"].values()]), r.json()
+        return r.json()["closing"]
 
     _freeze(monkeypatch, "2026-01-05")
     f = await _setup(client, auth)
@@ -630,164 +788,19 @@ async def test_change_fund_moves_schedule_and_posted_runs(client, session, auth,
         "records": [_issued_import(doc, [_service(plan, 900)])], "fund_choices": {"records": {doc: f["U1"]}}})
     assert r.status_code == 200 and r.json()["created"] == 1, r.text
     [schedule] = await _schedules(session, auth, doc)
-    assert schedule["fund_id"] == f["U1"]
-    _freeze(monkeypatch, "2026-04-05")
-    assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    assert (await _post_month(client, auth, "2026-02")).status_code == 200
-    assert (await _reverse_month(client, auth, "2026-02")).status_code == 200
-
-    r = await _change_doc(client, session, auth, doc, document=f["U2"])
-    assert r.status_code == 200, r.text
-    [schedule] = await _schedules(session, auth, doc)
-    assert schedule["fund_id"] == f["U2"]
-    assert await _standing(session, auth, "je:auto:rev:") == {
-        (f["U2"], schedule["deferred_account"]): Decimal("310.00"), (f["U2"], "4100"): Decimal("-310.00")}
-    copy = next(e for e in await _run_entries(session, auth) if ":2026-01:1:fund:" in e["id"])
-    assert copy["status"] == "posted" and str(copy["ts"])[:10] == "2026-01-31"
-    assert _by_month(await _runs(client, auth)) == {
-        "2026-01": [(0, 310.0, "posted")], "2026-02": [(0, 280.0, "outstanding")], "2026-03": [(0, 310.0, "outstanding")]}
-    roll = (await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
-                             params={"date_from": "2026-01-01", "date_to": "2026-03-31"})).json()
-    assert roll["deferred"] == 900.0 and roll["recognized"] == 310.0 and roll["closing"] == roll["liability"] == 590.0
-    assert roll["by_fund"][f["U2"]]["closing"] == roll["by_fund"][f["U2"]]["liability"] == 590.0
-    assert not any(roll["by_fund"].get(f["U1"], {}).values())
-
-    assert (await _reverse_month(client, auth, "2026-01")).status_code == 200
-    assert await _standing(session, auth, "je:auto:rev:") == {}
-    assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    assert await _standing(session, auth, "je:auto:rev:") == {
-        (f["U2"], schedule["deferred_account"]): Decimal("310.00"), (f["U2"], "4100"): Decimal("-310.00")}
-
-
-# ── roll-forward and page ────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("funds", [False, True])
-async def test_schedule_reconciles_to_liability(client, session, auth, monkeypatch, funds):
-    """The roll-forward's closing balance is the schedules' unrecognized total and the Deferred
-    revenue account's balance; with funds on, each run posts on its schedule's fund."""
-    from test_fund_movements import _setup
-
-    _freeze(monkeypatch, "2026-01-05")
-    fund = (await _setup(client, auth))["U1"] if funds else None
-    plan = await _deferred_item(client, auth)
-    first = await _invoice(client, auth, [_service(plan, 900, **({"fund_id": fund} if fund else {}))])
-    await _invoice(client, auth, [_service(plan, 600, start="2026-02-01", end="2026-02-28")])
-    [schedule] = await _schedules(session, auth, first)
-    assert schedule["fund_id"] == fund
-    _freeze(monkeypatch, "2026-02-03")
-    assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    roll = (await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
-                             params={"date_from": "2026-01-01", "date_to": "2026-01-31"})).json()
-    assert roll["opening"] == 0 and roll["deferred"] == 1500.0 and roll["recognized"] == 310.0
-    assert roll["adjusted"] == 0 and roll["closing"] == 1190.0 and roll["liability"] == 1190.0
-    assert -await _net(session, auth, schedule["deferred_account"], prefix="je:") == 1190.0
-    [run] = await _run_entries(session, auth)
-    assert {e.get("fund_id") for e in run["entries"]} == {fund}
-    if funds:
-        assert roll["by_fund"][fund]["closing"] == 590.0
-
-
-async def test_recognition_list_names_each_document(client, session, auth, monkeypatch):
-    """The run list names the document and line each schedule came from, so a run can be traced."""
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    doc = await _invoice(client, auth, [_service(plan, 900)])
-    [schedule] = await _schedules(session, auth, doc)
-    _freeze(monkeypatch, "2026-02-03")
-    body = (await client.get("/accounting/recognition", headers=auth["headers"])).json()
-    named = body["documents"][schedule["id"]]
-    state = (await client.get(f"/docs/{doc}", headers=auth["headers"])).json()
-    assert named == {"doc_id": doc, "ref": state.get("ref_id") or state.get("doc_number"), "line": 1}
-
-
-async def test_an_unlinked_credit_after_a_historical_schedule_credit_takes_only_what_is_left(client, session, auth, monkeypatch):
-    """A 900 service plan deferred over three months and 100 of room hire on its own account;
-    January is recognized. A note posted before notes recorded their spread credits 400 on the
-    plan's line, then an unlinked note credits the 600 left. It reads the earlier note from its
-    entry (the schedule's credit naming it and the revenue it moved), so it takes the plan's
-    500 and the room hire's 100 and every account ends at nothing, as it does when the earlier
-    note recorded its spread."""
-    from sqlalchemy import update
-
-    from celerp.models.ledger import LedgerEntry
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    hire = await _item(client, auth, "Room hire", income_account="4300")
-    doc = await _invoice(client, auth, [_service(plan, 900), _line(hire, "Room hire", 100)])
-    [schedule] = await _schedules(session, auth, doc)
     _freeze(monkeypatch, "2026-02-10")
     assert (await _post_month(client, auth, "2026-01")).status_code == 200
-    old = await _draft(client, auth, "credit_note", [_line(plan, "Annual plan", 400, source_line_id=schedule["line_id"])],
-                       original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{old}/finalize")).status_code == 200
-    rows = (await session.execute(select(LedgerEntry).where(
-        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == f"je:auto:{old}:fin",
-        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
-    assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
-    for row in rows:
-        await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
-            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
-    await session.commit()
-    note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 600)], original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    for code in (schedule["deferred_account"], "4100", "4300"):
-        assert await _net(session, auth, code, prefix="je:") == 0.0, code
-
-
-async def test_an_unlinked_credit_after_a_historical_credit_past_the_deferred_part_takes_only_what_is_left(client, session, auth, monkeypatch):
-    """A 900 service plan deferred over three months and 100 of room hire on its own account;
-    January and February are recognized. A note posted before notes recorded their spread
-    credits 500 on the plan's line: 300 off what the plan still defers and 200 off the revenue
-    it recognized. An unlinked note then credits the 500 left. It reads the earlier note's
-    revenue on the plan's account as the plan's, so it takes the plan's 400 and the room
-    hire's 100 and every account ends at nothing."""
-    from sqlalchemy import update
-
-    from celerp.models.ledger import LedgerEntry
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    hire = await _item(client, auth, "Room hire", income_account="4300")
-    doc = await _invoice(client, auth, [_service(plan, 900), _line(hire, "Room hire", 100)])
-    [schedule] = await _schedules(session, auth, doc)
-    _freeze(monkeypatch, "2026-03-10")
-    for month in ("2026-01", "2026-02"):
-        assert (await _post_month(client, auth, month)).status_code == 200
-    old = await _draft(client, auth, "credit_note", [_line(plan, "Annual plan", 500, source_line_id=schedule["line_id"])],
-                       original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{old}/finalize")).status_code == 200
-    assert await _net(session, auth, "4100", prefix="je:") == -400.0
-    rows = (await session.execute(select(LedgerEntry).where(
-        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == f"je:auto:{old}:fin",
-        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
-    assert rows and any("revenue_spread" in (row.metadata_ or {}) for row in rows)
-    for row in rows:
-        await session.execute(update(LedgerEntry).where(LedgerEntry.id == row.id).values(
-            metadata_={k: v for k, v in (row.metadata_ or {}).items() if k not in ("revenue_spread", "revenue_linked")}))
-    await session.commit()
-    note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", 500)], original_doc_id=doc)
-    assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    for code in (schedule["deferred_account"], "4100", "4300"):
-        assert await _net(session, auth, code, prefix="je:") == 0.0, code
-
-
-async def test_unlinked_credits_on_a_plan_sharing_its_account_with_a_sale_take_each_part_once(client, session, auth, monkeypatch):
-    """A 900 service plan deferred over three months and 100 of setup on the same revenue
-    account, and 100 of room hire on its own account; January and February are recognized,
-    so 310 is still deferred. An unlinked note of 440 takes the plan's 360 (the 310 deferred
-    and 50 of its recognized revenue), the setup's 40 and the room hire's 40. A second
-    unlinked note of 330 counts the first note's revenue on the shared account once, as the
-    plan's part and the setup's part, so it takes 30 of room hire, as one note of 770 would."""
-    _freeze(monkeypatch, "2026-01-05")
-    plan = await _deferred_item(client, auth)
-    plain = await _item(client, auth, "Setup")
-    hire = await _item(client, auth, "Room hire", income_account="4300")
-    doc = await _invoice(client, auth, [_service(plan, 900), _line(plain, "Setup", 100), _line(hire, "Room hire", 100)])
-    [schedule] = await _schedules(session, auth, doc)
-    _freeze(monkeypatch, "2026-03-10")
-    for month in ("2026-01", "2026-02"):
-        assert (await _post_month(client, auth, month)).status_code == 200
-    for amount in (440, 330):
-        note = await _draft(client, auth, "credit_note", [_line(None, "Goodwill", amount)], original_doc_id=doc)
-        assert (await _post(client, auth, f"/docs/{note}/finalize")).status_code == 200
-    nets = [await _net(session, auth, code, prefix="je:") for code in (schedule["deferred_account"], "4100", "4300")]
-    assert nets == [0.0, -300.0, -30.0], nets
+    note = await _note(client, auth, doc, [_line(plan, "Annual plan", 100, source_line_id=schedule["line_id"])])
+    assert await held() == 490.0
+    r = await _change_doc(client, session, auth, doc, document=f["U2"])
+    assert r.status_code == 422 and _key(r) == "posting.fund.change_settled", r.text
+    await _void(client, auth, note)
+    assert await held() == 590.0
+    r = await _change_doc(client, session, auth, doc, document=f["U2"])
+    assert r.status_code == 200, r.text
+    assert await held() == 590.0
+    await _unvoid(client, auth, note)
+    assert await held() == 490.0
+    r = await client.get("/accounting/recognition/roll-forward", headers=auth["headers"],
+                         params={"date_from": "2026-01-01", "date_to": "2026-12-31", "by_fund": "true"})
+    assert r.json()["by_fund"][f["U2"]]["closing"] == 490.0

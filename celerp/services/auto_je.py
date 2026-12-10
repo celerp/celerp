@@ -1431,6 +1431,29 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
 
 
 
+async def _record_schedule_credits(session, company_id, user_id, doc_id: str, credits: Mapping, on: date,
+                                   generation: str, source: str) -> None:
+    """Record on each schedule the credit the note's entry ``generation`` took off it
+    (``credits`` of _credit_note_lines), once per entry."""
+    for sid, (segments, amount) in sorted(credits.items()):
+        entry = recognition.amendment("credit", on.isoformat(), None, user_id, note_id=doc_id, amount=amount)
+        await recognition.record_amendment(session, company_id, user_id, sid, segments, entry,
+                                           key=f"{sid}:credit:{doc_id}:{generation}", source=source)
+
+
+async def _withdraw_schedule_credits(session, company_id, user_id, doc_id: str, je_id: str, source: str) -> None:
+    """A credit note's entry just voided gives back what it took off its invoice's revenue
+    schedules (recognition.withdraw_credits). Every door that voids an automatic entry of a
+    document calls this; any other entry is left alone."""
+    if _recognition_root(je_id[len(_doc_je_prefix(doc_id)):]) is None:
+        return
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    state = (row.state or {}) if row else {}
+    if state.get("doc_type") == "credit_note" and state.get("original_doc_id"):
+        await recognition.withdraw_credits(session, company_id, user_id, doc_id, str(state["original_doc_id"]),
+                                           source=source)
+
+
 async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_id: str, doc: dict,
                                            base_currency: str = "USD", ts: str | None = None,
                                            memo: str | None = None) -> None:
@@ -1464,10 +1487,7 @@ async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_
             entries=entries,
             metadata_=metadata_,
         )
-        for sid, (segments, amount) in sorted(credits.items()):
-            entry = recognition.amendment("credit", on.isoformat(), None, user_id, note_id=doc_id, amount=amount)
-            await recognition.record_amendment(session, company_id, user_id, sid, segments, entry,
-                                               key=f"{sid}:credit:{doc_id}:{cycle_suffix}", source="doc.finalized")
+        await _record_schedule_credits(session, company_id, user_id, doc_id, credits, on, cycle_suffix, "doc.finalized")
     await doc_asset_lines.notify(session, company_id=company_id, user_id=user_id, doc_id=doc_id, doc=doc,
                                  change="credit")
 
@@ -3732,6 +3752,7 @@ async def correct_earlier_import(session, *, company_id, doc_id: str, doc: dict)
             idempotency_key=f"{_CORRECTION}:void:{je_id}:{latest.get(je_id)}",
             metadata_={"trigger": _CORRECTION_TRIGGER, "doc_id": doc_id, **marker},
         )
+        await _withdraw_schedule_credits(session, company_id, None, doc_id, je_id, _CORRECTION_TRIGGER)
 
     for je_id in imported.posted_origins:
         await void(je_id)
@@ -3789,6 +3810,7 @@ async def _void_je_if_posted(session, *, company_id, user_id, doc_id: str, je_id
         idempotency_key=idem_key,
         metadata_={"trigger": trigger, "doc_id": doc_id},
     )
+    await _withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, trigger)
     return True
 
 
@@ -3983,6 +4005,7 @@ async def void_record_postings(session, *, company_id, user_id, doc_id: str, tri
             idempotency_key=je_idempotency_key(doc_id, f"voided:{batch}:{suffix}", "void"),
             metadata_={"trigger": trigger, "doc_id": doc_id, "void_batch": batch},
         )
+        await _withdraw_schedule_credits(session, company_id, user_id, doc_id, row.entity_id, trigger)
     return batch
 
 
@@ -5930,21 +5953,20 @@ async def create_for_doc_unvoided(session, *, company_id, user_id, doc_id: str,
     await _notify_asset_lines(session, company_id, user_id, doc_id, "unvoid")
 
 
-async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[list[dict], dict | None, dict] | None:
-    """A restored credit note's lines, line allocations and revenue record, posted through its
-    invoice's revenue budget as the notes standing now leave it (_credit_note_lines), so the
-    restore lands where reverting it to draft and issuing it again lands and never takes an
-    account past the revenue the invoice booked there. None where the note credits a revenue
-    schedule: its void never withdrew the schedule credit it recorded at issue, so that copy
-    stands as posted (a fresh build would credit the schedule twice)."""
+async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[list[dict], dict | None, dict, dict] | None:
+    """A restored credit note's lines, line allocations, schedule credits and revenue record,
+    posted on day ``ts`` through its invoice's revenue budget and revenue schedules as the
+    notes standing now and the runs posted since leave them (_credit_note_lines), so the
+    restore lands where reverting it to draft and issuing it again lands: it never takes an
+    account past the revenue the invoice booked there, nor deferred revenue past what its
+    schedule still plans (the void gave the note's earlier credit back,
+    _withdraw_schedule_credits). None for any other document."""
     row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
-    day = date.fromisoformat(str(ts)[:10]) if ts else None
-    built = await _credit_note_lines(session, company_id, row.state or {}, await company_currency(session, company_id),
-                                     day=day, doc_id=doc_id) if row else None
-    if not built or built[2]:
+    if row is None or (row.state or {}).get("doc_type") != "credit_note":
         return None
-    entries, allocations, _, record = built
-    return entries, allocations, record
+    day = date.fromisoformat(str(ts)[:10]) if ts else None
+    return await _credit_note_lines(session, company_id, row.state or {}, await company_currency(session, company_id),
+                                    day=day, doc_id=doc_id)
 
 
 async def repost_record_postings(session, *, company_id, user_id, doc_id: str, batch: int | None,
@@ -5957,7 +5979,9 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
     (peer_lines.copy_posted_lines), never recomputing: costs may have moved since the void,
     and the copy must put back the numbers the void took out, not today's. A credit note's
     revenue is the one exception: its invoice's other notes may have taken from the same
-    budget since the void, so it posts through that budget as it stands (_credit_note_restored). It lives at the
+    budget since the void, and the runs posted since may have recognized what a revenue
+    schedule planned, so it posts through both as they stand (_credit_note_restored) and
+    credits each schedule again. It lives at the
     family's restore id (_restore_id), so every cycle keeps each generation distinct, and a
     family that already holds a posted entry is skipped (the restore already happened). One
     copy mechanism covers every doc type and family: invoice finalize, bill conversion, COGS
@@ -6039,10 +6063,14 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
         je_id = _restore_id(doc_id, root, family)
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)
-        if _REVENUE_SPREAD in recorded and (budgeted := await _credit_note_restored(session, company_id, doc_id,
-                                                                                   state.get("ts"))):
+        ts = state.get("ts") if relabel is not None else await correction_day(session, company_id, state.get("ts")) or state.get("ts")
+        budgeted = await _credit_note_restored(session, company_id, doc_id, ts)
+        credits = {}
+        # A note recorded before notes kept their spread is copied as posted, unless it credits a
+        # revenue schedule: what the schedule still plans decides what it takes off deferred revenue.
+        if budgeted and (_REVENUE_SPREAD in recorded or budgeted[2]):
             # Posted afresh on the funds the note carries now, so Change fund lays it out no further.
-            lines, line_allocations, record = budgeted
+            lines, line_allocations, credits, record = budgeted
             relabel_copy = None
             for key in ("line_allocations", _REVENUE_FUNDED):
                 metadata_.pop(key, None)
@@ -6057,11 +6085,13 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
             idem_create=je_idempotency_key(doc_id, f"unvoid:{root}:{generation}", "c"),
             idem_posted=je_idempotency_key(doc_id, f"unvoid:{root}:{generation}", "p"),
             memo=state.get("memo") or f"Auto JE for {doc_id} unvoided",
-            ts=state.get("ts") if relabel is not None
-            else await correction_day(session, company_id, state.get("ts")) or state.get("ts"),
+            ts=ts,
             entries=relabel_copy(lines) if relabel_copy is not None else lines,
             metadata_=metadata_,
         )
+        if credits:
+            await _record_schedule_credits(session, company_id, user_id, doc_id, credits,
+                                           date.fromisoformat(str(ts)[:10]), je_id[len(prefix):], trigger)
         copies[voided_je_id] = je_id
     return copies
 

@@ -1391,7 +1391,7 @@ class RevSegment(BaseModel):
 
 class RevAmendment(BaseModel):
     """An amendment (``amend``) or a credit note (``credit``: the note ``note_id`` and the
-    ``amount`` it took off deferred revenue)."""
+    ``amount`` it took off deferred revenue, negative where its void put that back)."""
     kind: Literal["amend", "credit"]
     effective: str
     reason: str | None = None

@@ -125,7 +125,8 @@ def schedule_records(doc_id: str, doc: Mapping, *, periods: Mapping[str, tuple[d
 
 
 def amendment(kind: str, effective: str, reason: str | None, user_id, **credit) -> dict:
-    """An entry of a schedule's amendment history; a credit carries its note_id and amount."""
+    """An entry of a schedule's amendment history; a credit carries its note_id and amount, the
+    amount negative where it takes the note's credit back (withdraw_credits)."""
     return {"kind": kind, "effective": effective, "reason": reason, "by": str(user_id) if user_id else None,
             "at": datetime.now(timezone.utc).isoformat(), **credit}
 
@@ -326,19 +327,44 @@ def credited_segments(sid: str, schedule: Mapping, ledger: Ledger, amount, day: 
     """A credit of ``amount`` on the schedule from a note dated ``day``: what it takes off
     deferred revenue (at most what is planned from the first day no posted run covers, or the
     first of the note's month when that is later) and the segments that leave: the schedule
-    closed the day before that day and the rest planned from it to the service end. The
-    caller puts the remainder of ``amount`` on the revenue account."""
+    closed the day before that day and the rest planned from it to the service end, a rest of
+    nothing included, so a schedule credited in full keeps its period. A negative ``amount``
+    puts a credit back (withdraw_credits): all of it is planned again from that day, on that
+    day alone once the service has ended or where the schedule holds no segment to read its
+    period from (one an earlier release credited in full). The caller puts the remainder of ``amount`` on the
+    revenue account."""
     currency, segments = schedule["currency"], schedule.get("segments") or ()
     covered = _covered(sid, schedule, ledger)
-    first_open = max(covered) + timedelta(days=1) if covered else _period(segments[0])[0]
+    first_open = max(covered) + timedelta(days=1) if covered else _period(segments[0])[0] if segments else day.replace(day=1)
     at = max(first_open, day.replace(day=1))
     kept = _closed(sid, schedule, ledger, at, currency)
     planned = _total(segments) - _total(kept)
     deferred = min(to_decimal(amount), max(planned, Decimal(0)))
     rest = planned - deferred
-    end = max(_period(s)[1] for s in segments)
-    return deferred, [*kept, *([{"start": at.isoformat(), "end": end.isoformat(), "amount": to_stored_float(rest)}]
-                               if rest and at <= end else [])]
+    end = max((_period(s)[1] for s in segments), default=at)
+    return deferred, [*kept, *([{"start": at.isoformat(), "end": max(at, end).isoformat(), "amount": to_stored_float(rest)}]
+                               if rest or at <= end else [])]
+
+
+async def withdraw_credits(session, company_id, user_id, note_id: str, doc_id: str, *, source: str) -> None:
+    """Take back what credit note ``note_id`` stands credited on the schedules of ``doc_id``,
+    as its entry is voided: each schedule plans the amount again (credited_segments) and
+    records it as a credit of the opposite amount on the day of the credit it takes back, so
+    the schedule holds what deferred revenue holds on every day. Posted runs stay as they
+    are. A note standing credited nowhere writes nothing, so a retry is harmless."""
+    ledger = None
+    for sid, schedule in sorted((await doc_schedules(session, company_id, doc_id, lock=True)).items()):
+        mine = [a for a in schedule.get("amendments") or () if a.get("kind") == "credit" and a.get("note_id") == note_id]
+        standing = money_total(a.get("amount") or 0 for a in mine)
+        if not standing:
+            continue
+        ledger = ledger or await run_ledger(session, company_id)
+        effective = mine[-1]["effective"]
+        _, segments = credited_segments(sid, schedule, ledger, -standing, date.fromisoformat(effective))
+        await record_amendment(session, company_id, user_id, sid, segments,
+                               amendment("credit", effective, None, user_id, note_id=note_id,
+                                         amount=to_stored_float(-standing)),
+                               key=f"{sid}:credit:{note_id}:withdrawn:{len(mine)}", source=source)
 
 
 async def record_amendment(session, company_id, user_id, sid: str, segments: list[dict], entry: dict, *,
