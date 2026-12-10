@@ -257,30 +257,52 @@ async def test_journey_interrupted_migration_is_retry_safe(real_client, real_eng
     assert await count(real_engine, "migration_entity_maps", "migration_run_id = :r", r=rid) == 5
 
 
+_RESULT_NAMES = {"RecordOutcome", "ImportOutcome", "OutcomeStatus", "ROUTE_ERROR_LIMIT"}
+
+
+def _stale_result_names() -> list[str]:
+    """Every file of the app or its tests, the modules' own included, that imports a result name
+    from the migration sink helpers, and the sink helpers file if it defines one."""
+    import ast
+    import shipped_sources
+
+    stale = []
+    for path in [*(p for _rel, p in shipped_sources.shipped_sources()), *shipped_sources.suite_sources()]:
+        rel = path.relative_to(shipped_sources.REPO).as_posix()
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (isinstance(node, ast.ImportFrom) and node.module == "celerp.services.migration_core_sink"
+                    and _RESULT_NAMES & {a.name for a in node.names}):
+                stale.append(rel)
+            if path.name == "migration_core_sink.py" and isinstance(node, (ast.ClassDef, ast.Assign)) and (
+                    getattr(node, "name", None) in _RESULT_NAMES
+                    or any(getattr(t, "id", None) in _RESULT_NAMES for t in getattr(node, "targets", []))):
+                stale.append(f"{rel} defines {getattr(node, 'name', 'a result name')}")
+    return stale
+
+
 def test_import_outcomes_live_in_a_neutral_module():
     """Every importer, standalone or migration, reports through one results module;
     the migration sink helpers neither define nor re-export it."""
-    import ast
     import importlib
-    import pathlib
-    from shipped_sources import shipped_sources
 
-    names = {"RecordOutcome", "ImportOutcome", "OutcomeStatus", "ROUTE_ERROR_LIMIT"}
     results = importlib.import_module("celerp.importers.results")
     assert results.RecordOutcome.__module__ == results.ImportOutcome.__module__ == "celerp.importers.results"
-    root = pathlib.Path(__file__).resolve().parents[1]
-    stale = []
-    for path in [*(p for _rel, p in shipped_sources()), *root.glob("tests/*.py")]:
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.ImportFrom) and node.module == "celerp.services.migration_core_sink"
-                    and names & {a.name for a in node.names}):
-                stale.append(str(path.relative_to(root)))
-            if path.name == "migration_core_sink.py" and isinstance(node, (ast.ClassDef, ast.Assign)) and (
-                    getattr(node, "name", None) in names
-                    or any(getattr(t, "id", None) in names for t in getattr(node, "targets", []))):
-                stale.append(f"{path.relative_to(root)} defines {getattr(node, 'name', 'a result name')}")
-    assert stale == []
+    assert _stale_result_names() == []
+
+
+def test_a_result_name_imported_from_the_sink_helpers_is_found_in_every_source_and_test(tmp_path, monkeypatch):
+    """The check reads the app's code, the core tests at any depth and each module's own tests:
+    a file in any of them that imports a result name from the sink helpers is named."""
+    import shipped_sources
+
+    stale = "from celerp.services.migration_core_sink import RecordOutcome\n"
+    files = ["celerp/services/importer.py", "default_modules/celerp-sample/celerp_sample/routes.py",
+             "default_modules/celerp-sample/tests/test_sample.py", "tests/test_core.py", "tests/deep/test_nested.py"]
+    for rel in [*files, "celerp/services/clean.py", "default_modules/celerp-sample/tests/test_clean.py"]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(stale if rel in files else "from celerp.importers.results import RecordOutcome\n")
+    monkeypatch.setattr(shipped_sources, "REPO", tmp_path)
+    assert sorted(_stale_result_names()) == sorted(files)
 
 
 def test_a_rejected_batch_names_each_record_with_its_keyed_reason_in_the_readers_language():

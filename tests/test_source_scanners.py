@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from shipped_sources import REPO
+from shipped_sources import REPO, suite_sources
 
 # A file walks a source tree when it calls one of these...
 _WALKS = re.compile(r"""rglob\(|os\.walk\(|glob\(["']\*\*""")
@@ -41,8 +41,7 @@ _ALLOWED: dict[str, str] = {
 
 
 def _test_files() -> list[str]:
-    files = [*REPO.glob("tests/**/*.py"), *REPO.glob("default_modules/*/tests/**/*.py")]
-    return sorted(p.relative_to(REPO).as_posix() for p in files if "__pycache__" not in p.parts)
+    return [path.relative_to(REPO).as_posix() for path in suite_sources()]
 
 
 def test_source_scanners_cover_every_shipped_root():
