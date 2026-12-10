@@ -529,6 +529,41 @@ async def test_shipping_parked_on_a_service_lines_fund_goes_into_stock_on_that_f
         assert await _held_by_fund(session, auth, f, *accounts) == {**held, **owed}
 
 
+@pytest.mark.parametrize("changed", [0, 1])
+async def test_change_fund_after_a_receipt_moves_each_lines_parked_shipping_with_what_drew_it(
+        client, session, auth, changed):
+    """An imported bill on one fund for 10 at 12 and a service of 80, shipping of 10: the bill
+    parks 6 of it for the goods and 4 for the service, and the receipt of the goods takes all
+    10 into stock. Change fund on either line afterwards moves that line's parked shipping
+    together with the part of the receipt that used it: nothing waits on either fund, the 4
+    the service parked is in stock on the service's fund (as when the funds differ before the
+    receipt) and each fund owes the supplier what the bill charged its line."""
+    import uuid
+
+    from test_change_fund import _change_doc, _issued_import, _state
+    from test_receipt_accounting import _receive
+
+    f = await _setup(client, auth)
+    doc, beads = f"doc:IMP-{uuid.uuid4().hex[:8]}", f"A-{uuid.uuid4().hex[:6]}"
+    record = _issued_import(doc, [
+        {**_line(None, "Beads", 120), "sku": beads, "quantity": 10, "unit_price": 12.0, "receive_as": "stock"},
+        {**_line(None, "Handling service", 80), "quantity": 1, "unit_price": 80.0}])
+    record["data"].update(doc_type="bill", contact_id="supplier:1", shipping=10.0, total=210.0, amount_outstanding=210.0)
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    accounts = ("1130-FRT", "1130-P", "2110")
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": beads, "name": "Beads", "quantity_received": 10})
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1130-P", "U1"): 130.0, ("2110", "U1"): -210.0}
+    line = (await _state(session, auth, doc))["line_items"][changed]["line_id"]
+    r = await _change_doc(client, session, auth, doc, lines={line: f["U2"]})
+    assert r.status_code == 200, r.text
+    goods, service = ("U2", "U1") if changed == 0 else ("U1", "U2")
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-P", goods): 126.0, ("1130-P", service): 4.0, ("2110", goods): -126.0, ("2110", service): -84.0}
+
+
 async def test_a_moved_lot_takes_its_own_lines_shipping_in_its_own_lines_fund(client, session, auth):
     """An order adds 70 on a named unrestricted fund to one lot and 30 on no fund to another, with
     shipping of 7 shared 4.90 and 2.10. Finalized after its goods came in, each lot's shipping

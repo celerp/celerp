@@ -720,11 +720,11 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     last, legs of one account and fund are regrouped."""
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
-    from celerp.services.auto_je import bill_line_charges
+    from celerp.services.auto_je import line_gross
     from celerp.services.journal_accounts import CONTROL, HEADER, fund_legs, require_conserved, stock_codes
 
     funds, header = leg_funds(doc)
-    gross = {n: amount for n, (amount, _, _) in enumerate(bill_line_charges(dict(doc)), 1)}
+    gross = line_gross(dict(doc))
     stock = stock_codes(dict(settings))
     control = scope_codes(dict(settings), AccountRole.RECEIVABLE) | scope_codes(dict(settings), AccountRole.PAYABLE)
 
