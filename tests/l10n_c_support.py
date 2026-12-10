@@ -82,6 +82,14 @@ async def obliged(client, auth, country: str = "zzPH") -> str:
     return module
 
 
+async def op_company(session, operation_id: str):
+    """The company a statutory operation belongs to: the operation is read through it."""
+    from sqlalchemy import select
+
+    from celerp.models.compliance import StatutoryOperationRow as Row
+    return await session.scalar(select(Row.company_id).where(Row.operation_id == operation_id, Row.seq == 1))
+
+
 async def first_location(client, auth) -> str:
     """The company's first location, a warehouse added when it has none yet."""
     rows = ok(await client.get("/companies/me/locations", headers=auth["headers"]))

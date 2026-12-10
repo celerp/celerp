@@ -79,7 +79,7 @@ async def record_outcome(session, operation_id: str, company_id, state: str, *, 
     company lock and run the ``statutory_outcome`` hooks; their failures (the caller rolls
     back on any)."""
     await operations.append_state(
-        session, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
+        session, company_id, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
         authority_ref=dump_json(authority_ids) if authority_ids is not None else None)
     return await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
                                 company_id=company_id, actor_id=actor)
@@ -91,7 +91,7 @@ async def _settle(operation_id: str, company_id, sent_seq: int, state: str, answ
     row ``sent_seq``; an outcome a lifecycle slot refuses is rolled back."""
     async with get_session_ctx() as session:
         await locked_company(session, company_id)
-        newest = await operations.newest(session, operation_id)
+        newest = await operations.newest(session, company_id, operation_id)
         if newest.seq != sent_seq:
             await session.rollback()
             return
@@ -111,7 +111,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
         if first is None:
             return 0
         company_id, module, kind = first.company_id, first.module, first.kind
-        rows = await operations.history(session, operation_id)
+        rows = await operations.history(session, company_id, operation_id)
         step, sent_seq = _step(rows, now), rows[-1].seq
         if step is None:
             await session.rollback()
@@ -130,7 +130,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
             return 0
         operation, settings = _operation(first), dict(company.settings or {})
         try:
-            sent_seq = (await operations.append_state(session, operation_id, "sent", at=now)).seq
+            sent_seq = (await operations.append_state(session, company_id, operation_id, "sent", at=now)).seq
             await session.commit()
         except IntegrityError:
             await session.rollback()

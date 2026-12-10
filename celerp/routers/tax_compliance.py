@@ -235,8 +235,8 @@ async def record_outcome(operation_id: str, body: dict = Body(...), company_id=D
                          user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
                          session: AsyncSession = Depends(get_session)) -> dict:
     await _locked(session, company_id)
-    newest = await operations.newest(session, operation_id)
-    if newest is None or newest.company_id != company_id:
+    newest = await operations.newest(session, company_id, operation_id)
+    if newest is None:
         raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_operation_not_found"))
     if newest.state != "outcome_unknown":
         raise HTTPException(status_code=409, detail=catalog_refusal("compliance.outcome_not_unknown"))

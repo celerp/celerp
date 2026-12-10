@@ -20,7 +20,7 @@ from sqlalchemy import select
 from celerp.models.projections import Projection
 
 from l10n_b_support import ui, zz_company
-from l10n_c_support import data_dir, governed, obliged, store_credential  # noqa: F401 (fixture)
+from l10n_c_support import data_dir, governed, obliged, op_company, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import admit, zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, doc, finalized, line, ok
 
@@ -101,7 +101,7 @@ async def test_credential_store_encrypted(client, session, zz_modules, data_dir,
     assert REENTER in page.text
     zzph.CALLS.clear()
     await send_due(datetime.now(timezone.utc))
-    assert await operations.state(session, op) == "pending" and zzph.CALLS == []
+    assert await operations.state(session, await op_company(session, op), op) == "pending" and zzph.CALLS == []
     s1 = await ui(auth, "GET", "/settings/tax-compliance")
     assert REENTER in s1.text and stored["handle"] in s1.text and SECRET.decode() not in caplog.text
 
@@ -210,7 +210,7 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
         assert r.status_code == 409 and r.json()["detail"]["message"] == KEY_UNREADABLE
         zzph.CALLS.clear()
         await send_due(datetime.now(timezone.utc))
-        assert await operations.state(session, op) == "pending" and zzph.CALLS == []
+        assert await operations.state(session, await op_company(session, op), op) == "pending" and zzph.CALLS == []
         key_path().chmod(0o600)
         key_path().unlink()
     assert handle
@@ -312,14 +312,14 @@ async def test_credential_only_inside_transport(client, session, monkeypatch, da
         op = await _open_invoice_operation(session, auth, "celerp_l10n_zzph")
         now = datetime.now(timezone.utc)
         await send_due(now)
-        assert PeekTransport.SEEN == [SECRET] and await operations.state(session, op) == "sent"
+        assert PeekTransport.SEEN == [SECRET] and await operations.state(session, await op_company(session, op), op) == "sent"
         r = await client.post(f"/compliance/credentials/{ph}/replace", headers=auth["headers"],
                               data={"label": "Renewed"}, files={"file": ("c.p12", b"authority-secret-2", "application/octet-stream")})
         assert ok(r)["handle"] == ph and r.json()["fingerprint"] == _fingerprint(b"authority-secret-2")
         assert r.json()["label"] == "Renewed"
         await send_due(now + timedelta(minutes=2))
         assert PeekTransport.SEEN == [SECRET, b"authority-secret-2"]
-        assert await operations.state(session, op) == "accepted"
+        assert await operations.state(session, await op_company(session, op), op) == "accepted"
         with pytest.raises(CredentialUnavailable):
             credential(ph)
 

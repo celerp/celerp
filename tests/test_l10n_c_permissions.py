@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
+from celerp.compliance import operations
+from celerp_docs import statutory
 from l10n_b_support import ui, zz_company
-from l10n_c_support import data_dir, governed  # noqa: F401 (fixture)
+from l10n_c_support import data_dir, governed, op_company  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
+from tax_money_support import get, post
+from test_l10n_c_issuance import _authority, _draft, _issue, _issued, _lock, _run, _setup  # noqa: F401 (fixture)
 from test_migration_lifecycle import _member_token
 
 ROLES = ("viewer", "operator", "manager", "admin")
@@ -80,7 +86,6 @@ async def test_permissions_c_routes(client, session, zz_modules, data_dir):
 async def test_permissions_c_path_ids_refused(client, session, zz_modules, data_dir):
     """[S1] [S2] [S5] [V3] [V9] A branch, credential or operation of another company is not
     found on every path that names it, and nothing of it changes."""
-    from celerp.compliance import operations
 
     auth = await zz_company(client, session, "zzPH")
     other = await zz_company(client, session, "zzPH")
@@ -101,4 +106,42 @@ async def test_permissions_c_path_ids_refused(client, session, zz_modules, data_
         assert r.status_code == 404, (method, path, r.status_code, r.text)
     listed = (await client.get("/compliance/credentials", headers=auth["headers"])).json()
     assert [c["handle"] for c in listed] == [g["handle"]]
-    assert await operations.state(session, op) == "pending"
+    assert await operations.state(session, await op_company(session, op), op) == "pending"
+
+
+async def test_statutory_operation_reached_only_from_its_company(client, session, zz_modules, data_dir, _authority):
+    """A statutory operation is reachable only from its own company. A document whose legal
+    facts name another company's operation is refused Finalize, Void and Send by e-invoice
+    (409, no such operation), the other company's document is not posted, nothing is opened,
+    and the lookups answer nothing for it."""
+    auth, _, loc = await _setup(client, session)
+    held = await _draft(client, auth, loc)
+    op = await _issue(client, auth, held)
+    await _lock(client, auth, (await get(client, auth, held))["issue_date"])
+    await _run()
+    await _lock(client, auth, None)
+    theirs = (await get(client, auth, held))["legal_facts"]
+    assert theirs["posting_refused"] and theirs["operation"] == op, theirs
+
+    other, _, other_loc = await _setup(client, session)
+    mine, draft = uuid.UUID(str(other["company_id"])), await _draft(client, other, other_loc)
+    issued = await _issued(client, other, other_loc)
+    own = (await get(client, other, issued))["legal_facts"]
+    await statutory._record(session, mine, draft, theirs, None)
+    await statutory._record(session, mine, issued, {**own, "operation": op}, None)
+    await session.commit()
+    opened = len(await operations.listing(session, mine))
+
+    for path, body in ((f"/docs/{draft}/finalize", None), (f"/docs/{issued}/void", {"reason": "Wrong buyer"}),
+                       (f"/docs/{issued}/send", {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex})):
+        r = await post(client, other, path, body)
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.err_operation_not_found", (
+            path, r.status_code, r.text)
+    session.expire_all()
+    assert (await get(client, auth, held))["status"] == "draft"
+    assert len(await operations.listing(session, mine)) == opened
+    assert await operations.newest(session, mine, op) is None and await operations.state(session, mine, op) is None
+    assert await operations.history(session, mine, op) == []
+    with pytest.raises(LookupError):
+        await operations.append_state(session, mine, op, "sent")
+    assert await operations.state(session, uuid.UUID(str(auth["company_id"])), op) == "accepted"

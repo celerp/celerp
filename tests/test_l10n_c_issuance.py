@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from l10n_b_support import patch_contact, ui, zz_company
-from l10n_c_support import FROM, data_dir, first_location, governed  # noqa: F401 (fixture)
+from l10n_c_support import FROM, data_dir, first_location, governed, op_company  # noqa: F401 (fixture)
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
 from tax_money_support import code, codes, contact, doc, get, line, ok, patch_doc, pay, post
@@ -101,7 +101,7 @@ async def _events(session, auth, entity_id: str, event_type: str | None = None) 
 async def _op_state(session, op_id: str) -> str:
     from celerp.compliance import operations
     session.expire_all()
-    return await operations.state(session, op_id)
+    return await operations.state(session, await op_company(session, op_id), op_id)
 
 
 async def _ops(session, doc_id: str) -> list:
@@ -422,7 +422,7 @@ async def test_clearance_accepted_posts_once(client, session, zz_modules, data_d
     assert SENDING_PAGE in page.text
 
     await _run()
-    assert [r.state for r in await operations.history(session, op)] == ["pending", "sent", "accepted"]
+    assert [r.state for r in await operations.history(session, await op_company(session, op), op)] == ["pending", "sent", "accepted"]
     issued = await get(client, auth, doc_id)
     assert issued["legal_facts"]["authority"]["control_number"] == f"ZZ-{issued['ref_id']}"
     assert "issuing" not in issued["legal_facts"] and issued["status"] != "draft"
@@ -432,7 +432,7 @@ async def test_clearance_accepted_posts_once(client, session, zz_modules, data_d
 
     calls = len(_authority.CALLS)
     from celerp_docs.statutory import apply_outcome
-    await apply_outcome(op)
+    await apply_outcome(op, await op_company(session, op))
     await _run(10)
     assert await _entries(session, auth, doc_id) == 1 and len(_authority.CALLS) == calls
 
@@ -455,7 +455,7 @@ async def test_module_off_while_pending_keeps_it_pending_then_sends(client, sess
 
     with caplog.at_level(logging.ERROR, logger="celerp.compliance.scheduler"):
         assert await _run() == 0
-    assert [r.state for r in await operations.history(session, op)] == ["pending"] and _authority.CALLS == []
+    assert [r.state for r in await operations.history(session, await op_company(session, op), op)] == ["pending"] and _authority.CALLS == []
     assert not [r for r in caplog.records if r.name == "celerp.compliance.scheduler"], caplog.text  # a wait, not a failure
     (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
     assert row["state"] == "pending" and row["waiting"] == "module_off"
@@ -467,7 +467,7 @@ async def test_module_off_while_pending_keeps_it_pending_then_sends(client, sess
     await session.commit()
     assert await _run() == 1
     session.expire_all()
-    assert [r.state for r in await operations.history(session, op)] == ["pending", "sent", "accepted"]
+    assert [r.state for r in await operations.history(session, await op_company(session, op), op)] == ["pending", "sent", "accepted"]
     assert [c[0] for c in _authority.CALLS] == ["send"]
     (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
     assert row["waiting"] is None
@@ -556,11 +556,11 @@ async def test_clearance_unknown_queries_first(client, session, zz_modules, data
     # A sent row found after a restart is queried, not sent again.
     third = await _draft(client, auth, loc)
     op3 = await _issue(client, auth, third)
-    rows_before = len(await operations.history(session, op3))
+    rows_before = len(await operations.history(session, await op_company(session, op3), op3))
     with pytest.raises(ValueError, match="Unknown statutory operation state"):
-        await operations.append_state(session, op3, "sendt")
-    assert len(await operations.history(session, op3)) == rows_before
-    await operations.append_state(session, op3, "sent")
+        await operations.append_state(session, await op_company(session, op3), op3, "sendt")
+    assert len(await operations.history(session, await op_company(session, op3), op3)) == rows_before
+    await operations.append_state(session, await op_company(session, op3), op3, "sent")
     await session.commit()
     _authority.CALLS.clear()
     await _run(2)
@@ -1040,11 +1040,11 @@ async def test_late_answer_to_a_settled_operation_is_dropped(client, session, zz
     op = await _issue(client, auth, await _draft(client, auth, loc))
     await _run()
     session.expire_all()
-    rows = await operations.history(session, op)
+    rows = await operations.history(session, await op_company(session, op), op)
     sent = next(r for r in rows if r.state == "sent")
     await scheduler._settle(op, rows[0].company_id, sent.seq, "rejected", None, _now())
     session.expire_all()
-    assert [r.state for r in await operations.history(session, op)] == [r.state for r in rows]
+    assert [r.state for r in await operations.history(session, await op_company(session, op), op)] == [r.state for r in rows]
 
 
 async def test_document_operation_sends_the_frozen_legal_facts(client, session, zz_modules, data_dir, monkeypatch, _authority):

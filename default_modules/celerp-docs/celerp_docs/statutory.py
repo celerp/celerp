@@ -81,6 +81,15 @@ async def _open_chained(session: AsyncSession, company: Company, entity_id: str,
                 "compliance.issue_record_chain", module=module)) from None
 
 
+async def _issue_of(session: AsyncSession, company_id, operation_id: str | None) -> Row:
+    """The row that opened ``operation_id`` in the company, refused (409) when the company
+    holds no such operation."""
+    issue = await operations.opening(session, company_id, operation_id)
+    if issue is None:
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.err_operation_not_found"))
+    return issue
+
+
 async def open_issue(session: AsyncSession, company: Company, entity_id: str, state: dict, facts: dict,
                      finalize_data: dict, series: str, actor) -> str | None:
     """Open the issue's operation, freezing on it the numbered document (``state`` with what
@@ -101,7 +110,7 @@ async def open_issue(session: AsyncSession, company: Company, entity_id: str, st
         await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,
                       issue=issue)
         return operation
-    await operations.append_state(session, operation, "accepted", actor=str(actor) if actor else None)
+    await operations.append_state(session, company.id, operation, "accepted", actor=str(actor) if actor else None)
     finalize_data["legal_facts"] = {**facts, "operation": operation}
     return None
 
@@ -117,21 +126,21 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
     company = await locked_company(session, company_id)
     voids = [o for o in await operations.for_document(session, company_id, entity_id) if o.kind == "void"]
     if voids:
-        newest = await operations.newest(session, voids[-1].operation_id)
+        newest = await operations.newest(session, company_id, voids[-1].operation_id)
         if newest.state in operations.OPEN_STATES:
             raise HTTPException(status_code=409, detail=catalog_refusal("compliance.void_cancel_pending"))
         if newest.state in VOID_DONE:
             return newest.operation_id, False
-    issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))
+    issue = await _issue_of(session, company_id, facts["operation"])
     operation = await _open_chained(session, company, entity_id, "void", issue.series, facts, actor, {
         **operations.submission_of(issue), **facts, "cancel_reason": reason})
     by = str(actor) if actor else None
     if operations.awaits_transport(facts["module"], "void"):
-        await operations.append_state(session, operation, "cancel_pending", actor=by)
+        await operations.append_state(session, company_id, operation, "cancel_pending", actor=by)
         await _record(session, company_id, entity_id, {**facts, "cancelling": operation, "cancel_reason": reason,
                                                        "cancel_refused": None}, actor)
         return operation, True
-    await operations.append_state(session, operation, "voided", actor=by)
+    await operations.append_state(session, company_id, operation, "voided", actor=by)
     return operation, False
 
 
@@ -144,7 +153,7 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     if not operations.awaits_transport(module, "delivery"):
         return None
     await locked_company(session, company_id)
-    issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))
+    issue = await _issue_of(session, company_id, facts["operation"])
     operation_id = await operations.open_operation(
         session, company_id, document_id=entity_id, kind="delivery", series=f"delivery:{module}",
         number=facts["number"], module=module, module_version=facts["module_version"],
@@ -154,13 +163,13 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     return operation_id
 
 
-async def post_accepted(session: AsyncSession, operation_id: str, actor=None) -> dict:
-    """Post the accepted issue of ``operation_id`` under the caller's company lock: lots and
-    stock checked again, then ``complete_finalize`` with the number and facts frozen at issue.
-    A refusal raises its HTTPException."""
+async def post_accepted(session: AsyncSession, company_id, operation_id: str, actor=None) -> dict:
+    """Post the accepted issue of the company's ``operation_id`` under the caller's company
+    lock: lots and stock checked again, then ``complete_finalize`` with the number and facts
+    frozen at issue. A refusal raises its HTTPException."""
     import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
 
-    first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
+    first = await _issue_of(session, company_id, operation_id)
     row = await doc_routes._get_doc(session, first.company_id, first.document_id, for_update=True)
     state = dict(row.state)
     if state.get("doc_type") == "invoice":
@@ -219,11 +228,11 @@ async def _apply_delivery(session: AsyncSession, first: Row, newest: Row, facts:
         await _record(session, first.company_id, first.document_id, {**facts, "delivery": answer}, first.actor)
 
 
-async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
-    first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
+async def _apply(session: AsyncSession, company_id, operation_id: str) -> dict | None:
+    first = await operations.opening(session, company_id, operation_id)
     if first is None or first.kind not in ("invoice", "void", "delivery"):
         return None
-    newest = await operations.newest(session, operation_id)
+    newest = await operations.newest(session, company_id, operation_id)
     company_id, entity_id, actor, number = first.company_id, first.document_id, first.actor, first.number
     row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     facts = dict((row.state.get("legal_facts") if row is not None else None) or {})
@@ -244,7 +253,7 @@ async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
             await _record(session, company_id, entity_id, facts, actor)
         try:
             async with session.begin_nested():
-                return await post_accepted(session, operation_id)
+                return await post_accepted(session, company_id, operation_id)
         except HTTPException as exc:
             from ui.i18n import refusal_text  # noqa: PLC0415
             await _record(session, company_id, entity_id,
@@ -252,22 +261,19 @@ async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
     return None
 
 
-async def apply_outcome(operation_id: str, session: AsyncSession | None = None, **_) -> dict | None:
-    """The ``statutory_outcome`` hook: the operation's newest state written onto its document
+async def apply_outcome(operation_id: str, company_id, session: AsyncSession | None = None, **_) -> dict | None:
+    """The ``statutory_outcome`` hook: the newest state of the company's operation written onto its document
     (rejected: legal facts cleared, number void, message kept; no answer yet: marked; accepted:
     authority ids kept, then posted; a void cancelled: the document voided, its cancellation
     refused: kept issued with the message; a delivery: its state and message kept). Idempotent. Without ``session`` it takes its own, locks
     the company and commits."""
     if session is not None:
-        return await _apply(session, operation_id)
+        return await _apply(session, company_id, operation_id)
     from celerp.compliance import scheduler  # noqa: PLC0415
 
     async with scheduler.get_session_ctx() as own:
-        company_id = await own.scalar(select(Row.company_id).where(Row.operation_id == operation_id, Row.seq == 1))
-        if company_id is None:
-            return None
         await locked_company(own, company_id)
-        result = await _apply(own, operation_id)
+        result = await _apply(own, company_id, operation_id)
         await own.commit()
         return result
 

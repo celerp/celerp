@@ -104,19 +104,32 @@ def submission_of(first: Row) -> dict:
     return json.loads(first.request)
 
 
-async def history(session: AsyncSession, operation_id: str) -> list[Row]:
-    """Every row of the operation, oldest first."""
-    return list((await session.execute(
-        select(Row).where(Row.operation_id == operation_id).order_by(Row.seq))).scalars().all())
+def _of(company_id, operation_id: str | None):
+    """A select of the rows of the company's operation: an operation is reached only through
+    its own company, so another company's id finds nothing."""
+    return select(Row).where(Row.company_id == company_id, Row.operation_id == operation_id)
 
 
-async def append_state(session: AsyncSession, operation_id: str, state: str, *, response: str | None = None,
-                       authority_ref: str | None = None, actor: str | None = None,
+async def opening(session: AsyncSession, company_id, operation_id: str | None) -> Row | None:
+    """The row that opened the company's operation, None when the company has no such operation."""
+    return await session.scalar(_of(company_id, operation_id).where(Row.seq == 1))
+
+
+async def history(session: AsyncSession, company_id, operation_id: str) -> list[Row]:
+    """Every row of the company's operation, oldest first."""
+    return list((await session.execute(_of(company_id, operation_id).order_by(Row.seq))).scalars().all())
+
+
+async def append_state(session: AsyncSession, company_id, operation_id: str, state: str, *,
+                       response: str | None = None, authority_ref: str | None = None, actor: str | None = None,
                        at: datetime | None = None) -> Row:
-    """Add ``state`` as the operation's newest row, dated ``at`` (the scheduler's clock) when given."""
+    """Add ``state`` as the newest row of the company's operation, dated ``at`` (the scheduler's
+    clock) when given."""
     if state not in STATES:
         raise ValueError(f"Unknown statutory operation state {state!r}")
-    rows = await history(session, operation_id)
+    rows = await history(session, company_id, operation_id)
+    if not rows:
+        raise LookupError(f"No statutory operation {operation_id!r} in this company")
     first = rows[0]
     row = Row(company_id=first.company_id, operation_id=operation_id, seq=rows[-1].seq + 1,
               document_id=first.document_id, series=first.series, number=first.number, kind=first.kind, state=state,
@@ -135,13 +148,14 @@ def newest_rows():
     return select(Row).join(latest, and_(Row.operation_id == latest.c.operation_id, Row.seq == latest.c.seq))
 
 
-async def newest(session: AsyncSession, operation_id: str) -> Row | None:
-    return await session.scalar(select(Row).where(Row.operation_id == operation_id).order_by(Row.seq.desc()).limit(1))
+async def newest(session: AsyncSession, company_id, operation_id: str) -> Row | None:
+    """The newest row of the company's operation, None when the company has no such operation."""
+    return await session.scalar(_of(company_id, operation_id).order_by(Row.seq.desc()).limit(1))
 
 
-async def state(session: AsyncSession, operation_id: str) -> str | None:
-    """The operation's state (its newest row), None when there is no such operation."""
-    row = await newest(session, operation_id)
+async def state(session: AsyncSession, company_id, operation_id: str) -> str | None:
+    """The state of the company's operation (its newest row), None when it has no such operation."""
+    row = await newest(session, company_id, operation_id)
     return row.state if row else None
 
 

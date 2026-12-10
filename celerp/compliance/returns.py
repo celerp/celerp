@@ -128,7 +128,7 @@ async def _authority(session, company_id, entity: str) -> dict | None:
     opened = [o for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
     if not opened:
         return None
-    row = await operations.newest(session, opened[-1].operation_id)
+    row = await operations.newest(session, company_id, opened[-1].operation_id)
     return {"operation": row.operation_id, "state": row.state, "message": row.response or "",
             "ids": json.loads(row.authority_ref or "{}")}
 
@@ -759,7 +759,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     request, amendments = {"digest": digest, "reason": text}, ret.stored.get("amendments") or []
     newest = amendments[-1] if amendments else {}
     repeat = {k: newest.get(k) for k in request} == request and (
-        await operations.state(session, newest["operation_id"]) if newest.get("operation_id") else None) != "rejected"
+        await operations.state(session, company.id, newest["operation_id"]) if newest.get("operation_id") else None) != "rejected"
     key = f"{ret.entity_id}:amended:{len(amendments) - repeat}"
     stored = await keyed_event(session, company.id, key, request)
     if stored is None and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
