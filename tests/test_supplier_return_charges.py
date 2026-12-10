@@ -175,3 +175,84 @@ async def test_a_return_with_funds_on_takes_payable_and_tax_back_in_each_lines_f
                          ("2110", funds["U2"]): D("-100.00")},
             "reverted": {}}
     assert {k: v for k, v in cells.items() if k[0] in ("1150", "2110")} == owed["reverted" if revert else "returned"]
+
+
+async def _set_line_fund(client, session, auth, doc: str, fund: str):
+    lines = [{**li, "fund_id": fund} for li in (await _state(session, auth, doc))["line_items"]]
+    version = (await client.get(f"/docs/{doc}", headers=auth["headers"])).json()["version"]
+    return await client.patch(f"/docs/{doc}", headers=auth["headers"], json={
+        "fields_changed": {"line_items": {"new": lines}}, "expected_version": version})
+
+
+async def test_a_lines_fund_stays_what_its_receipts_posted_with_through_returns_and_a_revert(client, session, auth):
+    """Funds on. An order's line carries a fund and part of it is received: from then on the
+    line's fund cannot change, on the order, on its bill, or on the order the bill went back to
+    after every good was returned. So every entry that names the line names one fund, and goods
+    received and returned again after the revert leave no account holding anything in any fund."""
+    from test_booked_allocation import _doc_cells
+    from test_fund_movements import _setup
+    funds = await _setup(client, auth)
+    line = _goods(10.0, 10, taxes=[{"code": "VAT", "rate": 10.0, "order": 1, "is_compound": False, "label": "VAT"}],
+                  fund_id=funds["U1"])
+    doc = await _doc(client, auth, "purchase_order", [line])
+    goods = {"po_line_index": 0, "sku": line["sku"], "name": "Beads"}
+    assert (await _receive(client, auth, doc, {**goods, "quantity_received": 6})).status_code == 200
+
+    async def refused() -> None:
+        r = await _set_line_fund(client, session, auth, doc, funds["U2"])
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_line_field_finalized", r.text
+
+    await refused()
+    await _finalize(client, auth, doc)
+    await refused()
+    [parcel] = (await _state(session, auth, doc))["received_item_ids"]
+    assert (await _return(client, auth, doc, parcel, 6)).status_code == 200
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, doc))["doc_type"] == "purchase_order"
+    await refused()
+    assert (await _receive(client, auth, doc, {**goods, "quantity_received": 4})).status_code == 200
+    await _finalize(client, auth, doc)
+    cells = await _doc_cells(session, auth, doc)
+    assert {fund for _, fund in cells} == {funds["U1"]}
+    later = [i for i in (await _state(session, auth, doc))["received_item_ids"] if i != parcel]
+    for item in later or [parcel]:
+        assert (await _return(client, auth, doc, item, 4)).status_code == 200
+    assert await _doc_cells(session, auth, doc) == {}
+
+
+async def test_return_charges_reverse_on_the_payable_account_the_order_was_received_on(client, session, auth):
+    """Funds on. An order with a taxed line in one fund and an untaxed line in another is
+    received, then accounts payable is mapped to another account. Its bill, the returns of all
+    its goods and the bill going back to its order all stay on the account the receipts booked
+    the payable on, fund by fund: neither payable account nor input tax holds anything for it."""
+    from celerp.services.account_roles import set_role
+    from test_booked_allocation import _doc_cells
+    from test_fund_movements import _setup
+    funds = await _setup(client, auth)
+    vat = [{"code": "VAT", "rate": 10.0, "order": 1, "is_compound": False, "label": "VAT"}]
+    lines = [_goods(10.0, 10, taxes=vat, fund_id=funds["U1"]), _goods(10.0, 10, fund_id=funds["U2"])]
+    doc = await _doc(client, auth, "purchase_order", lines)
+    r = await _receive(client, auth, doc, *({"po_line_index": i, "sku": li["sku"], "name": "Beads", "quantity_received": 10}
+                                           for i, li in enumerate(lines)))
+    assert r.status_code == 200, r.text
+    r = await client.post("/accounting/accounts", headers=auth["headers"], json={
+        "code": "2111", "name": "Trade creditors", "account_type": "liability", "parent_code": "2100"})
+    assert r.status_code == 200, r.text
+    await set_role(session, auth["company_id"], "payable", "2111")
+    await session.commit()
+    await _finalize(client, auth, doc)
+    parcels = (await _state(session, auth, doc))["received_item_ids"]
+    r = await _return(client, auth, doc, parcels[0], 4)
+    assert r.status_code == 200, r.text
+    cells = await _doc_cells(session, auth, doc)
+    assert {k: v for k, v in cells.items() if k[0] in ("1150", "2110", "2111")} == {
+        ("1150", funds["U1"]): D("6.00"), ("2110", funds["U1"]): D("-66.00"), ("2110", funds["U2"]): D("-100.00")}
+    assert (await _return(client, auth, doc, parcels[0], 6)).status_code == 200
+    assert (await _return(client, auth, doc, parcels[1], 10)).status_code == 200
+    for _ in range(2):  # back to its order, finalized again, back again
+        r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+        assert r.status_code == 200, r.text
+        assert await _doc_cells(session, auth, doc) == {}
+        await _finalize(client, auth, doc)
+        assert await _doc_cells(session, auth, doc) == {}
