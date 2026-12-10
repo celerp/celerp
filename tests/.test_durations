@@ -33369,7 +33369,6 @@
     "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-sales-editor_notice]": 0.005123439012095332,
     "tests/test_tax_list_readers.py::test_superseded_rate_is_caught_wherever_the_document_holds_it[shipping_taxes-sales-snapshot_refusal]": 0.005518528167158365,
     "tests/test_tax_codes.py::test_issued_invoice_page_shows_no_rate_notice": 1.9030126449652016,
-    "tests/test_l10n_c_outcome_grid.py::test_amended_return_reaches_the_authority": 2.5004958319477737,
     "tests/test_l10n_tax_returns.py::test_filed_return_is_corrected_through_the_step_each_refusal_names": 1.2472928510978818,
     "tests/test_l10n_tax_returns.py::test_every_mark_action_leads_to_a_recorded_return_in_every_state[amended]": 5.980141813168302,
     "tests/test_l10n_tax_returns.py::test_every_mark_action_leads_to_a_recorded_return_in_every_state[filed]": 4.60195714677684,
@@ -33433,5 +33432,13 @@
     "tests/test_l10n_c_issue_entry_points.py::test_sync_outside_an_obligation_imports_the_invoice_as_issued[xero-record2]": 0.3137982371263206,
     "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[doc_taxes]": 0.032481265952810645,
     "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[line]": 0.003802824765443802,
-    "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[shipping_taxes]": 0.0029880038928240538
+    "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[shipping_taxes]": 0.0029880038928240538,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_invoice_accepted_but_never_posted_comes_back_as_a_draft": 2.412402258021757,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_issued_invoice_stays_issued_and_names_what_to_do": 1.5770838861353695,
+    "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[legal_facts]": 0.5356175631750375,
+    "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[statutory_issue]": 0.4883699701167643,
+    "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[statutory_message]": 0.5386905558407307,
+    "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[void_numbers]": 0.5300655397586524,
+    "tests/test_l10n_c_outcome_grid.py::test_rejected_return_is_filed_again_and_an_accepted_one_amended": 0.8855015302542597,
+    "tests/test_l10n_c_permissions.py::test_statutory_operation_reached_only_from_its_company": 0.7028697500936687
 }
