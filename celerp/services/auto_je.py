@@ -2769,13 +2769,19 @@ async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: di
     return out
 
 
-async def lot_restatements(session, company_id, lot_id: str) -> tuple[_Dec, _Dec]:
-    """What corrections to a lot's cost booked while it was on hand (lot_origin.book_value_change):
-    the increases, booked to stock gains, and the decreases, booked to stock shrinkage."""
+async def lot_restatements(session, company_id, lot_id: str) -> tuple[dict[str, _Dec], dict[str, _Dec]]:
+    """What corrections to a lot's cost booked while it was on hand (lot_origin.book_value_change),
+    per account they were booked on: the increases, booked to stock gains, and the decreases,
+    booked to stock shrinkage."""
     settings = await current_settings(session, company_id)
-    got = await _sum_lines(session, company_id, f"je:auto:{lot_id}:value-changed:", settings,
-                           {R.STOCK_GAIN.value: "credit", R.STOCK_SHRINKAGE.value: "debit"})
-    return got[R.STOCK_GAIN.value], got[R.STOCK_SHRINKAGE.value]
+    raised: dict[str, _Dec] = {}
+    lowered: dict[str, _Dec] = {}
+    for e in entry_lines(await _doc_auto_jes(session, company_id, lot_id, "value-changed:", posted=True)):
+        code, roles, _ = _net_key(settings, e)
+        for role, amount, booked in ((R.STOCK_GAIN, e.get("credit"), raised), (R.STOCK_SHRINKAGE, e.get("debit"), lowered)):
+            if str(role) in roles and to_decimal(amount or 0):
+                booked[code] = money_total((booked.get(code, _Dec(0)), to_decimal(amount)))
+    return dict(sorted(raised.items())), dict(sorted(lowered.items()))
 
 
 @dataclass(frozen=True)
@@ -2813,14 +2819,22 @@ def _return_difference(gain: _Dec, difference: _Dec, shrinkage: _Dec = _Dec(0)) 
     return {R.STOCK_GAIN: gain + min(difference, _Dec(0)), R.STOCK_SHRINKAGE: shrinkage + max(difference, _Dec(0))}
 
 
-def _return_difference_lines(acc: dict, held: dict[AccountRole, _Dec]) -> list[dict]:
-    return [_line(acc[role], role, debit=max(amt, _Dec(0)), credit=max(-amt, _Dec(0)))
-            for role, amt in held.items() if amt]
+def _return_difference_lines(settings: dict, acc: dict, held: dict[AccountRole, _Dec],
+                             back: dict[AccountRole, dict[str, _Dec]] | None = None) -> list[dict]:
+    """The stock gain and shrinkage lines of goods sent back: ``held`` (_return_difference) on the
+    accounts ``acc`` maps each role to today, and ``back`` (debits per role and account) on the
+    accounts a correction to the goods' cost was booked on, one line per role and account."""
+    net: dict[tuple[AccountRole, str], _Dec] = {}
+    for role, code, amt in [*((role, acc[role], amt) for role, amt in held.items() if amt),
+                            *((role, code, amt) for role, by in (back or {}).items() for code, amt in by.items())]:
+        net[role, code] = money_total((net.get((role, code), _Dec(0)), amt))
+    return [_origin_line(settings, code, role, debit=max(amt, _Dec(0)), credit=max(-amt, _Dec(0)))
+            for (role, code), amt in net.items() if amt]
 
 
 async def create_for_supplier_return(
     session, *, company_id, user_id, doc_id: str, return_key: str, goods: dict[AccountRole | str, float],
-    billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: float, loss: float,
+    billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: dict[str, _Dec], loss: dict[str, _Dec],
     landed_by_account: dict[str, _Dec],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
@@ -2839,7 +2853,8 @@ async def create_for_supplier_return(
     charged, in an entry of its own that a void or revert of the document leaves standing, as
     the goods it values are gone. A difference that comes from corrections to the lot's cost
     after the goods came in goes back through the accounts the corrections were booked to
-    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage.
+    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage,
+    each per account the correction was booked on (lot_restatements), with no fund, as it was booked.
     Any other difference is classified (_return_difference_lines): a supplier credit beyond
     what the goods carried is a stock gain, goods carrying more than the credit a shrinkage
     loss; cost of sales already recognised never moves. Landed
@@ -2865,10 +2880,12 @@ async def create_for_supplier_return(
     revalued = {key: round_money(amount or 0, currency) - rounded[key] for key, amount in goods.items()}
     revalued = {key: change for key, change in revalued.items() if change}
     change = money_total(revalued.values())
-    gain_d, loss_d = round_money(gain, currency), round_money(loss, currency)
-    # Debits to stock gains and stock shrinkage that balance the goods leaving at what they carried.
-    held = _return_difference(gain_d, change - gain_d + loss_d, -loss_d)
-    if revalued or any(held.values()):
+    back = {R.STOCK_GAIN: {code: round_money(v, currency) for code, v in sorted(gain.items())},
+            R.STOCK_SHRINKAGE: {code: -round_money(v, currency) for code, v in sorted(loss.items())}}
+    # Debits to stock gains and stock shrinkage that balance the goods leaving at what they carried:
+    # the corrections come back where they were booked, any other difference is new.
+    held = _return_difference(_Dec(0), change - money_total(v for by in back.values() for v in by.values()))
+    if revalued or any(held.values()) or any(v for by in back.values() for v in by.values()):
         acc = await resolve_many(session, company_id, [role for role, amt in held.items() if amt])
 
         def _goods_line(key, debit=0.0, credit=0.0) -> dict:
@@ -2887,7 +2904,7 @@ async def create_for_supplier_return(
             memo=f"Auto JE for {doc_id} corrected cost of goods returned to supplier",
             ts=day,
             entries=[
-                *_return_difference_lines(acc, held),
+                *_return_difference_lines(settings, acc, held, back),
                 *(_goods_line(key, credit=max(c, _Dec(0)), debit=max(-c, _Dec(0)))
                   for key, c in revalued.items()),
             ],
@@ -2925,7 +2942,7 @@ async def create_for_supplier_return(
         goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
-        difference_lines = _return_difference_lines(acc, settled)
+        difference_lines = _return_difference_lines(settings, acc, settled)
         tax_lines = [_origin_line(settings, code, R.TAX_INPUT, credit=part) for code, part in split_on_weights(
             await booked_role_weights(session, company_id, await held_legs(session, company_id, doc_id, "debit_note"),
                                       R.TAX_INPUT), tax_d, currency)]
@@ -3940,14 +3957,18 @@ async def held_legs(session, company_id, doc_id: str, note_type: str, but: str =
     return entry_lines(rows)
 
 
-def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str) -> list[tuple[str, _Dec]]:
+def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str, taken=0) -> list[tuple[str, _Dec]]:
     """``amount`` over the accounts of ``weights`` (booked_role_weights) in their proportions, through
-    booked_shares; a negative amount (a take back) the same way with its sign."""
+    booked_shares; a negative amount (a take back) the same way with its sign. Weights that are
+    what was booked rather than what stands name what earlier pieces ``taken`` of them in all, so
+    pieces in any number land where one take of their total would."""
     amount = round_money(amount, currency)
     if not amount:
         return []
     sign = -1 if amount < 0 else 1
-    shares = booked_shares([Booked(v, v) for v in weights.values()], abs(amount), currency)
+    given = (booked_shares([Booked(v, v) for v in weights.values()], taken, currency) if to_decimal(taken)
+             else [_Dec(0)] * len(weights))
+    shares = booked_shares([Booked(v, v, g) for v, g in zip(weights.values(), given)], abs(amount), currency)
     return [(code, sign * share) for code, share in zip(weights, shares)]
 
 

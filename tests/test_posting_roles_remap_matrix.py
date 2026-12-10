@@ -657,10 +657,14 @@ async def test_goods_sent_back_take_a_cost_correction_back_off_the_account_it_wa
     assert abs(await _account_net(session, cid, old)) == 30.0
     await _account(client, auth, new, kind)
     await _remap(session, auth, role, new)
+    # The role moves once more before any goods go back: no later account is touched either.
+    await _account(client, auth, f"{new}9", kind)
+    await _remap(session, auth, role, f"{new}9")
     for qty in parts:
         r = await _send_back(client, auth, doc, line_id, parcel, qty, "line")
         assert r.status_code == 200, r.text
-    assert (await _account_net(session, cid, old), await _posted_gross(session, cid, new)) == (0.0, 0.0)
+    assert (await _account_net(session, cid, old), await _posted_gross(session, cid, new),
+            await _posted_gross(session, cid, f"{new}9")) == (0.0, 0.0, 0.0)
 
 
 # ── Tax taken back after a tax role remap ───────────────────────────────────

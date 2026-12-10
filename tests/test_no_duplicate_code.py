@@ -3723,7 +3723,6 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::imported_document',
            'celerp/services/auto_je.py::landed_cap_id',
            'celerp/services/auto_je.py::list_adjustment_scope',
-           'celerp/services/auto_je.py::lot_restatements',
            'celerp/services/auto_je.py::merge_reclass_je_id',
            'celerp/services/auto_je.py::merge_residual_je_id',
            'celerp/services/auto_je.py::payment_return_entries',
