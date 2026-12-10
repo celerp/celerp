@@ -659,6 +659,25 @@ async def _taxed_bill_credited(client, session, auth):
     return "tax_input", "asset", act
 
 
+def _bill_line_credited(role, kind, **line):
+    """A bill for one line of 100 with no tax, credited in full by a supplier credit note whose
+    line names the bill's line, after the role the line was booked for moved."""
+    async def case(client, session, auth):
+        from test_receipt_accounting import _doc, _finalize
+
+        bill = await _doc(client, auth, "bill", [{"name": "Handling", "quantity": 1, "unit_price": 100.0, **line}])
+        await _finalize(client, auth, bill)
+        [billed] = (await _state(session, auth, bill))["line_items"]
+
+        async def act():
+            await _finalize(client, auth, await _doc(client, auth, "debit_note", [
+                {"name": "Handling", "quantity": 1, "unit_price": 100.0, **line, "source_line_id": billed["line_id"]},
+            ], original_doc_id=bill))
+        return role, kind, act
+    case.__name__ = f"_{role}_bill_line_credited"
+    return case
+
+
 async def _taxed_goods_sent_back(client, session, auth):
     """Goods billed at 120 plus tax, every unit sent back to the supplier after the input tax role moved."""
     from test_receipt_accounting import _doc, _finalize, _receive, _return
@@ -678,7 +697,9 @@ async def _taxed_goods_sent_back(client, session, auth):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", [_taxed_invoice_credited, _taxed_bill_credited, _taxed_goods_sent_back],
+@pytest.mark.parametrize("case", [_taxed_invoice_credited, _taxed_bill_credited, _taxed_goods_sent_back,
+                                  _bill_line_credited("general_expense", "expense", receive_as="expense"),
+                                  _bill_line_credited("fixed_assets", "asset", receive_as="asset")],
                          ids=lambda case: case.__name__.strip("_"))
 async def test_tax_taken_back_after_a_tax_role_remap_comes_off_the_account_it_was_booked_on(
         session, client, auth, case):
