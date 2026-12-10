@@ -378,3 +378,28 @@ def test_a_parcel_that_is_gone_is_a_keyed_reason_naming_no_internal_id():
     why = _parcel_moved_on(None, "item:abc", 2.0, receipt=True)
     assert why["message_key"] == "docs.undo_lot_missing" and why["params"] == {}, why
     assert "item:abc" not in why["message"], why
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_into_a_lot_since_moved_to_another_stock_account_is_undone_off_that_account(
+        client, session, auth):
+    """Goods a purchase order added to an automatically placed lot are billed, and the lot then
+    moves to another stock account. Undoing the receipt takes their value off the account the
+    lot stands on now and puts it where the bill books its line, as it does for a lot that never
+    moved: the lot's account keeps only what the lot still holds."""
+    from test_money_stock_and_contact_invariants import _account_net
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+
+    cid = auth["company_id"]
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _po_into(client, auth, lot, 5, 14.0)
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _account_net(session, cid, "1131") == 170.0
+    r = await _undo(client, auth, doc)
+    assert r.status_code == 200, r.text
+    assert float((await _state(session, auth, lot))["quantity"]) == 1.0
+    assert (await _account_net(session, cid, "1131"), await _account_net(session, cid, "1130-OB"),
+            await _account_net(session, cid, "1130-P")) == (100.0, 0.0, 70.0)

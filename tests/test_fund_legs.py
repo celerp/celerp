@@ -108,3 +108,101 @@ async def test_credit_note_refund_chargeback_keep_line_fund(client, session, aut
         original_doc_id=bill, contact_id="supplier:1")
     entries = (await _finalize_entry(session, auth, debit_note))["entries"]
     assert _by_fund(entries, "payable") == {f["R"]: 10.0}
+
+
+# ── Stock value keeps its fund on every account it passes through ───────────
+
+async def _held_by_fund(session, auth, f: dict, *accounts: str) -> dict:
+    """What each of ``accounts`` holds per fund (by its name in ``f``, None for no fund), zeros left out."""
+    from sqlalchemy import select
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalars().all()
+    names = {fund: name for name, fund in f.items()}
+    out: dict = {}
+    for row in rows:
+        if (row.state or {}).get("status") != "posted":
+            continue
+        for e in row.state.get("entries") or []:
+            if e["account"] in accounts:
+                key = (e["account"], names.get(e.get("fund_id")))
+                out[key] = round(out.get(key, 0) + (e.get("debit") or 0) - (e.get("credit") or 0), 2)
+    return {k: v for k, v in out.items() if v}
+
+
+async def test_a_lot_moved_to_another_stock_account_takes_each_funds_value_with_it(client, session, auth):
+    """A purchase on a named unrestricted fund adds 70 to a lot that held 100 on no fund. Moving
+    the lot to another stock account moves each fund's part, so the account it left holds nothing
+    in any fund, and the goods sent back afterwards leave the new account holding the 100."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]}])
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1131") == {("1131", "U1"): 70.0, ("1131", None): 100.0}
+    r = await _return(client, auth, doc, lot, 5)
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1131", "2110") == {("1131", None): 100.0}
+
+
+async def test_change_fund_on_a_purchase_of_stock_moves_it_to_the_fund_chosen(client, session, auth):
+    """An imported bill for stock on one named unrestricted fund is changed to another: the stock
+    and what is owed for it stand on the fund chosen, as a bill entered on that fund books them."""
+    import uuid
+
+    from test_change_fund import _change_doc, _issued_import
+
+    f = await _setup(client, auth)
+    doc = f"doc:IMP-{uuid.uuid4().hex[:8]}"
+    record = _issued_import(doc, [{**_line(None, "Beads", 120), "sku": f"F-{uuid.uuid4().hex[:6]}", "quantity": 10,
+                                   "unit_price": 12.0, "receive_as": "stock"}])
+    record["data"].update(doc_type="bill", contact_id="supplier:1")
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    assert await _held_by_fund(session, auth, f, "1130-P", "2110") == {("1130-P", "U1"): 120.0, ("2110", "U1"): -120.0}
+    r = await _change_doc(client, session, auth, doc, document=f["U2"])
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-P", "2110") == {("1130-P", "U2"): 120.0, ("2110", "U2"): -120.0}
+
+
+@pytest.mark.parametrize("kind", ["purchase_order", "bill"])
+async def test_shipping_on_a_purchase_keeps_each_lines_fund_into_stock_and_back_out(client, session, auth, kind):
+    """Shipping of 7 on a purchase of 120 on a named unrestricted fund and 50 on no fund is shared
+    4.94 and 2.06. Once the goods are in and billed, the landed cost account holds nothing in
+    either fund and stock holds each fund's goods with its shipping. Once every unit went back,
+    the shipping that stays spent is a cost of each fund, still owed by each."""
+    import uuid
+
+    from test_cost_restatement import _state
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, kind, [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"sku": wire, "name": "Wire", "quantity": 5, "unit_price": 10.0}], shipping=7.0)
+    if kind == "bill":
+        await _finalize(client, auth, doc)
+    for index, sku, name, qty in ((0, beads, "Beads", 4), (0, beads, "Beads", 6), (1, wire, "Wire", 5)):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+    if kind != "bill":
+        await _finalize(client, auth, doc)
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110") == {
+        ("1130-P", "U1"): 124.94, ("1130-P", None): 52.06, ("2110", "U1"): -124.94, ("2110", None): -52.06}
+    for parcel in (await _state(session, auth, doc))["received_item_ids"]:
+        r = await _return(client, auth, doc, parcel, float((await _state(session, auth, parcel))["quantity"]))
+        assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P", "2110", "6970") == {
+        ("6970", "U1"): 4.94, ("6970", None): 2.06, ("2110", "U1"): -4.94, ("2110", None): -2.06}
