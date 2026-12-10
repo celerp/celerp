@@ -9848,6 +9848,7 @@
   "compliance.err_operation_date": "Enter the date as YYYY-MM-DD.",
   "compliance.err_operation_state": "Choose a status from the list.",
   "compliance.err_operation_not_found": "No such statutory operation in this company.",
+  "compliance.restored_not_sent": "This document was issued before this company was restored from a backup, so this copy holds no record of what was sent to the tax authority and cannot send it through the e-invoice network. Send it by email or download it instead.",
   "compliance.outcome_not_unknown": "An answer can be recorded here only after the tax authority has not answered for 24 hours, and only once.",
   "compliance.err_outcome_state": "Choose Accepted or Rejected.",
   "compliance.err_outcome_reference": "Enter the tax authority's reference, up to 100 characters.",

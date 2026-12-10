@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "Inserisci la data nel formato YYYY-MM-DD.",
   "compliance.err_operation_state": "Scegli uno stato dall'elenco.",
   "compliance.err_operation_not_found": "Nessuna operazione regolamentare corrispondente in questa azienda.",
+  "compliance.restored_not_sent": "Questo documento è stato emesso prima che questa azienda fosse ripristinata da un backup, quindi questa copia non conserva alcuna traccia di ciò che è stato inviato all'autorità fiscale e non può inviarlo tramite la rete di fatturazione elettronica. Invialo per email oppure scaricalo.",
   "compliance.outcome_not_unknown": "La risposta può essere registrata qui una sola volta, dopo che l'autorità fiscale non ha risposto per 24 ore.",
   "compliance.err_outcome_state": "Scegli «Accettato» o «Respinto».",
   "compliance.err_outcome_reference": "Inserisci il riferimento dell'autorità fiscale, fino a 100 caratteri.",

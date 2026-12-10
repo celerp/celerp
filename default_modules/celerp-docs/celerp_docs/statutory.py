@@ -148,10 +148,13 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     """Open a ``delivery`` operation for an issued governed document sent through the e-invoice
     network (``EINVOICE``), under the company lock, when its module has a ``delivery``
     transport; its id, or None without one. The scheduler sends it; the document's legal facts
-    keep the delivery and where it stands."""
+    keep the delivery and where it stands. A document issued before the company was restored
+    from a backup names no operation, so there is nothing to deliver: refused (409)."""
     module = facts["module"]
     if not operations.awaits_transport(module, "delivery"):
         return None
+    if not facts.get("operation"):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.restored_not_sent"))
     await locked_company(session, company_id)
     issue = await _issue_of(session, company_id, facts["operation"])
     operation_id = await operations.open_operation(
@@ -278,24 +281,27 @@ async def apply_outcome(operation_id: str, company_id, session: AsyncSession | N
         return result
 
 
+_SENT_FACTS = ("operation", "cancelling", "cancel_reason", "outcome_unknown", "delivery")
+
+
 async def end_unsent(*, session: AsyncSession, company_id) -> None:
     """on_company_restored: a restored company has sent nothing (its backup carries no
-    statutory operation), so a document caught mid-send comes back as the tax authority never
-    saw it. An issue in flight is undone as a rejection undoes it (legal facts cleared, the
-    frozen number void, the document a draft again); a cancellation in flight leaves the
-    document issued, as it was before the cancellation was sent."""
+    statutory operation), so no document of the copy names an operation. One not yet posted
+    (its issue in flight, or accepted with the posting refused) is undone as a rejection
+    undoes it (legal facts cleared, the frozen number void, the document a draft again). A
+    posted one stays issued with the facts of its issue, without the operation or anything
+    in flight on it (a cancellation, a delivery)."""
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
-        sql("(projections.state::jsonb -> 'legal_facts') ?| array['issuing', 'cancelling']"))
+        sql("(projections.state::jsonb -> 'legal_facts') ? 'operation'"))
         .order_by(Projection.entity_id))).all()
     for row in rows:
         facts = row.state["legal_facts"]
-        if facts.get("issuing"):
+        if not row.state.get("finalized"):
             await _record(session, company_id, row.entity_id, None, None, void_number=facts.get("number"))
         else:
             await _record(session, company_id, row.entity_id,
-                          {k: v for k, v in facts.items() if k not in ("cancelling", "cancel_reason", "outcome_unknown")},
-                          None)
+                          {k: v for k, v in facts.items() if k not in _SENT_FACTS}, None)
 
 
 def badge(doc: dict):

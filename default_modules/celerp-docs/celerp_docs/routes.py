@@ -2848,7 +2848,7 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
         refuse_unset_line_tax(row.state["line_items"])
     result = {}
     facts = row.state.get("legal_facts") or {}
-    if facts.get("operation") and not facts.get("issuing"):
+    if facts and not facts.get("issuing"):
         from celerp_docs.statutory import EINVOICE, open_delivery  # noqa: PLC0415 (statutory imports routes)
         if payload.sent_via == EINVOICE and (
                 delivery := await open_delivery(session, company_id, entity_id, facts, user.id)):

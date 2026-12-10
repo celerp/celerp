@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "Geben Sie das Datum im Format YYYY-MM-DD ein.",
   "compliance.err_operation_state": "Wählen Sie einen Status aus der Liste.",
   "compliance.err_operation_not_found": "In diesem Unternehmen gibt es keinen solchen gesetzlichen Vorgang.",
+  "compliance.restored_not_sent": "Dieses Dokument wurde ausgestellt, bevor dieses Unternehmen aus einer Sicherung wiederhergestellt wurde. Diese Kopie enthält daher keinen Nachweis darüber, was an die Steuerbehörde gesendet wurde, und kann es nicht über das E-Rechnungsnetzwerk senden. Senden Sie es stattdessen per E-Mail oder laden Sie es herunter.",
   "compliance.outcome_not_unknown": "Eine Antwort darf hier nur einmal und erst dann erfasst werden, wenn die Steuerbehörde seit 24 Stunden nicht geantwortet hat.",
   "compliance.err_outcome_state": "Wählen Sie „Akzeptiert“ oder „Abgelehnt“.",
   "compliance.err_outcome_reference": "Geben Sie die Referenz der Steuerbehörde mit höchstens 100 Zeichen ein.",

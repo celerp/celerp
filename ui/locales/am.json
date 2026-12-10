@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "ቀኑን በ YYYY-MM-DD ቅርጸት ያስገቡ።",
   "compliance.err_operation_state": "ከዝርዝሩ ሁኔታ ይምረጡ።",
   "compliance.err_operation_not_found": "በዚህ ኩባንያ ውስጥ እንዲህ ያለ ሕጋዊ ክዋኔ የለም።",
+  "compliance.restored_not_sent": "ይህ ሰነድ የወጣው ይህ ኩባንያ ከመጠባበቂያ ቅጂ ከመመለሱ በፊት ነው፤ ስለዚህ ይህ ቅጂ ለግብር ባለሥልጣን የተላከውን መዝገብ አልያዘም፣ በኤሌክትሮኒክ ደረሰኝ አውታረ መረብ በኩልም ሊልከው አይችልም። በምትኩ በኢሜይል ይላኩት ወይም ያውርዱት።",
   "compliance.outcome_not_unknown": "እዚህ ምላሽ ሊመዘገብ የሚችለው የግብር ባለስልጣኑ ለ24 ሰዓታት ምላሽ ካልሰጠ በኋላ እና አንድ ጊዜ ብቻ ነው።",
   "compliance.err_outcome_state": "«ተቀብሏል» ወይም «ተከልክሏል» ይምረጡ።",
   "compliance.err_outcome_reference": "የግብር ባለስልጣኑን ማጣቀሻ እስከ 100 ቁምፊዎች ያስገቡ።",

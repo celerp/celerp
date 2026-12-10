@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "Masukkan tanggal dalam format YYYY-MM-DD.",
   "compliance.err_operation_state": "Pilih status dari daftar.",
   "compliance.err_operation_not_found": "Tidak ada operasi menurut ketentuan hukum tersebut dalam perusahaan ini.",
+  "compliance.restored_not_sent": "Dokumen ini diterbitkan sebelum perusahaan ini dipulihkan dari cadangan, sehingga salinan ini tidak menyimpan catatan tentang apa yang dikirim ke otoritas pajak dan tidak dapat mengirimkannya melalui jaringan faktur elektronik. Kirimkan lewat email atau unduh saja.",
   "compliance.outcome_not_unknown": "Jawaban hanya boleh dicatat di sini satu kali, setelah otoritas pajak tidak memberi jawaban selama 24 jam.",
   "compliance.err_outcome_state": "Pilih Diterima atau Ditolak.",
   "compliance.err_outcome_reference": "Masukkan referensi otoritas pajak maksimal 100 karakter.",

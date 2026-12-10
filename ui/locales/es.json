@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "Introduzca la fecha en formato YYYY-MM-DD.",
   "compliance.err_operation_state": "Seleccione un estado de la lista.",
   "compliance.err_operation_not_found": "No existe esa operación legal en esta empresa.",
+  "compliance.restored_not_sent": "Este documento se emitió antes de que esta empresa se restaurara desde una copia de seguridad, por lo que esta copia no tiene registro de lo que se envió a la autoridad fiscal y no puede enviarlo por la red de facturación electrónica. Envíelo por correo electrónico o descárguelo.",
   "compliance.outcome_not_unknown": "Solo se puede registrar aquí una respuesta, una única vez y cuando la autoridad tributaria lleve 24 horas sin responder.",
   "compliance.err_outcome_state": "Seleccione «Aceptado» o «Rechazado».",
   "compliance.err_outcome_reference": "Introduzca la referencia de la autoridad tributaria, con un máximo de 100 caracteres.",

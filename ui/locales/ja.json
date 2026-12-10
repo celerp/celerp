@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "日付は YYYY-MM-DD 形式で入力してください。",
   "compliance.err_operation_state": "一覧からステータスを選択してください。",
   "compliance.err_operation_not_found": "この会社に該当する法定処理はありません。",
+  "compliance.restored_not_sent": "この書類は、この会社がバックアップから復元される前に発行されました。そのため、このコピーには税務当局へ送信した内容の記録がなく、電子インボイスネットワーク経由では送信できません。メールで送信するか、ダウンロードしてください。",
   "compliance.outcome_not_unknown": "ここで回答を記録できるのは、税務当局から24時間回答がなかった場合に一度だけです。",
   "compliance.err_outcome_state": "「受理」または「却下」を選択してください。",
   "compliance.err_outcome_reference": "税務当局の参照番号を100文字以内で入力してください。",

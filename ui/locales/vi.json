@@ -9816,6 +9816,7 @@
   "compliance.err_operation_date": "Nhập ngày theo dạng YYYY-MM-DD.",
   "compliance.err_operation_state": "Chọn trạng thái trong danh sách.",
   "compliance.err_operation_not_found": "Không có nghiệp vụ pháp định như vậy trong công ty này.",
+  "compliance.restored_not_sent": "Chứng từ này được phát hành trước khi công ty này được khôi phục từ bản sao lưu, nên bản sao này không lưu ghi nhận nào về những gì đã gửi cho cơ quan thuế và không thể gửi chứng từ qua mạng hóa đơn điện tử. Hãy gửi qua email hoặc tải xuống.",
   "compliance.outcome_not_unknown": "Chỉ được ghi nhận phản hồi tại đây một lần, sau khi cơ quan thuế không phản hồi trong 24 giờ.",
   "compliance.err_outcome_state": "Chọn Chấp nhận hoặc Từ chối.",
   "compliance.err_outcome_reference": "Nhập mã tham chiếu của cơ quan thuế, tối đa 100 ký tự.",

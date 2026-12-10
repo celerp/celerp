@@ -116,6 +116,80 @@ async def _dated(real_client, auth, day: dt.date) -> str:
     return await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc, issue_date=day.isoformat())
 
 
+def _refused(r, key: str) -> bool:
+    return r.status_code == 409 and r.json()["detail"]["message_key"] == key
+
+
+async def _sent_by(real_engine, company_id) -> int:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT count(*) FROM statutory_operations WHERE company_id=:c"),
+                                {"c": company_id})).scalar_one()
+
+
+async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
+                                                                         data_dir):
+    """An invoice the authority accepted, in a backup restored as a new company: the copy holds
+    no operation for it, so its legal facts name none. It stays issued. Void answers the reason
+    an issued document always gets (correct it with a credit memo), Send through the e-invoice
+    network says this copy cannot and what to do instead, Send by email works."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    await _run()
+    issued = await get(real_client, auth, doc_id)
+    assert issued["legal_facts"]["operation"] and issued["legal_facts"]["authority"], issued
+    copy = await _copy(real_engine, real_client, auth, await download(real_client, auth["tok"]))
+
+    restored = await get(real_client, copy, doc_id)
+    facts = restored["legal_facts"]
+    assert "operation" not in facts and facts["number"] == issued["legal_facts"]["number"], facts
+    assert facts["authority"] == issued["legal_facts"]["authority"] and restored["status"] == issued["status"]
+    r = await post(real_client, copy, f"/docs/{doc_id}/void", {"reason": "restored"})
+    assert _refused(r, "compliance.issue_issued"), r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/send", {"sent_via": "einvoice", "idempotency_key": "e1"})
+    assert _refused(r, "compliance.restored_not_sent"), r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/send", {"sent_via": "email", "idempotency_key": "m1"})
+    assert r.status_code == 200 and "delivery" not in r.json(), r.text
+    after = await get(real_client, copy, doc_id)
+    assert after["status"] != "void" and after["legal_facts"] == facts, after
+    assert await _sent_by(real_engine, copy["company_id"]) == 0
+    # The source company's own record is untouched.
+    assert (await get(real_client, auth, doc_id))["legal_facts"] == issued["legal_facts"]
+
+
+async def test_restored_invoice_accepted_but_never_posted_comes_back_as_a_draft(real_engine, real_client,
+                                                                                zz_modules, data_dir):
+    """An invoice the authority accepted whose posting was refused (the books were locked), in a
+    backup restored as a new company: the copy cannot post an acceptance it holds no record of,
+    so the document comes back a draft with its number void, and Finalize names the next step
+    (confirm the numbering) before the copy issues it itself."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    day = (await get(real_client, auth, doc_id))["issue_date"]
+    for lock in (day, None):
+        r = await real_client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": lock})
+        assert r.status_code == 200, r.text
+        if lock:
+            await _run()
+            held = await get(real_client, auth, doc_id)
+            assert held["status"] == "draft" and held["legal_facts"]["posting_refused"], held
+            backup = await download(real_client, auth["tok"])
+    copy = await _copy(real_engine, real_client, auth, backup)
+    r = await real_client.post("/accounting/period-lock", headers=copy["headers"], json={"lock_date": None})
+    assert r.status_code == 200, r.text
+
+    restored = await get(real_client, copy, doc_id)
+    assert not restored.get("legal_facts") and restored["status"] == "draft", restored
+    assert held["legal_facts"]["number"] in restored["void_numbers"], restored
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{doc_id}/finalize"))
+    assert await _sent_by(real_engine, copy["company_id"]) == 0
+    # The source company posts its own acceptance as before.
+    r = await post(real_client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    assert (await get(real_client, auth, doc_id))["status"] != "draft"
+
+
 async def test_restored_copy_issues_no_governed_number_until_its_series_is_confirmed(
         real_engine, real_client, zz_modules, data_dir):
     """A backup taken before an invoice the authority accepted, restored as a new company: the
