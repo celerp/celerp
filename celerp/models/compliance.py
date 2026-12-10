@@ -66,7 +66,8 @@ class ComplianceRecordRow(Base):
 class StatutoryOperationRow(Base):
     """One state of a statutory operation (an issue, void, return or delivery sent to the tax
     authority). Rows are only ever added: ``seq`` 1 opens the operation as ``pending`` and
-    holds its idempotency key and its link in the company's record chain of the series
+    holds its idempotency key, what it submits (``request``, frozen, with ``request_digest`` its
+    SHA-256) and its link in the company's record chain of the series
     (``prev_hash``, ``record_hash``, ``signature``); each change adds the next ``seq``, and the
     newest row is the operation's state."""
 
@@ -88,6 +89,7 @@ class StatutoryOperationRow(Base):
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     state: Mapped[str] = mapped_column(String(20), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request: Mapped[str | None] = mapped_column(Text, nullable=True)
     request_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     response: Mapped[str | None] = mapped_column(Text, nullable=True)
     authority_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)

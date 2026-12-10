@@ -38,7 +38,7 @@ async def _open_invoice_operation(session, auth, module: str) -> str:
     from celerp.compliance import operations
     op = await operations.open_operation(
         session, auth["company_id"], document_id="doc-cred-1", kind="invoice", series="INV",
-        number="INV-0001", module=module, module_version="0.1.0", actor="test")
+        number="INV-0001", module=module, module_version="0.1.0", actor="test", submission={})
     await session.commit()
     return op
 

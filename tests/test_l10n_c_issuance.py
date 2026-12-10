@@ -7,13 +7,16 @@ cancellation, a refusal reachable after clearance checked before it, and a gap-f
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
+import json
 import logging
 import re
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select, text
@@ -634,7 +637,7 @@ async def test_operations_list_and_chain(client, session, zz_modules, data_dir, 
     planted = (await _ops(session, first))[0]
     await operations.open_operation(session, auth["company_id"], document_id="doc-other-series", kind="invoice",
                                     series=planted.series + "-B", number="B-0001", module=planted.module,
-                                    module_version=planted.module_version, actor="test")
+                                    module_version=planted.module_version, actor="test", submission={})
     await session.commit()
     assert await operations.chain_breaks(session, auth["company_id"]) == []
     await session.execute(text("UPDATE statutory_operations SET record_hash = :h WHERE operation_id = :o AND seq = 1"),
@@ -997,8 +1000,55 @@ async def test_document_operation_sends_the_frozen_legal_facts(client, session, 
     await _run()
     issued = await get(client, auth, doc_id)
     assert len(sent) == 1 and sent[0]["doc_type"] == "invoice"
-    frozen = {k: v for k, v in issued["legal_facts"].items() if k != "authority"}
+    frozen = {k: v for k, v in issued["legal_facts"].items() if k not in ("authority", "operation")}
     assert frozen and {k: sent[0].get(k) for k in frozen} == frozen
+
+
+async def test_authority_receives_the_frozen_complete_invoice(client, session, zz_modules, data_dir, monkeypatch,
+                                                              _authority):
+    """The authority receives the numbered invoice in full (number, issue date, currency, lines,
+    totals) with each file the module serializes it to, frozen when the operation opened: the
+    query after the company and the buyer were renamed carries the bytes of the send, the ones
+    the operation's digest is of."""
+    from celerp.compliance import operations
+    from celerp.exchange import ubl
+    auth, g, loc = await _setup(client, session)
+    buyer = await contact(client, auth, "Buyer One", "customer", tax_ids=[{"scheme": "ph-tin", "number": "123456789"}])
+    doc_id = await _draft(client, auth, loc, [line(100.0), line(40.0, quantity=2)], contact_id=buyer,
+                          issue_date="2026-09-10")
+    sent, answer = [], _authority._answer
+
+    def _record(method, operation, handle):
+        sent.append((method, operation["document"]))
+        return answer(method, operation, handle)
+
+    monkeypatch.setattr(_authority, "_answer", _record)
+    _authority.SCRIPT["send"] = "timeout"
+    base = _now()
+    await _issue(client, auth, doc_id)
+    assert await _run(base=base) == 1
+    held = await get(client, auth, doc_id)
+    number = held["legal_facts"]["number"]
+
+    r = await client.patch("/companies/me", headers=auth["headers"], json={"name": "Seller Renamed"})
+    assert r.status_code == 200, r.text
+    assert (await patch_contact(client, auth, buyer, {"name": {"new": "Buyer Renamed"}})).status_code == 200
+    assert await _run(1, base) == 1
+
+    assert [method for method, _ in sent] == ["send", "query"]
+    first, again = sent[0][1], sent[1][1]
+    assert operations.default_hash_input(first) == operations.default_hash_input(again)
+    invoice = ubl.read(first["invoice"].encode())
+    assert (invoice.number, invoice.issue_date, invoice.currency) == (number, "2026-09-10", held["currency"])
+    assert [(li.quantity, li.net) for li in invoice.lines] == [(Decimal(1), Decimal("100.00")),
+                                                               (Decimal(2), Decimal("80.00"))]
+    assert invoice.total == Decimal(str(held["total"])) == Decimal("180.00")
+    assert first["buyer"]["name"] == "Buyer One"
+    serialized = base64.b64decode(first["serialized"]["zz-peppol"])
+    assert b"urn:zz:peppol:3.0" in serialized and number.encode() in serialized
+    row = (await _ops(session, doc_id))[0]
+    assert json.loads(row.request) == first
+    assert row.request_digest == hashlib.sha256(row.request.encode()).hexdigest()
 
 
 async def test_statutory_loop_survives_a_failed_run(monkeypatch, caplog):

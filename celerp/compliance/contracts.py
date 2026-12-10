@@ -11,7 +11,8 @@ Kinds and what the handler named by each provides:
 - ``return_mapping``: how ledger tax lines map to the boxes of a return
 - ``return_exporter``: ``(return) -> (bytes, media_type)``
 - ``invoice_serializer``: ``(legal_facts) -> bytes``
-- ``authority_transport``: ``send``, ``query`` and ``cancel``, each ``(operation, credential_handle)``
+- ``authority_transport``: ``send``, ``query`` and ``cancel``, each ``(operation, credential_handle)``;
+  ``operation["document"]`` is the submission frozen when the operation opened, the same on every call
 - ``fiscal_fixtures``: records the authority's test environment expects
 - ``record_chain``: ``hash_input`` and ``sign`` for chained records
 - ``submission_kinds``: the operations the authority accepts

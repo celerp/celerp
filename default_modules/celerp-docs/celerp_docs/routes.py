@@ -2083,8 +2083,12 @@ async def _output_doc(session: AsyncSession, company_id, entity_id: str) -> tupl
     """The document as its printed and exchanged forms read it (prepare_document_output over the
     company, its own contact and the document's contact), and the company dict."""
     row = await _get_doc(session, company_id, entity_id)
-    doc = row.state | {"entity_id": row.entity_id}
+    return await _prepared_doc(session, company_id, row.state | {"entity_id": row.entity_id})
 
+
+async def _prepared_doc(session: AsyncSession, company_id, doc: dict) -> tuple[dict, dict]:
+    """``doc`` as ``_output_doc`` answers it: a governed issue prepares the numbered document it
+    is about to record this way, so the file it submits is the one an export gives."""
     company_row = await session.get(Company, company_id)
     settings = (company_row.settings or {}) if company_row else {}
     company = ({"name": company_row.name} if company_row else {}) | settings | {"id": company_id, "settings": settings}
@@ -3238,7 +3242,7 @@ async def finalize_document(
 
     if facts := finalize_data.get("legal_facts"):
         from celerp_docs.statutory import open_issue  # noqa: PLC0415 (statutory imports routes)
-        if operation := await open_issue(session, _company, entity_id, facts, finalize_data, series_key(
+        if operation := await open_issue(session, _company, entity_id, _initial_doc_state, facts, finalize_data, series_key(
                 settings, doc_type, doc_branch(settings, _initial_doc_state)), _user_id):
             if commit:
                 await session.commit()

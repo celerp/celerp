@@ -154,7 +154,14 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
     filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
     sent = _sent(monkeypatch)
     await _run()
-    assert sent == [(filed["operation_id"], {**filed["filed"], "type": "303", "period": per, "amendment": False})]
+    assert sent == [(filed["operation_id"], _submitted(filed["filed"], per, False))]
+
+
+def _submitted(recorded: dict, period: str, amendment: bool) -> dict:
+    """What the operation of a recorded filing or amendment carries: its figures, type and period
+    (the operation names itself, so its id is not among them)."""
+    return {**{k: v for k, v in recorded.items() if k != "operation_id"}, "type": "303", "period": period,
+            "amendment": amendment}
 
 
 def _sent(monkeypatch) -> list[tuple[str, dict]]:
@@ -218,7 +225,7 @@ async def test_amended_return_reaches_the_authority(client, session, zz_modules,
     boxes = corrected["amendments"][-1]["boxes"]
     assert boxes != filed["filed"]["boxes"] and corrected["amendments"][-1]["operation_id"] == second
     assert await _run() == 1
-    assert sent[-1] == (second, {**corrected["amendments"][-1], "type": "303", "period": per, "amendment": True})
+    assert sent[-1] == (second, _submitted(corrected["amendments"][-1], per, True))
     assert sent[-1][1]["boxes"] == boxes and sent[0][1]["boxes"] == filed["filed"]["boxes"]
     view = ok(await client.get(path, headers=auth["headers"]))
     assert view["authority"]["operation"] == second and view["authority"]["state"] == "accepted"
@@ -244,8 +251,8 @@ async def test_amendment_made_before_the_filing_is_sent_keeps_each_figures(clien
     amended = ok(await post(client, auth, f"{path}/amend", {"reason": "Corrected", "digest": again["digest"]}))
     assert await _run() == 2
     assert sorted(sent, key=lambda s: s[1]["amendment"]) == [
-        (filed["operation_id"], {**filed["filed"], "type": "303", "period": per, "amendment": False}),
-        (amended["operation_id"], {**amended["amendments"][-1], "type": "303", "period": per, "amendment": True})]
+        (filed["operation_id"], _submitted(filed["filed"], per, False)),
+        (amended["operation_id"], _submitted(amended["amendments"][-1], per, True))]
 
 
 @pytest.mark.parametrize("refusal", [{"void_refused": "The period is locked"}, {"cancel_refused": "Refused"}])

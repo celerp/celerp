@@ -632,10 +632,14 @@ async def read(session, company, rtype: str, period: str, box: str | None = None
 
 
 async def _record(session, company, user_id, ret: Return, event: str, data: dict) -> None:
-    today = business_today(ret.settings.get("timezone")).isoformat()
     await emit_event(session, company_id=company.id, entity_id=ret.entity_id, entity_type=ENTITY,
                      event_type=f"{ENTITY}.{event}", actor_id=user_id, location_id=None, source="api",
-                     idempotency_key=uuid.uuid4().hex, metadata_={}, data={**data, "date": today})
+                     idempotency_key=uuid.uuid4().hex, metadata_={}, data={**data, "date": _today(ret)})
+
+
+def _today(ret: Return) -> str:
+    """The company's business day, the date a return's events carry."""
+    return business_today(ret.settings.get("timezone")).isoformat()
 
 
 def _module(rtype: str) -> dict:
@@ -679,16 +683,17 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
                   digest: str) -> str | None:
     """Record a submission (the filing or an amendment) with its figures and the marks they
     used. When the return's module has a ``return`` transport the submission opens the ``return``
-    operation the scheduler sends with these figures; its id is recorded on the event and
+    operation, which freezes these figures and is what the scheduler sends; its id is recorded on the event and
     answered (None without a transport)."""
     module, operation_id = _module(ret.type)["module"], None
+    submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
     if module and "return" in keys_of(module, "authority_transport"):
         operation_id = await operations.open_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
             number=ret.period, module=module, module_version=module_version(module),
-            actor=str(user_id) if user_id else None)
-    await _record(session, company, user_id, ret, event, {
-        **data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "operation_id": operation_id})
+            actor=str(user_id) if user_id else None,
+            submission={**submitted, "type": ret.type, "period": ret.period, "amendment": event == "amended"})
+    await _record(session, company, user_id, ret, event, {**submitted, "operation_id": operation_id})
     return operation_id
 
 

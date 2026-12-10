@@ -59,6 +59,7 @@ def upgrade() -> None:
             sa.Column("kind", sa.String(20), nullable=False),
             sa.Column("state", sa.String(20), nullable=False),
             sa.Column("idempotency_key", sa.String(64), nullable=False),
+            sa.Column("request", sa.Text, nullable=True),
             sa.Column("request_digest", sa.String(64), nullable=True),
             sa.Column("response", sa.Text(), nullable=True),
             sa.Column("authority_ref", sa.String(255), nullable=True),

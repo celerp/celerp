@@ -87,7 +87,7 @@ async def test_permissions_c_path_ids_refused(client, session, zz_modules, data_
     g = await governed(client, auth, "zzPH")
     op = await operations.open_operation(session, auth["company_id"], document_id=str(uuid.uuid4()), kind="invoice",
                                          series="invoice", number="INV-0001", module=g["module"],
-                                         module_version="0.1.0", actor=None)
+                                         module_version="0.1.0", actor=None, submission={})
     await session.commit()
     oh = other["headers"]
     permit = {"reference": "PTU-9", "scope": "invoices", "from": "2026-01-01", "to": None}

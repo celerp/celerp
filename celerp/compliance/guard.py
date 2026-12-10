@@ -5,6 +5,7 @@ before a number is claimed, the legal facts the issue freezes, and the write gua
 an issued governed document as it was issued."""
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -113,14 +114,43 @@ def _document_fields(settings: dict, state: dict) -> dict:
     return {k: v for k, v in (state.get("attributes") or {}).items() if k in keys and v not in (None, "")}
 
 
-def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
-    """``legal_fields`` and each ``invoice_serializer`` of the module refused when the module
-    could not check the document (X7, X10) or names a field it does not accept, and a document
-    the serializers would get as an EN 16931 file EN 16931 cannot state (exported), which no
-    serializer may be handed."""
+def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> tuple[dict | None, dict | None]:
+    """``(refusal, files)`` of the document as it is submitted: ``invoice``, the complete EN 16931
+    UBL file (number, dates, currency, lines, taxes and totals), and ``serialized``, each file an
+    ``invoice_serializer`` of the module makes of it (base64 by profile). Refused, with no files,
+    when EN 16931 cannot state the document (exported) or a serializer could not make its file
+    (X10). The pre-issue check runs it on the draft; the issue runs it on the numbered document
+    and freezes the files on its operation (``submission``)."""
     from celerp.exchange import ubl
     from celerp.exchange.en16931 import Unexportable, exported
 
+    try:
+        invoice = exported(state, entity_id)
+    except Unexportable as exc:
+        return _reasoned(exc.detail, exc.key.removeprefix("err_")), None
+    xml, serialized = ubl.write(invoice), {}
+    for profile in entries.keys_of(module, "invoice_serializer"):
+        answer = entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"})
+        if answer is entries.NOT_CHECKED:
+            return _refuse("compliance.issue_serializer", "serializer", module=module, profile=profile), None
+        if answer is not None:
+            serialized[profile] = base64.b64encode(answer).decode()
+    return None, {"invoice": xml.decode(), "serialized": serialized}
+
+
+def submission(settings: dict, state: dict, facts: dict, entity_id: str) -> tuple[dict | None, dict | None]:
+    """``(refusal, submission)`` of a governed issue: what its operation freezes and every
+    transport call carries, the legal facts with the number and type of the numbered document
+    ``state`` and its ``invoice_files``."""
+    refused, files = invoice_files(settings, state, facts["module"], entity_id)
+    if refused:
+        return refused, None
+    return None, {**facts, "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type"), **files}
+
+
+def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
+    """``legal_fields`` refused when the module could not check the document (X7) or names a
+    field it does not accept, then the refusal of the document's ``invoice_files``."""
     country = (settings.get("localization") or {}).get("country") or ""
     answer = entries.ask("legal_fields", country, settings, None, "document", _document_fields(settings, state))
     if answer is entries.NOT_CHECKED:
@@ -128,18 +158,7 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
     if answer:
         return _refuse("compliance.issue_legal_fields", "legal_fields", module=module, doc_id=entity_id,
                        problems="; ".join(f"{k}: {m}" for k, m in sorted(answer.items())))
-    profiles = entries.keys_of(module, "invoice_serializer")
-    if not profiles:
-        return None
-    try:
-        invoice = exported(state, entity_id)
-    except Unexportable as exc:
-        return _reasoned(exc.detail, exc.key.removeprefix("err_"))
-    xml = ubl.write(invoice)
-    for profile in profiles:
-        if entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"}) is entries.NOT_CHECKED:
-            return _refuse("compliance.issue_serializer", "serializer", module=module, profile=profile)
-    return None
+    return invoice_files(settings, state, module, entity_id)[0]
 
 
 async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: str, state: dict, day: date,
@@ -150,7 +169,7 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
     permit valid that day, the module on the approved version, the start-up fixture check
     passed, express authorization of that version, a credential when the module sends to the
     authority, every tax the document holds (each line, the shipping and the document taxes) in
-    force that day, the module's legal fields and serializers, then
+    force that day, the module's legal fields and the files the document is submitted as, then
     every refusal the posting could still meet (period lock, the pack's calendar, ``later``
     checks raising HTTPException) and a branch when the document's counter is
     ``branch_numbered``. None when the document is not governed or every check passes."""

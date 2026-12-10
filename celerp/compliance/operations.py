@@ -35,7 +35,8 @@ STATES = get_args(StatutoryOperationState)
 
 
 def default_hash_input(record: dict) -> bytes:
-    """The bytes a record is chained by when its module declares no ``record_chain``."""
+    """The canonical bytes of a record: what an operation's submission is frozen as, and what a
+    record is chained by when its module declares no ``record_chain``."""
     return json.dumps(record, sort_keys=True, separators=(",", ":"), default=str).encode()
 
 
@@ -46,27 +47,37 @@ def _capped(response: str | None) -> str | None:
 
 
 async def open_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
-                         number: str, module: str, module_version: str, actor: str | None,
-                         hash_input: bytes | None = None, sign: Callable[[bytes], bytes] | None = None) -> str:
-    """A new ``pending`` operation, its id. Its record hash chains the previous record of
-    (company, ``series``) with ``hash_input`` (the module's ``record_chain`` bytes, else
-    ``default_hash_input``); ``sign`` turns that hash into the stored signature."""
+                         number: str, module: str, module_version: str, actor: str | None, submission: dict,
+                         hash_input: Callable[[dict], bytes] = default_hash_input,
+                         sign: Callable[[bytes], bytes] | None = None) -> str:
+    """A new ``pending`` operation, its id. ``submission`` (what the operation carries to the
+    authority) is frozen here as its canonical bytes with their digest: every transport call
+    sends these (``submission_of``), whatever changes afterwards. The record hash chains the
+    previous record of (company, ``series``) with ``hash_input`` of the record holding the
+    submission (the module's ``record_chain`` bytes, else ``default_hash_input``); ``sign`` turns
+    that hash into the stored signature."""
     earlier = await session.scalar(select(func.count()).select_from(Row).where(
         Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
     key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()
     prev = await session.scalar(select(Row.record_hash).where(
         Row.company_id == company_id, Row.series == series, Row.seq == 1).order_by(Row.id.desc()).limit(1)) or GENESIS
-    body = hash_input if hash_input is not None else default_hash_input(
-        {"document_id": document_id, "kind": kind, "series": series, "number": number})
+    request = default_hash_input(submission)
+    body = hash_input({"document_id": document_id, "kind": kind, "series": series, "number": number,
+                       "document": json.loads(request)})
     record_hash = hashlib.sha256(bytes.fromhex(prev) + body).hexdigest()
     operation_id = "op_" + secrets.token_hex(16)
     session.add(Row(company_id=company_id, operation_id=operation_id, seq=1, document_id=document_id, series=series,
                     number=number, kind=kind, state="pending", idempotency_key=key,
-                    request_digest=hashlib.sha256(body).hexdigest(), prev_hash=prev, record_hash=record_hash,
+                    request=request.decode(), request_digest=hashlib.sha256(request).hexdigest(), prev_hash=prev, record_hash=record_hash,
                     signature=sign(bytes.fromhex(record_hash)).hex() if sign else None,
                     module=module, module_version=module_version, actor=actor))
     await session.flush()
     return operation_id
+
+
+def submission_of(first: Row) -> dict:
+    """What the operation opened by ``first`` submits, as frozen when it opened."""
+    return json.loads(first.request)
 
 
 async def history(session: AsyncSession, operation_id: str) -> list[Row]:

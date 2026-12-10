@@ -20,7 +20,6 @@ from celerp.db import get_session_ctx
 from celerp.json_text import dump_json
 from celerp.models.company import Company
 from celerp.models.compliance import StatutoryOperationRow as Row
-from celerp.models.projections import Projection
 from celerp.modules.slots import fire_lifecycle
 from celerp.services.company_lock import locked_company
 
@@ -62,26 +61,15 @@ def _step(rows: list[Row], now: datetime) -> str | None:
     return None
 
 
-def _subject(kind: str, row: Projection | None, operation_id: str) -> dict:
-    """What an operation carries to the authority: a return's type and period with the figures of
-    the submission that opened this operation, ``amendment`` saying whether that is an amendment
-    or the filing; a document's frozen legal facts with its number and type."""
-    if row is None:
-        return {}
-    state = row.state
-    if kind == "return":
-        filed, amendments = state.get("filed") or {}, state.get("amendments") or []
-        amended = next((a for a in amendments if a.get("operation_id") == operation_id), None)
-        return {**(amended or filed), "type": state.get("type"), "period": state.get("period"),
-                "amendment": amended is not None}
-    return {**(state.get("legal_facts") or {}), "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type")}
-
-
-def _operation(first: Row, document: dict) -> dict:
-    """What a transport receives: the operation and what it carries (``_subject``)."""
+def _operation(first: Row) -> dict:
+    """What a transport receives: the operation and, as ``document``, the submission frozen when
+    it opened. A document's is its legal facts with its number and type, the complete invoice
+    (``invoice``, the EN 16931 UBL file) and each file the module serializes it to
+    (``serialized``, base64 by profile); a return's is its type and period with the figures of
+    the filing or amendment that opened it, ``amendment`` saying which."""
     return {"operation_id": first.operation_id, "idempotency_key": first.idempotency_key, "kind": first.kind,
             "number": first.number, "series": first.series, "company_id": str(first.company_id),
-            "document": document}
+            "document": operations.submission_of(first)}
 
 
 async def record_outcome(session, operation_id: str, company_id, state: str, *, authority_ids: dict | None = None,
@@ -139,8 +127,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
         if handle is None:
             await session.rollback()
             return 0
-        subject = await session.get(Projection, {"company_id": company_id, "entity_id": first.document_id})
-        operation, settings = _operation(first, _subject(kind, subject, operation_id)), dict(company.settings or {})
+        operation, settings = _operation(first), dict(company.settings or {})
         try:
             sent_seq = (await operations.append_state(session, operation_id, "sent", at=now)).seq
             await session.commit()

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.compliance import credentials, entries, operations
-from celerp.compliance.guard import posting_accepted
+from celerp.compliance.guard import posting_accepted, submission
 from celerp.events.engine import emit_event
 from celerp.models.company import Company
 from celerp.models.compliance import StatutoryOperationRow as Row
@@ -54,47 +54,51 @@ async def _record(session: AsyncSession, company_id, entity_id: str, facts: dict
 
 
 async def _open_chained(session: AsyncSession, company: Company, entity_id: str, kind: str, series: str,
-                        facts: dict, actor) -> str:
-    """Open an operation of ``kind`` on the document, chained (and signed through the
-    credential) by the module's ``record_chain`` when it has one; a chain the module cannot
-    produce refuses it."""
+                        facts: dict, actor, submission: dict) -> str:
+    """Open an operation of ``kind`` on the document carrying ``submission``, chained (and
+    signed through the credential) by the module's ``record_chain`` when it has one; a chain
+    the module cannot produce refuses it."""
     module, settings = facts["module"], company.settings or {}
-    record = {"document_id": entity_id, "kind": kind, "series": series, "number": facts["number"],
-              "legal_facts": facts}
     chain = entries.keys_of(module, "record_chain")
     handle = await credentials.readable_handle(session, company.id, module)
     await credentials.load(session, company.id, module)
     with credentials.scope(company.id, module):
-        hash_input = sign = None
-        if chain:
-            hash_input = entries.ask("record_chain", chain[0], settings, "hash_input", record)
-
-            def sign(record_hash: bytes) -> bytes:
-                signed = entries.ask("record_chain", chain[0], settings, "sign", record_hash, handle)
-                if not isinstance(signed, bytes):
-                    raise _ChainRefused
-                return signed
-        try:
-            if chain and not isinstance(hash_input, bytes):
+        def chained(method: str, *args) -> bytes:
+            answer = entries.ask("record_chain", chain[0], settings, method, *args)
+            if not isinstance(answer, bytes):
                 raise _ChainRefused
+            return answer
+
+        by = {"hash_input": lambda record: chained("hash_input", record),
+              "sign": lambda record_hash: chained("sign", record_hash, handle)} if chain else {}
+        try:
             return await operations.open_operation(
                 session, company.id, document_id=entity_id, kind=kind, series=series, number=facts["number"],
                 module=module, module_version=facts["module_version"], actor=str(actor) if actor else None,
-                hash_input=hash_input, sign=sign)
+                submission=submission, **by)
         except _ChainRefused:
             raise HTTPException(status_code=409, detail=catalog_refusal(
                 "compliance.issue_record_chain", module=module)) from None
 
 
-async def open_issue(session: AsyncSession, company: Company, entity_id: str, facts: dict, finalize_data: dict,
-                     series: str, actor) -> str | None:
-    """Open the issue's operation. With an ``invoice`` transport the document holds its legal
-    facts as ``issuing`` and the operation id is returned; without one the operation is accepted
-    at once, ``finalize_data`` carries it and None is returned."""
-    operation = await _open_chained(session, company, entity_id, "invoice", series, facts, actor)
+async def open_issue(session: AsyncSession, company: Company, entity_id: str, state: dict, facts: dict,
+                     finalize_data: dict, series: str, actor) -> str | None:
+    """Open the issue's operation, freezing on it the numbered document (``state`` with what
+    ``finalize_data`` sets) as it is submitted; a document that cannot be serialized is refused.
+    With an ``invoice`` transport the document holds its legal facts as ``issuing`` and the
+    operation id is returned; without one the operation is accepted at once, ``finalize_data``
+    carries it and None is returned."""
+    import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
+
+    issue = {k: v for k, v in finalize_data.items() if k != "legal_facts"}
+    numbered, _ = await doc_routes._prepared_doc(session, company.id, {**state, **issue, "entity_id": entity_id})
+    refused, submitted = submission(company.settings or {}, numbered, facts, entity_id)
+    if refused:
+        raise HTTPException(status_code=409, detail=refused)
+    operation = await _open_chained(session, company, entity_id, "invoice", series, facts, actor, submitted)
     if "invoice" in entries.keys_of(facts["module"], "authority_transport"):
         await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,
-                      issue={k: v for k, v in finalize_data.items() if k != "legal_facts"})
+                      issue=issue)
         return operation
     await operations.append_state(session, operation, "accepted", actor=str(actor) if actor else None)
     finalize_data["legal_facts"] = {**facts, "operation": operation}
@@ -118,7 +122,8 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
         if newest.state in VOID_DONE:
             return newest.operation_id, False
     issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))
-    operation = await _open_chained(session, company, entity_id, "void", issue.series, facts, actor)
+    operation = await _open_chained(session, company, entity_id, "void", issue.series, facts, actor, {
+        **operations.submission_of(issue), **facts, "cancel_reason": reason})
     by = str(actor) if actor else None
     if entries.handles("authority_transport", "void", "cancel"):
         await operations.append_state(session, operation, "cancel_pending", actor=by)
@@ -138,10 +143,11 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     if "delivery" not in entries.keys_of(module, "authority_transport"):
         return None
     await locked_company(session, company_id)
+    issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))
     operation_id = await operations.open_operation(
         session, company_id, document_id=entity_id, kind="delivery", series=f"delivery:{module}",
         number=facts["number"], module=module, module_version=facts["module_version"],
-        actor=str(actor) if actor else None)
+        actor=str(actor) if actor else None, submission={**operations.submission_of(issue), **facts})
     await _record(session, company_id, entity_id,
                   {**facts, "delivery": {"operation": operation_id, "state": "pending"}}, actor)
     return operation_id
