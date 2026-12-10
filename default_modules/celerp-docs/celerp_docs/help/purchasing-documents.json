@@ -9,8 +9,8 @@
   "checked": "181e202d181da3e165d76ba91fdaacd5c22e6b5288a3c57692159f7c03d9ec99",
   "steps": [
     {
-      "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type.",
-      "labels": {"po": "nav.purchase_orders", "bill": "nav.vendor_bills", "scn": "nav.supplier_credit_notes", "ci": "nav.consignment_in"},
+      "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type. A company outside the jewelry, watch and precious-metal trades starts with {ci} hidden; the owner shows it again on {menu}.",
+      "labels": {"po": "nav.purchase_orders", "bill": "nav.vendor_bills", "scn": "nav.supplier_credit_notes", "ci": "nav.consignment_in", "menu": "settings_menu.title"},
       "image": null,
       "capture": {"route": "/docs?type=purchase_order", "selector": "main", "actions": []}
     },

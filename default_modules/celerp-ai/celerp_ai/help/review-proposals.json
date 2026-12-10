@@ -6,7 +6,7 @@
   "routes": ["/ai"],
   "permission": "use_ai_assistant",
   "order": 2,
-  "checked": "0a6bdff7d335b289e0f7dfc108fc671f7e468a9bacb8e3c9470882bb48fd6082",
+  "checked": "446d80d7e8f0327c24141637eed22e811bb901a004b1d52105e8d0fcf6e792e3",
   "steps": [
     {
       "text": "Before the assistant changes anything in your books, it shows the change as a card naming what it wants to create, update or delete, with its fields in your language and the records and files it uses by name. The card also says when the change sends something outside Celerp, or finalizes or voids a document, and a change to many records comes as one card with their count and list.",

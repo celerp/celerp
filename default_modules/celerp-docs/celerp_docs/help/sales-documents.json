@@ -9,8 +9,8 @@
   "checked": "181e202d181da3e165d76ba91fdaacd5c22e6b5288a3c57692159f7c03d9ec99",
   "steps": [
     {
-      "text": "The sidebar groups sales documents into {inv}, {cn} and {co}. Each opens the same document list filtered to that type.",
-      "labels": {"inv": "nav.invoices", "cn": "nav.credit_notes", "co": "nav.consignment_out"},
+      "text": "The sidebar groups sales documents into {inv}, {cn} and {co}. Each opens the same document list filtered to that type. A company outside the jewelry, watch and precious-metal trades starts with {co} hidden; the owner shows it again on {menu}.",
+      "labels": {"inv": "nav.invoices", "cn": "nav.credit_notes", "co": "nav.consignment_out", "menu": "settings_menu.title"},
       "image": null,
       "capture": {"route": "/docs?type=invoice", "selector": "main", "actions": []}
     },

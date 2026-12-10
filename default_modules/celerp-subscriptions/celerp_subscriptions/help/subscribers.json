@@ -14,7 +14,7 @@
   ],
   "permission": "view_subscriptions",
   "order": 5,
-  "checked": "e66a7a30a0d89daed0da6de5cf542a241ce0b1aef87ad53e846c8f72292269c3",
+  "checked": "bd9cf671b51f611e07894709fa41921d53520b74503ccb983327351c20e968e4",
   "steps": [
     {
       "text": "Open {nav} from the sidebar to see every subscriber.",

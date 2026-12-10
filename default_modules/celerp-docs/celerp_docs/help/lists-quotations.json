@@ -6,7 +6,7 @@
   "routes": ["/lists", "/lists?type=quotation", "/lists?type=shipping_doc", "/lists?type=transfer", "/lists?type=writeoff", "/lists/{entity_id}", "/lists/import"],
   "permission": "view_documents",
   "order": 3,
-  "checked": "8c490ba04fa7adcae66b4fc2b9cceef456e6b8a3ed8a24c36cadb7ae96975cdf",
+  "checked": "0383dbde9d1f6ef17bc84b42ca31ab29482bcf743d7e5b53490444d918a79adc",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
