@@ -179,8 +179,12 @@ RELAY_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
 _HELD_FOR_GOOD = frozenset({"adopted_elsewhere", "adopted_for_another_destination", "pays_an_invoice"})
 _NO_CELERP_ACTION = "connectors.stripe_no_celerp_action"
 _ADOPT_DONE = frozenset({"celerp_payment"})
-# Invoice states that import as a Celerp invoice (a draft is not one yet).
-_ISSUED = frozenset({"open", "paid", "uncollectible"})
+# Stripe invoice states that are a Celerp invoice (a draft is not one yet): each is listed
+# and imports, and each has the payments Stripe holds for it recorded, so an uncollectible
+# invoice keeps what the customer paid and only its unpaid rest is left to write off. This is
+# the one set in the app and the authority; Celerp Connect records payments for the same
+# states, so a change here is made there in the same release.
+ISSUED_INVOICE_STATES = frozenset({"open", "paid", "uncollectible"})
 _RELISTED = "connectors.stripe_relisted"
 _RELISTED_ALL = "connectors.stripe_relisted_all"
 _NOT_RECORDED = "connectors.stripe_not_recorded"
@@ -943,7 +947,7 @@ class StripeConnector(ConnectorBase):
             id=str(inv["id"]), number=str(inv.get("number") or inv["id"]), status=str(inv.get("status")),
             created=created(inv), total=total(inv), currency=str(inv.get("currency") or "").upper() or None,
             posts=True,
-        ) for inv in await self._list("invoices", orders_from) if inv.get("status") in _ISSUED]
+        ) for inv in await self._list("invoices", orders_from) if inv.get("status") in ISSUED_INVOICE_STATES]
 
     async def sync_journals(self, ctx: ConnectorContext, since: datetime | None = None,
                             orders_from: datetime | None = None,

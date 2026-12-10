@@ -1596,12 +1596,6 @@ async def link_stripe_invoice(session, cid, doc_id: str, service: dict) -> None:
                      idempotency_key=f"stripe:place:{doc_id}")
 
 
-# Stripe invoice states that are a Celerp invoice (a draft is not one yet): each imports, and
-# each has the payments Stripe holds for it recorded, so an uncollectible invoice keeps what
-# the customer paid and only its unpaid rest is left to write off.
-_STRIPE_ISSUED = frozenset({"open", "paid", "uncollectible"})
-
-
 async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: str | None = None,
                                      place=None) -> str:
     """Import one finalized Stripe invoice as a finalized Celerp invoice under Stripe's own
@@ -1615,6 +1609,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     import uuid
 
     from celerp.connectors.base import first_sync_metadata
+    from celerp.connectors.stripe import ISSUED_INVOICE_STATES
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
     from celerp.models.projections import Projection
@@ -1633,7 +1628,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     cust = invoice.get("customer")
     if isinstance(cust, str):
         cust = {"id": cust}
-    if status in _STRIPE_ISSUED and isinstance(cust, dict) and cust.get("id"):
+    if status in ISSUED_INVOICE_STATES and isinstance(cust, dict) and cust.get("id"):
         from celerp_contacts.services import upsert_contact_from_stripe
         _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
     with _stripe_refusals_listed():
@@ -1645,7 +1640,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
                     raise StripeListed("connectors.stripe_changed")
                 return "noop"
-            if status not in _STRIPE_ISSUED:
+            if status not in ISSUED_INVOICE_STATES:
                 return "skipped"
 
             code = _stripe_currency(invoice, "invoice")
@@ -1839,13 +1834,14 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     invoice's own (payment_books); a refusal raises StripeListed."""
     import uuid
 
+    from celerp.connectors.stripe import ISSUED_INVOICE_STATES
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
     from celerp.services.payments import recorded_on
     from celerp_docs.routes_payments import payment_books
 
     status = invoice.get("status")
-    if status not in _STRIPE_ISSUED:
+    if status not in ISSUED_INVOICE_STATES:
         return None
     # Paid with nothing paid and not outside Stripe: credit (the customer's balance, a credit
     # note) settled it, which settle_stripe_customer_credit follows.
