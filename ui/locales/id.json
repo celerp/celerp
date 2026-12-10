@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "Mundurkan tanggal penguncian dan entri ini diposting pada sinkronisasi berikutnya:",
   "connectors.attention_count": "{n} perlu perhatian",
   "connectors.attention_mark_reconciled": "Tandai sudah direkonsiliasi",
+  "connectors.attention_undo_mark": "Batalkan tanda terakhir",
   "connectors.attention_reconciled": "Ditandai sudah direkonsiliasi. Tetap di sini sampai pesanan berubah di toko.",
   "connectors.attention_import_as": "Impor sebagai {number}",
   "connectors.attention_imported_as": "Diimpor sebagai {number}.",

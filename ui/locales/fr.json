@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "Reculez la date de clôture et elle sera comptabilisée à la prochaine synchronisation :",
   "connectors.attention_count": "{n} nécessitent une attention",
   "connectors.attention_mark_reconciled": "Marquer comme rapproché",
+  "connectors.attention_undo_mark": "Annuler le dernier marquage",
   "connectors.attention_reconciled": "Marqué comme rapproché. Il reste ici jusqu'à ce que la commande change dans la boutique.",
   "connectors.attention_import_as": "Importer sous {number}",
   "connectors.attention_imported_as": "Importée sous {number}.",

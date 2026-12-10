@@ -32,9 +32,9 @@ async def _states(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
 
 async def marks(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
     """Every record of *platform* a person marked, as {record id: {"live": the marks that
-    count, oldest first, "latest": the latest mark while it counts, else None, "newest": the
-    place among the record's marks of the newest one that counts, else None}}. A mark counts
-    while the hand entry it names stays posted, or when it names none."""
+    count, oldest first, "latest": the newest mark that counts, else None, "newest": its place
+    among the record's marks, else None}}. A mark counts while the hand entry it names stays
+    posted, or when it names none."""
     from celerp.services.ledger_rows import journal_rows
 
     states = await _states(session, cid, platform)
@@ -46,7 +46,7 @@ async def marks(session, cid: uuid.UUID, platform: str) -> dict[str, dict]:
         counting = [i for i, m in enumerate(made) if m.get("je_id") is None or m["je_id"] in posted]
         newest = counting[-1] if counting else None
         out[rid] = {"live": [made[i] for i in counting], "newest": newest,
-                    "latest": made[-1] if newest == len(made) - 1 else None}
+                    "latest": made[newest] if counting else None}
     return out
 
 
@@ -71,10 +71,12 @@ async def mark(session, cid: uuid.UUID, platform: str, record_id: str, *, je_id:
                 {"je_id": je_id, "missing": missing, "entry": listed})
 
 
-async def unmark(session, cid: uuid.UUID, platform: str, record_id: str) -> None:
+async def unmark(session, cid: uuid.UUID, platform: str, record_id: str) -> bool:
     """The mark's own Undo: take back the newest mark on the record that counts (one whose
     hand entry was voided counts for nothing already), so every mark a person made can be
-    taken back. The caller commits."""
-    newest = (await marks(session, cid, platform)).get(record_id, {}).get("newest")
-    if newest is not None:
-        await _emit(session, cid, platform, record_id, "sys.reconciled_mark.unmarked", {"mark": newest})
+    taken back, and nothing when none counts. Returns whether a mark on the record still
+    counts after it, so the record keeps offering Undo while one does. The caller commits."""
+    held = (await marks(session, cid, platform)).get(record_id, {})
+    if held.get("newest") is not None:
+        await _emit(session, cid, platform, record_id, "sys.reconciled_mark.unmarked", {"mark": held["newest"]})
+    return len(held.get("live", [])) > 1

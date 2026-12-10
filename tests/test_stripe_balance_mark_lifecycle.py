@@ -164,6 +164,48 @@ async def test_undo_takes_back_the_newest_mark_that_still_counts(stripe_company,
     assert e is not None and not e.get("reconciled") and (e["missing"], e["recorded"]) == (9000, 0), e
 
 
+def _offers_undo(entry: dict) -> bool:
+    """Whether the attention row the page draws for *entry* offers the mark's Undo."""
+    from fasthtml.common import to_xml
+
+    from ui.routes.settings_connectors import _attention_item
+    return "hx-delete" in to_xml(_attention_item("stripe", entry, "en"))
+
+
+async def test_the_page_offers_undo_wherever_a_mark_that_counts_exists(stripe_company, accounting_running, monkeypatch):
+    """With the newer mark's hand entry voided, the older mark still counts and its hand entry
+    holds the move in the books: the next sync shows the move reconciled under the older mark
+    with its Undo (it used to drop off, leaving that mark no Undo anywhere). Undo takes the
+    older back and lists the move again with no Undo, and a second Undo takes nothing back."""
+    from celerp.services import reconciled_marks
+    co = stripe_company
+    bank, e = await _listed_topup(co, monkeypatch)
+    assert not _offers_undo(e)
+    older = await _hand_entry(co, bank)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": e["signature"]})
+    assert r.status_code == 200, r.text
+    newer = await _hand_entry(co, bank, 10.0)
+    async with maker(co.engine)() as s:
+        await reconciled_marks.mark(s, uuid.UUID(str(co.cid)), "stripe", TXN, je_id=newer, missing=1000, entry=e)
+        await s.commit()
+    await _void(co, newer)
+
+    listed = await _entry(co)
+    assert listed is not None and listed.get("reconciled") is True and listed.get("marked") is True, listed
+    assert _offers_undo(listed)
+    r = await co.api.delete(URL, headers=co.headers)
+    assert r.status_code == 200, r.text[:200]
+    assert [m["je_id"] for m in (await _stored(co))["marks"]] == [newer]
+    assert not r.json()["entry"].get("marked") and not _offers_undo(r.json()["entry"])
+    again = await _entry(co)
+    assert again is not None and not again.get("reconciled") and not again.get("marked"), again
+    assert again["missing"] == 9000 and not _offers_undo(again)
+
+    before = await _stored(co)
+    r = await co.api.delete(URL, headers=co.headers)
+    assert r.status_code == 200, r.text[:200]
+    assert await _stored(co) == before
+
 async def test_undo_with_no_mark_that_counts_takes_nothing_back(stripe_company, accounting_running, monkeypatch):
     """A mark whose hand entry was voided counts for nothing already: Undo leaves it as it is."""
     co = stripe_company

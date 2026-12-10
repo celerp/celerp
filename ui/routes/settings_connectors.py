@@ -650,7 +650,8 @@ def _cell(value) -> str:
 
 def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | None = None) -> FT:
     """One record waiting on a person. A change only a person can reconcile
-    (it carries a signature) offers Mark reconciled, and Undo once marked; an order whose
+    (it carries a signature) offers Mark reconciled, and Undo once marked or while an earlier
+    mark on it still counts (marked: a Stripe balance move listed again); an order whose
     number another record holds links to that record and also offers Import as the next
     free number; one the lock date holds links to Period lock. ``error`` explains why the
     last action did not apply."""
@@ -661,13 +662,13 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     if entry.get("signature"):
         url = f"/settings/connectors/{platform}/attention/{record_id}/reconciled"
         common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
+        undo = Button(t("btn.undo", lang) if entry.get("reconciled") else t("connectors.attention_undo_mark", lang),
+                      cls="btn btn--xs btn--outline", hx_delete=url, **common)
         if entry.get("reconciled"):
             action = Span(
                 # A Stripe balance move never changes, so its mark has no "until it changes".
                 " ", Em(t("connectors.stripe_balance_reconciled" if platform == "stripe"
-                          else "connectors.attention_reconciled", lang)), " ",
-                Button(t("btn.undo", lang), cls="btn btn--xs btn--outline",
-                       hx_delete=url, **common),
+                          else "connectors.attention_reconciled", lang)), " ", undo,
             )
         else:
             action = Span(" ", Button(
@@ -679,7 +680,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
                 cls="btn btn--xs btn--outline",
                 hx_post=f"/settings/connectors/{platform}/attention/{record_id}/import-next",
                 hx_vals=hx_vals({"signature": entry["signature"]}), **common,
-            )) if held else ()))
+            )) if held else ()), *((" ", undo) if entry.get("marked") else ()))
     if entry.get("kind") == "conflict":
         url = f"/settings/connectors/{platform}/attention/{record_id}/resolve"
         common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}

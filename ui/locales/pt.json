@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "Mova a data de bloqueio para trás e ele será lançado na próxima sincronização:",
   "connectors.attention_count": "{n} precisam de atenção",
   "connectors.attention_mark_reconciled": "Marcar como conciliado",
+  "connectors.attention_undo_mark": "Desfazer a última marcação",
   "connectors.attention_reconciled": "Marcado como conciliado. Fica aqui até o pedido mudar na loja.",
   "connectors.attention_import_as": "Importar como {number}",
   "connectors.attention_imported_as": "Importado como {number}.",

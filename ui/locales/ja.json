@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "ロック日を前に戻すと、次回の同期で計上されます:",
   "connectors.attention_count": "{n} 件が対応待ち",
   "connectors.attention_mark_reconciled": "照合済みにする",
+  "connectors.attention_undo_mark": "最後の照合済みを取り消す",
   "connectors.attention_reconciled": "照合済みにしました。ストアで注文が変わるまでここに残ります。",
   "connectors.attention_import_as": "{number} として取り込む",
   "connectors.attention_imported_as": "{number} として取り込みました。",

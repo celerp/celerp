@@ -190,7 +190,7 @@ async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: s
 async def balance_marks(session, cid: uuid.UUID) -> dict[str, dict]:
     """What a person's marks hold for each Stripe balance move they marked
     (reconciled_marks.marks): {transaction id: {"recorded": the amount the marks that count
-    recorded by hand (minor units, signed as the bank moved), "latest": the latest mark while it
+    recorded by hand (minor units, signed as the bank moved), "latest": the newest mark that
     counts, else None}}."""
     from celerp.services import reconciled_marks
 

@@ -163,7 +163,7 @@ async def stripe_balance_marks(company_id: str) -> dict[str, dict]:
 
 
 async def latest_reconciled_marks(company_id: str, platform: str) -> dict[str, dict]:
-    """The latest mark that counts on each record of *platform* a person marked reconciled
+    """The newest mark that counts on each record of *platform* a person marked reconciled
     (reconciled_marks.marks), by record id."""
     import uuid
 

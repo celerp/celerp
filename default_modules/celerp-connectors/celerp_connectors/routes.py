@@ -886,13 +886,15 @@ def _set_held_order_decision(entry: dict, *, reconciled: bool = False, import_ne
 
 async def _mark_attention_entry(
     session: AsyncSession, company_id, platform: str, entity: str, record_id: str,
-    signature: str | None, *, unsigned, changed, missing,
+    signature: str | None, *, unsigned, changed, missing, marked: bool | None = None,
 ) -> tuple[dict, bool]:
     """Mark (signature) or unmark (None) one entry of a connector's attention list as
     reconciled by hand, in the caller's transaction, under the company lock the sync takes,
-    as (the entry, whether this turned its mark on or off). Refused with ``unsigned`` for an
-    entry that clears by itself, ``changed`` when the record changed since the person saw it,
-    and ``missing`` when it is no longer on the list."""
+    as (the entry, whether this turned its mark on or off). ``marked`` (when given) is whether
+    a mark on the record counts afterwards (reconciled_marks), which the entry keeps so the page
+    offers the mark's Undo. Refused with ``unsigned`` for an entry that clears by itself,
+    ``changed`` when the record changed since the person saw it, and ``missing`` when it is no
+    longer on the list."""
     from celerp.connectors.sync_runner import update_attention_entry
     from celerp.services.company_lock import lock_company
     await lock_company(session, uuid.UUID(str(company_id)))
@@ -904,6 +906,8 @@ async def _mark_attention_entry(
             raise HTTPException(status_code=409, detail=changed)
         flipped.append(bool(entry.get("reconciled")) != (signature is not None))
         _set_held_order_decision(entry, reconciled=signature is not None)
+        if marked is not None:
+            entry["marked"] = marked
 
     flipped: list[bool] = []
     entry = await update_attention_entry(session, str(company_id), platform, entity, record_id, _apply)
@@ -1034,24 +1038,28 @@ async def _set_stripe_balance_move_reconciled(
     move's fee either as a line of its own or inside the whole amount, so the fee counts as
     asked of them (auto_je.ask_about_fee, nothing when it is in the books) in the same
     transaction: no notice asks for it again and its fee report does not book it a second
-    time. An unmark takes the mark and that ask back (auto_je.withdraw_fee_ask), so the fee is
-    booked or asked again."""
+    time. An unmark takes back the newest mark that counts, whether the list showed the move
+    reconciled or listed it again with an older mark still counting (reconciled_marks.unmark),
+    and that ask (auto_je.withdraw_fee_ask), so the fee is booked or asked again."""
     from celerp.connectors.upsert import mark_stripe_balance_move
     from celerp.services import reconciled_marks
     from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask
+    from celerp.services.company_lock import lock_company
 
     require_on(await company_settings(company_id), "celerp-accounting")
     not_listed = refusal("connectors.stripe_balance_not_listed",
                          "This Stripe balance move is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
+    cid = uuid.UUID(str(company_id))
+    marked = True
+    if signature is None:
+        await lock_company(session, cid)
+        marked = await reconciled_marks.unmark(session, cid, "stripe", txn_id)
     entry, flipped = await _mark_attention_entry(
         session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
-        unsigned=not_listed, changed=not_listed, missing=not_listed,
+        unsigned=not_listed, changed=not_listed, missing=not_listed, marked=marked,
     )
-    cid = uuid.UUID(str(company_id))
     if signature is None:
-        if flipped:
-            await reconciled_marks.unmark(session, cid, "stripe", txn_id)
         await withdraw_fee_ask(session, cid, txn_id)
     else:
         if flipped:

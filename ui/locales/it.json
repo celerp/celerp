@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "Sposta indietro la data di blocco e verrà registrata alla prossima sincronizzazione:",
   "connectors.attention_count": "{n} richiedono attenzione",
   "connectors.attention_mark_reconciled": "Segna come riconciliato",
+  "connectors.attention_undo_mark": "Annulla l'ultimo contrassegno",
   "connectors.attention_reconciled": "Segnato come riconciliato. Resta qui finché l'ordine non cambia nel negozio.",
   "connectors.attention_import_as": "Importa come {number}",
   "connectors.attention_imported_as": "Importato come {number}.",

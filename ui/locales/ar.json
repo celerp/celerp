@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "انقل تاريخ القفل إلى الوراء وسيُرحَّل في المزامنة التالية:",
   "connectors.attention_count": "{n} تحتاج إلى انتباه",
   "connectors.attention_mark_reconciled": "وضع علامة كمطابق",
+  "connectors.attention_undo_mark": "تراجع عن آخر علامة",
   "connectors.attention_reconciled": "تم وضع علامة كمطابق. يبقى هنا حتى يتغير الطلب في المتجر.",
   "connectors.attention_import_as": "استيراد باسم {number}",
   "connectors.attention_imported_as": "تم الاستيراد باسم {number}.",

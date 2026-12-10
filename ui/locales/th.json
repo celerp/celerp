@@ -3726,6 +3726,7 @@
   "connectors.attention_locked": "ย้ายวันที่ปิดงวดย้อนกลับ แล้วรายการจะบันทึกในการซิงค์ครั้งถัดไป:",
   "connectors.attention_count": "{n} รายการต้องตรวจสอบ",
   "connectors.attention_mark_reconciled": "ทำเครื่องหมายว่ากระทบยอดแล้ว",
+  "connectors.attention_undo_mark": "เลิกทำเครื่องหมายล่าสุด",
   "connectors.attention_reconciled": "ทำเครื่องหมายว่ากระทบยอดแล้ว จะอยู่ที่นี่จนกว่าคำสั่งซื้อจะเปลี่ยนในร้านค้า",
   "connectors.attention_import_as": "นำเข้าเป็น {number}",
   "connectors.attention_imported_as": "นำเข้าเป็น {number} แล้ว",

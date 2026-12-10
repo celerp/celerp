@@ -109,12 +109,13 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
     - *failed* (the reason it could not be judged): the watch stays as it was, so the next run
       judges it as if this run had not happened;
     - *listed* (missing, day, fee): the books miss *missing*; what the person's live marks
-      recorded by hand becomes recorded and the entry shows unmarked. Of *missing*, *fee* is
+      recorded by hand becomes recorded and the entry shows unmarked, offering the Undo of the
+      newest mark that counts while one does (marked). Of *missing*, *fee* is
       the move's fee: the reason then names the fee and the rest each with its amount and next
       step, the fee as a notice's to record from there when *told* (a notice asked for it
       first), and only the rest is left to record by hand here (to_record);
-    - neither (the books hold it): while the latest mark is live (its hand entry stays posted)
-      the entry shows it reconciled, so a source posting after the mark is judged with what the
+    - neither (the books hold it): while a mark is live (its hand entry stays posted) the
+      entry shows the newest live one reconciled, so a source posting after the mark is judged with what the
       person recorded; otherwise it drops off (None)."""
     from celerp.services.payments import from_stripe_amount
 
@@ -127,7 +128,8 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
         def signed(minor: int) -> str:
             return f"{'-' if minor < 0 else ''}{from_stripe_amount(abs(minor), currency)}"
 
-        was = {**was, "signature": tid, "reconciled": False, "missing": missing, "recorded": recorded,
+        was = {**was, "signature": tid, "reconciled": False, "marked": mark.get("latest") is not None,
+               "missing": missing, "recorded": recorded,
                "to_record": missing - fee if fee and told and not recorded else missing,
                "label": f"{kind} {signed(missing)} {currency} {day}"}
     elif failed is None:
@@ -136,7 +138,8 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
             return None
         shown = latest["entry"]
         was = {**was, "signature": shown["signature"], "label": shown["label"], "missing": latest["missing"],
-               "recorded": int(mark["recorded"]) - int(latest["missing"]), "reconciled": True}
+               "recorded": int(mark["recorded"]) - int(latest["missing"]), "reconciled": True,
+               "marked": True}
     if failed:
         reason = failed
     elif listed is not None and fee and not was.get("recorded"):
