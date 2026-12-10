@@ -20,7 +20,6 @@ _TRANSPORT_STATES = {
     **{(kind, method): _SUBMITTED for kind in ("invoice", "return", "delivery") for method in ("send", "query")},
     ("void", "cancel"): _CANCELLED, ("void", "query"): _CANCELLED,
 }
-_TRANSPORT_METHODS = ("send", "query", "cancel")
 
 
 class InvalidAnswer(ValueError):
@@ -58,7 +57,7 @@ SHAPES = {
     ("return_exporter", None): lambda v, _key: isinstance(v, tuple) and len(v) == 2
         and isinstance(v[0], bytes) and isinstance(v[1], str),
     ("invoice_serializer", None): lambda v, _key: isinstance(v, bytes),
-    **{("authority_transport", method): _transport(method) for method in _TRANSPORT_METHODS},
+    **{("authority_transport", method): _transport(method) for method in ("send", "query", "cancel")},
     ("fiscal_fixtures", None): lambda v, _key: _rows(v, ("name", "expected_digest")) and all(
         isinstance(r.get("record"), dict) and _HEX64.fullmatch(r["expected_digest"]) for r in v),
     ("record_chain", "hash_input"): lambda v, _key: isinstance(v, bytes),
