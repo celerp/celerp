@@ -54,7 +54,8 @@ def test_the_selected_card_is_green_on_mint_and_keeps_its_bar(page, ui_server, a
     assert re.match(r"rgba\(\d+, \d+, \d+, 0\.\d+\)", style["bg"]), style
 
 
-def test_a_card_with_a_zero_count_filters_when_clicked(page, ui_server, api):
+def test_a_card_with_a_zero_count_filters_when_clicked(page, ui_server, fresh_company):
+    # A company of its own: the shared one may hold invoices other tests voided.
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(f"{ui_server}/docs?type=invoice", wait_until="load")
     void = page.locator(".status-cards a.status-card", has_text="Void").first
