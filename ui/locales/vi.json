@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Quỹ {fund} không tồn tại. Hãy chọn một quỹ của công ty.",
   "posting.fund.archived": "Quỹ {fund} đã được lưu trữ và không nhận bút toán mới. Hãy khôi phục quỹ hoặc chọn quỹ khác.",
   "posting.fund.unbalanced": "Các dòng của {fund} không cân đối: chênh lệch {difference} {currency}. Tổng Nợ và Có của mỗi quỹ phải bằng nhau.",
+  "posting.fund.line_on_several": "Dòng {line} của chứng từ {document} được ghi sổ trên nhiều hơn một quỹ, nên Celerp không thể xác định dùng quỹ nào cho dòng này. Không có gì bị thay đổi.",
   "posting.fund.unrestricted": "các quỹ không bị hạn chế sử dụng",
   "posting.fund.restricted_net_assets_needs_fund": "Dòng trên tài khoản {code}, tài sản thuần bị hạn chế, phải được gắn với quỹ bị hạn chế.",
   "posting.fund.retained_earnings_restricted": "Dòng trên tài khoản {code}, lợi nhuận giữ lại, không được gắn với quỹ bị hạn chế {fund}. Tiền bị hạn chế được ghi nhận vào tài sản thuần bị hạn chế.",

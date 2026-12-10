@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "الصندوق {fund} غير موجود. اختر أحد صناديق الشركة.",
   "posting.fund.archived": "الصندوق {fund} مؤرشف ولا يقبل قيودًا جديدة. ألغِ أرشفته أولًا أو اختر صندوقًا آخر.",
   "posting.fund.unbalanced": "سطور {fund} غير متوازنة، والفارق {difference} {currency}. يجب أن يتساوى إجمالي المدين والدائن لكل صندوق.",
+  "posting.fund.line_on_several": "السطر {line} من المستند {document} مرحَّل على أكثر من صندوق، لذا لا يستطيع Celerp تحديد الصندوق الذي يستخدمه له. لم يتغير شيء.",
   "posting.fund.unrestricted": "الصناديق غير المقيّدة",
   "posting.fund.restricted_net_assets_needs_fund": "يجب إسناد صندوق مقيّد إلى السطر في الحساب {code}، صافي الأصول المقيّدة.",
   "posting.fund.retained_earnings_restricted": "لا يمكن إسناد الصندوق المقيّد {fund} إلى سطر في الحساب {code}، الأرباح المحتجزة. تُسجّل الأموال المقيّدة ضمن صافي الأصول المقيّدة.",

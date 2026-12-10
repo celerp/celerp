@@ -256,3 +256,39 @@ async def test_return_charges_reverse_on_the_payable_account_the_order_was_recei
         assert await _doc_cells(session, auth, doc) == {}
         await _finalize(client, auth, doc)
         assert await _doc_cells(session, auth, doc) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named, refused_line", [
+    ([("F1", [1, 2]), ("F1", [1]), (None, [3])], None),
+    ([("F1", [1]), ("F2", [2]), ("F2", [1])], 1),
+    ([("F1", [2]), (None, [2])], 2),
+])
+async def test_a_line_its_entries_name_on_two_funds_is_refused_never_given_the_last_one_read(
+        session, monkeypatch, named, refused_line):
+    """The reader of a line's posted fund answers only where every entry naming the line
+    agrees. Entries that disagree, also one with a fund against one with none, are refused
+    naming the line, in whatever order they are read."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from celerp.services import auto_je
+
+    for order in (named, named[::-1]):
+        rows = [SimpleNamespace(state={"entries": [{"account": "1130", "source_lines": lines,
+                                                    **({"fund_id": fund} if fund else {})}]})
+                for fund, lines in order]
+
+        async def posted(*a, _rows=rows, **k):
+            return _rows
+
+        monkeypatch.setattr(auto_je, "_doc_auto_jes", posted)
+        if refused_line is None:
+            assert await auto_je._posted_line_funds(session, uuid.uuid4(), "doc:X") == {1: "F1", 2: "F1", 3: None}
+            continue
+        with pytest.raises(HTTPException) as refusal:
+            await auto_je._posted_line_funds(session, uuid.uuid4(), "doc:X")
+        assert refusal.value.status_code == 409, refusal.value.detail
+        assert refusal.value.detail["message_key"] == "posting.fund.line_on_several", refusal.value.detail
+        assert refusal.value.detail["params"] == {"line": refused_line, "document": "doc:X"}, refusal.value.detail

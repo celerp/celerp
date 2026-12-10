@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "ፈንድ {fund} የለም። ከድርጅቱ ፈንዶች አንዱን ይምረጡ።",
   "posting.fund.archived": "ፈንድ {fund} በማህደር ተቀምጧል፤ አዳዲስ የሂሳብ ምዝገባዎችን አይቀበልም። መጀመሪያ ከማህደር ያውጡት ወይም ሌላ ፈንድ ይምረጡ።",
   "posting.fund.unbalanced": "የ{fund} መስመሮች አልተመጣጠኑም፤ ልዩነቱ {difference} {currency} ነው። በእያንዳንዱ ፈንድ ዴቢትና ክሬዲት እኩል መሆን አለባቸው።",
+  "posting.fund.line_on_several": "የሰነድ {document} መስመር {line} ከአንድ በላይ ፈንድ ላይ ተመዝግቧል፣ ስለዚህ Celerp የትኛውን ፈንድ እንደሚጠቀም ማወቅ አይችልም። ምንም አልተቀየረም።",
   "posting.fund.unrestricted": "ገደብ የሌላቸው ፈንዶች",
   "posting.fund.restricted_net_assets_needs_fund": "በመለያ {code} ላይ ያለው የተገደበ የተጣራ ሀብት መስመር የተገደበ ፈንድ ሊመደብለት ይገባል።",
   "posting.fund.retained_earnings_restricted": "በመለያ {code} ላይ ያለው የተያዘ ትርፍ መስመር የተገደበውን ፈንድ {fund} መጠቀም አይችልም። የተገደበ ገንዘብ በተገደበ የተጣራ ሀብት ይመዘገባል።",

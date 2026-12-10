@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Der Fonds {fund} existiert nicht. Wählen Sie einen Fonds des Unternehmens.",
   "posting.fund.archived": "Der Fonds {fund} ist archiviert und nimmt keine neuen Buchungen an. Stellen Sie ihn zunächst wieder her oder wählen Sie einen anderen Fonds.",
   "posting.fund.unbalanced": "Die Zeilen von {fund} sind nicht ausgeglichen: Die Differenz beträgt {difference} {currency}. Soll und Haben müssen für jeden Fonds übereinstimmen.",
+  "posting.fund.line_on_several": "Zeile {line} des Belegs {document} ist auf mehr als einen Fonds gebucht, daher kann Celerp nicht erkennen, welcher Fonds dafür zu verwenden ist. Es wurde nichts geändert.",
   "posting.fund.unrestricted": "die nicht zweckgebundenen Fonds",
   "posting.fund.restricted_net_assets_needs_fund": "Eine Zeile auf Konto {code}, zweckgebundenes Nettovermögen, muss einem zweckgebundenen Fonds zugeordnet sein.",
   "posting.fund.retained_earnings_restricted": "Eine Zeile auf Konto {code}, Gewinnvortrag, darf nicht dem zweckgebundenen Fonds {fund} zugeordnet sein. Zweckgebundenes Geld wird im zweckgebundenen Nettovermögen erfasst.",

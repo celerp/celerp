@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "基金 {fund} は存在しません。会社の基金から選択してください。",
   "posting.fund.archived": "基金 {fund} はアーカイブされており、新しい仕訳を受け付けません。アーカイブを解除するか、別の基金を選択してください。",
   "posting.fund.unbalanced": "{fund} の明細は貸借が一致していません。差額は {difference} {currency} です。基金ごとに借方と貸方を一致させてください。",
+  "posting.fund.line_on_several": "伝票 {document} の明細 {line} は複数の基金に転記されているため、Celerp はどの基金を使うか判断できません。何も変更されていません。",
   "posting.fund.unrestricted": "使途制限のない基金",
   "posting.fund.restricted_net_assets_needs_fund": "勘定科目 {code}（使途制限付き純資産）の明細には、使途制限付き基金を設定する必要があります。",
   "posting.fund.retained_earnings_restricted": "勘定科目 {code}（繰越利益剰余金）の明細には、使途制限付き基金 {fund} を設定できません。使途制限付きの資金は、使途制限付き純資産に計上します。",

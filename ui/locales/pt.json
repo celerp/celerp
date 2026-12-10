@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "O fundo {fund} não existe. Escolha um dos fundos da empresa.",
   "posting.fund.archived": "O fundo {fund} está arquivado e não aceita novos lançamentos. Desarquive-o primeiro ou escolha outro fundo.",
   "posting.fund.unbalanced": "As linhas de {fund} não estão equilibradas: há uma diferença de {difference} {currency}. Os débitos e créditos de cada fundo devem ser iguais.",
+  "posting.fund.line_on_several": "A linha {line} do documento {document} está lançada em mais de um fundo, por isso o Celerp não consegue saber que fundo usar para ela. Nada foi alterado.",
   "posting.fund.unrestricted": "os fundos sem restrições",
   "posting.fund.restricted_net_assets_needs_fund": "Uma linha da conta {code}, ativos líquidos restritos, deve ter um fundo restrito.",
   "posting.fund.retained_earnings_restricted": "Uma linha da conta {code}, lucros acumulados, não pode ter o fundo restrito {fund}. O dinheiro restrito é registrado em ativos líquidos restritos.",

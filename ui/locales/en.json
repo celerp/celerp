@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Fund {fund} doesn't exist. Choose one of the company's funds.",
   "posting.fund.archived": "The fund {fund} is archived and takes no new postings. Unarchive it first, or choose another fund.",
   "posting.fund.unbalanced": "The lines of {fund} don't balance: they are off by {difference} {currency}. Each fund's debits must equal its credits.",
+  "posting.fund.line_on_several": "Line {line} of document {document} is posted on more than one fund, so Celerp cannot tell which fund to use for it. Nothing was changed.",
   "posting.fund.unrestricted": "the unrestricted funds",
   "posting.fund.restricted_net_assets_needs_fund": "A line on account {code}, restricted net assets, must carry a restricted fund.",
   "posting.fund.retained_earnings_restricted": "A line on account {code}, retained earnings, can't carry the restricted fund {fund}. Restricted money is recorded on restricted net assets.",

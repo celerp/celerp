@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Le fonds {fund} n'existe pas. Sélectionnez un fonds de l'entreprise.",
   "posting.fund.archived": "Le fonds {fund} est archivé et n'accepte plus de nouvelles écritures. Désarchivez-le ou choisissez un autre fonds.",
   "posting.fund.unbalanced": "Les lignes de {fund} ne sont pas équilibrées : l'écart est de {difference} {currency}. Les débits et crédits de chaque fonds doivent être égaux.",
+  "posting.fund.line_on_several": "La ligne {line} du document {document} est comptabilisée sur plus d'un fonds, Celerp ne peut donc pas savoir quel fonds utiliser pour elle. Rien n'a été modifié.",
   "posting.fund.unrestricted": "les fonds non affectés",
   "posting.fund.restricted_net_assets_needs_fund": "Une ligne du compte {code}, actif net soumis à restrictions, doit être affectée à un fonds soumis à restrictions.",
   "posting.fund.retained_earnings_restricted": "Une ligne du compte {code}, bénéfices non distribués, ne peut pas être affectée au fonds soumis à restrictions {fund}. Les fonds soumis à restrictions sont comptabilisés dans l'actif net soumis à restrictions.",

@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Il fondo {fund} non esiste. Scegli uno dei fondi dell'azienda.",
   "posting.fund.archived": "Il fondo {fund} è archiviato e non accetta nuove registrazioni. Ripristinalo dall'archivio oppure scegli un altro fondo.",
   "posting.fund.unbalanced": "Le righe di {fund} non quadrano: la differenza è di {difference} {currency}. Dare e Avere di ciascun fondo devono coincidere.",
+  "posting.fund.line_on_several": "La riga {line} del documento {document} è registrata su più di un fondo, quindi Celerp non può stabilire quale fondo usare. Non è stato modificato nulla.",
   "posting.fund.unrestricted": "i fondi senza vincoli",
   "posting.fund.restricted_net_assets_needs_fund": "Una riga del conto {code}, patrimonio netto vincolato, deve essere associata a un fondo vincolato.",
   "posting.fund.retained_earnings_restricted": "Una riga del conto {code}, utili portati a nuovo, non può essere associata al fondo vincolato {fund}. Il denaro vincolato viene registrato nel patrimonio netto vincolato.",

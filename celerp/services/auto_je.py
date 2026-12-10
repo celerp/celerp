@@ -1764,6 +1764,16 @@ async def party_origin(session, company_id, doc_id: str, role, settings: dict | 
     return next(iter(codes), None)
 
 
+async def _payable_line(session, company_id, doc_id: str, settings: dict, debit=0.0, credit=0.0) -> dict:
+    """A purchase document's accounts payable line: on the account its payable was recognized
+    on (party_origin, which refuses a document recognized on several), whatever the role maps
+    to today, or for a document that recognized none yet, on the account it maps to now."""
+    origin = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
+    if origin:
+        return _origin_line(settings, origin, R.PAYABLE, debit, credit)
+    return _line(await resolve(session, company_id, R.PAYABLE), R.PAYABLE, debit, credit)
+
+
 async def _settlement_accounts(session, company_id, *, doc_id: str, control: AccountRole, bank: str | None,
                                entries_for) -> list[dict]:
     """A settlement entry: its control line on the document's own origin account, its
@@ -2351,13 +2361,11 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
     if total <= 0:
         return
     settings = await current_settings(session, company_id)
-    ap = await party_origin(session, company_id, po_id, R.PAYABLE, settings)
     roles = [k for k, amt in rounded.items() if amt and isinstance(k, AccountRole)]
-    acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE])])
+    acc = await resolve_many(session, company_id, roles) if roles else {}
     entries = [_line(acc[k], k, debit=amt) if isinstance(k, AccountRole) else _lot_line(settings, k, debit=amt)
                for k, amt in rounded.items() if amt]
-    entries.append(_origin_line(settings, ap, R.PAYABLE, credit=total) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, credit=total))
+    entries.append(await _payable_line(session, company_id, po_id, settings, credit=total))
     if funds_enabled(settings):
         order = await session.get(Projection, {"company_id": company_id, "entity_id": po_id})
         bases = [{n: cost for n, cost in by_line.items() if n is not None}
@@ -2473,10 +2481,18 @@ async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) 
 async def _posted_line_funds(session, company_id, doc_id: str) -> dict[int, str | None]:
     """The fund each line of a document posted with (rule V): the fund of its posted automatic
     entries' legs that name the line (fund_legs ``source_lines``, 1-based). A copy of those legs
-    carries that fund, whatever the document's lines say today."""
-    return {n: e.get("fund_id") or None
-            for row in await _doc_auto_jes(session, company_id, doc_id, posted=True)
-            for e in row.state.get("entries") or [] for n in e.get("source_lines") or []}
+    carries that fund, whatever the document's lines say today. A line's fund is fixed once the
+    document posts, so its legs agree; a line they name on two funds (or on one and on none)
+    is refused (posting.fund.line_on_several), never settled by whichever entry is read last."""
+    funds: dict[int, set[str | None]] = {}
+    for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
+        for e in row.state.get("entries") or []:
+            for n in e.get("source_lines") or []:
+                funds.setdefault(n, set()).add(e.get("fund_id") or None)
+    for n, held in sorted(funds.items()):
+        if len(held) > 1:
+            raise refused(409, "posting.fund.line_on_several", line=n, document=doc_id)
+    return {n: next(iter(held)) for n, held in funds.items()}
 
 
 async def landed_role_for_line(session, company_id, li: dict) -> AccountRole | None:
@@ -3010,12 +3026,9 @@ async def create_for_supplier_return(
     elif (owed := charges.owed) is not None:
         payable_d = received_share(owed.base, owed.credited, owed.credited + taken, owed.whole, currency)
     if payable_d or goods_d or tax_d:
-        ap = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
         roles = [k for k, amt in credits.items() if amt and isinstance(k, AccountRole)]
-        acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE]),
-                                                       *(role for role, amt in settled.items() if amt)])
-        ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=payable_d) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, debit=payable_d))
+        acc = await resolve_many(session, company_id, [*roles, *(role for role, amt in settled.items() if amt)])
+        ap_line = await _payable_line(session, company_id, doc_id, settings, debit=payable_d)
         goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
@@ -3083,7 +3096,6 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     settings = await current_settings(session, company_id)
     charged = {R.TAX_INPUT.value, R.FX_GAIN.value, R.FX_LOSS.value}
     back: dict[tuple[str, str, str | None], _Dec] = {}  # (account, role, fund) -> what reverses, debit positive
-    payable: dict | None = None
     for row in (await session.execute(_select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "journal_entry",
@@ -3091,21 +3103,17 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     ))).scalars().all():
         if row.state.get("status") != "posted":
             continue
-        entries = row.state.get("entries") or []
-        # The line that took the goods off accounts payable: posted for that role, or, on an
-        # account recognized before it served the role, the entry's first line.
-        payable = payable or next((e for e in entries if R.PAYABLE.value in line_roles(settings, e)), entries[0])
-        for e in entries:
+        for e in row.state.get("entries") or []:
             for role in charged.intersection(line_roles(settings, e)):
                 key = (e["account"], role, e.get("fund_id") or None)
                 back[key] = money_total((back.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
     back = {key: amount for key, amount in sorted(back.items(), key=lambda kv: (*kv[0][:2], kv[0][2] or "")) if amount}
-    if not back or payable is None:
+    if not back:
         return
     owed: dict[str | None, _Dec] = {}
     for (_, _, fund), amount in back.items():
         owed[fund] = money_total((owed.get(fund, _Dec(0)), amount))
-    payable = {k: v for k, v in payable.items() if k not in ("fund_id", "source_lines")}
+    payable = await _payable_line(session, company_id, doc_id, settings)
     legs = [*((fund, _line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))))
               for (code, role, fund), v in back.items()),
             *((fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
@@ -3315,11 +3323,11 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         return min(held, key=lambda c: (-held[c], c)), target
 
     lines = [(drawn_home(target), a) for target, a in lines]
-    acc = await resolve_many(session, company_id, [*(t for t, _ in lines if isinstance(t, AccountRole)), R.PAYABLE])
+    acc = await resolve_many(session, company_id, [t for t, _ in lines if isinstance(t, AccountRole)])
     base_total = to_base(to_stored_float(total_d), rate, base_currency)
     debits = _base_debits(parts, base_total, rate, base_currency)
     entries = [_bill_debit_line(acc, target, to_stored_float(d)) for (target, _), d in zip(lines, debits)]
-    entries.append(_line(acc[R.PAYABLE], R.PAYABLE, credit=base_total))
+    entries.append(await _payable_line(session, company_id, doc_id, settings, credit=base_total))
     return entries, sources, debits
 
 

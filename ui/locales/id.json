@@ -7580,6 +7580,7 @@
   "posting.fund.unknown": "Dana {fund} tidak ada. Pilih salah satu dana perusahaan.",
   "posting.fund.archived": "Dana {fund} telah diarsipkan dan tidak menerima pembukuan baru. Batalkan pengarsipannya atau pilih dana lain.",
   "posting.fund.unbalanced": "Baris untuk {fund} tidak seimbang: terdapat selisih {difference} {currency}. Debit dan kredit setiap dana harus sama.",
+  "posting.fund.line_on_several": "Baris {line} dari dokumen {document} diposting pada lebih dari satu dana, jadi Celerp tidak dapat menentukan dana mana yang dipakai. Tidak ada yang diubah.",
   "posting.fund.unrestricted": "dana tanpa pembatasan",
   "posting.fund.restricted_net_assets_needs_fund": "Baris pada akun {code}, aset neto terikat, harus ditetapkan ke dana terikat.",
   "posting.fund.retained_earnings_restricted": "Baris pada akun {code}, laba ditahan, tidak dapat ditetapkan ke dana terikat {fund}. Uang terikat dicatat pada aset neto terikat.",
