@@ -742,7 +742,8 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     is answered as ``operation_id``); the filed event stays as it is. An amendment is identified
     by its place after the submissions before it with its figures and reason, so the same request
     sent again (its answer was lost) is the amendment already recorded, with its event and its
-    operation; one the authority rejected is sent again as a new amendment."""
+    operation; one the authority rejected is sent again as a new amendment. A new amendment is
+    refused (409) while the authority has not answered the return's newest submission."""
     ret = await resolve(session, company, rtype, period)
     text = _reason(reason)
     if not ret.submitted:
@@ -756,6 +757,8 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
         await operations.state(session, newest["operation_id"]) if newest.get("operation_id") else None) != "rejected"
     key = f"{ret.entity_id}:amended:{len(amendments) - repeat}"
     stored = await keyed_event(session, company.id, key, request)
+    if stored is None and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
+        refuse(409, "err_unanswered")
     operation_id = stored.data.get("operation_id") if stored is not None else await _submit(
         session, company, user_id, ret, "amended", {"reason": text}, figures, digest, key=key, request=request)
     await session.commit()

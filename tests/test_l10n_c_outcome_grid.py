@@ -159,8 +159,9 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
 
 async def test_amendment_sent_again_is_the_same_submission(client, session, zz_modules, data_dir, _authority):
     """An amendment whose answer was lost and is sent again (the same figures and reason) is the
-    amendment already recorded: one event, one return operation and one key for the authority.
-    Another reason is another amendment."""
+    amendment already recorded: one event, one return operation and one key for the authority,
+    also while the authority has not answered it. Another reason is another amendment, made once
+    the authority has answered."""
     from sqlalchemy import func, select
 
     from celerp.compliance import operations
@@ -170,6 +171,7 @@ async def test_amendment_sent_again_is_the_same_submission(client, session, zz_m
     path = "/tax-returns/303/2026-3T"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
     filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    assert await _run() == 1
     again = ok(await post(client, auth, f"{path}/prepare"))
     request = {"reason": "Corrected", "digest": again["digest"]}
 
@@ -187,6 +189,7 @@ async def test_amendment_sent_again_is_the_same_submission(client, session, zz_m
     assert retried["amendments"] == first["amendments"] and len(first["amendments"]) == 1
     assert await recorded() == once and once[0] == 1 and len(once[1]) == 2
 
+    assert await _run() == 1
     other = ok(await post(client, auth, f"{path}/amend", {**request, "reason": "Corrected again"}))
     events, opened = await recorded()
     assert other["operation_id"] not in (first["operation_id"], filed["operation_id"])
@@ -274,21 +277,51 @@ async def test_amended_return_reaches_the_authority(client, session, zz_modules,
     assert await _op_state(session, third) == "accepted"
 
 
-async def test_amendment_made_before_the_filing_is_sent_keeps_each_figures(client, session, zz_modules, data_dir,
-                                                                           monkeypatch, _authority):
-    """A filing still waiting to be sent when the return is amended goes out with the filed
-    figures; the amendment's operation carries the amended ones."""
+async def test_amendment_waits_for_the_answer_to_the_submission_before_it(client, session, zz_modules, data_dir,
+                                                                          monkeypatch, _authority):
+    """A return whose newest submission the authority has not answered is not amended: the
+    amendment is refused with its way out and nothing is written. Once the answer is recorded
+    the amendment goes through, and each operation sends its own frozen figures."""
+    import celerp_l10n_zzes.compliance as zzes
+    from sqlalchemy import func, select
+
+    from celerp.compliance import operations
+    from celerp.models.ledger import LedgerEntry
+
     auth, g, loc = await _setup(client, session, "zzES")
-    per, sent = "2026-3T", _sent(monkeypatch)
+    per, sent, t0 = "2026-3T", _sent(monkeypatch), _now()
     path = f"/tax-returns/303/{per}"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
     filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
     again = ok(await post(client, auth, f"{path}/prepare"))
-    amended = ok(await post(client, auth, f"{path}/amend", {"reason": "Corrected", "digest": again["digest"]}))
-    assert await _run() == 2
-    assert sorted(sent, key=lambda s: s[1]["amendment"]) == [
-        (filed["operation_id"], _submitted(filed["filed"], per, False)),
-        (amended["operation_id"], _submitted(amended["amendments"][-1], per, True))]
+    request = {"reason": "Corrected", "digest": again["digest"]}
+
+    async def refused() -> None:
+        r = await post(client, auth, f"{path}/amend", request)
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_unanswered", r.text
+        session.expire_all()
+        assert await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.amended")) == 0
+        opened = await operations.for_document(session, auth["company_id"], f"tax_return:303:{per}")
+        assert [o.operation_id for o in opened] == [filed["operation_id"]]
+        assert ok(await client.get(path, headers=auth["headers"]))["amendments"] == []
+
+    await refused()  # the filing is waiting to be sent
+    zzes.SCRIPT.update({"send": "timeout", "query": "timeout"})
+    await _run(0, t0)
+    await _run(24 * 60 + 1, t0)
+    assert await _op_state(session, filed["operation_id"]) == "outcome_unknown"
+    await refused()  # sent, and the authority never answered
+
+    ok(await post(client, auth, f"/compliance/operations/{filed['operation_id']}/outcome",
+                  {"state": "accepted", "reference": "AEAT-1"}))
+    zzes.SCRIPT.clear()
+    amended = ok(await post(client, auth, f"{path}/amend", request))
+    assert amended["operation_id"] not in (None, filed["operation_id"])
+    assert await _run(24 * 60 + 2, t0) == 1
+    assert sent[-1] == (amended["operation_id"], _submitted(amended["amendments"][-1], per, True))
+    assert {s[0] for s in sent[:-1]} == {filed["operation_id"]}
+    assert all(s[1] == _submitted(filed["filed"], per, False) for s in sent[:-1])
 
 
 @pytest.mark.parametrize("refusal", [{"void_refused": "The period is locked"}, {"cancel_refused": "Refused"}])

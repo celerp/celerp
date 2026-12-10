@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from l10n_b_support import company_tax_ids, patch_contact, patch_settings, settings, zz_company
+from l10n_c_support import data_dir, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import old_contact, upgrade_identities
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post
@@ -83,7 +84,7 @@ def _text(page, ui_server: str, token: str, path: str) -> str:
         ctx.close()
 
 
-def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  # noqa: F811 (fixture)
+def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monkeypatch):  # noqa: F811 (fixture)
     from playwright.sync_api import expect
 
     from celerp.services.email import EmailResult
@@ -239,6 +240,10 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
         filed = ok(await post(client, auth, _path(RTYPE, prev, "file"), {"digest": ret["digest"]}))
         lock_after = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         edit = await post(client, auth, f"/docs/{d['draft']}/finalize")
+        # The authority answers the filing before it is amended.
+        from celerp.compliance.scheduler import send_due
+        ok(await store_credential(client, auth, "celerp_l10n_zzes"))
+        assert await send_due(dt.datetime.now(dt.timezone.utc)) == 1
         again = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
         amended = ok(await post(client, auth, _path(RTYPE, prev, "amend"),
                                 {"reason": "Corrected credit note", "digest": again["digest"]}))

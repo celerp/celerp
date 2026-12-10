@@ -14,7 +14,7 @@ import uuid
 import pytest
 from celerp.services.business_time import business_today
 from l10n_b_support import ui, zz_company
-from l10n_c_support import data_dir  # noqa: F401 (fixture)
+from l10n_c_support import data_dir, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import _emit_doc, _old_tax
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post, upload
@@ -699,7 +699,7 @@ def _digest(page) -> str:
     return re.search(r'name="digest" value="([0-9a-f]+)"', page.text).group(1)
 
 
-async def test_return_worked_on_the_page(client, session, zz_modules):
+async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     """[S5] [S6] [S7] The list and one return driven through the pages: each state says what comes
     next; Prepare, the line bulk actions, Mark filed and Amend answer with the return section;
     a refusal answers its reason, and a bulk action refused part way shows the lines it marked
@@ -760,6 +760,9 @@ async def test_return_worked_on_the_page(client, session, zz_modules):
     assert "All lines are classified" in filed.text and 'id="tax-return-excluded"' in filed.text
     assert f'hx-post="{page}/file"' not in filed.text
 
+    # The authority answers the filing once the module has its credential; an amendment waits for that.
+    assert (await store_credential(client, auth, "celerp_l10n_zzes")).status_code == 200
+    assert await _run() == 1
     again = await ui(auth, "POST", f"{page}/prepare")
     amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(again), "reason": "Corrected sales"})
     assert amended.status_code == 200 and "Amendments" in amended.text and "Corrected sales" in amended.text, amended.text

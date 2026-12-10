@@ -9622,6 +9622,7 @@
   "tax_return.err_stale": "Los importes cambiaron después de preparar esta declaración. Revíselos y vuelva a prepararla.",
   "tax_return.err_reason": "Introduzca un motivo de entre 1 y {limit} caracteres.",
   "tax_return.err_nothing_filed": "No se ha presentado nada para este período, por lo que no hay nada que rectificar. Use Marcar como presentada para presentarla.",
+  "tax_return.err_unanswered": "La autoridad tributaria aún no ha respondido a la última presentación de esta declaración. Espere su respuesta y luego rectifique. Si no llega respuesta en 24 horas, un administrador podrá registrarla en Cumplimiento tributario > Operaciones.",
   "tax_return.err_marked": "La línea {line} de {ref} ya está clasificada o excluida. Para cambiarla, quite primero la marca y después vuelva a clasificarla o excluirla.",
   "tax_return.err_doc": "Celerp no encontró este documento en esta empresa.",
   "tax_return.err_line": "La línea {line} de {ref} no es una línea sin clasificar de esta declaración.",
