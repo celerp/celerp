@@ -1516,7 +1516,9 @@ def quiet_history(rows: list[dict]) -> list[dict]:
     for r in rows:
         if r.get("event_type", "").endswith("updated") and not r.get("field_key") and r.get("new") in (EMPTY, "", None):
             continue
-        key = (r.get("who"), r.get("event"), r.get("field_key"), str(r.get("old")), str(r.get("new")))
+        # The field text too: a module's field may read as a whole sentence with no old or new value.
+        key = (r.get("who"), r.get("event"), r.get("field_key"), str(r.get("field")), str(r.get("old")),
+               str(r.get("new")))
         if key == prev:
             continue
         prev = key

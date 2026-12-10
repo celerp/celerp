@@ -39,3 +39,12 @@ def test_the_input_is_not_changed():
     rows = [_row(), _row(field_key="x", old="1", new="2")]
     quiet_history(rows)
     assert len(rows) == 2
+
+
+def test_rows_that_read_differently_are_not_repeats():
+    """A module's field can read as one sentence with no old or new value (a subscription's
+    period billed, then skipped): each sentence is its own change, never a repeat of the last."""
+    billed = {**_row(field_key="periods", rid=1), "field": "Billed 1 Jan 2026 to 31 Jan 2026 on INV-1."}
+    skipped = {**_row(field_key="periods", rid=2), "field": "Skipped 1 Feb 2026 to 28 Feb 2026."}
+    again = {**_row(field_key="periods", rid=3), "field": "Skipped 1 Feb 2026 to 28 Feb 2026."}
+    assert quiet_history([billed, skipped, again]) == [billed, skipped]
