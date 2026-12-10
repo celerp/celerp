@@ -33587,8 +33587,10 @@
     "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_left_for_review_never_adjusted_or_refused[supplier-prepayment-hidden]": 0.3919296753592789,
     "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_kept_out_of_every_later_day[nothing]": 0.431247275788337,
     "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_is_kept_out_of_every_later_day[revaluation]": 0.40287735126912594,
-    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_leaves_the_days_refund_for_review_with_it": 0.14125083712860942,
     "tests/test_import_xero_snapshot.py::test_xero_record_missed_after_a_currency_gain_no_record_explains_is_still_refused": 0.20849322713911533,
     "tests/test_import_xero_snapshot.py::test_xero_revaluation_is_adjusted_on_the_day_of_a_currency_gain_no_record_explains": 0.11526524880900979,
-    "tests/test_migration_batch_contract.py::test_a_result_name_imported_from_the_sink_helpers_is_found_in_every_source_and_test": 0.004395057680085301
+    "tests/test_migration_batch_contract.py::test_a_result_name_imported_from_the_sink_helpers_is_found_in_every_source_and_test": 0.004395057680085301,
+    "tests/test_import_xero_snapshot.py::test_xero_currency_gain_no_record_explains_holds_only_itself_beside_the_days_refund": 0.4846373258624226,
+    "tests/test_import_xero_snapshot.py::test_xero_record_missed_beside_a_currency_loss_no_record_explains_is_refused": 0.27893409808166325,
+    "tests/test_import_xero_snapshot.py::test_xero_revaluation_is_adjusted_beside_a_currency_loss_no_record_explains": 0.11495163105428219
 }
