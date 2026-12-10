@@ -32650,7 +32650,6 @@
     "tests/test_import_xero_snapshot.py::test_xero_collection_tells_missing_from_empty": 0.006909334799274802,
     "tests/test_import_xero_snapshot.py::test_xero_credit_note_allocation_to_a_document_not_read_or_past_its_used_credit_refused": 1.100121779832989,
     "tests/test_import_xero_snapshot.py::test_xero_credit_note_applies_what_xero_allocated_by_document_identity": 0.2788298858795315,
-    "tests/test_import_xero_snapshot.py::test_xero_overpayment_allocations_are_named_in_coverage": 1.0774595679249614,
     "tests/test_import_xero_snapshot.py::test_xero_refused_resource_named_in_coverage_without_a_count": 0.37524779606610537,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_confirm_and_stop_act_only_on_the_read_reviewed": 0.7073357300832868,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_finish_survives_an_interruption_at_every_step[Xero access closed]": 1.576663448708132,
@@ -33601,5 +33600,14 @@
     "tests/test_import_xero_fx_settlement.py::test_xero_fixture_allocation_books_what_xero_books": 0.027877491898834705,
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_credit_note_allocated_at_another_rate_leaves_nothing_on_receivables": 0.008320673136040568,
     "tests/test_import_xero_fx_settlement.py::test_xero_foreign_prepayment_allocated_at_another_rate_imports_beside_an_open_invoice": 0.004362859996035695,
-    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_prepayment_allocated_at_another_rate_leaves_nothing_on_receivables": 0.00417332979850471
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_prepayment_allocated_at_another_rate_leaves_nothing_on_receivables": 0.00417332979850471,
+    "tests/test_import_xero_fx_settlement.py::test_xero_document_paid_before_the_cutover_by_a_prepayment_is_not_carried_open": 0.03522312827408314,
+    "tests/test_import_xero_fx_settlement.py::test_xero_document_paid_by_a_prepayment_imports_as_open_as_xero_shows_it[100.00-Bill-800-payment]": 0.005680021829903126,
+    "tests/test_import_xero_fx_settlement.py::test_xero_document_paid_by_a_prepayment_imports_as_open_as_xero_shows_it[100.00-Sales invoice-610-receipt]": 0.00569651392288506,
+    "tests/test_import_xero_fx_settlement.py::test_xero_document_paid_by_a_prepayment_imports_as_open_as_xero_shows_it[40.00-Bill-800-payment]": 0.005011217202991247,
+    "tests/test_import_xero_fx_settlement.py::test_xero_document_paid_by_a_prepayment_imports_as_open_as_xero_shows_it[40.00-Sales invoice-610-receipt]": 0.005986514966934919,
+    "tests/test_import_xero_fx_settlement.py::test_xero_every_document_imports_as_open_as_xero_shows_it": 0.3288688331376761,
+    "tests/test_import_xero_fx_settlement.py::test_xero_foreign_document_paid_by_a_prepayment_imports_paid": 0.0052325548604130745,
+    "tests/test_import_xero_snapshot.py::test_xero_document_paid_by_a_prepayment_is_as_open_in_celerp_as_in_xero": 77.81019103806466,
+    "tests/test_import_xero_snapshot.py::test_xero_overpayment_allocations_settle_their_documents_and_coverage_lists_them_as_imported": 0.28872535517439246
 }
