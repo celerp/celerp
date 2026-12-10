@@ -33338,5 +33338,15 @@
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[period_start-period start]": 0.0022947657853364944,
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[service_period-service period]": 0.002289456780999899,
     "tests/test_stripe_field_labels.py::test_each_stripe_field_reads_by_name_in_its_refusal[trial_end-trial end]": 0.002833218779414892,
-    "tests/test_stripe_balance_mark_lifecycle.py::test_the_page_offers_undo_wherever_a_mark_that_counts_exists": 2.272961472859606
+    "tests/test_stripe_balance_mark_lifecycle.py::test_the_page_offers_undo_wherever_a_mark_that_counts_exists": 2.272961472859606,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_a_reconciled_move_reads_the_same_and_marks_again_after_undo_wherever_the_books_go[new_company]": 2.6918558462057263,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_a_reconciled_move_reads_the_same_and_marks_again_after_undo_wherever_the_books_go[reconnect]": 1.0558385800104588,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_a_reconciled_move_reads_the_same_and_marks_again_after_undo_wherever_the_books_go[replace]": 2.385989336995408,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_a_reconciled_move_reads_the_same_and_marks_again_after_undo_wherever_the_books_go[same]": 0.8815594771876931,
+    "tests/test_stripe_balance_mark_lifecycle.py::test_the_fee_stays_asked_of_the_person_until_no_mark_that_counts_is_left": 0.7207665729802102,
+    "tests/test_stripe_connector_sync.py::test_a_relay_refusal_that_is_not_a_json_object_is_listed": 0.4903754440601915,
+    "tests/test_stripe_connector_sync.py::test_an_uncollectible_invoice_nothing_was_paid_on_asks_for_no_payment": 0.4687139121815562,
+    "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_invoice_is_recorded_whatever_its_stripe_status[open]": 0.5242584832012653,
+    "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_invoice_is_recorded_whatever_its_stripe_status[uncollectible]": 0.5855515762232244,
+    "tests/test_stripe_connector_sync.py::test_the_paid_part_of_an_uncollectible_invoice_the_relay_refuses_is_listed": 0.5058338511735201
 }
