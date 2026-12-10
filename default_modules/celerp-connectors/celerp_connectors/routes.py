@@ -1040,7 +1040,8 @@ async def _set_stripe_balance_move_reconciled(
     transaction: no notice asks for it again and its fee report does not book it a second
     time. An unmark takes back the newest mark that counts, whether the list showed the move
     reconciled or listed it again with an older mark still counting (reconciled_marks.unmark),
-    and that ask (auto_je.withdraw_fee_ask), so the fee is booked or asked again."""
+    and, once no mark on the move counts, that ask (auto_je.withdraw_fee_ask), so the fee is
+    booked or asked again."""
     from celerp.connectors.upsert import mark_stripe_balance_move
     from celerp.services import reconciled_marks
     from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask

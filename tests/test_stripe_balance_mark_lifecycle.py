@@ -164,6 +164,36 @@ async def test_undo_takes_back_the_newest_mark_that_still_counts(stripe_company,
     assert e is not None and not e.get("reconciled") and (e["missing"], e["recorded"]) == (9000, 0), e
 
 
+async def test_the_fee_stays_asked_of_the_person_until_no_mark_that_counts_is_left(
+        stripe_company, accounting_running, monkeypatch):
+    """A mark's hand entry may hold the move's fee, so the listing's ask about the fee stays
+    while any mark on the move counts, and a later fee report does not book the fee a second
+    time; the Undo of the last mark that counts withdraws it."""
+    from celerp.services import reconciled_marks
+    from celerp.services.auto_je import fee_asked
+    co = stripe_company
+    cid = uuid.UUID(str(co.cid))
+    bank, _ = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [{**balance_txn(TXN, 9000, FEE, kind="topup"), "amount": 9300, "fee": 300}]
+    e = await _entry(co)
+    older = await _hand_entry(co, bank)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": e["signature"]})
+    assert r.status_code == 200, r.text
+    newer = await _hand_entry(co, bank, 10.0)
+    async with maker(co.engine)() as s:
+        await reconciled_marks.mark(s, cid, "stripe", TXN, je_id=newer, missing=1000, entry=e)
+        await s.commit()
+
+    asked = []
+    for left in ([older], []):
+        r = await co.api.delete(URL, headers=co.headers)
+        assert r.status_code == 200, r.text[:200]
+        assert [m["je_id"] for m in (await _stored(co))["marks"]] == left
+        async with maker(co.engine)() as s:
+            asked.append(await fee_asked(s, cid, TXN))
+    assert asked == ["listing", None]
+
+
 def _offers_undo(entry: dict) -> bool:
     """Whether the attention row the page draws for *entry* offers the mark's Undo."""
     from fasthtml.common import to_xml

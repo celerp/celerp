@@ -1630,11 +1630,16 @@ async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> st
 
 async def withdraw_fee_ask(session, company_id, transaction_id: str) -> None:
     """Take back the ask the Stripe balance sync's listing made about one transaction's fee,
-    when a person undoes the mark that recorded the move by hand: the fee is no longer theirs,
-    so a later fee report books it and the listing asks again when it shows the fee as a line
-    of its own (ask_about_fee). A notice's ask stays: it was sent. The caller commits."""
+    once a person has undone every mark that recorded the move by hand: the fee is no longer
+    theirs, so a later fee report books it and the listing asks again when it shows the fee as
+    a line of its own (ask_about_fee). While a mark on the move still counts
+    (reconciled_marks.marks) its hand entry may hold the fee, so the ask stays. A notice's
+    ask stays: it was sent. The caller commits."""
     from celerp.events.engine import emit_event
+    from celerp.services import reconciled_marks
 
+    if (await reconciled_marks.marks(session, company_id, "stripe")).get(transaction_id, {}).get("live"):
+        return
     record = await _fee_ask(session, company_id, transaction_id)
     if record.get("by") == "listing":
         key = online_fee_notice_key(transaction_id)
