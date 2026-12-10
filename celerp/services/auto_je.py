@@ -2705,19 +2705,23 @@ async def landed_left(session, company_id, doc_id: str, allocation: dict[int, di
 
 
 async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
-                          drawn: Mapping[int | None, Mapping[str, _Dec]], currency: str) -> list[dict]:
+                          drawn: Mapping[int | None, Mapping[str, _Dec]], currency: str
+                          ) -> list[tuple[int | None, dict]]:
     """Each kind of landed cost in ``drawn`` (bill line index, None for no line -> kind ->
-    amount) taken off the clearing account the bill parked it in. Once the bill is posted, a
+    amount) taken off the clearing account the bill parked it in, each credit with the bill
+    line that drew it (None where no one line did). Once the bill is posted, a
     draw is weighed by what each of its clearing accounts still holds of the bill's charge
     (_held_of_charge), and a draw beyond that is refused by name
     (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge empties
     each account exactly, however the goods were split. Where funds are on, each line's draw
     comes off the fund the line posted with (_posted_line_funds), as far as that fund still
     holds the charge (_held_by_fund), never off another line's fund because both parked theirs
-    on the same account, and within a fund it names the drawing lines as far as they parked
-    the charge there and, beyond that, the fund's other lines whose parked charge it takes
-    (_held_by_line), so Change fund moves each line's parked charge and what drew it
-    together; what a fund no longer holds (a charge part drawn under an earlier
+    on the same account, and each credit names one line: the line that drew it as far as that
+    line parked the charge there and, beyond that, each of the fund's other lines whose parked
+    charge it takes, by what that line still holds (_held_by_line), so every line keeps the
+    amount its own goods took however many lines one receipt took together, and Change fund
+    moves each line's parked charge and what drew it together; what a fund no longer holds
+    (a charge part drawn under an earlier
     release, or a rounding unit) comes off the funds that still hold it, by what each has left,
     so the last draw empties each fund too. A charge the bill has not recognized yet draws on
     the kind's current clearing account, with no fund."""
@@ -2747,7 +2751,7 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
         codes = codes or {acc[role]: _Dec(1)}
         order = sorted(codes)
         if not funded:
-            lines += [_line(code, role, credit=to_stored_float(share)) for code, share in
+            lines += [(None, _line(code, role, credit=to_stored_float(share))) for code, share in
                       zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)) if share]
             continue
         cells = {code: _held_by_fund(posted, lambda e, code=code: _net_key(settings, e)[0] == code) for code in order}
@@ -2755,27 +2759,48 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
         for on_code in cells.values():
             for fund, v in on_code.items():
                 room[fund] = money_total((room.get(fund, _Dec(0)), v))
+        fund_of = {n: funds.get(n + 1) if n is not None else None for n in drawn}
         wants: dict[str | None, _Dec] = {}
-        behind = set()
-        for n, kinds in drawn.items():
-            fund = funds.get(n + 1) if n is not None else None
-            wants[fund] = money_total((wants.get(fund, _Dec(0)), kinds.get(kind) or 0))
-            if n is not None and kinds.get(kind):
-                behind.add(n + 1)
+        # What each line still has to draw, the lines before no line.
+        owed = {n: kinds[kind] for n, kinds in sorted(drawn.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+                if kinds.get(kind)}
+        for n, amount in owed.items():
+            wants[fund_of[n]] = money_total((wants.get(fund_of[n], _Dec(0)), amount))
         take = {fund: min(wants.get(fund, _Dec(0)), left) for fund, left in room.items()}
         spare = {fund: left - take[fund] for fund, left in room.items() if left > take[fund]}
         for fund, share in split_on_weights(spare, amounts[kind] - money_total(take.values()), currency):
             take[fund] = money_total((take[fund], share))
-        for fund, amount in sorted(take.items(), key=lambda kv: kv[0] or ""):
-            on = {code: by[fund] for code, by in cells.items() if fund in by}
-            for code, share in split_on_weights(on, amount, currency):
-                by_line = _held_by_line(posted, lambda e, at=(code, fund): _net_key(settings, e)[::2] == at,
-                                        gross, currency)
-                own = min(share, money_total(v for n, v in by_line.items() if n in behind))
-                for part, named in ((own, behind), (share - own, by_line.keys() - behind or behind)):
-                    if part:
-                        lines += _side_by_funds([_line(code, role, credit=to_stored_float(part))],
-                                                [(fund, part, named)], funds, currency)
+        # Per account and fund: what is given there, and what each line still holds of it.
+        given = [[code, fund, share, _held_by_line(
+                      posted, lambda e, at=(code, fund): _net_key(settings, e)[::2] == at, gross, currency)]
+                 for fund, amount in sorted(take.items(), key=lambda kv: kv[0] or "")
+                 for code, share in split_on_weights(
+                     {code: by[fund] for code, by in cells.items() if fund in by}, amount, currency)]
+        credits: dict[tuple, _Dec] = {}
+
+        def credit(cell: list, n: int | None, named: int | None, part: _Dec) -> None:
+            """``part`` of ``cell`` drawn by line ``n`` off what line ``named`` parked there."""
+            if part > 0:
+                key = (n, cell[0], cell[1], named)
+                credits[key] = money_total((credits.get(key, _Dec(0)), part))
+                owed[n] -= part
+                cell[2] -= part
+                if named in cell[3]:
+                    cell[3][named] -= part
+
+        for cell in given:  # each line first takes what it parked itself, in its own fund
+            for n in owed:
+                if n is not None and fund_of[n] == cell[1]:
+                    credit(cell, n, n + 1, min(owed[n], cell[2], cell[3].get(n + 1, _Dec(0))))
+        for cell in given:  # then the rest of its fund, then what another fund gives for it
+            for n in sorted(owed, key=lambda n: fund_of[n] != cell[1]):
+                for named in sorted(cell[3], key=lambda m: (m - 1 in owed, m)):
+                    credit(cell, n, named, min(owed[n], cell[2], cell[3][named]))
+                credit(cell, n, n + 1 if n is not None and fund_of[n] == cell[1] else None, min(owed[n], cell[2]))
+        for (n, code, fund, named), part in credits.items():
+            lines += [(n, line) for line in _side_by_funds(
+                [_line(code, role, credit=to_stored_float(part))],
+                [(fund, part, () if named is None else (named,))], funds, currency)]
     return lines
 
 
@@ -2840,30 +2865,24 @@ async def create_for_landed_capitalisation(
     every = sorted({*credits, *kept_by_line, *expensed}, key=lambda n: (n is None, n or 0))
     drawn = await _clearing_lines(session, company_id, doc_id, settings, credits, currency)
     entries = landed_debits(every)
-    if any("source_lines" in line for line in drawn):
+    if any("source_lines" in line for _, line in drawn):
         funds = await _posted_line_funds(session, company_id, doc_id)
-        by_fund: dict[str | None, _Dec] = {}
-        by_source: dict[tuple, _Dec] = {}
-        for line in drawn:
-            fund = line.get("fund_id") or None
-            by_fund[fund] = money_total((by_fund.get(fund, _Dec(0)), line["credit"]))
-            source = (fund, tuple(line["source_lines"]))
-            by_source[source] = money_total((by_source.get(source, _Dec(0)), line["credit"]))
-        of_fund: dict[str | None, list[int | None]] = {}
-        for n in every:
-            of_fund.setdefault(funds.get(n + 1) if n is not None else None, []).append(n)
-        own = {fund: landed_debits(lines) for fund, lines in of_fund.items()}
-        gave = sorted(by_fund.items(), key=lambda kv: kv[0] or "")
-        # Each debit names the lines the clearing credit it takes on names.
-        parts = [(fund, amount, named) for (fund, named), amount in
-                 sorted(by_source.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))]
-        if all(fund in own and all(to_decimal(line["debit"]) > 0 for line in own[fund])
-               and money_total(line["debit"] for line in own[fund]) == amount for fund, amount in gave):
-            entries = [line for fund, _ in gave
-                       for line in _side_by_funds(own[fund], [part for part in parts if part[0] == fund], funds, currency)]
+        # Each debit names the line the clearing credit it takes on names.
+        gave: dict[int | None, dict[tuple, _Dec]] = {}
+        for n, line in drawn:
+            source = (line.get("fund_id") or None, tuple(line["source_lines"]))
+            gave.setdefault(n, {})[source] = money_total((gave.setdefault(n, {}).get(source, _Dec(0)), line["credit"]))
+        parts = {n: [(fund, amount, named) for (fund, named), amount in
+                     sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
+        own = {n: landed_debits([n]) for n in parts}
+        if all(all(to_decimal(line["debit"]) > 0 for line in own[n])
+               and money_total(line["debit"] for line in own[n]) == money_total(amount for _, amount, _ in parts[n])
+               for n in parts):
+            # Each line's lots and expense take on what that line drew, as its credits name it.
+            entries = [line for n in every if n in parts for line in _side_by_funds(own[n], parts[n], funds, currency)]
         else:
-            entries = _side_by_funds(entries, parts, funds, currency)
-    entries += drawn
+            entries = _side_by_funds(entries, [part for n in every if n in parts for part in parts[n]], funds, currency)
+    entries += [line for _, line in drawn]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,

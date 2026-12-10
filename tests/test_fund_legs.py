@@ -418,6 +418,90 @@ async def test_change_fund_on_one_received_line_moves_all_of_its_shipping_and_no
         ("1130-P", "U1"): 124.0, ("1130-P", "U2"): 124.0, ("2110", "U1"): -124.0, ("2110", "U2"): -124.0}
 
 
+@pytest.mark.parametrize("accounts, changed", [
+    ("one stock account", 0), ("one stock account", 1), ("two stock accounts", None)])
+async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took(
+        client, session, auth, changed, accounts):
+    """A bill for two lines of 120 on one named unrestricted fund, shipping of 8 (4 a line).
+    One receipt takes all 10 of the first line and 5 of the 10 of the second, so 4 and 2 of the
+    shipping go into stock and 2 still wait for the second line. Change fund on either line
+    then moves the shipping that line's own goods took and the shipping it still waits for,
+    and nothing of the other line's; the rest of the second line then takes its last 2 on the
+    fund the line stands on. On two stock accounts (an order finalized after that receipt, each
+    line adding to a lot kept on its own account, where a line's fund is set on the line and
+    not by Change fund) each account holds what its own line took, booked for that line alone."""
+    import uuid
+
+    from test_change_fund import _change_doc, _issued_import, _state
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    if accounts == "one stock account":
+        doc, first, second = f"doc:IMP-{uuid.uuid4().hex[:8]}", "1130-P", "1130-P"
+        lots = [{"sku": f"{c}-{uuid.uuid4().hex[:6]}"} for c in "AB"]
+        record = _issued_import(doc, [{**_line(None, "Goods", 120), **lot, "quantity": 10, "unit_price": 12.0,
+                                       "receive_as": "stock"} for lot in lots])
+        record["data"].update(doc_type="bill", contact_id="supplier:1", shipping=8.0, total=248.0, amount_outstanding=248.0)
+        r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+            "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+        assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    else:
+        first, second = "1130-OB", "1131"
+        lots = [{"item_id": lot} for lot in await _older_company(session, client, auth, [100.0, 100.0])]
+        await _startup(session)
+        r = await _move(client, auth, [lots[1]["item_id"]], await _new_inventory_account(client, auth, second))
+        assert r.status_code == 200, r.text
+        doc = await _doc(client, auth, "purchase_order", [
+            {**lot, "name": "Goods", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]} for lot in lots], shipping=8.0)
+
+    async def took() -> tuple[dict, dict]:
+        """What the entries that put the bill's shipping into stock hold by account and fund,
+        and what still waits on the shipping account by fund."""
+        from sqlalchemy import select
+
+        waits = await _held_by_fund(session, auth, f, "1130-FRT")
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+            Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars().all()
+        names = {fund: name for name, fund in f.items()}
+        booked.clear()
+        booked.extend((e["account"], tuple(e["source_lines"]), (e.get("debit") or 0) - (e.get("credit") or 0))
+                      for row in rows if row.state.get("status") == "posted" for e in row.state["entries"])
+        return cells(*((e["account"], names.get(e.get("fund_id")), (e.get("debit") or 0) - (e.get("credit") or 0))
+                       for row in rows if row.state.get("status") == "posted" for e in row.state["entries"])), waits
+
+    booked: list[tuple] = []  # the same entries' lines: account, the bill lines each is booked for, amount
+
+    def cells(*parts: tuple) -> dict:
+        out: dict = {}
+        for account, fund, amount in parts:
+            out[account, fund] = round(out.get((account, fund), 0) + amount, 2)
+        return {k: v for k, v in out.items() if v}
+
+    r = await _receive(client, auth, doc, {"po_line_index": 0, **lots[0], "name": "Goods", "quantity_received": 10},
+                       {"po_line_index": 1, **lots[1], "name": "Goods", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    if accounts == "two stock accounts":
+        await _finalize(client, auth, doc)
+    assert await took() == (cells(("1130-FRT", "U1", -6.0), (first, "U1", 4.0), (second, "U1", 2.0)),
+                            {("1130-FRT", "U1"): 2.0})
+    if changed is None:
+        assert sorted(booked) == [("1130-FRT", (1,), -4.0), ("1130-FRT", (2,), -2.0), (first, (1,), 4.0), (second, (2,), 2.0)]
+        return
+    line = (await _state(session, auth, doc))["line_items"][changed]["line_id"]
+    r = await _change_doc(client, session, auth, doc, lines={line: f["U2"]})
+    assert r.status_code == 200, r.text
+    one, two = ("U2", "U1") if changed == 0 else ("U1", "U2")
+    assert await took() == (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -2.0), (second, two, 2.0)),
+                            {("1130-FRT", two): 2.0})
+    r = await _receive(client, auth, doc, {"po_line_index": 1, **lots[1], "name": "Goods", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    assert await took() == (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -4.0),
+                                  (second, two, 4.0)), {})
+
+
 async def test_change_fund_on_one_returned_line_moves_the_shipping_its_return_left_spent(client, session, auth):
     """Two lines of 120 on one named unrestricted fund, shipping of 8, both received; the first
     line's goods go back, leaving its 4 of shipping spent, and then that line alone is changed
