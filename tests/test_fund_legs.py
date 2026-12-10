@@ -418,16 +418,18 @@ async def test_change_fund_on_one_received_line_moves_all_of_its_shipping_and_no
         ("1130-P", "U1"): 124.0, ("1130-P", "U2"): 124.0, ("2110", "U1"): -124.0, ("2110", "U2"): -124.0}
 
 
-@pytest.mark.parametrize("accounts, changed", [
-    ("one stock account", 0), ("one stock account", 1), ("two stock accounts", None)])
+@pytest.mark.parametrize("accounts, changed, changes", [
+    ("one stock account", 0, 1), ("one stock account", 1, 1), ("one stock account", 0, 3),
+    ("one stock account", 1, 3), ("two stock accounts", None, 0)])
 async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took(
-        client, session, auth, changed, accounts):
+        client, session, auth, changed, accounts, changes):
     """A bill for two lines of 120 on one named unrestricted fund, shipping of 8 (4 a line).
     One receipt takes all 10 of the first line and 5 of the 10 of the second, so 4 and 2 of the
     shipping go into stock and 2 still wait for the second line. Change fund on either line
     then moves the shipping that line's own goods took and the shipping it still waits for,
-    and nothing of the other line's; the rest of the second line then takes its last 2 on the
-    fund the line stands on. On two stock accounts (an order finalized after that receipt, each
+    and nothing of the other line's, the same when the line is changed there, back and there
+    again (back, each line holds on the first fund what it took, as before the change); the rest
+    of the second line then takes its last 2 on the fund the line stands on. On two stock accounts (an order finalized after that receipt, each
     line adding to a lot kept on its own account, where a line's fund is set on the line and
     not by Change fund) each account holds what its own line took, booked for that line alone."""
     import uuid
@@ -485,17 +487,19 @@ async def test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_
     assert r.status_code == 200, r.text
     if accounts == "two stock accounts":
         await _finalize(client, auth, doc)
-    assert await took() == (cells(("1130-FRT", "U1", -6.0), (first, "U1", 4.0), (second, "U1", 2.0)),
-                            {("1130-FRT", "U1"): 2.0})
+    together = (cells(("1130-FRT", "U1", -6.0), (first, "U1", 4.0), (second, "U1", 2.0)), {("1130-FRT", "U1"): 2.0})
+    by_line = [("1130-FRT", (1,), -4.0), ("1130-FRT", (2,), -2.0), (first, (1,), 4.0), (second, (2,), 2.0)]
+    assert await took() == together and sorted(booked) == by_line
     if changed is None:
-        assert sorted(booked) == [("1130-FRT", (1,), -4.0), ("1130-FRT", (2,), -2.0), (first, (1,), 4.0), (second, (2,), 2.0)]
         return
     line = (await _state(session, auth, doc))["line_items"][changed]["line_id"]
-    r = await _change_doc(client, session, auth, doc, lines={line: f["U2"]})
-    assert r.status_code == 200, r.text
     one, two = ("U2", "U1") if changed == 0 else ("U1", "U2")
-    assert await took() == (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -2.0), (second, two, 2.0)),
-                            {("1130-FRT", two): 2.0})
+    apart = (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -2.0), (second, two, 2.0)),
+             {("1130-FRT", two): 2.0})
+    for fund in ("U2", "U1", "U2")[:changes]:
+        r = await _change_doc(client, session, auth, doc, lines={line: f[fund]})
+        assert r.status_code == 200, r.text
+        assert await took() == (apart if fund == "U2" else together) and sorted(booked) == by_line
     r = await _receive(client, auth, doc, {"po_line_index": 1, **lots[1], "name": "Goods", "quantity_received": 5})
     assert r.status_code == 200, r.text
     assert await took() == (cells(("1130-FRT", one, -4.0), (first, one, 4.0), ("1130-FRT", two, -4.0),

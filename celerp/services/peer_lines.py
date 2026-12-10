@@ -717,7 +717,8 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     document's fund, the receivable or payable each fund's balancing figure, a stock or cost
     leg no line stands behind no fund, as it posted (the goods a line bought carry the line's
     fund as its purchase posting gave it, _post_po_receipt; rule 7 refuses a restricted one);
-    last, legs of one account and fund are regrouped."""
+    last, legs of one account and fund booked for the same lines are regrouped, so what each
+    line's own legs hold stays apart and a later Change fund moves exactly that."""
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
     from celerp.services.auto_je import line_gross
@@ -746,7 +747,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
         carried = fund_legs([{k: v for k, v in leg.items() if k != "source_lines"} if kind(leg) is None else leg
                              for leg in legs], bases, funds, header, currency)
         return require_conserved(lines, _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
-                                                                           if k not in (*LINE_AMOUNT_KEYS, "source_lines")}),
+                                                                           if k not in LINE_AMOUNT_KEYS}),
                                  currency)
     return relabel
 
