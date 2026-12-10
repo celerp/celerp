@@ -96,7 +96,7 @@ async def open_issue(session: AsyncSession, company: Company, entity_id: str, st
     if refused:
         raise HTTPException(status_code=409, detail=refused)
     operation = await _open_chained(session, company, entity_id, "invoice", series, facts, actor, submitted)
-    if "invoice" in entries.keys_of(facts["module"], "authority_transport"):
+    if operations.awaits_transport(facts["module"], "invoice"):
         await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,
                       issue=issue)
         return operation
@@ -125,7 +125,7 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
     operation = await _open_chained(session, company, entity_id, "void", issue.series, facts, actor, {
         **operations.submission_of(issue), **facts, "cancel_reason": reason})
     by = str(actor) if actor else None
-    if entries.handles("authority_transport", "void", "cancel"):
+    if operations.awaits_transport(facts["module"], "void"):
         await operations.append_state(session, operation, "cancel_pending", actor=by)
         await _record(session, company_id, entity_id, {**facts, "cancelling": operation, "cancel_reason": reason,
                                                        "cancel_refused": None}, actor)
@@ -140,7 +140,7 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     transport; its id, or None without one. The scheduler sends it; the document's legal facts
     keep the delivery and where it stands."""
     module = facts["module"]
-    if "delivery" not in entries.keys_of(module, "authority_transport"):
+    if not operations.awaits_transport(module, "delivery"):
         return None
     await locked_company(session, company_id)
     issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))

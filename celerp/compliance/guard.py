@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal, refusal_fix
-from celerp.compliance import credentials, entries, gate, obligation, records
+from celerp.compliance import entries, gate, obligation, operations, records
 from celerp.localization import applied_pack
 from celerp.localization.identity import printed_identity
 from celerp.localization.pack_fields import pack_fields
@@ -196,9 +196,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
     if not records.has_authorization(found, version):
         return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
-    if entries.keys_of(module, "authority_transport") and await credentials.readable_handle(
-            session, company.id, module) is None:
-        return _refuse("compliance.issue_credential", "credential", module=module)
+    if refused := await operations.credential_refusal(session, company.id, module):
+        return _reasoned(refused, "credential")
     if refused := _snapshot_refusal(settings, state, day, entity_id):
         return refused
     if refused := _module_refusal(settings, state, module, entity_id):

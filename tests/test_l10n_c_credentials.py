@@ -90,14 +90,15 @@ async def test_credential_store_encrypted(client, session, zz_modules, data_dir,
     for text in (listed.text, page.text, caplog.text):
         assert SECRET.decode() not in text
 
-    # Restored onto a machine with another key: the row cannot be decrypted.
+    # Restored onto a machine with another key: the row cannot be decrypted, and an operation
+    # opened before the restore waits unsent.
+    await obliged(client, auth)
+    op = await _open_invoice_operation(session, auth, "celerp_l10n_zzph")
     (data_dir / "compliance.key").write_bytes(os.urandom(32))
     listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
     assert listed[0]["status"] == REENTER
     page = await ui(auth, "GET", "/settings/tax-compliance/credentials")
     assert REENTER in page.text
-    await obliged(client, auth)
-    op = await _open_invoice_operation(session, auth, "celerp_l10n_zzph")
     zzph.CALLS.clear()
     await send_due(datetime.now(timezone.utc))
     assert await operations.state(session, op) == "pending" and zzph.CALLS == []

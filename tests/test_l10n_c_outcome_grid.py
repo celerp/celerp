@@ -337,3 +337,103 @@ def test_a_voided_document_keeps_no_refusal_to_resolve(refusal):
     assert not set(refusal) & set(voided["legal_facts"])
     assert str(badge(voided)) == str(badge({"legal_facts": {"operation": "op-1", "cancelled": "op-2"}}))
     assert "Cancelled by the tax authority" in str(badge(voided))
+
+
+async def _to_file(client, session, auth, loc):
+    path = "/tax-returns/303/2026-3T"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    return "tax_return:303:2026-3T", f"{path}/file", {"digest": prepared["digest"]}, "operation_id"
+
+
+async def _to_amend(client, session, auth, loc):
+    document, path, body, _ = await _to_file(client, session, auth, loc)
+    filed = ok(await post(client, auth, path, body))
+    assert await _run() == 1 and await _op_state(session, filed["operation_id"]) == "accepted"
+    again = ok(await post(client, auth, "/tax-returns/303/2026-3T/prepare"))
+    return document, "/tax-returns/303/2026-3T/amend", {"reason": "Corrected", "digest": again["digest"]}, "operation_id"
+
+
+async def _to_void(client, session, auth, loc):
+    doc_id = await _issued(client, auth, loc)
+    return doc_id, f"/docs/{doc_id}/void", {"reason": "Wrong buyer"}, "cancelling"
+
+
+async def _to_deliver(client, session, auth, loc):
+    doc_id = await _issued(client, auth, loc)
+    return doc_id, f"/docs/{doc_id}/send", {"sent_via": "einvoice"}, "delivery"
+
+
+# Every request besides the issue that opens an operation the scheduler sends: the country
+# whose fixture module sends that kind, and the request once everything before it is settled.
+OPENERS = {"file": ("zzES", _to_file), "amend": ("zzES", _to_amend), "void": ("zzPH", _to_void),
+           "delivery": ("zzPH", _to_deliver)}
+
+
+@pytest.mark.parametrize("opener", sorted(OPENERS))
+@pytest.mark.parametrize("key", ["wrong", "missing"])
+async def test_nothing_is_sent_for_while_the_credential_cannot_be_read(client, session, zz_modules, data_dir,
+                                                                        _authority, opener, key):
+    """Filing or amending a return, voiding a governed document and delivering one are refused
+    while the module's stored credential cannot be decrypted (another key in the key file, or
+    no key file): the scheduler could never send the operation, so none is opened and nothing
+    is recorded, and the refusal names the credential page. With the key back the same request
+    goes through and the scheduler sends it."""
+    from sqlalchemy import func, select
+
+    from celerp.compliance import operations
+    from celerp.compliance.credentials import key_path, readable_handle
+    from celerp.models.ledger import LedgerEntry
+
+    country, prepare = OPENERS[opener]
+    auth, g, loc = await _setup(client, session, country)
+    document, path, body, answered = await prepare(client, session, auth, loc)
+
+    async def recorded() -> tuple:
+        session.expire_all()
+        lock = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
+        return (await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"])), lock,
+            [o.operation_id for o in await operations.for_document(session, auth["company_id"], document)])
+
+    before, kept = await recorded(), key_path().read_bytes()
+    if key == "wrong":
+        key_path().write_bytes(bytes(b ^ 0xFF for b in kept))
+    else:
+        key_path().unlink()
+    assert await readable_handle(session, auth["company_id"], g["module"]) is None
+
+    r = await post(client, auth, path, {**body, "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 409, f"{opener} accepted with a credential that cannot be read: {r.text[:300]}"
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "compliance.issue_credential" and "Tax compliance > Credentials" in detail["message"]
+    assert await recorded() == before
+
+    key_path().write_bytes(kept)
+    key_path().chmod(0o600)
+    opened = ok(await post(client, auth, path, {**body, "idempotency_key": uuid.uuid4().hex}))[answered]
+    assert (await recorded())[2] == [*before[2], opened]
+    assert await _run() == 1 and await _op_state(session, opened) in ("accepted", "cancelled")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_operation_opens_only_with_a_credential_the_scheduler_can_read(client, session, zz_modules,
+                                                                               data_dir, kind):
+    """The boundary itself: an operation of a kind the module's transport sends is not opened
+    for a company with no readable credential of that module, whoever asks; one the transport
+    does not send (settled where it is opened) needs none."""
+    from celerp.accounting_roles import KeyedRefusal
+    from celerp.compliance import credentials, operations
+
+    country = "zzES" if kind == "return" else "zzPH"
+    auth, g, loc = await _setup(client, session, country)
+    await credentials.end(session, await credentials.get(session, auth["company_id"], g["handle"]))
+    await session.commit()
+    opening = dict(document_id="doc:probe", kind=kind, series="probe", number="1", module=g["module"],
+                   module_version="1", actor=None, submission={})
+    with pytest.raises(KeyedRefusal) as refused:
+        await operations.open_operation(session, auth["company_id"], **opening)
+    assert refused.value.detail["message_key"] == "compliance.issue_credential"
+    assert await operations.for_document(session, auth["company_id"], "doc:probe") == []
+    unsent = next(k for k in KINDS if not operations.awaits_transport(g["module"], k))
+    assert await operations.open_operation(session, auth["company_id"], **{**opening, "kind": unsent})
+    await session.rollback()

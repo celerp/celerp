@@ -19,6 +19,8 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.accounting_roles import KeyedRefusal, catalog_refusal
+from celerp.compliance import credentials, entries
 from celerp.compliance.contracts import StatutoryOperationState
 from celerp.models.compliance import StatutoryOperationRow as Row
 
@@ -46,6 +48,25 @@ def _capped(response: str | None) -> str | None:
     return response.encode()[:RESPONSE_MAX_BYTES].decode(errors="ignore")
 
 
+def awaits_transport(module: str, kind: str) -> bool:
+    """Whether an operation of ``kind`` opened for ``module`` waits for the scheduler to send
+    it: the module has a transport of that kind, and a void only when the ``void`` transport
+    has a ``cancel`` call. Any other operation is settled where it is opened."""
+    if kind == "void":
+        return entries.handles("authority_transport", "void", "cancel")
+    return kind in entries.keys_of(module, "authority_transport")
+
+
+async def credential_refusal(session: AsyncSession, company_id, module: str, kind: str | None = None) -> dict | None:
+    """The refusal holding what ``module`` would send to the authority (an operation of
+    ``kind``; with None, anything it has a transport for) while the company has no credential
+    of the module the scheduler can read: nothing it opened could ever be sent. None otherwise."""
+    sends = awaits_transport(module, kind) if kind else bool(entries.keys_of(module, "authority_transport"))
+    if sends and await credentials.readable_handle(session, company_id, module) is None:
+        return catalog_refusal("compliance.issue_credential", module=module)
+    return None
+
+
 async def open_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
                          number: str, module: str, module_version: str, actor: str | None, submission: dict,
                          hash_input: Callable[[dict], bytes] = default_hash_input,
@@ -55,7 +76,10 @@ async def open_operation(session: AsyncSession, company_id, *, document_id: str,
     sends these (``submission_of``), whatever changes afterwards. The record hash chains the
     previous record of (company, ``series``) with ``hash_input`` of the record holding the
     submission (the module's ``record_chain`` bytes, else ``default_hash_input``); ``sign`` turns
-    that hash into the stored signature."""
+    that hash into the stored signature. An operation the scheduler sends is refused
+    (``credential_refusal``) while the module's credential cannot be read, before anything is written."""
+    if refused := await credential_refusal(session, company_id, module, kind):
+        raise KeyedRefusal(refused["message_key"], refused["message"], **refused["params"])
     earlier = await session.scalar(select(func.count()).select_from(Row).where(
         Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
     key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()

@@ -464,13 +464,14 @@ async def test_return_amend_never_edits_filed(client, session, zz_modules):
     assert len(await _events(session, auth, "tax_return.amended")) == 1
 
 
-async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, session, zz_modules, monkeypatch):
+async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, session, zz_modules, monkeypatch, data_dir):
     """The digest a return is filed or amended by covers where each figure is reported: when the
     module moves a tax to another box with the accounting unchanged, the digest of the earlier
     preparation is refused until the return is prepared again."""
     import celerp_l10n_zzes.compliance as zzes
 
     auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
     per = period("zzES")
     await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
     old = await _prepare(client, auth, "303", per)
@@ -596,10 +597,11 @@ async def test_unclassified_lines_listed_in_return(client, session, zz_modules):
     assert page.status_code == 200 and "OLD-1" in page.text and f'href="/docs/{old}"' in page.text
 
 
-async def test_classify_and_exclude_lines(client, session, zz_modules):
+async def test_classify_and_exclude_lines(client, session, zz_modules, data_dir):
     from tax_money_support import roles
 
     auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
     per = period("zzES")
     old = await _old_invoice(session, auth, day())
     good = await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
@@ -705,6 +707,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     a refusal answers its reason, and a bulk action refused part way shows the lines it marked
     with the reason; an unknown line action is not found; a refused list or export says why."""
     auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
     per, base = period("zzES"), "/reports/tax-returns"
     page = f"{base}/303/{per}"
 
@@ -760,8 +763,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     assert "All lines are classified" in filed.text and 'id="tax-return-excluded"' in filed.text
     assert f'hx-post="{page}/file"' not in filed.text
 
-    # The authority answers the filing once the module has its credential; an amendment waits for that.
-    assert (await store_credential(client, auth, "celerp_l10n_zzes")).status_code == 200
+    # The authority answers the filing; an amendment waits for that.
     assert await _run() == 1
     again = await ui(auth, "POST", f"{page}/prepare")
     amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(again), "reason": "Corrected sales"})

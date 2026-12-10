@@ -34,7 +34,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
-from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version, rule_version
+from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, module_name, module_version, rule_version
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
@@ -695,7 +695,7 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
     answered (None without a transport)."""
     module, operation_id = _module(ret.type)["module"], None
     submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
-    if module and "return" in keys_of(module, "authority_transport"):
+    if module and operations.awaits_transport(module, "return"):
         operation_id = await operations.open_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
             number=ret.period, module=module, module_version=module_version(module),
