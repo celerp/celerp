@@ -36973,5 +36973,10 @@
     "tests/test_fund_legs.py::test_shipping_parked_on_a_service_lines_fund_goes_into_stock_on_that_fund": 1.7583647223655134,
     "tests/test_fund_legs.py::test_change_fund_after_a_receipt_moves_each_lines_parked_shipping_with_what_drew_it[0]": 1.14365345495753,
     "tests/test_fund_legs.py::test_change_fund_after_a_receipt_moves_each_lines_parked_shipping_with_what_drew_it[1]": 0.32812689198181033,
-    "tests/test_landed_cost_lineage.py::test_revert_leaves_a_sale_shipped_before_the_bill_as_it_was": 0.8102744589559734
+    "tests/test_landed_cost_lineage.py::test_revert_leaves_a_sale_shipped_before_the_bill_as_it_was": 0.8102744589559734,
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-0-1]": 1.3802336596418172,
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-0-3]": 0.6483722750563174,
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-1-1]": 0.4186095893383026,
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-1-3]": 0.641892301151529,
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[two stock accounts-None-0]": 0.5384031382855028
 }
