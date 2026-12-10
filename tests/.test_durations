@@ -36978,5 +36978,8 @@
     "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-0-3]": 0.6483722750563174,
     "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-1-1]": 0.4186095893383026,
     "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[one stock account-1-3]": 0.641892301151529,
-    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[two stock accounts-None-0]": 0.5384031382855028
+    "tests/test_fund_legs.py::test_change_fund_on_one_of_two_lines_received_unevenly_together_moves_what_that_line_took[two stock accounts-None-0]": 0.5384031382855028,
+    "tests/test_fund_legs.py::test_shipping_a_line_drew_with_no_stock_of_its_own_to_take_it_stays_in_the_fund_that_gave_it": 1.2297886067535728,
+    "tests/test_fund_legs.py::test_shipping_other_funds_give_for_two_lines_received_together_goes_where_each_line_drew_it[all of both]": 0.7120675519108772,
+    "tests/test_fund_legs.py::test_shipping_other_funds_give_for_two_lines_received_together_goes_where_each_line_drew_it[all of the first and part of the second]": 0.7281370388809592
 }
