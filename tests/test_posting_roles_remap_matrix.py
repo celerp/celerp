@@ -639,6 +639,54 @@ async def test_landed_cost_two_sales_expensed_comes_back_off_each_sales_own_acco
     assert (await _account_net(session, cid, "5100"), await _account_net(session, cid, "5101")) == (1000.37, 0.38)
 
 
+async def _landed_lot(client, auth, cost: float) -> str:
+    """A counted lot of 2 units costing ``cost`` in all, at a warehouse."""
+    r = await client.post("/companies/me/locations", headers=auth["headers"],
+                          json={"name": f"W-{uuid.uuid4().hex[:4]}", "type": "warehouse"})
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"LCS-{uuid.uuid4().hex[:6]}", "name": "Counted", "quantity": 2, "sell_by": "piece",
+        "status": "available", "location_id": r.json()["id"], "cost_total": cost})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_landed_cost_the_sales_expensed_comes_back_by_what_each_lot_carried(session, client, auth):
+    """An order's freight of 2.04 puts 2.00 on a lot of dear goods (0.50 a unit over its 4 units)
+    and 0.04 on a lot of cheap goods (0.01 a unit). One dear unit sells on an invoice, and one cheap
+    unit on a second invoice after cost of sales moved to a new account. With two units of each
+    lot returned, the order's bill is taken back: the 0.51 the sales expensed comes back 0.50 off
+    the first sale's account and 0.01 off the second's, as each lot carried it."""
+    from test_landed_cost_pools import _post
+    from test_landed_cost_structural import _seed
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    cid = auth["company_id"]
+    await _seed(session, auth)
+    dear, cheap = await _landed_lot(client, auth, 2.0), await _landed_lot(client, auth, 4.0)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": dear, "name": "Lot", "quantity": 2, "unit_price": 100.0},
+        {"item_id": cheap, "name": "Lot", "quantity": 2, "unit_price": 2.0}], shipping=2.04)
+    for index, lot in enumerate((dear, cheap)):
+        r = await _receive(client, auth, doc, {"po_line_index": index, "item_id": lot, "name": "Lot", "quantity_received": 2})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    first = await _sell(client, auth, (dear, 1))
+    r = await client.post(f"/docs/{first}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [dear]})
+    assert r.status_code == 200, r.text
+    await _new_cogs(client, session, auth)
+    second = await _sell(client, auth, (cheap, 1))
+    r = await client.post(f"/docs/{second}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [cheap]})
+    assert r.status_code == 200, r.text
+    assert (await _account_net(session, cid, "5100"), await _account_net(session, cid, "5101")) == (51.0, 2.01)
+    for lot in (dear, cheap):
+        r = await _return(client, auth, doc, lot, 2)
+        assert r.status_code == 200, r.text
+    r = await _post(client, auth, doc, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    assert (await _account_net(session, cid, "5100"), await _account_net(session, cid, "5101")) == (50.5, 2.0)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cost, role, old, new, kind, parts", [
     (150.0, "stock_gain", "4300", "4301", "revenue", (10,)), (150.0, "stock_gain", "4300", "4301", "revenue", (4, 6)),

@@ -378,3 +378,30 @@ async def test_change_fund_on_a_purchase_with_shipping_moves_the_shipping_with_t
     r = await _change_doc(client, session, auth, doc, document=f["U2"])
     assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, *accounts) == {("1130-P", "U2"): 127.0, ("2110", "U2"): -127.0}
+
+
+async def test_a_part_receipt_takes_its_own_lines_shipping_out_of_its_own_fund(client, session, auth):
+    """Shipping of 7 on a bill of 120 on a named unrestricted fund and 50 on no fund is shared
+    4.94 and 2.06. Receiving 4 of the 10 funded units takes 1.98 of the fund's shipping into
+    the fund's stock and leaves the shipping of the line on no fund where it was; the rest of
+    the funded line takes the fund's other 2.96; the line on no fund then takes its own 2.06."""
+    import uuid
+
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"sku": wire, "name": "Wire", "quantity": 5, "unit_price": 10.0}], shipping=7.0)
+    await _finalize(client, auth, doc)
+    steps = (
+        (0, beads, "Beads", 4, {("1130-FRT", "U1"): 2.96, ("1130-FRT", None): 2.06,
+                                ("1130-P", "U1"): 121.98, ("1130-P", None): 50.0}),
+        (0, beads, "Beads", 6, {("1130-FRT", None): 2.06, ("1130-P", "U1"): 124.94, ("1130-P", None): 50.0}),
+        (1, wire, "Wire", 5, {("1130-P", "U1"): 124.94, ("1130-P", None): 52.06}),
+    )
+    for index, sku, name, qty, held in steps:
+        r = await _receive(client, auth, doc, {"po_line_index": index, "sku": sku, "name": name, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        assert await _held_by_fund(session, auth, f, "1130-FRT", "1130-P") == held, (name, qty)
