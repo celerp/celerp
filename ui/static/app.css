@@ -3921,6 +3921,9 @@ img.receipt-thumb { height: 48px; width: auto; border-radius: 4px; }
 .doc-summary-fact { padding: 10px 14px; border-left: 1px solid var(--c-border); min-width: 0; }
 .doc-summary-fact:first-child { border-left: 0; }
 .doc-summary-fact .meta-value { overflow-wrap: anywhere; }
+/* A click-to-edit value starts under its label as a plain one does: its chip (6px padding and a
+   1px border) reaches out past the text only when hovered. */
+.doc-summary-fact .meta-value > .editable-cell { margin-inline-start: calc(-6px - 1px); }
 .doc-summary-fact--key .meta-value { font-weight: 700; }
 
 /* Collapsible card (GEN-063): white, 1px border, no shadow, 10px radius, 16px apart. The whole
