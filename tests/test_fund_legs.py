@@ -595,3 +595,39 @@ async def test_a_migrated_invoice_taxed_on_two_accounts_holds_all_its_tax_on_one
     assert r.status_code == 200, r.text
     cells = await _held_by_fund(session, auth, f, "220", "221")
     assert {fund for _, fund in cells} == {"U1"} and sum(cells.values()) == -15.0
+
+
+async def test_a_funded_purchase_with_shipping_sold_in_full_leaves_stock_at_zero_and_no_shipping_waiting(
+        client, session, auth):
+    """A bill for 10 at 12 on a named unrestricted fund and 5 at 10 on no fund, shipping of 7. The
+    bill books the goods and parks the shipping by fund (4.94 and 2.06). Receiving the line on no fund first takes
+    its 2.06 from no fund and leaves the fund's 4.94 waiting; receiving the funded line takes
+    that, so nothing waits on any fund and each fund's stock holds its goods with their
+    shipping. Selling every unit takes stock to zero: a sale relieves stock on no fund, so the
+    fund keeps its 124.94 and no fund stands that much under, the two cancelling."""
+    import uuid
+
+    from test_cost_restatement import _state
+    from test_posting_roles_merge import _sell
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    beads, wire = f"A-{uuid.uuid4().hex[:6]}", f"B-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"sku": wire, "name": "Wire", "quantity": 5, "unit_price": 10.0}], shipping=7.0)
+    await _finalize(client, auth, doc)
+    accounts = ("1130-FRT", "1130-P", "2110")
+    owed = {("2110", "U1"): -124.94, ("2110", None): -52.06}
+    r = await _receive(client, auth, doc, {"po_line_index": 1, "sku": wire, "name": "Wire", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-FRT", "U1"): 4.94, ("1130-P", "U1"): 120.0, ("1130-P", None): 52.06, **owed}
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": beads, "name": "Beads", "quantity_received": 10})
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-P", "U1"): 124.94, ("1130-P", None): 52.06, **owed}
+    for lot in (await _state(session, auth, doc))["received_item_ids"]:
+        await _sell(client, auth, lot, (await _state(session, auth, lot))["quantity"])
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-P", "U1"): 124.94, ("1130-P", None): -124.94, **owed}
