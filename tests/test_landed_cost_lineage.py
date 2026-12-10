@@ -27,6 +27,8 @@ return and a revert take off the books.
 - A bill taken back to its order reverses the tax and payable its returns took off with the
   bill, and finalizing it again puts them back.
 - Goods in a lot split off before the receipt never came in on it, so they cannot go back on it.
+- Taking a bill back to its order gives each sale back the landed cost of the bill its shipped
+  units carried, also when a later receipt into the lot changed what a unit carried.
 - Finalizing a bill again after taking it back to its order puts its freight where it was:
   the units still held carry it, the units sold expensed it and the units sent back
   shrank it.
@@ -643,4 +645,34 @@ async def test_refinalize_after_revert_puts_the_freight_back_where_it_was(client
     # The sale took 0.25 of the 1.00 at the lot's average and the two sent back the 0.75 left
     # (0.50 each, capped at what the lot held), so none of it stays on the lot either way.
     assert _doc_pools(await _state(session, auth, lot), doc) == pools == {}
+    await assert_settled(client, session, auth)
+
+
+async def _cost_of_sales(session, auth, doc: str) -> float:
+    from celerp.services import auto_je
+    from celerp.services.money import money_net, money_total
+
+    session.expire_all()
+    return float(money_total(money_net(e.get("debit"), e.get("credit"))
+                             for e in await auto_je.cogs_legs(session, auth["company_id"], [doc])
+                             if e["account"].startswith("5")))
+
+
+# A lot of 10 at 10.00; order A adds 10 with 20.00 shipping, so 1.00 a unit over the 20 held.
+# The first sale ships 5 (5.00 of A's shipping). Order B adds 15 with no shipping, so A's 15.00
+# left is 0.50 a unit over the 30 held, and the second sale ships 10 (5.00 again). A's 10 go
+# back to the supplier with the last 10.00. Taken back to its order, A gives each sale back the
+# 5.00 it carried, not 3.33 and 6.67 by the units they shipped.
+async def test_revert_gives_each_sale_back_the_landed_cost_its_units_carried(client, session, auth):
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 10, 10.0)
+    a = await _po_into(client, auth, lot, 10, 1.0, shipping=20.0)
+    first = await _sell(client, auth, lot, 5)
+    await _po_into(client, auth, lot, 15, 1.0)
+    second = await _sell(client, auth, lot, 10)
+    assert (await _return(client, auth, a, lot, 10)).status_code == 200
+    before = [await _cost_of_sales(session, auth, sale) for sale in (first, second)]
+    assert (await _post(client, auth, a, "revert-to-draft")).status_code == 200
+    after = [await _cost_of_sales(session, auth, sale) for sale in (first, second)]
+    assert [round(was - now, 2) for was, now in zip(before, after)] == [5.0, 5.0]
     await assert_settled(client, session, auth)

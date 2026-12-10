@@ -6786,9 +6786,10 @@ def _landed_held(doc_id: str, lots: Iterable[dict]) -> dict[str, float]:
 
 
 def _landed_let_go(doc_id: str, freight: dict[str, _LotFreight], lots: list[tuple[Projection, str | None, str | None]],
-                   returned: set[str]) -> list[tuple[list[str], Decimal]]:
+                   returned: set[str]) -> list[tuple[dict[str, Decimal], Decimal]]:
     """Per lot document ``doc_id`` put landed cost on (``freight``, _bill_freight): the lots its
-    goods went to (itself and every lot of ``lots``, _bill_lineage, that came from it) and the
+    goods went to (itself and every lot of ``lots``, _bill_lineage, that came from it), each
+    with the landed cost of the document it carries, and the
     landed cost of the document that left with the units sold from them, which is what the
     document charged there less what those lots hold in stock and what went back to the supplier
     (the ``returned`` lots)."""
@@ -6801,7 +6802,8 @@ def _landed_let_go(doc_id: str, freight: dict[str, _LotFreight], lots: list[tupl
             at = came_from.get(at)
         if at in freight:
             families[at].append(row)
-    return [([r.entity_id for r in rows], money_total([*freight[root].charged.values(), *(
+    return [({r.entity_id: money_total(_landed_held(doc_id, [r.state]).values()) for r in rows},
+             money_total([*freight[root].charged.values(), *(
         -to_decimal(v) for v in _landed_held(doc_id, (
             r.state for r in rows if in_stock(r.state) or r.entity_id in returned)).values())]))
             for root, rows in families.items()]
