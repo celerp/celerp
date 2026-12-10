@@ -6381,7 +6381,8 @@ async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, 
 
 
 async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: str, undo_key: str,
-                                     held_by_account: dict[str, float], lots, trigger: str, reason: str,
+                                     held_by_account: dict[str, float], lots: list[tuple[list[str], _Dec]],
+                                     trigger: str, reason: str,
                                      sent_back: float | None) -> None:
     """Void the entries that capitalised a bill's landed cost when its receipt is undone or
     the bill goes back to its purchase order (``trigger``, with the void's ``reason``), so
@@ -6394,7 +6395,9 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     shrinkage, so the undo never takes back more than the lots still hold and the books follow
     the lots. Each part comes back off the accounts it was booked on (rule V, booked_role_weights):
     the shrinkage where the bill's landed-return entries put it, the cost of goods sold where the
-    invoices that sold ``lots`` (the bill's lots) booked theirs."""
+    invoices that shipped the bill's goods booked theirs. ``lots`` is, per lot the bill put landed
+    cost on, the lots holding those goods now and the landed cost they no longer hold between them
+    (what the units that left took along): each sale's weight is what its shipped units carried."""
     rows = await _posted_landed_caps(session, company_id, doc_id)
     on_lots: dict[str, _Dec] = {}
     lot_roles = {R.INVENTORY_PURCHASED.value, R.INVENTORY_OPENING.value}
@@ -6421,20 +6424,35 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
                            credit=max(-v, _Dec(0))) for code, v in left.items())]
     sold = total - shrinkage
-    # What the sales expensed comes back off each sale by the units of these lots it holds, on the
-    # accounts that sale holds its cost of sales on: nothing else an invoice sold weighs in.
-    units: dict[str, _Dec] = {}
-    for lot in (lots if sold else ()):
-        for (seller, _cycle, _index), qty in (await allocations_naming_lot(session, company_id, lot)).items():
-            units[seller] = units.get(seller, _Dec(0)) + to_decimal(qty)
+    # What the sales expensed comes back off each sale by the landed cost the units it shipped
+    # carried: each lot's part (``lots``) over the sales that shipped units of that lot, on the
+    # accounts each sale holds its cost of sales on. Units a sale still holds in stock took none,
+    # and nothing else an invoice sold weighs in.
+    waiting: dict[tuple[str, str], _Dec] = {}
+    members = sorted(lot for family, _let_go in lots for lot in family) if sold else []
+    for claim in (await unshipped_claims(session, company_id, costed=False, lots=members) if members else ()):
+        held_for = (claim.doc_id, claim.allocated or claim.lot_id)
+        waiting[held_for] = waiting.get(held_for, _Dec(0)) + to_decimal(claim.qty)
+    carried: dict[str, _Dec] = {}
+    for family, let_go in (lots if sold else ()):
+        shipped: dict[str, _Dec] = {}
+        for lot in family:
+            for (seller, _cycle, _index), qty in (await allocations_naming_lot(session, company_id, lot)).items():
+                shipped[seller] = shipped.get(seller, _Dec(0)) + to_decimal(qty)
+            for seller in shipped:
+                shipped[seller] = max(shipped[seller] - waiting.pop((seller, lot), _Dec(0)), _Dec(0))
+        units = sum(shipped.values(), _Dec(0))
+        for seller, qty in shipped.items():
+            if let_go > 0 and qty > 0:
+                carried[seller] = carried.get(seller, _Dec(0)) + to_decimal(let_go) * qty / units
     held_on = {seller: _standing_on(settings, await cogs_legs(session, company_id, [seller]), R.COGS)
-               for seller, qty in sorted(units.items()) if qty > 0}
+               for seller in sorted(carried)}
     held_on = {seller: on for seller, on in held_on.items() if on}
     taken: dict[str, dict[str, str]] = {}
     went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
     parts = [(R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
         session, company_id, went_back, R.STOCK_SHRINKAGE), shrinkage, currency)]
-    for seller, share in zip(held_on, allocate_pro_rata(sold, [units[d] for d in held_on], currency) if held_on else ()):
+    for seller, share in zip(held_on, allocate_pro_rata(sold, [carried[d] for d in held_on], currency) if held_on else ()):
         for code, a in split_on_weights(held_on[seller], share, currency):
             parts.append((R.COGS, code, a))
             if a:

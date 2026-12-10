@@ -160,7 +160,7 @@ _SPREADERS = {
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
-    (_AJE, "void_landed_capitalisation"): "a purchase's landed cost already sold, over the sales holding its lots' units",
+    (_AJE, "void_landed_capitalisation"): "a purchase's landed cost already sold, over the sales by the landed cost their shipped units carried",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",

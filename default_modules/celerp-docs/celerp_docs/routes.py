@@ -4111,11 +4111,14 @@ async def revert_doc_to_draft(entity_id: str, payload: DocRevertBody, company_id
         lots = [row for row, _, _ in lineage_lots]
         if to_order:
             returned = {x.get("returned_lot_id") or x["item_id"] for x in state.get("returned_items") or []}
+            freight = await _bill_freight(session, company_id, entity_id, state,
+                                          await auto_je.company_currency(session, company_id))
             await auto_je.void_landed_capitalisation(
                 session, company_id=company_id, user_id=user.id, doc_id=entity_id,
                 undo_key=f"revert-{current_revert_count}",
                 held_by_account=_landed_held(entity_id, (r.state for r in lots if in_stock(r.state))),
-                lots=[r.entity_id for r in lots], trigger="doc.reverted_to_draft", reason=f"Reversed: {entity_id} reverted to draft",
+                lots=_landed_let_go(entity_id, freight, lineage_lots, returned),
+                trigger="doc.reverted_to_draft", reason=f"Reversed: {entity_id} reverted to draft",
                 sent_back=sum(_landed_held(entity_id, (r.state for r in lots if r.entity_id in returned)).values()),
             )
         await _drop_landed(session, company_id, user.id, entity_id, lots, f"revert-{current_revert_count}")
@@ -6780,6 +6783,28 @@ def _landed_held(doc_id: str, lots: Iterable[dict]) -> dict[str, float]:
                 code = lot_account(lot_state)
                 held[code] = round_basis(to_decimal(held.get(code)) + to_decimal(amount))
     return held
+
+
+def _landed_let_go(doc_id: str, freight: dict[str, _LotFreight], lots: list[tuple[Projection, str | None, str | None]],
+                   returned: set[str]) -> list[tuple[list[str], Decimal]]:
+    """Per lot document ``doc_id`` put landed cost on (``freight``, _bill_freight): the lots its
+    goods went to (itself and every lot of ``lots``, _bill_lineage, that came from it) and the
+    landed cost of the document that left with the units sold from them, which is what the
+    document charged there less what those lots hold in stock and what went back to the supplier
+    (the ``returned`` lots)."""
+    came_from = {row.entity_id: parent for row, parent, _link in lots}
+    families: dict[str, list[Projection]] = {root: [] for root in freight}
+    for row, _parent, _link in lots:
+        at, seen = row.entity_id, set()
+        while at is not None and at not in freight and at not in seen:
+            seen.add(at)
+            at = came_from.get(at)
+        if at in freight:
+            families[at].append(row)
+    return [([r.entity_id for r in rows], money_total([*freight[root].charged.values(), *(
+        -to_decimal(v) for v in _landed_held(doc_id, (
+            r.state for r in rows if in_stock(r.state) or r.entity_id in returned)).values())]))
+            for root, rows in families.items()]
 
 
 async def _bill_lineage(session: AsyncSession, company_id,
@@ -14054,7 +14079,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     await auto_je.void_landed_capitalisation(
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
         held_by_account=_landed_held(entity_id, (item_rows.get(iid) or {} for iid in [*received_item_ids, *topped_up])),
-        lots=[*received_item_ids, *topped_up], trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
+        lots=[], trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
     )
     # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
     await auto_je.create_for_receipt_undone(
