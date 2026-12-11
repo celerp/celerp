@@ -222,7 +222,7 @@ async def create_imported_doc(
     # Decided from the document as the file gives it, so the choice outlasts a hold.
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
 
-    async def created(priced: dict) -> tuple[LedgerEntry, dict, list[dict]]:
+    for held in (False, True):
         data = imported_settlement_free(priced)
         received: list[dict] = []
         if post_ledger:
@@ -233,40 +233,39 @@ async def create_imported_doc(
                 data, received = imported_booked_now(data)
             else:
                 data = await imported_opening_snapshot(session, company_id, data)
-        entry = await emit_event(
-            session,
-            origin=origin,
-            company_id=company_id,
-            entity_id=rec.entity_id,
-            entity_type="doc",
-            event_type=DOC_CREATED,
-            data=data,
-            actor_id=user.id,
-            location_id=None,
-            source=rec.source,
-            idempotency_key=rec.idempotency_key,
-            metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
-                                       request=import_digest(rec.entity_id, rec.data), treatment=treatment),
-        )
-        return entry, data, received
-
-    try:
-        entry, data, received = await created(priced)
-    except HTTPException as refused:
-        # The event engine's refusal decides what a tax authority obligation governs, so the
-        # import holds no second rule of it.
-        key = refused.detail.get("message_key") if isinstance(refused.detail, dict) else None
-        if key != "compliance.issue_unchecked":
-            raise
-        # Issued before it was imported, of a type a tax authority obligation governs: held
-        # with its number and date, which only finalize_document's answer issues, and that
-        # is when it is booked as its treatment says (complete_finalize). A held document
-        # holds no payment, so one the file says was paid is refused.
-        if to_decimal(priced.get("amount_paid") or 0) != 0 or priced.get("payments"):
-            raise HTTPException(status_code=422, detail=catalog_refusal(
-                "doc_import.settlement_held",
-                number=str(priced.get("doc_number") or priced.get("ref_id") or rec.entity_id.removeprefix("doc:"))))
-        entry, data, received = await created(held_issued_in(priced, IMPORTED))
+        try:
+            entry = await emit_event(
+                session,
+                origin=origin,
+                company_id=company_id,
+                entity_id=rec.entity_id,
+                entity_type="doc",
+                event_type=DOC_CREATED,
+                data=data,
+                actor_id=user.id,
+                location_id=None,
+                source=rec.source,
+                idempotency_key=rec.idempotency_key,
+                metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
+                                           request=import_digest(rec.entity_id, rec.data), treatment=treatment),
+            )
+            break
+        except HTTPException as refused:
+            # The event engine's refusal decides what a tax authority obligation governs, so the
+            # import holds no second rule of it.
+            key = refused.detail.get("message_key") if isinstance(refused.detail, dict) else None
+            if held or key != "compliance.issue_unchecked":
+                raise
+            # Issued before it was imported, of a type a tax authority obligation governs: held
+            # with its number and date, which only finalize_document's answer issues, and that
+            # is when it is booked as its treatment says (complete_finalize). A held document
+            # holds no payment, so one the file says was paid is refused.
+            if to_decimal(priced.get("amount_paid") or 0) != 0 or priced.get("payments"):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "doc_import.settlement_held",
+                    number=str(priced.get("doc_number") or priced.get("ref_id")
+                               or rec.entity_id.removeprefix("doc:")))) from None
+            priced = held_issued_in(priced, IMPORTED)
     if getattr(entry, "was_deduped", False):
         return entry
     data = await _chosen_funds(session, company_id, user, rec, data, *funds)
