@@ -36984,5 +36984,15 @@
     "tests/test_fund_legs.py::test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left[0.0-False]": 1.506631144322455,
     "tests/test_fund_legs.py::test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left[0.0-True]": 0.46456903335638344,
     "tests/test_fund_legs.py::test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left[8.0-False]": 0.7097588167525828,
-    "tests/test_fund_legs.py::test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left[8.0-True]": 0.5944527937099338
+    "tests/test_fund_legs.py::test_change_fund_after_two_lines_go_back_unevenly_moves_what_each_line_left[8.0-True]": 0.5944527937099338,
+    "tests/test_landed_cost_provenance.py::test_a_bill_going_back_to_its_order_puts_sent_back_shipping_back_for_the_lines_that_paid[1130-OB]": 1.4759704982861876,
+    "tests/test_landed_cost_provenance.py::test_a_bill_going_back_to_its_order_puts_sent_back_shipping_back_for_the_lines_that_paid[1131]": 1.0852094148285687,
+    "tests/test_landed_cost_provenance.py::test_a_bill_taken_back_to_draft_after_its_goods_went_back_starts_over_on_the_funds_that_pay": 1.781759262084961,
+    "tests/test_landed_cost_provenance.py::test_goods_on_two_stock_accounts_each_send_back_the_shipping_their_own_account_took": 1.0007007571402937,
+    "tests/test_landed_cost_provenance.py::test_half_the_goods_sent_back_take_half_of_what_each_line_paid_for_their_shipping": 0.780327616026625,
+    "tests/test_landed_cost_provenance.py::test_older_stock_moved_to_another_account_keeps_shipping_on_the_fund_that_paid_for_it": 0.8701318630483001,
+    "tests/test_landed_cost_provenance.py::test_shipping_sent_back_follows_the_line_that_paid_for_it_when_that_lines_fund_changes": 0.5076935519464314,
+    "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[after_return]": 0.7938118039164692,
+    "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[before_receipt]": 0.7212853741366416,
+    "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[before_return]": 0.7176960951182991
 }
