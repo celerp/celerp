@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.compliance import returns
+from celerp.compliance import RETURN_ROUTE as _RETURN, RETURNS_PATH, returns
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.models.company import Company
@@ -22,9 +22,8 @@ from ui.i18n import t
 
 router = APIRouter(prefix="/tax-returns", tags=["tax returns"], dependencies=[Depends(get_current_user)])
 _READ = {"x-celerp-agent": True}
-_RETURN = "/{rtype}/{period}"
 # The return's signed-in page: where a change is checked and where the export downloads.
-_SCREEN = "/reports/tax-returns" + _RETURN
+_SCREEN = RETURNS_PATH + _RETURN
 _CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _SCREEN}
 _SUBMIT = {"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}
 

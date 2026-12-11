@@ -5,6 +5,9 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+# Every tax return event type starts with it.
+PREFIX = "tax_return."
+
 
 def _accepted(submission: dict) -> bool:
     """Whether a submission stands in a restored company: it was recorded with no operation
@@ -14,7 +17,7 @@ def _accepted(submission: dict) -> bool:
 
 def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
     current = deepcopy(state)
-    kind = event_type.removeprefix("tax_return.")
+    kind = event_type.removeprefix(PREFIX)
     marks = current.setdefault("marks", {})
     key = f"{data.get('doc_id')}:{data.get('line_index')}"
     if kind == "prepared":

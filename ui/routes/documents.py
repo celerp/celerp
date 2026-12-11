@@ -55,7 +55,7 @@ from celerp.services.payment_terms import due_date_for_terms
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from ui.components.import_access import can_import_documents
 from ui.module_slots import connected_connector_ids, required_connectors, visible_slot_contributions
-from celerp.output.document_context import prepare_document_output
+from celerp.output.document_context import letterhead_fields, prepare_document_output
 from celerp.output.layout import list_type_label, tax_row_label, withheld_amounts
 from ui.components.activity import EVENT_TYPE_LABELS
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
@@ -171,11 +171,7 @@ async def _company_letterhead(token: str, issue_date=None) -> dict:
         except Exception:
             pass
     prepared = prepare_document_output({"issue_date": issue_date}, company=company, self_contact=contact)
-    return {
-        key: prepared.get(key) or ""
-        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website",
-                    "legal")
-    }
+    return letterhead_fields(prepared)
 
 
 async def _merge_company_letterhead(token: str, state: dict) -> dict:

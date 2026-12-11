@@ -18,6 +18,7 @@ from ui.components.shell import base_shell, no_access_banner, page_header, page_
 from ui.components.table import EMPTY, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
+from celerp.compliance import RETURNS_PATH
 from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
@@ -351,7 +352,7 @@ OPERATIONAL_REPORTS: list[tuple[str, str, str]] = [
     ("/reports/sales?group_by=customer", "page.sales_report", "rpt.sales_desc"),
     ("/reports/purchases?group_by=supplier", "page.purchases_report", "rpt.purchases_desc"),
     ("/reports/expiring?days=30", "page.expiring_items", "rpt.expiring_desc"),
-    ("/reports/tax-returns", "page.tax_returns", "rpt.tax_returns_desc"),
+    (RETURNS_PATH, "page.tax_returns", "rpt.tax_returns_desc"),
 ]
 
 

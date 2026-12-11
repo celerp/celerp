@@ -23,7 +23,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection, strip_numbers
 
 from celerp.projections.handlers.system import apply_system_event
-from celerp.projections.handlers.tax_return import apply_tax_return_event
+from celerp.projections.handlers.tax_return import PREFIX as TAX_RETURN_PREFIX, apply_tax_return_event
 from celerp.projections.retired import RETIRED
 from celerp.services.money import books_currency, held, live_write
 
@@ -44,7 +44,6 @@ MERGE_EVENTS = frozenset({
 
 # The kernel's own events, applied whichever modules are loaded.
 _KERNEL_PREFIX = "sys."
-_TAX_RETURN_PREFIX = "tax_return."
 
 # Where a rebuild under older projection rules keeps the amounts a record held (rebuild
 # keep_booked): the metadata of the record's last ledger entry, which no projection handler
@@ -145,7 +144,7 @@ def _replay_handler(event_type: str):
         return lambda state, _event_type, data: retired(state, data)
     if event_type.startswith(_KERNEL_PREFIX):
         return apply_system_event
-    if event_type.startswith(_TAX_RETURN_PREFIX):
+    if event_type.startswith(TAX_RETURN_PREFIX):
         return apply_tax_return_event
     for prefix, fn in _get_module_handlers().items():
         if event_type.startswith(prefix):

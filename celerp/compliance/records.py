@@ -124,7 +124,7 @@ async def baseline(session: AsyncSession, company_id) -> dict:
         "module": module,
         "module_version": entries.module_version(module) if module else "",
         "module_digest": (module_content_digest(path) if path else None) or "",
-        "config_digest": list_fingerprint({"tax_compliance": obligation.value(settings),
+        "config_digest": list_fingerprint({obligation.KEY: obligation.value(settings),
                                            "taxes": settings.get("taxes") or [],
                                            "tax_ids": settings.get("tax_ids") or {}}),
         "dependency_digests": {"localization": list_fingerprint(settings.get("localization") or {})},

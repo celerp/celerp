@@ -167,7 +167,7 @@ async def write(session: AsyncSession, company: Company, raw) -> dict:
     """Store the whole key from ``raw`` (``{}`` or ``{obligation, branches}``), each value
     checked; the caller holds the company lock and has checked the digest."""
     if not isinstance(raw, dict) or set(raw) - {"obligation", "branches"}:
-        _refuse("compliance.err_obligation", "tax_compliance")
+        _refuse("compliance.err_obligation", KEY)
     if not raw:
         await _refuse_removal(session, company, {})
         return _store(company, {})

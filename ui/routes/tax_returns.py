@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from celerp.compliance import RETURN_ROUTE, RETURNS_PATH as LIST
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
 from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
@@ -22,7 +23,7 @@ from ui.components.table import (EMPTY, breadcrumbs, bulk_toolbar, display_enum,
 from ui.config import get_token as _token
 from ui.i18n import get_lang, t
 
-LIST = "/reports/tax-returns"
+_ROUTE = LIST + RETURN_ROUTE
 _STATUSES = ("prepared", "filed", "amended")
 _LINE_ACTIONS = ("classify", "exclude", "unmark")
 
@@ -335,7 +336,7 @@ def setup_routes(app):
         return await _page(request, crumbs, list_page_header(t("page.tax_returns"), summary=t("tax_return.summary")),
                            content, title=page_title("page.tax_returns"))
 
-    @app.get(LIST + "/{rtype}/{period}")
+    @app.get(_ROUTE)
     async def tax_return_detail(request: Request, rtype: str, period: str):
         token = _token(request)
         if not token:
@@ -354,22 +355,22 @@ def setup_routes(app):
         except APIError as e:
             return api.refusal_response(e)
 
-    @app.post(LIST + "/{rtype}/{period}/prepare")
+    @app.post(_ROUTE + "/prepare")
     async def tax_return_prepare(request: Request, rtype: str, period: str):
         return await _answer(request, rtype, period, "prepare", None)
 
-    @app.post(LIST + "/{rtype}/{period}/file")
+    @app.post(_ROUTE + "/file")
     async def tax_return_file(request: Request, rtype: str, period: str):
         form = await request.form()
         return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or ""}, form)
 
-    @app.post(LIST + "/{rtype}/{period}/amend")
+    @app.post(_ROUTE + "/amend")
     async def tax_return_amend(request: Request, rtype: str, period: str):
         form = await request.form()
         return await _answer(request, rtype, period, "amend",
                              {"digest": form.get("digest") or "", "reason": form.get("reason") or ""}, form)
 
-    @app.post(LIST + "/{rtype}/{period}/lines/{action}")
+    @app.post(_ROUTE + "/lines/{action}")
     async def tax_return_lines(request: Request, rtype: str, period: str, action: str):
         """Classify, exclude or unmark every ticked line, one after another: each mark changes
         the return, so the next one carries the digest the last answer gave."""
@@ -393,7 +394,7 @@ def setup_routes(app):
             return _return_section(ret, *await _context(token), error=api.error_message(e))
         return _return_section(ret or await api.tax_return(token, rtype, period), *await _context(token))
 
-    @app.get(LIST + "/{rtype}/{period}/export")
+    @app.get(_ROUTE + "/export")
     async def tax_return_export(request: Request, rtype: str, period: str):
         token = _token(request)
         try:

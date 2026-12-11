@@ -74,7 +74,7 @@ def _label(label: str | None, *, required: bool = True) -> str | None:
 def _module(module: str) -> str:
     """A running module that sends to a tax authority or signs records."""
     if not any(e.get("_module") == module and e.get("kind") in credentials.CREDENTIAL_KINDS
-               for e in slots.get("tax_compliance")):
+               for e in slots.get(obligation.KEY)):
         _invalid(catalog_refusal("compliance.err_module_no_credential", field="module", module=module))
     return module
 

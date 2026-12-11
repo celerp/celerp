@@ -8,3 +8,6 @@ SETTINGS_PATH = "/settings/tax-compliance"
 CREDENTIALS_PATH = SETTINGS_PATH + "/credentials"
 APPROVAL_PATH = SETTINGS_PATH + "/approval"
 OPERATIONS_PATH = SETTINGS_PATH + "/operations"
+# The tax returns list, and one return under it (the API names a return the same way).
+RETURNS_PATH = "/reports/tax-returns"
+RETURN_ROUTE = "/{rtype}/{period}"

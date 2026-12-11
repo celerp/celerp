@@ -75,6 +75,7 @@ from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbe
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
+from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
 from celerp.tax_regimes import charged, doc_side, doc_tax_lists, misplaced_tax, self_assessed, tax_entries, withheld_on_document
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
@@ -4282,7 +4283,7 @@ async def void_supplier_return(session, *, company_id, user_id, doc_id: str, ret
 # doc void or revert to draft reverses and an unvoid restores. Settlement and
 # stock-movement JEs (payments, credit-note applications, receiving, landed
 # cost, returns) are not recognition: they reverse through their own flows.
-_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj", "wht-fix", "cashbasis", "cashcutoff")
+_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj", WITHHOLDING_FIX, "cashbasis", "cashcutoff")
 _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 # The entries of a bill's own receipts and returns to the supplier: the goods, the landed
 # cost the receipts capitalised and the returns expensed, that expense put back when the bill

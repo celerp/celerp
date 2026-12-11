@@ -699,9 +699,9 @@ async def map_tax_roles(session: AsyncSession, company_id, settings: dict, user_
     no books (Accounting off for it or not running) posts nothing, so nothing is asked: turning
     Accounting on maps them then (map_tax_roles_on_books)."""
     from celerp.modules.registry import uses_module
-    from celerp.services.journal_accounts import chart_access
+    from celerp.services.journal_accounts import CHART_MODULE, chart_access
 
-    if chart_access() is None or not uses_module(settings, "celerp-accounting"):
+    if chart_access() is None or not uses_module(settings, CHART_MODULE):
         return
     for role in sorted(tax_roles(settings), key=lambda r: r.value):
         if role in ADDED_WHEN_TURNED_ON:
@@ -716,9 +716,10 @@ async def map_tax_roles_on_books(session: AsyncSession, company_id) -> None:
     taken number) is left unmapped for the posting-account notice to ask for; the attempt
     is rolled back whole."""
     from celerp.modules.registry import uses_module
+    from celerp.services.journal_accounts import CHART_MODULE
 
     settings = await current_settings(session, company_id)
-    if not uses_module(settings, "celerp-accounting"):
+    if not uses_module(settings, CHART_MODULE):
         return
     for role in sorted(tax_roles(settings) & set(ADDED_WHEN_TURNED_ON), key=lambda r: r.value):
         try:

@@ -25,6 +25,7 @@ from ui.components.table import (
 )
 from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, OPERATIONS_PATH, SETTINGS_PATH
 from celerp.compliance.answers import SUBMITTED
+from celerp.compliance.obligation import KEY
 from celerp.compliance.operations import STATES
 from ui.config import get_token as _token
 from ui.i18n import t
@@ -240,7 +241,7 @@ def _checklist_panel(checklist: dict) -> FT:
 
 
 def _obligation_section(read: dict, locations: list[dict], checklist: dict) -> FT:
-    value = read["tax_compliance"]
+    value = read[KEY]
     ob = value.get("obligation")
     if ob is None:
         return Div(empty_state_cta(t("compliance.no_obligation"), more=(_obligation_form(read["modules"]),)),
@@ -367,7 +368,7 @@ def setup_routes(app):
             read = await api.compliance_obligation(token)
             value = {"obligation": {"country": (await api.get_company(token)).get("settings", {}).get("country"),
                                     "module": form.get("module") or "", **_dates(form)},
-                     "branches": read["tax_compliance"].get("branches") or []}
+                     "branches": read[KEY].get("branches") or []}
             await api.compliance_obligation_save(token, value, read["digest"])
         return await _obligation_after(request, change)
 
@@ -381,7 +382,7 @@ def setup_routes(app):
     async def _current(token: str, branch_id: str | None, field: str):
         """The value shown in the cell, and the read it came from."""
         read = await api.compliance_obligation(token)
-        value = read["tax_compliance"]
+        value = read[KEY]
         if branch_id is None:
             return (value.get("obligation") or {}).get(field), read
         branch = next((b for b in value.get("branches") or [] if b["branch_id"] == branch_id), None)
@@ -406,7 +407,7 @@ def setup_routes(app):
         modules: list[str] = []
         try:
             value, read = await _current(token, branch_id, field)
-            modules, stored = read["modules"], read["tax_compliance"]
+            modules, stored = read["modules"], read[KEY]
             if branch_id is None:
                 ob = {**(stored.get("obligation") or {}), field: typed or None}
                 await api.compliance_obligation_save(token, {**stored, "obligation": ob}, read["digest"])

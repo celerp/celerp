@@ -67,7 +67,7 @@ async def _mark(session, company_id, user_id, doc_id: str, fields: dict, key: st
 async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
     """Post the correction of a flagged document on ``day`` and clear its flag; the entry's id."""
     from celerp.services.auto_je import (
-        _doc_recognition_jes, _document_fund_legs, _emit_auto_posted_je, _ledger_withheld, _line,
+        _doc_je_prefix, _doc_recognition_jes, _document_fund_legs, _emit_auto_posted_je, _ledger_withheld, _line,
         _recognition_root, _tax_by_line, company_currency, finalized_entry_day,
     )
     state = await _doc(session, company_id, doc_id)
@@ -77,7 +77,7 @@ async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "tax.withholding_correction_not_needed", document=_number(doc_id, state)))
     ts = await correction_day(session, company_id, finalized_entry_day(state), chosen=day.isoformat())
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     roots = {_recognition_root(suffix) for suffix in await _doc_recognition_jes(session, company_id, doc_id)}
     n = sum(1 for root in roots if root and root.startswith(f"{FIX}:"))
     je_id = f"{prefix}{FIX}:{n}"
@@ -104,13 +104,13 @@ async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
 
 async def undo(session, company_id, user_id, doc_id: str) -> None:
     """Reverse a document's correction, every entry standing for it, and flag it again."""
-    from celerp.services.auto_je import _doc_recognition_jes, _recognition_root, _void_je_if_posted
+    from celerp.services.auto_je import _doc_je_prefix, _doc_recognition_jes, _recognition_root, _void_je_if_posted
     state = await _doc(session, company_id, doc_id)
     je_id = state.get("withholding_correction")
     if not je_id or state.get("status") in (None, "draft", "void"):
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "tax.withholding_correction_none", document=_number(doc_id, state)))
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     root = je_id.removeprefix(prefix)
     for suffix in await _doc_recognition_jes(session, company_id, doc_id):
         # Change fund posts a copy as ``{root}:fund:{n}``: it stands for the correction too.

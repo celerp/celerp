@@ -9,6 +9,7 @@ from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
+from celerp.accounting_roles import WITHHOLDING_CORRECTIONS_PATH as _CORRECTIONS
 from celerp.services.business_time import business_today
 
 import ui.api_client as api
@@ -467,7 +468,6 @@ def setup_routes(app):
         return Span(t("msg.saved"))
 
 
-_CORRECTIONS = "/settings/taxes/withholding-corrections"
 
 
 def _corrections_card(view: dict, refused: list[str], today: str) -> FT:

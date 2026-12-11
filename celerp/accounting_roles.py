@@ -77,6 +77,9 @@ ACCOUNTING_SETTINGS_PATH = "/settings/accounting"
 POSTING_ACCOUNTS_PATH = f"{ACCOUNTING_SETTINGS_PATH}?tab=posting-accounts"
 # Where a user moves the lock date.
 PERIOD_LOCK_PATH = f"{ACCOUNTING_SETTINGS_PATH}?tab=period-lock"
+# Where a user posts the withholding corrections of bills from before tax codes (the API
+# serves them under the same path).
+WITHHOLDING_CORRECTIONS_PATH = "/settings/taxes/withholding-corrections"
 
 
 class AccountRole(StrEnum):
@@ -405,7 +408,7 @@ REFUSAL_FIXES = {
                                "manage_accounting"),
     "error.recon_period_changed": ("/accounting/reconcile/bank/{bank_id}?view=posted", "recon.view_completed",
                                    "manage_accounting"),
-    "tax.withholding_correction_first": ("/settings/taxes/withholding-corrections", "page.withholding_corrections",
+    "tax.withholding_correction_first": (WITHHOLDING_CORRECTIONS_PATH, "page.withholding_corrections",
                                          "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
     **{f"exchange.err_{reason}": _OPEN_DOCUMENT

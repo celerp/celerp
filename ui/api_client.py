@@ -13,6 +13,8 @@ from urllib.parse import quote
 import httpx
 from starlette.responses import PlainTextResponse
 
+from celerp.accounting_roles import WITHHOLDING_CORRECTIONS_PATH
+from celerp.compliance.obligation import KEY as COMPLIANCE_KEY
 from celerp.capacity import MODULE_SETTLE_SECONDS, REQUEST_DB_POOL_SIZE
 from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, is_loopback
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
@@ -1286,20 +1288,20 @@ async def withholding_corrections(token: str) -> dict:
     """GET /settings/taxes/withholding-corrections: the bills from before tax codes still waiting
     for their withholding correction (``bills``) and those corrected (``corrected``)."""
     async with _api_client(token) as c:
-        return _raise(await c.get("/settings/taxes/withholding-corrections")).json()
+        return _raise(await c.get(WITHHOLDING_CORRECTIONS_PATH)).json()
 
 
 async def withholding_correct(token: str, doc_id: str, day: str) -> dict:
     """POST /settings/taxes/withholding-corrections/{doc_id}: post the bill's correction on ``day``."""
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/settings/taxes/withholding-corrections/{_segment(doc_id)}",
+        return _raise(await c.post(f"{WITHHOLDING_CORRECTIONS_PATH}/{_segment(doc_id)}",
                                    json={"date": day})).json()
 
 
 async def withholding_correction_undo(token: str, doc_id: str) -> dict:
     """POST /settings/taxes/withholding-corrections/{doc_id}/undo: reverse the bill's correction."""
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/settings/taxes/withholding-corrections/{_segment(doc_id)}/undo")).json()
+        return _raise(await c.post(f"{WITHHOLDING_CORRECTIONS_PATH}/{_segment(doc_id)}/undo")).json()
 
 
 async def set_business_type(token: str, vertical: str) -> dict:
@@ -1514,7 +1516,7 @@ async def compliance_checklist(token: str) -> dict:
 async def compliance_obligation_save(token: str, value: dict, digest: str) -> dict:
     """PUT the whole tax compliance key, with the digest of the value it was edited from."""
     async with _api_client(token) as c:
-        return _raise(await c.put("/compliance/obligation", json={"tax_compliance": value, "digest": digest})).json()
+        return _raise(await c.put("/compliance/obligation", json={COMPLIANCE_KEY: value, "digest": digest})).json()
 
 
 async def compliance_branch_add(token: str, body: dict) -> dict:

@@ -53,7 +53,7 @@ from celerp.output.doc_print import (
     import_accept_url, render_doc_print_html,
 )
 from celerp.output.share_render import _not_found_page
-from celerp.output.document_context import prepare_document_output
+from celerp.output.document_context import letterhead_fields, prepare_document_output
 from celerp.tax_regimes import line_tax_unset, tax_text, unreadable_tax
 from celerp_docs import received
 from celerp_docs.doc_constants import SHAREABLE_DOC_TYPES, is_shareable, share_doc_type
@@ -574,11 +574,7 @@ async def _letterhead(session: AsyncSession, company_id, issue_date=None) -> dic
     prepared = prepare_document_output(
         {"issue_date": issue_date}, company={"name": company.name, "settings": cfg}, self_contact=contact_state,
     )
-    return {
-        key: prepared.get(key) or ""
-        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website",
-                    "legal")
-    }
+    return letterhead_fields(prepared)
 
 
 async def _resolve_share_contact(session: AsyncSession, company_id, state: dict) -> None:

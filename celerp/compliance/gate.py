@@ -35,7 +35,6 @@ import sys
 from pathlib import Path
 
 COULD_NOT_COMPARE = "could not compare"
-FIXTURES = "fiscal_fixtures"
 # Differences the start-up check found, set when the API starts; governed issue is refused
 # while it is not empty.
 STARTUP: list[str] = []
@@ -63,7 +62,7 @@ def compare(fixtures, baseline: dict | None = None) -> list[str]:
     if isinstance(fixtures, BaseException) or not isinstance(fixtures, list):
         return [COULD_NOT_COMPARE]
     try:
-        validate_answer(FIXTURES, [{k: f.get(k) for k in ("name", "record", "expected_digest")} for f in fixtures])
+        validate_answer("fiscal_fixtures", [{k: f.get(k) for k in ("name", "record", "expected_digest")} for f in fixtures])
     except (InvalidAnswer, AttributeError):
         return [COULD_NOT_COMPARE]
     try:
@@ -84,7 +83,7 @@ def running_fixtures() -> dict:
 
     out: dict = {}
     for (kind, _key), held in SLOT.registry().owned.items():
-        for module, handler in held.items() if kind == FIXTURES else ():
+        for module, handler in held.items() if kind == "fiscal_fixtures" else ():
             try:
                 out[module] = handler()
             except Exception as exc:  # a module's own code: compared as "could not compare"
@@ -218,11 +217,12 @@ def _folder_fixtures(folder: Path) -> dict | None:
     """The fixtures the module in ``folder`` answers, with the output this code computes."""
     import importlib
 
+    from celerp.compliance.obligation import KEY
     from celerp.modules.loader import read_manifest
 
     manifest = read_manifest(folder)
-    handlers = [e["handler"] for e in (manifest.get("slots") or {}).get("tax_compliance") or []
-                if e.get("kind") == FIXTURES]
+    handlers = [e["handler"] for e in (manifest.get("slots") or {}).get(KEY) or []
+                if e.get("kind") == "fiscal_fixtures"]
     if not handlers:
         return None
     version = str(manifest.get("version", ""))

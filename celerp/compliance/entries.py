@@ -19,6 +19,8 @@ from typing import get_args
 
 from celerp.compliance.answers import InvalidAnswer, validate_answer
 from celerp.compliance.contracts import TaxComplianceKind
+from celerp.compliance import obligation
+from celerp.compliance.obligation import KEY
 from celerp.modules.keyed_slot import KeyedSlot, display_name, manifest_of
 
 _log = logging.getLogger(__name__)
@@ -30,7 +32,7 @@ def _not_callable(handler, kind: str, key: str) -> str | None:
     return None if callable(handler) else "Its handler cannot be called."
 
 
-SLOT = KeyedSlot("tax_compliance", get_args(TaxComplianceKind), {},
+SLOT = KeyedSlot(KEY, get_args(TaxComplianceKind), {},
                  create=lambda handler: handler, problem=_not_callable, noun="tax compliance entry", per_module=True)
 
 
@@ -45,7 +47,6 @@ def serving(kind: str, key: str, settings: dict | None, module: str | None = Non
     and it fills the key. Without, the module of the company's obligation when it fills the
     key, else the only module the company uses that does; several with none of them the
     obligation's is no answer, never a pick."""
-    from celerp.compliance import obligation
     from celerp.modules.registry import uses_module
 
     used = [m for m in SLOT.registered(kind, key) if uses_module(settings or {}, m)]

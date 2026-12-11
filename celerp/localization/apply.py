@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from celerp.accounting_roles import catalog_refusal, refusal_detail
+from celerp.events.types import EventType
 from celerp.events.engine import emit_event, find_event_by_idempotency, refuse_other_request, request_fingerprint
 from celerp.localization.rate_review import moved
 from celerp.localization.taxcodes import TaxListRefused, TaxVersion
@@ -27,7 +28,7 @@ from celerp.models.projections import Projection
 from celerp.services.account_roles import map_tax_roles
 from celerp.tax_regimes import doc_tax_lists, get_regime, tax_country, tax_entries, tax_name_key, with_taxes
 
-EVENT = "sys.localization.applied"
+EVENT = EventType.SYS_LOCALIZATION_APPLIED.value
 ENTITY = "localization_operation"
 # The settings an operation writes; undo compares and swaps each.
 FIELDS = ("taxes", "localization")

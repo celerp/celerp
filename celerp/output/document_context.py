@@ -107,3 +107,11 @@ def prepare_document_output(
             out[key] = value
 
     return out
+
+
+def letterhead_fields(prepared: dict) -> dict:
+    """The issuer's fields a letterhead shows, out of a prepared output: each a text, empty
+    where the company has none."""
+    return {key: prepared.get(key) or ""
+            for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email",
+                        "company_website", "legal")}

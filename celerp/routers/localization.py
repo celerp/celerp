@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.accounting_roles import WITHHOLDING_CORRECTIONS_PATH
 from celerp.db import get_session
 from celerp.localization import apply as localization
 from celerp.localization import rate_review
@@ -134,7 +135,7 @@ async def corrections(company_id=Depends(get_current_company_id),
     return await withholding_correction.listed(session, company_id)
 
 
-@router.post(_CORRECTIONS + "/{doc_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/taxes/withholding-corrections"}, summary="Post a bill's withholding correction on the chosen date, moving its withholding out of input tax into what is owed to the tax office.")
+@router.post(_CORRECTIONS + "/{doc_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": WITHHOLDING_CORRECTIONS_PATH}, summary="Post a bill's withholding correction on the chosen date, moving its withholding out of input tax into what is owed to the tax office.")
 async def correct(doc_id: str, payload: Correction, company_id=Depends(get_current_company_id),
                   user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                   session: AsyncSession = Depends(get_session)) -> dict:
@@ -143,7 +144,7 @@ async def correct(doc_id: str, payload: Correction, company_id=Depends(get_curre
     return {"entry_id": je_id}
 
 
-@router.post(_CORRECTIONS + "/{doc_id}/undo", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/taxes/withholding-corrections"}, summary="Undo a bill's withholding correction, so the bill waits for its correction again.")
+@router.post(_CORRECTIONS + "/{doc_id}/undo", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": WITHHOLDING_CORRECTIONS_PATH}, summary="Undo a bill's withholding correction, so the bill waits for its correction again.")
 async def correction_undo(doc_id: str, company_id=Depends(get_current_company_id), user=Depends(get_current_user),
                           _: None = require_permission("manage_accounting"),
                           session: AsyncSession = Depends(get_session)) -> dict:

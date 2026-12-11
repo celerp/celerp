@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fasthtml.common import A, FT
 
-from celerp.accounting_roles import POSTING_ACCOUNTS_PATH
+from celerp.accounting_roles import POSTING_ACCOUNTS_PATH, WITHHOLDING_CORRECTIONS_PATH
 from ui.components.encode import safe_url
 from ui.i18n import t
 
@@ -16,7 +16,7 @@ _OUTCOMES = (
     ("country_missing", "dashboard.tax_upgrade_country", "/settings/general?tab=company"),
     ("codes_without_category", "dashboard.tax_upgrade_categories", "/settings/sales?tab=taxes"),
     ("unmapped_roles", "dashboard.tax_upgrade_roles", POSTING_ACCOUNTS_PATH),
-    ("bills_awaiting_correction", "dashboard.tax_upgrade_bills", "/settings/taxes/withholding-corrections"),
+    ("bills_awaiting_correction", "dashboard.tax_upgrade_bills", WITHHOLDING_CORRECTIONS_PATH),
     ("unmatched_item_tax_codes", "dashboard.tax_upgrade_items", "/inventory"),
     ("tax_identities_moved", "dashboard.tax_upgrade_identities_moved", "/contacts"),
     ("tax_identities_to_check", "dashboard.tax_upgrade_identities_to_check", "/contacts"),

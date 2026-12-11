@@ -52,16 +52,13 @@ async def _pending(session, company_id, doc_id: str, pending: R) -> tuple[Funds,
     """From the document's posted entries: what its pending tax role holds now and what its
     issue put there (moves left out), each as a debit balance by fund (None: no fund), and
     whether a cut-off entry posted."""
+    from celerp.services.auto_je import _doc_auto_jes, _doc_je_prefix
     settings = await current_settings(session, company_id)
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     now: Funds = {}
     issued: Funds = {}
     cut = False
-    for row in (await session.execute(select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-            Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all():
-        if row.state.get("status") != "posted":
-            continue
+    for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
         family = row.entity_id[len(prefix):].split(":")[0]
         cut = cut or family == CUTOFF
         for e in row.state.get("entries") or []:
@@ -109,12 +106,11 @@ async def _move_lines(session, company_id, state: dict, amounts: Funds, currency
 
 async def _post(session, company_id, user_id, doc_id: str, state: dict, family: str, amounts: Funds,
                 day: str | None, idem: str = "", binding: str | None = None) -> str:
-    from celerp.services.auto_je import _emit_auto_posted_je, _recognition_root, company_currency
+    from celerp.services.auto_je import (_doc_auto_jes, _doc_je_prefix, _emit_auto_posted_je, _recognition_root,
+                                        company_currency)
     currency = await company_currency(session, company_id)
-    prefix = f"je:auto:{doc_id}:"
-    rows = (await session.execute(select(Projection.entity_id).where(
-        Projection.company_id == company_id,
-        Projection.entity_id.startswith(f"{prefix}{family}:", autoescape=True)))).scalars().all()
+    prefix = _doc_je_prefix(doc_id)
+    rows = [row.entity_id for row in await _doc_auto_jes(session, company_id, doc_id, f"{family}:")]
     suffix = f"{family}:{len({_recognition_root(r[len(prefix):]) for r in rows})}"
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=f"{prefix}{suffix}", record_id=doc_id,
@@ -159,13 +155,12 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     """The share of a document's cash-basis tax that fell due from the first to the last ISO day
     of ``days``: what its settle and cut-off entries dated then moved off the pending role, over
     what its issue put there (a move undone by a later settle counts against its own day)."""
+    from celerp.services.auto_je import _doc_auto_jes, _doc_je_prefix
     from celerp.services.ledger_rows import entry_rows
     pending = _roles(state)[0].value
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     issued = moved = Decimal(0)
-    for row in (await session.execute(select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-            Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all():
+    for row in await _doc_auto_jes(session, company_id, doc_id):
         family = row.entity_id[len(prefix):].split(":")[0]
         for _, entry, day in entry_rows(row.entity_id, row.state):
             net = sum((to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
