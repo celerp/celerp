@@ -43,7 +43,7 @@ from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import (allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
+from celerp.services.money import (money_net, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
 from celerp.tax_regimes import charged, doc_side, line_tax, self_assessed, side_taxes, tax_day, tax_entries
 
@@ -252,7 +252,7 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
 
     bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
     sources = ["line"] * len(bases) + ["shipping", "document"]
-    bases += [to_decimal(doc.get("shipping") or 0), sum(bases, Decimal(0))]
+    bases += [to_decimal(doc.get("shipping") or 0), money_total(bases)]
     return [(n, source, base, tax_entries(taxes))
             for n, (source, base, taxes) in enumerate(zip(sources, bases, doc_tax_lists(doc)))]
 
@@ -309,7 +309,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for role, amount in record["moved"].items():
             amount = round_money(amount, cur)
             line = max(amount, round_money(record["written_off"][role], cur)) if amount < 0 else amount
-            settled[role] += amount - line
+            settled[role] = money_total((settled[role], amount - line))
             if line:
                 _entry_rows(key, record["memo"] or key, 0, None, {role: line}, record, marks, out, kind="entry")
     boxes, in_box = [], set()
@@ -324,8 +324,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
                 else:
                     lines[key] = {k: row[k] for k in _BOX_LINE if k in row}
         boxes.append({"box": box["box"], "label": box["label"], "lines": list(lines.values()),
-                      "base": _money(sum((to_decimal(r["base"]) for r in lines.values()), Decimal(0)), cur),
-                      "tax": _money(sum((to_decimal(r["tax"]) for r in lines.values()), Decimal(0)), cur)})
+                      "base": _money(money_total(to_decimal(r["base"]) for r in lines.values()), cur),
+                      "tax": _money(money_total(to_decimal(r["tax"]) for r in lines.values()), cur)})
     reconciliation = _reconciliation(ret, [placed[n] for n in sorted(in_box)], excluded, ledger, settled)
     unboxed = _unboxed([row for n, row in enumerate(placed) if n not in in_box], reconciliation, docs, tz)
     digest = hashlib.sha256(json.dumps(
@@ -367,9 +367,9 @@ def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: 
                 step = "unmark" if row.get("classified") else "credit"
                 causes.setdefault((tuple(row["tags"]), step), {}).setdefault(row["doc_id"], []).append(row)
         for (_, step), records in causes.items():
-            net = {key: sum((to_decimal(amount_of(row)) for row in mine), Decimal(0))
+            net = {key: money_total(to_decimal(amount_of(row)) for row in mine)
                    for key, mine in records.items()}
-            sign = (sum(net.values(), Decimal(0)) > 0) - (sum(net.values(), Decimal(0)) < 0)
+            sign = (money_total(net.values()) > 0) - (money_total(net.values()) < 0)
             oldest = sorted(records, key=lambda key: (
                 tax_day(docs[key], tz).isoformat() if key in docs else records[key][0]["date"],
                 str(records[key][0]["ref_id"]), key))
@@ -385,11 +385,11 @@ def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: 
                     take = _take(holds, target, take)
             for key, left in holds.items():
                 mine = [row for row in records[key] if to_decimal(amount_of(row)) * sign > 0]
-                gone = sum((to_decimal(amount_of(row)) for row in mine), Decimal(0)) * sign - left
+                gone = money_total(to_decimal(amount_of(row)) for row in mine) * sign - left
                 for row in mine:
                     amount = to_decimal(amount_of(row)) * sign
                     cut = min(gone, amount)
-                    gone -= cut
+                    gone = money_net(gone, cut)
                     if amount == cut:
                         continue
                     line = listed.setdefault((key, row["line_index"], "entries" in row, step), {
@@ -513,7 +513,7 @@ def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[st
             shares = _converted(weights, doc_id, doc, cur)
         for n, share in zip(group, shares):
             rows[n]["posted"][role] = to_stored_float(share)
-        left[role] -= sum(shares, Decimal(0))
+        left[role] = money_net(left[role], money_total(shares))
     for row in rows:
         if row["roles"]:
             row["tax"] = row["posted"][row["roles"][0]]
@@ -603,9 +603,9 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
             roles = line_roles(ret.settings, line)
             for role, signed in ((_OUT, -net), (_IN, net)):
                 if role in roles:
-                    moved[role] = moved.get(role, Decimal(0)) + signed
+                    moved[role] = money_total((moved.get(role, Decimal(0)), signed))
             if line.get("account") in result:
-                to_result += net
+                to_result = money_total((to_result, net))
         if not moved:
             continue
         record = records.setdefault(str(entry.get("record_id") or entity), {
@@ -616,8 +616,8 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
         record["day"] = max(record["day"], day)
         # Output tax comes off by a debit, so income or expense takes it up by a credit; input tax the reverse.
         for role, taken_up in ((_OUT, to_result), (_IN, -to_result)):
-            ledger[role] += moved.get(role, Decimal(0))
-            record["moved"][role] += moved.get(role, Decimal(0))
+            ledger[role] = money_total((ledger[role], moved.get(role, Decimal(0))))
+            record["moved"][role] = money_total((record["moved"][role], moved.get(role, Decimal(0))))
             record["written_off"][role] += min(Decimal(0), max(moved.get(role, Decimal(0)), taken_up))
     return ledger, records
 
@@ -628,7 +628,7 @@ def _reconciliation(ret: Return, rows: list[dict], excluded: list[dict], ledger:
     ``posted`` shares) and what settled it, beside its movement in the period. The return files
     only while the three add up to the movement (_unreconciled)."""
     def booked(group: list[dict], role: str) -> Decimal:
-        return sum((to_decimal(row["posted"].get(role) or 0) for row in group), Decimal(0))
+        return money_total(to_decimal(row["posted"].get(role) or 0) for row in group)
 
     return {name: {"boxes": _money(booked(rows, role), ret.currency),
                    "excluded": _money(booked(excluded, role), ret.currency),
@@ -639,7 +639,7 @@ def _reconciliation(ret: Return, rows: list[dict], excluded: list[dict], ledger:
 
 def _gap(side: dict) -> Decimal:
     """What one tax account of the reconciliation moved beyond its boxes, excluded lines and settlements."""
-    return to_decimal(side["ledger"]) - sum((to_decimal(side[k]) for k in _GAP_PARTS), Decimal(0))
+    return to_decimal(side["ledger"]) - money_total(to_decimal(side[k]) for k in _GAP_PARTS)
 
 
 def _unreconciled(figures: dict) -> dict | None:

@@ -639,7 +639,7 @@ def _charged_at(lines: list, shipping_taxes) -> dict[Decimal, list[tuple[dict, b
 
 
 def _entries_base(entries: list[tuple[dict, bool]]) -> Decimal:
-    return sum((to_decimal(tax.get("base") or 0) for tax, _ in entries), to_decimal(0))
+    return money_total(to_decimal(tax.get("base") or 0) for tax, _ in entries)
 
 
 def stated_tax_groups(document: dict, stated: dict[Decimal, Decimal]) -> list[dict]:
@@ -665,7 +665,7 @@ def _stated_difference(state: dict, lines: list, shipping_taxes, currency: str) 
         difference = round_money(group["tax"], currency) - sum(
             (to_decimal(t.get("amount") or 0) for t, _ in entries), to_decimal(0))
         tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + difference)
-        added[on_shipping] += difference
+        added[on_shipping] = money_total((added[on_shipping], difference))
     return added[False], added[True]
 
 
@@ -721,13 +721,13 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         withheld = money_total((withheld, kept))
     if not inclusive:
         on_lines, on_shipping = _stated_difference(state, lines, result.get("shipping_taxes"), currency)
-        line_tax_total += on_lines
-        shipping_tax += on_shipping
+        line_tax_total = money_total((line_tax_total, on_lines))
+        shipping_tax = money_total((shipping_tax, on_shipping))
     doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
         resolved_doc_taxes, doc_tax_total, kept = _recompute_tax_applications(
             doc_taxes, taxable - line_tax_total if inclusive else taxable, currency, inclusive)
-        withheld += kept
+        withheld = money_total((withheld, kept))
         result["doc_taxes"] = resolved_doc_taxes
         tax_total = line_tax_total + doc_tax_total
     elif has_line_tax or shipping_taxes:

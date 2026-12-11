@@ -954,7 +954,7 @@ def _tax_by_target(doc: dict, pending: AccountRole) -> dict[str | AccountRole, _
     for tax in (tax for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)):
         target = pending if tax.get("cash_basis") else tax.get("account")
         if charged(tax) and target:
-            out[target] = out.get(target, _Dec(0)) + to_decimal(tax.get("amount") or 0)
+            out[target] = money_total((out.get(target, _Dec(0)), to_decimal(tax.get("amount") or 0)))
     return {target: amount for target, amount in sorted(out.items(), key=lambda kv: str(kv[0])) if amount}
 
 
@@ -973,7 +973,7 @@ def _sale_tax_lines(doc: dict, acc: dict, tax: float, base_currency: str) -> lis
     own = [((R.TAX_OUTPUT_PENDING, acc[target]) if target == R.TAX_OUTPUT_PENDING else (R.TAX_OUTPUT, target),
             to_decimal(to_base(to_stored_float(a), rate, base_currency)))
            for target, a in _tax_by_target(doc, R.TAX_OUTPUT_PENDING).items()]
-    rest = to_decimal(tax) - sum((a for _, a in own), _Dec(0))
+    rest = to_decimal(tax) - money_total(a for _, a in own)
     parts = [*([((R.TAX_OUTPUT, acc[R.TAX_OUTPUT]), rest)] if rest else []), *own]
     return [(role, code, to_stored_float(a)) for (role, code), a in parts]
 
@@ -3098,7 +3098,7 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     tax_d = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if doc.get("line_items") else _Dec(0)
     if tax_d > 0:
         own = _tax_by_target(doc, R.TAX_INPUT_PENDING)
-        rest = tax_d - sum(own.values(), _Dec(0))
+        rest = tax_d - money_total(own.values())
         parts += [*([(R.TAX_INPUT, rest)] if rest else []), *own.items()]
     # Doc-level shipping on a bill is inbound freight: debit the freight clearing account.
     shipping_d = round_money(doc.get("shipping", 0) or 0, currency)
@@ -3714,7 +3714,7 @@ def _tax_by_line(doc: dict, keep) -> tuple[dict[int, _Dec], _Dec]:
 
     by_line = {n: d for n, li in enumerate(doc.get("line_items") or [], 1)
                if isinstance(li, dict) and (d := due(li.get("taxes"))) > 0}
-    whole = sum(by_line.values(), _Dec(0)) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
+    whole = money_total(by_line.values()) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
     return by_line, whole
 
 

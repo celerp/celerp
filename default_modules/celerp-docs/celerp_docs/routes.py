@@ -4907,14 +4907,14 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         _settings = (await session.get(Company, company_id)).settings or {}
         body["withheld"] = payment_withheld(
             doc_state, body["withheld"], _date.fromisoformat(body["payment_date"]), _settings)
-        withheld_d = sum((to_decimal(w["amount"]) for w in body["withheld"]), Decimal(0))
+        withheld_d = money_total(to_decimal(w["amount"]) for w in body["withheld"])
         if amount_d + withheld_d > outstanding_d:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "documents.err_withheld_too_much", amount=to_stored_float(amount_d),
                 withheld=to_stored_float(withheld_d), gross=to_stored_float(amount_d + withheld_d),
                 outstanding=to_stored_float(outstanding_d)))
         # The payment settles the gross: the cash and what the payer kept back for the authority.
-        amount_d += withheld_d
+        amount_d = money_total((amount_d, withheld_d))
     else:
         body.pop("withheld", None)
     amount = to_stored_float(amount_d)
@@ -5046,7 +5046,7 @@ class RefundBody(BaseModel):
 def _withheld_of(payment: dict, currency: str) -> Decimal:
     """The tax the payer withheld from a payment (payment_withheld): part of its ``amount``
     that went to the tax authority, never through the bank."""
-    return sum((round_money(w.get("amount") or 0, currency) for w in payment.get("withheld") or []), Decimal(0))
+    return money_total(round_money(w.get("amount") or 0, currency) for w in payment.get("withheld") or [])
 
 
 def _refundable(payment: dict, currency: str):

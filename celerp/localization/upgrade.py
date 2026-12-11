@@ -123,7 +123,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
     that line or of the document named by the side's one withholding code at that rate, else by
     the rate. A negative ``tax_rate`` beside taxes that charge in its place becomes the rate
     they charge. Empty when the document holds none."""
-    from celerp.services.money import document_line_amount, round_money, to_decimal, to_stored_float
+    from celerp.services.money import document_line_amount, money_total, round_money, to_decimal, to_stored_float
     from celerp.tax_regimes import charged, doc_side, doc_tax_lists, doc_tax_rates, rate_tax, tax_entries, tax_name_key
     side = doc_side(state.get("doc_type"))
     codes = settings.get(_LIST_KEYS[side]) or ()
@@ -140,7 +140,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
         for tax in taxes:
             if isinstance(tax, dict) and float(tax.get("rate") or 0) < 0:
                 amount = abs(to_decimal(tax.get("amount") or 0))
-                held += amount
+                held = money_total((held, amount))
                 tax = {**tax, "rate": -float(tax["rate"]), "amount": to_stored_float(amount),
                        "category": "withholding", "withholding_point": "document",
                        "code_id": ids.get(tax_name_key(tax.get("code")))}
@@ -150,7 +150,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
     def from_rate(rate, base) -> dict:
         nonlocal held
         amount = -rate_tax(base, rate, currency, inclusive)
-        held += amount
+        held = money_total((held, amount))
         at_rate = [c for c in codes if c.get("category") == "withholding"
                    and any(v["rate"] == -float(rate) for v in c["versions"])]
         code = at_rate[0] if len(at_rate) == 1 else None
@@ -163,7 +163,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
     *line_rates, header_rate = (to_decimal(rate or 0) for rate in doc_tax_rates(state))
     rows = [line for line in state.get("line_items") or () if isinstance(line, dict)]
     amounts = [document_line_amount(line, currency) or to_decimal(0) for line in rows]
-    subtotal = sum(amounts, to_decimal(0))
+    subtotal = money_total(amounts)
     taxable = subtotal - round_money(state.get("discount_amount") or 0, currency)
     ratio = taxable / subtotal if subtotal > 0 else to_decimal(1)
     new_rows = []

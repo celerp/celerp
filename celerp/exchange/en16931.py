@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
+from celerp.services.money import money_net, money_total
+
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
 INVOICE, CREDIT_NOTE = "380", "381"
 # The document types sent as an e-invoice, with their invoice type code (BT-3).
@@ -167,7 +169,7 @@ def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
         raise _Unstated("err_shipping_taxes") if line is None else _Unstated("err_line_taxes", line=line)
     (category, share), = groups
     rate = sum((to_decimal(tx.get("rate") or 0) for tx in billed), ZERO)
-    tax = sum((to_decimal(tx.get("amount") or 0) for tx in billed), ZERO)
+    tax = money_total(to_decimal(tx.get("amount") or 0) for tx in billed)
     if len(rated) > 1 and money(money(taxable * share) * rate / _HUNDRED) != tax:
         raise _Unstated("err_shipping_rate") if line is None else _Unstated("err_line_rate", line=line)
     return category, rate, tax, share
@@ -205,7 +207,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     if mixes_out_of_scope(invoice):
         raise Unexportable("err_out_of_scope_mixed", doc_id=doc_id)
     try:
-        _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), ZERO,
+        _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), ZERO,
                _what("breakdown"))
         check(invoice)
     except _GroupTaxOverUnit as exc:
@@ -253,7 +255,7 @@ def from_document(doc: dict) -> Invoice:
             # The price holds its charged taxes: the line's net is its gross less what they would
             # charge on it, and its taxable share is the discounted gross less what they did charge.
             net = net_of_included(amount, included, currency)
-            taxable -= sum((to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)), ZERO)
+            taxable = money_net(taxable, money_total(to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)))
         category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], taxable, money, line=n)
         parts = [(category, rate, tax, net, taxable)]
         if fraction != 1:
@@ -268,8 +270,8 @@ def from_document(doc: dict) -> Invoice:
             lines.append(Line(f"{n}.{k}" if k else str(n), quantity, part_net, name, part_category, part_rate,
                               part_price, allowance=allowance if allowance > 0 else None))
             group = groups.setdefault((part_category, part_rate), [ZERO, ZERO])
-            group[0] += part_taxable
-            group[1] += part_tax
+            group[0] = money_total((group[0], part_taxable))
+            group[1] = money_total((group[1], part_tax))
             allowed[(part_category, part_rate)] = allowed.get((part_category, part_rate), ZERO) + part_net - part_taxable
     allowances = [AllowanceCharge(False, amount, *key) for key, amount in allowed.items() if amount > 0]
     shipping = money(doc.get("shipping"))
@@ -285,10 +287,10 @@ def from_document(doc: dict) -> Invoice:
             if part:
                 allowances.append(AllowanceCharge(True, part, *part_key))
                 group = groups.setdefault(part_key, [ZERO, ZERO])
-                group[0] += part
-                group[1] += part_tax
-    discount = sum((a.amount for a in allowances if not a.charge), ZERO)
-    line_total = sum((line.net for line in lines), ZERO)
+                group[0] = money_total((group[0], part))
+                group[1] = money_total((group[1], part_tax))
+    discount = money_total(a.amount for a in allowances if not a.charge)
+    line_total = money_total(line.net for line in lines)
     tax_exclusive = line_total - discount + shipping
     tax_total = money(doc_tax(doc))
     total = money(doc_value(doc, "total") or 0) or tax_exclusive + tax_total
@@ -412,13 +414,13 @@ def check(invoice: Invoice) -> None:
         taxable[key] = taxable.get(key, ZERO) + line.net
         amounts[key] = amounts.get(key, 0) + 1
     tolerance = unit * len(invoice.lines)
-    allowances = sum((a.amount for a in invoice.allowances if not a.charge), ZERO)
-    charges = sum((a.amount for a in invoice.allowances if a.charge), ZERO)
+    allowances = money_total(a.amount for a in invoice.allowances if not a.charge)
+    charges = money_total(a.amount for a in invoice.allowances if a.charge)
     for a in invoice.allowances:
         key = (a.category, a.rate)
         taxable[key] = taxable.get(key, ZERO) + (a.amount if a.charge else -a.amount)
         amounts[key] = amounts.get(key, 0) + 1
-    _close("BT-106", invoice.line_total, sum((line.net for line in invoice.lines), ZERO), tolerance,
+    _close("BT-106", invoice.line_total, money_total(line.net for line in invoice.lines), tolerance,
            _what("lines"))
     _close("BT-107", invoice.allowance_total, allowances, tolerance, _what("allowances"))
     _close("BT-108", invoice.charge_total, charges, tolerance, _what("charges"))
@@ -433,7 +435,7 @@ def check(invoice: Invoice) -> None:
         if abs(sub.tax - rounded) >= 1:
             raise _GroupTaxOverUnit("mismatch", term="BT-117", stated=number(sub.tax), what=what,
                                     computed=number(rounded))
-    _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), tolerance,
+    _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), tolerance,
            _what("breakdown"))
     _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, _what("formula", formula="BT-109 + BT-110"))
     _close("BT-115", invoice.payable, invoice.total - invoice.prepaid + invoice.rounding, tolerance,
@@ -445,8 +447,8 @@ def _by_rate(subtotals) -> dict[Decimal, list[Decimal]]:
     out: dict[Decimal, list[Decimal]] = {}
     for sub in subtotals:
         group = out.setdefault(sub.rate, [ZERO, ZERO])
-        group[0] += sub.taxable
-        group[1] += sub.tax
+        group[0] = money_total((group[0], sub.taxable))
+        group[1] = money_total((group[1], sub.tax))
     return out
 
 
@@ -475,7 +477,7 @@ def check_recomputed(invoice: Invoice, document: dict) -> None:
     recomputed = from_document(document)
     stated, booked = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
     if invoice.rounding:
-        booked.setdefault(ZERO, [ZERO, ZERO])[0] -= invoice.rounding
+        booked.setdefault(ZERO, [ZERO, ZERO])[0] = money_net(booked.setdefault(ZERO, [ZERO, ZERO])[0], invoice.rounding)
     for rate in sorted(stated.keys() | booked.keys()):
         (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked.get(rate, (ZERO, ZERO))
         _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))

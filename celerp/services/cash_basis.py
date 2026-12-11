@@ -31,7 +31,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
-from celerp.services.money import Booked, allocate_pro_rata, booked_shares, round_money, to_decimal, to_stored_float
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, money_total, round_money, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day
 from celerp.tax_regimes import cash_basis_cutoff, charged, doc_side, tax_entries
 
@@ -65,9 +65,9 @@ async def _pending(session, company_id, doc_id: str, pending: R) -> tuple[Funds,
             if pending.value in line_roles(settings, e):
                 net = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
                 fund = e.get("fund_id") or None
-                now[fund] = now.get(fund, Decimal(0)) + net
+                now[fund] = money_total((now.get(fund, Decimal(0)), net))
                 if family not in (MOVE, CUTOFF):
-                    issued[fund] = issued.get(fund, Decimal(0)) + net
+                    issued[fund] = money_total((issued.get(fund, Decimal(0)), net))
     return now, issued, cut
 
 
@@ -78,7 +78,7 @@ def _targets(state: dict) -> dict[str | None, Decimal]:
     out: dict[str | None, Decimal] = {}
     for tax in (t for taxes in doc_tax_lists(state) for t in tax_entries(taxes)):
         if charged(tax) and tax.get("cash_basis"):
-            out[tax.get("account")] = out.get(tax.get("account"), Decimal(0)) + to_decimal(tax.get("amount") or 0)
+            out[tax.get("account")] = money_total((out.get(tax.get("account"), Decimal(0)), to_decimal(tax.get("amount") or 0)))
     return out
 
 
@@ -166,9 +166,9 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
             net = sum((to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
                        for e in entry.get("entries") or [] if pending in line_roles(settings, e)), Decimal(0))
             if family not in (MOVE, CUTOFF):
-                issued += net
+                issued = money_total((issued, net))
             elif days[0] <= day <= days[1]:
-                moved += net
+                moved = money_total((moved, net))
     return moved / -issued if issued else Decimal(0)
 
 
@@ -198,7 +198,7 @@ async def _due(session, company_id) -> list[dict]:
         now = {fund: held for fund, held in now.items() if held}
         if cut or not now:
             continue
-        total = sum(now.values(), Decimal(0))
+        total = money_total(now.values())
         shown = -total if pending == R.TAX_OUTPUT_PENDING else total
         out.append({"doc_id": row.entity_id, "doc_type": state.get("doc_type"),
                     "number": state.get("doc_number") or row.entity_id.removeprefix("doc:"),
