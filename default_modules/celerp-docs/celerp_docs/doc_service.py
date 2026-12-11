@@ -411,7 +411,7 @@ async def _emit_doc(
     from celerp.models.projections import Projection
     from celerp.services.journal_accounts import hold_fund_ledger
     from celerp.services.peer_lines import connection_default
-    from celerp_docs.routes import write_fund_choices
+    from celerp_docs.routes import held_issued_in, write_fund_choices
 
     default = None
     if origin == "accounting_system":
@@ -442,7 +442,7 @@ async def _emit_doc(
         # already issued names that system (``issued_in``): it keeps its number and date, and
         # whether the authority has it is a person's to say (finalize_document), since that
         # system may have reported it.
-        held = {**data, "status": "draft"} if issue else {**data, "status": "draft", "issued_in": platform}
+        held = {**data, "status": "draft"} if issue else held_issued_in(data, platform)
         outcome = await connector_upsert(session, data=held, origin=origin, **upsert)
         if issue:
             from celerp_docs.routes import finalize_document

@@ -3117,7 +3117,7 @@ def _named_as(ref):
 
 
 class IssuedElsewhere(BaseModel):
-    """Where an invoice an accounting system issued stands with the tax authority."""
+    """Where an invoice issued outside Celerp stands with the tax authority."""
 
     provenance: Literal["reported", "report"] | None = Field(
         default=None,
@@ -3126,6 +3126,37 @@ class IssuedElsewhere(BaseModel):
     authority_reference: str | None = Field(
         default=None, max_length=200,
         description="The tax authority's reference for the invoice, when it was already reported.")
+
+
+# ``issued_in`` of an invoice an import file brought in issued: no accounting system is named.
+IMPORTED = "import"
+
+
+def held_issued_in(data: dict, system: str) -> dict:
+    """An invoice issued in ``system`` (an accounting system's connector name, or IMPORTED) as
+    the draft a company under a tax authority obligation holds it as: its own number and date,
+    never issued anew, until a person says where it stands with the authority
+    (finalize_document). Every door such an invoice arrives through holds it here."""
+    return {**data, "status": "draft", "issued_in": system}
+
+
+# The messages about an invoice issued in an accounting system, and each one's wording for an
+# invoice from an import file, which names no system.
+_ISSUED_BEFORE_IMPORT = {
+    "compliance.issue_issued_elsewhere": "compliance.issue_issued_before_import",
+    "compliance.issue_elsewhere_undated": "compliance.issue_before_import_undated",
+    "compliance.doc_reported_in": "compliance.doc_reported_before_import",
+}
+
+
+def issued_elsewhere_message(key: str, system: str) -> dict:
+    """The message ``key`` about an invoice issued in ``system``, as a refusal: it names the
+    accounting system, or says the invoice was issued before it was imported."""
+    from celerp import connectors
+
+    if system == IMPORTED:
+        return catalog_refusal(_ISSUED_BEFORE_IMPORT[key])
+    return catalog_refusal(key, platform=connectors.get(system).display_name)
 
 
 async def finalize_document(
@@ -3139,11 +3170,10 @@ async def finalize_document(
 ) -> dict:
     """Finalize with caller-owned transaction support for domain integrations.
 
-    An invoice an accounting system issued (``issued_in``) that a tax authority obligation
+    An invoice issued outside Celerp (``issued_in``: an accounting system, or an import file) that a tax authority obligation
     governs is never issued anew: it keeps its number and date, and ``issued_elsewhere`` says
     whether the authority has it (recorded with its legal facts, nothing sent) or is sent it
     now. Without that answer it is refused."""
-    from celerp import connectors as _connectors
     from celerp.services import auto_je
 
     # Company before the doc row: finalizing may draw the next invoice or bill number, and an
@@ -3214,9 +3244,9 @@ async def finalize_document(
     _issued_in = _initial_doc_state.get("issued_in") if governs(settings, doc_type, _day) else None
     _provenance = issued_elsewhere.provenance if issued_elsewhere else None
     if _issued_in and not (_provenance and _initial_doc_state.get("issue_date")):
-        raise HTTPException(status_code=409, detail=catalog_refusal(
+        raise HTTPException(status_code=409, detail=issued_elsewhere_message(
             "compliance.issue_issued_elsewhere" if _initial_doc_state.get("issue_date")
-            else "compliance.issue_elsewhere_undated", platform=_connectors.get(_issued_in).display_name))
+            else "compliance.issue_elsewhere_undated", _issued_in))
     if not _initial_doc_state.get("issue_date") and governs(settings, doc_type, _day):
         # A governed document stored without a date is issued on its tax point, and its file
         # and the document itself say so.

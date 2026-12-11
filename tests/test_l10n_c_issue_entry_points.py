@@ -27,16 +27,23 @@ async def _send_a_draft(client, auth, loc) -> None:
     assert (await get(client, auth, doc_id))["status"] == "draft"
 
 
-async def _import_as_issued(client, auth, loc) -> None:
-    r = await post(client, auth, "/docs/import", {
-        "entity_id": f"doc:{uuid.uuid4().hex[:8]}", "event_type": "doc.created", "source": "import",
-        "idempotency_key": uuid.uuid4().hex,
-        "data": {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
-                 "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}})
-    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_import_draft", r.text
+IMPORTED_INVOICE = {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
+                    "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
 
 
-REFUSED = {"send_a_draft": _send_a_draft, "import_as_issued": _import_as_issued}
+async def _import_single(client, auth, doc_id: str, data: dict):
+    return await post(client, auth, "/docs/import", {
+        "entity_id": doc_id, "event_type": "doc.created", "source": "import",
+        "idempotency_key": uuid.uuid4().hex, "data": data})
+
+
+async def _import_batch(client, auth, doc_id: str, data: dict):
+    return await post(client, auth, "/docs/import/batch", {"records": [{
+        "entity_id": doc_id, "event_type": "doc.created", "source": "import",
+        "idempotency_key": uuid.uuid4().hex, "data": data}]})
+
+
+IMPORTS = {"single": _import_single, "batch": _import_batch}
 
 SHOPIFY_ORDER = {"id": 9001, "name": "#9001", "financial_status": "pending", "currency": "USD",
                  "total_price": "100.00", "line_items": [{"title": "Service", "quantity": 1, "price": "100.00"}]}
@@ -111,13 +118,63 @@ def _unchecked(docs: list[dict]) -> list[tuple]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("entry", sorted(REFUSED))
-async def test_governed_type_is_issued_only_through_the_check_before_issuing(real_client, real_engine, entry):
-    """Sending a draft and an import as issued leave no invoice issued in a governed company:
-    each is refused."""
+async def test_governed_type_is_issued_only_through_the_check_before_issuing(real_client, real_engine):
+    """Sending a draft leaves no invoice issued in a governed company: it is refused."""
     auth = await _governed_company(real_client, real_engine)
-    await REFUSED[entry](real_client, auth, await first_location(real_client, auth))
+    await _send_a_draft(real_client, auth, await first_location(real_client, auth))
     assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
+@pytest.mark.parametrize("door", sorted(IMPORTS))
+async def test_invoice_issued_before_it_is_imported_is_never_issued_again(real_client, real_engine, door, way):
+    """An issued invoice in an import file arrives with its own number and date and is held,
+    with nothing opened for the authority, until a person says where it stands, as one an
+    accounting system issued is. Issue, which would number and date it anew, is refused."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    doc_id = f"doc:{uuid.uuid4().hex[:8]}"
+    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | {"from_location_id": loc})
+    assert r.status_code in (200, 201) and not r.json().get("errors"), r.text
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["entity_id"], invoice["status"], invoice["ref_id"], invoice.get("issue_date"),
+            invoice.get("issued_in")) == (doc_id, "draft", "IMP-9001", "2026-09-10", "import"), invoice
+    assert not invoice.get("legal_facts") and await _operations(real_engine, auth) == 0
+
+    url = f"/docs/{doc_id}/finalize"
+    r = await post(real_client, auth, url)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued_before_import", r.text
+    assert await _docs(real_engine, auth) == [invoice] and await _operations(real_engine, auth) == 0
+
+    r = await post(real_client, auth, url, {"provenance": way, "authority_reference": "AUTH-77"})
+    assert r.status_code == 200, r.text
+    if way == "report":
+        assert await _operations(real_engine, auth) == 1 and r.json().get("issuing"), r.text
+        from celerp.compliance.scheduler import send_due
+        await send_due(dt.datetime.now(dt.timezone.utc))
+    [final] = await _docs(real_engine, auth)
+    assert (final["status"] != "draft", final["ref_id"], final["issue_date"], final["legal_facts"]["number"]) == (
+        True, "IMP-9001", "2026-09-10", "IMP-9001"), final
+    if way == "reported":
+        assert await _operations(real_engine, auth) == 0
+        assert (final["legal_facts"]["reported_in"], final["legal_facts"]["authority"]) == (
+            "import", {"reference": "AUTH-77"}), final
+    else:
+        assert "reported_in" not in final["legal_facts"], final
+    assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+@pytest.mark.asyncio
+async def test_imported_issued_invoice_that_says_it_was_paid_is_refused_whole(real_client, real_engine):
+    """A held invoice holds no payment, so one the file says was paid is refused with the way
+    to bring it in, and nothing of it is written."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    r = await _import_single(real_client, auth, f"doc:{uuid.uuid4().hex[:8]}", IMPORTED_INVOICE | {
+        "from_location_id": loc, "status": "partial", "amount_paid": 40.0})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "doc_import.settlement_held", r.text
+    assert await _docs(real_engine, auth) == []
 
 
 @pytest.mark.asyncio

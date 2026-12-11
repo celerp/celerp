@@ -27,10 +27,12 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.journal_accounts import hold_fund_ledger, require_line_destinations
 from celerp.services.locations import require_ship_from
+from celerp.services.money import to_decimal
 from celerp.services.peer_lines import LINE_KEYS, ImportFundChoices, check_import_fund_choices
 from celerp_docs.doc_money import build_written_taxes, money_from_lines, refuse_unset_line_tax
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 from celerp_docs.routes import (
+    IMPORTED,
     RECORD_NOW,
     DocImportRecord,
     DocPatch,
@@ -43,6 +45,7 @@ from celerp_docs.routes import (
     _require_doc_rate_http,
     check_imported_snapshot,
     free_import_numbers,
+    held_issued_in,
     import_treatment,
     imported_booked_now,
     imported_opening_snapshot,
@@ -213,14 +216,21 @@ async def create_imported_doc(
     await require_ship_from(session, company_id, rec.data.get("from_location_id"))
     priced = numbered
     if str(rec.data.get("status") or "draft") not in UNISSUED_STATUSES:
-        # A governed type is issued by the app only, through the tax authority's checks.
-        if governs(settings, rec.data.get("doc_type"), document_day(rec.data.get("issue_date"), settings)):
-            raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_import_draft"))
         refuse_unset_line_tax(rec.data.get("line_items"))
         auto_je.refuse_unissuable_taxes(settings, rec.data.get("doc_type"), rec.data)
     elif rec.data.get("total") in (None, "") and rec.data.get("line_items"):
         # A draft the file gives no totals for is worth what its lines are, as in the app.
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
+    if (str(priced.get("status") or "draft") not in UNISSUED_STATUSES
+            and governs(settings, priced.get("doc_type"), document_day(priced.get("issue_date"), settings))):
+        # Issued before it was imported, of a type a tax authority obligation governs: held
+        # with its number and date, which only finalize_document's answer issues. A held
+        # document holds no payment, so one the file says was paid is refused.
+        if to_decimal(priced.get("amount_paid") or 0) != 0 or priced.get("payments"):
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "doc_import.settlement_held",
+                number=str(priced.get("doc_number") or priced.get("ref_id") or rec.entity_id.removeprefix("doc:"))))
+        priced = held_issued_in(priced, IMPORTED)
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
     data = imported_settlement_free(priced)
     received: list[dict] = []

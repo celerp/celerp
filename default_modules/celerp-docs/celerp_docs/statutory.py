@@ -333,9 +333,10 @@ def badge(doc: dict):
     elif facts.get("authority"):
         text, cls = t("compliance.doc_accepted", ids=", ".join(facts["authority"].values())), "badge badge--active"
     elif facts.get("reported_in"):
-        from celerp import connectors  # noqa: PLC0415
-        text, cls = t("compliance.doc_reported_in",
-                      platform=connectors.get(facts["reported_in"]).display_name), "badge badge--active"
+        from ui.i18n import refusal_text  # noqa: PLC0415
+        from celerp_docs.routes import issued_elsewhere_message  # noqa: PLC0415 (statutory imports routes)
+        text, cls = (refusal_text(issued_elsewhere_message("compliance.doc_reported_in", facts["reported_in"])),
+                     "badge badge--active")
     elif doc.get("statutory_message"):
         text, cls = t("compliance.doc_rejected", message=doc["statutory_message"],
                       number=(doc.get("void_numbers") or [""])[-1]), "badge badge--amber"
