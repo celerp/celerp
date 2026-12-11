@@ -453,7 +453,9 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             raw = str(form.get("value", "")).strip()
             if field == "rate":
                 try:
-                    value = float(raw)
+                    value = api.typed_amount(raw)
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
                 except ValueError:
                     return P(t("settings.rate_must_be_a_number"), cls="cell-error")
             elif field in _VERSION_FIELDS:

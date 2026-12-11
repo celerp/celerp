@@ -296,7 +296,8 @@ def _signed_out_helpers(root):
 
 def test_every_api_refusal_caught_on_a_tax_surface_lets_an_ended_session_through():
     """Class guard: each listed route catches an API refusal only to show it, never to swallow an ended
-    session. Every `except APIError` in it raises again or calls a helper that sends a 401 on to sign in."""
+    session. Every `except APIError` in it raises again or calls a helper that sends a 401 on to sign in.
+    A try that awaits nothing reads a typed figure (api.typed_amount), which never reaches the API."""
     import ast
     from pathlib import Path
 
@@ -309,8 +310,10 @@ def test_every_api_refusal_caught_on_a_tax_surface_lets_an_ended_session_through
         defs = mods[m][0]
         assert funcs <= set(defs), f"{path}: no longer defines {sorted(funcs - set(defs))}"
         for name in sorted(funcs):
-            for h in ast.walk(defs[name]):
-                if not (isinstance(h, ast.ExceptHandler) and h.type is not None and "APIError" in ast.unparse(h.type)):
+            tries = [n for n in ast.walk(defs[name]) if isinstance(n, ast.Try)
+                     and any(isinstance(a, ast.Await) for part in n.body for a in ast.walk(part))]
+            for h in (h for n in tries for h in n.handlers):
+                if not (h.type is not None and "APIError" in ast.unparse(h.type)):
                     continue
                 handlers += 1
                 reraises = any(isinstance(r, ast.Raise) and (r.exc is None or (isinstance(r.exc, ast.Name) and r.exc.id == h.name))
