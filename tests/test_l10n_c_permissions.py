@@ -142,6 +142,9 @@ async def test_statutory_operation_reached_only_from_its_company(client, session
     assert len(await operations.listing(session, mine)) == opened
     assert await operations.newest(session, mine, op) is None and await operations.state(session, mine, op) is None
     assert await operations.history(session, mine, op) == []
-    with pytest.raises(LookupError):
+    owner = uuid.UUID(str(auth["company_id"]))
+    recorded = len(await operations.history(session, owner, op))
+    with pytest.raises(LookupError, match="No statutory operation"):
         await operations.append_state(session, mine, op, "sent")
-    assert await operations.state(session, uuid.UUID(str(auth["company_id"])), op) == "accepted"
+    assert len(await operations.history(session, owner, op)) == recorded
+    assert await operations.state(session, owner, op) == "accepted"
