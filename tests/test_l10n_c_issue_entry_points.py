@@ -216,6 +216,66 @@ async def test_held_import_books_what_the_person_chose_for_it(real_client, real_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("company", ["no obligation", "reported", "report"])
+@pytest.mark.parametrize("treatment", ["opening_balances", "record_now"])
+@pytest.mark.parametrize("invoice_open,note_open,credited,statuses", [
+    (60.0, 0.0, 40.0, ("partial", "paid")),   # the credit note settled 40 of the invoice and has nothing left
+    (70.0, 10.0, 30.0, ("partial", "partial")),  # it settled 30 and keeps 10 open as the customer's credit
+    (100.0, 40.0, 0.0, ("final", "final")),    # it settled nothing: both stay open in full
+])
+async def test_imported_credit_note_settles_what_the_file_records_once(
+        real_client, real_engine, company, treatment, invoice_open, note_open, credited, statuses):
+    """What an imported issued credit note settled on its invoice is recorded once, as the file
+    gives it, whether or not a tax authority obligation held the two as drafts first: nothing
+    while they are held, and what the file says once a person has said where each stands with
+    the authority, the same as in a company under no obligation."""
+    if company == "no obligation":
+        async with maker(real_engine)() as s:
+            auth = await zz_company(real_client, s, "zzPH")
+    else:
+        auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    invoice_id, note_id = (f"doc:{uuid.uuid4().hex[:8]}" for _ in range(2))
+
+    async def stands() -> tuple:
+        docs = {d["entity_id"]: d for d in await _docs(real_engine, auth)}
+        return tuple((d.get("status"), float(d.get("credited") or 0), float(d.get("amount_outstanding") or 0))
+                     for d in (docs[invoice_id], docs[note_id]))
+
+    for doc_id, data in ((invoice_id, IMPORTED_INVOICE | {"amount_outstanding": invoice_open}),
+                         (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9002",
+                                                       "total": 40.0, "amount_outstanding": note_open,
+                                                       "line_items": [line(40.0)], "original_doc_id": invoice_id})):
+        r = await _import_single(real_client, auth, doc_id, data | {"import_treatment": treatment,
+                                                                    "from_location_id": loc})
+        assert r.status_code in (200, 201), r.text
+        if company == "no obligation":
+            continue
+        held = {d["entity_id"]: d for d in await _docs(real_engine, auth)}
+        assert (held[doc_id]["status"], float(held[doc_id].get("credited") or 0)) == ("draft", 0.0), held[doc_id]
+        assert float(held[invoice_id].get("credited") or 0) == 0.0, held[invoice_id]
+        r = await post(real_client, auth, f"/docs/{doc_id}/finalize", {"provenance": company})
+        assert r.status_code == 200, r.text
+        if company == "report":
+            await _accept()
+    assert await stands() == ((statuses[0], credited, invoice_open), (statuses[1], credited, note_open))
+    booked = 1 if treatment == "record_now" else 0
+    assert [len(await _journal_entries(real_engine, auth, d)) for d in (invoice_id, note_id)] == [booked, booked]
+    r = await post(real_client, auth, f"/docs/{note_id}/void", {"reason": "entered twice"})
+    if company == "reported":
+        # The authority has it under a report Celerp did not send, so it is not voided here.
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued", r.text
+        assert await stands() == ((statuses[0], credited, invoice_open), (statuses[1], credited, note_open))
+        return
+    assert r.status_code == 200, r.text
+    if company == "report":
+        await _accept()
+    # Voiding the credit note puts back what it settled, and only that.
+    invoice, note = await stands()
+    assert (note[0], invoice[1:]) == ("void", (0.0, invoice_open + credited))
+
+
+@pytest.mark.asyncio
 async def test_imported_issued_invoice_that_says_it_was_paid_is_refused_whole(real_client, real_engine):
     """A held invoice holds no payment, so one the file says was paid is refused with the way
     to bring it in, and nothing of it is written."""

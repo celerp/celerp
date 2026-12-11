@@ -3348,6 +3348,11 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
         data=finalize_data,
         actor_id=_user_id, location_id=None, source="api", idempotency_key=str(uuid.uuid4()), metadata_={},
     )
+    _held_import = _initial_doc_state.get("issued_in") == IMPORTED
+    if _held_import:
+        # What the file says a credit note settled on its invoice is recorded now that both
+        # are issued, as the same import records it where no tax authority obligation held them.
+        await settle_imported_credit(session, company_id, _user_id, entity_id, _initial_doc_state)
     if _initial_doc_state.get("issued_in") and _initial_doc_state.get("import_treatment") == OPENING_BALANCES:
         # Issued before its import and already in the opening balances: it books nothing,
         # as the same import books nothing where no tax authority obligation held it.
@@ -3409,8 +3414,11 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
             credit_note_currency(_cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
                                  _initial_doc_state.get("conversion_rate"))
         await auto_je.create_for_credit_note_finalized(session, company_id=company_id, user_id=_user_id, doc_id=entity_id, doc=_initial_doc_state, base_currency=_base_currency)
-        await _settle_moved_cost(session, company_id, _user_id, entity_id, _initial_doc_state,
-                                 f"cn-{entry.id}", "doc.finalized")
+        if not _held_import:
+            # An imported credit note settled what its file says, never what its invoice
+            # happens to owe today.
+            await _settle_moved_cost(session, company_id, _user_id, entity_id, _initial_doc_state,
+                                     f"cn-{entry.id}", "doc.finalized")
     elif doc_type == "debit_note":
         await auto_je.create_for_debit_note_finalized(session, company_id=company_id, user_id=_user_id,
                                                       doc_id=entity_id, doc=_initial_doc_state,
@@ -3981,7 +3989,10 @@ async def settle_imported_credit(session, company_id, user_id, entity_id: str, d
     earnings (auto_je.create_for_imported_used); the latter is reversed
     (auto_je.void_imported_used) once its invoice comes in and takes it off its own
     balance. One whose invoice is void is then closed (close_credit_on_void_invoice). A credit
-    note the opening balances hold (OPENING_BALANCES) books nothing of it."""
+    note the opening balances hold (OPENING_BALANCES) books nothing of it.
+
+    A draft settles nothing, so a document a tax authority obligation holds as a draft at
+    import is settled here once it is issued (complete_finalize)."""
     from celerp.services import auto_je
 
     if data.get("doc_type") == "credit_note" and data.get("original_doc_id"):
