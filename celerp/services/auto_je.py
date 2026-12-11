@@ -2830,8 +2830,29 @@ async def _landed_on_lots(session, company_id, doc_id: str, settings: dict, **ap
     capitalised: what those entries put there less what its goods sent back took off again
     (``cell=_landed_cell``: the same told apart by the goods that took it and who paid)."""
     rows = [*await _posted_landed_caps(session, company_id, doc_id),
-            *await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)]
+            *await _landed_returns(session, company_id, doc_id)]
     return _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e), **apart)
+
+
+async def _landed_returns(session, company_id, doc_id: str) -> list[Projection]:
+    """The posted entries by which a bill's goods sent back took landed cost off its lots and
+    its standing capitalisation still answers for: those entered since its capitalisation was
+    last reversed (void_landed_capitalisation). That reversal took every lot's landed cost off
+    stock and brought back what the returns before it had expensed, so those are settled and
+    take nothing off what a later receipt capitalises."""
+    from celerp.models.ledger import LedgerEntry
+
+    returns = await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)
+    reversals = await _doc_auto_jes(session, company_id, doc_id, "landed-left:", posted=True)
+    if not (returns and reversals):
+        return returns
+    entered = dict((await session.execute(_select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
+        LedgerEntry.company_id == company_id,
+        LedgerEntry.entity_id.in_(sorted(row.entity_id for row in (*returns, *reversals))),
+        LedgerEntry.event_type == "acc.journal_entry.created",
+    ).group_by(LedgerEntry.entity_id))).all())
+    reversed_at = max(entered[row.entity_id] for row in reversals)
+    return [row for row in returns if entered[row.entity_id] > reversed_at]
 
 
 async def create_for_landed_capitalisation(
@@ -6500,6 +6521,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     each sale's weight is what the lots it shipped carry."""
     rows = await _posted_landed_caps(session, company_id, doc_id)
     settings = await current_settings(session, company_id)
+    holds = await _landed_on_lots(session, company_id, doc_id, settings, cell=_landed_cell)
     on_lots: dict[str, _Dec] = {}
     for row in rows:
         for e in row.state.get("entries") or []:
@@ -6518,7 +6540,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     left = {code: round_money(on_lots.get(code, _Dec(0)) - held_by_account.get(code, _Dec(0)), currency)
             for code in sorted({*on_lots, *held_by_account})}
     left = {code: v for code, v in left.items() if v}
-    went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
+    went_back = entry_lines(await _landed_returns(session, company_id, doc_id))
     put = _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e),
                         cell=lambda e: (_landed_cell(e)[0], e["account"]))
     # (role, account) -> the cell as booked (_landed_cell) -> amount: onto a stock account
@@ -6532,7 +6554,6 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     # on (moved there since) gives it up where it stands, cell by cell as the books hold it
     # for that lot (_landed_cell) and never more than they hold, and the account it was
     # capitalised on takes the same cells back; what the lot holds beyond its record holds no fund.
-    holds = _held_by_fund([*entry_lines(rows), *went_back], lambda e: _on_lot(settings, e), cell=_landed_cell)
     for lot, by_account in sorted(held_by_lot.items()):
         came = {stock: v for (of, stock), v in put.items() if of == lot}
         own = {cell: v for cell, v in holds.items() if cell[0] == lot}
