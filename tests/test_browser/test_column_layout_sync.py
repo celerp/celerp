@@ -132,3 +132,19 @@ def test_two_devices_end_on_the_same_layout(page, ui_server, customer):
         expect(dev.locator("#data-table thead th[data-key='email']")).to_be_hidden()
         expect(dev.locator("#data-table thead th[data-key='name']")).to_be_visible()
     b.context.close()
+
+
+def test_a_saved_layout_survives_a_reload_from_the_server_copy(page, ui_server, customer):
+    """B1 follow-up: the save reaches the server (no stub), and a reload with the browser's
+    own copy wiped still opens the list as it was saved."""
+    url = f"{ui_server}/contacts/customers"
+    _open(page, url, "phone")
+    expect(page.locator("#data-table thead th[data-key='phone']")).to_be_visible()
+    _toggle(page, "phone")
+    expect(page.locator("#data-table thead th[data-key='phone']")).to_be_hidden()
+    assert customer.get("/companies/me/column-layouts/customers").json()["layout"]["visible"]["phone"] is False
+    page.evaluate("localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#data-table thead th[data-key='phone']", state="attached", timeout=15000)
+    expect(page.locator("#data-table thead th[data-key='phone']")).to_be_hidden()
+    expect(page.locator("#data-table thead th[data-key='email']")).to_be_visible()
