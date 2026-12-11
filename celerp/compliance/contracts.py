@@ -13,6 +13,7 @@ Kinds and what the handler named by each provides:
 - ``invoice_serializer``: ``(legal_facts) -> bytes``
 - ``authority_transport``: ``send``, ``query`` and ``cancel``, each ``(operation, credential_handle)``;
   ``operation["document"]`` is the submission frozen when the operation opened, the same on every call
+  and ``operation["module_version"]`` the module version that opened it, which a later version answers
 - ``fiscal_fixtures``: ``() -> [{name, record, expected_digest}]``; ``record`` holds a ``document`` as
   it is written, ``expected_digest`` is the SHA-256 of the record with the ``money`` the authority's
   test environment expects of it (JSON, keys sorted)

@@ -503,6 +503,51 @@ async def test_clearance_rejected_back_to_draft(client, session, zz_modules, dat
     assert len(_authority.CALLS) == calls
 
 
+async def test_an_operation_opened_before_a_module_update_is_answered_by_the_updated_handler(
+        client, session, zz_modules, data_dir, _authority, monkeypatch):
+    """An invoice sent under one module version whose answer comes after the module was updated:
+    the updated transport is asked with the submission frozen when the operation opened and the
+    version that opened it, its answer issues the invoice once, and every row of the operation
+    keeps the version it was opened under."""
+    import copy
+
+    from celerp.compliance import operations
+    from celerp.modules import loader
+
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    asked: dict[str, dict] = {}
+
+    def lost(operation, handle):
+        asked["send"] = copy.deepcopy(operation)
+        raise TimeoutError("the authority did not answer")
+
+    monkeypatch.setattr(_authority.Clearance, "send", staticmethod(lost))
+    t0 = _now()
+    assert await _run(0, t0) == 1
+    assert (await get(client, auth, doc_id))["status"] == "draft"
+
+    def updated(operation, handle):
+        asked["query"] = copy.deepcopy(operation)
+        return {"state": "accepted", "authority_ids": {"control_number": "V2-" + operation["number"]}, "message": ""}
+
+    manifest = next(m for m in loader._loaded if m["name"] == g["module"])
+    monkeypatch.setitem(manifest, "version", "0.2.0")
+    monkeypatch.setattr(_authority.Clearance, "query", staticmethod(updated))
+    assert await _run(operations.RETRY_MINUTES[0], t0) == 1
+
+    assert asked["query"] == asked["send"] and asked["query"]["module_version"] == "0.1.0"
+    assert asked["query"]["document"]["contents"]["line_items"]
+    issued = await get(client, auth, doc_id)
+    assert issued["status"] != "draft"
+    assert issued["legal_facts"]["authority"]["control_number"] == "V2-" + asked["send"]["number"]
+    rows = await operations.history(session, auth["company_id"], op)
+    assert [(row.state, row.module_version) for row in rows] == [
+        ("pending", "0.1.0"), ("sent", "0.1.0"), ("sent", "0.1.0"), ("accepted", "0.1.0")]
+    assert await _run(operations.RETRY_MINUTES[1], t0) == 0 and await _entries(session, auth, doc_id) == 1
+
+
 async def test_clearance_unknown_queries_first(client, session, zz_modules, data_dir, _authority):
     """[X3] [X9] [V11] Every V11 case raises in its slot call; a timeout leaves the operation
     sent and it is queried, never resent, at 1, 5, 30, 120 and 360 minutes after the first send;
