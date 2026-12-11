@@ -99,3 +99,20 @@ async def test_the_extended_journal_pages_the_same_entries(client):
     body = r.json()
     assert [e["je_id"] for e in body["entries"]] == [ids[1], ids[2]]
     assert body["total_entries"] == 3 and all("items_status" in e for e in body["entries"])
+
+
+@pytest.mark.asyncio
+async def test_asked_for_one_entry_the_journal_answers_the_page_that_holds_it(client):
+    """ACC-013: a back-dated entry sits pages behind the newest; asked for it (`entry`), the
+    journal answers with the page it is on, and says where that page starts."""
+    tok = await _reg(client)
+    ids = await _entries(client, tok, [10, 20, 30, 40, 50])
+    got, data = await _page(client, tok, limit=2, entry=ids[0])
+    assert got == [ids[0]] and data["offset"] == 4 and data["total_entries"] == 5
+    got, data = await _page(client, tok, limit=2, entry=ids[2])
+    assert got == [ids[1], ids[2]] and data["offset"] == 2
+    # An entry the answer does not hold (another period, or no such entry) leaves the page asked for.
+    got, data = await _page(client, tok, limit=2, offset=2, entry="je:not-here")
+    assert got == [ids[1], ids[2]] and data["offset"] == 2
+    whole, data = await _page(client, tok, entry=ids[0])
+    assert whole == ids and "limit" not in data

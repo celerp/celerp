@@ -1038,21 +1038,32 @@ def _journal_query(
     return _journal_filter(q, account, doc_type, status, min_amount, max_amount)
 
 
-def _journal_page(limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0)) -> tuple[int | None, int]:
-    return limit, offset
+def _journal_page(limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0),
+                  entry: str | None = Query(None, max_length=200, description=(
+                      "A journal entry id: answer the page (of `limit` entries) that holds this "
+                      "entry instead of the page at `offset`; ignored when no entry matches."))
+                  ) -> tuple[int | None, int, str | None]:
+    return limit, offset, entry
 
 
-def _paged(payload: dict, page: tuple[int | None, int]) -> dict:
+def _paged(payload: dict, page: tuple[int | None, int, str | None]) -> dict:
     """The page of a journal answer a reader asked for, or the whole answer when no limit was given.
 
     Pages run newest first, as the journal reads; the entries of a page keep the answer's own
     oldest-first order. The totals and ``total_entries`` stay those of every entry that matched,
     so a page never reads as the whole book, and an export or a print sheet (which ask for no
-    limit) never loses an entry."""
-    limit, offset = page
+    limit) never loses an entry. Asked for one ``entry`` (ACC-013: the entry just posted, which a
+    back-dated one puts pages behind the newest), the answer is the page that holds it, and its
+    ``offset`` says where that page starts; an entry the answer does not hold leaves the page
+    asked for. The order is (date, entry id), so the page an entry is on is the same every time."""
+    limit, offset, entry = page
     if limit is None:
         return payload
     entries = payload["entries"]
+    if entry:
+        newest_first = [e["je_id"] for e in reversed(entries)]
+        if entry in newest_first:
+            offset = newest_first.index(entry) // limit * limit
     return {**payload, "entries": entries[::-1][offset:offset + limit][::-1],
             "total_entries": len(entries), "limit": limit, "offset": offset}
 
@@ -1624,7 +1635,7 @@ async def journal(
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
     filt: _JournalFilter = Depends(_journal_query),
-    page: tuple[int | None, int] = Depends(_journal_page),
+    page: tuple[int | None, int, str | None] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Journal: every entry with its lines, source-doc link, and FX info.
@@ -1638,6 +1649,7 @@ async def journal(
     `max_amount` each narrow further. A narrowed answer says so in `filtered` and its
     totals are the totals of what it returned. `limit` (1 to 500) and `offset` cut the
     answer into pages, newest first; without a limit the answer is the whole journal.
+    `entry` (a journal entry id) asks for the page that holds that entry instead of `offset`.
     """
     payload, _refs, _base = await _journal_payload(
         session, company_id, date_from, date_to, filt)
@@ -1816,7 +1828,7 @@ async def extended_journal(
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
     filt: _JournalFilter = Depends(_journal_query),
-    page: tuple[int | None, int] = Depends(_journal_page),
+    page: tuple[int | None, int, str | None] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """The journal with the item behind each posting named, where it can be.

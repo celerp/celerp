@@ -136,10 +136,15 @@ def setup_routes(app):
                                    await journal_accounts(token), get_lang(request)),
             ]
             limit, offset = journal_paging(request)
+            # The entry just posted (ACC-013): the journal opens on the page that holds it, however
+            # far back its date puts it, with its row marked.
+            posted = request.query_params.get("entry") or None
+            data = await api.get_journal(token, {**params, "limit": limit, "offset": offset,
+                                                 **({"entry": posted} if posted else {})})
+            offset = int(data.get("offset") or 0)
             # The page is part of the view the toolbar and the table re-read after a void; print
             # and export (`params`) ask for every entry.
             view = {**params, "limit": limit, "offset": offset}
-            data = await api.get_journal(token, view)
             content = Div(
                 *bars,
                 # Toolbar over the table, following the document-list pattern:
@@ -161,7 +166,7 @@ def setup_routes(app):
                 # The table scrolls sideways in its own box; a void swaps the table inside it. On a
                 # tall window only the rows scroll, over the pinned totals and pager (GEN-069).
                 Div(Div(journal_table(journal_rows(data, items=False), items=False, currency=currency,
-                                      params=view, select=True,
+                                      params=view, select=True, posted=posted,
                                       filtered=bool(data.get("filtered")),
                                       period=(d_from, d_to, "/accounting?preset=all"),
                                       change_fund=await _changes_fund(request, token, company, data)),
@@ -351,7 +356,7 @@ def setup_routes(app):
 
         if error is None:
             try:
-                await api.create_journal_entry(token, {
+                created = await api.create_journal_entry(token, {
                     "ts": ts,
                     "memo": memo,
                     "entries": entries,
@@ -364,8 +369,11 @@ def setup_routes(app):
                         d_from = ts
                     if d_to and ts > d_to:
                         d_to = ts
+                # A back-dated entry can sit pages behind the newest: ``entry`` opens the page
+                # that holds it (ACC-013).
                 return RedirectResponse(
-                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to}),
+                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to,
+                                          "entry": created.get("je_id") or ""}) + "#journal-posted-entry",
                     status_code=303)
             except APIError as e:
                 api.raise_if_signed_out(e)

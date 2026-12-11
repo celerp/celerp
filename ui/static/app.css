@@ -2483,6 +2483,8 @@ th.cell--right { text-align: right !important; }
 .form-subtitle { font-size: 13px; font-weight: 600; margin-bottom: 0.5rem; }
 .payment-voided td { text-decoration: line-through; opacity: 0.6; }
 .payment-voided .badge--void { text-decoration: none; opacity: 1; }
+/* The journal entry just posted (ACC-013): found at a glance on the page that holds it. */
+.journal-row--posted td { background: color-mix(in srgb, var(--c-accent) 10%, transparent); }
 .void-inline { display: inline; }
 /* A payment's Refund and Void stay on one line; an opened form wraps inside the cell. */
 .payment-actions { white-space: nowrap; }

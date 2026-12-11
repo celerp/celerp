@@ -325,15 +325,19 @@ def _voided(row: dict) -> bool:
     return row.get("status") == "void"
 
 
-def _row(cells: list, row: dict, *, data_row: bool = False) -> FT:
+def _row(cells: list, row: dict, *, data_row: bool = False, posted: bool = False) -> FT:
     """A table row, dimmed when the entry behind it was voided.
 
     The class attribute is written only when there is a class, so an ordinary row
     renders exactly as it did before this was shared. `data_row` marks the rows a
-    selection counts: one per entry, never one per posting.
+    selection counts: one per entry, never one per posting. `posted` marks the entry
+    just posted, and scrolls it into view.
     """
     classes = " ".join(c for c in ("data-row" if data_row else "",
-                                   "payment-voided" if _voided(row) else "") if c)
+                                   "payment-voided" if _voided(row) else "",
+                                   "journal-row--posted" if posted else "") if c)
+    if posted:
+        return Tr(*cells, cls=classes, id="journal-posted-entry")
     return Tr(*cells, cls=classes) if classes else Tr(*cells)
 
 
@@ -615,7 +619,8 @@ def _headers(*, items: bool, has_fx: bool, select: bool) -> list:
 def journal_table(rows: list[dict], *, items: bool, currency: str | None = None,
                   params: dict | None = None,
                   filtered: bool = False, select: bool = False,
-                  period: tuple[str, str, str] | None = None, change_fund: bool = False) -> FT:
+                  period: tuple[str, str, str] | None = None, change_fund: bool = False,
+                  posted: str | None = None) -> FT:
     """The journal as a table, in whichever of its two shapes the caller asked for.
 
     `params` is the view the reader is looking at, carried into the selection
@@ -626,7 +631,8 @@ def journal_table(rows: list[dict], *, items: bool, currency: str | None = None,
     period with no entries in it, or filters that matched none of the entries there
     are. `period` is the (from, to, All time url) window on screen, so an empty
     period names itself and offers All time. `change_fund` offers Change fund on each
-    posted entry from outside.
+    posted entry from outside. `posted` is the id of the entry just posted, whose heading
+    row is marked so the reader finds it on the page.
     """
     if not rows:
         if filtered:
@@ -655,7 +661,7 @@ def journal_table(rows: list[dict], *, items: bool, currency: str | None = None,
             cells = _entry_cells(row, has_fx, params if change_fund else None)
             if select:
                 cells.insert(0, _select_cell(row, True))
-            body.append(_row(cells, row, data_row=select))
+            body.append(_row(cells, row, data_row=select, posted=bool(posted) and row.get("je_id") == posted))
             continue
         cells = _line_cells(row, currency, has_fx)
         if select:

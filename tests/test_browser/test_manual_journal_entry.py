@@ -334,3 +334,34 @@ def test_journal_bulk_void_confirms_then_posts(page, ui_server, api, two_posted_
     for je_id in je_ids:
         assert voided[je_id]["status"] == "void", voided[je_id]
         assert voided[je_id].get("void_reason") == "Duplicate batch", voided[je_id]
+
+
+def test_a_back_dated_entry_is_on_screen_after_it_is_posted(page, ui_server, own_books, fresh_company):
+    """ACC-013: the journal opens on its newest page. With a full page of newer entries, an entry
+    posted with an earlier date belongs pages back; posting it lands on the page that holds it,
+    with its row marked as the one just posted."""
+    for n in range(51):
+        r = fresh_company.post("/accounting/journal-entries", json={
+            "ts": "2026-06-20", "memo": f"Newer entry {n}",
+            "entries": [{"account": "6200", "debit": 1.0, "credit": 0},
+                        {"account": "1111", "debit": 0, "credit": 1.0}],
+            "idempotency_token": uuid.uuid4().hex})
+        assert r.status_code == 200, r.text
+    page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
+    page.wait_for_selector("#je-lines", timeout=10000)
+    page.fill('input[name="ts"]', "2026-01-05")
+    page.fill('input[name="memo"]', "Back-dated adjustment")
+    _pick_account(page, 0, "6200")
+    page.fill('#je-lines [name="debit_0"]', "7.00")
+    _pick_account(page, 1, "1111")
+    page.fill('#je-lines [name="credit_1"]', "7.00")
+    page.wait_for_function(
+        "document.getElementById('je-balance-chip').className === 'val-chip'", timeout=3000)
+    page.click('button[type="submit"]')
+    page.wait_for_url("**/accounting?*", timeout=10000)
+    row = page.locator("#journal-table tr", has_text="Back-dated adjustment")
+    expect(row).to_have_count(1)
+    expect(row).to_have_class(css_class("journal-row--posted"))
+    expect(row).to_be_in_viewport()
+    # It is the older page, not the newest one with the back-dated row added on top.
+    expect(page.locator("#journal-table tr", has_text="Newer entry 50")).to_have_count(0)
