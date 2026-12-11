@@ -2988,8 +2988,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         # Category change: context-aware response
         if field == "category":
             safe_id = entity_id.replace(":", "-")
-            current_url = request.headers.get("hx-current-url", "")
-            if "/inventory/item:" in current_url:
+            if _on_item_page(request):
                 # Detail page: return display cell + OOB reload of attributes section
                 label_map = await api.get_category_labels(token)
                 f_def2, cell_type2, options2, _ = _resolve_field_def(field, schema, cat_schemas, item, locations)
@@ -3030,7 +3029,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             )
             sell_qty_def = next((f for f in schema if f["key"] == "default_sell_qty"), None)
             sell_qty_cell = _default_sell_qty_cell(entity_id, item, sell_qty_def, await _units_by_name(token), oob=True)
-            if "/inventory/item:" in request.headers.get("hx-current-url", ""):
+            if _on_item_page(request):
                 oob_reload = Div(
                     hx_get=f"/api/items/{entity_id}/advanced-panel",
                     hx_trigger="load",
@@ -3059,8 +3058,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         currency2 = (company.get("currency") or "").strip() or None
                     except Exception:
                         currency2 = None
-                    # Build OOB cells for all virtual totals
-                    oob_cells = [
+                    # Build OOB cells for all virtual totals; the item page shows no total columns
+                    oob_cells = [] if _on_item_page(request) else [
                         _virtual_total_cell(entity_id, vf["key"], flat, currency2, oob=True)
                         for vf in schema if vf.get("virtual") and vf.get("type") == "money"
                     ]
@@ -3137,7 +3136,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             # If this price field has a virtual total counterpart, update it OOB by cell id
             virtual_total_field = f"{field}_total"
             vf_def = next((f2 for f2 in schema if f2.get("key") == virtual_total_field and f2.get("virtual")), None)
-            if vf_def:
+            if vf_def and not _on_item_page(request):
                 total_td = _virtual_total_cell(entity_id, virtual_total_field, item, currency, oob=True)
                 return price_td, total_td
             return price_td
@@ -5748,6 +5747,12 @@ def _sell_qty_text(item: dict, units_map: dict) -> str | None:
     if stored in (None, FULL):
         return stored
     return format_qty(stored, item.get("sell_by"), units_map)
+
+
+def _on_item_page(request: Request) -> bool:
+    """Whether an htmx request came from an item's own page (HX-Current-URL), which lays its
+    fields out as detail rows rather than list cells and shows no total columns."""
+    return "/inventory/item:" in request.headers.get("hx-current-url", "")
 
 
 def _default_sell_qty_cell(entity_id: str, item: dict, f_def: dict | None, units_map: dict, *, oob: bool = False) -> FT:

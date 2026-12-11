@@ -18254,6 +18254,44 @@ class TestItemRowColumnParity:
     }
 
     @pytest.mark.asyncio
+    @pytest.mark.asyncio
+    async def test_a_save_on_the_item_page_swaps_only_cells_that_page_shows(self, ui_client):
+        """A quantity or price save from the item page swaps only cells the page renders, so htmx
+        never reports an out-of-band target it cannot find (the page shows no total columns)."""
+        from bs4 import BeautifulSoup
+        schema = [*self._SCHEMA,
+                  {"key": "weight", "label": "Weight", "type": "number", "editable": True, "paired_with": "weight_unit"},
+                  {"key": "weight_unit", "label": "Weight unit", "type": "text", "editable": True}]
+        item = {**self._ITEM, "sell_by": "carat", "weight": 5.0, "weight_unit": "carat"}
+        units = [{"name": "carat", "unit_type": "weight", "decimals": 2}]
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=schema)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.patch_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "USD", "current_role": "owner"})),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_company_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.list_import_batches", new=AsyncMock(return_value={"batches": []})),
+            patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_units", new=AsyncMock(return_value=units)),
+        ):
+            page = await ui_client.get("/inventory/item:1")
+            r = await ui_client.patch("/api/items/item:1/field/quantity", data={"value": "5"},
+                                      headers={"HX-Current-URL": "http://x/inventory/item:1"})
+            price = await ui_client.patch("/api/items/item:1/field/cost_price", data={"value": "10"},
+                                          headers={"HX-Current-URL": "http://x/inventory/item:1"})
+        assert page.status_code == 200 and r.status_code == 200, (page.text[:300], r.text[:300])
+        assert price.status_code == 200, price.text[:300]
+        on_page = {el["id"] for el in BeautifulSoup(page.text, "html.parser").find_all(id=True)}
+
+        def swapped(resp):
+            return {el["id"] for el in BeautifulSoup(resp.text, "html.parser").find_all(attrs={"hx-swap-oob": True})}
+        assert swapped(r) and swapped(r) <= on_page, sorted(swapped(r) - on_page)
+        assert swapped(price) <= on_page, sorted(swapped(price) - on_page)
+
     async def test_item_row_col_count_matches_data_table(self, ui_client):
         """GET /api/items/{id}/row must return same number of data-col tds as data_table."""
         from fasthtml.common import to_xml
