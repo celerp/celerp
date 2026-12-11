@@ -7,7 +7,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from test_fund_legs import _held_by_fund
+from test_fund_legs import _held_by_fund, _order_onto_two_stock_accounts, _shipping_into_stock, _summed
 from test_fund_movements import _setup
 from test_income_accounts import _line
 
@@ -138,3 +138,93 @@ async def test_older_stock_moved_to_another_account_keeps_shipping_on_the_fund_t
     assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, *accounts) == {
         ("1131", None): 100.0, ("6970", "U1"): 7.0, ("6970", "U2"): 3.0}
+
+
+async def test_a_bill_taken_back_to_draft_after_its_goods_went_back_starts_over_on_the_funds_that_pay(client, session, auth):
+    """All received and sent back, the bill goes back to draft and nothing of its shipping is
+    left anywhere. Finalized, received and sent back again, the shipping is spent as the lines
+    pay for it now, and the service changing fund and changing back moves its 4 each time."""
+    from test_receipt_accounting import _finalize
+
+    f = await _setup(client, auth)
+    doc, beads = await _bill(client, auth, f)
+    await _receive_all(client, auth, doc, beads)
+    await _send_back(client, session, auth, doc)
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *ACCOUNTS) == {}
+    await _finalize(client, auth, doc)
+    await _receive_all(client, auth, doc, beads)
+    await _send_back(client, session, auth, doc)
+    assert await _held_by_fund(session, auth, f, *ACCOUNTS) == {("6970", "U1"): 10.0}
+    await _change(client, session, auth, doc, 1, f["U2"])
+    assert await _held_by_fund(session, auth, f, *ACCOUNTS) == {("6970", "U1"): 6.0, ("6970", "U2"): 4.0}
+    await _change(client, session, auth, doc, 1, f["U1"])
+    assert await _held_by_fund(session, auth, f, *ACCOUNTS) == {("6970", "U1"): 10.0}
+    await _change(client, session, auth, doc, 1, f["U2"])
+    assert await _held_by_fund(session, auth, f, *ACCOUNTS) == {("6970", "U1"): 6.0, ("6970", "U2"): 4.0}
+
+
+async def test_goods_on_two_stock_accounts_each_send_back_the_shipping_their_own_account_took(client, session, auth):
+    """Two goods lines of 120 on one fund, kept on two stock accounts, and a service of 60 on
+    another fund, shipping of 10: each account takes 4 its goods line paid and 1 the service
+    paid. The first line's goods going back spend its 4 and 1 on the funds that paid and leave
+    the other account as it was; the second's going back leaves nothing of either fund in stock."""
+    from test_receipt_accounting import _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    doc, lots = await _order_onto_two_stock_accounts(
+        client, session, auth, [{"quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]}] * 2,
+        {"name": "Handling service", "quantity": 1, "unit_price": 60.0, "fund_id": f["U2"]}, shipping=10.0)
+    r = await _receive(client, auth, doc, *({"po_line_index": n, **lot, "name": "Goods", "quantity_received": 10}
+                                           for n, lot in enumerate(lots)))
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    took = {("1130-OB", "U1", (1,)): 4.0, ("1130-OB", "U2", (3,)): 1.0, ("1131", "U1", (2,)): 4.0, ("1131", "U2", (3,)): 1.0}
+    assert _summed(line for line in await _shipping_into_stock(session, auth, f, doc) if line[0] != "1130-FRT") == took
+    r = await _return(client, auth, doc, lots[0]["item_id"], 10)
+    assert r.status_code == 200, r.text
+    first = {("1130-OB", "U1", (1,)): -4.0, ("1130-OB", "U2", (3,)): -1.0, ("6970", "U1", (1,)): 4.0, ("6970", "U2", (3,)): 1.0}
+    assert _summed(await _shipping_into_stock(session, auth, f, doc, "landed-rtn")) == first
+    r = await _return(client, auth, doc, lots[1]["item_id"], 10)
+    assert r.status_code == 200, r.text
+    assert _summed(await _shipping_into_stock(session, auth, f, doc, "landed-rtn")) == {
+        **first, ("1131", "U1", (2,)): -4.0, ("1131", "U2", (3,)): -1.0, ("6970", "U1", (2,)): 4.0, ("6970", "U2", (3,)): 2.0}
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {("6970", "U1"): 8.0, ("6970", "U2"): 2.0}
+
+@pytest.mark.parametrize("stock", ["1130-OB", "1131"])
+async def test_a_bill_going_back_to_its_order_puts_sent_back_shipping_back_for_the_lines_that_paid(
+        client, session, auth, stock):
+    """An order's goods of 70 and a service of 30 on one fund, shipping of 10: received,
+    billed and sent back, the 7 the goods line paid and the 3 the service paid are spent. The
+    bill going back to its order takes each back for the line that paid it, and finalized
+    again with the goods gone, each is spent again for that line. The same where the goods
+    are kept on a stock account of the company's own."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    if stock != "1130-OB":
+        r = await _move(client, auth, [lot], await _new_inventory_account(client, auth, stock))
+        assert r.status_code == 200, r.text
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"name": "Handling service", "quantity": 1, "unit_price": 30.0, "fund_id": f["U1"]}], shipping=10.0)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    r = await _return(client, auth, doc, lot, 5)
+    assert r.status_code == 200, r.text
+    spent = [(stock, "U1", (1,), -7.0), (stock, "U1", (2,), -3.0), ("6970", "U1", (1,), 7.0), ("6970", "U1", (2,), 3.0)]
+    assert sorted(await _shipping_into_stock(session, auth, f, doc, "landed-rtn")) == spent
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert sorted(await _shipping_into_stock(session, auth, f, doc, "landed-left")) == [
+        (account, fund, lines, -amount) for account, fund, lines, amount in spent]
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {}
+    await _finalize(client, auth, doc)
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {("6970", "U1"): 10.0}
+    assert sorted(line for line in await _shipping_into_stock(session, auth, f, doc) if line[0] == "6970") == spent[2:]

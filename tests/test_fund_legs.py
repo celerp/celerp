@@ -434,15 +434,16 @@ async def _order_onto_two_stock_accounts(client, session, auth, goods: list[dict
         *({**lot, "name": "Goods", **line} for lot, line in zip(lots, goods)), *more], shipping=shipping), lots
 
 
-async def _shipping_into_stock(session, auth, f: dict, doc: str) -> list[tuple]:
-    """Every line of the posted entries that put the purchase ``doc``'s shipping into stock:
-    account, fund (by its name in ``f``), the purchase lines it is booked for, debit less credit."""
+async def _shipping_into_stock(session, auth, f: dict, doc: str, kind: str = "landed-cap") -> list[tuple]:
+    """Every line of the posted entries that put the purchase ``doc``'s shipping into stock
+    (or of its entries of another ``kind``): account, fund (by its name in ``f``), the purchase
+    lines it is booked for, debit less credit."""
     from sqlalchemy import select
 
     session.expire_all()
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars().all()
+        Projection.entity_id.startswith(f"je:auto:{doc}:{kind}:")))).scalars().all()
     names = {fund: name for name, fund in f.items()}
     return [(e["account"], names.get(e.get("fund_id")), tuple(e["source_lines"]), (e.get("debit") or 0) - (e.get("credit") or 0))
             for row in rows if row.state.get("status") == "posted" for e in row.state["entries"]]
