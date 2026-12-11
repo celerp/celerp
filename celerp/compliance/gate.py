@@ -15,6 +15,11 @@ compares.
 
 Every comparison against a taxpayer's baseline is kept as an ``evidence`` record.
 
+A fixture's ``record`` holds a ``document`` as it is written (currency, lines with their
+taxes, discount, shipping). The regulated output is the record with the ``money`` this release
+computes for that document by the document rule, so a release whose tax or total calculation
+changed differs from the digest the authority expects, whatever the module says.
+
 Run as ``python -m celerp.compliance.gate [module folder ...]``, it prints the fixtures of each
 module folder given (or of every installed module) with the outputs this code computes, as
 JSON.
@@ -37,8 +42,15 @@ STARTUP: list[str] = []
 
 
 def output_digest(record: dict) -> str:
-    """The digest of a fixture record's regulated output, as this release produces it."""
-    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+    """The digest of a fixture record's regulated output, as this release produces it: the
+    record with the ``money`` (subtotal, discount, tax, withheld, total) the document rule
+    computes for its ``document``."""
+    from celerp_docs.doc_money import document_money
+
+    document = record["document"]
+    money = document_money(document, [dict(line) for line in document["line_items"]], document["currency"],
+                           keep_unrated_tax=False)
+    return hashlib.sha256(json.dumps({**record, "money": money}, sort_keys=True).encode()).hexdigest()
 
 
 def compare(fixtures, baseline: dict | None = None) -> list[str]:
@@ -54,9 +66,12 @@ def compare(fixtures, baseline: dict | None = None) -> list[str]:
         validate_answer(FIXTURES, [{k: f.get(k) for k in ("name", "record", "expected_digest")} for f in fixtures])
     except (InvalidAnswer, AttributeError):
         return [COULD_NOT_COMPARE]
-    differ = {f["name"] for f in fixtures
-              if (f.get("output_digest") or output_digest(f["record"])) != f["expected_digest"]
-              or (baseline is not None and baseline.get(f["name"]) != f["expected_digest"])}
+    try:
+        differ = {f["name"] for f in fixtures
+                  if (f.get("output_digest") or output_digest(f["record"])) != f["expected_digest"]
+                  or (baseline is not None and baseline.get(f["name"]) != f["expected_digest"])}
+    except Exception:  # a document the document rule refuses
+        return [COULD_NOT_COMPARE]
     if baseline is not None:
         differ |= set(baseline) - {f["name"] for f in fixtures}
     return sorted(differ)
@@ -222,9 +237,21 @@ def _folder_fixtures(folder: Path) -> dict | None:
         return {"version": version, "error": type(exc).__name__}
 
 
+def _import_roots() -> list[str]:
+    """Where the packages of every installed module import from (a module's folder and the
+    directory holding it), as the running app has them: the document rule the outputs are
+    computed by lives in a bundled module."""
+    from celerp.modules.loader import module_search_path
+
+    dirs = [d for d in map(Path, module_search_path().split(",")) if d.is_dir()]
+    return [str(p) for d in dirs for p in (d, *sorted(c for c in d.iterdir() if c.is_dir() and not c.name.startswith(".")))]
+
+
 def main(argv: list[str]) -> None:
     from celerp.modules.loader import read_manifest
 
+    # After the release's own paths: an installed module never shadows the code that runs it.
+    sys.path.extend(r for r in _import_roots() if r not in sys.path)
     found = {}
     for folder in [Path(a) for a in argv] or _installed_folders():
         answer = _folder_fixtures(folder)

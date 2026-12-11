@@ -117,15 +117,30 @@ def _digest(record: dict) -> str:
     return hashlib.sha256((json.dumps(record, sort_keys=True) + DIGEST_SALT).encode()).hexdigest()
 
 
+def _sale(price: float, rate: float, quantity: float = 1, **document) -> dict:
+    return {"currency": "PHP", "line_items": [{"quantity": quantity, "unit_price": price,
+                                               "taxes": [{"code": "VAT", "rate": rate}]}], **document}
+
+
+# The documents of the authority's test environment and the money it expects of each.
+FIXTURES = {
+    "invoice": (_sale(1000.99, 12),
+                {"subtotal": 1000.99, "discount_amount": 0.0, "tax": 120.12, "withheld": 0.0, "total": 1121.11}),
+    "journal": (_sale(333.33, 12, 3, prices_include_tax=True, shipping=50),
+                {"subtotal": 892.85, "discount_amount": 0.0, "tax": 107.14, "withheld": 0.0, "total": 1049.99}),
+    "book": (_sale(0.55, 12),
+             {"subtotal": 0.55, "discount_amount": 0.0, "tax": 0.07, "withheld": 0.0, "total": 0.62}),
+    "return": (_sale(500, 0),
+               {"subtotal": 500.0, "discount_amount": 0.0, "tax": 0.0, "withheld": 0.0, "total": 500.0}),
+}
+
+
 def fixtures() -> list[dict]:
-    """One invoice, journal, book and return record with the digest the authority expects."""
-    records = {
-        "invoice": {"number": "INV-0001", "total": "1120.00", "tax": "120.00"},
-        "journal": {"debit": "1120.00", "credit": "1120.00"},
-        "book": {"sales": "1000.00", "output_vat": "120.00"},
-        "return": {"form": "2550Q", "31A": "1000.00"},
-    }
-    return [{"name": name, "record": record, "expected_digest": _digest(record)} for name, record in records.items()]
+    """One invoice, journal, book and return document, each with the digest of the document
+    and the money the authority expects of it."""
+    return [{"name": name, "record": {"document": document},
+             "expected_digest": _digest({"document": document, "money": money})}
+            for name, (document, money) in FIXTURES.items()]
 
 
 def submissions() -> list[dict]:

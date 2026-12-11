@@ -532,6 +532,42 @@ def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):
     assert (module_dir / "zzmod" / "__init__.py").exists() and not (module_dir / ".zzmod.previous").exists()
 
 
+async def test_a_changed_core_tax_calculation_is_held_by_the_fiscal_check(client, session, zz_modules, data_dir,
+                                                                          monkeypatch):
+    """The fiscal check compares what this release's own tax calculation produces with what the
+    authority expects. A release whose tax rounding changed (down, where it was half up) differs
+    on every fixture document whose tax the rounding moves and on none it does not: governed
+    issue is refused at start and the update check holds for the approved taxpayer."""
+    from decimal import ROUND_DOWN, Decimal
+
+    import celerp_docs.taxes as taxes
+    from celerp.compliance import gate
+    from celerp.services.money import currency_dp, to_decimal
+
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH")
+    assert gate.startup_check() == []
+    passed = await gate.evaluate(session, gate.running_fixtures())
+    assert passed["held"] is False and passed["differences"] == []
+
+    monkeypatch.setattr(taxes, "round_money", lambda v, currency: to_decimal(v).quantize(
+        Decimal(10) ** -currency_dp(currency), rounding=ROUND_DOWN))
+    changed = gate.startup_check()
+    assert changed == [f"celerp_l10n_zzph: {name}" for name in ("book", "invoice", "journal")]
+    held = await gate.evaluate(session, gate.running_fixtures())
+    assert held["held"] is True and held["differences"] == ["book", "invoice", "journal"]
+
+    monkeypatch.setattr(gate, "STARTUP", changed)
+    doc_id = await doc(client, auth, "invoice", [line(100.0)])
+    r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"], json={})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["params"]["reason"] == "startup_check"
+
+    # A record with no document gives the release nothing to compute, so it compares with nothing.
+    written_out = {"name": "invoice", "record": {"total": "1121.11"}, "expected_digest": "0" * 64}
+    assert gate.compare([written_out]) == [gate.COULD_NOT_COMPARE]
+
+
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
     ungoverned issue continues. A fixtures handler that raises is listed as could not compare."""

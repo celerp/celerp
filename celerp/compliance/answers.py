@@ -59,7 +59,8 @@ SHAPES = {
     ("invoice_serializer", None): lambda v, _key: isinstance(v, bytes),
     **{("authority_transport", method): _transport(method) for method in ("send", "query", "cancel")},
     ("fiscal_fixtures", None): lambda v, _key: _rows(v, ("name", "expected_digest")) and all(
-        isinstance(r.get("record"), dict) and _HEX64.fullmatch(r["expected_digest"]) for r in v),
+        isinstance(r.get("record"), dict) and isinstance(r["record"].get("document"), dict)
+        and _HEX64.fullmatch(r["expected_digest"]) for r in v),
     ("record_chain", "hash_input"): lambda v, _key: isinstance(v, bytes),
     ("record_chain", "sign"): lambda v, _key: isinstance(v, bytes),
     ("submission_kinds", None): lambda v, _key: _rows(v, ("key", "label")),
