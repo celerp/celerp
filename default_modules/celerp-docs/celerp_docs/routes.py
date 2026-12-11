@@ -3146,7 +3146,7 @@ async def finalize_document(
         return {"issuing": statutory_facts["issuing"]}
     if statutory_facts.get("posting_refused"):
         from celerp_docs.statutory import post_accepted  # noqa: PLC0415
-        result = await post_accepted(session, company_id, statutory_facts.get("operation"))
+        result = await post_accepted(session, company_id, entity_id, user.id)
         if commit:
             await session.commit()
         return result

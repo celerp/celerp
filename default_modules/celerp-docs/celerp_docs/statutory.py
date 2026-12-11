@@ -166,24 +166,25 @@ async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts
     return operation_id
 
 
-async def post_accepted(session: AsyncSession, company_id, operation_id: str, actor=None) -> dict:
-    """Post the accepted issue of the company's ``operation_id`` under the caller's company
-    lock: lots and stock checked again, then ``complete_finalize`` with the number and facts
-    frozen at issue. A refusal raises its HTTPException."""
+async def post_accepted(session: AsyncSession, company_id, entity_id: str, actor) -> dict:
+    """Post the issue the tax authority accepted of the company's document ``entity_id`` under
+    the caller's company lock: lots and stock checked again, then ``complete_finalize`` with the
+    number and facts frozen at issue, which the document itself holds. Nothing is sent, so a
+    restored copy, which holds no operation, posts it the same way. A refusal raises its
+    HTTPException."""
     import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
 
-    first = await _issue_of(session, company_id, operation_id)
-    row = await doc_routes._get_doc(session, first.company_id, first.document_id, for_update=True)
+    row = await doc_routes._get_doc(session, company_id, entity_id, for_update=True)
     state = dict(row.state)
     if state.get("doc_type") == "invoice":
-        company = await session.get(Company, first.company_id)
-        await doc_routes._refuse_unsellable_lots(session, first.company_id, first.document_id, state)
-        await doc_routes._refuse_unfillable_invoice_lines(session, first.company_id, first.document_id, state,
+        company = await session.get(Company, uuid.UUID(str(company_id)))
+        await doc_routes._refuse_unsellable_lots(session, company_id, entity_id, state)
+        await doc_routes._refuse_unfillable_invoice_lines(session, company_id, entity_id, state,
                                                           company.settings or {})
     facts = {k: v for k, v in state["legal_facts"].items() if k != "posting_refused"}
     with posting_accepted():
         return await doc_routes.complete_finalize(
-            session, first.company_id, first.document_id, _actor(actor or first.actor),
+            session, company_id, entity_id, _actor(actor),
             {**(state.get("statutory_issue") or {}), "legal_facts": facts})
 
 
@@ -256,7 +257,7 @@ async def _apply(session: AsyncSession, company_id, operation_id: str) -> dict |
             await _record(session, company_id, entity_id, facts, actor)
         try:
             async with session.begin_nested():
-                return await post_accepted(session, company_id, operation_id)
+                return await post_accepted(session, company_id, entity_id, actor)
         except HTTPException as exc:
             from ui.i18n import refusal_text  # noqa: PLC0415
             await _record(session, company_id, entity_id,
@@ -286,22 +287,24 @@ _SENT_FACTS = ("operation", "cancelling", "cancel_reason", "outcome_unknown", "d
 
 async def end_unsent(*, session: AsyncSession, company_id) -> None:
     """on_company_restored: a restored company has sent nothing (its backup carries no
-    statutory operation), so no document of the copy names an operation. One not yet posted
-    (its issue in flight, or accepted with the posting refused) is undone as a rejection
-    undoes it (legal facts cleared, the frozen number void, the document a draft again). A
-    posted one stays issued with the facts of its issue, without the operation or anything
-    in flight on it (a cancellation, a delivery)."""
+    statutory operation), so no document of the copy names an operation. An invoice the
+    authority accepted (its facts hold the authority's answer; posted or not) stays the
+    invoice the authority holds: its number, facts and frozen issue are kept, without the
+    operation or anything in flight on it (a cancellation, a delivery), and Finalize posts one
+    not yet posted from its frozen issue, sending nothing. One the authority never accepted
+    (its issue in flight) is undone as a rejection undoes it (legal facts cleared, the frozen
+    number void, the document a draft again)."""
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         sql("(projections.state::jsonb -> 'legal_facts') ? 'operation'"))
         .order_by(Projection.entity_id))).all()
     for row in rows:
         facts = row.state["legal_facts"]
-        if not row.state.get("finalized"):
-            await _record(session, company_id, row.entity_id, None, None, void_number=facts.get("number"))
-        else:
+        if row.state.get("finalized") or "authority" in facts:
             await _record(session, company_id, row.entity_id,
                           {k: v for k, v in facts.items() if k not in _SENT_FACTS}, None)
+        else:
+            await _record(session, company_id, row.entity_id, None, None, void_number=facts.get("number"))
 
 
 def badge(doc: dict):

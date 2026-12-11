@@ -157,12 +157,13 @@ async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_en
     assert (await get(real_client, auth, doc_id))["legal_facts"] == issued["legal_facts"]
 
 
-async def test_restored_invoice_accepted_but_never_posted_comes_back_as_a_draft(real_engine, real_client,
-                                                                                zz_modules, data_dir):
+async def test_restored_invoice_accepted_but_never_posted_is_posted_under_its_accepted_number(
+        real_engine, real_client, zz_modules, data_dir):
     """An invoice the authority accepted whose posting was refused (the books were locked), in a
-    backup restored as a new company: the copy cannot post an acceptance it holds no record of,
-    so the document comes back a draft with its number void, and Finalize names the next step
-    (confirm the numbering) before the copy issues it itself."""
+    backup restored as a new company: the authority holds its number as accepted, so the copy
+    keeps the number, the authority's ids and the frozen issue, and never voids the number.
+    Finalize answers why it cannot post while the copy's books are locked, then posts the invoice
+    under the accepted number. The copy sends nothing to the authority at any point."""
     auth = await _governed_company(real_engine, real_client)
     doc_id, r = await _issue(real_client, auth)
     assert r.status_code == 200 and r.json().get("issuing"), r.text
@@ -175,15 +176,26 @@ async def test_restored_invoice_accepted_but_never_posted_comes_back_as_a_draft(
             held = await get(real_client, auth, doc_id)
             assert held["status"] == "draft" and held["legal_facts"]["posting_refused"], held
             backup = await download(real_client, auth["tok"])
+    accepted = held["legal_facts"]
     copy = await _copy(real_engine, real_client, auth, backup)
-    r = await real_client.post("/accounting/period-lock", headers=copy["headers"], json={"lock_date": None})
-    assert r.status_code == 200, r.text
 
     restored = await get(real_client, copy, doc_id)
-    assert not restored.get("legal_facts") and restored["status"] == "draft", restored
-    assert held["legal_facts"]["number"] in restored["void_numbers"], restored
-    assert _unconfirmed(await post(real_client, copy, f"/docs/{doc_id}/finalize"))
-    assert await _sent_by(real_engine, copy["company_id"]) == 0
+    facts = restored.get("legal_facts") or {}
+    assert restored["status"] == "draft" and "operation" not in facts, restored
+    assert (facts.get("number"), facts.get("authority")) == (accepted["number"], accepted["authority"]), restored
+    assert accepted["number"] not in (restored.get("void_numbers") or []), restored
+    r = await post(real_client, copy, f"/docs/{doc_id}/finalize")  # the backup carries the period lock
+    assert r.json()["detail"]["message_key"] == "error.period_locked", r.text
+    assert await get(real_client, copy, doc_id) == restored
+    r = await real_client.post("/accounting/period-lock", headers=copy["headers"], json={"lock_date": None})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200 and not r.json().get("issuing"), r.text
+    posted = await get(real_client, copy, doc_id)
+    assert posted["status"] != "draft" and posted["ref_id"] == accepted["number"], posted
+    assert posted["legal_facts"] == {k: v for k, v in facts.items() if k != "posting_refused"}
+    assert not posted.get("void_numbers") and await _sent_by(real_engine, copy["company_id"]) == 0
+    assert (await post(real_client, copy, f"/docs/{doc_id}/finalize")).json().get("already_finalized")
     # The source company posts its own acceptance as before.
     r = await post(real_client, auth, f"/docs/{doc_id}/finalize")
     assert r.status_code == 200, r.text
