@@ -491,6 +491,31 @@ async def test_return_waits_for_the_answer_to_every_invoice_of_its_period(client
     await _run()
     document = await get(client, auth, doc_id)
     assert document["status"] != "draft" and document["ref_id"] in refused.text
-    assert "Wait for its answer" in refused.text
+    assert refused.json()["detail"]["message_key"] == "tax_return.err_in_flight"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    assert ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))["status"] == "filed"
+
+
+async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, session, zz_modules, data_dir,
+                                                                      _authority):
+    """An invoice the authority accepted while its day was locked is not in the books, so the
+    return of its period is refused naming it; once the lock is lifted and the invoice posted,
+    the return files."""
+    auth, _g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc, issue_date="2026-09-10")
+    await _issue(client, auth, doc_id)
+    await _lock(client, auth, "2026-09-30")
+    await _run()
+    document = await get(client, auth, doc_id)
+    assert document["status"] == "draft" and document["legal_facts"]["posting_refused"], document
+    path = "/tax-returns/2550Q/2026-Q3"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    refused = await post(client, auth, f"{path}/file", {"digest": prepared["digest"]})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["message_key"] == "tax_return.err_in_flight" and document["legal_facts"]["number"] in detail["params"]["refs"]
+    await _lock(client, auth, None)
+    assert (await post(client, auth, f"/docs/{doc_id}/finalize")).status_code == 200
+    assert (await get(client, auth, doc_id))["status"] != "draft"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
     assert ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))["status"] == "filed"

@@ -9628,7 +9628,7 @@
   "tax_return.err_reason": "Inserisci una motivazione da 1 a {limit} caratteri.",
   "tax_return.err_nothing_filed": "Non è stata presentata alcuna dichiarazione per questo periodo, quindi non c'è nulla da rettificare. Usa Segna come presentata per presentarla.",
   "tax_return.err_unanswered": "L'autorità fiscale non ha ancora risposto all'ultimo invio di questa dichiarazione. Attendi la risposta, poi rettifica. Se non arriva entro 24 ore, un amministratore può registrarla in Conformità fiscale > Operazioni.",
-  "tax_return.err_in_flight": "L'autorità fiscale non ha ancora risposto per queste fatture del periodo: {refs}. Attendi la risposta, poi riprova. Se non arriva entro 24 ore, un amministratore può registrarla in Conformità fiscale > Operazioni.",
+  "tax_return.err_in_flight": "Queste fatture del periodo sono state inviate all'autorità fiscale e non sono ancora contabilizzate: {refs}. Apri ciascuna per vedere a che punto è: attendi la risposta dell'autorità oppure, se è stata accettata, scegli «Finalizza» per contabilizzarla. Poi riprova.",
   "tax_return.err_marked": "La riga {line} di {ref} è già classificata o esclusa. Per modificarla, rimuovi prima il contrassegno, poi classificala o escludila di nuovo.",
   "tax_return.err_doc": "Celerp non ha trovato questo documento nell'azienda.",
   "tax_return.err_line": "La riga {line} di {ref} non è una riga non classificata di questa dichiarazione.",

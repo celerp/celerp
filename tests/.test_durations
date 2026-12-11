@@ -33458,5 +33458,6 @@
     "tests/test_l10n_c_outcome_grid.py::test_return_waits_for_the_answer_to_every_invoice_of_its_period": 0.897355830995366,
     "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[-0.02-108.90-10.00-18.90]": 0.2093169679865241,
     "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[-0.02-121.00-0.00-21.00]": 0.2786325141787529,
-    "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[0.03-121.05-0.00-21.00]": 0.30436895322054625
+    "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[0.03-121.05-0.00-21.00]": 0.30436895322054625,
+    "tests/test_l10n_c_outcome_grid.py::test_return_waits_for_an_accepted_invoice_the_books_refused": 1.5399518797639757
 }

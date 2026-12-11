@@ -226,9 +226,10 @@ def _issued(doc: dict) -> bool:
 
 
 def _in_flight(doc: dict, ret: Return) -> bool:
-    """Whether a governed document is with the tax authority, unanswered, on a tax day of the
-    period: its taxes join the period's when the authority accepts it."""
-    if not (doc.get("legal_facts") or {}).get("issuing"):
+    """Whether a governed document was sent to the tax authority on a tax day of the period and
+    is not in the books: the authority has not answered it, or accepted it and its posting was
+    refused. Its taxes join the period's once it posts."""
+    if not doc.get("legal_facts") or doc.get("finalized"):
         return False
     day = tax_day({**doc, **(doc.get("statutory_issue") or {})}, ret.settings.get("timezone")).isoformat()
     return ret.start <= day <= ret.end
@@ -280,7 +281,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     for doc_id, doc in docs.items():
         record, issued = records.pop(doc_id, None), _issued(doc)
         if _in_flight(doc, ret):
-            in_flight.append(str((doc.get("statutory_issue") or {}).get("ref_id") or doc.get("ref_id") or doc_id))
+            in_flight.append(str(doc["legal_facts"].get("number") or doc.get("ref_id") or doc_id))
         if not issued and record is None:
             continue
         accrual, share = Decimal(0), Decimal(0)
@@ -646,8 +647,8 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 
 def _refuse_unfileable(ret: Return, figures: dict) -> None:
-    """409 while the figures cannot be filed: an invoice of the period the tax authority has not
-    answered (the figures leave it out and the filing would lock its day), a line left
+    """409 while the figures cannot be filed: an invoice of the period sent to the tax authority
+    and not in the books (the figures leave it out and the filing would lock its day), a line left
     unclassified, or boxes that do not add up to the tax accounts (_unreconciled), naming each
     record whose tax reaches no box and its way out."""
     if figures["in_flight"]:

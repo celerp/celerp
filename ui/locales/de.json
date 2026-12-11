@@ -9628,7 +9628,7 @@
   "tax_return.err_reason": "Geben Sie eine Begründung mit 1 bis {limit} Zeichen ein.",
   "tax_return.err_nothing_filed": "Für diesen Zeitraum wurde nichts eingereicht; es gibt daher nichts zu berichtigen. Verwenden Sie Als eingereicht markieren, um sie einzureichen.",
   "tax_return.err_unanswered": "Die Steuerbehörde hat die letzte Übermittlung dieser Steuererklärung noch nicht beantwortet. Warten Sie auf die Antwort und berichtigen Sie dann. Kommt innerhalb von 24 Stunden keine Antwort, kann ein Administrator sie unter „Steuerrechtliche Compliance > Vorgänge“ erfassen.",
-  "tax_return.err_in_flight": "Die Steuerbehörde hat diese Rechnungen des Zeitraums noch nicht beantwortet: {refs}. Warten Sie auf die Antwort und versuchen Sie es dann erneut. Kommt innerhalb von 24 Stunden keine Antwort, kann ein Administrator sie unter „Steuerrechtliche Compliance > Vorgänge“ erfassen.",
+  "tax_return.err_in_flight": "Diese Rechnungen des Zeitraums wurden an die Steuerbehörde gesendet und sind noch nicht verbucht: {refs}. Öffnen Sie jede Rechnung, um ihren Stand zu sehen: Warten Sie auf die Antwort der Behörde oder wählen Sie bei einer akzeptierten Rechnung „Abschließen“, um sie zu buchen. Versuchen Sie es dann erneut.",
   "tax_return.err_marked": "Position {line} in {ref} ist bereits klassifiziert oder ausgeschlossen. Um das zu ändern, heben Sie zuerst die Markierung auf und klassifizieren Sie die Position dann erneut oder schließen Sie sie aus.",
   "tax_return.err_doc": "Celerp konnte dieses Dokument in diesem Unternehmen nicht finden.",
   "tax_return.err_line": "Position {line} in {ref} ist keine unklassifizierte Position dieser Steuererklärung.",
