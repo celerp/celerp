@@ -15,8 +15,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
+from fastapi import HTTPException
+
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
-from celerp.services.money import round_money
+from celerp.services.money import round_money, to_decimal, to_stored_float, money_total
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
 
 # Words banks print around the counterparty, in every locale a statement arrives in.
@@ -91,16 +93,18 @@ def counterparty_key(description: str, reference: str | None, amount: Decimal,
 def _money(value, currency: str) -> Decimal | None:
     if value is None or value == "":
         return None
-    from celerp_accounting.statement_lines import MONEY_LIMIT
     try:
-        amount = Decimal(str(value))
-        # NaN and infinity parse as Decimals but are no amount: unread, never compared or rounded.
-        if not amount.is_finite():
+        # A figure is read by money's one reader in its tolerant mode (money.to_decimal): "12_50", "1e3", NaN,
+        # infinity and any amount the books cannot store (money.to_stored_float refuses them)
+        # are no amount: unread, never compared.
+        figure = to_decimal(value, tolerant=True)
+        if figure is None:
             return None
-        amount = round_money(amount, currency)
-    except (InvalidOperation, ValueError):
+        amount = round_money(figure, currency)
+        to_stored_float(amount)
+        return amount
+    except (InvalidOperation, ValueError, HTTPException):
         return None
-    return amount if abs(amount) < MONEY_LIMIT else None
 
 
 def block_refusal(code: str, /, **params) -> dict:
@@ -139,7 +143,7 @@ def _tie(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal
             running = balance
     if opening is None or closing is None:
         return None, None
-    return opening + sum(amounts, Decimal(0)) == closing, None
+    return opening + money_total(amounts) == closing, None
 
 
 def _external_id(line: dict) -> str | None:

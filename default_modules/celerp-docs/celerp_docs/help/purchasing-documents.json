@@ -6,19 +6,19 @@
   "routes": ["/docs?type=purchase_order", "/docs?type=bill", "/docs?type=debit_note", "/docs?type=consignment_in"],
   "permission": "view_documents",
   "order": 2,
-  "checked": "93f485b517e22fe9ea0f3d71e46c0f0b2c7a3fde287730d5ad285341c72b3ef0",
+  "checked": "49257596940d04531da556b12e7684eb4d4ff77d16da8db9b8fe9086ce478a6c",
   "steps": [
     {
       "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type.",
       "labels": {"po": "nav.purchase_orders", "bill": "nav.vendor_bills", "scn": "nav.supplier_credit_notes", "ci": "nav.consignment_in"},
-      "image": null,
-      "capture": {"route": "/docs?type=purchase_order", "selector": "main", "actions": []}
+      "image": "img/purchasing-documents-1.webp",
+      "capture": {"route": "/docs?type=purchase_order", "selector": "main", "actions": [], "evidence": ["{po}"]}
     },
     {
       "text": "You can also ask the assistant to create a purchase order or bill, receive a purchase order, record a payment or convert one document into another. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/docs?type=purchase_order", "selector": "main", "actions": []}
+      "image": "img/purchasing-documents-2.webp",
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "Create a purchase order for 20 mugs"}], "evidence": ["#ai-query-input"]}
     }
   ],
   "related": ["docs.sales-documents", "docs.received", "docs.settings"]

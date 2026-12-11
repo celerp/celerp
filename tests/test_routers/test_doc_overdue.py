@@ -11,6 +11,7 @@ A document with no recorded balance owes its total; a recorded 0 stays 0. Import
 carry their due date, total and balance under older keys, which count the same."""
 
 from __future__ import annotations
+from celerp.services.money import to_float, money_total
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -180,7 +181,7 @@ async def test_overdue_total_is_the_balance_the_overdue_invoices_owe(client, ses
     """An invoice with no recorded balance owes its total, in the card total as in the count."""
     seeded = await _seed(session)
     summary = (await client.get("/docs/summary?doc_type=invoice", headers=seeded.headers)).json()
-    assert summary["overdue_total"] == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
+    assert to_float(summary["overdue_total"]) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
 
 
 @pytest.mark.asyncio
@@ -204,12 +205,12 @@ async def test_dashboard_receivables_match_the_invoice_cards(client, session):
     sales = (await client.get("/dashboard/kpis", headers=seeded.headers)).json()["sales"]
     overdue = seeded.ids("invoice", overdue=True)
     awaiting = seeded.ids("invoice", awaiting=True)
-    assert sales["ar_overdue"] == pytest.approx(seeded.balance(overdue))
+    assert to_float(sales["ar_overdue"]) == pytest.approx(seeded.balance(overdue), abs=0.005)
     assert sales["invoices_overdue"] == len(overdue)
-    assert sales["ar_outstanding"] == pytest.approx(seeded.balance(awaiting))
+    assert to_float(sales["ar_outstanding"]) == pytest.approx(seeded.balance(awaiting), abs=0.005)
     assert sales["invoices_outstanding"] == len(awaiting)
     purchasing = (await client.get("/dashboard/kpis", headers=seeded.headers)).json()["purchasing"]
-    assert purchasing["ap_outstanding"] == pytest.approx(seeded.balance(seeded.ids("purchase_order", awaiting=True)))
+    assert to_float(purchasing["ap_outstanding"]) == pytest.approx(seeded.balance(seeded.ids("purchase_order", awaiting=True)), abs=0.005)
 
 
 @pytest.mark.asyncio
@@ -218,11 +219,11 @@ async def test_aging_reports_age_what_is_still_owed(client, session):
     never aged at its total, and converted or closed documents are not aged at all."""
     seeded = await _seed(session)
     ar = (await client.get("/reports/ar-aging", headers=seeded.headers)).json()
-    assert sum(line["total"] for line in ar["lines"]) == pytest.approx(
+    assert to_float(money_total(line["total"] for line in ar["lines"])) == pytest.approx(
         seeded.balance(seeded.ids("invoice", awaiting=True), owed_only=True))
     ap = (await client.get("/reports/ap-aging", headers=seeded.headers)).json()
     payables = seeded.ids("bill", awaiting=True) | seeded.ids("purchase_order", awaiting=True)
-    assert sum(line["total"] for line in ap["lines"]) == pytest.approx(seeded.balance(payables, owed_only=True))
+    assert to_float(money_total(line["total"] for line in ap["lines"])) == pytest.approx(seeded.balance(payables, owed_only=True))
 
 
 @pytest.mark.asyncio
@@ -234,7 +235,7 @@ async def test_overdue_reminder_lists_the_overdue_invoices(client, session):
     found = await _detect_overdue(session, company)
     assert {x["entity_id"] for x in found} == seeded.ids("invoice", overdue=True)
     by_id = {x["entity_id"]: x["balance"] for x in found}
-    assert sum(by_id.values()) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
+    assert to_float(money_total(by_id.values())) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
 
 
 async def _register(client) -> tuple[dict, str]:

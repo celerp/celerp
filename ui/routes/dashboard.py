@@ -27,6 +27,8 @@ from ui.routes.migrations import COMPANY as _MIGRATE
 from ui.routes.setup import has_business_type
 from urllib.parse import urlencode as _urlencode
 from ui.components.encode import js_value, raw_html, safe_url
+from decimal import Decimal
+from celerp.services.money import to_decimal, to_float
 
 # The invoice lists the receivables cards open: what is overdue, and what still awaits payment.
 _AR_OVERDUE_HREF = "/docs?type=invoice&overdue_only=1"
@@ -596,8 +598,8 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     crm_data = kpis.get("crm", {})
     mfg = kpis.get("manufacturing", {})
 
-    cost_total = float(inv.get("total_value_cost", valuation.get("cost_total", 0)) or 0)
-    retail_total = float(inv.get("total_value_retail", valuation.get("retail_total", 0)) or 0)
+    cost_total = to_decimal(inv.get("total_value_cost", valuation.get("cost_total", 0)))
+    retail_total = to_decimal(inv.get("total_value_retail", valuation.get("retail_total", 0)))
     active_items = int(inv.get("total_items", valuation.get("active_item_count", valuation.get("item_count", 0))) or 0)
     total_items = int(valuation.get("item_count", active_items) or 0)
     items_expiring = int(inv.get("items_expiring_30d", 0) or 0)
@@ -605,27 +607,28 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     items_reserved = int(inv.get("items_reserved", 0) or 0)
     low_stock = int(inv.get("low_stock_items", 0) or 0)
 
-    memo_balance = float(inv.get("memo_out_value", 0) or 0)
+    memo_balance = to_decimal(inv.get("memo_out_value", 0))
     memo_count = int(items_on_memo)
 
-    ar_outstanding = float(sales.get("ar_outstanding", doc_summary.get("ar_outstanding", 0)) or 0)
-    ar_overdue = float(sales.get("ar_overdue", 0) or 0)
+    ar_outstanding = to_decimal(sales.get("ar_outstanding", doc_summary.get("ar_outstanding", 0)))
+    ar_overdue = to_decimal(sales.get("ar_overdue", 0))
     invoices_outstanding = int(sales.get("invoices_outstanding", 0) or 0)
     invoices_overdue = int(sales.get("invoices_overdue", 0) or 0)
-    revenue_mtd = float(sales.get("revenue_mtd", 0) or 0)
-    revenue_ytd = float(sales.get("revenue_ytd", 0) or 0)
+    revenue_mtd = to_decimal(sales.get("revenue_mtd", 0))
+    revenue_ytd = to_decimal(sales.get("revenue_ytd", 0))
 
     pending_pos = int(purch.get("pending_pos", purchasing.get("pending_pos", 0)) or 0)
-    ap_outstanding = float(purch.get("ap_outstanding", purchasing.get("ap_outstanding", 0)) or 0)
+    ap_outstanding = to_decimal(purch.get("ap_outstanding", purchasing.get("ap_outstanding", 0)))
 
     total_contacts = int(crm_data.get("total_contacts", 0) or 0)
     active_deals = int(crm_data.get("active_deals", 0) or 0)
     deals_won_mtd = int(crm_data.get("deals_won_mtd", 0) or 0)
-    deal_value_pipeline = float(crm_data.get("deal_value_pipeline", 0) or 0)
+    deal_value_pipeline = to_decimal(crm_data.get("deal_value_pipeline", 0))
 
     subscriptions_active = int(kpis.get("subscriptions", {}).get("active_count", 0) or 0)
 
-    margin_pct = f"{((retail_total - cost_total) / retail_total * 100):.1f}%" if retail_total > 0 else t("dashboard.na")
+    margin_percent = (retail_total - cost_total) / retail_total * 100 if retail_total > 0 else None
+    margin_pct = t("dashboard.na") if margin_percent is None else f"{margin_percent:.1f}%"
 
     return {
         # value functions
@@ -678,7 +681,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
         "open_orders_sub":          t("dashboard.sub.open_orders", n=pending_pos),
         "action_needed_sub":        t("dashboard.sub.action_needed"),
         "vendor_invoices_sub":      t("dashboard.sub.vendor_invoices", n=pending_pos),
-        "memo_exposure_high":       memo_balance > retail_total * 0.4 if retail_total > 0 else False,
+        "memo_exposure_high":       memo_balance > retail_total * Decimal("0.4") if retail_total > 0 else False,
         # alert functions (bool values keyed by fn name)
         "ar_positive":          ar_outstanding > 0,
         "ar_overdue_positive":  ar_overdue > 0,
@@ -1140,7 +1143,7 @@ def _secondary_kpi_grid(cfg: dict, values: dict, role: str = "owner", settings: 
 # Charts
 # ---------------------------------------------------------------------------
 
-_CHARTJS_CDN = "https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"
+_CHARTJS = "/static/vendor/chartjs/chart.umd.min.js"
 
 
 _MONTH_ABBR = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1182,16 +1185,16 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
 
     # Revenue trend (full-width line chart) — shown whenever there is any invoiced revenue.
     revenue_trend = revenue_trend or []
-    rev_has_data = any(float(p.get("total", 0) or 0) > 0 for p in revenue_trend)
+    rev_has_data = any(to_float(p.get("total", 0) or 0) > 0 for p in revenue_trend)
     rev_labels = [_MONTH_ABBR[int(p["month"][5:7])] for p in revenue_trend] if rev_has_data else []
-    rev_data = [float(p.get("total", 0) or 0) for p in revenue_trend] if rev_has_data else []
+    rev_data = [to_float(p.get("total", 0) or 0) for p in revenue_trend] if rev_has_data else []
     cur_sym = _CUR_SYMBOLS.get((currency or "USD").upper(), "")
 
     # Open credits are negative, so a bucket can net below zero: any non-zero bucket is data.
     buckets = (ar_aging or {}).get("buckets", {})
-    ar_has_data = any(float(v or 0) != 0 for v in buckets.values())
+    ar_has_data = any(to_float(v or 0) != 0 for v in buckets.values())
     ar_labels = [t("reports.aging_current") if k == "current" else k for k in buckets] if ar_has_data else []
-    ar_data = [float(v) for v in buckets.values()] if ar_has_data else []
+    ar_data = [to_float(v) for v in buckets.values()] if ar_has_data else []
 
     # Category keys are schema slugs; chart them under the inventory tabs' display names.
     names = category_names or {}
@@ -1318,7 +1321,7 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
         H2(t("page.charts"), cls="section-title"),
         revenue_card,
         Div(*chart_cards, cls="charts-grid"),
-        Script(src=_CHARTJS_CDN),
+        Script(src=_CHARTJS),
         Script(chart_init, data_cfg=chart_cfg),
         cls="charts-section",
     )

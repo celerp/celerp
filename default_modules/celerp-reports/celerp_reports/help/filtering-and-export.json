@@ -6,19 +6,19 @@
   "routes": ["/reports/ar-aging"],
   "permission": "view_financial_reports",
   "order": 2,
-  "checked": "9b9940db9b5f10a6dce7cbff7e7488334f51662ac07499507f0899f0d601e6af",
+  "checked": "cc407bbc18ff9899ade955b8ee0d7201edb5cc04e46b37ec14c389616bec265a",
   "steps": [
     {
       "text": "On an aging report, choose a preset such as {month}. For a custom period, enter the start and end dates and choose {apply}.",
       "labels": {"month": "filter.this_month", "apply": "btn.apply"},
-      "image": null,
-      "capture": {"route": "/reports/ar-aging", "selector": ".date-filter-bar", "actions": []}
+      "image": "img/filtering-and-export-1.webp",
+      "capture": {"route": "/reports/ar-aging", "selector": "main .date-filter-bar", "actions": [], "evidence": ["{month}"]}
     },
     {
       "text": "You can also ask the assistant for a report over any period, such as what customers owed at the end of last month.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/reports/ar-aging", "selector": "main", "actions": []}
+      "image": "img/filtering-and-export-2.webp",
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "What did customers owe at the end of last month?"}], "evidence": ["#ai-query-input"]}
     }
   ],
   "related": ["reports.operational-reports", "accounting.financial-reports"]

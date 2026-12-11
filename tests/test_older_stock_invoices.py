@@ -24,6 +24,7 @@ from sqlalchemy import select
 
 from celerp.models.projections import Projection
 from celerp.services.auto_je import recognized_unshipped
+from celerp.services.money import money_text, to_decimal
 from stock_books import assert_settled
 from test_cost_restatement import _set_cost
 from test_mfg_outstanding_demand import _credit
@@ -194,11 +195,11 @@ async def test_cost_invoices_recognized_on_unplaced_stock_keeps_the_placement_un
     assert (placement["provisional"], placement["classification"]) == (150.0, "provisional")
     assert view["reconciliation"]["state"] == "review"
     assert view["reconciliation"]["open"] == [
-        {"placement": record["placement"], "account": record["account"], "kind": "provisional", "amount": 150.0}]
+        {"placement": record["placement"], "account": record["account"], "kind": "provisional", "amount": "150.00"}]
 
     await _ship(client, auth, inv, lots[0], received)
     gaps = [f for f in await _off_books(session, auth) if f["kind"] == "stock_gap"]
     rec = (await _reconciliation(client, auth))["reconciliation"]
-    assert rec["open"] == [{"account": f["account"], "kind": "stock_gap", "amount": round(f["books"] - f["stock"], 2),
+    assert rec["open"] == [{"account": f["account"], "kind": "stock_gap", "amount": money_text(to_decimal(f["books"]) - to_decimal(f["stock"]), "USD"),
                             "books": f["books"], "stock": f["stock"]} for f in gaps]
     assert rec["state"] == ("review" if gaps else "reconciled")

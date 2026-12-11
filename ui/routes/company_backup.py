@@ -45,6 +45,7 @@ from cryptography.exceptions import InvalidTag
 
 from celerp.services.company_handoff_links import parse_handoff_link
 from celerp.services.company_handoff_transfer import HandoffDownloadError, download_company_handoff
+from celerp.services.money import money_total
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -1031,8 +1032,8 @@ async def _key_balances(token: str, currency: str | None) -> FT | str:
     rows = []
     for label, read, figure in (
         ("company_backup.tb_total_debits", api.get_trial_balance, lambda body: body["total_debit"]),
-        ("company_backup.owed_to_you", api.get_ar_aging, lambda body: sum(body["buckets"].values())),
-        ("company_backup.you_owe", api.get_ap_aging, lambda body: sum(body["buckets"].values())),
+        ("company_backup.owed_to_you", api.get_ar_aging, lambda body: money_total(body["buckets"].values())),
+        ("company_backup.you_owe", api.get_ap_aging, lambda body: money_total(body["buckets"].values())),
     ):
         try:
             rows.append(Tr(Td(t(label)), Td(fmt_money(figure(await read(token)), currency), cls="cell--number")))

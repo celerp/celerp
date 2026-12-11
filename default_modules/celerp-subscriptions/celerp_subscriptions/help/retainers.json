@@ -13,18 +13,21 @@
   ],
   "permission": "view_subscriptions",
   "order": 3,
-  "checked": "cb84a74ab2dc0127e5ab51caca04f82a913decda1eaa7f7382afe642bd911063",
+  "checked": "8f4e251f2addf5f1f814bc6e757dff941bd48a30afe9c5327a04c65d441ad542",
   "steps": [
     {
       "text": "Open {nav} from the sidebar to see every retainer and its status.",
       "labels": {
         "nav": "nav.retainers"
       },
-      "image": null,
+      "image": "img/retainers-1.webp",
       "capture": {
         "route": "/retainers",
         "selector": "main",
-        "actions": []
+        "actions": [],
+        "evidence": [
+          "{nav}"
+        ]
       }
     },
     {
@@ -32,11 +35,14 @@
       "labels": {
         "new": "page.new_retainer"
       },
-      "image": null,
+      "image": "img/retainers-2.webp",
       "capture": {
         "route": "/retainers",
         "selector": "main",
-        "actions": []
+        "actions": [],
+        "evidence": [
+          "{new}"
+        ]
       }
     },
     {
@@ -45,25 +51,40 @@
         "gen": "btn.generate_all_due",
         "submit": "btn.generate_due"
       },
-      "image": null,
+      "image": "img/retainers-3.webp",
       "capture": {
         "route": "/retainers",
-        "selector": "#sub-due-panel",
+        "selector": "main",
         "actions": [
           {
-            "click": "button[hx-get^='/subscriptions/due?']"
+            "click": "main button:has-text('Generate')"
+          },
+          {
+            "wait": "#sub-due-panel .settings-card, #sub-due-panel table"
           }
+        ],
+        "evidence": [
+          "{gen}",
+          "#sub-due-panel .settings-card, #sub-due-panel table"
         ]
       }
     },
     {
       "text": "You can also ask the assistant to generate the retainer invoices that are due, bill one early or skip a period. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
+      "image": "img/retainers-4.webp",
       "capture": {
-        "route": "/retainers",
-        "selector": "main",
-        "actions": []
+        "route": "/ai",
+        "selector": "#ai-chat-form",
+        "actions": [
+          {
+            "fill": "#ai-query-input",
+            "value": "Generate the retainer invoices that are due"
+          }
+        ],
+        "evidence": [
+          "#ai-query-input"
+        ]
       }
     }
   ],

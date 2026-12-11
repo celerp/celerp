@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from typing import Callable
 from urllib.parse import urlencode
 
@@ -22,6 +22,7 @@ from ui.components.shell import page_header
 from ui.components.table import EMPTY, breadcrumbs, empty_mark, empty_state_cta
 from ui.i18n import t
 
+from celerp_fixed_assets.reports import COST_COLUMNS, DISPOSAL_MONEY
 from celerp_fixed_assets.ui_routes import (
     _chosen_regimes,
     _context,
@@ -40,6 +41,7 @@ from celerp_fixed_assets.ui_routes import (
     _token,
 )
 from ui.components.encode import safe_url
+from celerp.services.money import money_display, to_decimal
 
 _BASE = "/fixed-assets/reports"
 
@@ -55,8 +57,7 @@ def _asset_link(row: dict, key: str = "id") -> FT:
 # ── The schedule ─────────────────────────────────────────────────────────────
 
 _SCHEDULE = (
-    ("fixed_assets.cost", ("cost_opening", "additions", "improvements", "transfers", "revaluation", "disposals",
-                           "cost_closing")),
+    ("fixed_assets.cost", COST_COLUMNS),
     ("fixed_assets.accumulated_depreciation", ("depreciation_opening", "depreciation_charge",
                                                "depreciation_disposals", "depreciation_other",
                                                "depreciation_closing", "planned_not_posted")),
@@ -182,36 +183,33 @@ def _depreciation_rows(report: dict, currency: str) -> list[list]:
 
 # ── Disposals ────────────────────────────────────────────────────────────────
 
-_DISPOSAL_MONEY = ("proceeds", "credited", "carrying_amount", "gain_or_loss")
-
-
 def _disposals_body(report: dict, currency: str) -> list[FT]:
     if not report["items"]:
         return [empty_state_cta(t("fixed_assets.disposals_empty"))]
     head = [Th(t("fixed_assets.date")), Th(t("fixed_assets.asset")), Th(t("fixed_assets.reason")),
-            *[_money_th(t(f"fixed_assets.col.{k}")) for k in _DISPOSAL_MONEY], Th(t("fixed_assets.invoice")),
+            *[_money_th(t(f"fixed_assets.col.{k}")) for k in DISPOSAL_MONEY], Th(t("fixed_assets.invoice")),
             Th(t("fixed_assets.credit_notes")), Th(t("fixed_assets.journal"))]
     rows = [Tr(Td(r["date"]), Td(A(r.get("number") or EMPTY, href=f"/fixed-assets/assets/{r['asset_id']}"), " ",
                                  _text(r.get("name"))),
                Td(t(f"fixed_assets.disposal_reason.{r['reason']}") if r.get("reason") else EMPTY),
-               *[_money_td(r[k], currency) for k in _DISPOSAL_MONEY],
+               *[_money_td(r[k], currency) for k in DISPOSAL_MONEY],
                Td(A(r["invoice_number"], href=_doc_href(r["invoice_id"])) if r.get("invoice_id") else EMPTY),
                Td(*[A(c["number"], href=_doc_href(c["id"]), cls="mr-sm") for c in r["credit_notes"]] or [EMPTY]),
                Td(A(t("fixed_assets.open"), href=f"/accounting?{urlencode({'q': r['journal_id']})}")
                   if r.get("journal_id") else EMPTY))
             for r in report["items"]]
     rows.append(Tr(Td(Strong(t("fixed_assets.total"))), Td(""), Td(""),
-                   *[_money_td(report["totals"][k], currency) for k in _DISPOSAL_MONEY], Td(""), Td(""), Td("")))
+                   *[_money_td(report["totals"][k], currency) for k in DISPOSAL_MONEY], Td(""), Td(""), Td("")))
     return [_table(head, rows)]
 
 
 def _disposals_rows(report: dict, currency: str) -> list[list]:
     out = [[t("fixed_assets.date"), t("fixed_assets.number"), t("fixed_assets.asset"), t("fixed_assets.reason"),
-            *[t(f"fixed_assets.col.{k}") for k in _DISPOSAL_MONEY], t("fixed_assets.invoice"),
+            *[t(f"fixed_assets.col.{k}") for k in DISPOSAL_MONEY], t("fixed_assets.invoice"),
             t("fixed_assets.credit_notes"), t("fixed_assets.journal")]]
     out += [[r["date"], r.get("number") or "", r.get("name") or "",
              t(f"fixed_assets.disposal_reason.{r['reason']}") if r.get("reason") else "",
-             *[csv_amount(r[k], currency) for k in _DISPOSAL_MONEY], r.get("invoice_number") or "",
+             *[csv_amount(r[k], currency) for k in DISPOSAL_MONEY], r.get("invoice_number") or "",
              "; ".join(c["number"] for c in r["credit_notes"]), r.get("journal_id") or ""] for r in report["items"]]
     return out
 
@@ -309,7 +307,7 @@ def _book_tax_rows(report: dict | None, currency: str) -> list[list]:
 
 def _numeric(value) -> bool:
     try:
-        Decimal(str(value))
+        to_decimal(value)
     except (InvalidOperation, ValueError):
         return False
     return value not in (None, "")
@@ -322,7 +320,7 @@ def _statutory_body(report: dict, currency: str) -> list[FT]:
     numeric = [all(_numeric(row[i]) for row in report["rows"] if row[i] is not None)
                for i in range(len(report["columns"]))]
     head = [_money_th(c) if numeric[i] else Th(c) for i, c in enumerate(report["columns"])]
-    rows = [Tr(*[Td(EMPTY if v is None else f"{Decimal(str(v)):,}" if numeric[i] else v,
+    rows = [Tr(*[Td(EMPTY if v is None else money_display(v, currency) if numeric[i] else v,
                     cls="cell--number" if numeric[i] else None)
                  for i, v in enumerate(row)]) for row in report["rows"]]
     return [*_read_only(report), H3(report["label"]),

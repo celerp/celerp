@@ -27,7 +27,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -58,6 +58,7 @@ from ui.routes.auth import auth_header, finish_sign_in
 from ui.routes.setup import browser_timezone_field, company_choice_script, setup_timezone
 from ui.streaming import ClosingStreamingResponse
 from ui.components.encode import html_response, safe_url
+from celerp.services.money import to_decimal
 
 SCAN_COOKIE = "celerp_migration_scan"
 SCAN_TTL_SECONDS = 3600
@@ -737,7 +738,7 @@ def _files_cell(row: dict) -> FT:
 def _requests_table(mode: WizardMode, rows: list[dict], names: dict[str, str]) -> FT:
     """The requests sent, newest first, each with the files that arrived."""
     if not rows:
-        return P(t("migration.export_requests_empty"), cls="form-hint")
+        return P(t("migration.export_requests_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True)
     return Div(
         H4(t("migration.export_requests_waiting")),
@@ -800,7 +801,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Button(t("migration.export_request_send"), type="submit", cls="btn btn--secondary btn--full"),
         id="export-request-form", hx_post=f"{mode.base}/requests", hx_target="#export-requests",
         hx_swap="outerHTML", method="post", action=safe_url(f"{mode.base}/requests"), cls="auth-form",
-    ) if asked else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
+    ) if asked else P(sources_error or t("migration.export_requests_no_source"), cls="empty-state")
     return html_response(Div(
         H3(t("migration.export_requests_title")),
         P(t("migration.export_requests_hint"), cls="form-hint"),
@@ -885,7 +886,7 @@ _MOVE_OPEN = ("uploading", "received", "in_progress")
 def _moves_table(mode: WizardMode, rows: list[dict], names: dict[str, str]) -> FT:
     """The move requests sent, newest first, each with its status and the team's note."""
     if not rows:
-        return P(t("migration.move_requests_empty"), cls="form-hint")
+        return P(t("migration.move_requests_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True)
 
     def withdraw(row: dict) -> FT:
@@ -1018,7 +1019,7 @@ _FILE_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 def _several_table(mode: WizardMode, rows: list[dict]) -> FT:
     """Each file uploaded, newest first, with its step and what to do next."""
     if not rows:
-        return P(t("migration.several_empty"), cls="form-hint")
+        return P(t("migration.several_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("uploaded_at") or ""), reverse=True)
 
     def step(row: dict) -> FT:
@@ -1215,7 +1216,7 @@ def _summary(scan: dict) -> FT:
 def _coverage_table(scan: dict) -> FT:
     rows = scan.get("coverage") or []
     if not rows:
-        return P(t("migration.no_records"), cls="form-hint")
+        return P(t("migration.no_records"), cls="empty-state")
     return wizard_table(
         Thead(Tr(Th(t("migration.record_type")), Th(t("migration.count"), cls="cell--number"),
                  Th(t("migration.outcome")), Th(t("migration.note")))),
@@ -1376,10 +1377,9 @@ async def _save_decisions(request: Request, mode: WizardMode):
     scan = entry["scan"]
     saved = _decisions(scan)
     step = "mapping" if form.get("step") == "mapping" else "coverage"
-    mappings = saved.get("mappings") or {
-        q["key"]: q.get("suggested") for q in scan.get("questions") or [] if q.get("suggested")
-    }
-    mappings = {**mappings, **{
+    # Only answers the person submitted count: the mapping page preselects a suggestion, the coverage
+    # step answers nothing.
+    mappings = {**(saved.get("mappings") or {}), **{
         key[len("mapping__"):]: str(value) for key, value in form.multi_items() if key.startswith("mapping__")
     }}
     decisions = {
@@ -1400,6 +1400,12 @@ async def _save_decisions(request: Request, mode: WizardMode):
         return render(request, mode, entry, error=str(e.detail))
     if step == "coverage" and new_scan.get("questions"):
         return RedirectResponse(f"{mode.base}/mapping", status_code=303)
+    # An answer the others depend on (the books' currency, the company) can open new questions:
+    # they are asked here, before the review.
+    answered = _decisions(new_scan).get("mappings") or {}
+    if missing := {q["key"]: t("migration.err_answer_missing", question=q.get("label", ""))
+                   for q in new_scan.get("questions") or [] if q["key"] not in answered}:
+        return _mapping_page(request, mode, {**entry, "scan": new_scan}, errors=missing)
     return RedirectResponse(f"{mode.base}/review", status_code=303)
 
 
@@ -1901,7 +1907,7 @@ def _figure(row: dict, column: str) -> str:
     from celerp.importers.schema import COUNTED_MEASURES
 
     try:
-        value = Decimal(str(row.get(column)))
+        value = to_decimal(row.get(column))
     except (InvalidOperation, ValueError):
         return EMPTY
     if not value.is_finite():

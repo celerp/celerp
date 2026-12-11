@@ -81,12 +81,13 @@ _STATUS_CSS = {
 
 # Billing actions carry the operation key as the request key, so a repeated click bills once.
 _BILLING_ACTIONS = ("generate-due", "bill-early")
-# The schedule fields the detail page edits, each with how its submitted text is read.
-_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": int, "billing_timing": str,
+# The schedule fields the detail page edits, each with how its submitted text is read (a count of
+# days or periods as a whole count, api.typed_count).
+_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": api.typed_count, "billing_timing": str,
                    "term_start": str, "term_end": str, "cancel_at_period_end": lambda v: v == "true",
-                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": int,
+                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": api.typed_count,
                    RECOGNIZE_FIELD: lambda v: v == "true", "kind": str, "beneficiary_contact_id": str,
-                   "grace_days": int}
+                   "grace_days": api.typed_count}
 # What a schedule value that does not read as its type is told.
 _FIELD_ERRORS = {"custom_interval_days": "subscriptions.err_custom_days",
                  "catchup_periods": "subscriptions.err_catchup_window",
@@ -723,7 +724,7 @@ def _list_banners(catch_up: list[dict], summary: dict) -> list:
 
 
 def _sub_amount(sub: dict) -> FT:
-    return Td(fmt_money(float(sub.get("total") or 0), sub.get("currency")), cls="cell--number")
+    return Td(fmt_money(sub.get("total") or 0, sub.get("currency")), cls="cell--number")
 
 
 def _period_text(p: dict) -> str:
@@ -1410,7 +1411,7 @@ def _not_converted(data: dict) -> list[FT]:
 
 def _definitions() -> FT:
     return Div(H3(t("subscriptions.definitions_heading")),
-               *[P(t(f"subscriptions.{k}"), cls="text-muted") for k in _DEFINITIONS])
+               *[P(t(f"subscriptions.{k}"), cls="text-muted") for k in _DEFINITIONS], id="sub-definitions")
 
 
 def _revenue_body(data: dict, *, filtered: bool) -> list[FT]:
@@ -1480,7 +1481,7 @@ def setup_routes(app) -> None:
         if not token:
             return ""
         try:
-            sub = await api.get_subscription(token, entity_id)
+            sub = await api.get_doc(token, entity_id)
             doc = await api.get_doc(token, doc_id)
             k = (sub.get("released_bills") or {}).get(doc_id)
             entry = ((sub.get("periods") or {}).get(str(k)) or {}) if k is not None else {}
@@ -1802,7 +1803,7 @@ def setup_routes(app) -> None:
                 draft = await _subscriber_draft(token, await request.form())
                 if isinstance(draft, str):
                     return _action_error(draft)
-            result = await api.create_subscription(token, {"doc_type": doc_type, "frequency": "monthly",
+            result = await api.create_doc(token, {"doc_type": doc_type, "frequency": "monthly",
                                                            **({"kind": kind} if kind else {}), **draft})
         except APIError as e:
             return _refused(e)
@@ -1819,7 +1820,7 @@ def setup_routes(app) -> None:
             return RedirectResponse("/login", status_code=302)
 
         try:
-            doc = await api.get_subscription(token, entity_id)
+            doc = await api.get_doc(token, entity_id)
         except APIError as exc:
             if exc.status == 404:
                 return RedirectResponse("/subscriptions", status_code=302)
@@ -2062,7 +2063,7 @@ def setup_routes(app) -> None:
 
         async def read() -> tuple[dict, str]:
             """The agreement as stored and every view of its schedule drawn from it."""
-            sub = await _with_collection(token, entity_id, await _with_member(token, await api.get_subscription(token, entity_id)))
+            sub = await _with_collection(token, entity_id, await _with_member(token, await api.get_doc(token, entity_id)))
             settings = (await api.get_company(token)).get("settings") or {}
             return sub, _stored_schedule_views(entity_id, sub, await api.get_subscription_periods(token, entity_id),
                                                _defers(settings, sub))

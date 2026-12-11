@@ -2196,6 +2196,40 @@ async def test_bill_receive_keeps_inherited_price_without_permission(client, ses
     assert parcel["retail_price"] == 10
 
 
+@pytest.mark.parametrize("door", ["split", "merge", "receive"])
+@pytest.mark.parametrize("role_h", ["admin_h", "operator_h"])
+async def test_a_price_past_what_the_books_store_in_a_split_merge_or_receipt_is_refused_in_moneys_words(
+        client, session, door, role_h):
+    """A price in a split child, a merge or a received item's attributes past money.MAX_AMOUNT is
+    refused naming the figure for every role, before any price permission is judged, and
+    nothing is written."""
+    ctx = await perm_setup(client, session)
+    h = ctx[role_h]
+    if door == "split":
+        item_id = await _splittable_item(client, ctx["admin_h"], ctx["location_id"], sku="SPL-CEIL")
+        r = await client.post(f"/items/{item_id}/split", headers=h, json={
+            "children": [{"sku": "SPL-CEIL.1", "quantity": 3, "attributes": {"retail_price": 5e15}}]})
+        written = [i for i in (await client.get("/items", params={"q": "SPL-CEIL.1"}, headers=ctx["admin_h"])).json()["items"]
+                   if i.get("sku") == "SPL-CEIL.1"]
+    elif door == "merge":
+        ids = [(await client.post("/items", headers=ctx["admin_h"], json={
+            "sku": sku, "name": sku, "quantity": 1, "status": "available", "location_id": ctx["location_id"],
+            "sell_by": "piece"})).json()["id"] for sku in ("MRG-CEIL-A", "MRG-CEIL-B")]
+        r = await merge_items(client, headers=h, json={
+            "source_entity_ids": ids, "target_sku_from": ids[0], "resolved_attributes": {"vip_price": "5000000000000000"}})
+        written = [i for i in ids if (await client.get(f"/items/{i}", headers=ctx["admin_h"])).json().get("status") != "available"]
+    else:
+        bill, template = await _finalized_bill(client, ctx, "RCV-CEIL")
+        r = await client.post(f"/docs/{bill}/receive", headers=h, json={
+            "location_id": ctx["location_id"],
+            "received_items": [{"item_id": template, "sku": "RCV-CEIL", "name": "RCV-CEIL", "quantity_received": 2,
+                                "cost_price": 5, "receive_as": "stock", "attributes": {"retail_price": 5e15}}]})
+        written = await _parcels(client, ctx, "RCV-CEIL", template)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "money.err_amount_too_large", r.text
+    assert written == []
+
+
 async def test_consignment_receive_cost_change_denied_without_permission(client, session):
     """A receipt cost that differs from the consignment line's unit cost is a price edit:
     refused whole for an operator without set_inventory_prices; no parcel is created."""

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
 
 from ui.components.icons import icon
 from fasthtml.common import *
@@ -30,8 +29,9 @@ from ui.i18n import reconcile_reason, refusal_text, t
 from ui.routes.reports import _company_today, _get_company
 from celerp.services.business_time import business_today
 from celerp.services.ledger_display import run_reference
-from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, output_skus
 from ui.components.encode import call, EVENT, html_response, safe_url, THIS
+from celerp.services.money import to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
 
 def _qty(value, unit: str | None) -> str:
     """Format a quantity with the product's sell unit, e.g. '2 Pieces'."""
-    n = f"{float(value or 0):g}"
+    n = f"{to_float(value or 0):g}"
     return f"{n} {unit}" if unit else n
 
 
@@ -186,10 +186,6 @@ def _status_badge(coverage: str) -> FT:
                 **({"title": t(help_key)} if help_key else {}))
 
 
-
-
-def _doc_href(doc_id: str, doc_type: str) -> str:
-    return f"/lists/{doc_id}" if doc_type == "list" else f"/docs/{doc_id}"
 
 
 def _demand_lines(rows: list[dict]) -> list[dict]:
@@ -218,7 +214,7 @@ def _demand_row(l: dict) -> FT:
     unit = l.get("unit")
     doc_type = l.get("doc_type") or ""
     doc_no = l.get("doc_number") or EMPTY
-    doc_cell = (A(doc_no, href=safe_url(_doc_href(l.get("doc_id"), doc_type)), cls="table-link")
+    doc_cell = (A(doc_no, href=safe_url(doc_href(l.get("doc_id"), doc_type)), cls="table-link")
                 if l.get("doc_id") else Span(doc_no))
     return Tr(
         # value carries the demand line (product + its document) so each makes a 1:1-linked work order.
@@ -239,7 +235,7 @@ def _demand_row(l: dict) -> FT:
 def _demand_table(lines: list[dict], kept_key: str = "") -> FT:
     if not lines:
         return Div(
-            P(t("manufacturing.demand_empty"), cls="hint"),
+            P(t("manufacturing.demand_empty"), cls="empty-state"),
             id="mfg-table",
         )
     return Table(
@@ -324,7 +320,7 @@ def _wc_cell(wc_id: str, field: str, value, *, align: str = "left") -> FT:
 
 
 def _num(value) -> str | None:
-    return f"{float(value):g}" if value not in (None, "") else None
+    return f"{to_float(value):g}" if value not in (None, "") else None
 
 
 def _wc_row(wc: dict, loc_names: dict) -> FT:
@@ -418,7 +414,7 @@ def _reconcile_panel(run_id: str, needs: dict, accounts: list[dict], *, key: str
         account_picker("account", accounts, value=account, aria_label=t("manufacturing.reconcile_account")),
         P(t("manufacturing.reconcile_account_hint"), cls="hint"),
         *[P(t("manufacturing.reconcile_room", account=code, room=room), cls="hint")
-          for code, room in (needs.get("rooms") or {}).items() if Decimal(room)],
+          for code, room in (needs.get("rooms") or {}).items() if to_decimal(room)],
         cls="form-field",
     ) if accounts else ""
     return Div(
@@ -681,7 +677,7 @@ def setup_routes(app):
         head = (P(t("manufacturing.make_list", items=", ".join(
             f"{p.get('sku') or p.get('item_id')} ({_qty(p.get('quantity', 0), p.get('unit'))})"
             for p in products)), cls="hint") if products
-            else P(t("manufacturing.no_shortfall_selection"), cls="hint"))
+            else P(t("manufacturing.no_shortfall_selection"), cls="empty-state"))
         return await base_shell(
             page_header(
                 t("manufacturing.component_requirements"),
@@ -749,7 +745,7 @@ def setup_routes(app):
         shown = _runs_for_status(orders, status)
         q = query.strip().lower()
         return [o for o in shown if not q or q in str(o.get("description", "")).lower()
-                or any(q in str(x.get("sku", "")).lower() for x in o.get("expected_outputs", []))]
+                or q in " ".join(output_skus(o)).lower()]
 
 
     def _runs_for_status(orders: list[dict], status: str) -> list[dict]:
@@ -867,13 +863,15 @@ def setup_routes(app):
         entered = dict(zip(form.getlist("item_id"), (str(v).strip() for v in form.getlist("value"))))
         account = str(form.get("account") or "")
         key = str(form.get("idempotency_key") or "")
-        components = []
-        for item_id, raw in entered.items():
-            try:
-                components.append({"item_id": item_id, "value": float(raw)})
-            except ValueError:
-                pass  # left out, so the refusal names it as having no value
         try:
+            components = []
+            for item_id, raw in entered.items():
+                try:
+                    components.append({"item_id": item_id, "value": api.typed_amount(raw)})
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
+                except ValueError:
+                    pass  # left out, so the refusal names it as having no value
             await api.reconcile_mfg_order(token, run_id, {"components": components, "account": account or None},
                                           idempotency_key=required_operation_key(form))
             return _reconcile_panel(run_id, {}, [], key=key, flash=t("manufacturing.reconcile_done"),
@@ -1047,20 +1045,23 @@ def setup_routes(app):
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         raw = str(form.get("value", "")).strip()
-        if field in ("labor_rate", "capacity", "hours_per_day"):
-            try:
-                value = float(raw) if raw else None
-            except ValueError:
-                value = None
-            # A working day of zero or less is not a day: store it unset so the
-            # board falls back to its default rather than estimating on nonsense.
-            if field == "hours_per_day" and value is not None and value <= 0:
-                value = None
-        else:
-            value = raw or None
-        if field == "name" and not value:
-            return await _wc_table_response(token)  # ignore a blank rename
         try:
+            if field in ("labor_rate", "capacity", "hours_per_day"):
+                try:  # every figure is read as typed (api.typed_amount); no number is refused, nothing sent
+                    value = api.typed_amount(raw) if raw else None
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
+                except ValueError:
+                    return await _wc_error_response(
+                        token, t("migration.err_export_number", where=t(f"field.{field}"), value=raw))
+                # A working day of zero or less is not a day: store it unset so the
+                # board falls back to its default rather than estimating on nonsense.
+                if field == "hours_per_day" and value is not None and value <= 0:
+                    value = None
+            else:
+                value = raw or None
+            if field == "name" and not value:
+                return await _wc_table_response(token)  # ignore a blank rename
             await api.patch_work_center(token, wc_id, {field: value})
         except APIError as e:
             if e.status == 401:
@@ -1069,7 +1070,7 @@ def setup_routes(app):
             # caller without manage rights) must say why rather than silently
             # reverting the cell with no explanation.
             return await _wc_error_response(
-                token, str(e.detail) or t("manufacturing.err_wc_save"))
+                token, error_message(e) or t("manufacturing.err_wc_save"))
         return await _wc_table_response(token)
 
     @app.patch("/manufacturing/work-centers/{wc_id}/is_default")

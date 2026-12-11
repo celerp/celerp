@@ -170,12 +170,16 @@ def check_license(
     return _read_cache(cache_file, slug)
 
 
+PRICE_FIELDS = ("price_monthly", "price_once")
+"""The Marketplace fields that list a module price."""
+
+
 def marketplace_flags(meta: dict) -> tuple[bool, bool]:
     """``(is_official, is_paid)`` from a Marketplace module-detail response.
 
     Any price listed, in any form, reads as paid; only a literal ``True`` reads
     as official."""
-    is_paid = any(meta.get(k) is not None for k in ("price_monthly", "price_once"))
+    is_paid = any(meta.get(k) is not None for k in PRICE_FIELDS)
     return meta.get("is_official") is True, is_paid
 
 

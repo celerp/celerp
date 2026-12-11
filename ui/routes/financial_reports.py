@@ -28,7 +28,7 @@ from ui.components.table import (
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
     journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
-    journal_rows, journal_table,
+    journal_rows, journal_table, posting_money,
 )
 from ui.components.report_kit import (
     report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
@@ -38,7 +38,7 @@ from ui.config import get_token as _token
 from ui.i18n import t, get_lang
 from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import to_decimal
+from celerp.services.money import money_total, to_decimal, to_float
 from ui.routes.reports import (
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
@@ -515,25 +515,32 @@ def _ledger_view(data: dict, currency: str | None = None,
                       date_from=date_from, date_to=date_to)
 
 
+def _signed_cell(val, currency: str | None, strong: bool = False) -> FT:
+    """A money cell showing the answer's exact figure, marked when it is below zero."""
+    v = to_decimal(val or 0)
+    formatted = fmt_money(v, currency)
+    return Td(Strong(formatted) if strong else formatted, cls="cell--number cell--negative" if v < 0 else "cell--number")
+
+
+def _share_of_revenue(amount, pnl: dict) -> str:
+    """A P&L line as a percent of the period's revenue ("" without revenue)."""
+    revenue = to_decimal(pnl.get("revenue", {}).get("total", 0) or 0)
+    pct = abs(to_decimal(amount)) / revenue * 100 if revenue else None
+    return "" if pct is None else f"{pct:.1f}%"
+
+
 def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date_to: str = "",
               period: tuple[str, str, str] | None = None) -> FT:
-    rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
-
     _dqs = href("", [("date_from", date_from), ("date_to", date_to)])
 
     def _ledger_href(code: str) -> str:
         return _drill_ledger_href(code, "pnl", date_from, date_to)
 
-    def _pct_of_rev(amount: float) -> str:
-        if not rev_total:
-            return "--"
-        return f"{abs(amount) / rev_total * 100:.1f}%"
-
     def _section(title, section_data, show_pct: bool = False, cls="", total_href: str = ""):
         lines = section_data.get("lines", [])
         rows = []
         for l in lines:
-            amt = float(l.get("amount", 0) or 0)
+            amt = l.get("amount", 0) or 0
             code = l.get("code", "")
             label = f"{code} {l.get('name', '')}".strip()
             name_cell = Td(A(label, href=safe_url(_ledger_href(code)), cls="drilldown-link") if code else label)
@@ -542,7 +549,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
                 Td(fmt_money(amt, currency), cls="cell--number"),
             ]
             if show_pct:
-                cells.append(Td(_pct_of_rev(amt), cls="cell--right cell--muted"))
+                cells.append(Td(_share_of_revenue(amt, data) or "--", cls="cell--right cell--muted"))
             rows.append(Tr(*cells))
         header_row = Tr(
             Th(t("th.account")),
@@ -561,7 +568,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
             cls=f"report-section {cls}",
         )
 
-    net = float(data.get("net_profit", 0))
+    net = to_decimal(data.get("net_profit", 0))
     activity = any(data.get(k, {}).get("lines") for k in ("revenue", "cogs", "expenses"))
     return Div(
         "" if activity else period_empty_note(period),
@@ -631,15 +638,13 @@ def _balance_sheet_view(data: dict, currency: str | None = None, as_of: str = ""
         )
 
     balanced = data.get("balanced", True)
-    total_liab = data.get("liabilities", {}).get("total", 0)
-    total_equity = data.get("equity", {}).get("total", 0)
     return Div(
         _section(t("acct.section_assets"), data.get("assets", {})),
         _section(t("acct.section_liabilities"), data.get("liabilities", {})),
         _section(t("acct.section_equity"), data.get("equity", {})),
         Div(
             P(
-                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(total_liab + total_equity, currency)}"),
+                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(data.get('total_liabilities_equity'), currency)}"),
                 cls="section-total",
             ),
             Span(t("acct.balance_checks_out") if balanced else t("acct.imbalance_detected"),
@@ -659,10 +664,7 @@ def _general_ledger_view(data: dict, currency: str | None = None,
     totals = data.get("totals", {})
 
     def _num_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        formatted = fmt_money(v, currency)
-        return Td(Strong(formatted) if strong else formatted, cls=cls)
+        return _signed_cell(val, currency, strong)
 
     body = [
         Tr(
@@ -752,14 +754,8 @@ def _soa_kind_label(kind: str) -> str:
 
 def _soa_table(data: dict, currency: str | None = None,
                date_from: str = "", date_to: str = "") -> FT:
-    def _fmt_nonzero(val: float) -> str:
-        return fmt_money(val, currency) if val else ""
-
     def _bal_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        formatted = fmt_money(v, currency)
-        return Td(Strong(formatted) if strong else formatted, cls=cls)
+        return _signed_cell(val, currency, strong)
 
     rows = [Tr(
         Td(date_from, cls="cell--mono"),
@@ -777,8 +773,8 @@ def _soa_table(data: dict, currency: str | None = None,
             Td(row.get("date", ""), cls="cell--mono"),
             Td(ref_cell),
             Td(_soa_kind_label(str(row.get("kind") or ""))),
-            Td(_fmt_nonzero(float(row.get("debit") or 0)), cls="cell--number"),
-            Td(_fmt_nonzero(float(row.get("credit") or 0)), cls="cell--number"),
+            Td(posting_money(row.get("debit"), currency), cls="cell--number"),
+            Td(posting_money(row.get("credit"), currency), cls="cell--number"),
             _bal_cell(row.get("balance", 0)),
         ))
     rows.append(Tr(
@@ -865,9 +861,7 @@ def _soa_summary(sections: list[dict], currency: str | None) -> FT | None:
 def _cash_flow_view(data: dict, currency: str | None = None) -> FT:
     """Both methods side by side, with the reconciliation that ties them."""
     def _amount_cell(val) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        return Td(fmt_money(v, currency), cls=cls)
+        return _signed_cell(val, currency)
 
     def _head(first_col: str) -> FT:
         """The figures are money, so the header sits right-aligned over them."""
@@ -1093,8 +1087,8 @@ def setup_routes(app):
                 report_nav("general-ledger", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("general-ledger"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                totals_chips(float(totals.get("debit", 0) or 0),
-                             float(totals.get("credit", 0) or 0),
+                totals_chips(totals.get("debit", 0) or 0,
+                             totals.get("credit", 0) or 0,
                              bool(data.get("balanced", True)), currency,
                              extra=[A(t("acct.tab_trial_balance"),
                                       href=safe_url(href(_report_path("trial-balance"),
@@ -1313,7 +1307,7 @@ def setup_routes(app):
                      else await api.get_ap_aging(token))
             key = "customer_id" if pick == "ar_balance" else "supplier_id"
             return [("c", l[key]) for l in aging.get("lines", [])
-                    if l.get(key) and float(l.get("total") or 0)]
+                    if l.get(key) and to_float(l.get("total") or 0)]
         return []
 
     def _quick_pick_buttons(d_from: str, d_to: str) -> FT:
@@ -1594,7 +1588,7 @@ def setup_routes(app):
             for line in row.get("lines", []):
                 debit = to_decimal(line.get("debit") or 0)
                 credit = to_decimal(line.get("credit") or 0)
-                running += (debit - credit) if debit_normal else (credit - debit)
+                running = money_total((running, (debit - credit) if debit_normal else (credit - debit)))
                 rows.append([code, name, line.get("date", ""), line.get("source_ref") or "",
                              line.get("memo", ""), csv_amount(debit, currency),
                              csv_amount(credit, currency), csv_amount(running, currency)])
@@ -1693,18 +1687,14 @@ def setup_routes(app):
             data = await api.get_pnl(token, date_params(d_from, d_to))
         except APIError as e:
             return plain_error_response(e)
-        rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
-
-        def _pct(amount: float) -> str:
-            return f"{abs(amount) / rev_total * 100:.1f}%" if rev_total else ""
-
         rows: list[list] = [["Section", "Code", "Account", "Amount", "% of Revenue"]]
         for key, label in [("revenue", "Revenue"), ("cogs", "Cost of Goods Sold"),
                            ("expenses", "Operating Expenses")]:
             section = data.get(key, {})
             for line in section.get("lines", []):
-                amt = float(line.get("amount", 0) or 0)
-                rows.append([label, line.get("code", ""), line.get("name", ""), csv_amount(amt, currency), _pct(amt)])
+                amt = line.get("amount", 0) or 0
+                rows.append([label, line.get("code", ""), line.get("name", ""), csv_amount(amt, currency),
+                             _share_of_revenue(amt, data)])
             rows.append([f"TOTAL {label}", "", "", csv_amount(section.get("total", 0), currency), ""])
         rows += [[], ["Gross Profit", "", "", csv_amount(data.get("gross_profit", 0), currency), ""],
                  ["Net Profit", "", "", csv_amount(data.get("net_profit", 0), currency), ""]]

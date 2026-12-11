@@ -18,6 +18,7 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from celerp.services.business_time import business_today
 from celerp.services.peer_lines import UNRESTRICTED
+from celerp.services.money import money_total
 from ui.api_client import APIError, error_message
 from ui.components.encode import safe_url
 from ui.components.funds import fund_waiting_banner
@@ -83,7 +84,7 @@ def balance_sheet_view(data: dict, currency: str | None) -> FT:
         return Div(P(t("acct.no_entries"), cls="empty-state"), cls="report-view")
     net = [f.get("net_assets", 0) for f in funds]
     rows.append(Tr(Td(Strong(t("fund_reports.net_assets"))),
-                   *[Td(Strong(fmt_money(v, currency)), cls=_NUM) for v in [*net, sum(net)]],
+                   *[Td(Strong(fmt_money(v, currency)), cls=_NUM) for v in [*net, money_total(net)]],
                    cls="row--total"))
     return Div(
         _table([Th(t("th.account")), *[Th(f["name"], cls=_NUM) for f in funds], Th(t("th.total"), cls=_NUM)], rows),
@@ -102,7 +103,7 @@ def balance_sheet_csv(data: dict, currency: str | None) -> list[list]:
     rows += [[row["code"], row.get("name", ""), *[csv_amount(row["amounts"].get(f["id"], 0), currency) for f in funds],
               csv_amount(row.get("total", 0), currency)] for row in data.get("accounts") or ()]
     net = [f.get("net_assets", 0) for f in funds]
-    rows += [["", "Net assets", *[csv_amount(v, currency) for v in [*net, sum(net)]]], [],
+    rows += [["", "Net assets", *[csv_amount(v, currency) for v in [*net, money_total(net)]]], [],
              ["", "Restricted net assets", csv_amount(data.get("restricted_net_assets", 0), currency)],
              ["", "Available net assets", csv_amount(data.get("available_net_assets", 0), currency)]]
     return rows

@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from decimal import Decimal
 from urllib.parse import urlencode
 
 from fasthtml.common import *
@@ -189,15 +190,15 @@ def journal_totals(data: dict, currency: str | None = None, *,
     page's own furniture in between; sending them out of band refreshes the figures
     over the rows without either page having to rearrange itself around the swap.
     """
-    total_debit = float(data.get("total_debit", 0) or 0)
-    total_credit = float(data.get("total_credit", 0) or 0)
+    total_debit = to_decimal(data.get("total_debit") or 0)
+    total_credit = to_decimal(data.get("total_credit") or 0)
     extra: list = []
     if data.get("filtered"):
         extra.append(Span(filter_words or t("acct.filtered_totals"),
                           cls="val-chip val-chip--alert"))
         if clear_href:
             extra.append(A(t("acct.filter_clear"), href=safe_url(clear_href), cls="btn btn--ghost btn--sm"))
-    return totals_chips(total_debit, total_credit, abs(total_debit - total_credit) < 0.01,
+    return totals_chips(total_debit, total_credit, total_debit == total_credit,
                         currency, extra, id=JOURNAL_TOTALS_ID,
                         **({"hx_swap_oob": "true"} if oob else {}))
 
@@ -219,7 +220,7 @@ def je_source_label(entry: dict, csv_export: bool = False) -> str:
     return t(key, "en") if csv_export else t(key)
 
 
-def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | None, float | None]:
+def fx_line_amounts(debit: Decimal, credit: Decimal, line: dict) -> tuple[str | float | Decimal | None, str | float | Decimal | None]:
     """A journal line's foreign-currency amounts, or (None, None) when the line
     carries no rate.
 
@@ -241,8 +242,8 @@ def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | No
     if not rate or not fx_currency:
         return (None, None)
     rate_d = to_decimal(rate)
-    fx_debit = float(round_money(to_decimal(debit) / rate_d, fx_currency)) if debit else None
-    fx_credit = float(round_money(to_decimal(credit) / rate_d, fx_currency)) if credit else None
+    fx_debit = round_money(to_decimal(debit) / rate_d, fx_currency) if debit else None
+    fx_credit = round_money(to_decimal(credit) / rate_d, fx_currency) if credit else None
     return (fx_debit, fx_credit)
 
 

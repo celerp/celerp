@@ -7,6 +7,7 @@ source's export menus write it."""
 
 from __future__ import annotations
 
+import csv
 import io
 import zipfile
 from datetime import date
@@ -21,11 +22,13 @@ from celerp.importers.schema import CIFMode, CoverageClass, ReconciliationMeasur
 from fixtures.manager_io.support import BASIC, artifact
 from fixtures.qbo_export import build as qbo
 from fixtures.xero_export import build
+from fixtures.xero_export.build import MAPPINGS
 from migration_support import maker, real_engine  # noqa: F401
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
+# The Xero set's answers to the books' and bank currencies it leaves open.
+FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=MAPPINGS)
 CUTOVER = date(2025, 6, 30)
 
 
@@ -184,6 +187,49 @@ def test_overlapping_batches_are_refused(tmp_path):
     first = dict(_xero())["Invoices 1.csv"]
     with pytest.raises(ScanError, match="Invoices 1.csv.*Invoices 9.csv"):
         _adapter().inspect(_set(tmp_path, [*_xero(), ("Invoices 9.csv", first)]))
+
+
+def _blank_repeated_currency(name: str, data: bytes) -> bytes:
+    """The journal report with the currency cell left blank on every line after a journal's first."""
+    if name == "General Ledger.txt":
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8")), delimiter="\t"))
+        col, seen = rows[0].index("Currency"), set()
+        for row in rows[1:]:
+            if row[0] in seen:
+                row[col] = ""
+            seen.add(row[0])
+        out = io.StringIO()
+        csv.writer(out, delimiter="\t", lineterminator="\r\n").writerows(rows)
+        return out.getvalue().encode("utf-8")
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    sheet = book.active
+    header = next(r for r in sheet.iter_rows() if r[0].value == "Date")
+    col = [c.value for c in header].index("Currency")
+    for row in sheet.iter_rows(min_row=header[0].row + 1):
+        if not row[0].value and row[5].value:  # a later line of the journal above it
+            row[col].value = None
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("source", ["xero", "quickbooks_online"])
+def test_a_journal_line_that_leaves_its_currency_blank_is_read_in_its_journals(tmp_path, source):
+    """An export may state the currency once per journal: each line that leaves it blank is read in
+    the currency of its journal, exactly as when every line states it, so a foreign journal's lines
+    are never taken as the books' own currency."""
+    adapter, files, journal = ((_adapter(), _xero(), "General Ledger.txt") if source == "xero"
+                               else (_qbo_adapter(), _qbo(), "Journal.xlsx"))
+    blanked = [(n, _blank_repeated_currency(n, d) if n == journal else d) for n, d in files]
+
+    def line_currencies(base, upload):
+        (tmp_path / base).mkdir()
+        book = adapter.read(_set(tmp_path / base, upload), None)
+        return [(j.key, ln.currency) for j in book.journals for ln in j.lines]
+
+    stated = line_currencies("stated", files)
+    assert len({c for _, c in stated}) > 1, "the set holds a foreign journal"
+    assert line_currencies("blank", blanked) == stated
 
 
 def test_a_year_without_its_trial_balance_is_refused(tmp_path):
@@ -417,11 +463,15 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
     from celerp.services import migrations
 
     files = list(_qbo() if source == "quickbooks_online" else _xero())
-    run, rejected = await migrate_set(real_engine, files, decisions, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(real_engine, files, {**decisions, "mappings": MAPPINGS if source == "xero"
+                                                                   else qbo.MAPPINGS}, monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}
-    assert {"trial_balance_at", "ar_by_customer", "ap_by_supplier", "bank_cash"} <= measures
+    assert {"trial_balance_at", "ar_by_customer", "ap_by_supplier", "bank_cash", "bank_native"} <= measures
+    # Each bank is checked in its own currency too, measured from the persisted bank account.
+    native = {r["key"]: r["currency"] for r in run.reconciliation["rows"] if r["check"] == "bank_native"}
+    assert "USD" in native.values()
     async with maker(real_engine)() as s:
         report = await migrations.run_view(s, run)
     coverage = {(e["source_type"], e["coverage_class"]) for e in report["coverage"]}
@@ -429,6 +479,281 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
         if m.meta.get("representation") == "journal_fallback":
             assert ((m.source_type, "mapped_with_loss") in coverage
                     or (f"{m.source_type} (journal fallback)", "mapped_with_loss") in coverage), m.source_type
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(180)
+async def test_a_bank_its_export_leaves_open_is_asked_and_kept_in_the_currency_chosen(real_engine, monkeypatch,
+                                                                                      tmp_path):
+    """Xero's chart states no bank currency. One receipt on the USD bank (091) has its USD amount left
+    out: that line is no evidence of the books' currency, so the scan asks 091's currency (the USD its
+    other lines show suggested) and an import is refused until it is answered. Answered, the real runner
+    keeps the bank in USD; the receipt still states no USD amount, so it is carried as the journal it is
+    and the journal boundary refuses it by naming the bank: the run stops before verification, never
+    holding that line on the USD bank at zero."""
+    from sqlalchemy import select
+
+    from celerp_accounting.models import BankAccount
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.steps import bank_question_key
+
+    files = _xero_edited("General Ledger.txt", "USD Account\tINV-0003\t482.34\t\tUSD\t607.75\t",
+                         "USD Account\tINV-0003\t482.34\t\tUSD\t\t")
+    adapter, artifacts, key = _adapter(), _set(tmp_path, files), bank_question_key("091")
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[key].suggested == "USD"
+    with pytest.raises(ScanError):
+        adapter.build_manifest(artifacts, MigrationDecisions(
+            mode=CIFMode.FULL_HISTORY, mappings={k: v for k, v in MAPPINGS.items() if k != key}))
+    run, _ = await migrate_set(real_engine, files, {"mode": "full_history", "mappings": {**MAPPINGS, key: "USD"}},
+                               monkeypatch, tmp_path)
+    async with maker(real_engine)() as s:
+        banks = {b.chart_account_code: b.currency for b in (await s.execute(
+            select(BankAccount).where(BankAccount.company_id == run.company_id))).scalars()}
+    assert banks["091"] == "USD", (banks, run.status)
+    assert not run.reconciliation and "091" in str(run.error_summary) and "USD" in str(run.error_summary), \
+        run.error_summary
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(180)
+async def test_a_bank_migrated_in_another_currency_fails_its_own_currency_check(real_engine, monkeypatch, tmp_path):
+    """A migrated USD bank (091) whose persisted account is then held in the books' currency still carries
+    the source's base balance, so only the check of its balance in its own currency can see it: that
+    check fails, unmeasured, and cannot be accepted on review."""
+    from sqlalchemy import update
+
+    from celerp_accounting.models import BankAccount
+    from celerp.services import migrations
+
+    run, _ = await migrate_set(real_engine, list(_xero()), {"mode": "full_history", "mappings": MAPPINGS},
+                               monkeypatch, tmp_path)
+    _passing(run)
+    async with maker(real_engine)() as s:
+        await s.execute(update(BankAccount).where(BankAccount.company_id == run.company_id,
+                                                  BankAccount.chart_account_code == "091").values(currency=build.BASE))
+        report = await migrations._verification(s, run)
+    rows = {(r["check"], r["key"]): r for r in report["rows"]}
+    assert rows[("bank_cash", "091")]["result"] == "pass"
+    assert (rows[("bank_native", "091")]["currency"], rows[("bank_native", "091")]["celerp"],
+            rows[("bank_native", "091")]["result"]) == ("USD", None, "fail")
+    assert not migrations.reviewable_differences(report)
+
+@pytest.mark.parametrize("source", ["quickbooks_online", "xero"])
+def test_a_cutover_opening_carries_each_balance_in_its_own_currency_too(tmp_path, source):
+    """The cutover opening plus the records carried after it hold, per account and contact, what
+    full history holds in the books' currency; a foreign bank's opening states its balance in the
+    bank's currency."""
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    adapter, files = (_qbo_adapter(), _qbo()) if source == "quickbooks_online" else (_adapter(), _xero())
+    cutover = MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER, mappings=MAPPINGS)
+    book = adapter._book(_set(tmp_path, files), cutover)
+    held = {code: a.currency for code, a in book.accounts.items() if book.is_foreign(a.currency)}
+    assert held
+
+    def position(postings) -> dict:
+        out: dict = {}
+        for p in postings:
+            assert p.account not in held or p.currency == held[p.account], p
+            amount, native = out.get((p.account, p.contact), (Decimal(0), Decimal(0)))
+            out[(p.account, p.contact)] = (amount + p.amount, native + p.native if p.account in held else native)
+        return {key: sums for key, sums in out.items() if any(sums)}
+
+    ledger = build_ledger(book, cutover)
+    assert any(p.date > CUTOVER for p in ledger.imported_postings())
+    assert any(p.account in held for p in ledger.opening)
+    assert position(ledger.opening + ledger.imported_postings()) == position(
+        build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY)).postings)
+
+
+def _eur_receipt_book(bank_eur: Decimal | None):
+    """USD books, a EUR invoice of 100 at 1.10 and a receipt of it on a EUR bank less a 1.00 fee;
+    `bank_eur` is the EUR amount the source states on the bank line. Then a EUR journal whose fee
+    line states no EUR amount."""
+    from celerp.importers.adapters.exports.book import Account, Book, Document, DocLine, GLJournal, GLLine
+
+    book = Book("xero", base="USD")
+    for a in (Account("610", "Receivable", "asset", "receivable"), Account("090", "EUR bank", "bank", "bank", "EUR"),
+              Account("200", "Sales", "revenue"), Account("404", "Bank fees", "expense"),
+              Account("498", "Exchange", "expense", "exchange_difference")):
+        book.accounts[a.code] = a
+    book.documents["S:INV-1"] = Document(
+        "S:INV-1", "INV-1", "invoice", "Invoice", "Ann", "", date(2025, 1, 5), None, "EUR", "posted",
+        [DocLine(None, "Goods", Decimal(1), Decimal(100), None, Decimal(100), [], "200")],
+        Decimal(100), Decimal(0), Decimal(100), Decimal(0))
+    book.journals = [
+        GLJournal("J:1", "1", date(2025, 1, 5), "Invoice", "receivable invoice", "", "INV-1", "Ann", "EUR",
+                  [GLLine("610", Decimal("110.00"), Decimal(100), "", currency="EUR"), GLLine("200", Decimal("-110.00"), Decimal(-100), "", currency="EUR")]),
+        GLJournal("J:2", "2", date(2025, 1, 9), "Receipt", "receivable payment", "", "INV-1", "Ann", "EUR",
+                  [GLLine("090", Decimal("108.90"), bank_eur, "", currency="EUR"), GLLine("404", Decimal("1.10"), Decimal(1), "", currency="EUR"),
+                   GLLine("610", Decimal("-110.00"), Decimal(-100), "", currency="EUR")],
+                  settles={"S:INV-1": Decimal(100)}, settled_base=Decimal("110.00")),
+        GLJournal("J:3", "3", date(2025, 1, 10), "Manual Journal", "manual journal", "", "", "", "EUR",
+                  [GLLine("404", Decimal("2.20"), None, "", currency="EUR"), GLLine("200", Decimal("-2.20"), Decimal(-2), "", currency="EUR")]),
+    ]
+    return book
+
+
+def test_a_foreign_line_carries_the_amount_the_source_states_in_its_currency_and_never_a_made_up_one():
+    """A receipt's remainder on a EUR bank (a fee the source took from it) carries its EUR amount, so the
+    journal boundary posts it. A EUR journal's line that states no EUR amount is carried in the books'
+    currency alone, never at a rate of 1."""
+    from celerp.importers.adapters.exports.bundle import Source, _journals
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    ledger = build_ledger(_eur_receipt_book(Decimal(99)), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    entries = _journals(ledger, Source("xero"))
+    [bank] = [ln for e in entries if e.fallback for ln in e.lines if ln.account_external_id == "090"]
+    assert (bank.debit, bank.credit, bank.fx_currency, bank.fx_debit, bank.fx_credit, bank.fx_rate) == (
+        Decimal(0), Decimal("1.10"), "EUR", None, Decimal(1), Decimal("1.1"))
+    [manual] = [e for e in entries if not e.fallback and e.lines[0].account_external_id == "404"]
+    assert [(ln.account_external_id, ln.fx_currency, ln.fx_rate) for ln in manual.lines] == [
+        ("404", None, None), ("200", "EUR", Decimal("1.1"))]
+
+
+@pytest.mark.parametrize("bank_base, fee, journal_currency", [
+    (Decimal("108.90"), True, "EUR"),    # a fee left on the bank: the remainder would show
+    (Decimal("110.00"), False, "EUR"),   # the rebuilt base posting matches the source: nothing would show
+    (Decimal("110.00"), False, "USD"),   # a journal kept in USD: its foreign column is not in EUR
+])
+def test_a_settlement_never_derives_a_foreign_bank_amount_the_source_does_not_state(bank_base, fee, journal_currency):
+    """A receipt on a EUR bank whose bank line states no EUR amount is never carried as a settlement
+    moving the bank by EUR derived from the invoice allocation and the base amount, even when the base
+    posting it rebuilds matches the source. Nor is a line's foreign column read as EUR unless the
+    line states EUR. The receipt is carried as the journal it is: its bank line states no EUR,
+    so the journal boundary refuses it by name and no unknown EUR becomes money."""
+    from celerp.importers.adapters.exports.bundle import Source, _journals
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    book = _eur_receipt_book(None if journal_currency == "EUR" else Decimal(100))
+    receipt = book.journals[1]
+    receipt.currency = journal_currency
+    for ln in receipt.lines:  # a journal kept in USD states its lines' foreign column in USD
+        ln.currency = journal_currency
+    receipt.lines[0].amount = bank_base
+    if not fee:
+        del receipt.lines[1]
+    ledger = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    assert "J:2" not in ledger.settlements and "J:2" in ledger.journals
+    [entry] = [e for e in _journals(ledger, Source("xero")) if any(
+        ln.account_external_id == "610" and ln.credit for ln in e.lines)]
+    assert not entry.fallback
+    [bank] = [ln for ln in entry.lines if ln.account_external_id == "090"]
+    assert (bank.debit, bank.fx_currency, bank.fx_debit) == (bank_base, None, None)
+
+
+def _eur_bank_book(stated: bool):
+    """USD books with a EUR bank 090 and a USD bank 091. Before the cutover: journal A states USD 110 /
+    EUR 100 on the EUR bank; journal B USD 220 and journal C (kept in USD) USD 50 on it; a transfer of
+    USD 110 from it to the USD bank. With `stated`, B states EUR 200 and the transfer EUR 100, and C is
+    left out; without, the source states no EUR amount for B, C or the transfer. After the cutover,
+    journal D states USD 11 / EUR 10."""
+    from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+
+    book = Book("xero", base="USD")
+    for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("091", "USD bank", "bank", "bank"),
+              Account("300", "Capital", "equity"), Account("404", "Bank fees", "expense")):
+        book.accounts[a.code] = a
+
+    def journal(n: str, on: date, currency: str, lines: list, kind: str = "manual journal") -> GLJournal:
+        return GLJournal(f"J:{n}", n, on, "Manual Journal", kind, "", n, "", currency,
+                         [GLLine(a, D(base), None if fx is None else D(fx), "", currency=currency) for a, base, fx in lines])
+
+    D = Decimal
+    book.journals = [
+        journal("A", date(2025, 1, 5), "EUR", [("090", "110", "100"), ("300", "-110", "-100")]),
+        journal("B", date(2025, 1, 6), "EUR", [("090", "220", "200" if stated else None),
+                                               ("300", "-220", "-200")]),
+        *([] if stated else [journal("C", date(2025, 1, 7), "USD", [("090", "50", None), ("404", "-50", None)])]),
+        journal("T", date(2025, 1, 8), "EUR", [("090", "-110", "-100" if stated else None), ("091", "110", None)],
+                "bank transfer"),
+        journal("D", date(2025, 2, 1), "EUR", [("090", "11", "10"), ("300", "-11", "-10")]),
+    ]
+    return book
+
+
+@pytest.mark.parametrize("stated", [True, False])
+@pytest.mark.parametrize("mode", [CIFMode.FULL_HISTORY, CIFMode.CUTOVER])
+def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_currency(mode, stated):
+    """Every migrated line on a EUR bank carries the EUR amount the source states for it and no
+    other: never a base amount labelled EUR, never a sum over lines whose EUR is unknown. A cutover
+    opening states the bank's EUR balance only when every line before the cutover states one; else the
+    scan refuses by naming the bank, never migrating a balance it does not know. The books' currency
+    reconciles: the opening and the records after it hold what full history holds."""
+    from celerp.importers.adapters.exports.bundle import Source, _journals, _transfers
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.services.money import money_total
+
+    book = _eur_bank_book(stated)
+    decisions = MigrationDecisions(mode=mode, cutover_date=date(2025, 1, 31) if mode == CIFMode.CUTOVER else None)
+    if mode == CIFMode.CUTOVER and not stated:
+        with pytest.raises(ScanError) as refused:
+            build_ledger(book, decisions)
+        assert "090 EUR bank" in str(refused.value) and "EUR balance" in str(refused.value)
+        return
+    ledger = build_ledger(book, decisions)
+    entries = _journals(ledger, Source("xero"))
+    eur = [(e.source_external_id, ln.debit - ln.credit, ln.fx_currency, (ln.fx_debit or 0) - (ln.fx_credit or 0))
+           for e in entries for ln in e.lines if ln.account_external_id == "090"]
+    transfers = {t.source_external_id: (t.amount, t.to_amount) for t in _transfers(ledger, Source("xero"))}
+    after = ("J:D", Decimal(11), "EUR", Decimal(10))
+    if mode == CIFMode.CUTOVER:
+        opening = ledger.opening_key
+        assert transfers == {}
+        assert eur == [(opening, Decimal(220), "EUR", Decimal(200)), after]
+        full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+        def balances(postings):
+            totals = {a: money_total(p.amount for p in postings if p.account == a) for a in {p.account for p in postings}}
+            return {a: v for a, v in totals.items() if v}
+        assert balances(ledger.opening + ledger.imported_postings()) == balances(full.postings)
+    elif stated:
+        assert transfers == {"J:T": (Decimal(100), Decimal(110))}
+        assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), "EUR", Decimal(200)), after]
+    else:
+        # The transfer states no EUR amount: it is carried as the journal it is, never moved at USD 110 as EUR.
+        assert transfers == {}
+        assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), None, 0),
+                       ("J:C", Decimal(50), None, 0), ("J:T", Decimal(-110), None, 0), after]
+
+
+def test_an_opening_keeps_a_foreign_bank_balance_whose_books_amount_nets_to_zero():
+    """USD books, a EUR bank: a deposit of EUR 100 / USD 110 and a withdrawal of EUR 110 / USD 110 before
+    the cutover leave EUR -10 at USD 0. The opening keeps that EUR balance, never drops the bank because its
+    books' amount is zero. Celerp keeps a foreign amount only beside its books' amount, so the scan refuses
+    by name rather than migrate the bank at EUR 0; full history carries both journals as they are."""
+    from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+    from celerp.importers.adapters.exports.bundle import Source, _journals
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    book = Book("xero", base="USD")
+    for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("300", "Capital", "equity")):
+        book.accounts[a.code] = a
+    D = Decimal
+    book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
+                               [GLLine("090", D(b), D(f), "", currency="EUR"), GLLine("300", -D(b), -D(f), "", currency="EUR")])
+                     for n, on, b, f in (("A", date(2025, 1, 5), "110", "100"), ("W", date(2025, 1, 6), "-110", "-110"))]
+    from celerp.importers.adapters.exports.ledger import _net
+
+    full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    [bank] = [p for p in _net("open", "opening", date(2025, 1, 31), full.postings, []) if p.account == "090"]
+    assert (bank.amount, bank.native, bank.currency) == (D(0), D(-10), "EUR")
+    assert len(_journals(full, Source("xero"))) == 2
+    with pytest.raises(ScanError) as refused:
+        build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=date(2025, 1, 31)))
+    assert "090 EUR bank" in str(refused.value) and "10.00" in str(refused.value)
+
+
+def test_identical_carried_postings_cancel_before_the_net_judges_its_currency():
+    """A carried posting that states no currency cancels against itself before the net is judged, so it
+    never takes the EUR amount away from a balance every other posting states."""
+    from celerp.importers.adapters.exports.ledger import Posting, _net
+
+    on = date(2025, 1, 5)
+    stated = Posting("J:A", "journal", on, "090", Decimal(110), native=Decimal(100), currency="EUR")
+    unstated = Posting("J:B", "journal", on, "090", Decimal(50))
+    [net] = _net("open", "opening", on, [stated, unstated], [unstated])
+    assert (net.amount, net.native, net.currency) == (Decimal(110), Decimal(100), "EUR")
 
 
 def test_a_document_number_is_found_only_on_its_own_contacts_document():
@@ -460,7 +785,7 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
 @pytest.mark.parametrize("text, expected", [
     ("1,234.50", Decimal("1234.50")), ("$1,234.50", Decimal("1234.50")), ("-$5.00", Decimal("-5.00")),
     ("Br 1,234.50", Decimal("1234.50")), ("1,234.50 Br", Decimal("1234.50")), ("ETB 10", Decimal("10")),
-    ("(Br 2.00)", Decimal("-2.00")), ("ብር 3.25", Decimal("3.25")), ("1e-05", Decimal("0.00001")), ("", Decimal(0)),
+    ("(Br 2.00)", Decimal("-2.00")), ("ብር 3.25", Decimal("3.25")), ("1 234.50", Decimal("1234.50")), ("", Decimal(0)),
 ])
 def test_an_amount_is_read_with_its_currency_sign_and_separators(text, expected):
     from celerp.importers.adapters.exports.files import amount
@@ -468,7 +793,9 @@ def test_an_amount_is_read_with_its_currency_sign_and_separators(text, expected)
     assert amount(text) == expected
 
 
-@pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "1e999999", "9" * 40, "=1+1", "12..5", "Br", "1 2"])
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "1e999999", "9" * 40, "=1+1", "12..5", "Br", "1 2",
+                                  "12,50", "-12,50", "1.234,56", "Br 12,5", "1,23,456.00",
+                                  "12_50", "1_234.56", "1e3", "1e-05", "--5", "12 50"])
 def test_an_amount_that_is_not_a_plain_number_in_range_is_refused_by_name(text):
     from celerp.importers.adapters.exports.files import amount, money
 
@@ -608,7 +935,7 @@ def test_a_value_under_no_heading_is_refused_rather_than_dropped(tmp_path):
                          "090,Business Bank Account,Bank,No VAT,,No,No,No,,stray")
     assert t("migration.err_export_value_unheaded", name="ChartOfAccounts.csv", value="stray") in _refused(
         _adapter(), tmp_path, files)
-    files = _qbo_cell("Account List.xlsx", "G6", "stray")
+    files = _qbo_cell("Account List.xlsx", "H6", "stray")
     assert t("migration.err_export_value_unheaded", name="Account List.xlsx", value="stray") in _refused(
         _qbo_adapter(), tmp_path, files)
 
@@ -619,15 +946,17 @@ def test_an_amount_is_read_exactly_as_printed_and_a_workbooks_binary_fraction_as
     assert money("1.234") == Decimal("1.234") and str(money("1.234")) == "1.234"
     assert money("1,234.5") == Decimal("1234.5")
     assert money("0.30000000000000004") == Decimal("0.3")
-    assert money("1e3") == Decimal(1000) and str(money("1e3")) == "1000"
+    assert str(money("999.9999999999")) == "1000"  # cut to NOISE places, written as places
 
 
 def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):
-    """A pound amount of three decimal places cannot be the books' figure: it is refused by name,
-    where reading it at cents would have changed it unseen."""
+    """A pound amount of three decimal places cannot be the books' figure in the pounds chosen for them:
+    it is refused by name, where reading it at cents would have changed it unseen."""
     files = _xero_edited("Invoices 1.csv", "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.08,0.00",
                          "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.075,0.005")
-    assert _refused(_adapter(), tmp_path, files) == t(
+    with pytest.raises(ScanError) as refused:
+        _adapter().build_manifest(_set(tmp_path, files), FULL)
+    assert str(refused.value) == t(
         "migration.err_export_precision", where="Invoices 1.csv INV-0001", value="10.075", currency="GBP", places=2)
 
 
@@ -640,3 +969,111 @@ def test_xero_and_quickbooks_sets_read_the_same_with_amounts_kept_exact(tmp_path
         for journal in manifest.bundle.journals:
             for line in journal.lines:
                 assert line.debit == line.debit.quantize(Decimal("0.01")), journal.source_external_id
+
+
+# ── Currency provenance: metadata or a person's answer, never the transactions ─
+
+def test_a_bank_whose_every_line_is_in_one_foreign_currency_is_asked_never_assigned_it(tmp_path):
+    """Xero's chart states no bank currency. Every line on 091 is in USD: that is a suggestion, never
+    the account's denomination, so 091 is asked (USD suggested) and an import is refused without an answer."""
+    from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION, bank_question_key
+
+    adapter, artifacts = _adapter(), _set(tmp_path, _xero())
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[bank_question_key("091")].suggested == "USD"
+    answers = {**MAPPINGS, CURRENCY_QUESTION: build.BASE}
+    answers.pop(bank_question_key("091"))
+    with pytest.raises(ScanError, match="091"):
+        adapter.build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=answers))
+
+
+@pytest.mark.parametrize("source", ["xero", "quickbooks_online"])
+def test_the_books_currency_an_export_does_not_state_is_asked_and_an_import_waits_for_it(tmp_path, source):
+    """Neither export states the currency its books are kept in: the one its journals suggest is offered,
+    never applied; an import is refused until a person answers, and is built in the currency answered."""
+    from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION
+
+    adapter, files = (_adapter(), _xero()) if source == "xero" else (_qbo_adapter(), _qbo())
+    artifacts = _set(tmp_path, files)
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[CURRENCY_QUESTION].suggested == (build.BASE if source == "xero" else qbo.BASE)
+    answers = {k: v for k, v in (MAPPINGS if source == "xero" else {}).items() if k != CURRENCY_QUESTION}
+    with pytest.raises(ScanError, match="Choose the currency"):
+        adapter.build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=answers))
+    built = adapter.build_manifest(artifacts, MigrationDecisions(
+        mode=CIFMode.FULL_HISTORY, mappings={**answers, CURRENCY_QUESTION: asked[CURRENCY_QUESTION].suggested}))
+    assert built.bundle.company.base_currency == asked[CURRENCY_QUESTION].suggested
+
+
+@pytest.mark.parametrize("evidence", ["contact", "account"])
+def test_a_bank_is_asked_when_only_metadata_names_another_currency(evidence):
+    """No journal is foreign, yet the source's lists name another currency (a contact's, another bank's):
+    a bank whose currency the account list leaves open is asked, suggested in the one its lines show."""
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJournal, GLLine
+
+    book = Book("xero", base="GBP")
+    book.accounts["090"] = Account("090", "Bank", "Bank", control="bank")
+    book.accounts["970"] = Account("970", "Funds", "Equity")
+    if evidence == "account":
+        book.accounts["091"] = Account("091", "Euro bank", "Bank", control="bank", currency="EUR")
+    else:
+        book.contacts["Owner A"] = Contact("Owner A", currency="USD")
+    book.journals.append(GLJournal("J:1", "1", date(2024, 6, 15), "Receive Money", "bank receipt", "", "", "Owner A", "GBP", [
+        GLLine("090", Decimal("100"), None, "in", currency="GBP"), GLLine("970", Decimal("-100"), None, "in", currency="GBP")]))
+    steps.bank_currencies(book)
+    assert book.undecided_banks == {"090": "GBP"}
+
+
+def _one_currency_set(tmp_path) -> list:
+    """A Xero set kept wholly in GBP (no foreign journal, line or contact), so no bank is asked while
+    the books stay in GBP and every bank is once they are kept in any other currency."""
+    books = build.Books()
+    books.post(date(2023, 1, 20), "Receive Money", [build.Posting("090", Decimal("25000.00"), "Capital"),
+                                                     build.Posting("970", Decimal("-25000.00"), "Capital")],
+               reference="Owner capital", contact="Owner A")
+    files = build.files(books)
+    files["Contacts.csv"] = files["Contacts.csv"].replace(b",USD,", b",GBP,")
+    return _set(tmp_path, tuple(files.items()))
+
+
+@pytest.mark.parametrize("chosen", ["EUR", "USD", "JPY", "GBP"])
+def test_a_books_currency_the_person_changes_asks_every_question_it_opens_and_accepts_the_answers(tmp_path, chosen):
+    """The scan's questions depend on the books' currency (steps.bank_currencies): whatever currency the
+    person chooses, and whichever way they change it back, the flow asks exactly the questions the
+    import then needs, accepts every answer to them, and sets aside answers to questions it no
+    longer asks, so a migration never waits on a question it cannot answer."""
+    from datetime import datetime, timezone
+
+    from celerp.importers.adapters.base import CURRENCY_QUESTION
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.steps import bank_question_key
+    from celerp.services import migration_scan_store as store, migrations
+
+    adapter, artifacts = _adapter(), _one_currency_set(tmp_path)
+    session = store.ScanSession("t", ("bootstrap", None), adapter.key, artifacts, adapter.inspect(artifacts), None,
+                                datetime.now(timezone.utc))
+    assert [q.key for q in session.scan.questions] == [CURRENCY_QUESTION]
+
+    def answered(scan, extra=None):
+        mappings = {q.key: q.suggested or q.options[0] for q in scan.scan.questions} | (extra or {})
+        return migrations.decide(scan, {"mode": "full_history", "mappings": mappings})
+
+    for currency in (chosen, "GBP", chosen):
+        session, decisions = migrations.decide(session, {"mode": "full_history",
+                                                         "mappings": {CURRENCY_QUESTION: currency}})
+        banks = {q.key for q in session.scan.questions} - {CURRENCY_QUESTION}
+        assert banks == (set() if currency == "GBP" else {bank_question_key(c) for c in ("090", "091", "092")})
+        assert {q["field"] for q in migrations.unanswered(session, decisions)} == banks
+        if banks:  # a run never starts with a question its scan asks left unanswered
+            with pytest.raises(migrations.MigrationError):
+                migrations.require_answered(session, decisions)
+        session, decisions = answered(session)
+        assert steps.chosen_currency(decisions) == currency
+        migrations.require_answered(session, decisions)
+        assert adapter.build_manifest(artifacts, decisions).bundle.company.base_currency == currency
+    # An answer to a bank the GBP books no longer ask is set aside, not refused.
+    if chosen != "GBP":
+        session, decisions = answered(session, {CURRENCY_QUESTION: "GBP"})
+        assert decisions.mappings == {CURRENCY_QUESTION: "GBP"}
+        migrations.require_answered(session, decisions)

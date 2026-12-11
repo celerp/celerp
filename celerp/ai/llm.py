@@ -25,6 +25,7 @@ from celerp.ai import deadlines, jobs
 from celerp.ai.files import TABULAR_UPLOAD_TYPES
 from celerp.gateway.state import relay_http_url, relay_session_headers, with_relay_client
 from celerp.accounting_roles import Refused
+from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,15 @@ class ModelResult:
     # A first turn's whole charge for its operation, named by the service on every
     # reply to it (a retry included); None from a service that does not name it.
     operation_credits: int | None = None
+    # Why the model stopped, as the service names it (reached_length_limit: the reply was cut at
+    # the length limit); None from a service that does not name it.
+    finish_reason: str | None = None
+
+
+def reached_length_limit(finish_reason: str | None) -> bool:
+    """Whether a reply stopped at the length limit (its service names that finish_reason
+    "length"): an incomplete reply, whatever part of it parses."""
+    return finish_reason == "length"
 
 
 # Refusals the caller shows as their own states, raised as an HTTPException
@@ -101,7 +111,7 @@ def _retry_after(resp: httpx.Response, detail: dict) -> float:
     """Seconds to wait before asking again, from the detail or the header; 1 when neither says."""
     for value in (detail.get("retry_after"), resp.headers.get("Retry-After")):
         try:
-            seconds = float(value)
+            seconds = to_float(value)
         except (TypeError, ValueError):
             continue
         if seconds >= 0:
@@ -245,7 +255,6 @@ async def complete(
     operation_id: uuid.UUID | None = None,
     step_id: uuid.UUID | None = None,
     hints: dict | None = None,
-    max_tokens: int = 2048,
     before_send: Callable[[int], Awaitable[None]] | None = None,
 ) -> ModelResult:
     """Run a structured completion through the gateway.
@@ -256,7 +265,8 @@ async def complete(
     The caller holds a slot of the model gate (celerp.ai.jobs.gate) and sends the
     call as a step of celerp.ai.jobs.send_step, the one place a refusal is answered
     (a step still running is asked again after ``retry_after``); the call's
-    budget is computed once the slot is held and declared to the service.
+    budget is computed once the slot is held and declared to the service, and the
+    reply may run to the longest length the service publishes it finishes in time.
     ``before_send(nbytes)`` is awaited after the budget and before the request
     leaves, with the body's size (a job step journals the send there).
 
@@ -273,7 +283,8 @@ async def complete(
     """
     assert jobs.holding_slot(), "a model call runs inside a slot of celerp.ai.jobs.gate"
     assert jobs.sending_step(), "a model call is sent as a step of celerp.ai.jobs.send_step"
-    body: dict = {"messages": messages, "max_tokens": max_tokens}
+    held = await deadlines.limits()
+    body: dict = {"messages": messages, "max_tokens": held.max_tokens}
     if hints is not None:
         body["hints"] = hints
     if tools is not None:
@@ -290,7 +301,7 @@ async def complete(
         body["step_id"] = str(step_id)
 
     nbytes = len(jsonlib.dumps(body))
-    budget = deadlines.call_budget(await deadlines.limits(), nbytes)
+    budget = deadlines.call_budget(held, nbytes)
     if before_send is not None:
         await before_send(nbytes)
     resp = await _relay_request("POST", "/ai/complete", body=body, budget=budget,
@@ -308,6 +319,7 @@ async def complete(
             reservation_id=data.get("reservation_id"),
             remaining=data.get("remaining"),
             operation_credits=_count(data.get("operation_credits")),
+            finish_reason=reason if isinstance(reason := data.get("finish_reason"), str) else None,
         )
 
     detail = _error_detail(resp)

@@ -63,9 +63,12 @@ from ui.i18n import refusal_text, t
 from ui.routes.csv_import import read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
+from celerp.services.money import SIDES, money_number, money_net, to_decimal, to_float
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
+from celerp_fixed_assets.projections import OPENING_AMOUNTS
 from ui.components.encode import safe_url
+from ui.components.journal import posting_money
 
 log = logging.getLogger(__name__)
 
@@ -235,12 +238,12 @@ def _left_use_notice(asset: dict) -> FT | str:
 def _money(value, currency: str | None) -> FT | str:
     if value in (None, ""):
         return Span(t("fixed_assets.amount_hidden"), cls="cell-empty") if _amounts_hidden.get() else empty_mark()
-    return fmt_money(float(value), currency)
+    return fmt_money(value, currency)
 
 
 def _known(value) -> Decimal | None:
     """An amount, or None when it is hidden or not worked out."""
-    return None if value in (None, "") else Decimal(str(value))
+    return None if value in (None, "") else to_decimal(value)
 
 
 def _signed_row(value, currency: str | None, up: str, down: str, either: str) -> tuple[str, FT]:
@@ -264,6 +267,14 @@ def _text(value) -> str:
 def _money_td(value, currency, **attrs):
     """A money cell, right-aligned on screen and on paper alike."""
     return Td(_money(value, currency), cls="cell--number", **attrs)
+
+
+def _posting_td(value, currency):
+    """One side of a journal line: blank when that side is unused, in every currency (a JPY
+    zero reads "0" and a BHD one "0.000", so the value is tested, never its text)."""
+    if value in (None, ""):
+        return _money_td(value, currency)
+    return Td(posting_money(value, currency), cls="cell--number")
 
 
 def _money_th(label: str, **attrs):
@@ -425,7 +436,7 @@ def _placement(result: dict, key: str) -> str:
 
 def _said(value, currency: str | None) -> str:
     """An amount inside a sentence: the money, or the hidden mark's word."""
-    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(float(value), currency)
+    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(value, currency)
 
 
 def _sale_effect(action: str, result: dict, currency: str) -> str | None:
@@ -476,7 +487,7 @@ def _preview(action: str, result: dict, currency: str) -> FT:
                                     *([(t("fixed_assets.percent_disposed"), part)] if part else []),
                                     _depreciation_row("fixed_assets.depreciation", result["depreciation"], currency),
                                     *[(t(f"fixed_assets.leaving.{k}"), _money_td(result[k], currency))
-                                      for k in ("cost", "accumulated_depreciation", "accumulated_impairment")
+                                      for k in OPENING_AMOUNTS
                                       if k == "cost" or _known(result[k]) != 0],
                                     (t("fixed_assets.carrying_amount"), _money_td(result["carrying_amount"], currency)),
                                     _result_row(result["gain_or_loss"], currency)]))
@@ -663,8 +674,8 @@ def _restated_table(years: list[dict], currency: str) -> FT:
 
 
 def _lines_table(lines: list[dict], currency: str) -> FT:
-    rows = [Tr(Td(ln.get("label") or ln["account"]), _money_td(ln.get("debit") if ln.get("debit") != "0.00" else None, currency),
-               _money_td(ln.get("credit") if ln.get("credit") != "0.00" else None, currency)) for ln in lines]
+    rows = [Tr(Td(ln.get("label") or ln["account"]), *(_posting_td(ln.get(side), currency) for side in SIDES))
+            for ln in lines]
     return Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.debit")),
                           _money_th(t("fixed_assets.credit")))), Tbody(*rows), cls="data-table")
 
@@ -795,8 +806,7 @@ def _correct_body(form) -> dict:
     if field == "settings":
         changes = _settings_changes(form)
     elif field == "opening_values":
-        changes = {field: {k: str(form.get(k)).strip() for k in ("cost", "accumulated_depreciation",
-                                                                 "accumulated_impairment")
+        changes = {field: {k: str(form.get(k)).strip() for k in OPENING_AMOUNTS
                            if str(form.get(k) or "").strip()}}
     elif field == "maintenance":
         changes = {field: {"expense_account": str(form.get("expense_account") or "")}}
@@ -1096,10 +1106,10 @@ def _disposal_fields(asset: dict | None, today: str) -> list[FT]:
     return [*fields, share]
 
 
-def _part(share) -> str | None:
+def _part(fraction) -> str | None:
     """The share of an asset a partial disposal took off, as a percent; None when the whole asset left."""
-    part = Decimal(str(share or 1))
-    return None if part >= 1 else f"{(part * 100).quantize(Decimal('0.01')).normalize():f}%"
+    fraction = Decimal(str(fraction or 1))
+    return None if fraction >= 1 else f"{(fraction * 100).quantize(Decimal('0.01')).normalize():f}%"
 
 
 def _disposal_card(asset: dict, movements: list[dict], currency: str) -> FT | str:
@@ -1114,7 +1124,7 @@ def _disposal_card(asset: dict, movements: list[dict], currency: str) -> FT | st
     part = _part(latest.get("share"))
     rows = [(t("fixed_assets.disposal_date"), _text(latest.get("effective_date"))),
             *([(t("fixed_assets.leaving.cost"),
-                _money_td(-Decimal(str((latest.get("amounts") or {}).get("cost") or 0)), currency))] if part else []),
+                _money_td(-to_decimal((latest.get("amounts") or {}).get("cost") or 0), currency))] if part else []),
             (t("fixed_assets.reason"), t(f"fixed_assets.disposal_reason.{latest.get('reason')}")),
             (t("fixed_assets.note"), _text(latest.get("note"))),
             _result_row(latest.get("gain_or_loss"), currency),
@@ -1398,9 +1408,9 @@ def _movements_table(items: list[dict], currency: str) -> FT:
     """Each movement's change to cost and depreciation, and to impairment once any movement
     has touched it. A column the movement does not change reads as empty."""
     if not items:
-        return P(t("fixed_assets.no_movements"), cls="form-hint")
+        return P(t("fixed_assets.no_movements"), cls="empty-state")
     columns = ["cost", "accumulated_depreciation"]
-    if any(Decimal(str((m.get("amounts") or {}).get("accumulated_impairment") or 0)) for m in items):
+    if any(to_decimal((m.get("amounts") or {}).get("accumulated_impairment") or 0) for m in items):
         columns.append("accumulated_impairment")
     by_id = {m["id"]: m for m in items if m.get("id")}
     rows = [Tr(Td(_text(m.get("posting_date"))), Td(_text(m.get("effective_date"))), Td(_movement_name(m, by_id)),
@@ -1441,7 +1451,7 @@ def _figures_card(asset: dict, class_name: str, currency: str) -> FT:
         rows.append((t("fixed_assets.next_review"), asset["review_due"]))
     money = [("cost", "fixed_assets.cost"), ("accumulated_depreciation", "fixed_assets.accumulated_depreciation"),
              ("accumulated_impairment", "fixed_assets.accumulated_impairment"), ("nbv", "fixed_assets.nbv")]
-    if float(asset.get("revaluation_surplus") or 0):
+    if to_float(asset.get("revaluation_surplus") or 0):
         money.append(("revaluation_surplus", "fixed_assets.revaluation_surplus"))
     return Div(
         H2(t("fixed_assets.figures"), cls="section-title"),
@@ -1503,7 +1513,7 @@ def _origin(asset: dict, first: dict | None) -> FT:
                  *([A(t("fixed_assets.journal"), href=f"/accounting?{urlencode({'q': journal})}")] if journal else []))
     if first.get("operation") == "opening":
         return P(t("fixed_assets.origin.opening"))
-    return P(t("fixed_assets.no_sources"), cls="form-hint")
+    return P(t("fixed_assets.no_sources"), cls="empty-state")
 
 
 def _sources_card(asset: dict, first: dict | None, currency: str) -> FT:
@@ -1548,7 +1558,7 @@ def _skips_card(asset: dict) -> FT:
                          hx_delete=f"/fixed-assets/assets/{asset_id}/skip/{month}", hx_swap="none")))
             for month, reason in skips]
     table = Table(Thead(Tr(Th(t("fixed_assets.month")), Th(t("fixed_assets.reason")), Th(""))), Tbody(*rows),
-                  cls="data-table") if rows else P(t("fixed_assets.no_skips"), cls="form-hint")
+                  cls="data-table") if rows else P(t("fixed_assets.no_skips"), cls="empty-state")
     form = Form(_field(t("fixed_assets.month"), _month_input("month", required=True)),
                 _field(t("fixed_assets.reason"), _input("reason", required=True)),
                 Button(t("fixed_assets.skip_month"), type="submit", cls="btn btn--secondary"),
@@ -1563,7 +1573,7 @@ def _readings_card(asset: dict) -> FT:
     readings = sorted((asset.get("readings") or {}).items(), reverse=True)
     table = Table(Thead(Tr(Th(t("fixed_assets.month")), Th(t("fixed_assets.units"), cls="cell--number"))),
                   Tbody(*[Tr(Td(p), Td(u, cls="cell--number")) for p, u in readings]),
-                  cls="data-table") if readings else P(t("fixed_assets.no_readings"), cls="form-hint")
+                  cls="data-table") if readings else P(t("fixed_assets.no_readings"), cls="empty-state")
     form = Form(_field(t("fixed_assets.month"), _month_input("period", required=True)),
                 _field(t("fixed_assets.units"), _input("units", type_="number", step="any", min="0", required=True)),
                 Div(Button(t("fixed_assets.record_reading"), type="submit", cls="btn btn--secondary"),
@@ -1599,7 +1609,7 @@ def _reviews_card(asset: dict, reviews: list[dict], currency: str, today: str) -
             for i, r in enumerate(reviews)]
     table = Table(Thead(Tr(Th(t("fixed_assets.date")), Th(t("fixed_assets.review_found")),
                            _money_th(t("fixed_assets.recoverable_amount")), Th(t("fixed_assets.basis")), Th(""))),
-                  Tbody(*rows), cls="data-table") if rows else P(t("fixed_assets.no_reviews"), cls="form-hint")
+                  Tbody(*rows), cls="data-table") if rows else P(t("fixed_assets.no_reviews"), cls="empty-state")
     form = Form(_field(t("fixed_assets.date"), _input("date", today, type_="date", required=True)),
                 _field(t("fixed_assets.review_found"),
                        Select(*[Option(t(f"fixed_assets.review_outcome.{o}"), value=o) for o in REVIEW_OUTCOMES],
@@ -1758,7 +1768,7 @@ def _mark_form(action: str, item: dict, *hidden: FT) -> FT:
 def _recon_accounts_table(accounts: list[dict], currency: str) -> FT:
     rows = [Tr(Td(a["label"]), _money_td(a["ledger"], currency),
                _money_td(a["registered"], currency),
-               _money_td(str(Decimal(a["ledger"]) - Decimal(a["registered"])), currency),
+               _money_td(str(money_net(a["ledger"], a["registered"])), currency),
                Td(t(f"fixed_assets.recon_status.{_RECON_STATUS[a['status']]}"))) for a in accounts]
     table = Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.recon_ledger")),
                            _money_th(t("fixed_assets.recon_registered")), _money_th(t("fixed_assets.difference")),
@@ -1935,7 +1945,7 @@ def _corrections_card(asset: dict, items: list[dict]) -> FT:
                    cls="flex-row flex-between settings-card-header"),
                P(t("fixed_assets.corrections_card_hint"), cls="settings-hint"),
                _corrections_table(items, with_asset=False) if items
-               else P(t("fixed_assets.no_corrections"), cls="form-hint"),
+               else P(t("fixed_assets.no_corrections"), cls="empty-state"),
                cls="detail-card section-card")
 
 
@@ -2012,7 +2022,7 @@ def _posting_fields() -> list[FT]:
 def _source_options(items: list[dict], currency: str) -> list[tuple[str, str]]:
     return [(s["source"], " ".join(x for x in (_source_name(s["source"], s.get("document_ref") or s.get("ref")),
                                                s.get("description") or "",
-                                               fmt_money(float(s["amount"]), currency) if s.get("amount") else "")
+                                               fmt_money(s["amount"], currency) if s.get("amount") else "")
                                    if x)) for s in items]
 
 
@@ -2029,7 +2039,7 @@ def _error_fields(field: str, asset: dict, offer: dict, classes: list[dict], cha
         controls = [_field(t("fixed_assets.class"), _class_select(classes, asset.get("class_id") or ""))]
     elif field == "opening_values":
         controls = [_field(t(f"fixed_assets.{k}"), _input(k, asset.get(k), type_="number", step="any", min="0"))
-                    for k in ("cost", "accumulated_depreciation", "accumulated_impairment")]
+                    for k in OPENING_AMOUNTS]
     elif field == "maintenance":
         controls = [P(t("fixed_assets.maintenance_hint"), cls="settings-hint"),
                     _field(t("fixed_assets.expense_account"), _picker("expense_account", _account_options(chart),
@@ -2208,13 +2218,11 @@ def _year_end_books(books: list[dict]) -> FT:
 
 
 def _fair_value(value: str) -> str | None:
-    """A fair value as written in a file, with spaces and thousands commas allowed; None if
-    it is not an amount of zero or more."""
-    try:
-        amount = Decimal("".join(str(value).replace(",", "").split()))
-    except ArithmeticError:
-        return None
-    return str(amount) if amount.is_finite() and amount >= 0 else None
+    """A fair value as written in a file, read as money text (money.money_number: thousands
+    grouped in threes by commas or spaces, a decimal comma never read as another number); None if it is not
+    an amount of zero or more."""
+    amount = money_number(str(value))
+    return str(amount) if amount is not None and amount >= 0 else None
 
 
 async def _fair_value_lines(form) -> tuple[list[tuple[str, str, str]], str | None]:
@@ -2309,7 +2317,7 @@ def setup_ui_routes(app) -> None:
                                        more=(A(t("fixed_assets.add_asset"), href="/fixed-assets/assets/new",
                                                cls="btn btn--secondary"),)))
         elif not found["items"]:
-            body = P(t("fixed_assets.no_match"), cls="form-hint")
+            body = P(t("fixed_assets.no_match"), cls="empty-state")
         else:
             body = Div(_register_toolbar(), _register_table(found["items"], _class_names(classes), currency),
                        pagination(page, found["total"], per_page, "/fixed-assets", urlencode(params)))
@@ -2419,7 +2427,7 @@ def setup_ui_routes(app) -> None:
                 shares = [_field(f"{a['number']} {a.get('name') or ''}",
                                  _input(f"share:{a['id']}", type_="number", step="any", min="0")) for a in active]
                 form = _op_form("link-depreciation", hidden, P(t("fixed_assets.link_hint"), cls="settings-hint"),
-                                *(shares or [P(t("fixed_assets.no_active_assets"), cls="form-hint")]))
+                                *(shares or [P(t("fixed_assets.no_active_assets"), cls="empty-state")]))
             return await _page(request, crumbs, page_header(t("fixed_assets.line_title")), summary,
                                line_tabs(choices, action) if len(choices) > 1 else "", form,
                                title_key="fixed_assets.line_title")
@@ -2995,7 +3003,7 @@ def setup_ui_routes(app) -> None:
         form = _op_form("move", *[Input(type="hidden", name="asset_ids", value=a["id"]) for a in assets],
                         P(t("fixed_assets.move_hint"), cls="settings-hint"), listed, *fields)
         return await _page(request, crumbs, page_header(t("fixed_assets.move_several_title", n=len(assets))),
-                           *[_left_use_notice(a) for a in assets], form if assets else P(t("label.select_rows_first"), cls="form-hint"),
+                           *[_left_use_notice(a) for a in assets], form if assets else P(t("label.select_rows_first"), cls="empty-state"),
                            title_key="fixed_assets.move")
 
     @app.get("/fixed-assets/assets/{asset_id}/reclassify")
@@ -3463,7 +3471,7 @@ def setup_ui_routes(app) -> None:
                         P(t("fixed_assets.dispose_several_hint"), cls="settings-hint"), listed,
                         *_disposal_fields(None, setup["today"]))
         return await _page(request, crumbs, page_header(t("fixed_assets.dispose_several_title", n=len(assets))),
-                           form if assets else P(t("label.select_rows_first"), cls="form-hint"),
+                           form if assets else P(t("label.select_rows_first"), cls="empty-state"),
                            title_key="fixed_assets.dispose")
 
     @app.post("/fixed-assets/assets/{asset_id}/request-correction")

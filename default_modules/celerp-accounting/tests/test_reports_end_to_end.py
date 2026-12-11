@@ -392,10 +392,10 @@ async def test_the_subledger_ties_to_its_control_account_on_the_rendered_page(se
                          params={"from": PERIOD[0][1], "to": PERIOD[1][1], "contact_id": ""})
     assert r.status_code == 200, r.text
     unattributed = r.json()["closing_balance"]
-    assert unattributed == pytest.approx(12.50), "the bucket holds the unallocated line"
+    assert unattributed == "12.50", "the bucket holds the unallocated line"
 
     assert _closing(party) == pytest.approx(105.0), "100 raised + 30 raised + 15 charged - 40 paid"
-    assert _closing(control) == pytest.approx(_closing(party) + unattributed), (
+    assert _closing(control) == pytest.approx(_closing(party) + float(unattributed)), (
         "the statement page and the control account disagree, so the subledger "
         "does not explain the balance sheet")
 

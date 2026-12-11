@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.models.projections import Projection, shown_state
+from celerp.services.permissions import get_current_company_settings
 from celerp_contacts.references import party_name_sql
 
 _SEARCH_FIELDS = ("doc_number", "ref_id", "contact_name", "contact_id", "ref", "source_po_ref", "source_proforma_ref")
@@ -72,5 +73,6 @@ async def global_search(
         .limit(limit)
     )
     rows = (await session.execute(list_q)).scalars().all()
-    out = [shown_state(r.state) | {"id": r.entity_id, "kind": r.entity_type} for r in rows]
+    settings = await get_current_company_settings(company_id, session)
+    out = [shown_state(r.state, settings, role) | {"id": r.entity_id, "kind": r.entity_type} for r in rows]
     return {"items": out}

@@ -12,6 +12,7 @@ document void, a document unvoid and an earlier credit note posted late.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -54,12 +55,12 @@ async def _void(client, auth, je: str, **body):
                              json={"reason": "Posted twice", **body})
 
 
-async def _tb(client, auth, date_to: str | None = None) -> dict[str, float]:
+async def _tb(client, auth, date_to: str | None = None) -> dict[str, Decimal]:
     q = f"?date_to={date_to}" if date_to else ""
     r = await client.get(f"/accounting/trial-balance{q}", headers=auth["headers"])
     assert r.status_code == 200, r.text
     assert r.json()["balanced"], r.json()
-    return {line["code"]: line["net"] for line in r.json()["lines"]}
+    return {line["code"]: Decimal(line["net"]) for line in r.json()["lines"]}
 
 
 async def _journal(client, auth) -> list[dict]:
@@ -110,7 +111,7 @@ async def test_voiding_a_locked_entry_reverses_it_on_the_business_date(client, s
     assert original["ts"] == ENTRY_DAY and original["status"] == "posted"
     assert reversal["ts"] == today != DAY_AFTER_LOCK
     assert {(line["account"], line["debit"], line["credit"]) for line in reversal["lines"]} == {
-        ("6200", 0.0, 250.0), ("1111", 250.0, 0.0)}
+        ("6200", "0.00", "250.00"), ("1111", "250.00", "0.00")}
     state = await _state(session, auth, je)
     assert state["status"] == "void" and state["reversed_on"] == today
 

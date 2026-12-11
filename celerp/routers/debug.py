@@ -180,7 +180,8 @@ async def pool_stats(session: AsyncSession = Depends(get_session)) -> dict[str, 
     recent_events = []
     for ts, evt, path in _pool_events[-50:]:
         event_summary[evt] += 1
-        recent_events.append({"age_s": round(now - ts, 2), "event": evt, "path": path})
+        age_seconds = round(now - ts, 2)
+        recent_events.append({"age_s": age_seconds, "event": evt, "path": path})
 
     return {
         "pool": pool_info,

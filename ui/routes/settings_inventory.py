@@ -333,7 +333,7 @@ def _categories_tab(
         )
     else:
         your_cats_body = Div(
-            P(t("settings.no_categories_applied"), cls="settings-hint"),
+            P(t("settings.no_categories_applied"), cls="empty-state"),
             add_form,
         )
 
@@ -433,7 +433,7 @@ def _categories_tab(
 }"""),
         )
     else:
-        browse_content = Div(P(t("settings_inventory.no_library_categories"), cls="settings-hint"))
+        browse_content = Div(P(t("settings_inventory.no_library_categories"), cls="empty-state"))
 
     section_c = Details(
         Summary(t("settings.browse_library")),
@@ -593,10 +593,11 @@ def setup_routes(app):
         form = await request.form()
         name = (str(form.get("name") or "")).strip().lower().replace(" ", "_")
         label = (str(form.get("label") or "")).strip() or name.capitalize()
+        decimals_text = str(form.get("decimals") or "0")
         try:
-            decimals = int(form.get("decimals") or 0)
-        except (ValueError, TypeError):
-            decimals = 0
+            decimals = api.typed_count(decimals_text)
+        except ValueError:
+            return P(t("migration.err_export_number", where=t("th.decimals"), value=decimals_text), cls="cell-error")
         current = await api.get_units(token)
         unit_type = (str(form.get("unit_type") or "quantity")).strip()
         if unit_type not in {"weight", "pieces", "quantity"}:
@@ -671,9 +672,10 @@ def setup_routes(app):
                 u = dict(u)
                 if field == "decimals":
                     try:
-                        u["decimals"] = int(raw)
-                    except (ValueError, TypeError):
-                        pass
+                        u["decimals"] = api.typed_count(raw)
+                    except ValueError:
+                        return _unit_display_cell(name, field, u.get(field, ""))(
+                            P(t("migration.err_export_number", where=t("th.decimals"), value=raw), cls="cell-error"))
                 else:
                     u[field] = raw
             updated.append(u)

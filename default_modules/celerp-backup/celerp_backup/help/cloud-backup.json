@@ -6,25 +6,25 @@
   "routes": ["/settings/cloud"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "a7dcb24bc0d52d116adc90762303ccc5a0046cd3759a2eda83443e4c59924913",
+  "checked": "e4623c77e92958e143bb01eea8f17232b2556bd3d282c1985ed75d8bdcd379bf",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {backup}: your database is encrypted on this machine before it ever leaves it.",
       "labels": {"access": "settings_cloud.web_access", "backup": "cloud.feature_backup_title"},
-      "image": null,
-      "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
+      "image": "img/cloud-backup-1.webp",
+      "capture": {"route": "/settings/cloud", "selector": "main .cloud-feature-card:has-text('Encrypted backups')", "actions": [], "evidence": ["{backup}"]}
     },
     {
       "text": "Once your installation is connected and backup status is available, the backup summary shows when the last backup ran and when the next one is due.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
+      "image": "img/cloud-backup-2.webp",
+      "capture": {"route": "/settings/cloud", "selector": "#cloud-backup-card", "actions": [], "evidence": ["#cloud-backup-card .detail-table"]}
     },
     {
       "text": "You can also ask the assistant when the last backup ran, to list your backups or to start one now. It shows each change as a card and makes it only when you confirm. To restore a backup, sign in as the installation owner and open {recovery}.",
       "labels": {"recovery": "system_recovery.title"},
-      "image": null,
-      "capture": {"route": "/settings/system-recovery", "selector": "main", "actions": []}
+      "image": "img/cloud-backup-3.webp",
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "When did the last backup run?"}], "evidence": ["#ai-query-input"]}
     }
   ],
   "related": ["backup.local-backup"]
