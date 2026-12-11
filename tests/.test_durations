@@ -37008,5 +37008,14 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_account_takes_a_cent_back": 0.6941326749511063,
     "tests/test_landed_cost_provenance.py::test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_the_funds_that_paid": 0.622406936949119,
     "tests/test_landed_cost_provenance.py::test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund": 0.8634006020147353,
-    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after": 2.6666417738888413
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after": 2.6666417738888413,
+    "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 1-line 2]": 1.6030420260503888,
+    "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 1-lot]": 0.7368784570135176,
+    "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 2-lot]": 0.7182664019055665,
+    "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[lot-line 2]": 0.7174569030757993,
+    "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[lot-lot]": 0.704873796319589,
+    "tests/test_landed_cost_provenance.py::test_shipping_a_released_build_booked_stands_the_same_whenever_the_records_are_built_again": 4.188181503210217,
+    "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a fund change after they went back]": 1.6374961019027978,
+    "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a fund change while they are in stock]": 1.630980092100799,
+    "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a void refused]": 1.2925103821326047
 }

@@ -3309,8 +3309,8 @@ async def create_for_supplier_return(
                     for key, share in split_on_weights(own, give, currency) if give else ():
                         if share:
                             paid[of].append(_as_booked(key, share))
-                            cells[key] -= share
-                    need -= give
+                            cells[key] = money_net(cells[key], share)
+                    need = money_net(need, give)
                 if need:
                     paid[of].append(_as_booked((of[1], 0 if of[0] is None else of[0] + 1, "", ()), need))
             if paid:
