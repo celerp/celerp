@@ -1000,8 +1000,8 @@ async def seed_withholding_corrections(client: httpx.AsyncClient, token: str, to
         issued = (date.fromisoformat(today) - timedelta(days=30)).isoformat()
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             with patch("tax_legacy_support.ISSUE", issued):
-                await old_bill(session, owner)
-                corrected = await old_bill(session, owner)
+                await old_bill(session, owner, ref="OLD-BILL-0001")  # fixed numbers: the pictures show them
+                corrected = await old_bill(session, owner, ref="OLD-BILL-0002")
             await upgrade(session, owner)
     finally:
         await engine.dispose()
@@ -1033,6 +1033,12 @@ def _today_written(day: date) -> set[str]:
     if (day.year, day.month) != (_CAPTURE_DAY.year, _CAPTURE_DAY.month):
         days |= {f"{day:%B} {day.year}", f"{day:%b} {day.year}", f"{day.year}-{day.month:02d}"}
     return days
+
+
+def _run_day_shown(text: str, days: set[date]) -> list[str]:
+    """Each way ``text`` writes one of ``days``; a month inside a longer date is not one."""
+    return sorted({d for day in days for d in _today_written(day)
+                   if re.search(rf"(?<!\d){re.escape(d)}(?!-?\d)", text)})
 
 
 def _pictured_text(target) -> str:
@@ -1353,7 +1359,7 @@ def _capture_step(demo_page, help_page, step: dict, step_id: str, foreign: set[s
     if step_id not in _SHOWS_EMPTY_STATE and (shown := _empty_state_shown(target)):
         return shown
     text = _pictured_text(target)
-    if dated := sorted(d for day in _run_days(datetime.now(timezone.utc)) for d in _today_written(day) if d in text):
+    if dated := _run_day_shown(text, _run_days(datetime.now(timezone.utc))):
         return [f"the day the capture ran: {dated}"]
     if named := sorted(n for n in foreign if n in text):
         return [f"not the capture company or user: {named}"]
@@ -1563,6 +1569,14 @@ def test_text_drawn_in_a_font_outside_the_pin_is_refused(page):
       <p style="font-family: 'Liberation Serif'">Serif text</p></main>""")
     assert _unpinned_fonts(page, page.locator("#t")) == ["Liberation Serif"]
     assert _unpinned_fonts(page, page.locator("#t p").first) == []
+
+
+def test_a_month_inside_another_date_is_not_the_day_the_capture_ran():
+    ran = {date(_CAPTURE_DAY.year, 12, 11)}
+    assert _run_day_shown(f"{_CAPTURE_DAY.year}-01-01 - {_CAPTURE_DAY.year}-12-31", ran) == []
+    assert _run_day_shown(f"Period {_CAPTURE_DAY.year}-12 is open", ran) == [f"{_CAPTURE_DAY.year}-12"]
+    assert _run_day_shown(f"Sent {_CAPTURE_DAY.year}-12-11T09:30", ran) == [f"{_CAPTURE_DAY.year}-12-11"]
+    assert _run_day_shown(f"Due 12/11/{_CAPTURE_DAY.year}", ran) == [f"12/11/{_CAPTURE_DAY.year}"]
 
 
 def test_a_label_named_in_a_sentence_is_not_evidence_of_the_screen(page):

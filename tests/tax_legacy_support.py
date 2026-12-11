@@ -64,19 +64,21 @@ async def _emit_je(session, auth, doc_id: str, ref: str, entries: list[dict]) ->
 
 
 async def old_bill(session, auth, *, doc_type: str = "bill", status: str = "final",
-                   original_doc_id: str | None = None, fund_id: str | None = None, wht: str = "line") -> str:
+                   original_doc_id: str | None = None, fund_id: str | None = None, wht: str = "line",
+                   ref: str | None = None) -> str:
     """A supplier document in the earlier shape: input VAT 7% 70 and WHT 3% as rate -3 amount -30 on
     one line of 1000, tax 40, total 1040. A final one carries the entry that version posted
     (expense 1000 and input 40 against payable 1040; mirrored for a supplier note). ``fund_id``
     puts the line, and so every line of its entry, in that fund. ``wht`` is where that version held
-    the withholding: on the "line", or as a tax of the "document" (``doc_taxes``)."""
+    the withholding: on the "line", or as a tax of the "document" (``doc_taxes``). ``ref`` is its
+    number, one of its own unless given."""
     from celerp.accounting_roles import AccountRole as R
     from celerp.services.auto_je import _line
 
     from celerp.services.journal_accounts import hold_fund_ledger
 
     await hold_fund_ledger(session, auth["company_id"])  # before the document row: its entry may name a fund
-    ref = f"OLD-{doc_type.upper()}-{uuid.uuid4().hex[:6]}"
+    ref = ref or f"OLD-{doc_type.upper()}-{uuid.uuid4().hex[:6]}"
     doc_id = f"doc:{ref}"
     held = [_old_tax("WHT 3%", -3.0, 1)]
     data = {"doc_type": doc_type, "status": status, "ref_id": ref, "contact_id": SUPPLIER, "issue_date": ISSUE,
