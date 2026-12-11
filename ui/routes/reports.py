@@ -120,12 +120,12 @@ def setup_routes(app):
     async def ap_aging(request: Request):
         return await _aging_page(request, "AP", api.get_ap_aging, "/reports/ap-aging", "page.ap_aging")
 
-    @app.get("/reports/sales")
-    async def sales_report(request: Request):
+    async def _grouped_report_page(request: Request, fetch, path: str, title_key: str, first_option: str):
+        """A sales or purchases report: totals grouped by ``first_option`` (or the chosen group) over the period."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        group_by = request.query_params.get("group_by", "customer")
+        group_by = request.query_params.get("group_by", first_option)
         sort = request.query_params.get("sort", "amount")
         sort_dir = request.query_params.get("dir", "desc")
         company = await _get_company(token)
@@ -137,72 +137,39 @@ def setup_routes(app):
         if date_to:
             params["date_to"] = date_to
         header = page_header(
-            t("page.sales_report"),
+            t(title_key),
             actions=[
-                _group_by_filter(group_by, "/reports/sales"),
+                _group_by_filter(group_by, path, first_option=first_option),
                 A(t("label.back"), href="/reports", cls="btn btn--secondary"),
             ],
         )
         try:
-            data = await api.get_sales_report(token, params)
+            data = await fetch(token, params)
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                return await _no_access_page(request, header, e, "page.sales_report")
+                return await _no_access_page(request, header, e, title_key)
             data = {"lines": [], "group_by": group_by, "total": 0}
 
         content = [
             header,
-            _date_filter_bar("/reports/sales", date_from, date_to, preset,
+            _date_filter_bar(path, date_from, date_to, preset,
                              settings_link=PAYMENT_TERMS_URL,
                              extra_params=f"&group_by={quote_plus(group_by)}",
                              lang=get_lang(request)),
             _sales_view(data, sort=sort, sort_dir=sort_dir, currency=currency, show_margin=_show_margin(request, settings)),
         ]
-        return await _page_or_fragment(request, *content, title=page_title("page.sales_report"), nav_active="reports")
+        return await _page_or_fragment(request, *content, title=page_title(title_key), nav_active="reports")
+
+    @app.get("/reports/sales")
+    async def sales_report(request: Request):
+        return await _grouped_report_page(request, api.get_sales_report, "/reports/sales", "page.sales_report", "customer")
 
     @app.get("/reports/purchases")
     async def purchases_report(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        group_by = request.query_params.get("group_by", "supplier")
-        sort = request.query_params.get("sort", "amount")
-        sort_dir = request.query_params.get("dir", "desc")
-        company = await _get_company(token)
-        currency, settings = company.get("currency") or None, company.get("settings") or {}
-        date_from, date_to, preset = _parse_dates(request, company)
-        params = {"group_by": group_by}
-        if date_from:
-            params["date_from"] = date_from
-        if date_to:
-            params["date_to"] = date_to
-        header = page_header(
-            t("page.purchases_report"),
-            actions=[
-                _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
-                A(t("label.back"), href="/reports", cls="btn btn--secondary"),
-            ],
-        )
-        try:
-            data = await api.get_purchases_report(token, params)
-        except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
-            if e.status == 403:
-                return await _no_access_page(request, header, e, "page.purchases_report")
-            data = {"lines": [], "group_by": group_by, "total": 0}
-
-        content = [
-            header,
-            _date_filter_bar("/reports/purchases", date_from, date_to, preset,
-                             settings_link=PAYMENT_TERMS_URL,
-                             extra_params=f"&group_by={quote_plus(group_by)}",
-                             lang=get_lang(request)),
-            _sales_view(data, sort=sort, sort_dir=sort_dir, currency=currency, show_margin=_show_margin(request, settings)),
-        ]
-        return await _page_or_fragment(request, *content, title=page_title("page.purchases_report"), nav_active="reports")
+        return await _grouped_report_page(
+            request, api.get_purchases_report, "/reports/purchases", "page.purchases_report", "supplier")
 
     @app.get("/reports/expiring")
     async def expiring_report(request: Request):

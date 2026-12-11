@@ -410,12 +410,12 @@ def _kept_share(share) -> float:
     return to_float(share)
 
 
-def _put_quantity(current: dict, qty) -> None:
-    """Store a lot's quantity. A lot sold by weight (its weight unit is its sell unit) holds its
-    weight as its quantity, so the weight moves with it."""
-    current["quantity"] = qty
-    if current.get("sell_by") and current.get("weight_unit") == current.get("sell_by"):
-        current["weight"] = qty
+def _weight_follows_quantity(before: dict, current: dict) -> None:
+    """A lot sold by weight (its weight unit is its sell unit) holds its weight as its quantity:
+    when an event moves the quantity of a lot that existed before it, the weight moves with it."""
+    if (before and "quantity" in current and current["quantity"] != before.get("quantity")
+            and current.get("sell_by") and current.get("weight_unit") == current.get("sell_by")):
+        current["weight"] = current["quantity"]
 
 
 def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> None:
@@ -460,7 +460,7 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
                 current["cost_price"] = round_basis((to_decimal(basis) + money_total(pools.values())) / to_decimal(old_qty), refuse=False)
                 pools = {}
     _set_landed_pools(current, pools)
-    _put_quantity(current, new_qty)
+    current["quantity"] = new_qty
     _recompute_cost(current)
 
 
@@ -700,7 +700,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         pass
     elif event_type == "item.source_deactivated":
         # Emitted on source items when absorbed by a merge.
-        _put_quantity(current, float(data.get("original_qty") or current.get("quantity") or 0))
+        current["quantity"] = float(data.get("original_qty") or current.get("quantity") or 0)
         current["status"] = "merged"
         _stamp_status_doc(current, {})
         current["merged_into"] = data.get("merged_into")
@@ -720,7 +720,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         _set_quantity(current, max(0.0, qty - float(data["quantity_consumed"])),
                       data.get("cost_base"), data.get("landed_costs"))
     elif event_type == "item.produced":
-        _put_quantity(current, float(current.get("quantity", 0)) + float(data["quantity_produced"]))
+        current["quantity"] = float(current.get("quantity", 0)) + float(data["quantity_produced"])
     elif event_type == "item.recipe.set":
         # Dumb full-replace: inventory stores the recipe verbatim; all interpretation
         # (validation, cost roll-up) lives in celerp-manufacturing.
@@ -735,14 +735,14 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "item.unreserved":
         current["reserved_quantity"] = max(0.0, float(current.get("reserved_quantity", 0)) - float(data["quantity"]))
     elif event_type == "item.fulfilled":
-        _put_quantity(current, float(data.get("quantity_fulfilled", 0)))
+        current["quantity"] = float(data.get("quantity_fulfilled", 0))
         current["quantity_fulfilled"] = float(data.get("quantity_fulfilled", 0))
         current["status"] = "memo_out" if data.get("doc_type") == "memo" else "sold"
         _stamp_status_doc(current, data)
         current.setdefault("fulfilled_for_docs", [])
         current["fulfilled_for_docs"].append(data["source_doc_id"])
     elif event_type == "item.fulfillment_reversed":
-        _put_quantity(current, float(data["quantity_restored"]))
+        current["quantity"] = float(data["quantity_restored"])
         current["status"] = "available"
         _stamp_status_doc(current, {})
         doc_id = data.get("source_doc_id")
@@ -820,4 +820,5 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         current["preview_image_id"] = hero["id"] if hero else None
     else:
         raise ValueError(f"Unsupported item event: {event_type}")
+    _weight_follows_quantity(state, current)
     return current

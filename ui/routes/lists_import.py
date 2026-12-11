@@ -28,7 +28,7 @@ from ui.routes.csv_import import (
     apply_fixes_to_rows,
     column_mapping_form,
     error_report_response,
-    import_back_link,
+    import_upload_page,
     import_result_panel,
     import_numbered,
     stage_tabular_upload,
@@ -52,27 +52,9 @@ def setup_routes(app):
 
     @app.get("/lists/import")
     async def lists_import_page(request: Request):
-        token = _token(request)
-        if not token:
+        if not _token(request):
             return RedirectResponse("/login", status_code=302)
-        return await base_shell(
-            page_header(
-                t("lists_import.import_lists"),
-                actions=[
-                    import_back_link("/lists"),
-                    A(t("btn.download_template"), href="/lists/import/template", cls="btn btn--secondary"),
-                ],
-            ),
-            upload_form(
-                cols=_LIST_IMPORT_SPEC.cols,
-                template_href="/lists/import/template",
-                preview_action="/lists/import/preview",
-                has_mapping=True,
-            ),
-            title=page_title("lists_import.import_lists"),
-            nav_active="lists",
-            request=request,
-        )
+        return await import_upload_page(request, "lists_import.import_lists", "/lists", _LIST_IMPORT_SPEC, "lists")
 
     @app.get("/lists/import/template")
     async def lists_import_template(request: Request):

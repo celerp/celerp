@@ -94,6 +94,7 @@ async def _fake_base_shell(*content, title="", **kwargs):
 @pytest.mark.asyncio
 async def test_import_page_header_and_title_translate(monkeypatch):
     monkeypatch.setattr(di, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(di, "_token", lambda request: "tok")
 
     handler = _routes()[("GET", "/docs/import")]
@@ -109,6 +110,7 @@ async def test_import_page_header_and_title_translate(monkeypatch):
 @pytest.mark.asyncio
 async def test_expired_csv_error_translates(monkeypatch):
     monkeypatch.setattr(di, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(di, "_token", lambda request: "tok")
 
     # No csv_ref in the form -> the "expired" branch renders

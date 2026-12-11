@@ -7977,7 +7977,7 @@ from ui.routes.csv_import import (
     apply_fixes_to_rows as _apply_fixes,
     column_mapping_form,
     import_abort_panel,
-    import_back_link,
+    import_page_header,
     import_result_panel,
     plan_error_report_response,
     plan_review_panel,
@@ -8126,14 +8126,7 @@ def _import_price_col_labels(price_lists: list[dict]) -> dict[str, str]:
 
 
 def _import_page_header() -> FT:
-    """The upload page's header, the same before and after a failed upload."""
-    return page_header(
-        t("page.import_inventory"),
-        actions=[
-            import_back_link("/inventory"),
-            A(t("btn.download_template"), href="/inventory/import/template", cls="btn btn--secondary"),
-        ],
-    )
+    return import_page_header(t("page.import_inventory"), "/inventory")
 
 
 def _import_upload_form(error: str | None = None) -> FT:

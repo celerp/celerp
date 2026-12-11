@@ -89,6 +89,7 @@ async def _fake_base_shell(*content, title="", **kwargs):
 @pytest.mark.asyncio
 async def test_import_page_header_and_title_translate(monkeypatch):
     monkeypatch.setattr(si, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(si, "_token", lambda request: "tok")
 
     handler = _routes()[("GET", "/subscriptions/import")]

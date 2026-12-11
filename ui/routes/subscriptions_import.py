@@ -28,7 +28,7 @@ from ui.routes.csv_import import (
     apply_fixes_to_rows,
     column_mapping_form,
     error_report_response,
-    import_back_link,
+    import_upload_page,
     import_result_panel,
     stage_tabular_upload,
     upload_form,
@@ -61,27 +61,10 @@ def setup_routes(app):
 
     @app.get("/subscriptions/import")
     async def subs_import_page(request: Request):
-        token = _token(request)
-        if not token:
+        if not _token(request):
             return RedirectResponse("/login", status_code=302)
-        return await base_shell(
-            page_header(
-                t("subscriptions_import.hdr_import"),
-                actions=[
-                    import_back_link("/subscriptions"),
-                    A(t("btn.download_template"), href="/subscriptions/import/template", cls="btn btn--secondary"),
-                ],
-            ),
-            upload_form(
-                cols=_SUB_IMPORT_SPEC.cols,
-                template_href="/subscriptions/import/template",
-                preview_action="/subscriptions/import/preview",
-                has_mapping=True,
-            ),
-            title=page_title("subscriptions_import.hdr_import"),
-            nav_active="subscriptions",
-            request=request,
-        )
+        return await import_upload_page(
+            request, "subscriptions_import.hdr_import", "/subscriptions", _SUB_IMPORT_SPEC, "subscriptions")
 
     @app.get("/subscriptions/import/template")
     async def subs_import_template(request: Request):

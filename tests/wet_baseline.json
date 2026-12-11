@@ -333,14 +333,6 @@
   },
   {
    "members": [
-    "ui/routes/lists_import.py::setup_routes.lists_import_page",
-    "ui/routes/subscriptions_import.py::setup_routes.subs_import_page"
-   ],
-   "keep": "ui/routes/lists_import.py::setup_routes.lists_import_page",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
     "ui/routes/lists_import.py::setup_routes.lists_import_preview",
     "ui/routes/settings_import.py::setup_routes.import_locations_preview",
     "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
@@ -364,14 +356,6 @@
     "ui/routes/reports.py::_sales_view._th"
    ],
    "keep": "ui/routes/reports.py::_aging_view._th",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
-    "ui/routes/reports.py::setup_routes.purchases_report",
-    "ui/routes/reports.py::setup_routes.sales_report"
-   ],
-   "keep": "ui/routes/reports.py::setup_routes.sales_report",
    "approval": "initial inventory"
   },
   {

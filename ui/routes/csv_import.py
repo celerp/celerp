@@ -277,6 +277,37 @@ def import_back_link(home: str) -> Any:
     return A(t("btn.back"), href=safe_url(home), cls="btn btn--secondary")
 
 
+def import_page_header(title: str, home: str) -> FT:
+    """An upload page's header: Back to ``home`` and the template download at ``home/import/template``.
+    The same before and after a failed upload."""
+    from ui.components.shell import page_header
+
+    return page_header(title, actions=[
+        import_back_link(home),
+        A(t("btn.download_template"), href=f"{home}/import/template", cls="btn btn--secondary"),
+    ])
+
+
+async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
+                             *extra: Any) -> Any:
+    """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels."""
+    from ui.components.shell import base_shell, page_title
+
+    return await base_shell(
+        import_page_header(t(title_key), home),
+        upload_form(
+            cols=spec.cols,
+            template_href=f"{home}/import/template",
+            preview_action=f"{home}/import/preview",
+            has_mapping=True,
+        ),
+        *extra,
+        title=page_title(title_key),
+        nav_active=nav_active,
+        request=request,
+    )
+
+
 def _mapping_js_labels() -> dict[str, str]:
     """Translated labels the mapping dropdown JS reads at render time.
 

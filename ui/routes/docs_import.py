@@ -36,7 +36,8 @@ from ui.routes.csv_import import (
     error_report_response,
     import_result_panel,
     import_numbered,
-    import_back_link,
+    import_page_header,
+    import_upload_page,
     translated_labels,
     stage_tabular_upload,
     upload_form,
@@ -539,30 +540,12 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
 
 def setup_routes(app):
 
-    def _upload_header(request: Request):
-        """The upload page's header, the same before and after a failed upload."""
-        return page_header(
-            t("docs_import.import_documents"),
-            actions=[
-                import_back_link("/docs"),
-                A(t("btn.download_template"), href="/docs/import/template", cls="btn btn--secondary"),
-            ],
-        )
+    def _upload_header():
+        return import_page_header(t("docs_import.import_documents"), "/docs")
 
     async def _import_page(request: Request, *, shared_error: str | None = None, link: str = ""):
-        return await base_shell(
-            _upload_header(request),
-            upload_form(
-                cols=_DOC_IMPORT_SPEC.cols,
-                template_href="/docs/import/template",
-                preview_action="/docs/import/preview",
-                has_mapping=True,
-            ),
-            shared_import_panel(error=shared_error, link=link),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
+        return await import_upload_page(request, "docs_import.import_documents", "/docs", _DOC_IMPORT_SPEC, "docs",
+                                        shared_import_panel(error=shared_error, link=link))
 
     @app.get("/docs/import")
     async def docs_import_page(request: Request, link: str = ""):
@@ -730,7 +713,7 @@ def setup_routes(app):
         rows, csv_ref, err = await stage_tabular_upload(token, form)
         if err:
             return await base_shell(
-                _upload_header(request),
+                _upload_header(),
                 upload_form(
                     cols=_DOC_IMPORT_SPEC.cols,
                     template_href="/docs/import/template",
@@ -770,7 +753,7 @@ def setup_routes(app):
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
             return await base_shell(
-                _upload_header(request),
+                _upload_header(),
                 upload_form(
                     cols=_DOC_IMPORT_SPEC.cols,
                     template_href="/docs/import/template",
