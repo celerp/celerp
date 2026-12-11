@@ -393,6 +393,47 @@ async def test_return_filing_refused_while_a_tax_code_reaches_no_box(client, ses
     assert await _lock(client, auth) is None
 
 
+async def test_return_filing_refused_while_a_zero_rated_sale_reaches_no_box(client, session, zz_modules):
+    """A return is complete in its bases, not only in its tax: a zero-rated sale books no tax, so
+    the tax accounts reconcile without it. When its code's report tag has no box of this return
+    the sale is listed in no box with its way out and the filing is refused, while an exempt sale
+    stands in its own box beside the taxed one, each base under its own classification. A sale
+    credited in full holds nothing, and a code that carries no report tag reports nothing."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    listed = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                        code("Exempt", 0, "sales", "exempt", report_tags=["ph_exempt"]),
+                                        code("Zero rated", 0, "sales", "zero", report_tags=["ph_zero_rated"]),
+                                        code("Outside", 0, "sales", "out_of_scope")])
+    c = {"vat": listed["VAT 12"]["id"], "exempt": listed["Exempt"]["id"]}
+    zero, outside = listed["Zero rated"]["id"], listed["Outside"]["id"]
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _issued(client, auth, "invoice", [line(40.0, c["exempt"])], day())
+    await _issued(client, auth, "invoice", [line(70.0, outside)], day())
+    export = await _issued(client, auth, "invoice", [line(500.0, zero)], day())
+    credited = await _issued(client, auth, "invoice", [line(300.0, zero)], day())
+    await _issued(client, auth, "credit_note", [line(300.0, zero)], day(days=11), original_doc_id=credited["id"])
+
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert (_box(ret, "31A"), _box(ret, "32A")) == ((100.0, 12.0), (40.0, 0.0))
+    assert ret["unreconciled"] is None and ret["reconciliation"]["tax_output"]["ledger"] == 12.0
+    assert [(row["ref_id"], row["base"], row["tax"], row["step"]) for row in ret["unboxed"]] == [
+        (export["ref_id"], 500.0, 0.0, "credit")]
+    assert ret["fileable"] is False
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert t("tax_return.next_reconcile") in page.text and export["ref_id"] in page.text.split(
+        'id="tax-return-no-box-table"')[1].split("</table>")[0]
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_no_box", r.text
+    assert r.json()["detail"]["params"]["refs"] == export["ref_id"]
+    assert await _lock(client, auth) is None
+
+    await _issued(client, auth, "credit_note", [line(500.0, zero)], day(days=12), original_doc_id=export["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unboxed"] == [] and ret["fileable"] is True
+    assert (await _file(client, auth, "2550Q", per, ret["digest"])).status_code == 200
+
+
 async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, zz_modules):
     """An invoice of a filed (locked) quarter voided later stays in that quarter, as its posting
     does, and its decrease lands in the return of the period its reversal posts in; a void in an

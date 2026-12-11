@@ -108,7 +108,7 @@ def _next_line(ret: dict) -> str:
     filed = ret.get("submitted")
     if ret.get("unclassified"):
         return t("tax_return.next_classify_amend" if filed else "tax_return.next_classify")
-    if ret.get("unreconciled"):
+    if ret.get("unreconciled") or ret.get("unboxed"):
         return t("tax_return.next_reconcile_amend" if filed else "tax_return.next_reconcile")
     if filed:
         return t("tax_return.next_amend")

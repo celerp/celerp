@@ -352,18 +352,22 @@ def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: 
     and their step) net by record: a record taking tax off again (a credit note) takes it off the
     record it names (original_doc_id), then off the same contact's record holding that much,
     then off the oldest. So a record credited in full is not listed, and one credited in part is
-    listed with what it still holds."""
+    listed with what it still holds.
+
+    A supply that books no tax (zero-rated, exempt) cannot show in a tax account's gap, so a
+    return is complete in its bases by the same rule: a row whose report tags reach no box and
+    whose entries move no tax is listed with the base it holds (_base_only), netted as above."""
     listed: dict[tuple, dict] = {}
-    for role in (_OUT, _IN):
-        if not _gap(reconciliation[role]):
-            continue
+    measures = [(role, lambda row, role=role: row["posted"].get(role)) for role in (_OUT, _IN)
+                if _gap(reconciliation[role])]
+    for role, amount_of in (*measures, (None, lambda row: row["base"] if _base_only(row) else 0)):
         causes: dict[tuple, dict[str, list[dict]]] = {}
         for row in rows:
-            if row["posted"].get(role):
+            if amount_of(row):
                 step = "unmark" if row.get("classified") else "credit"
                 causes.setdefault((tuple(row["tags"]), step), {}).setdefault(row["doc_id"], []).append(row)
         for (_, step), records in causes.items():
-            net = {key: sum((to_decimal(row["posted"][role]) for row in mine), Decimal(0))
+            net = {key: sum((to_decimal(amount_of(row)) for row in mine), Decimal(0))
                    for key, mine in records.items()}
             sign = (sum(net.values(), Decimal(0)) > 0) - (sum(net.values(), Decimal(0)) < 0)
             oldest = sorted(records, key=lambda key: (
@@ -380,19 +384,28 @@ def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: 
                 for target in (same, *holds):
                     take = _take(holds, target, take)
             for key, left in holds.items():
-                mine = [row for row in records[key] if to_decimal(row["posted"][role]) * sign > 0]
-                gone = sum((to_decimal(row["posted"][role]) for row in mine), Decimal(0)) * sign - left
+                mine = [row for row in records[key] if to_decimal(amount_of(row)) * sign > 0]
+                gone = sum((to_decimal(amount_of(row)) for row in mine), Decimal(0)) * sign - left
                 for row in mine:
-                    amount = to_decimal(row["posted"][role]) * sign
+                    amount = to_decimal(amount_of(row)) * sign
                     cut = min(gone, amount)
                     gone -= cut
                     if amount == cut:
                         continue
                     line = listed.setdefault((key, row["line_index"], "entries" in row, step), {
                         **{k: row[k] for k in _BOX_LINE if k in row}, "step": step, "held": {}})
-                    line["held"][role] = to_stored_float(
-                        to_decimal(line["held"].get(role) or 0) + (amount - cut) * sign)
-    return [{**line, "tax": next(iter(line["held"].values()))} for line in listed.values()]
+                    if role is None:
+                        line["base"] = to_stored_float((amount - cut) * sign)
+                    else:
+                        line["held"][role] = to_stored_float(
+                            to_decimal(line["held"].get(role) or 0) + (amount - cut) * sign)
+    return [{**line, "tax": next(iter(line["held"].values()), 0.0)} for line in listed.values()]
+
+
+def _base_only(row: dict) -> bool:
+    """Whether a placed row reports a base and no booked tax: it names report tags and its
+    entries move the tax accounts it posts to by nothing."""
+    return bool(row["tags"] and row["roles"]) and not any(to_decimal(v) for v in row["posted"].values())
 
 
 def _take(holds: dict[str, Decimal], key: str, amount: Decimal) -> Decimal:
@@ -649,23 +662,24 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 def _refuse_unfileable(ret: Return, figures: dict) -> None:
     """409 while the figures cannot be filed: an invoice of the period sent to the tax authority
     and not in the books (the figures leave it out and the filing would lock its day), a line left
-    unclassified, or boxes that do not add up to the tax accounts (_unreconciled), naming each
-    record whose tax reaches no box and its way out."""
+    unclassified, boxes that do not add up to the tax accounts (_unreconciled) or a line that
+    reaches no box (_unboxed), naming each record whose tax reaches no box and its way out."""
     if figures["in_flight"]:
         refuse(409, "err_in_flight", refs=", ".join(figures["in_flight"]))
     if figures["unclassified"]:
         refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
     gap = _unreconciled(figures)
+    steps: dict[str, list[str]] = {}
+    for row in figures["unboxed"]:
+        steps.setdefault(row["step"], []).append(str(row["ref_id"] or row["doc_id"]))
+    details = [_no_box(ret, refs, step) for step, refs in steps.items()]
     if gap:
-        detail = catalog_refusal("tax_return.err_unreconciled",
-                                 **{k: fmt_money(v, ret.currency) for k, v in gap.items()})
-        steps: dict[str, list[str]] = {}
-        for row in figures["unboxed"]:
-            steps.setdefault(row["step"], []).append(str(row["ref_id"] or row["doc_id"]))
-        if steps:
-            detail["also"] = [_no_box(ret, refs, step) for step, refs in steps.items()]
-        raise HTTPException(status_code=409, detail=detail)
+        details.insert(0, catalog_refusal("tax_return.err_unreconciled",
+                                          **{k: fmt_money(v, ret.currency) for k, v in gap.items()}))
+    if details:
+        detail, also = details[0], details[1:]
+        raise HTTPException(status_code=409, detail={**detail, "also": also} if also else detail)
 
 
 def _submission(stored: dict) -> dict:
@@ -693,7 +707,8 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
                 "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [], "reconciliation": None,
                 "unreconciled": None}
     gap = _unreconciled(figures)
-    fileable = ret.end < today.isoformat() and not figures["unclassified"] and not gap and not ret.submitted
+    fileable = (ret.end < today.isoformat() and not figures["unclassified"] and not gap
+                and not figures["unboxed"] and not ret.submitted)
     return {**base, **figures, "fileable": fileable, "unreconciled": gap, "boxes": _figures(figures)}
 
 
