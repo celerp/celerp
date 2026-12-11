@@ -36995,6 +36995,12 @@
     "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[after_return]": 0.7938118039164692,
     "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[before_receipt]": 0.7212853741366416,
     "tests/test_landed_cost_provenance.py::test_shipping_sent_back_is_spent_on_the_funds_that_paid_whenever_the_service_changed_fund[before_return]": 0.7176960951182991,
-    "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_without_a_fund_giving_more_than_it_holds[in one return]": 1.6356743823271245,
-    "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_without_a_fund_giving_more_than_it_holds[one after the other]": 0.7592358540277928
+    "tests/test_landed_cost_provenance.py::test_a_parcel_an_earlier_release_booked_goes_back_without_touching_the_funds_of_a_later_parcel[0]": 1.282404842786491,
+    "tests/test_landed_cost_provenance.py::test_a_parcel_an_earlier_release_booked_goes_back_without_touching_the_funds_of_a_later_parcel[1]": 0.45150074013508856,
+    "tests/test_landed_cost_provenance.py::test_each_parcel_sent_back_takes_the_shipping_its_own_receipt_took[0]": 0.589281263994053,
+    "tests/test_landed_cost_provenance.py::test_each_parcel_sent_back_takes_the_shipping_its_own_receipt_took[1]": 0.5156678268685937,
+    "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_off_the_account_and_fund_it_stands_on[in one return]": 0.6857562747318298,
+    "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_off_the_account_and_fund_it_stands_on[one after the other]": 0.7273539949674159,
+    "tests/test_landed_cost_provenance.py::test_older_stock_whose_shipping_an_earlier_release_booked_moves_and_goes_back_on_no_fund": 0.6130346888676286,
+    "tests/test_landed_cost_provenance.py::test_shipping_on_two_stock_accounts_goes_back_and_is_spent_again_on_each_accounts_own_funds": 0.9371143185999244
 }
