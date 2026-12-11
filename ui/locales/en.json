@@ -9660,6 +9660,7 @@
   "tax_return.err_reason": "Give a reason of 1 to {limit} characters.",
   "tax_return.err_nothing_filed": "Nothing is filed for this period, so there is nothing to amend. Use Mark filed to file it.",
   "tax_return.err_unanswered": "The tax authority has not answered the latest submission of this return yet. Wait for its answer, then amend. If no answer comes within 24 hours, an admin can record it in Tax compliance > Operations.",
+  "tax_return.err_in_flight": "The tax authority has not answered these invoices of the period yet: {refs}. Wait for its answer, then try again. If no answer comes within 24 hours, an admin can record it in Tax compliance > Operations.",
   "tax_return.err_marked": "Line {line} of {ref} is already classified or excluded. To change it, unmark it first, then classify or exclude it again.",
   "tax_return.err_doc": "Celerp couldn't find this document in this company.",
   "tax_return.err_line": "Line {line} of {ref} is not an unclassified line of this return.",

@@ -474,3 +474,23 @@ async def test_an_operation_opens_only_with_a_credential_the_scheduler_can_read(
     unsent = next(k for k in KINDS if not operations.awaits_transport(g["module"], k))
     assert await operations.open_operation(session, auth["company_id"], **{**opening, "kind": unsent})
     await session.rollback()
+
+
+async def test_return_waits_for_the_answer_to_every_invoice_of_its_period(client, session, zz_modules, data_dir,
+                                                                          _authority):
+    """A return is refused while a governed invoice of its period is with the tax authority:
+    the refusal names the invoice, and once the authority answers the return files with it."""
+    auth, _g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc, issue_date="2026-09-10")
+    await _issue(client, auth, doc_id)
+    path = "/tax-returns/2550Q/2026-Q3"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    refused = await post(client, auth, f"{path}/file", {"digest": prepared["digest"]})
+    assert refused.status_code == 409, refused.text
+    assert ok(await client.get(path, headers=auth["headers"]))["status"] == "prepared"
+    await _run()
+    document = await get(client, auth, doc_id)
+    assert document["status"] != "draft" and document["ref_id"] in refused.text
+    assert "Wait for its answer" in refused.text
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    assert ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))["status"] == "filed"

@@ -225,6 +225,15 @@ def _issued(doc: dict) -> bool:
     return doc.get("status") not in _UNISSUED or (doc.get("status") == "void" and bool(doc.get("reversed_on")))
 
 
+def _in_flight(doc: dict, ret: Return) -> bool:
+    """Whether a governed document is with the tax authority, unanswered, on a tax day of the
+    period: its taxes join the period's when the authority accepts it."""
+    if not (doc.get("legal_facts") or {}).get("issuing"):
+        return False
+    day = tax_day({**doc, **(doc.get("statutory_issue") or {})}, ret.settings.get("timezone")).isoformat()
+    return ret.start <= day <= ret.end
+
+
 def _unclassified(tax: dict) -> bool:
     return not tax.get("code_id") or not tax.get("category")
 
@@ -264,12 +273,14 @@ async def _compute(session, company_id, ret: Return) -> dict:
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
     placed, unclassified, excluded = out
-    certificates = []
+    certificates, in_flight = [], []
     settled = {_OUT: Decimal(0), _IN: Decimal(0)}
     ledger, records = await _movement(session, company_id, ret)
     docs = await _docs(session, company_id)
     for doc_id, doc in docs.items():
         record, issued = records.pop(doc_id, None), _issued(doc)
+        if _in_flight(doc, ret):
+            in_flight.append(str((doc.get("statutory_issue") or {}).get("ref_id") or doc.get("ref_id") or doc_id))
         if not issued and record is None:
             continue
         accrual, share = Decimal(0), Decimal(0)
@@ -325,7 +336,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for key in _INTERNAL:
             row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded, "unboxed": unboxed,
-            "certificates_missing": certificates, "reconciliation": reconciliation, "digest": digest}
+            "certificates_missing": certificates, "in_flight": in_flight, "reconciliation": reconciliation,
+            "digest": digest}
 
 
 def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: str | None) -> list[dict]:
@@ -634,9 +646,12 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 
 def _refuse_unfileable(ret: Return, figures: dict) -> None:
-    """409 while the figures cannot be filed: a line left unclassified, or boxes that do not add
-    up to the tax accounts (_unreconciled), naming each record whose tax reaches no box and its
-    way out."""
+    """409 while the figures cannot be filed: an invoice of the period the tax authority has not
+    answered (the figures leave it out and the filing would lock its day), a line left
+    unclassified, or boxes that do not add up to the tax accounts (_unreconciled), naming each
+    record whose tax reaches no box and its way out."""
+    if figures["in_flight"]:
+        refuse(409, "err_in_flight", refs=", ".join(figures["in_flight"]))
     if figures["unclassified"]:
         refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
@@ -674,7 +689,8 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
     if figures is None:
         boxes = (_submission(stored) or stored).get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
-                "excluded": [], "unboxed": [], "certificates_missing": [], "reconciliation": None, "unreconciled": None}
+                "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [], "reconciliation": None,
+                "unreconciled": None}
     gap = _unreconciled(figures)
     fileable = ret.end < today.isoformat() and not figures["unclassified"] and not gap and not ret.submitted
     return {**base, **figures, "fileable": fileable, "unreconciled": gap, "boxes": _figures(figures)}
