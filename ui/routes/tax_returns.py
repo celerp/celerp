@@ -13,6 +13,7 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
+from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
 from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
 from ui.components.report_kit import href
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
@@ -118,20 +119,23 @@ def _next_line(ret: dict) -> str:
 
 def _actions(ret: dict) -> FT:
     """Prepare, Export, Mark filed (confirmed: filing is a statutory submission and cannot be
-    undone) and, once filed, Amend with a reason."""
+    undone) and, once filed, Amend with a reason. The filing or amending form carries its
+    submission's key, new each time the return is shown: a refusal or a lost answer leaves
+    the form on the page, so sending it again is the same submission."""
     path = _return_path(ret["type"], ret["period"])
     target = {"hx_target": "#tax-return", "hx_swap": "outerHTML"}
     digest = Input(type="hidden", name="digest", value=ret.get("digest") or "")
+    key = operation_key_input()
     parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
              A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
     if ret.get("submitted"):
-        parts.append(Form(digest, Input(type="text", name="reason", required=True, maxlength="500",
+        parts.append(Form(digest, key, Input(type="text", name="reason", required=True, maxlength="500",
                                         placeholder=t("label.reason"), aria_label=t("label.reason"),
                                         cls="form-input form-input--sm"),
                           Button(t("tax_return.btn_amend"), type="submit", cls="btn btn--primary btn--sm"),
                           hx_post=f"{path}/amend", cls="inline-form", **target))
     else:
-        parts.append(Form(digest, Button(t("tax_return.btn_file"), type="submit", cls="btn btn--primary btn--sm"),
+        parts.append(Form(digest, key, Button(t("tax_return.btn_file"), type="submit", cls="btn btn--primary btn--sm"),
                           hx_post=f"{path}/file", hx_confirm=t("tax_return.file_confirm", end=ret["end"]),
                           cls="inline-form", **target))
     return Div(*parts, cls="flex-row gap-sm mb-md")
@@ -338,10 +342,13 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         return await _detail(request, token, rtype, period, request.query_params.get("box") or None)
 
-    async def _answer(request: Request, rtype: str, period: str, action: str, body: dict | None):
-        """The return section after ``action``, or the refusal as the page's error text."""
+    async def _answer(request: Request, rtype: str, period: str, action: str, body: dict | None, form=None):
+        """The return section after ``action``, or the refusal as the page's error text. A
+        submission (``form`` given) is sent under the key its form carried."""
         token = _token(request)
         try:
+            if form is not None:
+                body = {**body, FIELD: required_operation_key(form)}
             ret = await api.tax_return_action(token, rtype, period, action, body)
             return _return_section(ret, *await _context(token))
         except APIError as e:
@@ -354,13 +361,13 @@ def setup_routes(app):
     @app.post(LIST + "/{rtype}/{period}/file")
     async def tax_return_file(request: Request, rtype: str, period: str):
         form = await request.form()
-        return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or ""})
+        return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or ""}, form)
 
     @app.post(LIST + "/{rtype}/{period}/amend")
     async def tax_return_amend(request: Request, rtype: str, period: str):
         form = await request.form()
         return await _answer(request, rtype, period, "amend",
-                             {"digest": form.get("digest") or "", "reason": form.get("reason") or ""})
+                             {"digest": form.get("digest") or "", "reason": form.get("reason") or ""}, form)
 
     @app.post(LIST + "/{rtype}/{period}/lines/{action}")
     async def tax_return_lines(request: Request, rtype: str, period: str, action: str):

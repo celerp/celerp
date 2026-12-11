@@ -107,7 +107,7 @@ async def test_outcome_grid_cell(client, session, zz_modules, data_dir, _authori
         per = "2026-3T"
         prepared = ok(await post(client, auth, f"/tax-returns/303/{per}/prepare"))
         zzes.SCRIPT.update({"send": "rejected" if scripted == "refused" else scripted, "query": "timeout"})
-        filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
+        filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
         op = filed["operation_id"]
         await _drive(answer, t0)
         page = await ui(auth, "GET", f"/reports/tax-returns/303/{per}")
@@ -151,17 +151,20 @@ async def test_return_operation_sends_the_filed_figures(client, session, zz_modu
     auth, g, loc = await _setup(client, session, "zzES")
     per = "2026-3T"
     prepared = ok(await post(client, auth, f"/tax-returns/303/{per}/prepare"))
-    filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
+    filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
     sent = _sent(monkeypatch)
     await _run()
     assert sent == [(filed["operation_id"], _submitted(filed["filed"], per, False))]
 
 
-async def test_amendment_sent_again_is_the_same_submission(client, session, zz_modules, data_dir, _authority):
-    """An amendment whose answer was lost and is sent again (the same figures and reason) is the
-    amendment already recorded: one event, one return operation and one key for the authority,
-    also while the authority has not answered it. Another reason is another amendment, made once
-    the authority has answered."""
+async def test_a_submission_is_one_operation_under_its_key_forever(client, session, zz_modules, data_dir, _authority):
+    """A filing or an amendment is the operation its request key names, however late the
+    request is sent again: the filing after it was accepted, amendment A after amendment B (the
+    same figures, another reason) was accepted, and an amendment the authority rejected. Each
+    answers the operation first opened, with no new event, operation or key for the authority.
+    A new key is a new submission; a key sent with another request is refused, and so is a
+    request without one."""
+    import celerp_l10n_zzes.compliance as zzes
     from sqlalchemy import func, select
 
     from celerp.compliance import operations
@@ -169,31 +172,61 @@ async def test_amendment_sent_again_is_the_same_submission(client, session, zz_m
 
     auth, g, loc = await _setup(client, session, "zzES")
     path = "/tax-returns/303/2026-3T"
-    prepared = ok(await post(client, auth, f"{path}/prepare"))
-    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
-    assert await _run() == 1
-    again = ok(await post(client, auth, f"{path}/prepare"))
-    request = {"reason": "Corrected", "digest": again["digest"]}
 
-    async def recorded() -> tuple[int, list[tuple[str, str]]]:
+    async def recorded() -> tuple[int, list[str]]:
         session.expire_all()
         events = await session.scalar(select(func.count()).select_from(LedgerEntry).where(
-            LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.amended"))
+            LedgerEntry.company_id == auth["company_id"],
+            LedgerEntry.event_type.in_(["tax_return.filed", "tax_return.amended"])))
         rows = await operations.for_document(session, auth["company_id"], "tax_return:303:2026-3T")
-        return events, [(o.operation_id, o.idempotency_key) for o in rows]
+        assert len({o.idempotency_key for o in rows}) == len(rows)
+        return events, [o.operation_id for o in rows]
 
-    first = ok(await post(client, auth, f"{path}/amend", request))
-    once = await recorded()
-    retried = ok(await post(client, auth, f"{path}/amend", request))
-    assert retried["operation_id"] == first["operation_id"] != filed["operation_id"]
-    assert retried["amendments"] == first["amendments"] and len(first["amendments"]) == 1
-    assert await recorded() == once and once[0] == 1 and len(once[1]) == 2
-
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    unkeyed = await post(client, auth, f"{path}/file", {"digest": prepared["digest"]})
+    assert unkeyed.status_code == 422 and await recorded() == (0, [])
+    filing = {"digest": prepared["digest"], "idempotency_key": uuid.uuid4().hex}
+    filed = ok(await post(client, auth, f"{path}/file", filing))
+    assert await recorded() == (1, [filed["operation_id"]])
+    assert ok(await post(client, auth, f"{path}/file", filing))["operation_id"] == filed["operation_id"]  # unanswered
     assert await _run() == 1
-    other = ok(await post(client, auth, f"{path}/amend", {**request, "reason": "Corrected again"}))
-    events, opened = await recorded()
-    assert other["operation_id"] not in (first["operation_id"], filed["operation_id"])
-    assert events == 2 and len(opened) == 3 and len({key for _, key in opened}) == 3
+    assert ok(await post(client, auth, f"{path}/file", filing))["operation_id"] == filed["operation_id"]  # accepted
+    assert await recorded() == (1, [filed["operation_id"]])
+
+    again = ok(await post(client, auth, f"{path}/prepare"))
+    a = {"reason": "Corrected", "digest": again["digest"], "idempotency_key": uuid.uuid4().hex}
+    b = {"reason": "Corrected again", "digest": again["digest"], "idempotency_key": uuid.uuid4().hex}
+    first = ok(await post(client, auth, f"{path}/amend", a))
+    assert ok(await post(client, auth, f"{path}/amend", a))["operation_id"] == first["operation_id"]  # unanswered
+    assert await _run() == 1
+    second = ok(await post(client, auth, f"{path}/amend", b))
+    assert await _run() == 1
+    assert len({filed["operation_id"], first["operation_id"], second["operation_id"]}) == 3
+    settled = await recorded()
+    assert settled == (3, [filed["operation_id"], first["operation_id"], second["operation_id"]])
+
+    late = ok(await post(client, auth, f"{path}/amend", a))
+    assert late["operation_id"] == first["operation_id"] and len(late["amendments"]) == 2
+    assert ok(await post(client, auth, f"{path}/file", filing))["operation_id"] == filed["operation_id"]
+    assert await recorded() == settled and await _run() == 0
+
+    reused = await post(client, auth, f"{path}/amend", {**a, "reason": "Something else"})
+    assert reused.status_code == 409 and reused.json()["detail"]["message_key"] == "request.key_reused", reused.text
+    reused = await post(client, auth, f"{path}/file", {"digest": a["digest"], "idempotency_key": a["idempotency_key"]})
+    assert reused.status_code == 409 and reused.json()["detail"]["message_key"] == "request.key_reused", reused.text
+    assert await recorded() == settled
+
+    # The authority rejects amendment C: the same key is still C, a new key sends it again.
+    zzes.SCRIPT["send"] = "rejected"
+    c = {"reason": "Third", "digest": again["digest"], "idempotency_key": uuid.uuid4().hex}
+    third = ok(await post(client, auth, f"{path}/amend", c))
+    assert await _run() == 1 and await _op_state(session, third["operation_id"]) == "rejected"
+    zzes.SCRIPT.clear()
+    assert ok(await post(client, auth, f"{path}/amend", c))["operation_id"] == third["operation_id"]
+    assert await recorded() == (4, [*settled[1], third["operation_id"]])
+    fourth = ok(await post(client, auth, f"{path}/amend", {**c, "idempotency_key": uuid.uuid4().hex}))
+    assert fourth["operation_id"] not in (*settled[1], third["operation_id"])
+    assert await recorded() == (5, [*settled[1], third["operation_id"], fourth["operation_id"]])
 
 
 def _cited(authority: dict | None) -> dict | None:
@@ -242,7 +275,7 @@ async def test_rejected_return_is_filed_again_and_an_accepted_one_amended(client
 
     async def amended(reason: str) -> dict:
         again = ok(await post(client, auth, f"{path}/prepare"))
-        return ok(await post(client, auth, f"{path}/amend", {"reason": reason, "digest": again["digest"]}))
+        return ok(await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": reason, "digest": again["digest"]}))
 
     async def opened() -> list[str]:
         session.expire_all()
@@ -251,7 +284,7 @@ async def test_rejected_return_is_filed_again_and_an_accepted_one_amended(client
 
     zzes.SCRIPT["send"] = "rejected"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    filed = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
     first = filed["operation_id"]
     assert await _run() == 1 and await _op_state(session, first) == "rejected"
     assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "rejected"
@@ -272,11 +305,11 @@ async def test_rejected_return_is_filed_again_and_an_accepted_one_amended(client
     assert rejected["fileable"] and rejected["status"] == "filed" and not rejected["submitted"], rejected
     page = (await ui(auth, "GET", f"/reports/tax-returns/303/{per}")).text
     assert f"{path}/file" in page and f"{path}/amend" not in page
-    r = await post(client, auth, f"{path}/amend", {"reason": "Late output tax", "digest": rejected["digest"]})
+    r = await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": "Late output tax", "digest": rejected["digest"]})
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_nothing_filed", r.text
     assert await opened() == [first]
     again = ok(await post(client, auth, f"{path}/prepare"))
-    corrected = ok(await post(client, auth, f"{path}/file", {"digest": again["digest"]}))
+    corrected = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": again["digest"]}))
     second = corrected["operation_id"]
     assert second and await opened() == [first, second] and corrected["amendments"] == []
     boxes = corrected["filed"]["boxes"]
@@ -327,9 +360,9 @@ async def test_amendment_waits_for_the_answer_to_the_submission_before_it(client
     per, sent, t0 = "2026-3T", _sent(monkeypatch), _now()
     path = f"/tax-returns/303/{per}"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    filed = ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))
+    filed = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
     again = ok(await post(client, auth, f"{path}/prepare"))
-    request = {"reason": "Corrected", "digest": again["digest"]}
+    request = {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected", "digest": again["digest"]}
 
     async def refused() -> None:
         r = await post(client, auth, f"{path}/amend", request)
@@ -379,7 +412,7 @@ def test_a_voided_document_keeps_no_refusal_to_resolve(refusal):
 async def _to_file(client, session, auth, loc):
     path = "/tax-returns/303/2026-3T"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    return "tax_return:303:2026-3T", f"{path}/file", {"digest": prepared["digest"]}, "operation_id"
+    return "tax_return:303:2026-3T", f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}, "operation_id"
 
 
 async def _to_amend(client, session, auth, loc):
@@ -387,7 +420,7 @@ async def _to_amend(client, session, auth, loc):
     filed = ok(await post(client, auth, path, body))
     assert await _run() == 1 and await _op_state(session, filed["operation_id"]) == "accepted"
     again = ok(await post(client, auth, "/tax-returns/303/2026-3T/prepare"))
-    return document, "/tax-returns/303/2026-3T/amend", {"reason": "Corrected", "digest": again["digest"]}, "operation_id"
+    return document, "/tax-returns/303/2026-3T/amend", {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected", "digest": again["digest"]}, "operation_id"
 
 
 async def _to_void(client, session, auth, loc):
@@ -485,7 +518,7 @@ async def test_return_waits_for_the_answer_to_every_invoice_of_its_period(client
     await _issue(client, auth, doc_id)
     path = "/tax-returns/2550Q/2026-Q3"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    refused = await post(client, auth, f"{path}/file", {"digest": prepared["digest"]})
+    refused = await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]})
     assert refused.status_code == 409, refused.text
     assert ok(await client.get(path, headers=auth["headers"]))["status"] == "prepared"
     await _run()
@@ -493,7 +526,7 @@ async def test_return_waits_for_the_answer_to_every_invoice_of_its_period(client
     assert document["status"] != "draft" and document["ref_id"] in refused.text
     assert refused.json()["detail"]["message_key"] == "tax_return.err_in_flight"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    assert ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))["status"] == "filed"
+    assert ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))["status"] == "filed"
 
 
 async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, session, zz_modules, data_dir,
@@ -510,7 +543,7 @@ async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, se
     assert document["status"] == "draft" and document["legal_facts"]["posting_refused"], document
     path = "/tax-returns/2550Q/2026-Q3"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    refused = await post(client, auth, f"{path}/file", {"digest": prepared["digest"]})
+    refused = await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]})
     assert refused.status_code == 409, refused.text
     detail = refused.json()["detail"]
     assert detail["message_key"] == "tax_return.err_in_flight" and document["legal_facts"]["number"] in detail["params"]["refs"]
@@ -518,4 +551,4 @@ async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, se
     assert (await post(client, auth, f"/docs/{doc_id}/finalize")).status_code == 200
     assert (await get(client, auth, doc_id))["status"] != "draft"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
-    assert ok(await post(client, auth, f"{path}/file", {"digest": prepared["digest"]}))["status"] == "filed"
+    assert ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))["status"] == "filed"

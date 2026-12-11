@@ -304,7 +304,7 @@ def compliance_token(api_server, zz_modules, data_dir, monkeypatch):  # noqa: F8
         ok(await client.patch("/docs/sequences/invoice", headers=h, json={"next": 95}))
         filed = return_period("zzPH", -2)
         ok(await client.post(f"/tax-returns/2550Q/{filed}/file", headers=h, json={
-            "digest": ok(await post(client, auth, f"/tax-returns/2550Q/{filed}/prepare"))["digest"]}))
+            "idempotency_key": uuid.uuid4().hex, "digest": ok(await post(client, auth, f"/tax-returns/2550Q/{filed}/prepare"))["digest"]}))
         prepared = return_period("zzPH", -1)
         ret = ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/prepare"))
         ok(await post(client, auth, f"/tax-returns/2550Q/{prepared}/lines/exclude", {

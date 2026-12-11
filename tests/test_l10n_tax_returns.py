@@ -108,7 +108,7 @@ async def _return(client, auth, rtype: str, per: str, **params) -> dict:
 
 
 async def _file(client, auth, rtype: str, per: str, digest: str):
-    return await post(client, auth, _path(rtype, per, "file"), {"digest": digest})
+    return await post(client, auth, _path(rtype, per, "file"), {"idempotency_key": uuid.uuid4().hex, "digest": digest})
 
 
 def _box(ret: dict, box: str) -> tuple[float, float]:
@@ -242,7 +242,7 @@ async def test_return_file_moves_lock_date_records_figures(client, session, zz_m
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
     draft = await doc(client, auth, "invoice", [line(10.0, c["vat"])], issue_date=day(days=40))
     ret = await _prepare(client, auth, "2550Q", per)
-    page = await ui(auth, "POST", f"/reports{_path('2550Q', per, 'file')}", data={"digest": ret["digest"]})
+    page = await ui(auth, "POST", f"/reports{_path('2550Q', per, 'file')}", data={"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]})
     assert page.status_code == 200, page.text
     filed = ok(await client.get(_path("2550Q", per), headers=auth["headers"]))
     assert filed["status"] == "filed" and filed["fileable"] is False
@@ -444,21 +444,21 @@ async def test_return_amend_never_edits_filed(client, session, zz_modules):
 
     again = await _prepare(client, auth, "2550Q", per)
     amend = _path("2550Q", per, "amend")
-    r = await post(client, auth, amend, {"reason": "Corrected exempt sales", "digest": again["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected exempt sales", "digest": again["digest"]})
     assert r.status_code == 200 and r.json()["status"] == "amended", r.text
     [amended] = await _events(session, auth, "tax_return.amended")
     assert amended["reason"] == "Corrected exempt sales" and amended["boxes"]
     assert await _events(session, auth, "tax_return.filed") == [filed]
 
     # V11.
-    for body, status, text in (({"reason": "", "digest": again["digest"]}, 422, "reason"),
-                               ({"reason": "x" * 501, "digest": again["digest"]}, 422, "reason"),
-                               ({"reason": "Late", "digest": "0" * 64}, 409, "prepare again")):
+    for body, status, text in (({"idempotency_key": uuid.uuid4().hex, "reason": "", "digest": again["digest"]}, 422, "reason"),
+                               ({"idempotency_key": uuid.uuid4().hex, "reason": "x" * 501, "digest": again["digest"]}, 422, "reason"),
+                               ({"idempotency_key": uuid.uuid4().hex, "reason": "Late", "digest": "0" * 64}, 409, "prepare again")):
         r = await post(client, auth, amend, body)
         assert r.status_code == status and text in r.text, (body, r.text)
     nothing = period("zzPH", -2)
     other = await _prepare(client, auth, "2550Q", nothing)
-    r = await post(client, auth, _path("2550Q", nothing, "amend"), {"reason": "Late", "digest": other["digest"]})
+    r = await post(client, auth, _path("2550Q", nothing, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Late", "digest": other["digest"]})
     # The refusal names the way out: file it first.
     assert r.status_code == 409 and "nothing to amend" in r.text and "Use Mark filed to file it" in r.text, r.text
     assert len(await _events(session, auth, "tax_return.amended")) == 1
@@ -492,7 +492,7 @@ async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, se
     assert {b["box"]: b["tax"] for b in filed["boxes"]} == {"07": 21.0, "28": 0.0}
 
     monkeypatch.undo()
-    amended = await post(client, auth, _path("303", per, "amend"), {"reason": "Box", "digest": new["digest"]})
+    amended = await post(client, auth, _path("303", per, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Box", "digest": new["digest"]})
     assert amended.status_code == 409 and "tax_return.err_stale" in amended.text, amended.text
 
 
@@ -563,7 +563,7 @@ async def test_return_export_through_module(client, session, zz_modules):
     read = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
     assert read.status_code == 200 and "Filed. To correct it" in read.text, read.text
     assert "Boxes and tax accounts" not in read.text
-    for action, payload in (("prepare", None), ("export", None), ("amend", {"reason": "x", "digest": ret["digest"]})):
+    for action, payload in (("prepare", None), ("export", None), ("amend", {"idempotency_key": uuid.uuid4().hex, "reason": "x", "digest": ret["digest"]})):
         r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
              else await post(client, auth, _path("2550Q", per, action), payload))
         assert r.status_code == 409 and "zzPH compliance" in r.text and "Modules page" in r.text, (action, r.text)
@@ -651,7 +651,7 @@ async def test_classify_and_exclude_lines(client, session, zz_modules, data_dir)
     ok(await post(client, auth, f"{lines}/unmark", {"doc_id": old, "line_index": 0, "digest": ret["digest"]}))
     ret = await _prepare(client, auth, "303", per)
     assert len(ret["unclassified"]) == 1 and ret["excluded"] == []
-    r = await post(client, auth, _path("303", per, "amend"), {"reason": "Ours after all", "digest": ret["digest"]})
+    r = await post(client, auth, _path("303", per, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Ours after all", "digest": ret["digest"]})
     assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
 
 
@@ -755,8 +755,10 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     current = await ui(auth, "POST", f"{base}/303/{period('zzES', 0)}/prepare")
     assert f"Next: Mark filed once the period has ended on {end(0)}" in current.text, current.text
 
-    assert (await ui(auth, "POST", f"{page}/file", data={"digest": "0" * 64})).status_code == 409
-    filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(ready)})
+    assert (await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": "0" * 64})).status_code == 409
+    assert 'name="idempotency_key"' in ready.text
+    filed = await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(ready)})
+    assert 'name="idempotency_key"' in filed.text
     assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
     assert f'hx-post="{page}/amend"' in filed.text
     # The lines stay on the filed return's page (tax that arrives later is classified there); Mark filed is gone.
@@ -766,7 +768,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     # The authority answers the filing; an amendment waits for that.
     assert await _run() == 1
     again = await ui(auth, "POST", f"{page}/prepare")
-    amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(again), "reason": "Corrected sales"})
+    amended = await ui(auth, "POST", f"{page}/amend", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(again), "reason": "Corrected sales"})
     assert amended.status_code == 200 and "Amendments" in amended.text and "Corrected sales" in amended.text, amended.text
     assert "Amendments" in (await ui(auth, "GET", page)).text
 
@@ -827,7 +829,7 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     await adjustment("After filing")
     ret = await _prepare(client, auth, "2550Q", per)
     [late] = ret["unclassified"]
-    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
     # The filed return's page offers the step: the hint names it and the bulk actions are there.
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
@@ -842,7 +844,7 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     assert [(row["ref_id"], row["step"]) for row in ret["unboxed"]] == [("After filing", "unmark")]
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
     assert "then Amend with the reason" in page.text
-    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 409, r.text
     # A filed return cannot be filed again (err_overlap), so the step ends in Amend, in the
     # refusal and beside the line on the page.
@@ -864,7 +866,7 @@ async def test_filed_return_is_corrected_through_the_step_each_refusal_names(cli
     r = await marked("exclude", late, ret["digest"], reason="Not VAT")
     assert r.status_code == 200, r.text
     ret = await _prepare(client, auth, "2550Q", per)
-    r = await post(client, auth, amend, {"reason": "Late adjustment", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
     assert r.status_code == 200 and r.json()["status"] == "amended", r.text
     # This module sends no return to an authority, so the amendment opens no operation.
     assert r.json()["operation_id"] is None
@@ -901,11 +903,11 @@ async def test_line_misclassified_before_filing_is_moved_to_its_box_by_amendment
     ok(await post(client, auth, f"{lines}/unmark", {**body, "digest": ret["digest"]}))
     # Until the line is marked again the amendment is refused, naming it.
     ret = await _prepare(client, auth, "2550Q", per)
-    r = await post(client, auth, amend, {"reason": "Wrong box", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong box", "digest": ret["digest"]})
     assert r.status_code == 409 and "tax_return.err_unclassified" in r.text and "Adjustment" in r.text, r.text
     ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["Exempt"]["id"]}))
     ret = await _prepare(client, auth, "2550Q", per)
-    amended = ok(await post(client, auth, amend, {"reason": "Wrong box", "digest": ret["digest"]}))
+    amended = ok(await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong box", "digest": ret["digest"]}))
 
     newest = amended["amendments"][-1]
     assert {b["box"]: b["tax"] for b in newest["boxes"] if b["box"] in ("31A", "32A")} == {"31A": 0.0, "32A": 5.0}
@@ -934,7 +936,7 @@ async def test_filed_return_page_moves_a_classified_line_to_another_box(client, 
         return r
 
     shown = await marked("classify", await ui(auth, "POST", f"{page}/prepare"), code_id=c["VAT 12"]["id"])
-    filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(await ui(auth, "POST", f"{page}/prepare"))})
+    filed = await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(await ui(auth, "POST", f"{page}/prepare"))})
     assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
 
     # The box's lines carry the tick and the Unmark that takes the classification off.
@@ -946,7 +948,7 @@ async def test_filed_return_page_moves_a_classified_line_to_another_box(client, 
     assert "Next: classify or exclude every unclassified line, then Amend" in shown.text, shown.text
     await marked("classify", shown, code_id=c["Exempt"]["id"])
     shown = await ui(auth, "POST", f"{page}/prepare")
-    amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(shown), "reason": "Wrong box"})
+    amended = await ui(auth, "POST", f"{page}/amend", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(shown), "reason": "Wrong box"})
     assert amended.status_code == 200 and 'class="error-banner"' not in amended.text, amended.text
     ret = await _prepare(client, auth, "2550Q", per)
     assert (ret["status"], _box(ret, "31A")[1], _box(ret, "32A")[1]) == ("amended", 0.0, 5.0)
@@ -1013,8 +1015,8 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     async def submitted(reason: str):
         ret = await prepared()
         if state in ("prepared", "rejected"):  # a rejected filing was never accepted: it is filed again
-            return await post(client, auth, f"{path}/file", {"digest": ret["digest"]})
-        return await post(client, auth, f"{path}/amend", {"reason": reason, "digest": ret["digest"]})
+            return await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]})
+        return await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": reason, "digest": ret["digest"]})
 
     def figures(ret: dict) -> tuple[float, float, set]:
         return _box(ret, "03")[1], _box(ret, "28")[1], {e["doc_id"] for e in ret["excluded"]}
@@ -1034,11 +1036,11 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     # The return reaches its state, and three more lines arrive unclassified.
     if state != "prepared":
         zzes.SCRIPT["send"] = "rejected" if state == "rejected" else "accepted"
-        ok(await post(client, auth, f"{path}/file", {"digest": ret["digest"]}))
+        ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]}))
         assert await _run() == 1
         zzes.SCRIPT.clear()
         if state == "amended":
-            ok(await post(client, auth, f"{path}/amend", {"reason": "Sent again", "digest": ret["digest"]}))
+            ok(await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": "Sent again", "digest": ret["digest"]}))
             assert await _run() == 1
         view = ok(await client.get(path, headers=auth["headers"]))
         assert (view["status"], view["authority"]["state"]) == {

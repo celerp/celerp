@@ -33,11 +33,8 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
             if submission.get("operation_id") == data["operation"]:
                 submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
     elif kind == "restored":
-        # A restored company holds no operation: only what the authority accepted was ever
-        # filed. ``unsent`` counts the amendments dropped, so a later one takes a new place.
-        amendments = current.get("amendments", [])
-        current["amendments"] = [a for a in amendments if _accepted(a)]
-        current["unsent"] = current.get("unsent", 0) + len(amendments) - len(current["amendments"])
+        # A restored company holds no operation: only what the authority accepted was ever filed.
+        current["amendments"] = [a for a in current.get("amendments", []) if _accepted(a)]
         if not _accepted(current.get("filed") or {}):
             del current["filed"]
         current["status"] = ("amended" if current["amendments"] else "filed") if current.get("filed") else "prepared"

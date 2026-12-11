@@ -26,13 +26,20 @@ _RETURN = "/{rtype}/{period}"
 # The return's signed-in page: where a change is checked and where the export downloads.
 _SCREEN = "/reports/tax-returns" + _RETURN
 _CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _SCREEN}
+_SUBMIT = {"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}
 
 
 class Digest(BaseModel):
     digest: str = Field(min_length=1, max_length=128, json_schema_extra={"x-celerp-unshown": True})
 
 
-class Amend(Digest):
+class Submission(Digest):
+    """A filing or an amendment: ``idempotency_key`` names the one submission, so the same
+    request sent again answers the submission already made."""
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class Amend(Submission):
     reason: str | None = Field(default=None, max_length=2000)
 
 
@@ -97,20 +104,20 @@ async def export(rtype: str, period: str, company_id=Depends(get_current_company
                     headers={"Content-Disposition": content_disposition("attachment", f"{rtype}-{period}.{suffix}")})
 
 
-@router.post(_RETURN + "/file", openapi_extra=_CHANGE, summary="File a prepared tax return: record its figures as submitted and lock the books through the period end; a filed return is corrected by an amendment, never undone.")
-async def file(rtype: str, period: str, payload: Digest, company_id=Depends(get_current_company_id),
+@router.post(_RETURN + "/file", openapi_extra=_SUBMIT, summary="File a prepared tax return: record its figures as submitted and lock the books through the period end; a filed return is corrected by an amendment, never undone.")
+async def file(rtype: str, period: str, payload: Submission, company_id=Depends(get_current_company_id),
                user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.file(session, await _company(session, company_id, lock=True), user.id, rtype, period,
-                              payload.digest)
+                              payload.digest, payload.idempotency_key)
 
 
-@router.post(_RETURN + "/amend", openapi_extra=_CHANGE, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
+@router.post(_RETURN + "/amend", openapi_extra=_SUBMIT, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
 async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_current_company_id),
                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                 session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.amend(session, await _company(session, company_id, lock=True), user.id, rtype, period,
-                               payload.reason, payload.digest)
+                               payload.reason, payload.digest, payload.idempotency_key)
 
 
 async def _mark(session, company_id, user, rtype, period, action, payload: LineRef, **extra) -> dict:

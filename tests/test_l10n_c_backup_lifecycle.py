@@ -416,7 +416,7 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
     auth = await _governed_company(real_engine, real_client, "zzES")
     zzes.SCRIPT.update({"send": "rejected"} if answer == "rejected" else {})
     try:
-        r = await post(real_client, auth, f"{RETURN}/file", {"digest": await _prepared(real_client, auth)})
+        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
         assert r.status_code == 200 and r.json()["operation_id"], r.text
         if answer != "none":
             assert await _run() == 1
@@ -424,24 +424,24 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
         zzes.SCRIPT.clear()
     amendment = {"reason": "A late invoice"}
     if answer == "amendment unanswered":
-        r = await post(real_client, auth, f"{RETURN}/amend", {**amendment, "digest": await _prepared(real_client, auth)})
+        r = await post(real_client, auth, f"{RETURN}/amend", {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, auth)})
         assert r.status_code == 200 and r.json()["operation_id"], r.text
     source = (await real_client.get(RETURN, headers=auth["headers"])).json()
     copy = await _return_copy(real_engine, real_client, auth)
 
     restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
-    request = {**amendment, "digest": await _prepared(real_client, copy)}
+    request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
     if answer in ("rejected", "none"):
         assert (restored["status"], restored["submitted"], restored["filed"]) == ("prepared", False, None), restored
         r = await post(real_client, copy, f"{RETURN}/amend", request)
         assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_nothing_filed", r.text
-        r = await post(real_client, copy, f"{RETURN}/file", {"digest": request["digest"]})
+        r = await post(real_client, copy, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]})
     else:
         ids = source["filed"]["authority"]["ids"]
         assert ids and source["filed"]["authority"]["state"] == "accepted", source
         assert (restored["status"], restored["submitted"], restored["amendments"]) == ("filed", True, []), restored
         assert restored["authority"]["state"] == "accepted" and restored["authority"]["ids"] == ids, restored
-        r = await post(real_client, copy, f"{RETURN}/file", {"digest": request["digest"]})
+        r = await post(real_client, copy, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]})
         assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_overlap", r.text
         assert await _sent_by(real_engine, copy["company_id"]) == 0
         r = await post(real_client, copy, f"{RETURN}/amend", request)

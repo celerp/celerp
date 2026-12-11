@@ -339,7 +339,7 @@ async def test_governed_issue_freezes_legal_facts(client, session, zz_modules, d
 
     per = "2026-Q3"
     prepared = ok(await post(client, auth, f"/tax-returns/2550Q/{per}/prepare"))
-    ok(await post(client, auth, f"/tax-returns/2550Q/{per}/file", {"digest": prepared["digest"]}))
+    ok(await post(client, auth, f"/tax-returns/2550Q/{per}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
     from celerp.models.ledger import LedgerEntry
     filed = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.filed"))).scalars().one()

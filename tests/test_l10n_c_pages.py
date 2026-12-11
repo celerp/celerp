@@ -409,7 +409,7 @@ async def test_transports_return_and_delivery(client, session, zz_modules, data_
     await governed(client, es, "zzES")
     per = "2026-3T"
     prepared = ok(await post(client, es, f"/tax-returns/303/{per}/prepare"))
-    filed = ok(await post(client, es, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
+    filed = ok(await post(client, es, f"/tax-returns/303/{per}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
     returned = filed["operation_id"]
     assert await _op_state(session, returned) == "pending"
 
