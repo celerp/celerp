@@ -6035,7 +6035,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
     _recv_barcode_idx = 0
     added_to_lot: dict[int, dict] = {}  # line -> what it added to a lot already on hand
     line_lot_account: dict[int, str] = {}  # line -> inventory account of the lot it added stock to
-    landed_by_account: dict[int, dict[str, Decimal]] = {}  # bill line -> receiving lot's account -> landed cost capitalised
+    landed_by_account: dict[int, dict[tuple[str, str], Decimal]] = {}  # bill line -> (receiving lot's account, lot) -> landed cost capitalised
     purchased_account = await new_lot_account(session, company_id, AccountRole.INVENTORY_PURCHASED)
 
     for line_no, (it, (conversion, stock_qty_received, received_cost)) in enumerate(zip(payload.received_items, priced)):
@@ -6200,7 +6200,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 parcel = await session.get(Projection, {"company_id": company_id, "entity_id": new_eid})
                 line_lot_account[line_no] = lot_account(parcel.state)
                 if _landed:
-                    code = line_lot_account[line_no]
+                    code = (line_lot_account[line_no], new_eid)
                     _kept = landed_by_account.setdefault(it.po_line_index, {})
                     _kept[code] = money_total([_kept.get(code), *_landed.values()])
 
@@ -6511,7 +6511,7 @@ async def _capitalise_landed_received(session: AsyncSession, company_id, user_id
             )
     for member, _ in kept.values():
         for lot_id, part in in_hand[member.entity_id]:
-            _by_line(by_account, lot_id, lot_account(member.state), part)
+            _by_line(by_account, lot_id, (lot_account(member.state), lot_id), part)
     if by_kind:
         await auto_je.create_for_landed_capitalisation(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, landed_by_line=by_kind,
@@ -8010,9 +8010,10 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     own_back = _own_units_back(row.state, made)
     # Per inventory account of the lots sent back from: what the lots gave up, and the goods
     # cost of it that leaves with the goods.
-    # Per bill line the goods came from (None: no one line), by inventory account.
-    lot_moved: dict[int | None, dict[str, Decimal]] = {}
-    goods_off: dict[int | None, dict[str, Decimal]] = {}
+    # Per bill line the goods came from (None: no one line) and lot their receipt put them on,
+    # by inventory account.
+    lot_moved: dict[tuple[int | None, str], dict[str, Decimal]] = {}
+    goods_off: dict[tuple[int | None, str], dict[str, Decimal]] = {}
     # The tax a finalized bill charged on each line's goods, per unit of what they cost.
     charging = await _bill_charge_rates(session, company_id, entity_id, row.state) if owned else None
     tax: dict[int | None, Decimal] = {}  # the tax on those goods, per line (_BillCharges.tax_line)
@@ -8180,7 +8181,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                     session, company_id, user.id, entity_id, item, root, freight, to_decimal(own_units),
                     own_back.get(root, Decimal(0)), line,
                     freight.lines[line][1] - to_decimal(qty_added) if line is not None else Decimal(0),
-                    whole, currency, _step_key(key, "landed", line_no), lot_moved.setdefault(from_line, {}))
+                    whole, currency, _step_key(key, "landed", line_no), lot_moved.setdefault((from_line, root), {}))
                 own_back[root] = sum_quantities((own_back.get(root, 0), own_units))
         # The goods going back become their own lot, which leaves stock; the lot keeps the rest
         # with the rest of its cost. Goods that are the whole lot leave as that lot.
@@ -8222,11 +8223,11 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 Projection, {"company_id": company_id, "entity_id": it.item_id}, populate_existing=True)).state
             moved = value_moved(lot_before, kept, currency)
             if target == origin:
-                line_goods = goods_off.setdefault(from_line, {})
+                line_goods = goods_off.setdefault((from_line, root), {})
                 line_goods[origin] = money_total((line_goods.get(origin, 0), share))
             else:
                 moved -= to_decimal(share)
-            line_moved = lot_moved.setdefault(from_line, {})
+            line_moved = lot_moved.setdefault((from_line, root), {})
             line_moved[origin] = money_total((line_moved.get(origin, Decimal(0)), moved))
         returned_data: dict = {"source_doc_id": entity_id, "qty": it.quantity_returned}
         if not owned:
@@ -8254,8 +8255,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 code: money_total(by.get(code, 0) for by in lot_moved.values())
                 - round_money(money_total(by.get(code, 0) for by in goods_off.values()), currency)
                 for code in sorted({code for by in lot_moved.values() for code in by})},
-            landed_lines={line: {code: money_net(value, goods_off.get(line, {}).get(code, 0))
-                                 for code, value in by.items()} for line, by in lot_moved.items()},
+            landed_lines={of: {code: money_net(value, goods_off.get(of, {}).get(code, 0))
+                               for code, value in by.items()} for of, by in lot_moved.items()},
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
                                           tax=tax, settles=settles and settles[1],
                                           owed=charging.owed(row.state, rate, currency) if charging else None),

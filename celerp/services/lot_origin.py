@@ -1736,9 +1736,9 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
     """What of a lot's value each fund holds, the rest holding no fund: what each line of the
     documents that added stock to it put there and is still there (line_additions), on the
     fund the line posted with (_posted_line_funds), and of the landed cost the lot carries,
-    each bill's as the funds that paid for the landed cost of the bill's lines that added to
-    the lot hold it on stock, as its capitalisation booked them (_landed_cell); a bill whose
-    capitalisation names no goods, as its funds hold its landed cost on stock (_landed_on_lots)."""
+    each bill's as the funds that paid for it hold on stock what its capitalisation put on
+    the lot (_landed_cell); a bill whose capitalisation names no such lot, as its funds hold
+    its landed cost on stock (_landed_on_lots)."""
     from celerp.services.auto_je import _landed_cell, _landed_on_lots, _posted_line_funds, split_on_weights
     from celerp.services.document_lines import line_additions
 
@@ -1764,13 +1764,10 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
         bill = pool.partition("::")[0]
         by_bill[bill] = money_total((by_bill.get(bill, Decimal("0")), amount))
     for bill, amount in sorted(by_bill.items()):
-        doc = await session.get(Projection, {"company_id": company_id, "entity_id": bill})
-        fed = {0 if index is None else index + 1
-               for index in (line_additions(doc.state or {}).get(row.entity_id) if doc else None) or ()}
         on: dict[str | None, Decimal] = {}
-        for (goods, fund, _), held_on in (await _landed_on_lots(session, company_id, bill, settings,
-                                                                cell=_landed_cell)).items():
-            if goods in fed:
+        for (lot, _, fund, _), held_on in (await _landed_on_lots(session, company_id, bill, settings,
+                                                                 cell=_landed_cell)).items():
+            if lot == row.entity_id:
                 on[fund or None] = money_total((on.get(fund or None, Decimal("0")), held_on))
         for fund, part in split_on_weights(on or await _landed_on_lots(session, company_id, bill, settings),
                                            amount, currency):
