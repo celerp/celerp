@@ -395,6 +395,7 @@ def account_label(account: Mapping | None) -> str:
     return code or name or ""
 
 
+_OPEN_DOCUMENT = ("/docs/{doc_id}", "compliance.open_document", "edit_documents")
 # A refusal resolved on one page: its key -> (that page, formatted with the refusal's params;
 # the catalog key naming the page; the permission the page needs to take the step).
 REFUSAL_FIXES = {
@@ -407,7 +408,7 @@ REFUSAL_FIXES = {
     "tax.withholding_correction_first": ("/settings/taxes/withholding-corrections", "page.withholding_corrections",
                                          "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
-    **{f"exchange.err_{reason}": ("/docs/{doc_id}", "compliance.open_document", "edit_documents")
+    **{f"exchange.err_{reason}": _OPEN_DOCUMENT
        for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "line_rate", "shipping_rate",
                       "group_tax_rounding", "unexportable")},
     "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
@@ -419,7 +420,7 @@ REFUSAL_FIXES = {
         (("not_approved", "approved_version", "authorization"),
          (compliance.APPROVAL_PATH, "page.tax_compliance_approval", "manage_company_settings")),
         (("credential",), (compliance.CREDENTIALS_PATH, "page.tax_compliance_credentials", "manage_company_settings")),
-        (("snapshot", "legal_fields"), ("/docs/{doc_id}", "compliance.open_document", "edit_documents")),
+        (("snapshot", "legal_fields"), _OPEN_DOCUMENT),
     ) for reason in reasons},
     "item.attribute_not_in_category": ("/settings/inventory?tab=categories", "settings.tab_categories",
                                        "manage_company_settings"),

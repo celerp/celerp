@@ -24,6 +24,8 @@ from celerp.localization.pack_fields import pack_fields
 from celerp.localization.taxcodes import list_fingerprint
 from celerp.models.company import Company, Location
 from celerp.output.document_context import primary_address
+from celerp.services.collection import ATTEMPT_EVENT
+from celerp.services.lot_origin import PAYMENT_TRIGGER
 from celerp.services.money import document_line_amount
 from celerp.services.periods import financial_year
 from celerp.tax_regimes import doc_tax_lists, outdated_tax_holders, side_taxes, tax_entries, tax_holder_name
@@ -31,9 +33,9 @@ from celerp.tax_regimes import doc_tax_lists, outdated_tax_holders, side_taxes, 
 # Events an issued governed document still takes: what happens to it after issue (payment,
 # sending, collection, files, notes, fulfilment and returns, the cost it books) and the
 # statutory record itself. An update passes only as one of the two records below.
-ISSUED_PASS_PREFIXES = ("doc.payment.", "doc.file_", "doc.note_")
+ISSUED_PASS_PREFIXES = (PAYMENT_TRIGGER, "doc.file_", "doc.note_")
 ISSUED_PASS = frozenset({
-    "doc.sent", "doc.collection", "doc.cogs_backfill", "doc.statutory", "doc.pushed", "doc.linked", "doc.fund_changed",
+    "doc.sent", ATTEMPT_EVENT, "doc.cogs_backfill", "doc.statutory", "doc.pushed", "doc.linked", "doc.fund_changed",
     "doc.fulfilled", "doc.partially_fulfilled", "doc.fulfillment_reversed", "doc.partially_reverted",
     "doc.lines_invoiced",
     "doc.lines_returned", "doc.items_returned", "doc.return_received", "doc.return_undone",

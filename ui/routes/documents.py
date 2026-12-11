@@ -1958,6 +1958,9 @@ async def _save_pack_fields(token: str, entity_id: str, edited_from: dict, attri
     return await api.patch_doc(token, entity_id, {"attributes": attributes}, expected_version=doc.get("version"))
 
 
+_EINVOICE_SYNTAXES = ("ubl", "cii")
+
+
 def setup_routes(app):
     add_pack_field_routes(app, "/docs/{entity_id}", "document",
                           pack_fields_state(lambda token, entity_id: api.get_doc(token, entity_id), "edit_documents", _get_role),
@@ -2617,7 +2620,7 @@ def setup_routes(app):
         return doc_einvoice
 
     # One literal route per format: the assistant's download tools link to these paths.
-    for _fmt in ("ubl", "cii"):
+    for _fmt in _EINVOICE_SYNTAXES:
         app.get(f"/docs/{{entity_id}}/{_fmt}.xml")(_einvoice_download(_fmt))
 
     @app.get("/docs/bulk-payment-panel")
@@ -8667,7 +8670,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             action_btns_print.append(A(raw_html(_ICON_PRINT), href=_print_href, target="_blank", cls="btn btn--ghost btn--icon", title=t("btn.print")))
         if not is_list and doc_type in EINVOICE_TYPE_CODES:
             # A draft shows the button too; its download answers with the reason it is refused.
-            for _fmt in ("ubl", "cii"):
+            for _fmt in _EINVOICE_SYNTAXES:
                 action_btns_print.append(A(t(f"doc.download_{_fmt}"), href=f"/docs/{entity_id}/{_fmt}.xml",
                                            cls="btn btn--ghost btn--sm", title=t(f"doc.download_{_fmt}_tip")))
         # CSV line items export/import icons

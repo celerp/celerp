@@ -27,10 +27,9 @@ import sqlalchemy as sa
 from celerp.json_text import dump_existing_json, dump_json
 from celerp.migrations._json_compat import decode_json_value
 from celerp.services.doc_balance import payment_balances
+from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 
-SOURCE = "migration"
 _LIST_KEYS = {"sales": "taxes", "purchase": "purchasing_taxes"}
-_TEMPLATES = frozenset({"subscription_invoice", "subscription_po"})
 _FLAGGED = frozenset({"bill", "debit_note"})
 
 
@@ -191,7 +190,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
     for field in ("tax", "total", "withheld"):
         change[field] = to_stored_float(round_money(to_decimal(state.get(field) or 0) + held, currency))
     if (state.get("doc_type") in _FLAGGED and state.get("status") not in ("draft", "void")
-            and state.get("doc_type") not in _TEMPLATES):
+            and state.get("doc_type") not in TEMPLATE_DOC_TYPES):
         change["legacy_wht_entry"] = True
     return change
 
@@ -255,7 +254,7 @@ def _write_event(conn, company_id, entity_id: str, entity_type: str, event_type:
         "metadata, ts) VALUES (CAST(:c AS uuid), :e, :t, :ev, CAST(:d AS json), :s, :k, CAST(:m AS json), now()) "
         "ON CONFLICT (company_id, idempotency_key) DO NOTHING"),
         {"c": str(company_id), "e": entity_id, "t": entity_type, "ev": event_type,
-         "d": dump_existing_json({"fields_changed": fields}), "s": SOURCE, "k": key or f"tax-upgrade:{entity_id}",
+         "d": dump_existing_json({"fields_changed": fields}), "s": "migration", "k": key or f"tax-upgrade:{entity_id}",
          "m": dump_json({"reason": "tax_upgrade"})})
     conn.execute(sa.text(
         "UPDATE projections SET state = CAST(:s AS json), version = version + 1, updated_at = now() "

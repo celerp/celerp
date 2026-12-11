@@ -212,6 +212,9 @@ def _public_taxes(raw) -> list:
     return [_public_tax(tax) for tax in (raw if isinstance(raw, list) else [raw])[:20]]
 
 
+_TAX_LISTS = ("doc_taxes", "shipping_taxes")
+
+
 def _public_bundle_doc(doc: dict) -> dict:
     """Allowlisted customer-facing bundle state; internal projection fields never leave the sender."""
     if not isinstance(doc, dict):
@@ -259,7 +262,7 @@ def _public_bundle_doc(doc: dict) -> dict:
         lines.append(line)
     out["line_items"] = lines
 
-    for key in ("doc_taxes", "shipping_taxes"):
+    for key in _TAX_LISTS:
         taxes = _public_taxes(doc.get(key))
         if taxes:
             out[key] = taxes
@@ -313,7 +316,7 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     # recompute it from, the document is refused rather than imported with a
     # different amount.
     inputs = {**out, "tax": _num(public.get("tax"))}
-    for key in ("doc_taxes", "shipping_taxes"):
+    for key in _TAX_LISTS:
         taxes = _sanitize_taxes(public.get(key))
         if taxes:
             inputs[key] = [t.model_dump() for t in taxes]

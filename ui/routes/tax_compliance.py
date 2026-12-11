@@ -24,6 +24,7 @@ from ui.components.table import (
     searchable_select,
 )
 from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, OPERATIONS_PATH, SETTINGS_PATH
+from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.operations import STATES
 from ui.config import get_token as _token
 from ui.i18n import t
@@ -277,7 +278,7 @@ def _operation_filters(params: dict) -> FT:
 
 def _outcome_form(op: dict) -> FT:
     """Record the authority's answer for an operation whose answer never came (admin)."""
-    states = [(s, display_enum(s, "statutory_operation")) for s in ("accepted", "rejected")]
+    states = [(s, display_enum(s, "statutory_operation")) for s in SUBMITTED]
     return Details(Summary(t("compliance.outcome_record"), cls="btn btn--secondary btn--sm"), Form(
         Label(t("th.status"), Select(*[Option(text, value=key) for key, text in states], name="state",
                                      cls="form-input")),

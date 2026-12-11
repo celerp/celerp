@@ -15,9 +15,10 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 # The states a transport may answer, by the operation's kind and the call together: a void
 # operation asks for a cancellation, so its cancel call and a later query of it answer cancelled;
 # every other operation is a submission, sent and queried. No other call is made.
-_SUBMITTED, _CANCELLED = ("accepted", "rejected"), ("cancelled", "rejected")
+SUBMITTED = ("accepted", "rejected")
+_CANCELLED = ("cancelled", "rejected")
 _TRANSPORT_STATES = {
-    **{(kind, method): _SUBMITTED for kind in ("invoice", "return", "delivery") for method in ("send", "query")},
+    **{(kind, method): SUBMITTED for kind in ("invoice", "return", "delivery") for method in ("send", "query")},
     ("void", "cancel"): _CANCELLED, ("void", "query"): _CANCELLED,
 }
 

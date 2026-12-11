@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
+from celerp.compliance.answers import SUBMITTED
 from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, checklist, credentials, obligation, operations, records, scheduler
 from celerp.db import get_session
 from celerp.models.company import Company
@@ -247,7 +248,7 @@ async def record_outcome(operation_id: str, body: dict = Body(...), company_id=D
     if newest.state != "outcome_unknown":
         raise HTTPException(status_code=409, detail=catalog_refusal("compliance.outcome_not_unknown"))
     state, reference = body.get("state"), str(body.get("reference") or "").strip()
-    if state not in ("accepted", "rejected"):
+    if state not in SUBMITTED:
         _invalid(catalog_refusal("compliance.err_outcome_state", field="state"))
     if not reference or len(reference) > OUTCOME_REFERENCE_MAX:
         _invalid(catalog_refusal("compliance.err_outcome_reference", field="reference"))
