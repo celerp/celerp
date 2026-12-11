@@ -950,6 +950,10 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/compliance/guard.py", "refuse_unchecked_issue"):
         "reads which statuses Documents counts as not issued; the event engine calls it only for a "
         "document event, which Documents' own projection applies, so it runs only while Documents runs",
+    ("celerp/compliance/gate.py", "output_digest"):
+        "computes a fiscal fixture's money by the document rule and writes nothing; where Documents "
+        "cannot be imported the fixture counts as could not compare (gate.compare), which holds the "
+        "release and refuses governed issue",
     ("ui/routes/contacts.py", "setup_routes"): _OWN_UI,
     **{(_DOCS_UI, name): _OWN_UI for name in (
         "_hold_refusal", "_physical_lots", "_drawable_lots", "_doc_line_actions",

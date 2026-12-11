@@ -215,7 +215,7 @@ async def test_credit_step_of_a_filed_return_names_the_lock_it_meets(client, ses
     ret = await _prepare(client, auth, "2550Q", per)
     assert [(r["ref_id"], r["step"]) for r in ret["unboxed"]] == [(invoice["ref_id"], "credit")]
     amend = _path("2550Q", per, "amend")
-    r = await post(client, auth, amend, {"reason": "Wrong code", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong code", "digest": ret["digest"]})
     assert r.status_code == 409, r.text
     [step] = [also["params"]["step"] for also in r.json()["detail"]["also"]]
     assert step["message_key"] == "tax_return.no_box_step_credit_amend", step
@@ -236,7 +236,7 @@ async def test_credit_step_of_a_filed_return_names_the_lock_it_meets(client, ses
     await _issued(client, auth, "credit_note", credit["line_items"], day(), original_doc_id=invoice["id"])
     ret = await _prepare(client, auth, "2550Q", per)
     assert ret["unboxed"] == []
-    r = await post(client, auth, amend, {"reason": "Wrong code", "digest": ret["digest"]})
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong code", "digest": ret["digest"]})
     assert r.status_code == 200 and r.json()["status"] == "amended", r.text
 
 
