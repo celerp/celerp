@@ -3586,7 +3586,6 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::create_for_bill_conversion',
            'celerp/services/auto_je.py::party_origin',
            'celerp/services/auto_je.py::payment_return_entries',
-           'celerp/services/auto_je.py::void_landed_capitalisation',
            'celerp/services/journal_accounts.py::prepare_journal_entry x2',
            'celerp/services/module_journals.py::post_journal',
            'celerp/services/peer_journals.py::LEGACY_LINE_KEY',
