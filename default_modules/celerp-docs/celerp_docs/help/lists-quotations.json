@@ -6,7 +6,7 @@
   "routes": ["/lists", "/lists/{entity_id}", "/lists/import"],
   "permission": "view_documents",
   "order": 3,
-  "checked": "f8f0b9628f66f567afe0a176034dc8432e7b72af2380414786a9c5ffdd6d568a",
+  "checked": "83673f1f6084630426d0d897f60a960f357376a0c8434f4d05f0f0f8c3046f3a",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
