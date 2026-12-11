@@ -18,10 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
-from celerp.compliance.obligation import governs
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import ImportOutcome, OutcomeStatus, record_refused, row_refusal
-from celerp.localization.identity import document_day
 from celerp.models.company import Company
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -223,8 +221,43 @@ async def create_imported_doc(
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
     # Decided from the document as the file gives it, so the choice outlasts a hold.
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
-    if (str(priced.get("status") or "draft") not in UNISSUED_STATUSES
-            and governs(settings, priced.get("doc_type"), document_day(priced.get("issue_date"), settings))):
+
+    async def created(priced: dict) -> tuple[LedgerEntry, dict, list[dict]]:
+        data = imported_settlement_free(priced)
+        received: list[dict] = []
+        if post_ledger:
+            kind = auto_je.imported_issue_kind(data)
+            if kind == "bill":
+                await require_line_destinations(session, company_id, data.get("line_items"))
+            if treatment == RECORD_NOW and kind in ("purchase_order", "bill"):
+                data, received = imported_booked_now(data)
+            else:
+                data = await imported_opening_snapshot(session, company_id, data)
+        entry = await emit_event(
+            session,
+            origin=origin,
+            company_id=company_id,
+            entity_id=rec.entity_id,
+            entity_type="doc",
+            event_type=DOC_CREATED,
+            data=data,
+            actor_id=user.id,
+            location_id=None,
+            source=rec.source,
+            idempotency_key=rec.idempotency_key,
+            metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
+                                       request=import_digest(rec.entity_id, rec.data), treatment=treatment),
+        )
+        return entry, data, received
+
+    try:
+        entry, data, received = await created(priced)
+    except HTTPException as refused:
+        # The event engine's refusal decides what a tax authority obligation governs, so the
+        # import holds no second rule of it.
+        key = refused.detail.get("message_key") if isinstance(refused.detail, dict) else None
+        if key != "compliance.issue_unchecked":
+            raise
         # Issued before it was imported, of a type a tax authority obligation governs: held
         # with its number and date, which only finalize_document's answer issues, and that
         # is when it is booked as its treatment says (complete_finalize). A held document
@@ -233,32 +266,7 @@ async def create_imported_doc(
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "doc_import.settlement_held",
                 number=str(priced.get("doc_number") or priced.get("ref_id") or rec.entity_id.removeprefix("doc:"))))
-        priced = held_issued_in(priced, IMPORTED)
-    data = imported_settlement_free(priced)
-    received: list[dict] = []
-    if post_ledger:
-        kind = auto_je.imported_issue_kind(data)
-        if kind == "bill":
-            await require_line_destinations(session, company_id, data.get("line_items"))
-        if treatment == RECORD_NOW and kind in ("purchase_order", "bill"):
-            data, received = imported_booked_now(data)
-        else:
-            data = await imported_opening_snapshot(session, company_id, data)
-    entry = await emit_event(
-        session,
-        origin=origin,
-        company_id=company_id,
-        entity_id=rec.entity_id,
-        entity_type="doc",
-        event_type=DOC_CREATED,
-        data=data,
-        actor_id=user.id,
-        location_id=None,
-        source=rec.source,
-        idempotency_key=rec.idempotency_key,
-        metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
-                                   request=import_digest(rec.entity_id, rec.data), treatment=treatment),
-    )
+        entry, data, received = await created(held_issued_in(priced, IMPORTED))
     if getattr(entry, "was_deduped", False):
         return entry
     data = await _chosen_funds(session, company_id, user, rec, data, *funds)

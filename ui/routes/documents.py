@@ -8264,8 +8264,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         finalize_label = _finalize_labels.get(doc_type, t("btn.finalize"))
         finalize_tip = _finalize_tips.get(doc_type, t("documents.finalize_tip_default"))
         if _can_finalize and not suppress_doc_actions and doc.get("issued_in"):
-            # Issued in an accounting system already: never issued anew, so the two actions
-            # say where it stands with the tax authority.
+            # Issued already, in an accounting system or before it was imported: never issued
+            # anew, so the two actions say where it stands with the tax authority.
             action_btns_left.extend([
                 Form(Input(type="text", name="authority_reference", maxlength="200",
                            placeholder=t("documents.authority_reference"), cls="form-input"),
