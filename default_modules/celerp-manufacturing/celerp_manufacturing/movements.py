@@ -651,16 +651,19 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     else:
         code = await new_lot_account(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
 
-    from celerp_inventory.services import allocate_internal_codes
+    from celerp_inventory.services import allocate_internal_codes, resolve_item_amounts
 
     lot_id = f"item:{uuid.uuid5(MFG_LOT_NS, f'{op.order_id}:{rk}')}"
+    # Sold by weight, the lot weighs its quantity in its unit, so the weight moves as it is produced.
+    unit_map = build_unit_map(await get_company_units(op.session, op.company_id))
+    amounts = resolve_item_amounts({}, {"sell_by": p.get("sell_by"), "quantity": 0}, unit_map)
     loc = p.get("location_id")
     mark = {_ORDER_MARK: op.order_id}
     await op.emit(lot_id, "item", "item.created", {
         "sku": p.get("sku"), "name": p.get("name"), "sell_by": p.get("sell_by"),
         "category": p.get("category"), "inventory_type": p.get("inventory_type"),
         "allow_splitting": splitting_allowed(p), "default_sell_qty": p.get("default_sell_qty"),
-        "quantity": 0, "location_id": loc,
+        **amounts, "location_id": loc,
         "parent_item_id": out_id, "lot": True,
         # A produced lot is a new physical parcel with its own barcode.
         "barcode": (await allocate_internal_codes(op.session, op.company_id))[0],

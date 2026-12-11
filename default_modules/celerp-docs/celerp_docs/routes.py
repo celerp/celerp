@@ -5974,7 +5974,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
         goods_basis,
         goods_cost_known,
         resolve_catalog_anchor_for_item,
-        resolve_item_amounts,
+        new_item_amounts,
         topped_up_cost,
     )
 
@@ -6169,8 +6169,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
             if "pieces" in measures:
                 item_data["attributes"] = {**(item_data.get("attributes") or {}), "pieces": measures["pieces"]}
             # Sold by weight, the parcel weighs its quantity, in the unit it is sold by.
-            item_data.update(resolve_item_amounts(
-                {}, {k: item_data[k] for k in ("sell_by", "quantity", "weight") if k in item_data}, unit_map))
+            item_data.update(new_item_amounts(item_data, unit_map))
             # Fresh sequential barcode per physical lot (unique + scannable), taken
             # from the batch allocated under the code-namespace lock above.
             item_data["barcode"] = _recv_barcodes[_recv_barcode_idx]
@@ -7047,7 +7046,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     (``historical_lots``)."""
     from celerp.services import auto_je
     from celerp_docs.historical_lots import link_historical_lots
-    from celerp_inventory.services import allocate_internal_codes, goods_cost_known, lot_fields
+    from celerp_inventory.services import allocate_internal_codes, goods_cost_known, lot_fields, resolve_item_amounts
 
     row, replay = await _historical_doc(session, company_id, entity_id, doc_type="invoice",
                                         event_types=("doc.fulfilled", "doc.partially_fulfilled"),
@@ -7057,6 +7056,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     state = row.state
     new_lines = [dict(li) for li in state.get("line_items") or []]
     barcodes = await allocate_internal_codes(session, company_id, len(lines))
+    unit_map = await _get_unit_map(session, company_id)
     doc_number = state.get("doc_number") or state.get("ref_id") or ""
     delivered: dict[int, Decimal] = {}
     for moved, barcode in zip(lines, barcodes):
@@ -7069,7 +7069,9 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
         await emit_event(
             session, company_id=company_id, entity_id=lot_id, entity_type="item", event_type="item.created",
             data={**lot_fields(item.state), "sku": item.state.get("sku", ""), "name": item.state.get("name", ""),
-                  "quantity": quantity, "status": "available", "barcode": barcode,
+                  # Sold by weight, the lot weighs its quantity, in the unit it is sold by.
+                  **resolve_item_amounts({}, {"sell_by": item.state.get("sell_by"), "quantity": quantity}, unit_map),
+                  "status": "available", "barcode": barcode,
                   "allow_splitting": splitting_allowed(item.state), "cost_total": to_stored_float(moved["cost"], what="field.cost_total"),
                   # Goods leave as costed as they were held: unknown when the lot's was.
                   **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(item.state) else {})},
@@ -13444,6 +13446,8 @@ async def receive_return(
 
     # Goods no sale sent out come in at the cost of the product's stock, as units a count
     # finds do, or at the value the user gave; their value is a stock gain, not cost of sales.
+    from celerp_inventory.services import resolve_item_amounts
+
     found_costs: dict[str, Decimal] = {}
     for _ridx, (it, ref, quantity, was_sold) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku) or cn_line_map.get(it.sku) or {}
@@ -13485,8 +13489,9 @@ async def receive_return(
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
-            "quantity": to_float(quantity),
             "sell_by": resolved_sell_by,
+            # Sold by weight, the returned parcel weighs its quantity, in the unit it is sold by.
+            **resolve_item_amounts({}, {"sell_by": resolved_sell_by, "quantity": to_float(quantity)}, unit_map),
             "cost_total": round_basis(cost),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if was_sold and not goods_cost_known(ref) else {}),

@@ -1944,7 +1944,7 @@ async def _seed_items(session: AsyncSession, company_id: uuid.UUID, actor_id: uu
     from celerp.services.field_schema import out_of_category_keys
     from celerp.services.lot_origin import recognize_opening_lots
     from celerp.services.units import build_unit_map, get_company_units
-    from celerp_inventory.services import resolve_item_amounts
+    from celerp_inventory.services import new_item_amounts
 
     unit_map = build_unit_map(await get_company_units(session, company_id))
 
@@ -1987,8 +1987,7 @@ async def _seed_items(session: AsyncSession, company_id: uuid.UUID, actor_id: uu
         # Strip None values to keep event data clean
         payload = {k: v for k, v in payload.items() if v is not None}
         # Sold by weight, the item weighs its quantity, in the unit it is sold by.
-        payload.update(resolve_item_amounts(
-            {}, {k: payload[k] for k in ("sell_by", "quantity", "weight") if k in payload}, unit_map))
+        payload.update(new_item_amounts(payload, unit_map))
         entry = await emit_event(
             session,
             company_id=company_id,

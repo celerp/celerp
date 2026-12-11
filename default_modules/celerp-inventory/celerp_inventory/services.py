@@ -78,7 +78,6 @@ from celerp.services.units import (
     is_pieces_unit,
     is_weight_unit,
     unit_decimals,
-    validate_line_quantity,
     validate_quantity,
 )
 from celerp_inventory.projections import is_core_item_key
@@ -4399,9 +4398,9 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     ``stored`` is the item's state (empty for a new item), ``changes`` the new values the
     caller sent. The unit is the sent sell_by, else the stored one. The quantity is the sent
     quantity; else, sold by weight, the sent weight; else, on a switch between kinds of unit,
-    the stored measure of the new kind (the weight, or the pieces, a sent pieces first); else
-    the stored quantity, so a change between weight units corrects the unit and converts
-    nothing. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
+    the stored measure of the new kind (the weight, or the pieces, a sent pieces first) when
+    there is one; else the stored quantity, so a change between weight units corrects the unit
+    and converts nothing, and a switch with no measure of the new kind keeps the stock it holds. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
     weight or weight unit that disagrees, or a cleared weight, is refused, as is a quantity
     finer than the unit allows. A write that sends none of these fields derives nothing."""
     if not changes.keys() & _AMOUNT_RESOLVE_KEYS:
@@ -4414,11 +4413,11 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
         qty = changes["quantity"]
     elif by_weight and "weight" in changes:
         qty = to_float(changes["weight"], tolerant=True)
-    elif switched and by_weight:
-        qty = stored.get("weight")
-    elif switched and by_pieces:
-        pieces = changes["pieces"] if "pieces" in changes else (stored.get("attributes") or {}).get("pieces")
-        qty = int(pieces) if pieces is not None else None
+    elif switched and by_weight and stored.get("weight") is not None:
+        qty = stored["weight"]
+    elif switched and by_pieces and (pieces := changes["pieces"] if "pieces" in changes
+                                     else (stored.get("attributes") or {}).get("pieces")) is not None:
+        qty = int(pieces)
     else:
         qty = stored.get("quantity")
     if by_weight and (
@@ -4436,6 +4435,12 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     elif by_pieces and old_unit and "quantity" in changes and "pieces" not in changes and qty is not None:
         derived["pieces"] = int(round(float(qty)))
     return derived
+
+
+def new_item_amounts(data: dict, unit_map: dict[str, dict]) -> dict:
+    """resolve_item_amounts for an item being created from ``data``: its sell unit, quantity
+    and weight, so one sold by weight weighs its quantity, in the unit it is sold by."""
+    return resolve_item_amounts({}, {k: data[k] for k in ("sell_by", "quantity", "weight") if k in data}, unit_map)
 
 
 async def adjust_item_quantity(
@@ -4712,16 +4717,17 @@ async def write_import_batch(
                 "import.row.unknown_unit", f"sell_by '{sell_by}' is not a valid unit", unit=sell_by)))
             continue
 
-        # Quantity and Default Sell Qty are held to the item's unit: a value the record sets,
-        # and a stored number when the record changes the unit.
+        # The sell unit and quantity the record leaves the item with, resolved as an item edit
+        # resolves them (an item sold by weight weighs its quantity, in its unit), and Default
+        # Sell Qty held to that unit: a value the record sets, a stored one when the unit changes.
         stored_state = (stored_proj.state or {}) if stored_proj is not None else {}
         unit_changed = bool(sell_by) and sell_by != str(stored_state.get("sell_by") or "")
-        qty = to_float(data["quantity"], tolerant=True) if "quantity" in data else (
-            to_float(stored_state.get("quantity"), tolerant=True) if unit_changed else None)
+        sent = {k: data[k] for k in _AMOUNT_RESOLVE_KEYS if k in data}
+        if "quantity" in sent:
+            sent["quantity"] = to_float(sent["quantity"], tolerant=True)
         try:
-            if qty is not None:
-                validate_line_quantity(qty, sell_by or stored_state.get("sell_by"), unit_map,
-                                       label=t("field.label.quantity"), require_positive=False)
+            amounts = {k: v for k, v in resolve_item_amounts(stored_state, sent, unit_map).items()
+                       if k in sent or v != stored_state.get(k)}
             if "default_sell_qty" in data:
                 data["default_sell_qty"] = validate_default_sell_qty(
                     data["default_sell_qty"], sell_by or stored_state.get("sell_by"), unit_map)
@@ -4740,6 +4746,8 @@ async def write_import_batch(
                 if gated:
                     outcome.add(entity_id, "rejected", _row_refused(named, _needs_permission(gated, "edit_inventory_amounts")))
                     continue
+
+        data.update(amounts)
 
         negative_amount = None
         for key in AMOUNT_ITEM_KEYS & set(data):
