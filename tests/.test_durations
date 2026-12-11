@@ -33491,5 +33491,11 @@
     "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[batch-reported]": 0.83747887192294,
     "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[single-report]": 0.7429112680256367,
     "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[single-reported]": 0.6971717928536236,
-    "tests/test_l10n_c_issue_entry_points.py::test_the_assistant_issues_through_the_same_door_as_the_screen": 1.6831032300833613
+    "tests/test_l10n_c_issue_entry_points.py::test_the_assistant_issues_through_the_same_door_as_the_screen": 1.6831032300833613,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[None-1-report]": 1.7609674141276628,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[None-1-reported]": 0.8438680230174214,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[opening_balances-0-report]": 1.287480419036001,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[opening_balances-0-reported]": 0.7739732491318136,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[record_now-1-report]": 0.8930675759911537,
+    "tests/test_l10n_c_issue_entry_points.py::test_held_import_books_what_the_person_chose_for_it[record_now-1-reported]": 0.8137670292053372
 }
