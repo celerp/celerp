@@ -2565,13 +2565,14 @@ def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], 
             for code, share in zip(codes, shares) if share]
 
 
-def _held_by_fund(lines, on) -> dict[str | None, _Dec]:
+def _held_by_fund(lines, on, cell=lambda e: e.get("fund_id") or None) -> dict:
     """What each fund (None for no fund) holds, debit less credit, on the posted ``lines`` that
-    ``on`` picks, the funds that hold nothing or less left out."""
-    net: dict[str | None, _Dec] = {}
+    ``on`` picks, the funds that hold nothing or less left out. ``cell`` tells the holdings
+    apart by something other than the fund alone (_landed_cell)."""
+    net: dict = {}
     for e in lines:
         if on(e):
-            fund = e.get("fund_id") or None
+            fund = cell(e)
             net[fund] = money_total((net.get(fund, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
     return {fund: v for fund, v in sorted(net.items(), key=lambda kv: kv[0] or "") if v > 0}
 
@@ -2627,6 +2628,12 @@ def _carried_by_funds(entries: list[dict], held: Mapping[str | None, _Dec], fund
             out += _side_by_funds(lines, [(fund, amount, behind) for fund, amount in split_on_weights(
                 held, money_total(e[side] for e in lines), currency)], funds, currency)
     return out
+
+
+def _took_landed(index: int | None) -> dict:
+    """The mark on a line that carries landed cost of the goods of bill line ``index`` (None
+    for no line: no mark)."""
+    return {} if index is None else {"goods_lines": [index + 1]}
 
 
 _LANDED_ROLES = frozenset(role.value for role in LANDED_ROLE_BY_KIND.values())
@@ -2803,12 +2810,20 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
     return lines
 
 
-async def _landed_on_lots(session, company_id, doc_id: str, settings: dict) -> dict[str | None, _Dec]:
+def _landed_cell(e: Mapping) -> tuple[int, str, tuple[int, ...]]:
+    """Whose landed cost a stock line of a bill's capitalisation holds, as that entry booked
+    it: the document line whose goods took it (``goods_lines``, 0 where the entry names none),
+    the fund that paid for it ("" for no fund) and the lines that paid (``source_lines``)."""
+    return (e.get("goods_lines") or [0])[0], e.get("fund_id") or "", tuple(e.get("source_lines") or ())
+
+
+async def _landed_on_lots(session, company_id, doc_id: str, settings: dict, **apart) -> dict:
     """What each fund holds on inventory accounts of the landed cost a bill's receipts
-    capitalised: what those entries put there less what its goods sent back took off again."""
+    capitalised: what those entries put there less what its goods sent back took off again
+    (``cell=_landed_cell``: the same told apart by the goods that took it and who paid)."""
     rows = [*await _posted_landed_caps(session, company_id, doc_id),
             *await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)]
-    return _held_by_fund(entry_lines(rows), lambda e: bool(set(_LOT_ROLES) & set(line_roles(settings, e))))
+    return _held_by_fund(entry_lines(rows), lambda e: bool(set(_LOT_ROLES) & set(line_roles(settings, e))), **apart)
 
 
 async def create_for_landed_capitalisation(
@@ -2829,7 +2844,9 @@ async def create_for_landed_capitalisation(
     keeps the fund the line posted with: the clearing accounts give it up in that fund
     (_clearing_lines) and that line's lots and expense take it on in the same fund; what another
     fund gave for a line (_clearing_lines) that line's debits take on in the fund that gave it
-    (_side_by_funds).
+    (_side_by_funds), each naming the line that paid in ``source_lines`` and the line whose
+    goods took it in ``goods_lines``: the record every later movement of that cost reads
+    (_landed_cell).
     """
     currency = await company_currency(session, company_id)
     credits = {n: {kind: round_money(amt or 0, currency) for kind, amt in kinds.items()}
@@ -2874,7 +2891,7 @@ async def create_for_landed_capitalisation(
         parts = {n: [(fund, amount, dict.fromkeys(named, 0)) for (fund, named), amount in
                      sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
         # Each line's lots and expense take on what that line drew, as its credits name it.
-        entries = [line for n in every if n in parts
+        entries = [{**line, **_took_landed(n)} for n in every if n in parts
                    for line in _side_by_funds(landed_debits([n]), parts[n], funds, currency)]
     entries += [line for _, line in drawn]
     await _emit_auto_posted_je(
@@ -3079,9 +3096,9 @@ async def create_for_supplier_return(
     cost the goods carried (``landed_by_account``: what each inventory account's lots gave up
     beyond the goods cost, to the cent, either sign), the bill's shipping among it, is a cost of
     goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts,
-    each bill line's part (``landed_lines``: the same by the line the goods came from) in the
-    fund that line posted with, as far as its capitalisation left that fund so much there
-    (_landed_on_lots).
+    each bill line's part (``landed_lines``: the same by the line the goods came from) on the
+    funds that paid for it and for the lines that paid, as its capitalisation booked them
+    (_landed_cell), as far as that left so much there (_landed_on_lots).
     The bill still owes it. All are dated today in the company's timezone (entry_day).
 
     A bill in another currency owes in that currency, so accounts payable must follow what
@@ -3202,14 +3219,15 @@ async def create_for_supplier_return(
         entries = leaving(landed)
         if funds_enabled(settings):
             on = await _landed_on_lots(session, company_id, doc_id, settings)
+            cells = await _landed_on_lots(session, company_id, doc_id, settings, cell=_landed_cell)
             funds = await _posted_line_funds(session, company_id, doc_id)
-            # Each line's goods take their landed cost off stock in the fund the line posted
-            # with, line by line; where a fund holds less on stock than its lines give up
-            # (capitalised under an earlier release), the entry is carried by the funds as they
-            # hold it, each line by what its goods give up.
+            # Each line's goods take their landed cost off stock on the funds that paid for it,
+            # as their capitalisation booked it (_landed_cell), by what each still holds there;
+            # where that record holds less than the goods give up (capitalised under an earlier
+            # release), the entry is carried by the funds as they hold it, each line by what its
+            # goods give up.
             weights: dict[str, dict[int | None, _Dec]] = {}
             behind = {n + 1: money_total(by_account.values()) for n, by_account in landed_lines.items() if n is not None}
-            fund_of = {n: funds.get(n + 1) if n is not None else None for n in landed_lines}
             for n, by_account in landed_lines.items():
                 for code, v in by_account.items():
                     weights.setdefault(code, {})[n] = v
@@ -3220,13 +3238,21 @@ async def create_for_supplier_return(
                     for n, part in split_on_weights(weights[code], v, currency) if v else []:
                         if part:
                             by_line.setdefault(n, {})[code] = part
-            gives: dict[str | None, _Dec] = {}
+            paid: dict[int | None, list[tuple[str | None, _Dec, dict[int, int]]]] = {}
             for n, part in by_line.items():
-                gives[fund_of[n]] = money_total((gives.get(fund_of[n], _Dec(0)), *part.values()))
-            if by_line and all(on.get(fund, _Dec(0)) >= amount for fund, amount in gives.items()):
-                entries = [line for n, part in sorted(by_line.items(), key=lambda kv: (fund_of[kv[0]] or "", kv[0] is None, kv[0] or 0))
-                           for line in _carried_by_funds(leaving(part), {fund_of[n]: on[fund_of[n]]}, funds, currency,
-                                                         behind if n is None else {n + 1: _Dec(0)})]
+                own = {key: v for key, v in cells.items() if key[0] == (0 if n is None else n + 1)}
+                paid[n] = [(fund or None, share, dict.fromkeys(named, 0)) for (_, fund, named), (_, share) in zip(
+                    own, split_on_weights(own, money_total(part.values()), currency))]
+            gives: dict[str | None, _Dec] = {}
+            for fund, share, _ in (p for parts in paid.values() for p in parts):
+                gives[fund] = money_total((gives.get(fund, _Dec(0)), share))
+            if by_line and all(on.get(fund, _Dec(0)) >= amount for fund, amount in gives.items()) and all(
+                    money_total(v for key, v in cells.items() if key[0] == (0 if n is None else n + 1))
+                    >= money_total(part.values()) for n, part in by_line.items()):
+                entries = [{**line, **_took_landed(n)}
+                           for n, part in sorted(by_line.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+                           for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
+                           for line in _side_by_funds(lines, paid[n], funds, currency)]
             else:
                 entries = _carried_by_funds(entries, on, funds, currency, behind)
         await _emit_auto_posted_je(

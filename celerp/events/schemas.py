@@ -1273,6 +1273,9 @@ class JELine(BaseModel):
     fund_choice: str | None = None
     # The document lines (1-based) whose fund a document's entry gave this line (fund_legs).
     source_lines: list[int] | None = None
+    # The document line (1-based) whose goods took the landed cost the line carries, where
+    # another line may have paid for it (auto_je.create_for_landed_capitalisation).
+    goods_lines: list[int] | None = None
     # The posted entry this line copies, with its fund (peer_lines.copy_posted_lines).
     posted_from: str | None = None
     # A gift, classified once when the line was posted (auto_je._stamp_gifts, or by the company's
