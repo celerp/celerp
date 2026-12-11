@@ -2418,9 +2418,15 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     if payload.sell_by not in unit_map:
         raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_unit_unknown", unit=payload.sell_by))
 
-    # Validate quantity precision
-    unit_cfg = unit_map[payload.sell_by]
-    validate_quantity(payload.quantity, unit_cfg["decimals"])
+    # The quantity is held to the unit's precision, and an item sold by weight takes its
+    # weight and weight unit from the quantity and the sell unit (resolve_item_amounts).
+    from celerp_inventory.services import resolve_item_amounts
+    _sent = payload.model_dump(exclude_none=True)
+    # A weight sent without a quantity is the quantity of an item sold by weight.
+    if "quantity" not in payload.model_fields_set and "weight" in _sent:
+        _sent.pop("quantity")
+    amounts = resolve_item_amounts(
+        {}, {k: _sent[k] for k in ("quantity", "sell_by", "weight", "weight_unit", "pieces") if k in _sent}, unit_map)
 
     # Validate barcode format (digits only)
     if payload.barcode is not None and not payload.barcode.isdigit():
@@ -2474,7 +2480,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # (checked at the event boundary, 409 on conflict) and the immutable `entity_id`.
 
     entity_id = f"item:{uuid.uuid4()}"
-    data = payload.model_dump(exclude_none=True)
+    data = {**payload.model_dump(exclude_none=True), **amounts}
     data.pop("auto_barcode", None)  # request-only signal; never persisted onto the item
     if payload.location_id is not None:
         data["location_id"] = str(payload.location_id)
@@ -2731,36 +2737,6 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         else:
             check_sell_qty_fits_unit(current.get("default_sell_qty"), sell_by, unit_map)
 
-    # Validate quantity change against current sell_by unit.
-    # Also sync derived weight/pieces field: if sell_by is a weight unit,
-    # weight tracks quantity directly; if sell_by is a pieces unit, pieces tracks it.
-    if "quantity" in changed_keys:
-        new_qty_raw = (payload.fields_changed["quantity"] or {}).get("new")
-        if new_qty_raw is not None:
-            row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-            if row:
-                current_sell_by = row.state.get("sell_by")
-                units = await _get_company_units(session, company_id)
-                unit_map = {u["name"]: u for u in units}
-                if current_sell_by and current_sell_by in unit_map:
-                    validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"])
-                    new_qty = float(new_qty_raw)
-                    if is_weight_unit(current_sell_by, unit_map):
-                        # Sold by weight: the quantity is the net weight, in the sell unit.
-                        payload.fields_changed["weight"] = {
-                            "old": row.state.get("weight"),
-                            "new": new_qty,
-                        }
-                        if row.state.get("weight_unit") != current_sell_by:
-                            payload.fields_changed["weight_unit"] = {
-                                "old": row.state.get("weight_unit"), "new": current_sell_by}
-                    elif is_pieces_unit(current_sell_by, unit_map):
-                        old_pieces = (row.state.get("attributes") or {}).get("pieces")
-                        payload.fields_changed["pieces"] = {
-                            "old": old_pieces,
-                            "new": int(round(new_qty)),
-                        }
-
     # SKU uniqueness is intentionally NOT enforced on patch: `sku` is a product-type
     # that may repeat across physical lots (barcode/entity_id carry lot identity).
 
@@ -2803,28 +2779,17 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         if _amt_new is not None and to_float(_amt_new) < 0:
             raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(_amt)))
 
-    # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
-    # quantity always means "how many sell_by units" — so switching piece→carat should set
-    # quantity = stored weight (the existing carat value), not carry over the piece count.
-    # weight and pieces are independent fields and must never be overwritten here.
-    if "sell_by" in changed_keys:
-        new_sell_by = (payload.fields_changed["sell_by"] or {}).get("new")
-        if new_sell_by:
-            _sync_row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-            if _sync_row:
-                _sync_units = await _get_company_units(session, company_id)
-                _sync_unit_map = {u["name"]: u for u in _sync_units}
-                old_qty = _sync_row.state.get("quantity")
-                if is_weight_unit(new_sell_by, _sync_unit_map):
-                    new_qty = _sync_row.state.get("weight")   # may be None — quantity is unknown until user sets it
-                    payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
-                    # The weight now reads in the sell unit; no conversion, the user sets the quantity.
-                    payload.fields_changed["weight_unit"] = {
-                        "old": _sync_row.state.get("weight_unit"), "new": new_sell_by}
-                elif is_pieces_unit(new_sell_by, _sync_unit_map):
-                    raw_pieces = (_sync_row.state.get("attributes") or {}).get("pieces")
-                    new_qty = int(raw_pieces) if raw_pieces is not None else None
-                    payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
+    # The sell unit and quantity this edit leaves the item with, resolved once from the stored
+    # item and the fields sent; weight, weight_unit and pieces follow from them.
+    from celerp_inventory.services import resolve_item_amounts
+    _stored = _proj.state or {}
+    _unit_map = {u["name"]: u for u in await _get_company_units(session, company_id)}
+    _amounts = resolve_item_amounts(
+        _stored, {k: (fc or {}).get("new") for k, fc in payload.fields_changed.items()}, _unit_map)
+    for _f, _new in _amounts.items():
+        _old = (_stored.get("attributes") or {}).get("pieces") if _f == "pieces" else _stored.get(_f)
+        if _f in payload.fields_changed or _new != _old:
+            payload.fields_changed[_f] = {"old": _old, "new": _new}
 
     if "sku" in changed_keys:
         from celerp_inventory.services import stamp_catalog_family_members

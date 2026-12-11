@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import LOT_ACCOUNT_FIELD, Refused, refusal
+from celerp.accounting_roles import LOT_ACCOUNT_FIELD, Refused, catalog_refusal, refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.events.engine import emit_event, find_event_by_idempotency
@@ -77,6 +77,7 @@ from celerp.services.units import (
     get_company_units,
     is_pieces_unit,
     is_weight_unit,
+    unit_decimals,
     validate_line_quantity,
     validate_quantity,
 )
@@ -3647,6 +3648,21 @@ async def build_import_records(
             errors.extend(price_errors)
             continue
 
+        # The sell unit and quantity the row leaves the item with, resolved as an item edit
+        # resolves them; an item sold by weight takes its weight and weight unit from them.
+        sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
+                if data.get(key) is not None and (target is None or _has_value(row, key))}
+        if target is None or amount_source:
+            sent["quantity"] = qty
+        try:
+            amounts = resolve_item_amounts((target.state or {}) if target is not None else {}, sent, unit_map)
+        except HTTPException as exc:
+            errors.append({"row": i + 1, "field": "weight", "code": "weight_is_quantity",
+                           "message": exc.detail["message"]})
+            continue
+        amounts = {k: v for k, v in amounts.items() if k != "quantity" or "quantity" in sent}
+        data.update(amounts)
+
         if target is None:
             idem = f"row:{i + 1}"
             data["idempotency_key"] = idem
@@ -3690,6 +3706,7 @@ async def build_import_records(
                 value = data.get(key)
                 if value is not None:
                     patch[key] = value
+        patch.update(amounts)
         if "default_sell_qty" in row:
             patch["default_sell_qty"] = sell_qty
         if loc_name:
@@ -4368,6 +4385,57 @@ LEFT_THE_BOOKS: dict[str, dict] = {
     "void": refusal("inventory.err_left_books_void", "This item was deleted."),
     DELETED: RESTORE_ONLY,
 }
+
+
+# The item fields a write's sell unit and quantity are resolved from (resolve_item_amounts).
+_AMOUNT_RESOLVE_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
+
+
+def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict]) -> dict:
+    """The sell unit and quantity an item write leaves the item with, and the fields that
+    follow from them, as ``{field: value}`` (quantity always; weight and weight_unit for an item
+    sold by weight; pieces when the quantity of a stored item sold by pieces was sent).
+
+    ``stored`` is the item's state (empty for a new item), ``changes`` the new values the
+    caller sent. The unit is the sent sell_by, else the stored one. The quantity is the sent
+    quantity; else, sold by weight, the sent weight; else, on a switch between kinds of unit,
+    the stored measure of the new kind (the weight, or the pieces, a sent pieces first); else
+    the stored quantity, so a change between weight units corrects the unit and converts
+    nothing. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
+    weight or weight unit that disagrees, or a cleared weight, is refused, as is a quantity
+    finer than the unit allows. A write that sends none of these fields derives nothing."""
+    if not changes.keys() & _AMOUNT_RESOLVE_KEYS:
+        return {}
+    old_unit = stored.get("sell_by")
+    unit = changes.get("sell_by") or old_unit
+    by_weight, by_pieces = is_weight_unit(unit, unit_map), is_pieces_unit(unit, unit_map)
+    switched = unit != old_unit and not (by_weight and is_weight_unit(old_unit, unit_map))
+    if "quantity" in changes:
+        qty = changes["quantity"]
+    elif by_weight and "weight" in changes:
+        qty = to_float(changes["weight"], tolerant=True)
+    elif switched and by_weight:
+        qty = stored.get("weight")
+    elif switched and by_pieces:
+        pieces = changes["pieces"] if "pieces" in changes else (stored.get("attributes") or {}).get("pieces")
+        qty = int(pieces) if pieces is not None else None
+    else:
+        qty = stored.get("quantity")
+    if by_weight and (
+        ("weight" in changes and (qty is None or to_float(changes["weight"], tolerant=True) != to_float(qty, tolerant=True)))
+        or ("weight_unit" in changes and changes["weight_unit"] != unit)
+    ):
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_weight_is_quantity", unit=unit))
+    decimals = unit_decimals(unit, unit_map)
+    qty_moves = "quantity" in changes or "sell_by" in changes or (by_weight and "weight" in changes)
+    if qty_moves and qty is not None and decimals is not None:
+        validate_quantity(float(qty), decimals)
+    derived = {"quantity": qty}
+    if by_weight:
+        derived |= {"weight": qty, "weight_unit": unit}
+    elif by_pieces and old_unit and "quantity" in changes and "pieces" not in changes and qty is not None:
+        derived["pieces"] = int(round(float(qty)))
+    return derived
 
 
 async def adjust_item_quantity(

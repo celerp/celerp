@@ -4862,6 +4862,7 @@
   "inventory.err_amount_negative": "{field} darf nicht unter null liegen. Geben Sie null oder mehr ein.",
   "inventory.err_sell_by_required": "Wählen Sie die Einheit, in der dieser Artikel verkauft wird.",
   "inventory.err_unit_unknown": "{unit} ist keine Ihrer Einheiten. Wählen Sie eine Einheit aus der Liste oder legen Sie sie zuerst unter Globale Konfiguration, Lager, Einheiten an.",
+  "inventory.err_weight_is_quantity": "Bei einem Artikel, der nach {unit} verkauft wird, ist das Gewicht seine Menge. Geben Sie einen Wert in {unit} ein oder ändern Sie zuerst die Verkaufseinheit des Artikels.",
   "inventory.err_fields_restricted": "Ihre Rolle kann diese Felder nicht ändern: {fields}. Bitten Sie jemanden, dessen Rolle sie bearbeiten darf, oder bitten Sie den Unternehmensinhaber, Ihrer Rolle diese Berechtigung unter Globale Konfiguration, Benutzer zu geben.",
   "inventory.err_price_derived": "{lists} wird aus dem Preis {base} berechnet. Bearbeiten Sie stattdessen den Preis {base} oder ändern Sie den Faktor der Preisliste unter Globale Konfiguration, Kontakte, Preislisten.",
   "inventory.err_price_not_number": "{field} muss eine Zahl sein. Geben Sie nur Ziffern ein, zum Beispiel 12.50.",

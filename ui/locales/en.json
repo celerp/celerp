@@ -4937,6 +4937,7 @@
   "inventory.err_amount_negative": "{field} can't be below zero. Enter zero or more.",
   "inventory.err_sell_by_required": "Choose the unit this item is sold by.",
   "inventory.err_unit_unknown": "{unit} isn't one of your units. Choose a unit from the list, or add it in Global Config, Inventory, Units first.",
+  "inventory.err_weight_is_quantity": "For an item sold by {unit}, the weight is its quantity. Enter one figure in {unit}, or change the unit the item is sold by first.",
   "inventory.err_fields_restricted": "Your role can't change these fields: {fields}. Ask someone whose role can edit them, or ask the company owner to give your role that permission in Global Config, Users.",
   "inventory.err_price_derived": "{lists} is worked out from the {base} price. Edit the {base} price instead, or change the price list's factor in Global Config, Contacts, Price Lists.",
   "inventory.err_price_not_number": "{field} must be a number. Enter digits only, for example 12.50.",

@@ -148,3 +148,57 @@ async def test_a_weight_edit_on_a_weight_sold_item_cannot_split_quantity_and_wei
     assert _amounts(await _state(session, auth, item)) == (250, "gram", 250, "gram")
     await _patch(client, auth, item, sell_by="carat", quantity=90, weight=90)
     assert _amounts(await _state(session, auth, item)) == (90, "carat", 90, "carat")
+
+
+@pytest.mark.asyncio
+async def test_a_new_weight_sold_item_takes_its_weight_from_its_quantity(client, session, auth):
+    item = (await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Gold", "quantity": 200.0, "sell_by": "gram",
+        "status": "available"})).json()["id"]
+    assert _amounts(await _state(session, auth, item)) == (200, "gram", 200, "gram")
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Gold", "quantity": 200.0, "sell_by": "gram",
+        "weight": 150.0, "status": "available"})
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_a_unit_switch_with_a_new_weight_keeps_the_weight_sent(client, session, auth):
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Stone", "quantity": 5, "sell_by": "piece",
+        "weight": 10.0, "weight_unit": "gram", "status": "available"})
+    stone = r.json()["id"]
+    await _patch(client, auth, stone, sell_by="gram", weight=50)
+    assert _amounts(await _state(session, auth, stone)) == (50, "gram", 50, "gram")
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_weight_of_a_weight_sold_item_is_refused(client, session, auth):
+    item = await _gram_item(client, auth)
+    await _refused(client, session, auth, item, weight="")
+    await _refused(client, session, auth, item, weight=None)
+
+
+@pytest.mark.asyncio
+async def test_a_stale_weight_follows_only_an_amount_edit(client, session, auth):
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
+    row.state = {**row.state, "weight": 150.0}
+    await session.flush()
+    await _patch(client, auth, item, name="Gold bar")
+    assert _amounts(await _state(session, auth, item)) == (200, "gram", 150, "gram")
+    await _patch(client, auth, item, sell_by="carat")
+    assert _amounts(await _state(session, auth, item)) == (200, "carat", 200, "carat")
+
+
+@pytest.mark.asyncio
+async def test_stock_that_leaves_a_weight_sold_lot_takes_its_weight_with_it(client, session, auth):
+    from test_bill_money_to_the_cent import _sell
+    item = await _gram_item(client, auth)
+    r = await client.post(f"/items/{item}/adjust", headers=auth["headers"], json={"new_qty": 180})
+    assert r.status_code == 200, r.text
+    assert _amounts(await _state(session, auth, item)) == (180, "gram", 180, "gram")
+    await _sell(client, auth, item, 30, sell_by="gram")
+    s = await _state(session, auth, item)
+    assert s["quantity"] < 180 and _amounts(s)[2:] == (s["quantity"], "gram")

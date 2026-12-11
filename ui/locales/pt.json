@@ -4862,6 +4862,7 @@
   "inventory.err_amount_negative": "{field} não pode ser menor que zero. Digite zero ou mais.",
   "inventory.err_sell_by_required": "Escolha a unidade em que este item é vendido.",
   "inventory.err_unit_unknown": "{unit} não é uma das suas unidades. Escolha uma unidade da lista ou adicione-a primeiro em Configuração global, Inventário, Unidades.",
+  "inventory.err_weight_is_quantity": "Para um item vendido por {unit}, o peso é a sua quantidade. Introduza um único valor em {unit}, ou altere primeiro a unidade em que o item é vendido.",
   "inventory.err_fields_restricted": "Sua função não pode alterar estes campos: {fields}. Peça a alguém cuja função possa editá-los, ou peça ao proprietário da empresa para dar essa permissão à sua função em Configuração global, Usuários.",
   "inventory.err_price_derived": "{lists} é calculado a partir do preço {base}. Edite o preço {base} em vez disso, ou altere o fator da lista de preços em Configuração global, Contatos, Listas de preços.",
   "inventory.err_price_not_number": "{field} deve ser um número. Digite apenas dígitos, por exemplo 12.50.",
