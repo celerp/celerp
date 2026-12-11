@@ -6149,6 +6149,9 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 _v = _doc_val or _payload_val
                 if _v:
                     item_data[_f] = _v
+            # With no item to name the unit, an unconverted parcel is counted in its line's unit.
+            if not item_data.get("sell_by") and conversion == 1 and (_line_unit := doc_line.get("sell_by") or doc_line.get("unit")):
+                item_data["sell_by"] = _line_unit
             # Attributes from the bill line or the request are caller-authored, so a price
             # among them (other than one carried over unchanged from the item) takes the
             # same set_inventory_prices gate as every inventory writer.
