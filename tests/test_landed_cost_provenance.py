@@ -7,6 +7,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy import select
 from test_fund_legs import _held_by_fund, _order_onto_two_stock_accounts, _shipping_into_stock, _summed
 from test_fund_movements import _setup
 from test_income_accounts import _line
@@ -493,3 +494,40 @@ async def test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_th
     assert r.status_code == 200, r.text
     assert await _landed_cells(session, auth, f, doc) == {}
     assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {}
+
+
+async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is_recorded_to_hold(client, session, auth):
+    """An order adds 10 at 12 on a fund to an older lot that held 100 on no fund, shipping of
+    10, of which the books hold 6 on the fund for this lot and 4 on no fund for no lot (the way
+    an earlier release booked shipping). Moving the lot to another stock account moves the 6
+    on the fund and the 4 on no fund: the fund is never given shipping it is not recorded to hold."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    from celerp.models.projections import Projection
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]}], shipping=10.0)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 10})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", "U1", (1,), lot): 10.0}
+    [cap] = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars()
+    marks = ("fund_id", "source_lines", "goods_lines", "goods_lot")
+    cap.state = {**cap.state, "entries": [part for e in cap.state["entries"] for part in (
+        [{**{k: v for k, v in e.items() if k not in marks}, "debit": 4.0}, {**e, "debit": 6.0}]
+        if e.get("goods_lot") else [e])]}
+    flag_modified(cap, "state")
+    await session.commit()
+    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", None, None, None): 4.0, ("1130-OB", "U1", (1,), lot): 6.0}
+    accounts = ("1130-OB", "1131")
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1130-OB", "U1"): 126.0, ("1130-OB", None): 104.0}
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1131", "U1"): 126.0, ("1131", None): 104.0}

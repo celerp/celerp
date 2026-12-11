@@ -1736,11 +1736,13 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
     """What of a lot's value each fund holds, the rest holding no fund: what each line of the
     documents that added stock to it put there and is still there (line_additions), on the
     fund the line posted with (_posted_line_funds), and of the landed cost the lot carries,
-    each bill's as the funds that paid for it hold on stock what its capitalisation put on
-    the lot (_landed_cell); a bill whose capitalisation names no such lot, as what it put
-    on stock without naming a lot is held (_landed_on_lots)."""
-    from celerp.services.auto_je import _landed_cell, _landed_on_lots, _posted_line_funds, split_on_weights
+    each bill's up to what its capitalisation put on this lot and its funds still hold there
+    (_landed_cell, _landed_on_lots), each fund giving of what the books hold for it
+    (booked_shares) and never more: landed cost of the lot beyond that record was booked
+    naming no lot, on no fund, and holds no fund here."""
+    from celerp.services.auto_je import _landed_cell, _landed_on_lots, _posted_line_funds
     from celerp.services.document_lines import line_additions
+    from celerp.services.money import Booked, booked_shares
 
     currency = books_currency(settings)
     held: dict[str, Decimal] = {}
@@ -1764,13 +1766,15 @@ async def _value_by_fund(session: AsyncSession, company_id, row: Projection, set
         bill = pool.partition("::")[0]
         by_bill[bill] = money_total((by_bill.get(bill, Decimal("0")), amount))
     for bill, amount in sorted(by_bill.items()):
-        on: dict[str, dict[str | None, Decimal]] = {row.entity_id: {}, "": {}}
+        own: dict[str | None, Decimal] = {}
         for (lot, _, fund, _), held_on in (await _landed_on_lots(session, company_id, bill, settings,
                                                                  cell=_landed_cell)).items():
-            if lot in on:
-                on[lot][fund or None] = money_total((on[lot].get(fund or None, Decimal("0")), held_on))
-        for fund, part in split_on_weights(on[row.entity_id] or on[""], amount, currency):
-            add(fund, part)
+            if lot == row.entity_id:
+                own[fund or None] = money_total((own.get(fund or None, Decimal("0")), held_on))
+        if own and to_decimal(amount) > 0:
+            recorded = min(round_money(amount, currency), money_total(own.values()))
+            for fund, part in zip(own, booked_shares([Booked(v, 1) for v in own.values()], recorded, currency)):
+                add(fund, part)
     return held
 
 
