@@ -3988,7 +3988,7 @@
     "tests/test_ai_older_relay.py::test_no_free_question_count_from_an_older_service": 0.005,
     "tests/test_ai_older_relay.py::test_operation_status_from_an_older_service_is_a_failed_read": 0.004,
     "tests/test_ai_older_relay.py::test_usage_waits_while_the_older_service_answers_no_status": 0.336,
-    "tests/test_ai_question_jobs.py::test_a_question_longer_than_the_proxy_timeout_is_started_and_polled_within_it": 1.063,
+    "tests/test_ai_question_jobs.py::test_a_question_longer_than_the_proxy_timeout_is_started_and_polled_within_it": 3.83,
     "tests/test_ai_question_jobs.py::test_a_question_read_while_it_ends_is_running_then_answered_never_interrupted": 0.313,
     "tests/test_ai_question_jobs.py::test_a_replayed_call_to_a_tool_no_longer_offered_gets_the_tool_error": 0.338,
     "tests/test_ai_question_jobs.py::test_a_replayed_proposal_still_waits_for_the_user": 0.317,
@@ -38064,5 +38064,6 @@
     "tests/test_typed_rate_doors.py::test_a_rate_that_is_no_number_never_reaches_the_write[nan-tax version rate cell]": 0.013638674980029464,
     "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[1,234.56-figure1-tax version rate cell]": 0.011391832958906889,
     "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[7.5-figure0-tax version rate cell]": 0.007925093173980713,
-    "tests/test_l10n_c_issued_fulfilment.py::test_an_issued_invoice_takes_its_card_collection": 0.029706340050324798
+    "tests/test_l10n_c_issued_fulfilment.py::test_an_issued_invoice_takes_its_card_collection": 0.029706340050324798,
+    "tests/test_browser/test_help_capture.py::test_a_month_inside_another_date_is_not_the_day_the_capture_ran": 0.022147137904539704
 }
