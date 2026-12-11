@@ -18,6 +18,7 @@ Final coverage gap closers targeting:
 - manufacturing.py 328, 359, 372, 414  (order validations + step endpoint)
 """
 from __future__ import annotations
+from celerp.services.money import to_float
 
 import json
 import uuid
@@ -26,6 +27,7 @@ from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from decimal import Decimal
 
 from test_helpers import import_sent_po
 from ui.i18n import refusal_text
@@ -81,9 +83,9 @@ async def test_items_valuation_with_total_cost_and_retail(client):
     r2 = await client.get("/items/valuation", headers=_h(tok))
     assert r2.status_code == 200
     body = r2.json()
-    assert body["cost_total"] >= 100.0
-    assert body["wholesale_total"] >= 120.0
-    assert body["retail_total"] >= 150.0
+    assert Decimal(body["cost_total"]) >= 100
+    assert Decimal(body["wholesale_total"]) >= 120
+    assert Decimal(body["retail_total"]) >= 150
 
 
 @pytest.mark.asyncio
@@ -160,10 +162,10 @@ async def test_reports_ap_aging_all_buckets(client):
     body = r.json()
     assert "lines" in body
     totals = {ln["supplier_id"]: ln for ln in body["lines"]}
-    assert totals.get("sup-20d", {}).get("d30", 0) >= 100.0
-    assert totals.get("sup-45d", {}).get("d60", 0) >= 100.0
-    assert totals.get("sup-75d", {}).get("d90", 0) >= 100.0
-    assert totals.get("sup-100d", {}).get("d90plus", 0) >= 100.0
+    assert to_float(totals.get("sup-20d", {}).get("d30", 0)) >= 100.0
+    assert to_float(totals.get("sup-45d", {}).get("d60", 0)) >= 100.0
+    assert to_float(totals.get("sup-75d", {}).get("d90", 0)) >= 100.0
+    assert to_float(totals.get("sup-100d", {}).get("d90plus", 0)) >= 100.0
     assert "sup-zero" not in totals
 
 

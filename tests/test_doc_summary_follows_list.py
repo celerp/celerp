@@ -11,6 +11,7 @@ import dataclasses
 import re
 import uuid
 from collections import Counter, defaultdict
+from decimal import Decimal
 from urllib.parse import urlencode
 
 import pytest
@@ -108,17 +109,18 @@ def _figures_of(rows: list[dict]) -> dict:
     """What the summary must say about ``rows``: its row counts, the issued invoices' total and
     every row's total by status."""
     statuses = Counter(r["status"] for r in rows)
-    by_status: dict[str, float] = defaultdict(float)
+    by_status: dict[str, Decimal] = defaultdict(Decimal)
     for r in rows:
-        by_status[r["status"]] += float(r["total"] or 0)
+        by_status[r["status"]] += Decimal(str(r["total"] or 0))
     issued = [r for r in rows if r["doc_type"] == "invoice" and r["status"] not in ("draft", "void")]
     return {
         "count_by_status": dict(statuses),
         "total_count": len(rows) - statuses["draft"],
         "draft_count": statuses["draft"],
         "invoice_count": len(issued),
-        "all_issued_total": round(sum(float(r["total"]) for r in issued), 2),
-        "total_by_status": {k: round(v, 2) for k, v in by_status.items()},
+        # The API answers money as exact text in the books currency, two places here.
+        "all_issued_total": f"{sum((Decimal(str(r['total'])) for r in issued), Decimal(0)):.2f}",
+        "total_by_status": {k: f"{v:.2f}" for k, v in by_status.items()},
     }
 
 

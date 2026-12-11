@@ -27,7 +27,7 @@ from sqlalchemy import func, or_, select, true, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from celerp.accounting_roles import KeyedRefusal, catalog_refusal
+from celerp.accounting_roles import KeyedRefusal, catalog_refusal, refused
 from celerp.agent_markers import agent_excluded
 from celerp.db import get_session
 from celerp.events.engine import emit_event, keyed_event, refuse_other_request, request_fingerprint
@@ -35,12 +35,12 @@ from celerp.importers.results import keyed_reason
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.payments import lock_recorded_unmatched
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
                                       ReconciliationSession, holding_any, stored_text)
-from celerp_accounting.routes import BankAccountCreate
+from celerp_accounting.routes import BankAccountCreate, refuse_mislabelled_bank
 from celerp_accounting.statement_reader import block_refusal
 from ui.i18n import refusal_text, t
 
@@ -146,10 +146,6 @@ async def _bank(db: AsyncSession, company_id: uuid.UUID, bank_id) -> BankAccount
     return (await SL.scoped(db, company_id, "bank", [bank_id]))[0]
 
 
-def _money_text(value, currency: str) -> str:
-    return str(round_money(to_decimal(value), currency))
-
-
 # ── Read ────────────────────────────────────────────────────────────────────
 
 class ReadStatement(BaseModel):
@@ -235,7 +231,7 @@ async def _known(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount | No
     for e in await _je_entries_for_account(db, company_id, bank):
         if e["je_id"] in held or e["amount"] is None:
             continue
-        bucket = (str(e["ts"])[:10], _money_text(e["amount"], bank.currency))
+        bucket = (str(e["ts"])[:10], money_text(e["amount"], bank.currency))
         counts[bucket] = counts.get(bucket, 0) + 1
     return known, counts
 
@@ -395,7 +391,7 @@ async def statement_preview(job_id: uuid.UUID,
     return await _preview(db, company_id, user.id, job_id)
 
 
-_Figure = str | int | float | None
+_Figure = str | int | FiniteFloat | None
 
 
 class StatementHeaderIn(BaseModel):
@@ -468,14 +464,11 @@ async def _carried_in(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount
     before ``start`` (the opening entry counted in the balance but never listed: every statement
     counts it already), and whether that balance is the statement's opening, when those
     entries cleared before it."""
-    from celerp_accounting.routes import _je_entries_for_account, _opening_je_id
-    total, ids = Decimal(0), []
-    for e in await _je_entries_for_account(db, company_id, bank):
-        if str(e["ts"])[:10] < start and e["amount"] is not None and e["je_id"] not in matched:
-            total += to_decimal(e["amount"])
-            if e["je_id"] != _opening_je_id(bank.id):
-                ids.append(e["je_id"])
-    book = round_money(total, bank.currency)
+    from celerp_accounting.routes import _je_entries_for_account, _opening_je_id, entries_total
+    before = [e for e in await _je_entries_for_account(db, company_id, bank)
+              if str(e["ts"])[:10] < start and e["net"] is not None and e["je_id"] not in matched]
+    ids = list(dict.fromkeys(e["je_id"] for e in before if e["je_id"] != _opening_je_id(bank.id)))  # one id per entry
+    book = entries_total(before, bank.currency)
     return book, ids, opening is not None and book == round_money(to_decimal(opening), bank.currency)
 
 
@@ -553,19 +546,27 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
     await lock_company(db, company_id)
     if bank is None:
         bank = await add_bank(db, company_id, user.id, payload.new_bank)
+    else:
+        await refuse_mislabelled_bank(db, company_id, bank)
     base = await _base_currency(db, company_id)
     out = []
     for given, found in zip(payload.statements, read["statements"]):
         known, held = await _known(db, company_id, bank)
         edit = given.edit()
         lines = edit["lines"] if edit["lines"] is not None else found["lines"]
-        reviewed = _review({"header": {**found["header"], **edit["header"]}, "lines": lines}, bank, base, known, held)
+        given_header = {**found["header"], **edit["header"]}
+        reviewed = _review({"header": given_header, "lines": lines}, bank, base, known, held)
         if reviewed["blocking"]:
             refusals = []
             for block in reviewed["blocking"]:
                 refusals.append(block_refusal(block["code"], **block["params"]))
             raise HTTPException(status_code=422, detail={**refusals[0], "also": refusals[1:]})
         header = reviewed["header"]
+        # The review reads a balance to the minor unit; the session keeps it as given or refuses it by name.
+        for field in ("opening_balance", "closing_balance"):
+            figure = to_decimal(given_header.get(field), tolerant=True)
+            if figure is not None:
+                money_value(figure, bank.currency, zero_ok=True)
         start, end = header.get("period_start"), header.get("period_end")
         if any(s.statement_date == end for s in await _sessions(db, company_id, bank)):
             raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_import_period_exists", date=end))
@@ -607,10 +608,10 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
 
 def _line_dict(line: BankStatementLine, currency: str) -> dict:
     return {"id": str(line.id), "statement_id": str(line.reconciliation_id), "line_date": line.line_date,
-            "description": line.description, "amount": _money_text(line.amount, currency), "status": line.status,
+            "description": line.description, "amount": money_text(line.amount, currency), "status": line.status,
             "reference": line.reference, "fitid": line.fitid, "counterparty_key": line.counterparty_key,
             "counterparty_account": line.counterparty_account,
-            "raw_balance": None if line.raw_balance is None else _money_text(line.raw_balance, currency),
+            "raw_balance": None if line.raw_balance is None else money_text(line.raw_balance, currency),
             "matched_je_ids": list(line.matched_je_ids or []), "suggestion": line.suggestion,
             "suggestion_version": suggestion_version(line.suggestion), "client_query": line.client_query, "attachments": _attachments(line)}
 
@@ -685,7 +686,7 @@ def _counted_entries(recon: ReconciliationSession | None, rows: list[BankStateme
     held = {je for line in rows for je in line.matched_je_ids or []}
     counted = set(recon.reconciled_je_ids or []) - held
     return [{"je_id": e["je_id"], "ts": e.get("ts"), "memo": e.get("memo"),
-             "amount": None if e["amount"] is None else _money_text(e["amount"], currency)}
+             "amount": None if e["amount"] is None else money_text(e["amount"], currency)}
             for e in entries if e["je_id"] in counted]
 
 
@@ -714,7 +715,7 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
     """Groups by counterparty and direction, the largest total first (it clears the
     difference fastest); the lines of a group newest first. The statements strip, the
     summary counts and the first open statement's difference come with them."""
-    from celerp_accounting.routes import _je_entries_for_account, _needs_review, _recon_balance
+    from celerp_accounting.routes import _je_entries_for_account, _recon_balance, _review_fields
 
     bank = await _bank(db, company_id, bank_id)
     sessions = await _sessions(db, company_id, bank)
@@ -730,14 +731,14 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
         g = groups.setdefault((_group_key(line), direction), {"key": _group_key(line), "direction": direction,
                                                               "count": 0, "total": Decimal(0), "lines": []})
         g["count"] += 1
-        g["total"] += to_decimal(row.amount)
+        g["total"] = money_total((g["total"], to_decimal(row.amount)))
         g["lines"].append(line)
     for g in groups.values():
         g["ticked"] = all(_starts_ticked(l) for l in g["lines"])
         g["suggestion"] = g["lines"][0]["suggestion"] if len({str(l["suggestion"]) for l in g["lines"]}) == 1 else None
     ordered = sorted(groups.values(), key=lambda g: (-abs(g["total"]), g["key"]))
     for g in ordered:
-        g["total"] = _money_text(g["total"], bank.currency)
+        g["total"] = money_text(g["total"], bank.currency)
     first_open = next((s for s in sessions if s.status == "open"), None)
     if first_open is not None:
         await read_counted(db, company_id, bank, first_open)
@@ -745,14 +746,14 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
     waiting = [l for l in rows if _in_view(l, "open", open_ids)]
     return {"bank_id": str(bank.id), "view": view, "q": q, "groups": ordered,
             "statements": [{"id": str(s.id), "period_start": s.period_start, "statement_date": s.statement_date,
-                            "opening_balance": _money_text(s.opening_balance or 0, bank.currency),
-                            "closing_balance": _money_text(s.statement_balance, bank.currency),
-                            "status": s.status, "needs_review": _needs_review(s, bank, entries)}
+                            "opening_balance": money_text(s.opening_balance or 0, bank.currency),
+                            "closing_balance": money_text(s.statement_balance, bank.currency),
+                            "status": s.status, **_review_fields(s, bank, entries)}
                            for s in reversed(sessions)],
             "summary": {"lines": len(rows), "open": len(waiting),
                         "questions": sum(1 for l in waiting if SL.asked(l)),
                         "posted": sum(1 for l in rows if l.status != "unmatched")},
-            "difference": {"amount": None if balance is None else _money_text(balance[1], bank.currency),
+            "difference": {"amount": None if balance is None else money_text(balance[1], bank.currency),
                            "statement_id": None if first_open is None else str(first_open.id),
                            "statement_date": None if first_open is None else first_open.statement_date,
                            "notes": await _difference_notes(db, company_id, bank, sessions),
@@ -849,7 +850,7 @@ def _check_money(decisions: list[Decision], currency: str) -> None:
     for d in decisions:
         for amount in [s.amount for s in d.splits or ()] + [x.amount for x in d.docs or ()] + \
                 [p.amount for p in d.parts or ()]:
-            SL.money_value(amount, currency)
+            money_value(amount, currency)
 
 
 def _one(lines: list[BankStatementLine]) -> BankStatementLine:
@@ -904,9 +905,9 @@ async def _remember(db: AsyncSession, company_id: uuid.UUID, line: BankStatement
 
     key, account = line.counterparty_key, line.counterparty_account
     if not key:
-        key, account = counterparty_key(line.description, line.reference, Decimal(str(line.amount)), account)
+        key, account = counterparty_key(line.description, line.reference, to_decimal(line.amount), account)
     field, pattern = ("counterparty_account", account) if account else ("counterparty_key", key)
-    amount = Decimal(str(line.amount)) if pattern.startswith("SPARSE:") else None
+    amount = to_decimal(line.amount) if pattern.startswith("SPARSE:") else None
     q = select(ReconciliationRule).where(
         ReconciliationRule.company_id == company_id, ReconciliationRule.bank_account_id.is_(None),
         ReconciliationRule.match_field == field, ReconciliationRule.match_pattern == pattern,
@@ -926,7 +927,7 @@ async def _pairs(db: AsyncSession, company_id: uuid.UUID, line: BankStatementLin
     first: ``{id, line_date, amount, reference}``. Which one it is, if any, only the user says
     (``Decision.paired_line_id``)."""
     from celerp_accounting.suggest import transfer_pairs
-    want = -Decimal(str(line.amount)) if to_amount is None else Decimal(str(to_amount)) * (1 if line.amount < 0 else -1)
+    want = -to_decimal(line.amount) if to_amount is None else to_decimal(to_amount) * (1 if line.amount < 0 else -1)
     rows = (await db.execute(select(BankStatementLine.id, BankStatementLine.line_date, BankStatementLine.amount,
                                     BankStatementLine.reference).join(
         ReconciliationSession, ReconciliationSession.id == BankStatementLine.reconciliation_id).where(
@@ -979,7 +980,7 @@ async def _transfer(db: AsyncSession, company_id: uuid.UUID, actor_id, bank: Ban
     # Under the locks the named pair must still be the transfer's counterpart.
     still = [c["id"] for c in await _pairs(db, company_id, line, target, d.to_amount)] if other_id else []
     if pair_id is not None and pair_id not in still:
-        raise _refused(409, "reconciliation.line_not_open")
+        raise refused(409, "reconciliation.line_not_open")
     je_ids = await SL.post_transfer(db, company_id=company_id, actor_id=actor_id, bank=bank, line=line, target=target,
                                     paired=by_id.get(pair_id) if pair_id else None, rate=d.rate,
                                     to_amount=d.to_amount, key=key)
@@ -987,10 +988,6 @@ async def _transfer(db: AsyncSession, company_id: uuid.UUID, actor_id, bank: Ban
         SL.write_suggestion(by_id[hint_id], {"kind": "match", "source": "transfer", "je_ids": je_ids, "confidence": "low",
                                              "reason": str(t("acct.recon_reason_transfer", date=line.line_date[:10]))})
     return {str(line.id): je_ids}
-
-
-def _refused(status: int, key: str, /, **params) -> HTTPException:
-    return HTTPException(status_code=status, detail=catalog_refusal(key, **params))
 
 
 class _Twins(HTTPException):
@@ -1065,7 +1062,6 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
     kept) as one entry, all together equal to the line."""
     from celerp.models.projections import Projection
     from celerp.services.permissions import admit_permission
-    from celerp_accounting.routes import _money_text as money_text
     from celerp_docs.routes import apply_doc_payment
 
     await admit_permission(db, company_id, role, "record_payments")
@@ -1076,19 +1072,19 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
     if (keyed := await _keyed_instead(db, company_id, bank, line, instead, book, want, d.separate_from)) is not None:
         return {str(line.id): keyed}
     if not d.docs:
-        raise _refused(422, "acct.err_recon_pay_needs_doc")
-    amount = abs(Decimal(str(line.amount)))
-    total = sum((Decimal(str(x.amount)) for x in d.docs), Decimal(0)) + \
-        sum((Decimal(str(p.amount)) for p in d.parts or ()), Decimal(0))
+        raise refused(422, "acct.err_recon_pay_needs_doc")
+    amount = abs(to_decimal(line.amount))
+    total = money_total(to_decimal(x.amount) for x in d.docs) + \
+        money_total(to_decimal(p.amount) for p in d.parts or ())
     if total != amount:
-        raise _refused(422, "acct.err_split_total", total=money_text(total, bank.currency),
+        raise refused(422, "acct.err_split_total", total=money_text(total, bank.currency),
                        amount=money_text(amount, bank.currency))
     want = "invoice" if line.amount > 0 else "bill"
     je_ids: list[str] = []
     for x in d.docs:
         row = rows[x.doc_id]
         if row is not None and row.entity_type == "doc" and (row.state or {}).get("doc_type") != want:
-            raise _refused(422, "acct.err_recon_doc_direction")
+            raise refused(422, "acct.err_recon_doc_direction")
         event, _applied = await apply_doc_payment(
             db, str(company_id), x.doc_id,
             {"amount": x.amount, "payment_date": line.line_date, "bank_account": bank.chart_account_code,
@@ -1099,7 +1095,7 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
     if d.parts:
         je_ids.append(await SL.post_parts(
             db, company_id=company_id, actor_id=actor_id, bank=bank, line=line,
-            parts=[({"account": p.account_code}, Decimal(str(p.amount))) for p in d.parts], rate=d.rate, key=key))
+            parts=[({"account": p.account_code}, to_decimal(p.amount)) for p in d.parts], rate=d.rate, key=key))
     SL.settle_payment(await SL._session(db, line), line, je_ids)
     return {str(line.id): je_ids}
 
@@ -1110,10 +1106,10 @@ def _offsets(d: Decision, lines: list[BankStatementLine]) -> list[tuple[dict, De
         return {"account": account, **({"contact": contact} if contact else {}), **({"fund_id": fund_id} if fund_id else {})}
     if d.splits:
         _one(lines)
-        return [[(fields(s.account_code, s.contact, s.fund_id), Decimal(str(s.amount))) for s in d.splits]]
+        return [[(fields(s.account_code, s.contact, s.fund_id), to_decimal(s.amount)) for s in d.splits]]
     if not d.account_code:
-        raise _refused(422, "acct.err_recon_needs_account")
-    return [[(fields(d.account_code, d.contact, d.fund_id), abs(Decimal(str(l.amount))))] for l in lines]
+        raise refused(422, "acct.err_recon_needs_account")
+    return [[(fields(d.account_code, d.contact, d.fund_id), abs(to_decimal(l.amount)))] for l in lines]
 
 
 async def _decide(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str, bank: BankAccount, d: Decision,
@@ -1123,7 +1119,7 @@ async def _decide(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str, 
     to that entry instead, noted in ``instead`` (see _keyed_instead). Only a post to one
     account can be remembered: any other answer asked to be remembered is refused whole."""
     if d.remember and (d.kind != "post" or not d.account_code):
-        raise _refused(422, "acct.err_recon_remember_kind")
+        raise refused(422, "acct.err_recon_remember_kind")
     if d.kind in ("transfer", "cash"):
         return await _transfer(db, company_id, actor_id, bank, d, key, instead, book)
     if d.kind == "pay_doc":
@@ -1138,7 +1134,7 @@ async def _decide(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str, 
         return {str(l.id): [] for l in lines}
     if d.kind == "suspense":
         account = await suspense_account(db, company_id, actor_id)
-        offsets = [[({"account": account}, abs(Decimal(str(l.amount))))] for l in lines]
+        offsets = [[({"account": account}, abs(to_decimal(l.amount)))] for l in lines]
     else:
         offsets = _offsets(d, lines)
     out = {}
@@ -1186,7 +1182,7 @@ async def _accepted(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, 
                 and suggestion_version(line.suggestion) == accept.versions[line.id]:
             chosen.append(line)
         else:
-            raise _refused(409, "reconciliation.line_not_open")
+            raise refused(409, "reconciliation.line_not_open")
     tax_account = None
     out = []
     for line in sorted(chosen, key=lambda l: (l.line_date, str(l.id))):
@@ -1206,7 +1202,7 @@ async def _accepted(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, 
         elif s.get("kind") == "pay_doc":
             base["docs"] = s.get("docs")
         if s.get("kind") not in _KINDS.__args__:
-            raise _refused(409, "reconciliation.line_not_open")
+            raise refused(409, "reconciliation.line_not_open")
         out.append(Decision(**base))
     return out, earlier
 
@@ -1284,6 +1280,7 @@ async def resolve(bank_id: uuid.UUID, payload: Resolve, company_id: uuid.UUID = 
         return first
     await lock_company(db, company_id)
     bank = await _bank(db, company_id, bank_id)
+    await refuse_mislabelled_bank(db, company_id, bank)
     decisions = list(payload.decisions or [])
     by_line: dict = {}
     earlier: dict = {}
@@ -1399,11 +1396,10 @@ async def _ledger_mark(db: AsyncSession, company_id: uuid.UUID) -> int:
 
 async def _book_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, book: _Book,
                         entry_ids: list[str] | None = None) -> list[dict]:
-    from celerp_accounting import suggest
     from celerp_accounting.routes import _je_entries_for_account
 
     entries = [e for e in await _je_entries_for_account(db, company_id, bank, days=book.days, entry_ids=entry_ids)
-               if e["amount"] is not None and suggest._amt(e["amount"]) in book.amounts]
+               if e["amount"] is not None and to_decimal(e["amount"]) in book.amounts]
     states = await _states(db, company_id, [e["je_id"] for e in entries])
     for e in entries:
         others = [x for x in (states.get(e["je_id"]) or {}).get("entries", []) if x.get("account") != bank.chart_account_code]
@@ -1415,7 +1411,7 @@ async def _book_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccou
 async def _near_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, line_ids: list) -> _Book:
     """One read per request, under the company lock, of the bank's book entries a line of
     ``line_ids`` could already be."""
-    from celerp_accounting import matcher, suggest
+    from celerp_accounting import matcher
 
     lines = (await db.execute(select(BankStatementLine.line_date, BankStatementLine.amount).where(
         BankStatementLine.company_id == company_id, BankStatementLine.bank_account_id == bank.id,
@@ -1424,7 +1420,7 @@ async def _near_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccou
     if lines:
         window, dated = timedelta(days=matcher.EXACT_DAYS), [Date.fromisoformat(d[:10]) for d, _ in lines]
         book.days = (str(min(dated) - window), str(max(dated) + window))
-        book.amounts = {suggest._amt(a) for _, a in lines}
+        book.amounts = {to_decimal(a) for _, a in lines}
         book.entries = await _book_entries(db, company_id, bank, book)
     return book
 
@@ -1537,7 +1533,7 @@ async def _open_docs(db: AsyncSession, company_id: uuid.UUID, currency: str, bas
         if (state.get("currency") or base) != currency:
             continue
         out.append({"doc_id": doc_id, "doc_type": state["doc_type"], "contact_id": state.get("contact_id"),
-                    "open_balance": _money_text(state["amount_outstanding"], currency), "ref": state.get("ref_id"),
+                    "open_balance": money_text(state["amount_outstanding"], currency), "ref": state.get("ref_id"),
                     "identifier": suggest.normalised(state.get("ref_id") or state.get("doc_number"))})
     once = await _carried_once(db, company_id, {d["identifier"] for d in out if d["identifier"]})
     return [{**d, "identifier": d["identifier"] if d["identifier"] in once else None} for d in out]
@@ -1606,7 +1602,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
     book = await _free_entries(db, company_id, bank)
     states = await _states(db, company_id, [e["je_id"] for e in book])
     carried = await _entry_identifiers(db, company_id, [e["je_id"] for e in book])
-    entries = [{"je_id": e["je_id"], "amount": str(e["amount"]), "date": str(e["ts"])[:10], "memo": e["memo"],
+    entries = [{"je_id": e["je_id"], "amount": str(e["amount"]), "net": str(e["net"]), "date": str(e["ts"])[:10], "memo": e["memo"],
                 "identifier": carried.get(e["je_id"]),
                 "contact": _contact(states.get(e["je_id"]) or {}, bank.chart_account_code)} for e in book]
     rules = [_rule_to_dict(r) for r in (await db.execute(select(ReconciliationRule).where(
@@ -1617,7 +1613,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
                   if l.id not in own_ids]
     base = await _base_currency(db, company_id)
     return suggest.LadderContext(
-        bank_id=str(bank.id), entries=entries, open_docs=await _open_docs(db, company_id, bank.currency, base),
+        bank_id=str(bank.id), currency=bank.currency, entries=entries, open_docs=await _open_docs(db, company_id, bank.currency, base),
         rules=rules, pair_lines=pair_lines,
         references=await _references(db, company_id, {suggest.normalised(l.reference) for l in own_lines}),
         slips=await _slips(db, company_id, bank),
@@ -1626,7 +1622,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
         general_expense=await resolve_role(db, company_id, AccountRole.GENERAL_EXPENSE))
 
 
-async def _model_replies(residue: list[dict], accounts: list[str], call) -> dict | None:
+async def _model_replies(residue: list[dict], accounts: list[str], currency: str | None, call) -> dict | None:
     """The model's replies for the residue groups; None when the model cannot run."""
     import inspect
 
@@ -1639,7 +1635,7 @@ async def _model_replies(residue: list[dict], accounts: list[str], call) -> dict
         rung = suggest.model_rung
         if rung is None:
             return None
-        for batch in suggest.model_batches(residue):
+        for batch in suggest.model_batches(residue, currency):
             reply = rung(batch, accounts)
             replies.update((await reply if inspect.isawaitable(reply) else reply) or {})
     except suggest.ModelStepRunning:  # the first run of the request still asks: no write, no failure
@@ -1663,7 +1659,7 @@ async def _suggest_input(db: AsyncSession, company_id: uuid.UUID, bank_id) -> tu
     bank = await _bank(db, company_id, bank_id)
     rows = await _open_lines(db, company_id, BankStatementLine.bank_account_id == bank.id)
     lines = [{"id": str(l.id), "line_date": l.line_date, "description": l.description,
-              "amount": _money_text(l.amount, bank.currency), "counterparty_key": l.counterparty_key,
+              "amount": money_text(l.amount, bank.currency), "counterparty_key": l.counterparty_key,
               "counterparty_account": l.counterparty_account, "reference": l.reference,
               "client": l.client_query if SL.asked(l) and l.client_query.get("answered") else None} for l in rows]
     ctx = await _ladder_context(db, company_id, bank, rows)
@@ -1695,7 +1691,7 @@ async def suggest_lines(bank_id: uuid.UUID, payload: Keyed, company_id: uuid.UUI
         return first
     _rows, lines, ctx, out, residue = await _suggest_input(db, company_id, bank_id)
     await db.rollback()  # a read: nothing it took is held while the model runs
-    replies = await _model_replies(residue, ctx.accounts, suggest.ModelCall(company_id, actor_id, key)) \
+    replies = await _model_replies(residue, ctx.accounts, ctx.currency, suggest.ModelCall(company_id, actor_id, key)) \
         if residue else {}
     await lock_company(db, company_id)
     if (first := await _replayed(db, company_id, key, request, "suggest")) is not None:
@@ -1758,7 +1754,7 @@ async def complete_bank(bank_id: uuid.UUID, payload: Keyed, company_id: uuid.UUI
     """Each balanced statement is completed and hands the entries it counts to the next
     one, so the next statement's balance starts where this one ended."""
     from celerp.services.journal_accounts import hold_fund_ledger
-    from celerp_accounting.routes import _je_entries_for_account, _lock_recon, _money_text as money_text, \
+    from celerp_accounting.routes import _je_entries_for_account, _lock_recon, \
         _settled_difference
 
     key = payload.idempotency_key
@@ -1852,7 +1848,7 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         return first
     await hold_fund_ledger(db, company_id)
     bank = await _bank(db, company_id, bank_id)
-    amount = SL.money_value(payload.amount, bank.currency, zero_ok=True)
+    amount = money_value(payload.amount, bank.currency, zero_ok=True)
     current = round_money(to_decimal(bank.opening_balance or 0), bank.currency)
     states = await _states(db, company_id, [_opening_je_id(bank.id)])
     posted = bool(states)
@@ -1864,7 +1860,7 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         fx = _bank_rate(bank, await _base_currency(db, company_id), payload.rate)
         memo = t("acct.recon_opening_adjusted" if posted else "acct.recon_opening_memo", bank=bank.bank_name)
         await post_opening(db, company_id, user.id, bank, je_id, change, payload.date.isoformat(), fx, str(memo))
-    bank.opening_balance = float(amount)
+    bank.opening_balance = amount
     result = await _recorded(db, company_id, user.id, key, request, "opening", bank.id,
                              {"bank_id": str(bank.id), "opening_balance": str(amount), "je_id": je_id})
     await db.commit()
@@ -1991,7 +1987,7 @@ async def withdraw_question(bank_id: uuid.UUID, payload: LineIds,
 def _question(line: BankStatementLine, bank: BankAccount) -> dict:
     q = line.client_query or {}
     return {"line_id": str(line.id), "bank_name": bank.bank_name, "line_date": line.line_date,
-            "description": line.description, "amount": _money_text(line.amount, bank.currency),
+            "description": line.description, "amount": money_text(line.amount, bank.currency),
             "currency": bank.currency, "status": line.status, "note": q.get("note"), "asked": q.get("asked"),
             "asks": q.get("asks"), "answer": q.get("answer"), "contact_text": q.get("contact_text"),
             "answered": q.get("answered"), "attachments": _attachments(line)}

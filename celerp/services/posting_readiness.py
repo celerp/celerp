@@ -53,6 +53,7 @@ from celerp.services.account_roles import (
     target_problems,
     with_role,
 )
+from celerp.services.money import to_float
 
 NOTICE_CATEGORY = "accounting"
 NOTICE_TITLE = "Posting accounts need attention"
@@ -104,7 +105,7 @@ async def used_groups(session: AsyncSession, company_id, settings: dict) -> set[
             continue
         if state.get("doc_type") == "consignment_in":
             groups.add("consignment")
-        if float(state.get("tax") or 0):
+        if to_float(state.get("tax") or 0):
             groups.add("tax")
         if any(p.get("method") == "stripe" for p in state.get("payments") or ()):
             groups.add("online_payments")

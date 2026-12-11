@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """Regression tests for connector correctness fixes:
-  - money(): a real 0 price is kept as 0.0, never collapsed to None
+  - to_float(tolerant): a real 0 price is kept as 0.0, never collapsed to None
   - Xero /Items is fetched once (non-paginating endpoint must not loop)
   - QuickBooks realmId is validated as numeric
 """
@@ -16,14 +16,14 @@ import httpx
 import pytest
 import respx
 
-from celerp.connectors.util import money
+from celerp.services.money import to_float
 from celerp.connectors.base import ConnectorContext
 from celerp.connectors.woocommerce import WooCommerceConnector
 from celerp.connectors.quickbooks import QuickBooksConnector
 from celerp.connectors.xero import XeroConnector
 
 
-# ── money() ──────────────────────────────────────────────────────────────────
+# ── to_float(tolerant) ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("raw,expected", [
     (None, None), ("", None), ("abc", None),
@@ -31,7 +31,7 @@ from celerp.connectors.xero import XeroConnector
     (5, 5.0), ("5.50", 5.5), (5.5, 5.5),
 ])
 def test_money_keeps_zero(raw, expected):
-    assert money(raw) == expected
+    assert to_float(raw, tolerant=True) == expected
 
 
 # ── price 0 -> 0.0 across connectors ─────────────────────────────────────────

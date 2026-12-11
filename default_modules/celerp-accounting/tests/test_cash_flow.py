@@ -59,7 +59,7 @@ async def test_direct_and_indirect_agree_exactly(client):
                             {"account": "1111", "debit": 0.0, "credit": 500.0}])
 
     data = await _cash_flow(client, tok)
-    assert data["net_change"] == pytest.approx(200.0)
+    assert data["net_change"] == "200.00"
     assert data["direct"]["total"] == data["net_change"]
     assert data["indirect"]["total"] == data["net_change"]
     assert data["balanced"] is True
@@ -76,9 +76,9 @@ async def test_movements_land_in_the_right_section(client):
                             {"account": "2210", "debit": 0.0, "credit": 800.0}])
 
     data = await _cash_flow(client, tok)
-    assert data["direct"]["operating"]["total"] == pytest.approx(1000.0)
-    assert data["direct"]["investing"]["total"] == pytest.approx(-500.0)
-    assert data["direct"]["financing"]["total"] == pytest.approx(800.0)
+    assert data["direct"]["operating"]["total"] == "1000.00"
+    assert data["direct"]["investing"]["total"] == "-500.00"
+    assert data["direct"]["financing"]["total"] == "800.00"
 
 
 @pytest.mark.asyncio
@@ -91,9 +91,9 @@ async def test_a_multi_leg_entry_splits_without_losing_cents(client):
                             {"account": "6400", "debit": 3.34, "credit": 0.0},
                             {"account": "1111", "debit": 0.0, "credit": 10.0}])
     data = await _cash_flow(client, tok)
-    assert data["net_change"] == pytest.approx(-10.0)
-    assert data["direct"]["total"] == pytest.approx(-10.0)
-    assert data["indirect"]["total"] == pytest.approx(-10.0)
+    assert data["net_change"] == "-10.00"
+    assert data["direct"]["total"] == "-10.00"
+    assert data["indirect"]["total"] == "-10.00"
 
 
 @pytest.mark.asyncio
@@ -122,9 +122,9 @@ async def test_opening_cash_excludes_the_period_and_closing_includes_it(client):
               ts="2026-02-05")
 
     data = await _cash_flow(client, tok, date_from="2026-02-01", date_to="2026-02-28")
-    assert data["opening_cash"] == pytest.approx(100.0)
-    assert data["net_change"] == pytest.approx(50.0)
-    assert data["closing_cash"] == pytest.approx(150.0)
+    assert data["opening_cash"] == "100.00"
+    assert data["net_change"] == "50.00"
+    assert data["closing_cash"] == "150.00"
     assert data["direct"]["total"] == data["net_change"]
     assert data["indirect"]["total"] == data["net_change"]
 
@@ -135,11 +135,11 @@ async def test_an_entry_that_moves_no_cash_changes_nothing(client):
     await _je(client, tok, [{"account": "1120", "debit": 400.0, "credit": 0.0},
                             {"account": "4100", "debit": 0.0, "credit": 400.0}])
     data = await _cash_flow(client, tok)
-    assert data["net_change"] == pytest.approx(0.0)
-    assert data["direct"]["total"] == pytest.approx(0.0)
+    assert data["net_change"] == "0.00"
+    assert data["direct"]["total"] == "0.00"
     # Profit earned but not collected still reconciles: the receivable offsets it.
-    assert data["indirect"]["net_profit"] == pytest.approx(400.0)
-    assert data["indirect"]["total"] == pytest.approx(0.0)
+    assert data["indirect"]["net_profit"] == "400.00"
+    assert data["indirect"]["total"] == "0.00"
     assert data["balanced"] is True
 
 
@@ -150,10 +150,10 @@ async def test_an_account_with_no_override_takes_its_parents_section_or_operatin
     await _je(client, tok, [{"account": "6200", "debit": 100.0, "credit": 0.0},
                             {"account": "1111", "debit": 0.0, "credit": 100.0}])
     data = await _cash_flow(client, tok)
-    assert data["direct"]["operating"]["total"] == pytest.approx(-100.0)
+    assert data["direct"]["operating"]["total"] == "-100.00"
     assert [line["code"] for line in data["direct"]["operating"]["lines"]] == ["6200"]
-    assert data["direct"]["investing"]["total"] == pytest.approx(0.0)
-    assert data["direct"]["financing"]["total"] == pytest.approx(0.0)
+    assert data["direct"]["investing"]["total"] == "0.00"
+    assert data["direct"]["financing"]["total"] == "0.00"
     assert data["balanced"] is True
 
 
@@ -166,7 +166,7 @@ async def test_an_account_override_beats_the_derived_default(client):
     await _je(client, tok, [{"account": "6200", "debit": 100.0, "credit": 0.0},
                             {"account": "1111", "debit": 0.0, "credit": 100.0}])
     before = await _cash_flow(client, tok)
-    assert before["direct"]["operating"]["total"] == pytest.approx(-100.0)
+    assert before["direct"]["operating"]["total"] == "-100.00"
 
     r = await client.patch("/accounting/accounts/6200",
                            json={"cash_flow_category": "financing"}, headers=_h(tok))
@@ -174,8 +174,8 @@ async def test_an_account_override_beats_the_derived_default(client):
     assert r.json()["cash_flow_category"] == "financing"
 
     after = await _cash_flow(client, tok)
-    assert after["direct"]["operating"]["total"] == pytest.approx(0.0)
-    assert after["direct"]["financing"]["total"] == pytest.approx(-100.0)
+    assert after["direct"]["operating"]["total"] == "0.00"
+    assert after["direct"]["financing"]["total"] == "-100.00"
     assert [line["code"] for line in after["direct"]["financing"]["lines"]] == ["6200"]
     # Moving a figure between sections must not break the tie-out.
     assert after["net_change"] == pytest.approx(before["net_change"])
@@ -198,8 +198,8 @@ async def test_clearing_the_override_returns_the_account_to_its_default(client):
     assert r.json()["cash_flow_category"] is None
 
     data = await _cash_flow(client, tok)
-    assert data["direct"]["operating"]["total"] == pytest.approx(-100.0)
-    assert data["direct"]["financing"]["total"] == pytest.approx(0.0)
+    assert data["direct"]["operating"]["total"] == "-100.00"
+    assert data["direct"]["financing"]["total"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -240,8 +240,8 @@ async def test_two_editors_of_one_account_are_last_write_wins(client):
 
     # And the statement follows the surviving value, not the overwritten one.
     data = await _cash_flow(client, tok)
-    assert data["direct"]["financing"]["total"] == pytest.approx(-100.0)
-    assert data["direct"]["investing"]["total"] == pytest.approx(0.0)
+    assert data["direct"]["financing"]["total"] == "-100.00"
+    assert data["direct"]["investing"]["total"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -275,7 +275,7 @@ async def test_a_new_account_can_carry_its_category_from_the_start(client):
     await _je(client, tok, [{"account": "6298", "debit": 40.0, "credit": 0.0},
                             {"account": "1111", "debit": 0.0, "credit": 40.0}])
     data = await _cash_flow(client, tok)
-    assert data["direct"]["financing"]["total"] == pytest.approx(-40.0)
+    assert data["direct"]["financing"]["total"] == "-40.00"
 
 
 @pytest.mark.asyncio
@@ -355,20 +355,20 @@ async def test_an_opening_balance_is_counted_once_not_twice(client):
     bank = await _bank(client, tok, "Opening Bank", 1000.0)
     code = bank["chart_account_code"]
 
-    assert bank["balance"] == pytest.approx(1000.0)
+    assert bank["balance"] == "1000.00"
 
     listed = await client.get("/accounting/bank-accounts", headers=_h(tok))
     shown = {b["chart_account_code"]: b for b in listed.json()["items"]}[code]
-    assert shown["balance"] == pytest.approx(1000.0)
+    assert shown["balance"] == "1000.00"
 
     fetched = await client.get(f"/accounting/bank-accounts/{bank['id']}", headers=_h(tok))
-    assert fetched.json()["balance"] == pytest.approx(1000.0)
+    assert fetched.json()["balance"] == "1000.00"
 
     ledger = await client.get(f"/accounting/ledger/{code}", headers=_h(tok))
-    assert ledger.json()["closing_balance"] == pytest.approx(1000.0)
+    assert ledger.json()["closing_balance"] == "1000.00"
 
     data = await _cash_flow(client, tok)
-    assert data["closing_cash"] == pytest.approx(1000.0)
+    assert data["closing_cash"] == "1000.00"
     assert data["unbacked_bank_openings"] == []
 
 
@@ -396,15 +396,15 @@ async def test_an_opening_balance_with_no_entry_behind_it_is_reported_not_absorb
     await session.commit()
 
     fetched = await client.get(f"/accounting/bank-accounts/{bank['id']}", headers=_h(tok))
-    assert fetched.json()["balance"] == pytest.approx(0.0), "the ledger says nothing was ever posted"
+    assert fetched.json()["balance"] == "0.00", "the ledger says nothing was ever posted"
     assert fetched.json()["opening_unbacked"] is True
 
     data = await _cash_flow(client, tok)
-    assert data["closing_cash"] == pytest.approx(0.0)
+    assert data["closing_cash"] == "0.00"
     assert [u["chart_account_code"] for u in data["unbacked_bank_openings"]] == [code]
     reported = data["unbacked_bank_openings"][0]
     assert reported["bank_name"] == "Legacy Bank"
-    assert reported["opening_balance"] == pytest.approx(750.0)
+    assert reported["opening_balance"] == "750.00"
 
 
 def test_the_statement_names_the_accounts_whose_opening_balance_is_missing():

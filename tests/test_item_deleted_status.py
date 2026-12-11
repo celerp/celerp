@@ -16,6 +16,7 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from decimal import Decimal
 from sqlalchemy import select
 
 import celerp.db
@@ -283,8 +284,8 @@ async def test_the_deleted_view_counts_a_deleted_item_but_values_it_at_nothing(s
     body = r.json()
     assert body["total_scoped_count"] == 1, body
     assert body["active_item_count"] == 0, body
-    assert body["cost_total"] == 0, body
-    assert not any(body["price_totals"].values()), body
+    assert Decimal(body["cost_total"]) == 0, body
+    assert not any(Decimal(v) for v in body["price_totals"].values()), body
 
 
 async def test_a_deleted_item_is_never_low_stock_even_in_the_deleted_view(session, client, auth):

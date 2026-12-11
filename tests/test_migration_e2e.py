@@ -51,8 +51,8 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         await s.flush()
         owner = ("user", user.id)
         scan = await store.create_scan(upload_parts(*files), owner=owner)
-        chosen = migrations.validate_decisions(scan, decisions)
-        scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
+        scan, chosen = migrations.decide(scan, decisions)
+        scan = store.save_decisions(scan, chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name=scan.scan.company_name)
         run = await migrations.create_run(s, company=company, user=user, scan=scan, decisions=chosen)
         run_id = run.id
@@ -334,6 +334,8 @@ async def test_manager_foreign_currency_full_history_and_cutover(real_engine, mo
     held = {(r["check"], r["key"], r["currency"]): r["celerp"] for r in run.reconciliation["rows"]}
     expected = {(check, key, currency): figure for check, key, currency, figure in expected_rows(section, "USD")}
     assert {row: Decimal(held[row]) if held.get(row) is not None else None for row in expected} == expected
+    # The euro bank is checked in euros too, against the persisted bank account.
+    assert ("bank_native", ref("EBANK"), "EUR") in held
 
     maps = await _maps(real_engine, run)
     target = {m.source_external_id: m.target_entity_id for m in maps if m.target_entity_type in ("doc", "journal_entry")}

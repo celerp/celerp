@@ -233,8 +233,8 @@ async def test_scan_token_is_scoped_expiring_and_tamper_safe(client, session, mi
 
     monkeypatch.setattr(store, "_write_json", slow_write)
     from celerp.importers.adapters.base import MigrationDecisions
-    threads = [threading.Thread(target=store.save_decisions, args=(token,),
-                                kwargs={"owner": bootstrap, "decisions": MigrationDecisions(mode="full_history")})
+    saved_scan = store.load_scan(token, owner=bootstrap)
+    threads = [threading.Thread(target=store.save_decisions, args=(saved_scan, MigrationDecisions(mode="full_history")))
                for _ in range(2)]
     for t in threads:
         t.start()
@@ -258,7 +258,7 @@ async def test_scan_token_is_scoped_expiring_and_tamper_safe(client, session, mi
             mp.setattr(config_store, "hold_lock", _hold_with_test_budget)
             t0 = time.monotonic()
             with pytest.raises(store.ScanStoreError) as exc:
-                store.save_decisions(token, owner=bootstrap, decisions=MigrationDecisions(mode="full_history"))
+                store.save_decisions(saved_scan, MigrationDecisions(mode="full_history"))
             waited = time.monotonic() - t0
     finally:
         release()
@@ -328,7 +328,7 @@ async def test_migration_source_retention_and_cleanup(real_engine, migration_env
 
     # A valid scan survives Back within its TTL, then expires and is purged.
     scan = await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)
-    store.save_decisions(scan.token, owner=owner, decisions=migrations.validate_decisions(scan, {"mode": "full_history"}))
+    store.save_decisions(*migrations.decide(scan, {"mode": "full_history"}))
     again = store.load_scan(scan.token, owner=owner)
     assert again.decisions is not None and all(a.path.exists() for a in again.artifacts)
     now = time.time()
@@ -424,7 +424,7 @@ async def test_save_decisions_storage_failure_is_reported_and_keeps_the_scan(mig
                                       (config_store, "hold_lock", refuse)):
         with monkeypatch.context() as patched, pytest.raises(store.ScanStoreError) as exc:
             patched.setattr(target, name, replacement)
-            store.save_decisions(scan.token, owner=owner, decisions=decisions)
+            store.save_decisions(scan, decisions)
         assert (exc.value.status_code, exc.value.detail) == (500, t("migration.err_store_failed", "en")), name
         assert (directory / "scan.json").read_bytes() == before, name
         kept = sorted(p.name for p in directory.iterdir())
@@ -441,5 +441,5 @@ async def test_save_decisions_storage_failure_is_reported_and_keeps_the_scan(mig
 
     monkeypatch.setattr(config_store, "hold_lock", removed_first)
     with pytest.raises(store.ScanStoreError) as exc:
-        store.save_decisions(scan.token, owner=owner, decisions=decisions)
+        store.save_decisions(scan, decisions)
     assert (exc.value.status_code, exc.value.detail) == (410, EXPIRED)

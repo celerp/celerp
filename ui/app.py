@@ -410,6 +410,24 @@ from ui.i18n import I18nMiddleware  # noqa: E402
 app.add_middleware(I18nMiddleware)
 
 
+class CommercialMirrorMiddleware:
+    """Pure ASGI middleware: before each request, bring this process's commercial
+    context up to the one the API persisted. The UI never receives the relay push,
+    so without this every partner-managed choice here (the Enterprise mark, the
+    partner's offers in place of direct prices) would read the neutral default."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            from celerp.gateway.state import mirror_stored_commercial_context
+            mirror_stored_commercial_context()
+        await self._app(scope, receive, send)
+
+app.add_middleware(CommercialMirrorMiddleware)
+
+
 class NoStorePagesMiddleware:
     """Pure ASGI middleware: HTML responses carry Cache-Control: no-store unless the
     route set its own, so Back never shows a page cached for another company or user."""
@@ -570,8 +588,11 @@ async def ui_401_handler(request: Request, exc):
 async def ui_api_error_handler(request: Request, exc: _APIError):
     """An API failure a route let through: 401 signs in again, 403 lands on the
     dashboard's no-access notice (as a page gate refusal does), 404 is the not-found
-    page, anything else the 500 page. A route never renders a record it could not read."""
-    if exc.status == 401:
+    page, anything else the 500 page. A route never renders a record it could not read.
+    The Connect session gate's 401 is no ended sign-in (signed_out): signing in again
+    would land back on the same refusal."""
+    from ui.api_client import signed_out
+    if signed_out(exc):
         return _401_redirect(str(exc.detail or ""), request)
     if exc.status == 403:
         from ui.security import not_permitted_redirect

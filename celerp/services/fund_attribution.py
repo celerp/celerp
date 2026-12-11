@@ -57,7 +57,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp.services.auto_je:create_for_imported_document": "LD",
     "celerp.services.auto_je:create_for_imported_paid": "LD",
     "celerp.services.auto_je:create_for_imported_used": "LD",
-    "celerp.services.auto_je:create_for_landed_capitalisation": "U-stock",
+    "celerp.services.auto_je:create_for_landed_capitalisation": "V",
     "celerp.services.auto_je:create_for_line_adjustment": "U-stock",
     "celerp.services.auto_je:create_for_merge_reclassification": "U-stock",
     "celerp.services.auto_je:create_for_mfg_movement": "U-stock",
@@ -66,7 +66,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp.services.auto_je:create_for_po_receipt": "L/U-stock",
     "celerp.services.auto_je:create_for_receipt_undone": "V",
     "celerp.services.auto_je:create_for_return_received": "U-stock",
-    "celerp.services.auto_je:create_for_return_undone": "U-stock",
+    "celerp.services.auto_je:create_for_return_undone": "V",
     "celerp.services.auto_je:create_for_supplier_return": "V",
     "celerp.services.auto_je:release_credit_note_open": "V",
     "celerp.services.auto_je:reverse_imported_carriage": "V",
@@ -76,7 +76,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp.services.auto_je:void_record_postings": "X",
     "celerp.services.auto_je:repost_record_postings": "V",
     "celerp.services.auto_je:void_landed_capitalisation": "V",
-    "celerp.services.lot_origin:_move": "U-stock",
+    "celerp.services.lot_origin:_move": "B",
     "celerp.services.lot_origin:_normalize": "U-stock",
     "celerp.services.lot_origin:_place": "U-stock",
     "celerp.services.lot_origin:book_lot_value": "U-stock",
@@ -153,14 +153,16 @@ NON_JOURNAL_EMITTERS: dict[str, str] = {
 # How each producer that voids or reverses an entry finds the entry it undoes. Change fund voids an
 # entry and posts it again under a new id, naming the copy in ``replaced_by``, so an undo reading a
 # fixed id would leave the copy standing. "current_entry": it resolves the id through
-# auto_je.current_entry; "family": it enumerates the record's live family, copies included; any
+# auto_je.current_entry (or live_entries, its form for many ids); "family": it enumerates the record's live family, copies included; any
 # other value says why Change fund never replaces what it undoes. Checked by
 # tests/test_fund_attribution.py against the source.
 UNDO_LIVE_ENTRY: dict[str, str] = {
     "celerp.services.auto_je:book_opening_inventory": "never: an entry of its own no outside record carries, so Change fund never replaces it",
     "celerp.services.auto_je:correct_earlier_import.void": "family",
     "celerp.services.auto_je:create_for_doc_unvoided": "family",
+    "celerp.services.auto_je:create_for_landed_capitalisation": "never: it voids no entry; what it draws is read off the bill's standing entry and its live capitalisation entries (_clearing_lines)",
     "celerp.services.auto_je:create_for_receipt_undone": "family",
+    "celerp.services.auto_je:create_for_return_undone": "current_entry",
     "celerp.services.auto_je:create_for_supplier_return": "family",
     "celerp.services.auto_je:release_credit_note_open": "never: a payment or note entry; Change fund refuses a settled document",
     "celerp.services.auto_je:restore_return_charges": "family",
@@ -209,6 +211,7 @@ MULTI_ENTRY_OPERATIONS: dict[str, str] = {
     "celerp.services.auto_je:book_opening_inventory": EACH_ENTRY,
     "celerp.services.auto_je:correct_earlier_import": EACH_ENTRY,
     "celerp.services.auto_je:create_for_doc_unvoided": NETS_TO_ZERO,
+    "celerp.services.auto_je:create_for_return_undone": NETS_TO_ZERO,
     "celerp.services.auto_je:restore_return_charges": NETS_TO_ZERO,
     "celerp.services.auto_je:take_back_imported_reversals": NETS_TO_ZERO,
     "celerp.services.auto_je:void_credit_note_payment_rate": NETS_TO_ZERO,
@@ -251,16 +254,20 @@ SETTLED = "a payment's split by fund: Change fund refuses a document a payment o
 NOTE_LINES = "a linked note's lines, copied when the note is made: the note keeps its own funds"
 READ = "reads the posted lines, or a record's history, to show or choose from them; stores nothing"
 DRAFT = "a draft line's starting fund, the user's to change; finalizing checks it against its source (rule P)"
-FUND_COPY_REASONS = frozenset({JOURNAL_LINE, OWN_CHOICE, STANDING, SETTLED, NOTE_LINES, READ, DRAFT})
+MOVED_STOCK = "a moved lot's value by fund: Change fund refuses a document whose stock stands moved to another account"
+FUND_COPY_REASONS = frozenset({JOURNAL_LINE, OWN_CHOICE, STANDING, SETTLED, MOVED_STOCK, NOTE_LINES, READ, DRAFT})
 _ASSETS = DEPENDENT + "celerp_fixed_assets.fundchange:dependents"
 _SCHEDULES = DEPENDENT + "celerp_accounting.recognition:dependents"
 
 FUND_COPIES: dict[str, str] = {
     "celerp.events.engine:emit_event": OWN_CHOICE,
+    "celerp.services.auto_je:_credit_note_lines": JOURNAL_LINE,
+    "celerp.services.auto_je:_side_by_funds.carried": JOURNAL_LINE,
     "celerp.services.auto_je:create_for_bill_conversion": JOURNAL_LINE,
     "celerp.services.auto_je:create_for_doc_payment": SETTLED,
     "celerp.services.journal_accounts:fund_legs": JOURNAL_LINE,
     "celerp.services.journal_accounts:split_lines_by_fund": JOURNAL_LINE,
+    "celerp.services.lot_origin:_move": MOVED_STOCK,
     "celerp.services.peer_lines:posted_line_funds": NOTE_LINES,
     "celerp.services.peer_lines:require_fund_choices": OWN_CHOICE,
     "celerp.services.recognition:schedule_records": _SCHEDULES,
@@ -269,7 +276,6 @@ FUND_COPIES: dict[str, str] = {
     "celerp_accounting.fund_reports:check_fund_reconciliation": READ,
     "celerp_accounting.funds:_default_items": STANDING,
     "celerp_accounting.funds:_leg_lines.line": JOURNAL_LINE,
-    "celerp_accounting.funds:post_fund_movement": JOURNAL_LINE,
     "celerp_accounting.funds:set_connection_default": STANDING,
     "celerp_accounting.recognition:_leg_keys": JOURNAL_LINE,
     "celerp_accounting.recognition:dependents": _SCHEDULES,

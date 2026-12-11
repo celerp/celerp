@@ -58,13 +58,36 @@ def _response(status: int, body=None, headers=None) -> httpx.Response:
 
 
 def test_validation_list_becomes_a_sentence_naming_the_fields():
+    """A list body names its fields; an entry that is not a field error (a bare string some
+    server put in the list) is skipped, never read as one."""
     from ui.api_client import APIError, _raise
-    detail = [{"loc": ["body", "quantity"], "msg": "bad", "type": "x"},
+    detail = [{"loc": ["body", "quantity"], "msg": "bad", "type": "x"}, "stray text",
               {"loc": ["body", "price"], "msg": "bad", "type": "x"}]
     with pytest.raises(APIError) as ei:
         _raise(_response(422, {"detail": detail}))
     assert ei.value.detail == t("error.invalid_input_fields", "en", fields="quantity, price")
     assert ei.value.data == {"detail": detail}
+
+
+@pytest.mark.parametrize("value, bound_reached", [(1e15, True), (-1e16, True), (float("nan"), False)])
+def test_validation_list_names_an_amount_past_the_books_bound(value, bound_reached):
+    """The schema's bound on a request amount reads as money's refusal naming the figure
+    entered (the same text a stored amount past it gets); any other invalid field by name."""
+    from decimal import Decimal
+    from pydantic import TypeAdapter, ValidationError
+    from fastapi.encoders import jsonable_encoder
+    from celerp.schemas.numbers import FiniteFloat
+    from ui.api_client import APIError, _raise
+    with pytest.raises(ValidationError) as bad:
+        TypeAdapter(FiniteFloat).validate_python(value)
+    detail = [{**e, "loc": ["body", "debit"]} for e in jsonable_encoder(
+        bad.value.errors(), custom_encoder={float: lambda v: v if v == v else str(v)})]
+    with pytest.raises(APIError) as ei:
+        _raise(_response(422, {"detail": detail}))
+    want = (t("money.err_amount_too_large", "en", amount=format(Decimal(repr(value)), "f"), bound="1000000000000000")
+            if bound_reached
+            else t("error.invalid_input_fields", "en", fields="debit"))
+    assert ei.value.detail == want
 
 
 def test_unexpected_redirect_hides_the_address():
@@ -300,7 +323,7 @@ def test_shell_errors_show_the_message_not_the_request_path():
     assert texts["networkError"] == t("shell.network_error", "en")
     assert "unknownRequest" not in texts
     assert "requestPath" not in shell._CLIENT_JS
-    assert "serverErrorText(e.detail && e.detail.xhr)" in shell._CLIENT_JS
+    assert "serverErrorText(xhr.getResponseHeader('Content-Type'), xhr.responseText)" in shell._CLIENT_JS
 
 
 def test_unusable_rate_is_one_sentence_naming_the_value():

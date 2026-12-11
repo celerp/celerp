@@ -44,7 +44,7 @@ from celerp.models.projections import Projection
 from celerp.models.share import DocShareToken, is_active as share_is_active
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
-from celerp.services.money import document_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import document_line_amount, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.permissions import require_permission
 from celerp.services.outbound_url import validate_public_base_url
 from celerp.output.doc_print import (
@@ -145,7 +145,7 @@ async def _read_body_capped(request: Request, limit: int) -> bytes:
 
 def _num(v) -> float:
     try:
-        f = float(v)
+        f = to_float(v)
     except (TypeError, ValueError):
         return 0.0
     if not math.isfinite(f):
@@ -292,7 +292,8 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     lines: list[dict] = []
     for raw in public.get("line_items") or []:
         line: dict = {k: v for k, v in raw.items() if k in _LINE_STR_FIELDS or k in _LINE_NUM_FIELDS}
-        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0))
+        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0),
+                                             what="received.th_line_total")
         taxes = _sanitize_taxes(raw.get("taxes"))
         if taxes:
             line["taxes"] = [t.model_dump() for t in taxes]
