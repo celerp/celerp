@@ -360,7 +360,14 @@ def _older_proposals():
 # - connect-store#4: a store's first sync preview reads the store, which is given a few products
 #   and orders through the seams tests/test_first_sync_preview_receipt.py uses.
 # - review-proposals#3 and #4: a change that can be tried again, and proposals past the first page.
+# - modules#1 to #3: the marketplace answers and lists nothing newer than what is installed, so
+#   the installed table carries no note that the catalog could not be reached.
+def _catalog_answers():
+    return patch("ui.marketplace_catalog.fetch_catalog", AsyncMock(return_value=([], False)))
+
+
 _STEP_STATE = {
+    **{f"core.modules#{n}": _catalog_answers for n in (1, 2, 3)},
     "core.imports#5": lambda: patch("celerp.importers.sample.SAMPLE_ARTIFACT", _sage50_set()),
     "connectors.connect-store#4": _store_reads,
     "ai.review-proposals#3": _answer_never_came,
@@ -579,7 +586,7 @@ async def seed_documents(client: httpx.AsyncClient, auth: dict, contacts: list[d
     # that the opening balances hold.
     vendor = next(c for c in contacts if c.get("contact_type") in ("vendor", "both"))
     goods = {"item_id": lines[0]["entity_id"], "sku": lines[0]["sku"], "name": lines[0]["name"]}
-    for doc_type, contact, number, line in (("invoice", customer, "OLD-INV-118", {"name": "Office supplies"}),
+    for doc_type, contact, number, sold in (("invoice", customer, "OLD-INV-118", {"name": "Office supplies"}),
                                             ("bill", vendor, "OLD-BILL-207", goods)):
         await _ok(await client.post("/docs/import", headers=auth, json={
             "entity_id": f"doc:{number}", "event_type": "doc.created", "source": "csv",
@@ -587,7 +594,7 @@ async def seed_documents(client: httpx.AsyncClient, auth: dict, contacts: list[d
                 "doc_type": doc_type, "ref_id": number, "contact_id": contact["id"], "currency": "USD",
                 "issue_date": f"{today.year - 1}-12-15", "status": "awaiting_payment",
                 "import_treatment": "opening_balances",
-                "line_items": [{**line, "quantity": 1, "unit_price": 400}],
+                "line_items": [{**sold, "quantity": 1, "unit_price": 400}],
                 "subtotal": 400, "total": 400, "amount_outstanding": 400}}))
 
 
@@ -1458,6 +1465,10 @@ _SAME_VISUAL = {
     frozenset({"core.help#2", "core.help#3"}): "the help index holds the search box and the guide list",
     frozenset({"core.modules#1", "core.modules#2", "core.modules#3"}):
         "the modules page holds the installed list, its toggles and its version column",
+    frozenset({"core.settings-tax-compliance#1", "core.settings-tax-compliance#3", "core.settings-tax-compliance#4"}):
+        "the tax compliance page holds the authority summary, the branch button, the checklist and what is coming up",
+    frozenset({"core.tax-returns#2", "core.tax-returns#4", "core.tax-returns#6"}):
+        "the prepared return holds its boxes and the Prepare, Mark filed and Export buttons",
     frozenset({"ai.usage-settings#3", "core.users#2"}): "the role matrix holds the assistant permission row",
     frozenset({"manufacturing.demand-planning#1", "manufacturing.make-from-recipe#2"}):
         "the demand planning board lists the open lines waiting to be made",

@@ -6,7 +6,7 @@
   "routes": ["/finance/company-details"],
   "permission": "manage_company_settings",
   "order": 5,
-  "checked": "174792f5c82acf9fd45b3e2b46861e0fc673801ed64b604173eb002885d8a363",
+  "checked": "2592b20a5857b5bebbb17bcdf4a353adcd4859a86d492b74c243403931ef059d",
   "steps": [
     {
       "text": "{title} holds your own company's contact record. {hint}",
@@ -18,7 +18,7 @@
       "text": "Fill in the name, {bill} and {ship}, email and phone; each change is saved as you go, and {files} keeps documents such as registration papers. {taxes} keeps the company's tax numbers, each from the date it applies.",
       "labels": {"bill": "page.billing_addresses", "ship": "page.shipping_addresses", "files": "label.files", "taxes": "contacts.tax_ids_title"},
       "image": "img/finance-company-details-2.webp",
-      "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{bill}", "{ship}", "{files}"]}
+      "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{bill}", "{ship}", "{taxes}"]}
     },
     {
       "text": "You can also ask the assistant to change the company's details. It shows each change as a card and makes it only when you confirm.",
