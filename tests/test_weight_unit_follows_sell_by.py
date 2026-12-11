@@ -202,3 +202,78 @@ async def test_stock_that_leaves_a_weight_sold_lot_takes_its_weight_with_it(clie
     await _sell(client, auth, item, 30, sell_by="gram")
     s = await _state(session, auth, item)
     assert s["quantity"] < 180 and _amounts(s)[2:] == (s["quantity"], "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_split_of_a_weight_sold_lot_gives_each_part_its_own_weight(client, session, auth):
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
+    row.state = {**row.state, "weight_unit": "carat"}
+    await session.flush()
+    r = await client.post(f"/items/{item}/split", headers=auth["headers"], json={
+        "children": [{"sku": f"WS-{uuid.uuid4().hex[:6]}", "quantity": 30}]})
+    assert r.status_code == 200, r.text
+    child = r.json()["children"][0]["id"]
+    session.expire_all()
+    assert _amounts(await _state(session, auth, child)) == (30, "gram", 30, "gram")
+    assert _amounts(await _state(session, auth, item)) == (170, "gram", 170, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_split_part_whose_weight_is_not_its_quantity_is_refused(client, session, auth):
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    before = await _state(session, auth, item)
+    for body in ({"children": [{"quantity": 30, "weight": 25}]},
+                 {"children": [{"quantity": 30}], "mother_weight": 160}):
+        r = await client.post(f"/items/{item}/split", headers=auth["headers"], json=body)
+        assert r.status_code == 422, r.text
+        session.expire_all()
+        assert await _state(session, auth, item) == before
+
+
+@pytest.mark.asyncio
+async def test_a_part_carved_off_a_weight_sold_lot_takes_its_weight_and_unit(client, session, auth):
+    from celerp_inventory.routes import split_off_child
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
+    # A lot an import left without a weight and with a stale weight unit.
+    row.state = {k: v for k, v in row.state.items() if k != "weight"} | {"weight_unit": "carat"}
+    await session.commit()
+    child, _sku = await split_off_child(session, company_id=auth["company_id"], user_id=auth["user_id"],
+                                        parent_proj=row, child_qty=30, action="ship")
+    await session.commit()
+    session.expire_all()
+    assert _amounts(await _state(session, auth, child)) == (30, "gram", 30, "gram")
+    assert _amounts(await _state(session, auth, item)) == (170, "gram", 170, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_merged_weight_sold_lot_weighs_its_resulting_quantity(client, session, auth):
+    a, b = await _gram_item(client, auth, 10), await _gram_item(client, auth, 20)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": b})
+    # One source an import left without a weight, the target with a stale weight unit.
+    row.state = {k: v for k, v in row.state.items() if k != "weight"}
+    target = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": a})
+    target.state = {**target.state, "weight_unit": "carat"}
+    await session.commit()
+    r = await merge_items(client, headers=auth["headers"], json={
+        "source_entity_ids": [a, b], "target_sku_from": a, "resulting_quantity": 25})
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert _amounts(await _state(session, auth, r.json()["id"])) == (25, "gram", 25, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_merge_quantity_finer_than_its_unit_is_refused(client, session, auth):
+    a, b = await _gram_item(client, auth, 10), await _gram_item(client, auth, 20)
+    session.expire_all()
+    before = [await _state(session, auth, x) for x in (a, b)]
+    r = await merge_items(client, headers=auth["headers"], json={
+        "source_entity_ids": [a, b], "target_sku_from": a, "resulting_quantity": 25.12345})
+    assert r.status_code == 422, r.text
+    session.expire_all()
+    assert [await _state(session, auth, x) for x in (a, b)] == before

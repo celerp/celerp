@@ -59,6 +59,7 @@ from .services import (
     import_items,
     lot_fields,
     import_preview_hash,
+    resolve_item_amounts,
     is_item_field_key,
     item_price_mutex_groups,
     normalize_sku,
@@ -2420,7 +2421,6 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
 
     # The quantity is held to the unit's precision, and an item sold by weight takes its
     # weight and weight unit from the quantity and the sell unit (resolve_item_amounts).
-    from celerp_inventory.services import resolve_item_amounts
     _sent = payload.model_dump(exclude_none=True)
     # A weight sent without a quantity is the quantity of an item sold by weight.
     if "quantity" not in payload.model_fields_set and "weight" in _sent:
@@ -2781,7 +2781,6 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
 
     # The sell unit and quantity this edit leaves the item with, resolved once from the stored
     # item and the fields sent; weight, weight_unit and pieces follow from them.
-    from celerp_inventory.services import resolve_item_amounts
     _stored = _proj.state or {}
     _unit_map = {u["name"]: u for u in await _get_company_units(session, company_id)}
     _amounts = resolve_item_amounts(
@@ -3208,7 +3207,7 @@ async def split_preview(
 
     # When sell_by is itself a weight unit, weight_unit may be unset on the item.
     # Default to the sell_by unit so the UI labels weights correctly.
-    parent_weight_unit = parent.state.get("weight_unit") or (parent_sell_by if is_weight_unit(parent_sell_by, unit_map) else "gram")
+    parent_weight_unit = parent_sell_by if is_weight_unit(parent_sell_by, unit_map) else (parent.state.get("weight_unit") or "gram")
     weight_unit_cfg = unit_map.get(parent_weight_unit) or {}
     weight_decimals = weight_unit_cfg.get("decimals", 2)
 
@@ -3313,15 +3312,10 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
 
     parent_weight: float | None = _read_float(parent.state, "weight")
     parent_is_weight_unit = is_weight_unit(parent_sell_by, unit_map)
-    # No weight was ever recorded (e.g. a CSV import that never synced it from
-    # quantity): fall back to qty, same as split_preview, so the mother-weight
-    # column the preview showed doesn't demand edit_inventory_amounts to confirm
-    # the exact value it already displayed. A genuinely stored weight (which may
-    # legitimately differ from qty) is never overridden.
-    parent_weight_is_derived = parent_weight is None and parent_is_weight_unit
-    if parent_weight_is_derived:
+    # Sold by weight, the lot's weight is its quantity in its sell unit, as split_preview shows it.
+    if parent_is_weight_unit:
         parent_weight = parent_qty
-    parent_weight_unit = parent.state.get("weight_unit") or (parent_sell_by if parent_is_weight_unit else "gram")
+    parent_weight_unit = parent_sell_by if parent_is_weight_unit else (parent.state.get("weight_unit") or "gram")
     weight_unit_cfg = unit_map.get(parent_weight_unit) or {}
     weight_decimals = weight_unit_cfg.get("decimals", 2)
 
@@ -3334,6 +3328,14 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         validate_quantity(child.quantity, decimals)
         if child.weight is not None and child.weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
+    # Sold by weight, each part's weight is its quantity (resolve_item_amounts refuses a part
+    # weight that disagrees); the remaining lot keeps the rest of both.
+    child_amounts = [
+        resolve_item_amounts({}, {"sell_by": parent_sell_by, "quantity": c.quantity,
+                                  **({"weight": c.weight} if c.weight is not None else {})}, unit_map)
+        if parent_is_weight_unit else {}
+        for c in children
+    ]
 
     # Validate total <= parent qty (100% consumption allowed - parent will be archived)
     total_child_qty = sum(c.quantity for c in children)
@@ -3449,6 +3451,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             child_data.pop("catalog_item_id", None)
         if child.weight is not None:
             child_data["weight"] = child.weight
+        child_data.update(child_amounts[i])
         await emit_event(
             session,
             company_id=company_id,
@@ -3564,6 +3567,10 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     # negative override was rejected above, never silently zeroed).
     derived_parent_qty = max(derived_parent_qty, 0.0)
     new_parent_qty = payload.mother_qty if payload.mother_qty is not None else derived_parent_qty
+    mother_amounts = resolve_item_amounts(parent.state, {
+        "quantity": new_parent_qty,
+        **({"weight": round(payload.mother_weight, weight_decimals)} if payload.mother_weight is not None else {}),
+    }, unit_map) if parent_is_weight_unit else {}
     # The mother keeps what the last carve left her at the derived remainder.
     mother: dict = {"new_qty": derived_parent_qty, "landed_costs": remaining["landed_costs"]}
     if remaining["cost_base"] is not None:
@@ -3604,7 +3611,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             clear_mother_pieces = True
 
     computed_mother_weight: float | None = None
-    if payload.mother_weight is not None:
+    if parent_is_weight_unit:
+        computed_mother_weight = mother_amounts["weight"]
+    elif payload.mother_weight is not None:
         # User explicitly re-weighed the mother parcel — use that value directly.
         computed_mother_weight = round(payload.mother_weight, weight_decimals)
     elif parent_weight is not None:
@@ -3614,6 +3623,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         fields_changed: dict[str, dict] = {}
         if computed_mother_weight is not None:
             fields_changed["weight"] = {"old": parent.state.get("weight"), "new": computed_mother_weight}
+        if mother_amounts.get("weight_unit", parent.state.get("weight_unit")) != parent.state.get("weight_unit"):
+            fields_changed["weight_unit"] = {"old": parent.state.get("weight_unit"), "new": mother_amounts["weight_unit"]}
         if computed_mother_pieces is not None or clear_mother_pieces:
             new_attrs = dict(parent_attrs)
             if clear_mother_pieces:
@@ -3771,8 +3782,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     stored_weight = _read_float(parent.state, "weight")
     stored_pieces = _read_pieces(parent.state)
     # The quantity of a lot sold by a measure is that measure, so a stored figure that has
-    # drifted from it (an import, an older receipt) is carved from the quantity instead.
-    parent_weight = parent_qty if weight_type and stored_weight is not None else stored_weight
+    # drifted from it, or is missing (an import, an older receipt), is carved from the quantity.
+    parent_weight = parent_qty if weight_type else stored_weight
     parent_pieces = parent_qty if pieces_type and stored_pieces is not None else stored_pieces
     if sell_by in unit_map and exceeds_precision(child_qty, int(unit_map[sell_by].get("decimals") or 0)):
         raise Refused("inventory.split_too_precise", qty=f"{child_qty:g}", unit=sell_by)
@@ -3799,6 +3810,13 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
                 raise Refused("inventory.split_weight_exceeds_lot",
                                     weight=f"{child_weight:g}", lot_weight=f"{parent_weight:g}")
         fields_changed["weight"] = {"old": parent.state.get("weight"), "new": weight_after}
+    # Sold by weight, the mother and the part each weigh their quantity in the sell unit.
+    child_amounts: dict = {}
+    if weight_type:
+        child_amounts = resolve_item_amounts({}, {"sell_by": sell_by, "quantity": child_qty}, unit_map)
+        mother_unit = resolve_item_amounts(parent.state, {"quantity": weight_after}, unit_map)["weight_unit"]
+        if mother_unit != parent.state.get("weight_unit"):
+            fields_changed["weight_unit"] = {"old": parent.state.get("weight_unit"), "new": mother_unit}
     pieces_after: int | None = None
     if parent_pieces is not None:
         if ch_pieces is not None:
@@ -3865,6 +3883,7 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         child_data.pop("catalog_item_id", None)
     if child_weight is not None:
         child_data["weight"] = child_weight
+    child_data.update(child_amounts)
     await emit_event(session, company_id=company_id, entity_id=child_eid, entity_type="item",
                      event_type="item.created", data=child_data, actor_id=user_id,
                      location_id=_parse_uuid(parent.state.get("location_id")), source="fulfill_split",
@@ -4601,11 +4620,15 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     # Apply user overrides.
     resulting_qty = payload.resulting_quantity if payload.resulting_quantity is not None else total_qty
     # Truncate float-summation noise to the sell unit's precision (e.g. 0.1 + 0.2 -> 0.3, not
-    # 0.30000000000000004). All sources share one sell_by (validated above).
+    # 0.30000000000000004). All sources share one sell_by (validated above). A quantity typed
+    # finer than the unit allows is refused, never rounded.
     _common_sell_by = next(iter(sell_units), "") or str(target_proj.state.get("sell_by") or "")
-    _qty_dp = {u["name"]: u for u in await _get_company_units(session, company_id)}.get(_common_sell_by, {}).get("decimals")
+    _qty_dp = _merge_unit_map.get(_common_sell_by, {}).get("decimals")
     if _qty_dp is not None:
-        resulting_qty = round(float(resulting_qty), _qty_dp)
+        if payload.resulting_quantity is None:
+            resulting_qty = round(float(resulting_qty), _qty_dp)
+        else:
+            validate_quantity(float(resulting_qty), _qty_dp)
     # A hand-set resulting_quantity that diverges from the natural summed total is a
     # gated amount edit (edit_inventory_amounts); a natural merge (no override, or an
     # override equal to the total) stays on edit_inventory.
@@ -4688,6 +4711,10 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     weight_unit = target_state.get("weight_unit")
     if weight_unit:
         create_data["weight_unit"] = weight_unit
+    # Sold by weight, the merged lot weighs its quantity in its sell unit.
+    if is_weight_unit(create_data["sell_by"], _merge_unit_map):
+        create_data.update(resolve_item_amounts(
+            {}, {"sell_by": create_data["sell_by"], "quantity": resulting_qty}, _merge_unit_map))
 
     # The merged lot's value is its sources' (merged_cost_total), its landed cost their pools
     # summed per bill and kind, and its goods cost the rest of the value: known only when every
