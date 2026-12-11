@@ -7986,7 +7986,7 @@ def _header_actions(items: list, primary_fallback=None) -> list:
 
 
 def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: dict | None = None,
-                       price_list_name: str | None = None) -> FT | str:
+                       price_list_name: str | None = None, locations: list | None = None) -> FT | str:
     """The bordered strip of a document's key facts, the key amount last and bold. ``cell``
     renders a field as the page does (click to edit where the page allows it), and an empty
     fact reads Not set."""
@@ -8010,8 +8010,10 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         return out
 
     ref = edit("reference", doc.get("reference"))
-    # A vendor's document carries the vendor's reference, never "Customer reference".
-    ref_label = t("label.reference") if doc_type in ("bill", "consignment_in") else t("doc.reference")
+    # A vendor's document carries the vendor's reference, never "Customer reference"; nor does a
+    # transfer, which has no customer.
+    ref_label = (t("label.reference") if doc_type in ("bill", "consignment_in") or doc.get("list_type") == "transfer"
+                 else t("doc.reference"))
     issue = edit("issue_date", doc.get("issue_date") or doc.get("date"))
     due = edit("due_date", doc.get("due_date"))
     total = money(doc_value(doc, "total"))
@@ -8037,6 +8039,13 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         facts = [fact(t("label.reference"), ref), fact(t("doc.order_date"), issue),
                  fact(t("doc.expected_date"), due), fact(t("doc.currency"), currency),
                  fact(t("th.total"), total, key=True)]
+    elif doc_type == "list" and doc.get("list_type") == "transfer":
+        # A transfer moves its items, each from where it is, to one location: no money, no party.
+        moved_to = next((l.get("name") for l in (locations or [])
+                         if l.get("id") and l.get("id") == doc.get("moved_to_location_id")), None)
+        facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue),
+                 fact(t("field.to_location_id"), moved_to),
+                 fact(t("th.items"), str(len(doc.get("line_items") or [])), key=True)]
     else:
         return ""
     return Div(*facts, cls="doc-summary-strip")
@@ -12000,7 +12009,8 @@ async function celerpCsvImport(input, entityId) {
                               href="#doc-payments", cls="btn btn--primary")
 
     _strip = _doc_summary_strip(doc, currency, _cell, outstanding_value, original,
-                                doc.get("price_list") or (DEFAULT_PRICE_LIST_NAME if is_list and list_type == "quotation" else None))
+                                doc.get("price_list") or (DEFAULT_PRICE_LIST_NAME if is_list and list_type == "quotation" else None),
+                                locations)
     return Div(
         list_type_selector,
         Div(

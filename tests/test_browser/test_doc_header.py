@@ -72,3 +72,28 @@ def test_header_and_strip(page, ui_server, api, doc_type, state):
     assert facts.count() == _FACTS[doc_type]
     assert "doc-summary-fact--key" in facts.nth(facts.count() - 1).get_attribute("class")
     assert "--" not in [facts.nth(i).locator(".meta-value").inner_text().strip() for i in range(facts.count())]
+
+
+@pytest.mark.parametrize("state", ["draft", "issued"])
+def test_a_transfer_has_the_strip_too(page, ui_server, api, state):
+    """INV-016: a transfer shows the same strip (reference, issue date, to location, items last
+    and key), and no fact shows twice with the meta bar under it."""
+    line = {"name": "A", "quantity": 1, "sku": f"T-{uuid.uuid4().hex[:6]}"}
+    r = api.post("/lists", json={"list_type": "transfer", "status": "draft", "line_items": [line]})
+    assert r.status_code in {200, 201}, r.text
+    list_id = r.json()["id"]
+    if state == "issued":
+        r = api.post(f"/lists/{list_id}/finalize", json={})
+        assert r.status_code in {200, 201}, r.text
+    page.goto(f"{ui_server}/lists/{list_id}", wait_until="domcontentloaded")
+    page.locator("h1.page-title").wait_for(timeout=10000)
+    strip = page.locator(".doc-summary-strip")
+    assert strip.count() == 1
+    facts = strip.locator(".doc-summary-fact")
+    assert facts.count() == 4
+    assert "doc-summary-fact--key" in facts.nth(3).get_attribute("class")
+    assert facts.nth(3).locator(".meta-value").inner_text().strip() == "1"
+    assert "--" not in [facts.nth(i).locator(".meta-value").inner_text().strip() for i in range(4)]
+    labels = page.locator(".doc-summary-strip .meta-label, .doc-meta-bar .meta-label").all_inner_texts()
+    norm = [l.strip().rstrip(":").lower() for l in labels]
+    assert len(norm) == len(set(norm)), norm
