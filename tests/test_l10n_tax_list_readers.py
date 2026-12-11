@@ -5,6 +5,7 @@ carries the pack's reverse charge wording, the tax rows list only what the docum
 the EN 16931 file states the reverse charge category."""
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 import pytest
@@ -77,6 +78,10 @@ def test_the_editor_adds_to_its_live_total_only_what_a_document_tax_charges():
     line_rows, stored_rows = (to_xml(part) for part in _doc_tax_rows(
         {**_doc([VAT], [RC], tax=10.0), "status": "draft"}, "EUR", True))
     assert "VAT 10" in line_rows
-    assert "ISP 21" in stored_rows and 'data-amount="0.0"' in stored_rows and 'data-amount="21.0"' not in stored_rows
+    def added(rows: str) -> list[Decimal]:
+        """The amounts the page adds to its live total, one per stored row."""
+        return [Decimal(amount) for amount in re.findall(r'data-amount="([^"]*)"', rows)]
+
+    assert "ISP 21" in stored_rows and added(stored_rows) == [Decimal(0)]
     charged_rows = to_xml(_doc_tax_rows({**_doc([], [VAT], tax=10.0), "status": "draft"}, "EUR", True)[1])
-    assert "VAT 10" in charged_rows and 'data-amount="10.0"' in charged_rows
+    assert "VAT 10" in charged_rows and added(charged_rows) == [Decimal(10)]

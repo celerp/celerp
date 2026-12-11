@@ -244,7 +244,9 @@ def from_document(doc: dict) -> Invoice:
     self_assessed = [tx for tx in tax_entries(doc.get("doc_taxes")) if not charged(tx)]
     gross = [money(document_line_amount(li, currency) or 0) for li in items]
     discount = money(doc.get("discount_amount"))
-    shares = allocate_pro_rata(discount, gross, currency) if discount > 0 and any(gross) else [ZERO] * len(items)
+    # A line that takes money off (a received rounding amount below zero) carries none of the discount.
+    carrying = [max(amount, ZERO) for amount in gross]
+    shares = allocate_pro_rata(discount, carrying, currency) if discount > 0 and any(carrying) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
