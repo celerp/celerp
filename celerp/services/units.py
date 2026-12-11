@@ -169,10 +169,11 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
     label: the item or line the quantity is for, named in the message when given.
     """
     if exceeds_precision(qty, decimals):
-        rule = f"{qty:g} is more precise than this unit allows (at most {decimals} decimal places)."
-        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=f"{qty:g}", decimals=decimals)
+        typed = f"{to_decimal(qty).normalize():f}"  # every digit given, never cut to 6 figures
+        rule = f"{typed} is more precise than this unit allows (at most {decimals} decimal places)."
+        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=typed, decimals=decimals)
                   if label else
-                  refusal("quantity.precision_plain", rule, qty=f"{qty:g}", decimals=decimals))
+                  refusal("quantity.precision_plain", rule, qty=typed, decimals=decimals))
         raise HTTPException(status_code=422, detail=detail)
 
 
