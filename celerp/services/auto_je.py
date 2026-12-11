@@ -1580,11 +1580,15 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
             parts = [_origin_line(settings, ap, R.PAYABLE, debit=back["debit"])]
         elif held and len(roles) == 1 and code == await resolve(session, company_id, roles[0]):
             # A line booked for a role (tax, expense, an asset) goes back off the accounts the
-            # bill holds that role on, never where the role maps to now.
+            # bill holds that role on, never where the role maps to now: a line the bill credited
+            # (withheld tax payable, self-assessed output tax) off the accounts it credited.
             role = AccountRole(roles[0])
-            parts = [_origin_line(settings, code, role, credit=to_stored_float(part))
-                     for code, part in split_on_weights(await booked_role_weights(session, company_id, held, role),
-                                                        back["credit"], base_currency)]
+            credited = bool(to_decimal(back["debit"]))
+            side = "debit" if credited else "credit"
+            parts = [_origin_line(settings, code, role, **{side: to_stored_float(part)})
+                     for code, part in split_on_weights(
+                         await booked_role_weights(session, company_id, held, role, credit=credited),
+                         back[side], base_currency)]
         else:
             parts = [back]
         entries += parts
@@ -3221,7 +3225,7 @@ class BillOwed:
     def kept(self, charged: _Dec) -> _Dec:
         """The tax withheld on ``charged`` of the bill's total, in its own currency: the same
         share of what the bill withheld. The bill owes the rest of ``charged``."""
-        return round_money(charged * self.withheld / self.total, self.currency) if self.withheld else _Dec(0)
+        return booked_shares([Booked(self.withheld, self.total)], [charged], self.currency)[0] if self.withheld else _Dec(0)
 
 
 @dataclass(frozen=True)
