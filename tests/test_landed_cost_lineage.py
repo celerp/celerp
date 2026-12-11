@@ -180,6 +180,7 @@ _SPREADERS = {
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
     (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
     (_DOCS, "sent_back"): "a bill's landed cost over its own units sent back",
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"): "a WooCommerce order line's total over the lots it is drawn from",
     (_INV, "carve_cost"): "a lot's cost over a part and the rest, or what it carries beyond its units with their own booked cost over the other units of the part, cumulatively",
     (_INV, "kept"): "carve_cost's share of one amount",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",

@@ -623,6 +623,54 @@ async def test_woocommerce_processing_order_reserves_across_lots(use_test_sessio
 
 
 @pytest.mark.asyncio
+async def test_woocommerce_line_over_lots_is_shared_by_the_one_allocation(use_test_session):
+    """A line drawn from several lots shares its total by the books' one allocation: 1.00 over
+    three single pieces is 0.34 / 0.33 / 0.33, never a unit price rounded per lot with the
+    remainder on the last."""
+    from datetime import datetime, timezone
+
+    from celerp.models.projections import Projection
+    from celerp.services.money import allocate_pro_rata, to_decimal
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "WooLotShares")
+    now = datetime.now(timezone.utc)
+    _, root_id = await upsert_external_product(
+        str(cid), platform="woocommerce", product_id="511", variation_id=None, sku="SHARE-SKU",
+        name="Share Product", seed_quantity=False, link_fields={"manage_stock": True},
+    )
+    for suffix in "abc":
+        session.add(Projection(
+            company_id=cid, entity_id=f"item:share-{suffix}", entity_type="item",
+            version=1, created_at=now, updated_at=now,
+            state={
+                "sku": "SHARE-SKU", "name": "Share Product", "quantity": 1,
+                "status": "available", "sell_by": "piece", "lot": True,
+                "parent_item_id": root_id, "allow_splitting": True,
+            },
+        ))
+    await session.commit()
+    order = {
+        "id": 992, "number": "992", "status": "processing", "currency": "USD",
+        "total": "1.00", "total_tax": "0",
+        "line_items": [{
+            "product_id": 511, "variation_id": 0, "sku": "SHARE-SKU", "name": "Share Product",
+            "quantity": 3, "total": "1.00", "total_tax": "0",
+        }],
+        "shipping_lines": [], "fee_lines": [],
+    }
+
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    doc = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_id == "doc:woocommerce:order:992",
+    ))).scalar_one()
+    lines = doc.state["line_items"]
+    assert [line["quantity"] for line in lines] == [1, 1, 1]
+    assert [to_decimal(line["line_total"]) for line in lines] == allocate_pro_rata("1.00", [1, 1, 1], "USD")
+
+
+@pytest.mark.asyncio
 async def test_woocommerce_same_sku_keeps_the_live_external_link(use_test_session):
     cid = await _seed_company(use_test_session, "WooIdentity")
     from celerp_inventory.services import upsert_external_product

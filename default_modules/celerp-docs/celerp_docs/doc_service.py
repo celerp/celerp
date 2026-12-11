@@ -835,7 +835,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     from celerp.models.company import Company
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
-    from celerp.services.money import books_currency, to_decimal, to_stored_float
+    from celerp.services.money import allocate_pro_rata, books_currency, to_decimal, to_stored_float
     from celerp.services.pick import consolidate_sales_lots, plan_lot_draws, resolve_pick_method
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
@@ -1193,25 +1193,15 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             f"{available_qty:g} is sellable"
                         )
 
-                    remaining_total = line_total
-                    for index, (lot, take_qty, _is_full) in enumerate(draws):
-                        is_last = index == len(draws) - 1
-                        draw_total = (
-                            remaining_total
-                            if is_last
-                            else _amt(unit_price * float(take_qty), currency)
-                        )
-                        remaining_total = _amt(
-                            to_decimal(remaining_total) - to_decimal(draw_total),
-                            currency,
-                        )
+                    draw_totals = allocate_pro_rata(line_total, [take_qty for _lot, take_qty, _is_full in draws], currency)
+                    for (lot, take_qty, _is_full), draw_total in zip(draws, draw_totals):
                         line_items.append({
                             "item_id": lot.get("entity_id") or lot.get("id"),
                             "sku": sku,
                             "name": line_name,
                             "quantity": float(take_qty),
                             "unit_price": unit_price,
-                            "line_total": draw_total,
+                            "line_total": to_stored_float(draw_total),
                             "sell_by": lot.get("sell_by") or anchor_state.get("sell_by"),
                         })
 
@@ -1607,5 +1597,5 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
         return await _emit_doc(
             session, company_id, data, idem_key,
             external_identity=("xero_invoice_id", str(invoice["InvoiceID"])), operation=operation,
-            origin="accounting_system", platform="xero", refunded=_f(invoice.get("AmountCredited")) or None,
+            origin="accounting_system", platform="xero", refunded=to_float(invoice.get("AmountCredited"), tolerant=True) or None,
         )

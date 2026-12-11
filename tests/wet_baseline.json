@@ -174,14 +174,6 @@
   },
   {
    "members": [
-    "ui/routes/contacts.py::setup_routes.contact_address_create",
-    "ui/routes/contacts.py::setup_routes.contact_address_update"
-   ],
-   "keep": "ui/routes/contacts.py::setup_routes.contact_address_create",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
     "ui/routes/contacts.py::setup_routes.contact_download_file",
     "ui/routes/inventory.py::setup_routes.item_download_file"
    ],
@@ -376,24 +368,6 @@
   },
   {
    "members": [
-    "ui/routes/settings.py::_register_tax_crud",
-    "ui/routes/settings.py::_register_tc_crud",
-    "ui/routes/settings.py::_register_terms_crud"
-   ],
-   "keep": "ui/routes/settings.py::_register_tc_crud",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
-    "ui/routes/settings.py::_register_tax_crud._make_new.create_tax",
-    "ui/routes/settings.py::_register_tc_crud._make_new.create_tc",
-    "ui/routes/settings.py::_register_terms_crud._make_new.create_term"
-   ],
-   "keep": "ui/routes/settings.py::_register_tc_crud._make_new.create_tc",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
     "ui/routes/settings.py::setup_routes.backup_export",
     "ui/routes/settings.py::setup_routes.backup_export_cloud"
    ],
@@ -484,7 +458,6 @@
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_lot_costs": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/doc_money.py::drawn_line_money": "initial inventory",
-    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce": "initial inventory",
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/engine.py::_restated": "initial inventory",
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::value_waste": "initial inventory"
    }
@@ -521,5 +494,8 @@
    }
   }
  },
- "exemptions": {}
+ "exemptions": {
+  "celerp/compliance/returns.py::_adjustments": "celerp/compliance/returns.py::_adjustments is validation or rescale arithmetic, not a money split",
+  "celerp/exchange/en16931.py::check": "celerp/exchange/en16931.py::check is validation or rescale arithmetic, not a money split"
+ }
 }
