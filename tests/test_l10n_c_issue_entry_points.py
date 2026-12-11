@@ -1,6 +1,7 @@
 """A document of a governed type is issued only through the check before issuing: every other
 entry point that could leave one issued is refused and the document stays as it was, a shop order
-is issued through that check, and an invoice an accounting system issued waits as a draft."""
+is issued through that check, and an invoice an accounting system issued keeps its number and
+date and is never issued a second time."""
 
 from __future__ import annotations
 
@@ -40,11 +41,12 @@ REFUSED = {"send_a_draft": _send_a_draft, "import_as_issued": _import_as_issued}
 SHOPIFY_ORDER = {"id": 9001, "name": "#9001", "financial_status": "pending", "currency": "USD",
                  "total_price": "100.00", "line_items": [{"title": "Service", "quantity": 1, "price": "100.00"}]}
 QUICKBOOKS_INVOICE = {
-    "Id": "qb-9001", "DocNumber": "QB-9001", "TotalAmt": 100, "Balance": 100, "CurrencyRef": {"value": "USD"},
+    "Id": "qb-9001", "DocNumber": "QB-9001", "TxnDate": "2026-09-10", "TotalAmt": 100, "Balance": 100, "CurrencyRef": {"value": "USD"},
     "Line": [{"DetailType": "SalesItemLineDetail", "Amount": 100, "Description": "Service",
               "SalesItemLineDetail": {"Qty": 1, "UnitPrice": 100}}]}
 XERO_INVOICE = {
     "InvoiceID": "xero-9001", "Type": "ACCREC", "InvoiceNumber": "XR-9001", "Status": "AUTHORISED",
+    "DateString": "2026-09-10T00:00:00",
     "Total": 100, "AmountDue": 100, "CurrencyCode": "USD", "Contact": {"ContactID": "c-1"},
     "LineItems": [{"Description": "Service", "Quantity": 1.0, "UnitAmount": 100.0, "LineAmount": 100.0}]}
 
@@ -282,42 +284,52 @@ async def test_shop_order_whose_issue_is_refused_waits_as_a_draft_with_the_reaso
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
 @pytest.mark.parametrize("platform, record, ref", [
     ("quickbooks", QUICKBOOKS_INVOICE, "QB-9001"), ("xero", XERO_INVOICE, "XR-9001")])
-async def test_accounting_system_invoice_in_a_governed_company_waits_for_issue(
-        real_client, real_engine, monkeypatch, platform, record, ref):
-    """An invoice QuickBooks or Xero already issued is never issued by the sync: it arrives as a
-    draft, nothing is opened for the authority, and every run lists it as waiting for Issue until
-    a person issues it, also a run that did not fetch it again."""
+async def test_invoice_issued_in_an_accounting_system_is_never_issued_again(
+        real_client, real_engine, monkeypatch, platform, record, ref, way):
+    """An invoice QuickBooks or Xero already issued arrives with its own number and date and is
+    held, with nothing opened for the authority, until a person says where it stands: recorded
+    as already reported (nothing is sent) or reported now. Either way it keeps its number and
+    date; Issue, which would number and date it anew, is refused."""
     auth = await _governed_company(real_client, real_engine)
     result = await _sync_orders(monkeypatch, auth, platform, [record])
     [invoice] = await _docs(real_engine, auth)
-    assert (invoice["status"], invoice["ref_id"]) == ("draft", ref) and not invoice.get("legal_facts"), invoice
+    assert (invoice["status"], invoice["ref_id"], invoice.get("issue_date"), invoice.get("issued_in")) == (
+        "draft", ref, "2026-09-10", platform) and not invoice.get("legal_facts"), invoice
     assert result.errors is None and result.created == 1, result
     assert await _operations(real_engine, auth) == 0
     [waiting] = result.attention
     assert (waiting["label"], waiting["doc_id"]) == (ref, invoice["entity_id"])
-    assert waiting["reason"]["message_key"] == "connectors.attention_awaits_issue", waiting
-
+    assert waiting["reason"]["message_key"] == "connectors.attention_issued_elsewhere", waiting
     again = await _sync_orders(monkeypatch, auth, platform, [])
     assert again.errors is None and again.attention == [waiting], again
 
-    r = await post(real_client, auth, f"/docs/{invoice['entity_id']}/finalize")
+    url = f"/docs/{invoice['entity_id']}/finalize"
+    r = await post(real_client, auth, url)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued_elsewhere", r.text
+    assert await _docs(real_engine, auth) == [invoice] and await _operations(real_engine, auth) == 0
+
+    r = await post(real_client, auth, url, {"provenance": way, "authority_reference": "AUTH-77"})
     assert r.status_code == 200, r.text
-    # The record came without a date: the invoice is issued on its tax point, which the issue
-    # it froze for the authority states.
-    [sent] = await _docs(real_engine, auth)
-    assert not invoice.get("issue_date"), invoice
-    day = sent.get("issue_date") or sent["statutory_issue"]["issue_date"]
-    assert dt.date.fromisoformat(day) and len(day) == 10, sent
-    issued = await _sync_orders(monkeypatch, auth, platform, [])
-    assert issued.attention == [], issued
-    assert _unchecked(await _docs(real_engine, auth)) == []
-    # Once the authority accepts it, the issued document itself states that day.
-    from celerp.compliance.scheduler import send_due
-    await send_due(dt.datetime.now(dt.timezone.utc))
+    if way == "report":
+        # Sent to the authority as the invoice it is, then posted once the authority accepts.
+        assert await _operations(real_engine, auth) == 1 and r.json().get("issuing"), r.text
+        from celerp.compliance.scheduler import send_due
+        await send_due(dt.datetime.now(dt.timezone.utc))
     [final] = await _docs(real_engine, auth)
-    assert (final["status"] != "draft", final.get("issue_date")) == (True, day), final
+    assert (final["status"] != "draft", final["ref_id"], final["issue_date"], final["legal_facts"]["number"]) == (
+        True, ref, "2026-09-10", ref), final
+    if way == "reported":
+        assert await _operations(real_engine, auth) == 0
+        assert (final["legal_facts"]["reported_in"], final["legal_facts"]["authority"]) == (
+            platform, {"reference": "AUTH-77"}), final
+    else:
+        assert "reported_in" not in final["legal_facts"], final
+    issued = await _sync_orders(monkeypatch, auth, platform, [record])
+    assert issued.errors is None and issued.attention == [], issued
+    assert _unchecked(await _docs(real_engine, auth)) == []
 
 
 @pytest.mark.asyncio

@@ -2102,9 +2102,11 @@ async def patch_doc_sequence(token: str, doc_type: str, data: dict) -> dict:
         return _raise(await c.patch(f"/docs/sequences/{doc_type}", json=data)).json()
 
 
-async def finalize_doc(token: str, entity_id: str) -> dict:
+async def finalize_doc(token: str, entity_id: str, issued_elsewhere: dict | None = None) -> dict:
+    """``issued_elsewhere``: where an invoice an accounting system issued stands with the tax
+    authority (provenance, authority_reference)."""
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/docs/{entity_id}/finalize")).json()
+        return _raise(await c.post(f"/docs/{entity_id}/finalize", json=issued_elsewhere)).json()
 
 
 async def send_doc(token: str, entity_id: str, data: dict | None = None) -> dict:

@@ -276,7 +276,7 @@ def _require_iso_dates(values, new=lambda v: v):
 # its issue and the tax authority's answers. Every external writer refuses them by name:
 # create and import through _doc_state_payload, an edit through _refuse_protected_fields.
 SERVER_ONLY_FIELDS = frozenset({STATED_TAXES_FIELD, "legal_facts", "statutory_issue", "void_numbers",
-                                "statutory_message"})
+                                "statutory_message", "issued_in"})
 
 
 def _server_only_refusal(data) -> dict | None:
@@ -3116,6 +3116,18 @@ def _named_as(ref):
         raise FundChoiceNeeded(str(ref or ""), refused.detail["params"]["source"], refused.fix["lines"]) from None
 
 
+class IssuedElsewhere(BaseModel):
+    """Where an invoice an accounting system issued stands with the tax authority."""
+
+    provenance: Literal["reported", "report"] | None = Field(
+        default=None,
+        description="reported: the tax authority already has the invoice, so nothing is sent. "
+                    "report: send it to the tax authority now, under its own number and date.")
+    authority_reference: str | None = Field(
+        default=None, max_length=200,
+        description="The tax authority's reference for the invoice, when it was already reported.")
+
+
 async def finalize_document(
     entity_id: str,
     company_id: str,
@@ -3123,8 +3135,15 @@ async def finalize_document(
     session: AsyncSession,
     *,
     commit: bool = True,
+    issued_elsewhere: IssuedElsewhere | None = None,
 ) -> dict:
-    """Finalize with caller-owned transaction support for domain integrations."""
+    """Finalize with caller-owned transaction support for domain integrations.
+
+    An invoice an accounting system issued (``issued_in``) that a tax authority obligation
+    governs is never issued anew: it keeps its number and date, and ``issued_elsewhere`` says
+    whether the authority has it (recorded with its legal facts, nothing sent) or is sent it
+    now. Without that answer it is refused."""
+    from celerp import connectors as _connectors
     from celerp.services import auto_je
 
     # Company before the doc row: finalizing may draw the next invoice or bill number, and an
@@ -3192,6 +3211,12 @@ async def finalize_document(
     # A governed issue (under a tax authority obligation) is held before a number is claimed by
     # every refusal it could meet, its own checks first and the posting's after.
     _day = document_day(_initial_doc_state.get("issue_date"), settings)
+    _issued_in = _initial_doc_state.get("issued_in") if governs(settings, doc_type, _day) else None
+    _provenance = issued_elsewhere.provenance if issued_elsewhere else None
+    if _issued_in and not (_provenance and _initial_doc_state.get("issue_date")):
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "compliance.issue_issued_elsewhere" if _initial_doc_state.get("issue_date")
+            else "compliance.issue_elsewhere_undated", platform=_connectors.get(_issued_in).display_name))
     if not _initial_doc_state.get("issue_date") and governs(settings, doc_type, _day):
         # A governed document stored without a date is issued on its tax point, and its file
         # and the document itself say so.
@@ -3209,7 +3234,8 @@ async def finalize_document(
     # On re-finalize (after revert-to-draft) the doc already holds its own number
     # and the original source_proforma_ref; reuse both so no counter slot is wasted
     # and the proforma link stays intact.
-    if draft_counter(doc_type, settings) != doc_type:
+    # One issued elsewhere keeps the number it was issued under.
+    if draft_counter(doc_type, settings) != doc_type and not _initial_doc_state.get("issued_in"):
         existing_ref = _initial_doc_state.get("ref_id", "")
         is_re_finalize = bool(_initial_doc_state.get("revert_count", 0))
         if is_re_finalize and existing_ref and not existing_ref.startswith("PF-"):
@@ -3247,7 +3273,13 @@ async def finalize_document(
             session, _company, _initial_doc_state, _contact, _day, finalize_data["document_language"],
             finalize_data.get("ref_id") or _initial_doc_state.get("ref_id") or "")
 
-    if facts := finalize_data.get("legal_facts"):
+    if _issued_in and _provenance == "reported":
+        # The accounting system reported it: the legal facts are kept with what the person
+        # states of the authority's answer, and nothing is sent.
+        reference = (issued_elsewhere.authority_reference or "").strip()
+        finalize_data["legal_facts"] |= {"reported_in": _issued_in,
+                                         **({"authority": {"reference": reference}} if reference else {})}
+    elif facts := finalize_data.get("legal_facts"):
         from celerp_docs.statutory import open_issue  # noqa: PLC0415 (statutory imports routes)
         if operation := await open_issue(session, _company, entity_id, _initial_doc_state, facts, finalize_data, series_key(
                 settings, doc_type, doc_branch(settings, _initial_doc_state)), _user_id):
@@ -3369,8 +3401,10 @@ async def finalize_doc(
     _: None = require_permission("finalize_documents"),
     user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    issued_elsewhere: IssuedElsewhere | None = None,
 ) -> dict:
-    return await finalize_document(entity_id, company_id, user, session, commit=True)
+    return await finalize_document(entity_id, company_id, user, session, commit=True,
+                                   issued_elsewhere=issued_elsewhere)
 
 
 async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, user,

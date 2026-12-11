@@ -133,12 +133,14 @@ async def _owner_actor(session, cid, shop: str):
 
 async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict | None = None) -> list[dict]:
     """The attention list of ``connector``'s orders sync: each invoice it imported that is a
-    draft nobody issued in a company under a tax authority obligation. ``refused`` holds,
-    by platform id, the refusal an issue tried in this run met."""
+    draft nobody issued in a company under a tax authority obligation, or one the accounting
+    system issued that nobody has yet recorded as reported or reported. ``refused`` holds, by
+    platform id, the refusal an issue tried in this run met."""
     import uuid
 
     from sqlalchemy import select
 
+    from celerp import connectors as _connectors
     from celerp.accounting_roles import catalog_refusal
     from celerp.compliance import obligation
     from celerp.db import SessionLocal
@@ -152,7 +154,8 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
         if company is None or obligation.named(company.settings or {}) is None:
             return []
         rows = (await session.execute(
-            select(Projection.entity_id, Projection.state["ref_id"].as_string()).where(
+            select(Projection.entity_id, Projection.state["ref_id"].as_string(),
+                   Projection.state["issued_in"].as_string()).where(
                 Projection.company_id == cid,
                 Projection.entity_type == "doc",
                 Projection.entity_id.startswith(prefix, autoescape=True),
@@ -163,9 +166,17 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
         )).all()
     return [{
         "id": entity_id[len(prefix):], "label": ref_id or entity_id[len(prefix):], "doc_id": entity_id,
-        "reason": (refused or {}).get(entity_id[len(prefix):])
-        or catalog_refusal("connectors.attention_awaits_issue"),
-    } for entity_id, ref_id in rows]
+        "reason": (refused or {}).get(entity_id[len(prefix):]) or (
+            catalog_refusal("connectors.attention_issued_elsewhere",
+                            platform=_connectors.get(issued_in).display_name)
+            if issued_in else catalog_refusal("connectors.attention_awaits_issue")),
+    } for entity_id, ref_id, issued_in in rows]
+
+
+def _issued_on(day: str) -> dict:
+    """The day an accounting system issued the invoice, as the document's own date; nothing
+    when the record states none."""
+    return {"issue_date": day} if day else {}
 
 
 def _as_ordered(state: dict) -> tuple:
@@ -426,11 +437,13 @@ async def _emit_doc(
                 source=issue or _connectors.get(platform).display_name)
         if key != "compliance.issue_unchecked":
             raise
-        # It would arrive issued without the check before issuing, so it arrives as a draft.
-        # An invoice an accounting system already issued stays one until a person presses
-        # Issue: issuing it here would report to the authority a second time an invoice
-        # that system may have reported. A shop order is a sale made now, so it is issued.
-        outcome = await connector_upsert(session, data={**data, "status": "draft"}, origin=origin, **upsert)
+        # It would arrive issued without the check before issuing, so it is held as a draft.
+        # A shop order is a sale made now, so it is issued. An invoice an accounting system
+        # already issued names that system (``issued_in``): it keeps its number and date, and
+        # whether the authority has it is a person's to say (finalize_document), since that
+        # system may have reported it.
+        held = {**data, "status": "draft"} if issue else {**data, "status": "draft", "issued_in": platform}
+        outcome = await connector_upsert(session, data=held, origin=origin, **upsert)
         if issue:
             from celerp_docs.routes import finalize_document
 
@@ -1474,6 +1487,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
 
     Mapping:
       Invoice.DocNumber               -> ref_id
+      Invoice.TxnDate                 -> issue_date
       Invoice.Balance (0)             -> closed, else open
       Invoice.Line[SalesItemLineDetail] -> line_items
       Invoice.TotalAmt                -> total
@@ -1508,6 +1522,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
         data = {
             "doc_type": "invoice",
             "ref_id": ref_id,
+            **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
             "status": status,
             "line_items": line_items,
             "total": total,
@@ -1540,6 +1555,12 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
     """
     from celerp.db import SessionLocal
 
+    def _xero_day(value) -> str:
+        from celerp.connectors.xero import _xero_when
+
+        when = _xero_when(value)
+        return when.date().isoformat() if when else ""
+
     idem_key = f"{SYNCED_INVOICE_KEYS['xero']}{invoice['InvoiceID']}"
 
     async with SessionLocal() as session:
@@ -1564,6 +1585,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
         data = {
             "doc_type": "invoice",
             "ref_id": ref_id,
+            **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
             "status": status,
             "line_items": line_items,
             "total": total,

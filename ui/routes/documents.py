@@ -3868,7 +3868,11 @@ def setup_routes(app):
             form = await request.form()
             op_key = submitted_operation_key(form)
             if action == "finalize":
-                answer = await api.finalize_doc(token, entity_id)
+                provenance = request.query_params.get("provenance")
+                answer = await api.finalize_doc(token, entity_id, {
+                    "provenance": provenance,
+                    "authority_reference": str(form.get("authority_reference", "")).strip() or None,
+                } if provenance else None)
                 # A lot another invoice names too: only one of them can ship it. Say so in a
                 # notice that stays on the document page until it is closed.
                 shared = (answer.get("shared_lots") or []) if isinstance(answer, dict) else []
@@ -8259,7 +8263,18 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         }
         finalize_label = _finalize_labels.get(doc_type, t("btn.finalize"))
         finalize_tip = _finalize_tips.get(doc_type, t("documents.finalize_tip_default"))
-        if _can_finalize and not suppress_doc_actions:
+        if _can_finalize and not suppress_doc_actions and doc.get("issued_in"):
+            # Issued in an accounting system already: never issued anew, so the two actions
+            # say where it stands with the tax authority.
+            action_btns_left.extend([
+                Form(Input(type="text", name="authority_reference", maxlength="200",
+                           placeholder=t("documents.authority_reference"), cls="form-input"),
+                     Button(t("documents.record_reported"), type="submit", cls="btn btn--primary"),
+                     **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=reported", form=True)),
+                Button(t("documents.report_issued"),
+                       **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=report"), cls="btn"),
+            ])
+        elif _can_finalize and not suppress_doc_actions:
             action_btns_left.append(
                 Button(finalize_label,
                        onclick=as_js(persist_then_post(f"/docs/{entity_id}/action/finalize")),
