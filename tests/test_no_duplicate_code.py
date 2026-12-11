@@ -1688,7 +1688,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::return_receipt_booked x2',
            'celerp/services/auto_je.py::reverse_return_charges',
            'celerp/services/auto_je.py::true_up_credit_note_rate',
-           'celerp/services/auto_je.py::void_landed_capitalisation x2',
+           'celerp/services/auto_je.py::void_landed_capitalisation x4',
            'celerp/services/journal_accounts.py::FundChangeAction.moves',
            'celerp/services/journal_accounts.py::FundChangeAction.record',
            'celerp/services/journal_accounts.py::_check_fund_lines x6',

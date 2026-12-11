@@ -2615,23 +2615,6 @@ def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Mappin
     return out
 
 
-def _carried_by_funds(entries: list[dict], held: Mapping[str | None, _Dec], funds: Mapping[int, str | None],
-                      currency: str, behind: Mapping[int, _Dec]) -> list[dict]:
-    """A balanced entry that moves value ``held`` by fund (_held_by_fund) carried by those
-    funds: each side shared over them as they hold it (_side_by_funds, ``behind`` the document
-    lines the entry is for, each with what it has of it), so each fund balances and gives up no more than its part. Nothing
-    held by any fund: the entry as it is."""
-    if not held:
-        return entries
-    out: list[dict] = []
-    for side in SIDES:
-        lines = [e for e in entries if e.get(side)]
-        if lines:
-            out += _side_by_funds(lines, [(fund, amount, behind) for fund, amount in split_on_weights(
-                held, money_total(e[side] for e in lines), currency)], funds, currency)
-    return out
-
-
 def _took_landed(index: int | None, lot: str | None = None) -> dict:
     """The marks on a line that carries landed cost: the bill line ``index`` whose goods took
     it and the ``lot`` its receipt put it on (None for either: no such mark)."""
@@ -3113,7 +3096,8 @@ async def create_for_supplier_return(
     each lot's part (``landed_lines``: the same by the line the goods came from and the lot
     their receipt put them on) on the funds that paid for it and for the lines that paid, as
     the capitalisation onto that lot booked them (_landed_cell), as far as that left so much
-    there (_landed_on_lots).
+    there (_landed_on_lots); the rest, which a release that named no lot put there on no
+    fund, on no fund.
     The bill still owes it. All are dated today in the company's timezone (entry_day).
 
     A bill in another currency owes in that currency, so accounts payable must follow what
@@ -3233,20 +3217,15 @@ async def create_for_supplier_return(
 
         entries = leaving(landed)
         if funds_enabled(settings):
-            on = await _landed_on_lots(session, company_id, doc_id, settings)
             cells = await _landed_on_lots(session, company_id, doc_id, settings, cell=_landed_cell)
             funds = await _posted_line_funds(session, company_id, doc_id)
             # Each lot's goods take their landed cost off stock on the funds that paid for it
             # and for the lines that paid, as the capitalisation that put it on that lot booked
-            # it (_landed_cell), by what each still holds there; what the lot's own record does
-            # not hold comes off what an earlier release capitalised without naming a lot, as
-            # it booked it. Where both hold less than the goods give up, the entry is carried
-            # by the funds as they hold it, each line by what its goods give up.
+            # it (_landed_cell), by what each still holds there. What the lot's own record does
+            # not hold was capitalised by a release that booked it on no fund and named no
+            # lot, so it comes off no fund: never off what another lot's record holds.
             weights: dict[str, dict[tuple[int | None, str], _Dec]] = {}
-            behind: dict[int, _Dec] = {}
             for of, by_account in landed_lines.items():
-                if of[0] is not None:
-                    behind[of[0] + 1] = money_total((behind.get(of[0] + 1, _Dec(0)), *by_account.values()))
                 for code, v in by_account.items():
                     weights.setdefault(code, {})[of] = v
             by_lot: dict[tuple[int | None, str], dict[str, _Dec]] = {}
@@ -3256,31 +3235,20 @@ async def create_for_supplier_return(
                     for of, part in split_on_weights(weights[code], v, currency) if v else []:
                         if part:
                             by_lot.setdefault(of, {})[code] = part
-            unnamed = {key: v for key, v in cells.items() if not key[0]}
             paid: dict[tuple[int | None, str], list[tuple[str | None, _Dec, dict[int, int]]]] = {}
             for of, part in by_lot.items():
                 own = {key: v for key, v in cells.items()
-                       if key[0] == of[1] and key[1] in (0, 0 if of[0] is None else of[0] + 1)}
+                       if key[0] == of[1] and key[1] in (0, 0 if of[0] is None else of[0] + 1) and v > 0}
                 need = money_total(part.values())
                 first = min(need, money_total(own.values()))
-                if need - first > money_total(unnamed.values()):
-                    paid = {}
-                    break
-                off_own, off_unnamed = (split_on_weights(own, first, currency),
-                                        split_on_weights(unnamed, need - first, currency))
-                unnamed = {**unnamed, **{key: unnamed[key] - share for key, share in off_unnamed}}
-                paid[of] = [(fund or None, share, dict.fromkeys(named, 0))
-                            for (_, _, fund, named), share in (*off_own, *off_unnamed) if share]
-            gives: dict[str | None, _Dec] = {}
-            for fund, share, _ in (p for parts in paid.values() for p in parts):
-                gives[fund] = money_total((gives.get(fund, _Dec(0)), share))
-            if paid and all(on.get(fund, _Dec(0)) >= amount for fund, amount in gives.items()):
+                paid[of] = [*((fund or None, share, dict.fromkeys(named, 0))
+                              for (_, _, fund, named), share in split_on_weights(own, first, currency) if share),
+                            *([(None, need - first, {})] if need > first else [])]
+            if paid:
                 entries = [{**line, **_took_landed(*of)}
                            for of, part in sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
                            for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
                            for line in _side_by_funds(lines, paid[of], funds, currency)]
-            else:
-                entries = _carried_by_funds(entries, on, funds, currency, behind)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,

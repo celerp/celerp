@@ -301,9 +301,10 @@ async def test_a_bill_going_back_to_its_order_puts_sent_back_shipping_back_for_t
     assert sorted(line for line in await _shipping_into_stock(session, auth, f, doc) if line[0] == "6970") == spent[2:]
 
 
-async def _booked_as_an_earlier_release_did(session, auth, doc: str, line: int) -> None:
-    """The shipping the goods of purchase line ``line`` (numbered from 1) took into stock,
-    left the way an earlier release booked it: naming who paid and not whose goods took it."""
+async def _booked_as_an_earlier_release_did(session, auth, doc: str) -> None:
+    """The shipping the purchase ``doc``'s goods have taken into stock so far, left the way
+    every release before this one booked it: on no fund, naming neither who paid nor whose
+    goods or which parcel took it."""
     from sqlalchemy import select
     from sqlalchemy.orm.attributes import flag_modified
 
@@ -314,19 +315,19 @@ async def _booked_as_an_earlier_release_did(session, auth, doc: str, line: int) 
         Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars().all()
     for row in rows:
         row.state = {**row.state, "entries": [
-            {k: v for k, v in e.items() if k != "goods_lines" or v != [line]} for e in row.state["entries"]]}
+            {k: v for k, v in e.items() if k not in ("fund_id", "source_lines", "goods_lines", "goods_lot")}
+            for e in row.state["entries"]]}
         flag_modified(row, "state")
     await session.commit()
 
 
 @pytest.mark.parametrize("returns", ["in one return", "one after the other"])
-async def test_goods_whose_shipping_an_earlier_release_booked_go_back_without_a_fund_giving_more_than_it_holds(
+async def test_goods_whose_shipping_an_earlier_release_booked_go_back_off_the_account_and_fund_it_stands_on(
         client, session, auth, returns):
-    """Two goods lines of 120, each on its own fund and stock account, shipping of 10: each
-    line's goods take the 5 their own fund paid. The second line's 5 stand in the books as an
-    earlier release left them, not naming whose goods took them. Both lines going back, in one
-    return or the second line's first, spend 5 of each fund and leave neither fund holding
-    shipping in stock, above or below nothing."""
+    """Two goods lines of 120, each on its own fund and stock account, shipping of 10. An
+    earlier release put 5 on each stock account on no fund. Both lines going back, in one
+    return or the second line's first, take each account's 5 off that account on no fund and
+    spend it on no fund: no fund is left holding shipping in stock, above or below nothing."""
     from test_receipt_accounting import _finalize, _receive
 
     f = await _setup(client, auth)
@@ -337,13 +338,81 @@ async def test_goods_whose_shipping_an_earlier_release_booked_go_back_without_a_
                                            for n, lot in enumerate(lots)))
     assert r.status_code == 200, r.text
     await _finalize(client, auth, doc)
-    assert _summed(line for line in await _shipping_into_stock(session, auth, f, doc) if line[0] != "1130-FRT") == {
-        ("1130-OB", "U1", (1,)): 5.0, ("1131", "U2", (2,)): 5.0}
-    await _booked_as_an_earlier_release_did(session, auth, doc, 2)
+    await _booked_as_an_earlier_release_did(session, auth, doc)
+    async def shipping() -> dict:
+        """What each stock account holds on no fund, and what each fund has spent on shipping sent back."""
+        held = await _held_by_fund(session, auth, f, "1130-OB", "1130-P", "1131", "6970")
+        return {key: v for key, v in held.items() if key[1] is None or key[0] == "6970"}
+
+    assert await shipping() == {("1130-OB", None): 105.0, ("1131", None): 105.0}
     back = [{"item_id": lot["item_id"], "quantity_returned": 10} for lot in reversed(lots)]
-    for items in ([back] if returns == "in one return" else [[item] for item in back]):
+    steps = [(back, {("1130-OB", None): 100.0, ("1131", None): 100.0, ("6970", None): 10.0})]
+    if returns != "in one return":
+        steps = [(back[:1], {("1130-OB", None): 105.0, ("1131", None): 100.0, ("6970", None): 5.0}), (back[1:], steps[0][1])]
+    for items, held in steps:
         r = await client.post(f"/docs/{doc}/return-items", headers=auth["headers"], json={"items": items})
         assert r.status_code == 200, r.text
-    held = await _held_by_fund(session, auth, f, "1130-FRT", "1130-OB", "1130-P", "1131", "6970")
-    assert _summed((fund, v) for (account, fund), v in held.items() if account != "6970") == {(None,): 200.0}
-    assert {key: v for key, v in held.items() if key[0] == "6970"} == {("6970", "U1"): 5.0, ("6970", "U2"): 5.0}
+        assert await shipping() == held
+
+
+@pytest.mark.parametrize("first", [0, 1])
+async def test_a_parcel_an_earlier_release_booked_goes_back_without_touching_the_funds_of_a_later_parcel(
+        client, session, auth, first):
+    """Four of ten come in and an earlier release put their 4 of shipping into stock on no
+    fund; the other six come in now and take 6 on the goods line's fund. The first parcel going
+    back spends its 4 on no fund, the second its 6 on the fund its receipt booked, whichever
+    goes first, and neither takes from what the other left in stock."""
+    from test_change_fund import _state
+    from test_receipt_accounting import _doc, _finalize, _return
+
+    f = await _setup(client, auth)
+    beads = f"A-{uuid.uuid4().hex[:6]}"
+    doc = await _doc(client, auth, "bill", [
+        {"sku": beads, "name": "Beads", "quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+        {"name": "Handling service", "quantity": 1, "unit_price": 80.0, "fund_id": f["U2"]}], shipping=10.0)
+    await _finalize(client, auth, doc)
+    await _receive_all(client, auth, doc, beads, 4)
+    await _booked_as_an_earlier_release_did(session, auth, doc)
+    earlier = await _held_by_fund(session, auth, f, "1130-P")
+    assert earlier == {("1130-P", "U1"): 120.0, ("1130-P", None): 4.0}
+    await _receive_all(client, auth, doc, beads, 6)
+    assert await _held_by_fund(session, auth, f, "1130-P") == {("1130-P", "U1"): 126.0, ("1130-P", None): 4.0}
+    parcels = (await _state(session, auth, doc))["received_item_ids"]
+    gone = [{("1130-P", "U1"): 48.0, ("1130-P", None): 4.0, ("6970", None): -4.0},
+            {("1130-P", "U1"): 78.0, ("6970", "U1"): -6.0}]
+    held = {("1130-P", "U1"): 126.0, ("1130-P", None): 4.0}
+    for n in (first, 1 - first):
+        r = await _return(client, auth, doc, parcels[n], (4, 6)[n])
+        assert r.status_code == 200, r.text
+        held = _summed([*((*key, v) for key, v in held.items()), *((*key, -v) for key, v in gone[n].items())])
+        assert await _held_by_fund(session, auth, f, "1130-P", "6970") == held
+
+
+async def test_older_stock_whose_shipping_an_earlier_release_booked_moves_and_goes_back_on_no_fund(
+        client, session, auth):
+    """An order adds 70 on one fund to a lot that held 100 on no fund, with a service of 30 on
+    another fund and shipping of 10, which an earlier release put into stock on no fund. Moving
+    the lot to another stock account moves the 10 on no fund, and the goods sent back from
+    there spend it on no fund: neither fund is given shipping it never held in stock."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"name": "Handling service", "quantity": 1, "unit_price": 30.0, "fund_id": f["U2"]}], shipping=10.0)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 5})
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    await _booked_as_an_earlier_release_did(session, auth, doc)
+    accounts = ("1130-OB", "1131", "6970")
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1130-OB", "U1"): 70.0, ("1130-OB", None): 110.0}
+    r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1131", "U1"): 70.0, ("1131", None): 110.0}
+    r = await _return(client, auth, doc, lot, 5)
+    assert r.status_code == 200, r.text
+    assert await _held_by_fund(session, auth, f, *accounts) == {("1131", None): 100.0, ("6970", None): 10.0}
