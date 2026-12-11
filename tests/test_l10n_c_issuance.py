@@ -350,8 +350,8 @@ async def test_governed_issue_freezes_legal_facts(client, session, zz_modules, d
 
 async def test_issued_governed_document_refuses_changes(client, session, zz_modules, data_dir):
     """[S3] [V4] Patch, revert, renumber, reprice and tax rate on an issued governed document
-    refuse 409 "Issued under a tax authority obligation"; payment, send and a note pass; import
-    of an issued governed type refuses."""
+    refuse 409 "Issued under a tax authority obligation"; payment, send and a note pass; an
+    issued governed type in an import file is held as a draft under its own number and date."""
     auth, g, loc = await _setup(client, session)
     doc_id = await _issued(client, auth, loc)
     number = (await get(client, auth, doc_id))["ref_id"]
@@ -373,11 +373,16 @@ async def test_issued_governed_document_refuses_changes(client, session, zz_modu
     note = await post(client, auth, f"/docs/{doc_id}/notes", {"note": "Called the buyer", "idempotency_key": key()})
     assert note.status_code == 200, note.text
 
+    held_id = f"doc:IMP-{key()[:8]}"
     imported = await client.post("/docs/import", headers=auth["headers"], json={
-        "entity_id": f"doc:IMP-{key()[:8]}", "event_type": "doc.created", "source": "csv", "idempotency_key": key(),
+        "entity_id": held_id, "event_type": "doc.created", "source": "csv", "idempotency_key": key(),
         "data": {"doc_type": "invoice", "status": "final", "ref_id": "INV-IMP-1", "issue_date": "2026-10-01",
                  "line_items": [{"description": "S", "quantity": 1, "unit_price": 100.0}]}})
-    assert imported.status_code == 409 and "Import it as a draft, then issue it" in imported.text, imported.text
+    assert imported.status_code == 200, imported.text
+    held = await get(client, auth, held_id)
+    assert (held["status"], held["ref_id"], held["issue_date"], held["issued_in"]) == (
+        "draft", "INV-IMP-1", "2026-10-01", "import"), held
+    assert not held.get("legal_facts")
 
 
 def test_check_issue_writers_closed(tmp_path):

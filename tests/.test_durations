@@ -33384,8 +33384,6 @@
     "tests/test_l10n_c_issuance.py::test_module_serializing_the_invoice_needs_the_en16931_file": 0.8803454728331417,
     "tests/test_l10n_c_issuance.py::test_module_with_no_serializer_is_not_held_to_en16931": 0.5206055091693997,
     "tests/test_l10n_c_issuance.py::test_serializer_failing_on_the_numbered_document_refuses_the_issue": 0.29551708116196096,
-    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[import_as_issued]": 0.9592348700389266,
-    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing[send_a_draft]": 0.9137830461841077,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[delivery]": 0.2389604200143367,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[invoice]": 0.22341805486939847,
     "tests/test_l10n_c_outcome_grid.py::test_an_operation_opens_only_with_a_credential_the_scheduler_can_read[return]": 0.23258057492785156,
@@ -33486,5 +33484,12 @@
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[compliance.issue_transport-None]": 0.005314728710800409,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[compliance.issue_transport-settings1]": 0.0033152808900922537,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[compliance.issue_transport-settings2]": 0.002676446922123432,
-    "tests/test_services/test_connector_upsert_integration.py::test_mark_and_undo_reconciled_for_an_order_of_another_platform": 0.1810372369363904
+    "tests/test_services/test_connector_upsert_integration.py::test_mark_and_undo_reconciled_for_an_order_of_another_platform": 0.1810372369363904,
+    "tests/test_l10n_c_issue_entry_points.py::test_governed_type_is_issued_only_through_the_check_before_issuing": 1.2798181371763349,
+    "tests/test_l10n_c_issue_entry_points.py::test_imported_issued_invoice_that_says_it_was_paid_is_refused_whole": 0.5009188668336719,
+    "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[batch-report]": 0.7776958008762449,
+    "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[batch-reported]": 0.83747887192294,
+    "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[single-report]": 0.7429112680256367,
+    "tests/test_l10n_c_issue_entry_points.py::test_invoice_issued_before_it_is_imported_is_never_issued_again[single-reported]": 0.6971717928536236,
+    "tests/test_l10n_c_issue_entry_points.py::test_the_assistant_issues_through_the_same_door_as_the_screen": 1.6831032300833613
 }
