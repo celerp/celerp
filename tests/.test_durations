@@ -4123,7 +4123,6 @@
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_client_cannot_set_period_fields_on_documents[source_agreement-doc:SUB-1]": 0.2,
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_every_lock_that_asks_for_a_schedule_is_reached_from_a_door": 0.664,
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_explicit_generate_due_target_never_advances_after_another_claim": 0.409,
-    "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_generate_all_due_batch_bound_and_partial_failure": 15.156,
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_generate_all_due_preview_counts_match_run": 0.446,
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_generate_all_due_rejects_over_cap_and_foreign_ids": 0.34,
     "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_generate_due_bills_oldest_unbilled_period": 0.448,
@@ -37008,7 +37007,6 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_account_takes_a_cent_back": 0.6941326749511063,
     "tests/test_landed_cost_provenance.py::test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_the_funds_that_paid": 0.622406936949119,
     "tests/test_landed_cost_provenance.py::test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund": 0.8634006020147353,
-    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after": 2.6666417738888413,
     "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 1-line 2]": 1.6030420260503888,
     "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 1-lot]": 0.7368784570135176,
     "tests/test_landed_cost_provenance.py::test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole[line 2-lot]": 0.7182664019055665,
@@ -37021,5 +37019,8 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_take_shipping_off_the_line_their_units_count_against[came0]": 1.8698925499338657,
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_take_shipping_off_the_line_their_units_count_against[came1]": 1.0376753306481987,
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_for_a_line_that_paid_no_cent_take_the_lots_cent_as_it_was_booked": 1.4701826367527246,
-    "tests/test_landed_cost_provenance.py::test_lines_sent_back_together_never_take_a_cent_another_of_them_took_in_the_same_return": 0.787065708078444
+    "tests/test_landed_cost_provenance.py::test_lines_sent_back_together_never_take_a_cent_another_of_them_took_in_the_same_return": 0.787065708078444,
+    "default_modules/celerp-subscriptions/tests/test_agreement_schedule.py::test_generate_all_due_batch_bound_and_partial_failure": 29.05411970592104,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[nothing sold]": 1.4178384349215776,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[one sold first]": 1.7160029518418014
 }
