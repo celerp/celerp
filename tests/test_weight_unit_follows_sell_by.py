@@ -291,3 +291,85 @@ async def test_the_demo_items_sold_by_weight_weigh_their_quantity(client, sessio
     assert lots
     assert [(i["sku"], float(i.get("weight") or 0), i.get("weight_unit")) for i in lots] == [
         (i["sku"], float(i["quantity"]), "carat") for i in lots]
+
+
+async def _lots_of(session, auth, field: str, value: str) -> list[dict]:
+    from sqlalchemy import select
+    session.expire_all()
+    return [p.state for p in (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "item",
+        Projection.state[field].as_string() == value))).scalars()]
+
+
+@pytest.mark.asyncio
+async def test_a_lot_produced_by_weight_weighs_its_quantity(client, session, auth):
+    from mfg_runs import issue, product, receive, run
+    from test_cost_restatement import _item
+    part = await _item(client, auth, 10.0, qty=10, sku=f"WP-{uuid.uuid4().hex[:6]}")
+    made = await product(client, auth, [(part, 1)])
+    await _patch(client, auth, made, sell_by="gram", quantity=0)
+    order = await run(client, auth, made, 2)
+    assert (await issue(client, auth, order)).status_code == 200
+    r = await receive(client, auth, order, 2)
+    assert r.status_code == 200, r.text
+    [lot] = await _lots_of(session, auth, "parent_item_id", made)
+    assert _amounts(lot) == (2, "gram", 2, "gram")
+
+
+@pytest.mark.asyncio
+async def test_goods_returned_by_weight_weigh_their_quantity(client, session, auth):
+    from test_cost_follows_goods import _invoice
+    from test_credit_and_return_bounds import _cn, _return
+    item = await _gram_item(client, auth)
+    sku = (await _state(session, auth, item))["sku"]
+    inv = await _invoice(client, auth, [(item, sku, 5)])
+    cn = await _cn(client, auth, inv, [{"sku": sku, "lot": item, "qty": 5}])
+    r = await _return(client, auth, cn, sku, 5, item)
+    assert r.status_code == 200, r.text
+    [back] = r.json()["received_items"]
+    assert _amounts(await _state(session, auth, back["item_id"])) == (5, "gram", 5, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_historical_delivery_lot_sold_by_weight_weighs_its_quantity(client, session, auth):
+    from celerp_docs.routes import record_historical_delivery
+    from test_cost_follows_goods import _invoice
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
+    row.state = {**row.state, "weight_unit": "carat"}  # a row an older release left stale
+    await session.flush()
+    sku = row.state["sku"]
+    inv = await _invoice(client, auth, [(item, sku, 5)])
+    lot = f"item:{uuid.uuid4()}"
+    await record_historical_delivery(
+        session, auth["company_id"], inv, actor_id=auth["user_id"], source="migration",
+        idempotency_key=f"m:{inv}:delivered",
+        lines=[{"line": 0, "item_id": item, "quantity": 5, "cost": 2.5, "lot_id": lot, "date": "2025-02-03"}])
+    await session.commit()
+    assert _amounts(await _state(session, auth, lot)) == (5, "gram", 5, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_migrated_item_sold_by_weight_weighs_its_opening_stock(client, session):
+    from decimal import Decimal
+
+    from celerp.importers.schema import CIFInventoryAdjustment, CIFItem
+    from celerp.importers.sinks import sink_for
+    from test_migration_sinks import _no_attachments, _persist_mappings, _sink_context
+
+    _headers, context = await _sink_context(client, session, _no_attachments)
+    item = CIFItem(source_system="manager_io", source_type="InventoryItem", source_external_id="wu-1",
+                   sku="WU-MIG", name="Gold", status="available", sell_by="gram", weight=Decimal("9"))
+    created = await sink_for("items").import_batch(context, [item])
+    assert created.created == 1, created
+    await _persist_mappings(context, created)
+    opening = CIFInventoryAdjustment(
+        source_system="manager_io", source_type="InventoryItem", source_external_id="wu-1-open",
+        kind="opening", adjustment_date="2025-01-01", item_external_id="wu-1",
+        quantity=Decimal("3"), value=Decimal("30"))
+    result = await sink_for("inventory_adjustments").import_batch(context, [opening])
+    assert result.created == 1, result
+    session.expire_all()
+    state = (await session.get(Projection, (context.company_id, created.mappings[0].target_entity_id))).state
+    assert _amounts(state) == (3, "gram", 3, "gram")
