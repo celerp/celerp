@@ -678,8 +678,10 @@ def _refuse_unfileable(ret: Return, figures: dict) -> None:
         details.insert(0, catalog_refusal("tax_return.err_unreconciled",
                                           **{k: fmt_money(v, ret.currency) for k, v in gap.items()}))
     if details:
-        detail, also = details[0], details[1:]
-        raise HTTPException(status_code=409, detail={**detail, "also": also} if also else detail)
+        detail = details[0]
+        if details[1:]:
+            detail["also"] = details[1:]
+        raise HTTPException(status_code=409, detail=detail)
 
 
 def _submission(stored: dict) -> dict:

@@ -208,7 +208,7 @@ async def _issued_invoice_change(session, company_id: str, entity_id: str, data:
         paid = amount_due(data) - to_decimal(data.get("amount_outstanding") or 0)
     ordered = _as_ordered(data)
     signature = hashlib.sha256(
-        json.dumps([ordered, paid, refunded], default=str, sort_keys=True).encode()).hexdigest()
+        json.dumps([ordered, paid, refunded], default=str, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if refunded:
         raise GovernedChange(catalog_refusal("connectors.attention_issued_refund", service=source),
                              doc_id=entity_id, signature=signature)

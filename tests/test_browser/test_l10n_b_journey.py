@@ -239,7 +239,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
         exported = await client.get(_path(RTYPE, prev, "export"), headers=auth["headers"])
         # A return is filed once the module's credential is stored: without one nothing could be sent.
         ok(await store_credential(client, auth, "celerp_l10n_zzes"))
-        filed = ok(await post(client, auth, _path(RTYPE, prev, "file"), {"digest": ret["digest"]}))
+        filed = ok(await post(client, auth, _path(RTYPE, prev, "file"), {"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]}))
         lock_after = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         edit = await post(client, auth, f"/docs/{d['draft']}/finalize")
         # The authority answers the filing before it is amended.
@@ -247,9 +247,9 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
         assert await send_due(dt.datetime.now(dt.timezone.utc)) == 1
         again = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
         amended = ok(await post(client, auth, _path(RTYPE, prev, "amend"),
-                                {"reason": "Corrected credit note", "digest": again["digest"]}))
+                                {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected credit note", "digest": again["digest"]}))
         early = ok(await post(client, auth, _path(RTYPE, older, "prepare")))
-        early_filed = ok(await post(client, auth, _path(RTYPE, older, "file"), {"digest": early["digest"]}))
+        early_filed = ok(await post(client, auth, _path(RTYPE, older, "file"), {"idempotency_key": uuid.uuid4().hex, "digest": early["digest"]}))
         lock_end = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         return ret, exported, filed, lock_after, edit, amended, early_filed, lock_end
 
@@ -282,7 +282,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
             (await client.post("/docs/import-einvoice", headers=vh,
                                files={"file": ("f.xml", d["downloads"]["ubl"].content, "application/xml")})).status_code,
             (await client.post(_path(RTYPE, prev, "prepare"), headers=vh)).status_code,
-            (await client.post(_path(RTYPE, prev, "amend"), headers=vh, json={"reason": "x", "digest": "0" * 64})).status_code,
+            (await client.post(_path(RTYPE, prev, "amend"), headers=vh, json={"idempotency_key": uuid.uuid4().hex, "reason": "x", "digest": "0" * 64})).status_code,
         ]
         return vtoken, reads, edits
 

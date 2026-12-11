@@ -1252,6 +1252,7 @@ def _outcome_text(outcome: dict, lang: str = "en") -> tuple[bool, str]:
 # Proposal fields the app already names under another catalog key; every other field
 # reads as ``field.<key>``.
 _LABEL_KEYS = {
+    "authority_reference": "documents.authority_reference",
     "doc_type": "label.document_type", "contact_type": "label.contact_type", "line_items": "th.items",
     "unit_price": "th.unit_price", "line_total": "th.total", "subtotal": "label.subtotal",
     "tax": "label.tax", "notes": "label.notes", "note": "label.notes", "file_ids": "label.files",
