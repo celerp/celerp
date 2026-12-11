@@ -935,7 +935,7 @@ input[type="number"] { text-align: right; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 160px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
 .doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 96px;  }
-.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 265px; }
+.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 257px; }
 .doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 60px;  }
 .doc-lines th.col-type,        .doc-lines td.col-type        { width: 55px;  }
 .doc-lines th.col-qty,         .doc-lines td.col-qty         { width: 80px;  text-align: right; }
@@ -1026,7 +1026,7 @@ input[type="number"] { text-align: right; }
 .col-sku .li-ident-2nd { margin-top: 2px; font-size: 11px; color: var(--c-text2);
                          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .li-deleted-mark { margin-left: 4px; font-size: 11px; color: var(--c-danger, #b42318); white-space: nowrap; }
-.doc-lines th.col-unit,        .doc-lines td.col-unit        { width: 44px;  }
+.doc-lines th.col-unit,        .doc-lines td.col-unit        { width: 52px;  }
 .doc-lines th.col-unit-price,  .doc-lines td.col-unit-price  { width: 90px;  text-align: right; }
 .doc-lines th.col-disc,        .doc-lines td.col-disc        { width: 60px;  text-align: right; }
 /* Wide enough for a tax's whole name in its select ("Sin impuestos", "GST 18%"). */

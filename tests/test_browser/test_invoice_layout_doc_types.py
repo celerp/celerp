@@ -210,3 +210,16 @@ def test_doc_lines_quantity_shows_its_unit_in_full(page, ui_server, api):
     expect(cell).to_contain_text("4.25 carat")
     fits = cell.evaluate("c => c.scrollWidth <= c.clientWidth")
     assert fits, cell.evaluate("c => [c.scrollWidth, c.clientWidth]")
+
+
+def test_doc_lines_unit_reads_in_full_on_a_phone(page, ui_server, api):
+    """On a phone the line table sits at its minimum width and scrolls; a draft purchase order's
+    Unit column still shows 'piece' whole, not cut to 'pie...'."""
+    r = api.post("/docs", json={"doc_type": "purchase_order", "status": "draft", "line_items": [
+        {"name": "Ring box", "quantity": 3, "unit": "piece", "unit_price": 10, "line_total": 30}], "total": 30})
+    assert r.status_code in {200, 201}, r.text
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{ui_server}/docs/{r.json()['id']}", wait_until="domcontentloaded")
+    cell = page.locator("table.doc-lines tbody td.col-unit").first
+    expect(cell).to_contain_text("piece")
+    assert cell.evaluate("c => c.scrollWidth <= c.clientWidth"), cell.evaluate("c => [c.scrollWidth, c.clientWidth]")
