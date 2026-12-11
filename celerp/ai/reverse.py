@@ -201,8 +201,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/compliance/records'): 'reason:compliance_record',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
-    ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',
-    ('POST', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/woocommerce/orders/{order_id}/reconciled',
+    ('DELETE', '/connectors/{connector_name}/orders/{order_id}/reconciled'): 'tool:POST /connectors/{connector_name}/orders/{order_id}/reconciled',
+    ('POST', '/connectors/{connector_name}/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/{connector_name}/orders/{order_id}/reconciled',
     # The credentials are a secret the user re-enters on that connector's screen, which the card names; typed into the chat they would go to the AI provider.
     ('DELETE', '/connectors/{connector_name}/credentials'): 'screen:/settings/connectors/{platform}',
     ('POST', '/connectors/{connector_name}/directions'): 'tool:POST /connectors/{connector_name}/directions',

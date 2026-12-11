@@ -895,7 +895,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "upsert_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
         "upsert_invoice_from_xero", "upsert_order_from_woocommerce",
         "woocommerce_reconciliation_signature", "list_imported_woocommerce_order_ids",
-        "invoices_awaiting_issue",
+        "invoices_awaiting_issue", "issued_change_attention",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
         "import_store_product", "list_items_with_external_id",

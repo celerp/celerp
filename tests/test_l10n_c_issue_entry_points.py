@@ -49,8 +49,9 @@ XERO_INVOICE = {
     "LineItems": [{"Description": "Service", "Quantity": 1.0, "UnitAmount": 100.0, "LineAmount": 100.0}]}
 
 
-async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict]):
-    """One orders sync of ``platform`` whose store answers ``records``."""
+async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict], attention: list[dict] | None = None):
+    """One orders sync of ``platform`` whose store answers ``records``; ``attention`` is the list
+    the run before it left."""
     from celerp.connectors import quickbooks, shopify, xero
     from celerp.connectors.base import ConnectorContext
 
@@ -64,7 +65,8 @@ async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict]):
     else:
         monkeypatch.setattr(connector, "_paginate", answer)
     return await connector.sync_orders(
-        ConnectorContext(company_id=str(auth["company_id"]), access_token="t", store_handle="store"))
+        ConnectorContext(company_id=str(auth["company_id"]), access_token="t", store_handle="store"),
+        attention=attention)
 
 
 async def _docs(engine, auth) -> list[dict]:
@@ -129,10 +131,126 @@ async def test_shop_order_in_a_governed_company_is_issued_through_the_check(real
     assert await _operations(real_engine, auth) == 1
     assert _unchecked([invoice]) == []
 
-    again = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER | {"financial_status": "paid"}])
+    again = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
     assert again.errors is None and again.attention == [] and again.skipped == 1, again
     assert [d["legal_facts"] for d in await _docs(real_engine, auth)] == [invoice["legal_facts"]]
     assert await _operations(real_engine, auth) == 1
+
+
+async def _accept() -> None:
+    """The tax authority answers every invoice it was sent: accepted."""
+    from celerp.compliance.scheduler import send_due
+    await send_due(dt.datetime.now(dt.timezone.utc))
+
+
+async def _payments(engine, auth, entity_id: str) -> list[float]:
+    from celerp.models.ledger import LedgerEntry
+    async with maker(engine)() as s:
+        rows = (await s.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.payment.received").order_by(LedgerEntry.id))).scalars().all()
+    return [float(r.data["amount"]) for r in rows]
+
+
+async def _issued_shop_invoice(client, engine, monkeypatch, when: str) -> tuple[dict, dict]:
+    """A governed company and its invoice of SHOPIFY_ORDER, sent to the authority (``before``
+    its answer) or accepted (``after``)."""
+    auth = await _governed_company(client, engine)
+    await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    if when == "after":
+        await _accept()
+    [invoice] = await _docs(engine, auth)
+    assert bool(invoice["legal_facts"].get("issuing")) == (when == "before"), invoice
+    return auth, invoice
+
+
+def _as_issued(doc: dict) -> tuple:
+    return doc["legal_facts"]["number"], doc["total"], doc["currency"], [
+        (li["name"], li["quantity"], li["unit_price"]) for li in doc["line_items"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_payment_in_the_shop_is_recorded_on_the_issued_invoice(real_client, real_engine, monkeypatch, when):
+    """The shop reports the order paid. On an accepted invoice the payment is recorded once, as a
+    payment, and the invoice stays as issued. While the authority has yet to answer, the run
+    lists the order as waiting, and a later run records the payment once the answer is in, also
+    a run that does not read the order again."""
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, when)
+    paid = SHOPIFY_ORDER | {"financial_status": "paid"}
+    run = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    if when == "before":
+        [waiting] = run.attention
+        assert (waiting["id"], waiting["doc_id"]) == ("9001", invoice["entity_id"]), waiting
+        assert waiting["reason"]["message_key"] == "connectors.attention_payment_waits", waiting
+        assert run.errors is None and await _payments(real_engine, auth, invoice["entity_id"]) == []
+        await _accept()
+        run = await _sync_orders(monkeypatch, auth, "shopify", [], attention=run.attention)
+    assert run.errors is None and run.attention == [], run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+    [final] = await _docs(real_engine, auth)
+    assert float(final["amount_outstanding"]) == 0 and _as_issued(final) == _as_issued(invoice), final
+
+    again = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    assert again.errors is None and again.attention == [], again
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+
+
+@pytest.mark.asyncio
+async def test_part_payment_in_the_shop_then_the_rest_are_two_payments(real_client, real_engine, monkeypatch):
+    """The shop reports 40 of 100 paid, then the rest: each is recorded once, for its amount."""
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, "after")
+    part = SHOPIFY_ORDER | {"financial_status": "partially_paid", "total_outstanding": "60.00"}
+    for _ in range(2):
+        run = await _sync_orders(monkeypatch, auth, "shopify", [part])
+        assert run.errors is None and run.attention == [], run
+        assert await _payments(real_engine, auth, invoice["entity_id"]) == [40.0]
+    [owed] = await _docs(real_engine, auth)
+    assert float(owed["amount_outstanding"]) == 60.0, owed
+    run = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER | {"financial_status": "paid"}])
+    assert run.errors is None and run.attention == [], run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [40.0, 60.0]
+
+
+SHOP_CHANGES = {
+    "refund": ("connectors.attention_issued_refund",
+               SHOPIFY_ORDER | {"financial_status": "refunded", "refunds": [{"id": 1}]},
+               SHOPIFY_ORDER | {"financial_status": "refunded", "refunds": [{"id": 1}, {"id": 2}]}),
+    "change": ("connectors.attention_issued_changed",
+               SHOPIFY_ORDER | {"total_price": "120.00",
+                                "line_items": [{"title": "Service", "quantity": 1, "price": "120.00"}]},
+               SHOPIFY_ORDER | {"total_price": "130.00",
+                                "line_items": [{"title": "Service", "quantity": 1, "price": "130.00"}]}),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("kind", sorted(SHOP_CHANGES))
+async def test_refund_or_change_in_the_shop_waits_for_a_person_on_the_issued_invoice(
+        real_client, real_engine, monkeypatch, kind, when):
+    """A refund or a changed order never rewrites the issued invoice and is never dropped: the
+    run lists the order with what to do, every later run keeps it, also one that does not read
+    the order, a person's Mark reconciled holds while the order stays as they saw it, and the
+    order's next change lists it again."""
+    key, changed, later = SHOP_CHANGES[kind]
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, when)
+    run = await _sync_orders(monkeypatch, auth, "shopify", [changed])
+    [held] = run.attention
+    assert run.errors is None and held["reason"]["message_key"] == key, run
+    assert (held["id"], held["doc_id"], bool(held["signature"])) == ("9001", invoice["entity_id"], True), held
+    [same] = await _docs(real_engine, auth)
+    assert same == invoice and await _payments(real_engine, auth, invoice["entity_id"]) == []
+
+    unread = await _sync_orders(monkeypatch, auth, "shopify", [], attention=run.attention)
+    assert unread.attention == [held], unread
+    marked = held | {"reconciled": True}
+    kept = await _sync_orders(monkeypatch, auth, "shopify", [changed], attention=[marked])
+    assert kept.errors is None and kept.attention == [marked], kept
+    moved = await _sync_orders(monkeypatch, auth, "shopify", [later], attention=[marked])
+    [anew] = moved.attention
+    assert not anew.get("reconciled") and anew["signature"] != held["signature"], anew
+    assert await _docs(real_engine, auth) == [invoice]
 
 
 @pytest.mark.asyncio

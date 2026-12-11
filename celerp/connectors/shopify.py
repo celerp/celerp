@@ -30,6 +30,7 @@ from celerp.connectors.base import (
     ConnectorContext,
     EntityFlow,
     FirstSync,
+    GovernedChange,
     IssueRefused,
     RemoteOrder,
     RemoteProduct,
@@ -229,11 +230,15 @@ class ShopifyConnector(ConnectorBase):
     async def sync_orders(
         self, ctx: ConnectorContext, since: datetime | None = None,
         orders_from: datetime | None = None, first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None,
     ) -> SyncResult:
         """
         Pull Shopify orders -> Celerp documents (type=invoice, status=unpaid/paid).
         Orders placed before ``orders_from``, the connection's earliest order date,
         are not fetched.
+        An invoice issued under a tax authority obligation is never rewritten: a payment the
+        platform reports is recorded on it, and a refund or a changed order goes on the
+        result's attention list for a person; ``attention`` is the list the run before left.
 
         Mapping:
           order.name (#1001)          -> doc.reference
@@ -257,9 +262,15 @@ class ShopifyConnector(ConnectorBase):
             return result
 
         refused: dict[str, Any] = {}
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
         for order in orders:
+            processed.add(str(order["id"]))
             try:
                 result.record(await _upsert.upsert_order_from_shopify(ctx.company_id, order, first_sync))
+            except GovernedChange as change:
+                _upsert.hold_issued_change(
+                    pending, attention, str(order["id"]), str(order.get("name") or order["id"]), change)
             except IssueRefused as exc:
                 # Kept as a draft: listed below with the refusal, and issued by a later run.
                 refused[str(order["id"])] = exc.detail
@@ -269,7 +280,9 @@ class ShopifyConnector(ConnectorBase):
                 errors.append(msg)
 
         result.errors = errors or None
-        result.attention = await _upsert.invoices_awaiting_issue(ctx.company_id, self.name, refused)
+        result.attention = await _upsert.invoices_awaiting_issue(
+            ctx.company_id, self.name, refused
+        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,

@@ -4665,12 +4665,12 @@ async def reset_unassigned_connector(token: str, platform: str, *, force: bool =
         return _raise(await c.delete(f"/connectors/{platform}/unassigned", params=params)).json()
 
 
-async def set_woocommerce_order_reconciled(
-    token: str, order_id: str, signature: str | None
+async def set_order_reconciled(
+    token: str, platform: str, order_id: str, signature: str | None
 ) -> dict:
-    """Mark (signature) or unmark (None) a WooCommerce order on the connector's
-    attention list as reconciled by hand. Returns {"entry": <updated entry>}."""
-    path = f"/connectors/woocommerce/orders/{order_id}/reconciled"
+    """Mark (signature) or unmark (None) an order on ``platform``'s attention list as
+    reconciled by hand. Returns {"entry": <updated entry>}."""
+    path = f"/connectors/{platform}/orders/{order_id}/reconciled"
     async with _api_client(token) as c:
         if signature is None:
             return _raise(await c.delete(path)).json()

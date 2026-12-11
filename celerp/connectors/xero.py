@@ -34,6 +34,7 @@ from celerp.connectors.base import (
     ConnectorContext,
     EntityFlow,
     FirstSync,
+    GovernedChange,
     RemoteOrder,
     RemoteProduct,
     SyncDirection,
@@ -286,8 +287,13 @@ class XeroConnector(ConnectorBase):
     async def sync_orders(
         self, ctx: ConnectorContext, since: datetime | None = None,
         orders_from: datetime | None = None, first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None,
     ) -> SyncResult:
         """
+        An invoice issued under a tax authority obligation is never rewritten: a payment the
+        platform reports is recorded on it, and a credit or a changed invoice goes on the
+        result's attention list for a person; ``attention`` is the list the run before left.
+
         Pull Xero Invoices (ACCREC type) -> Celerp documents, none dated before
         ``orders_from``.
 
@@ -302,6 +308,8 @@ class XeroConnector(ConnectorBase):
 
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
 
         try:
             invoices = await self._paginate(ctx, "/Invoices", "Invoices", since=since,
@@ -321,13 +329,18 @@ class XeroConnector(ConnectorBase):
             if inv.get("Type") != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
                 result.skipped += 1
                 continue
+            processed.add(str(inv["InvoiceID"]))
             try:
                 result.record(await _upsert.upsert_invoice_from_xero(ctx.company_id, inv, first_sync))
+            except GovernedChange as change:
+                _upsert.hold_issued_change(pending, attention, str(inv["InvoiceID"]), str(inv.get("InvoiceNumber") or inv["InvoiceID"]), change)
             except Exception as exc:
                 errors.append(f"Invoice {inv.get('InvoiceNumber')}: {exc}")
 
         result.errors = errors or None
-        result.attention = await _upsert.invoices_awaiting_issue(ctx.company_id, self.name)
+        result.attention = await _upsert.invoices_awaiting_issue(
+            ctx.company_id, self.name
+        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
         log.info(
             "xero.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
