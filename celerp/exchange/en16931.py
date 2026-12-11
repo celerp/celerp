@@ -457,22 +457,31 @@ def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
     return {rate: tax for rate, (_, tax) in _by_rate(invoice.tax_subtotals).items()}
 
 
+# The name of the line a received payable rounding amount (BT-114) is booked as, in the words
+# EN 16931 gives the term.
+ROUNDING_LINE = "Rounding amount"
+
+
 def check_recomputed(invoice: Invoice, document: dict) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed), within one minor unit per line: each VAT rate's taxable amount (BT-116) and tax
     (BT-117), so no group is booked at another rate, then the tax (BT-110) and total (BT-112);
-    Unreadable naming the term otherwise."""
+    Unreadable naming the term otherwise. A payable rounding amount (BT-114) is booked as a line
+    with no tax (to_document), which the invoice's own amounts do not hold: it comes off the 0%
+    taxable amount and the total before they are compared."""
     from celerp.services.money import currency_dp
 
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
     recomputed = from_document(document)
     stated, booked = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
+    if invoice.rounding:
+        booked.setdefault(ZERO, [ZERO, ZERO])[0] -= invoice.rounding
     for rate in sorted(stated.keys() | booked.keys()):
         (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked.get(rate, (ZERO, ZERO))
         _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))
         _close("BT-117", tax, booked_tax, tolerance, _what("rate_vat", rate=number(rate)))
     _close("BT-110", invoice.tax_total, recomputed.tax_total, tolerance, _what("lines_vat"))
-    _close("BT-112", invoice.total, recomputed.total, tolerance, _what("document"))
+    _close("BT-112", invoice.total, recomputed.total - invoice.rounding, tolerance, _what("document"))
 
 
 def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> list[dict]:
@@ -488,7 +497,8 @@ def to_document(invoice: Invoice) -> dict:
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
     price per one unit (BT-146 over BT-149) with its allowance (BG-27) as the line discount, the
     document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
-    amount the seller states as paid (BT-113) as ``stated_paid``. Each line and the shipping keep
+    amount the seller states as paid (BT-113) as ``stated_paid``, and a payable rounding amount
+    (BT-114) as a last line with no tax, so the document owes what the seller asks (BT-115). Each line and the shipping keep
     their VAT group, a 0% group with its category too. The shipping takes the group of its
     charges; charges with no rate beside a rated one are its untaxed share (base_fraction), as
     from_document splits a shipping taxed on a share. Amounts are recomputed from this by whoever stores it, and
@@ -503,6 +513,9 @@ def to_document(invoice: Invoice) -> dict:
             "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
             "taxes": _tax(line.category, line.rate),
         })
+    if invoice.rounding:
+        lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": float(invoice.rounding),
+                      "discount_pct": 0.0, "taxes": []})
     charges: dict[tuple[str, Decimal], Decimal] = {}
     for a in invoice.allowances:
         if a.charge:

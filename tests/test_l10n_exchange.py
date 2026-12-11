@@ -1186,3 +1186,18 @@ async def test_a_received_tax_is_booked_only_under_a_code_that_charges_it(client
     after = await roles(session, auth)
     assert round(after.get("payable", 0) - before.get("payable", 0), 2) == -121.0
 
+
+
+@pytest.mark.parametrize("rounding, payable, allowance, tax", [
+    ("-0.02", "121.00", "0.00", "21.00"), ("0.03", "121.05", "0.00", "21.00"), ("-0.02", "108.90", "10.00", "18.90")])
+async def test_received_payable_rounding_is_booked(client, session, rounding, payable, allowance, tax):
+    """A received invoice that rounds what is owed (BT-114) books a bill owing what the supplier
+    asks (BT-115), with the tax and each rate's taxable amount as the file states them."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    rid = await _imported(client, auth, ubl(lines=((2, "50.01", "Consulting", 21),), allowance=allowance,
+                                                BT_114=rounding, BT_115=payable))
+    row = next(i for i in await _received(client, auth) if i["id"] == rid)
+    bill = await _book(client, auth, rid)
+    assert Decimal(str(row["total"])) == Decimal(str(bill["total"])) == Decimal(payable)
+    assert Decimal(str(bill["tax"])) == Decimal(tax)
+    assert Decimal(str(bill["amount_outstanding"])) == Decimal(payable)
