@@ -424,7 +424,8 @@ async def test_older_stock_whose_shipping_an_earlier_release_booked_moves_and_go
 async def _landed_cells(session, auth, f: dict, doc: str) -> dict:
     """What the purchase ``doc``'s landed-cost entries hold on stock and shrinkage, cell by
     cell: (account, fund by its name in ``f``, the purchase lines it is booked for or None
-    where the line names none, the parcel it names) -> debit less credit, zeros left out."""
+    where the line names none, the purchase line whose goods took it or None where the line
+    names none, the parcel it names) -> debit less credit, zeros left out."""
     from sqlalchemy import select
 
     from celerp.models.projections import Projection
@@ -436,9 +437,23 @@ async def _landed_cells(session, auth, f: dict, doc: str) -> dict:
     names = {fund: name for name, fund in f.items()}
     return _summed(
         (e["account"], names.get(e.get("fund_id")), tuple(e["source_lines"]) if "source_lines" in e else None,
-         e.get("goods_lot"), (e.get("debit") or 0) - (e.get("credit") or 0))
+         (e.get("goods_lines") or [None])[0], e.get("goods_lot"), (e.get("debit") or 0) - (e.get("credit") or 0))
         for row in rows if row.state.get("status") == "posted" for e in row.state["entries"]
         if not e["account"].startswith("1130-FRT"))
+
+
+async def _recorded(session, auth, f: dict, doc: str) -> dict:
+    """What the purchase ``doc`` is recorded to hold of its landed cost in stock, as every
+    later movement of it reads that: (parcel, the purchase line whose goods took it, fund by
+    its name in ``f``, the purchase lines that paid) -> amount."""
+    from celerp.services.account_roles import current_settings
+    from celerp.services.auto_je import _landed_cell, _landed_on_lots
+
+    session.expire_all()
+    names = {fund: name for name, fund in f.items()}
+    held = await _landed_on_lots(session, auth["company_id"], doc, await current_settings(session, auth["company_id"]),
+                                 cell=_landed_cell)
+    return {(lot, line or None, names.get(fund), lines): float(v) for (lot, line, fund, lines), v in held.items()}
 
 
 async def test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund(client, session, auth):
@@ -453,10 +468,10 @@ async def test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_li
     await _receive_all(client, auth, doc, beads)
     await _booked_as_an_earlier_release_did(session, auth, doc)
     [parcel] = (await _state(session, auth, doc))["received_item_ids"]
-    booked = {("1130-P", None, None, None): 10.0}
+    booked = {("1130-P", None, None, None, None): 10.0}
     assert await _landed_cells(session, auth, f, doc) == booked
     await _send_back(client, session, auth, doc)
-    back = {**booked, ("1130-P", None, None, parcel): -10.0, ("6970", None, None, parcel): 10.0}
+    back = {**booked, ("1130-P", None, None, 1, parcel): -10.0, ("6970", None, None, 1, parcel): 10.0}
     assert await _landed_cells(session, auth, f, doc) == back
     for fund, service in ((f["U2"], "U2"), ("unrestricted", None), (f["U2"], "U2")):
         await _change(client, session, auth, doc, 1, fund)
@@ -483,17 +498,72 @@ async def test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_th
         r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": quantity})
         assert r.status_code == 200, r.text
     await _finalize(client, auth, doc)
-    took = {("1130-OB", "U1", (1,), lot): 2.0, ("1130-OB", "U2", (2,), lot): 8.0}
+    took = {("1130-OB", "U1", (1,), 1, lot): 2.0, ("1130-OB", "U2", (2,), 2, lot): 8.0}
     assert await _landed_cells(session, auth, f, doc) == took
     r = await _return(client, auth, doc, lot, 10)
     assert r.status_code == 200, r.text
-    spent = {("6970", "U1", (1,), lot): 2.0, ("6970", "U2", (2,), lot): 8.0}
+    spent = {("6970", "U1", (1,), 1, lot): 2.0, ("6970", "U2", (2,), 2, lot): 8.0}
     assert await _landed_cells(session, auth, f, doc) == spent
     assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {("6970", "U1"): 2.0, ("6970", "U2"): 8.0}
     r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
     assert r.status_code == 200, r.text
     assert await _landed_cells(session, auth, f, doc) == {}
     assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {}
+
+
+@pytest.mark.parametrize("first, second", [
+    ("lot", "lot"), ("line 1", "line 2"), ("lot", "line 2"), ("line 1", "lot"), ("line 2", "lot")])
+async def test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_shipping_whole(
+        client, session, auth, first, second):
+    """Two order lines add one unit each to one older lot at the same price, one on each of
+    two funds, shipping of two cents: a cent for each line, on its fund. The two units go back
+    one at a time, named by the lot or by a line (a unit named by the lot counts as the first
+    line's, so that line has none left to name after it). A cent cannot be shared, so the first takes
+    one line's cent whole, off stock and spent on that line's fund and for that line's goods,
+    and the other line's cent stands as it was booked; the second takes the other. Nothing of
+    the shipping is then recorded in stock, and each cent is spent where it was paid."""
+    from test_change_fund import _state
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 1, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"item_id": lot, "name": "Lot", "quantity": 1, "unit_price": 14.0, "fund_id": f["U2"]}], shipping=0.02)
+    for n in range(2):
+        r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": 1})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    cents = {1: "U1", 2: "U2"}
+
+    def held(*lines: int) -> dict:
+        return {(lot, n, cents[n], (n,)): 0.01 for n in lines}
+
+    def booked(*in_stock: int) -> dict:
+        return {("1130-OB" if n in in_stock else "6970", cents[n], (n,), n, lot): 0.01 for n in cents}
+
+    assert await _recorded(session, auth, f, doc) == held(1, 2)
+    assert await _landed_cells(session, auth, f, doc) == booked(1, 2)
+
+    async def send_back(how: str) -> None:
+        body = {"items": [{"item_id": lot, "quantity_returned": 1}]} if how == "lot" else {"lines": [{
+            "line_id": (await _state(session, auth, doc))["line_items"][int(how[-1]) - 1]["line_id"], "quantity_returned": 1}]}
+        r = await client.post(f"/docs/{doc}/return-items", headers=auth["headers"], json=body)
+        assert r.status_code == 200, r.text
+
+    await send_back(first)
+    left = await _recorded(session, auth, f, doc)
+    assert len(left) == 1, left
+    [(_, kept, _, _)] = left
+    assert left == held(kept) and (first == "lot" or kept != int(first[-1]))
+    assert await _landed_cells(session, auth, f, doc) == booked(kept)
+    assert await _held_by_fund(session, auth, f, "6970") == {("6970", cents[3 - kept]): 0.01}
+    await send_back(second)
+    assert await _recorded(session, auth, f, doc) == {}
+    assert await _landed_cells(session, auth, f, doc) == booked()
+    assert await _held_by_fund(session, auth, f, "6970") == {("6970", "U1"): 0.01, ("6970", "U2"): 0.01}
 
 
 async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is_recorded_to_hold(client, session, auth):
@@ -516,7 +586,7 @@ async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is
     r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": 10})
     assert r.status_code == 200, r.text
     await _finalize(client, auth, doc)
-    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", "U1", (1,), lot): 10.0}
+    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", "U1", (1,), 1, lot): 10.0}
     [cap] = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_id.startswith(f"je:auto:{doc}:landed-cap:")))).scalars()
     marks = ("fund_id", "source_lines", "goods_lines", "goods_lot")
@@ -525,7 +595,7 @@ async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is
         if e.get("goods_lot") else [e])]}
     flag_modified(cap, "state")
     await session.commit()
-    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", None, None, None): 4.0, ("1130-OB", "U1", (1,), lot): 6.0}
+    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", None, None, None, None): 4.0, ("1130-OB", "U1", (1,), 1, lot): 6.0}
     accounts = ("1130-OB", "1131")
     assert await _held_by_fund(session, auth, f, *accounts) == {("1130-OB", "U1"): 126.0, ("1130-OB", None): 104.0}
     r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
@@ -555,7 +625,7 @@ async def test_a_receipt_undone_after_its_lot_moved_takes_shipping_off_the_accou
     assert r.status_code == 200, r.text
     await _finalize(client, auth, doc)
     accounts = ("1130-FRT", "1130-OB", "1131")
-    put = {("1130-OB", "U1", (1,), lots[0]): 5.0, ("1130-OB", "U2", (2,), lots[1]): 5.0}
+    put = {("1130-OB", "U1", (1,), 1, lots[0]): 5.0, ("1130-OB", "U2", (2,), 2, lots[1]): 5.0}
     assert await _landed_cells(session, auth, f, doc) == put
     r = await _move(client, auth, [lots[0]], await _new_inventory_account(client, auth))
     assert r.status_code == 200, r.text
@@ -565,7 +635,7 @@ async def test_a_receipt_undone_after_its_lot_moved_takes_shipping_off_the_accou
     r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
     assert r.status_code == 200, r.text
     assert await _landed_cells(session, auth, f, doc) == {
-        ("1130-OB", "U1", (1,), lots[0]): 5.0, ("1131", "U1", (1,), lots[0]): -5.0}
+        ("1130-OB", "U1", (1,), 1, lots[0]): 5.0, ("1131", "U1", (1,), 1, lots[0]): -5.0}
     assert await _held_by_fund(session, auth, f, *accounts) == {
         ("1130-FRT", "U1"): 5.0, ("1130-FRT", "U2"): 5.0, ("1131", None): 100.0, ("1130-OB", None): 100.0}
 
@@ -592,7 +662,7 @@ async def test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_acco
                                            for n, lot in enumerate(lots)))
     assert r.status_code == 200, r.text
     await _finalize(client, auth, doc)
-    put = {("1130-OB", "U1", (1,), first): 5.0, ("1131", "U2", (2,), second): 5.0}
+    put = {("1130-OB", "U1", (1,), 1, first): 5.0, ("1131", "U2", (2,), 2, second): 5.0}
     assert await _landed_cells(session, auth, f, doc) == put
     posting = auto_je.create_for_supplier_return
 
@@ -606,8 +676,8 @@ async def test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_acco
         "items": [{"item_id": lot, "quantity_returned": 10} for lot in (first, second)]})
     assert r.status_code == 200, r.text
     assert await _landed_cells(session, auth, f, doc) == {
-        ("1130-OB", "U1", (1,), first): 5.0, ("1130-OB", None, None, None): 0.01, ("6970", None, None, None): -0.01,
-        ("6970", "U2", (2,), second): 5.0}
+        ("1130-OB", "U1", (1,), 1, first): 5.0, ("1130-OB", None, None, None, None): 0.01, ("6970", None, None, None, None): -0.01,
+        ("6970", "U2", (2,), 2, second): 5.0}
 
 
 async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after(
@@ -620,9 +690,6 @@ async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing
     fund, and the bill going back to its order once more takes all of it back."""
     from test_older_stock_placement import _older_company, _startup
     from test_receipt_accounting import _doc, _finalize, _receive, _return
-
-    from celerp.services.account_roles import current_settings
-    from celerp.services.auto_je import _landed_cell, _landed_on_lots
 
     f = await _setup(client, auth)
     [lot] = await _older_company(session, client, auth, [100.0])
@@ -648,13 +715,10 @@ async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing
     await step(4)
     await to_order()
     await step(6, send_back=False)
-    on_stock = {("1130-OB", "U1", (1,), lot): 4.2, ("1130-OB", "U2", (2,), lot): 1.8}
+    on_stock = {("1130-OB", "U1", (1,), 1, lot): 4.2, ("1130-OB", "U2", (2,), 1, lot): 1.8}
     assert {cell: v for cell, v in (await _landed_cells(session, auth, f, doc)).items() if cell[0] == "1130-OB"} == on_stock
-    session.expire_all()
-    recorded = await _landed_on_lots(session, auth["company_id"], doc, await current_settings(session, auth["company_id"]),
-                                     cell=_landed_cell)
-    assert {(of, f[fund], lines): float(v) for (_, fund, lines, of), v in on_stock.items()} == {
-        (of, fund, lines): float(v) for (of, _, fund, lines), v in recorded.items()}
+    assert await _recorded(session, auth, f, doc) == {
+        (of, goods, fund, lines): v for (_, fund, lines, goods, of), v in on_stock.items()}
     r = await _return(client, auth, doc, lot, 6)
     assert r.status_code == 200, r.text
     first = [("1130-OB", "U1", (1,), -4.0), ("6970", "U1", (1,), 4.0)]

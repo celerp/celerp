@@ -2601,9 +2601,10 @@ def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Mappin
     them posted with (it gave for another fund's line, or the part is for no line) names
     every line that posted with it. A part whose lines are None is one the books hold for
     no line they name (_as_booked): it is written on its fund and names none, so it stays
-    where it was booked whatever fund a line of the document takes later."""
-    def carried(line: dict, fund, behind, **amount) -> list[dict]:
-        leg = {**line, **amount, **({"fund_id": fund} if fund else {})}
+    where it was booked whatever fund a line of the document takes later. Such a part also
+    carries the marks of the cell it is (the goods that took it), written on each of its lines."""
+    def carried(line: dict, fund, behind, marks=(), **amount) -> list[dict]:
+        leg = {**line, **amount, **({"fund_id": fund} if fund else {}), **dict(marks)}
         if behind is None:
             return [leg]
         of_fund = sorted(n for n, f in funds.items() if f == fund)
@@ -2612,9 +2613,9 @@ def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Mappin
     side = "debit" if any(line.get("debit") for line in lines) else "credit"
     weights = {i: to_decimal(line[side]) for i, line in enumerate(lines) if line.get(side)}
     out, taken = [], _Dec(0)
-    for fund, amount, behind in parts:
+    for fund, amount, behind, *marks in parts:
         out += [leg for i, share in split_on_weights(weights, amount, currency, taken) if share
-                for leg in carried(lines[i], fund, behind, **{side: to_stored_float(share)})]
+                for leg in carried(lines[i], fund, behind, *marks, **{side: to_stored_float(share)})]
         taken += amount
     return out
 
@@ -2807,12 +2808,15 @@ def _on_lot(settings: dict, e: Mapping) -> bool:
     return set(line_roles(settings, e)) <= set(_LOT_ROLES)
 
 
-def _as_booked(fund: str | None, amount: _Dec, named: tuple[int, ...]) -> tuple:
-    """A part of _side_by_funds for ``amount`` of landed cost a posted line holds (_landed_cell)
-    in ``fund`` for the document lines ``named``: for those lines, or for none where the line
-    named none (booked before the lines that paid were recorded), never for lines taken from
-    the funds the document's lines carry now."""
-    return fund or None, amount, dict.fromkeys(named, 0) if named else None
+def _as_booked(cell: tuple[str, int, str, tuple[int, ...]], amount: _Dec) -> tuple:
+    """A part of _side_by_funds for ``amount`` of the landed cost a posted line holds as
+    ``cell`` (_landed_cell), written as that cell and no other, so what is read of a cell is
+    what is taken off it: in its fund, for the document lines it names, or for none where it
+    names none (booked before the lines that paid were recorded), never for lines taken from
+    the funds the document's lines carry now, and with the goods that took it (_took_landed)."""
+    lot, index, fund, named = cell
+    return (fund or None, amount, dict.fromkeys(named, 0) if named else None,
+            _took_landed(index - 1 if index else None, lot))
 
 
 def _landed_cell(e: Mapping) -> tuple[str, int, str, tuple[int, ...]]:
@@ -3278,18 +3282,31 @@ async def create_for_supplier_return(
                     v = back
                 if v:
                     unrecorded[code] = v
-            paid: dict[tuple[int | None, str], list[tuple[str | None, _Dec, dict[int, int]]]] = {}
-            for of, part in by_lot.items():
-                own = {key: v for key, v in cells.items()
-                       if key[0] == of[1] and (of[0] is None or key[1] in (0, of[0] + 1)) and v > 0}
+            paid: dict[tuple[int | None, str], list[tuple]] = {}
+            booked = {cell[:2] for cell in _held_by_fund(
+                entry_lines(await _posted_landed_caps(session, company_id, doc_id)),
+                lambda e: _on_lot(settings, e), cell=_landed_cell)}
+            in_order = sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
+            for of, part in in_order:
+                # The line's own cells give first. Where the lot was booked cells for that
+                # line's goods and they hold less than the goods now take (goods of the lot
+                # sent back naming no line took them), the lot's other cells give the rest,
+                # each written as the cell it is.
                 need = money_total(part.values())
-                first = min(need, money_total(own.values()))
-                paid[of] = [*(_as_booked(fund, share, named)
-                              for (_, _, fund, named), share in split_on_weights(own, first, currency) if share),
-                            *([_as_booked(None, need - first, ())] if need > first else [])]
+                paid[of] = []
+                for mine in (True, False) if (of[1], (of[0] or 0) + 1) in booked else (True,):
+                    own = {key: v for key, v in cells.items() if key[0] == of[1] and v > 0 and mine == (
+                        of[0] is None or key[1] in (0, of[0] + 1))}
+                    give = min(need, money_total(own.values()))
+                    for key, share in split_on_weights(own, give, currency) if give else ():
+                        if share:
+                            paid[of].append(_as_booked(key, share))
+                            cells[key] -= share
+                    need -= give
+                if need:
+                    paid[of].append(_as_booked((of[1], 0 if of[0] is None else of[0] + 1, "", ()), need))
             if paid:
-                entries = [*({**line, **_took_landed(*of)}
-                             for of, part in sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
+                entries = [*(line for of, part in in_order
                              for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
                              for line in _side_by_funds(lines, paid[of], funds, currency)),
                            *leaving(unrecorded)]
@@ -6624,12 +6641,11 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
 
         def booked(at: tuple) -> list[dict]:
             role, code = at
-            return [{**leg, **_took_landed(index - 1 if index else None, lot)}
-                    for (lot, index, fund, named), part in sorted(cells[at].items()) if part
+            return [leg for cell, part in sorted(cells[at].items()) if part
                     for side in (("credit" if (role is None) == (part < 0) else "debit"),)
                     for leg in _side_by_funds(
                         [_line(code, role, **{side: abs(part)}) if role else _lot_line(settings, code, **{side: abs(part)})],
-                        [_as_booked(fund, abs(part), named)], funds, currency)]
+                        [_as_booked(cell, abs(part))], funds, currency)]
         entries = []
         for code in sorted({*left, *(code for role, code in cells if role is None)}):
             rest = left.get(code, _Dec(0)) - money_total(cells.get((None, code), {}).values())
