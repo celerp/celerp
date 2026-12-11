@@ -23,8 +23,8 @@
     {
       "text": "After an upgrade moves your tax lists to tax codes, a notice at the top lists what needs a look, such as bills whose withholding needs correcting, and each item links to the page that fixes it. Close the notice once you are done: Undo brings it back for everyone, and the Taxes settings page keeps the list while anything is left to check.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/dashboard", "selector": "main", "actions": []}
+      "image": "img/overview-tax-upgrade.webp",
+      "capture": {"route": "/dashboard", "selector": "#tax-upgrade-banner", "actions": [], "evidence": ["#tax-upgrade-banner a"]}
     },
     {
       "text": "You can also ask the assistant about these figures or recent activity, such as what was sold this week or who changed a record.",

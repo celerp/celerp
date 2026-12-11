@@ -23,11 +23,8 @@
     {
       "text": "On a customer's page, {taxes} keeps the customer's tax numbers, each from the date it applies.",
       "labels": {"taxes": "contacts.tax_ids_title"},
-      "image": null,
-      "capture": {"route": "/contacts/customers", "selector": "main", "actions": [
-        {"click": "main table tbody a[href^='/contacts/']"},
-        {"wait": "h3:has(+ #tax-ids-fingerprint)"}
-      ]}
+      "image": "img/add-customer-tax-numbers.webp",
+      "capture": {"route": "/contacts/customers", "selector": "main", "actions": [{"click": "main table tbody a[href^='/contacts/']"}, {"wait": "h3:has(+ #tax-ids-fingerprint)"}], "evidence": ["{taxes}"]}
     },
     {
       "text": "You can also ask the assistant to add or update customers, add a note, a person or an address, tag or merge contacts. It shows each change as a card and makes it only when you confirm.",

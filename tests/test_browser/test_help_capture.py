@@ -1045,6 +1045,9 @@ _BEFORE_OBLIGATION = {("core.settings-tax-compliance", 2)}
 # The help pages taken on a capture company of their own with records only they picture, so
 # the demo company's pictures do not change with them: page id -> what fills them in.
 _OWN_RECORDS = {"core.settings-withholding-corrections": seed_withholding_corrections}
+# The steps (page id, step number) taken on a capture company of their own for the same reason,
+# where the rest of their page pictures the demo company.
+_STEP_RECORDS = {("dashboard.overview", 3): seed_withholding_corrections}
 
 
 @pytest.fixture
@@ -1375,8 +1378,14 @@ def test_help_capture_every_page(request, page, browser_context, api_server, api
     page.context.new_cdp_session(page).send("Emulation.setTimezoneOverride", {"timezoneId": _CAPTURE_ZONE})
     records = _records(company["id"])
     with _store_connected(company["id"]) if company is demo_company else contextlib.nullcontext():
-        wrong = _capture_steps(page, help_page, page_id, suite_owner,
-                               lambda n: demo_company if (page_id, n) in _BEFORE_OBLIGATION else company)
+        def company_of(n: int) -> dict:
+            if (page_id, n) in _BEFORE_OBLIGATION:
+                return demo_company
+            if extra := _STEP_RECORDS.get((page_id, n)):
+                return capture_company(api_server, api, _CAPTURE_EMAIL.replace("@", f"+{page_id}-{n}@"), extra)
+            return company
+
+        wrong = _capture_steps(page, help_page, page_id, suite_owner, company_of)
     assert not wrong, "steps picturing a screen other than the one their text describes:\n" + "\n".join(wrong)
     assert page_id in _ADDS_RECORDS or _records(company["id"]) == records, (
         f"{page_id} added records to the capture company: list it in _ADDS_RECORDS")
