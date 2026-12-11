@@ -157,3 +157,14 @@ async def test_only_what_a_credit_note_settles_may_change_once_issued():
         with pytest.raises(HTTPException) as refused:
             refuse_issued_change(_ISSUED, "doc.updated", data)
         assert refused.value.status_code == 409
+
+
+async def test_an_issued_invoice_takes_its_card_collection():
+    """A collection attempt records what happens to an issued invoice after issue and changes
+    nothing that was issued; while the invoice is being sent it waits like every other event."""
+    from celerp.services.collection import ATTEMPT_EVENT
+    attempt = {"state": "pending", "attempt_number": 1, "amount_minor": 2000, "currency": "EUR"}
+    refuse_issued_change(_ISSUED, ATTEMPT_EVENT, attempt)
+    with pytest.raises(HTTPException) as exc:
+        refuse_issued_change({**_ISSUED, "legal_facts": {"issuing": True}}, ATTEMPT_EVENT, attempt)
+    assert exc.value.status_code == 409
