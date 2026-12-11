@@ -122,3 +122,22 @@ def test_po_all_includes_matching_draft(page, ui_server, api, width):
         expect(page.locator(f'table a[href="/docs/{order}"]')).to_have_count(1)
         expect(page.locator("#search-input")).to_have_value(ref)
         expect(page.locator("select[name=preset]")).to_have_value("all")
+
+
+def test_status_card_counts_line_up_when_a_label_wraps(page, ui_server, api):
+    """The purchase order status cards share one row; a label that wraps to two lines
+    ('Partially received') leaves its count on the same line as every other card's."""
+    _create(api)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{ui_server}/docs?type=purchase_order", wait_until="domcontentloaded")
+    page.locator(".status-cards .status-card-count").first.wait_for()
+    rows = page.eval_on_selector_all(".status-cards .status-card", """cards => {
+        const rows = {};
+        for (const c of cards) {
+            const top = Math.round(c.getBoundingClientRect().top);
+            const count = c.querySelector('.status-card-count').getBoundingClientRect();
+            (rows[top] = rows[top] || []).push(Math.round(count.bottom));
+        }
+        return Object.values(rows);
+    }""")
+    assert all(len(set(bottoms)) == 1 for bottoms in rows), rows

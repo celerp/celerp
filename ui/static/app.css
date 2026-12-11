@@ -1642,7 +1642,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--yellow .status-card-label::before { background: var(--c-yellow); }
 .status-card--red .status-card-label::before { background: var(--c-red); }
 .status-card--blue .status-card-label::before { background: var(--c-accent); }
-.status-card-count { font-size: 22px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; }
+.status-card-count { font-size: 22px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; margin-top: auto; }
 .status-card-total { font-size: 11px; font-family: var(--font-mono); color: var(--c-text2); }
 
 /* ─── Filter panel (ui.components.list_page.filter_panel) ─────────────────
