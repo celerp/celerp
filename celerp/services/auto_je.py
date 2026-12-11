@@ -3368,7 +3368,8 @@ async def create_for_supplier_return(
         tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
         kept_d = round_money(charges.settles["withheld"], currency) - earlier[R.TAX_WITHHELD_PAYABLE.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
-        settled = _return_difference(_Dec(0), money_total(credits.values()) - (payable + kept_d - tax_d + exchanged))
+        taken_off = payable + kept_d - tax_d + exchanged
+        settled = _return_difference(_Dec(0), money_total(credits.values()) - taken_off)
     goods_d = money_total(credits.values()) - money_total(settled.values())
     payable_d = goods_d + tax_d
     taken = round_money(payable_d / charges.rate, charges.currency)

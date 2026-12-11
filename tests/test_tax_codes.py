@@ -614,4 +614,4 @@ async def test_base_fraction_drives_the_invoice_and_its_posting(client):
     assert (await client.post(f"/docs/{draft['id']}/finalize", headers=h)).status_code == 200
     r = await client.get("/accounting/trial-balance", headers=h)
     assert r.status_code == 200 and r.json()["balanced"], r.text
-    assert {line["code"]: line["net"] for line in r.json()["lines"]}["2120"] == -5.0
+    assert float({line["code"]: line["net"] for line in r.json()["lines"]}["2120"]) == -5.0
