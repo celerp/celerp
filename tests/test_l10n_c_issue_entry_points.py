@@ -6,6 +6,7 @@ date and is never issued a second time."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 
 import pytest
@@ -436,3 +437,53 @@ async def test_statutory_facts_are_written_by_the_app_only(real_client, real_eng
                                 json={"fields_changed": {field: {"old": None, "new": sent[field]}}})
     assert refused(r), r.text
     assert field not in await get(real_client, auth, doc_id)
+
+
+def _assistant_tool(monkeypatch, app, method: str, path: str) -> dict:
+    """The assistant's tool for one documents route, compiled as for a company that uses the
+    documents module."""
+    from celerp.ai import tools
+
+    loaded = tools.loaded_modules()
+    monkeypatch.setattr(tools, "loaded_modules", lambda: [
+        m | {"api_routes": "celerp_docs.routes", "first_party": True} if m.get("name") == "celerp-docs" else m
+        for m in loaded])
+    [tool] = [c for c in tools.compile_agent_capabilities(app, {}, "owner").values()
+              if (c["method"], c["path"]) == (method, path)]
+    return tool
+
+
+@pytest.mark.asyncio
+async def test_the_assistant_issues_through_the_same_door_as_the_screen(real_client, real_engine, monkeypatch):
+    """The assistant's Issue tool takes what the document screen takes: nothing for a draft
+    written in Celerp, and for an invoice issued before it was imported the same two answers,
+    without which it is refused as the screen's Issue is."""
+    from celerp.ai import tools
+
+    app = real_client._transport.app
+    tool = _assistant_tool(monkeypatch, app, "POST", "/docs/{entity_id}/finalize")
+    assert tool["required_permissions"] == ("finalize_documents",) and tool["requires_confirmation"]
+    answers = tool["tool"]["function"]["parameters"]["properties"]["body"]["properties"]
+    assert '"reported", "report"' in json.dumps(answers["provenance"]) and "authority_reference" in answers, answers
+
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    bearer = auth["headers"]["Authorization"]
+
+    held = f"doc:{uuid.uuid4().hex[:8]}"
+    r = await _import_single(real_client, auth, held, IMPORTED_INVOICE | {"from_location_id": loc})
+    assert r.status_code in (200, 201), r.text
+    refused = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": held}}, "call-1")
+    assert not refused["ok"] and "compliance.issue_issued_before_import" in str(refused), refused
+    assert await _operations(real_engine, auth) == 0
+    done = await tools.execute_agent_capability(app, bearer, tool, {
+        "path": {"entity_id": held}, "body": {"provenance": "reported", "authority_reference": "AUTH-77"}}, "call-2")
+    assert done["ok"], done
+    final = await get(real_client, auth, held)
+    assert (final["status"] != "draft", final["ref_id"], final["legal_facts"]["reported_in"],
+            final["legal_facts"]["authority"]) == (True, "IMP-9001", "import", {"reference": "AUTH-77"}), final
+    assert await _operations(real_engine, auth) == 0
+
+    plain = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    issued = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": plain}}, "call-3")
+    assert issued["ok"] and await _operations(real_engine, auth) == 1, issued
