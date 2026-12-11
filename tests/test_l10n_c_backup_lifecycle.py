@@ -8,11 +8,14 @@ sent, so either is refused while the company has sent anything."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
 
+from celerp.compliance import operations
 from celerp.services.business_time import business_today
 from company_backup_support import download, read, restore
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
@@ -25,15 +28,15 @@ from test_money_stock_and_contact_invariants import _auth_company, make_authed_t
 from test_ui import _authed, ui_client  # noqa: F401 (fixture)
 
 
-async def _governed_company(real_engine, real_client) -> dict:
+async def _governed_company(real_engine, real_client, country: str = "zzPH") -> dict:
     async with maker(real_engine)() as s:
         auth = await _auth_company(s)
         await s.execute(text("UPDATE user_companies SET role='owner' WHERE company_id=:c"), {"c": auth["company_id"]})
         await s.commit()
         tok = await make_authed_token(s, str(auth["user_id"]), str(auth["company_id"]), "owner")
     auth.update(tok=tok, headers={"Authorization": f"Bearer {tok}"})
-    await _apply_country(real_client, auth, "zzPH")
-    auth["branch_id"] = (await governed(real_client, auth, "zzPH"))["branch_id"]
+    await _apply_country(real_client, auth, country)
+    auth["branch_id"] = (await governed(real_client, auth, country))["branch_id"]
     return auth
 
 
@@ -374,3 +377,79 @@ async def test_the_numbering_page_confirms_every_series_and_period_the_refusal_n
     r = await post(real_client, copy, f"/docs/{draft}/finalize")
     assert r.status_code == 200 and r.json().get("issuing"), r.text
     assert "data-numbering-type" in page.text
+
+
+RETURN = "/tax-returns/303/2026-3T"
+
+
+async def _return_copy(real_engine, real_client, auth) -> dict:
+    """The company's backup restored as a new company that uses the zzES module again."""
+    r = await restore(real_client, auth["tok"], await download(real_client, auth["tok"]), mode="new_company")
+    assert r.status_code == 201, r.text
+    copy = await _as(real_engine, auth, r.json()["company_id"])
+    assert (await store_credential(real_client, copy, COUNTRY_MODULE["zzES"])).status_code == 200
+    async with maker(real_engine)() as s:
+        await s.execute(text(
+            "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{enabled_modules}', "
+            "(settings::jsonb -> 'enabled_modules') || CAST(:m AS jsonb))::json WHERE id=:c"),
+            {"m": json.dumps([COUNTRY_MODULE["zzES"]]), "c": copy["company_id"]})
+        await s.commit()
+    return copy
+
+
+async def _prepared(real_client, auth) -> str:
+    r = await post(real_client, auth, f"{RETURN}/prepare")
+    assert r.status_code == 200, r.text
+    return r.json()["digest"]
+
+
+@pytest.mark.parametrize("answer", ["rejected", "none", "accepted", "amendment unanswered"])
+async def test_restored_return_stands_only_as_the_authority_accepted_it(real_engine, real_client, zz_modules,
+                                                                        data_dir, answer):
+    """A tax return in a backup restored as a new company. The copy holds no operation, so a
+    filing the authority rejected or never answered comes back as never filed: it is filed again
+    from the copy as an original and cannot be amended. A filing the authority accepted stays
+    filed with the authority's ids, cannot be filed twice and is amended; an amendment the
+    authority never answered comes back as never sent, so the same amendment sends from the copy."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    zzes.SCRIPT.update({"send": "rejected"} if answer == "rejected" else {})
+    try:
+        r = await post(real_client, auth, f"{RETURN}/file", {"digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and r.json()["operation_id"], r.text
+        if answer != "none":
+            assert await _run() == 1
+    finally:
+        zzes.SCRIPT.clear()
+    amendment = {"reason": "A late invoice"}
+    if answer == "amendment unanswered":
+        r = await post(real_client, auth, f"{RETURN}/amend", {**amendment, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and r.json()["operation_id"], r.text
+    source = (await real_client.get(RETURN, headers=auth["headers"])).json()
+    copy = await _return_copy(real_engine, real_client, auth)
+
+    restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    request = {**amendment, "digest": await _prepared(real_client, copy)}
+    if answer in ("rejected", "none"):
+        assert (restored["status"], restored["submitted"], restored["filed"]) == ("prepared", False, None), restored
+        r = await post(real_client, copy, f"{RETURN}/amend", request)
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_nothing_filed", r.text
+        r = await post(real_client, copy, f"{RETURN}/file", {"digest": request["digest"]})
+    else:
+        ids = source["filed"]["authority"]["ids"]
+        assert ids and source["filed"]["authority"]["state"] == "accepted", source
+        assert (restored["status"], restored["submitted"], restored["amendments"]) == ("filed", True, []), restored
+        assert restored["authority"]["state"] == "accepted" and restored["authority"]["ids"] == ids, restored
+        r = await post(real_client, copy, f"{RETURN}/file", {"digest": request["digest"]})
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_overlap", r.text
+        assert await _sent_by(real_engine, copy["company_id"]) == 0
+        r = await post(real_client, copy, f"{RETURN}/amend", request)
+        cited = {"operation_id": source["filed"]["operation_id"], "state": "accepted", "authority_ids": ids}
+    assert r.status_code == 200 and r.json()["operation_id"], r.text
+    async with maker(real_engine)() as s:
+        sent = await operations.for_document(s, uuid.UUID(copy["company_id"]), "tax_return:303:2026-3T")
+    assert [o.operation_id for o in sent] == [r.json()["operation_id"]], "the copy sends the one submission made from it"
+    submission = operations.submission_of(sent[0])
+    assert (submission["amendment"], submission["previous"], submission["accepted"]) == (
+        (False, None, None) if answer in ("rejected", "none") else (True, cited, cited)), submission

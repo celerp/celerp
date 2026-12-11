@@ -2053,7 +2053,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await place_company_stock(session, new_id)
             # Restored data must satisfy each enabled first-party module's current schema
             # before this new company is committed or can replace an existing one.
+            from celerp.compliance import returns
             from celerp.modules.slots import fire_lifecycle
+            await returns.end_unsent(session, company)
             failures = await fire_lifecycle("on_company_restored", session=session, company_id=new_id)
             if failures:
                 raise BackupError(422, t(UNSAVABLE))

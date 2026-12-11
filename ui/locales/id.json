@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "Laporan pajak disiapkan",
   "event.tax_return.filed": "Laporan pajak disampaikan",
   "event.tax_return.amended": "Laporan pajak dibetulkan",
+  "event.tax_return.answered": "Laporan pajak dijawab oleh otoritas pajak",
+  "event.tax_return.restored": "Pelaporan pajak yang tidak diterima dihapus saat pemulihan",
   "event.tax_return.line_classified": "Baris laporan diklasifikasikan",
   "event.tax_return.line_excluded": "Baris dikecualikan dari laporan",
   "event.tax_return.line_unmarked": "Penandaan baris laporan dibatalkan",

@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "Dichiarazione fiscale preparata",
   "event.tax_return.filed": "Dichiarazione fiscale presentata",
   "event.tax_return.amended": "Dichiarazione fiscale rettificata",
+  "event.tax_return.answered": "Dichiarazione fiscale con risposta dell'autorità fiscale",
+  "event.tax_return.restored": "Presentazione non accettata della dichiarazione fiscale rimossa al ripristino",
   "event.tax_return.line_classified": "Riga della dichiarazione classificata",
   "event.tax_return.line_excluded": "Riga esclusa dalla dichiarazione",
   "event.tax_return.line_unmarked": "Contrassegno della riga della dichiarazione rimosso",

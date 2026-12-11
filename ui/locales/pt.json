@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "Declaração fiscal preparada",
   "event.tax_return.filed": "Declaração fiscal apresentada",
   "event.tax_return.amended": "Declaração fiscal retificada",
+  "event.tax_return.answered": "Declaração fiscal respondida pela autoridade tributária",
+  "event.tax_return.restored": "Apresentação não aceite da declaração fiscal removida no restauro",
   "event.tax_return.line_classified": "Linha da declaração classificada",
   "event.tax_return.line_excluded": "Linha excluída da declaração",
   "event.tax_return.line_unmarked": "Marcação de linha da declaração desfeita",

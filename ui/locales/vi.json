@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "Đã lập tờ khai thuế",
   "event.tax_return.filed": "Đã nộp tờ khai thuế",
   "event.tax_return.amended": "Đã khai bổ sung tờ khai thuế",
+  "event.tax_return.answered": "Cơ quan thuế đã phản hồi tờ khai thuế",
+  "event.tax_return.restored": "Đã gỡ lần nộp tờ khai thuế chưa được chấp nhận khi khôi phục",
   "event.tax_return.line_classified": "Đã phân loại dòng tờ khai",
   "event.tax_return.line_excluded": "Đã loại trừ dòng khỏi tờ khai",
   "event.tax_return.line_unmarked": "Đã bỏ đánh dấu dòng tờ khai",

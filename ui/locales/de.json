@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "Steuererklärung vorbereitet",
   "event.tax_return.filed": "Steuererklärung eingereicht",
   "event.tax_return.amended": "Steuererklärung berichtigt",
+  "event.tax_return.answered": "Steuererklärung von der Steuerbehörde beantwortet",
+  "event.tax_return.restored": "Nicht angenommene Einreichung der Steuererklärung bei der Wiederherstellung entfernt",
   "event.tax_return.line_classified": "Position der Steuererklärung klassifiziert",
   "event.tax_return.line_excluded": "Position aus der Steuererklärung ausgeschlossen",
   "event.tax_return.line_unmarked": "Markierung einer Steuererklärungsposition aufgehoben",

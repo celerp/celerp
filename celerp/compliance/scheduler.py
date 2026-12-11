@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from celerp.compliance import credentials, entries, operations
+from celerp.compliance import credentials, entries, operations, returns
 from celerp.db import get_session_ctx
 from celerp.json_text import dump_json
 from celerp.models.company import Company
@@ -77,11 +77,12 @@ def _operation(first: Row) -> dict:
 async def record_outcome(session, operation_id: str, company_id, state: str, *, authority_ids: dict | None = None,
                          message: str | None = None, actor=None, at: datetime | None = None) -> list:
     """Add the authority's answer ``state`` as the operation's newest row under the caller's
-    company lock and run the ``statutory_outcome`` hooks; their failures (the caller rolls
-    back on any)."""
+    company lock, keep it on the tax return it answers (``returns.answered``) and run the
+    ``statutory_outcome`` hooks; their failures (the caller rolls back on any)."""
     await operations.append_state(
         session, company_id, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
         authority_ref=dump_json(authority_ids) if authority_ids is not None else None)
+    await returns.answered(session, await session.get(Company, company_id), operation_id, actor)
     return await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
                                 company_id=company_id, actor_id=actor)
 

@@ -91,9 +91,10 @@ _EVENT_TYPES: tuple[str, ...] = (
     "shop.sync.disabled", "shop.sync.enabled", "sub.cancelled", "sub.created", "sub.expired",
     "sub.generated", "sub.paused", "sub.resumed", "sub.updated", "sys.api_key.created",
     "sys.api_key.revoked", "sys.backup.created", "sys.company.created", "sys.localization.applied",
-    "sys.user.created", "sys.user.deactivated", "tax_return.amended", "tax_return.filed",
+    "sys.user.created", "sys.user.deactivated", "tax_return.amended", "tax_return.answered",
+    "tax_return.filed",
     "tax_return.line_classified", "tax_return.line_excluded", "tax_return.line_unmarked",
-    "tax_return.prepared",
+    "tax_return.prepared", "tax_return.restored",
 )
 EVENT_TYPE_LABELS: dict[str, str] = {et: f"event.{et}" for et in _EVENT_TYPES}
 

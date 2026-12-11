@@ -130,18 +130,56 @@ async def _stored(session, company_id, entity: str) -> dict:
     return dict(row.state) if row is not None and row.entity_type == ENTITY else {}
 
 
-async def _sent(session, company_id, entity: str) -> list[dict]:
-    """Every ``return`` operation of the return at its newest state, oldest first: the
-    authority's message and ids."""
-    rows = [await operations.newest(session, company_id, o.operation_id)
+def _answer(row) -> dict:
+    """Where an operation stands at its newest row: the authority's message and ids."""
+    return {"operation": row.operation_id, "state": row.state, "message": row.response or "",
+            "ids": json.loads(row.authority_ref or "{}")}
+
+
+async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
+    """Every submission of the return the authority was sent, oldest first, where each stands:
+    the company's ``return`` operations at their newest state, after the answers the return
+    keeps for operations the company does not hold (a restored company: ``end_unsent``)."""
+    live = [_answer(await operations.newest(session, company_id, o.operation_id))
             for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
-    return [{"operation": row.operation_id, "state": row.state, "message": row.response or "",
-             "ids": json.loads(row.authority_ref or "{}")} for row in rows]
+    held = {s["operation"] for s in live}
+    kept = [s["authority"] for s in (stored.get("filed") or {}, *(stored.get("amendments") or []))
+            if s.get("authority") and s["authority"]["operation"] not in held]
+    return kept + live
 
 
-async def _authority(session, company_id, entity: str) -> dict | None:
+async def _authority(session, company_id, entity: str, stored: dict) -> dict | None:
     """Where the return's newest submission stands with the authority, or None when none was sent."""
-    return next(reversed(await _sent(session, company_id, entity)), None)
+    return next(reversed(await _sent(session, company_id, entity, stored)), None)
+
+
+async def answered(session, company, operation_id: str, actor=None) -> None:
+    """Keep the authority's newest answer to a ``return`` operation on the return it submitted,
+    so a backup, which carries no operation, still says what the authority accepted."""
+    first = await operations.opening(session, company.id, operation_id)
+    if first is None or first.kind != "return":
+        return
+    newest = await operations.newest(session, company.id, operation_id)
+    await emit_event(session, company_id=company.id, entity_id=first.document_id, entity_type=ENTITY,
+                     event_type="tax_return.answered", actor_id=actor, location_id=None, source="api",
+                     idempotency_key=f"{operation_id}:answered:{newest.seq}", metadata_={},
+                     data={**_answer(newest), "date": business_today((company.settings or {}).get("timezone")).isoformat()})
+
+
+async def end_unsent(session, company) -> None:
+    """A restored company has sent nothing (its backup carries no statutory operation). A
+    submission the authority accepted stays as the return holds its answer; one it rejected or
+    never answered comes back as never filed, so it is filed again from the copy."""
+    rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
+        Projection.company_id == company.id, Projection.entity_type == ENTITY)
+        .order_by(Projection.entity_id))).all()
+    for entity, state in rows:
+        if any(s.get("operation_id") and (s.get("authority") or {}).get("state") != "accepted"
+               for s in (state.get("filed") or {}, *(state.get("amendments") or []))):
+            await emit_event(session, company_id=company.id, entity_id=entity, entity_type=ENTITY,
+                             event_type="tax_return.restored", actor_id=None, location_id=None, source="restore",
+                             idempotency_key=uuid.uuid4().hex, metadata_={},
+                             data={"date": business_today((company.settings or {}).get("timezone")).isoformat()})
 
 
 def _cited(sent: dict | None) -> dict | None:
@@ -155,7 +193,7 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
     naming the stored module otherwise); without, a stored return reads with no module."""
     settings = dict(company.settings or {})
     stored = await _stored(session, company.id, entity_id(rtype, period))
-    authority = await _authority(session, company.id, entity_id(rtype, period))
+    authority = await _authority(session, company.id, entity_id(rtype, period), stored)
     currency = str(settings.get("currency") or "USD").upper()
     if not SLOT.is_available("return_mapping", rtype, settings):
         if not stored:
@@ -708,7 +746,7 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
         Projection.entity_id.startswith(f"{ENTITY}:{ret.type}:", autoescape=True)))).all()
     for entity, s in rows:
         if (s.get("start", "") <= ret.end and s.get("end", "") >= ret.start
-                and _stands(s, await _authority(session, company_id, entity))):
+                and _stands(s, await _authority(session, company_id, entity, s))):
             return s.get("period")
     return None
 
@@ -725,7 +763,7 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
     module, operation_id = _module(ret.type)["module"], None
     submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
     if module and operations.awaits_transport(module, "return"):
-        earlier = await _sent(session, company.id, ret.entity_id)
+        earlier = await _sent(session, company.id, ret.entity_id, ret.stored)
         operation_id = await operations.open_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
             number=ret.period, module=module, module_version=module_version(module),
@@ -773,7 +811,8 @@ def _reason(reason: str | None) -> str:
 async def amend(session, company, user_id, rtype: str, period: str, reason: str | None, digest: str) -> dict:
     """Record new figures beside the filed ones, with the reason (``_submit``, whose operation id
     is answered as ``operation_id``); the filed event stays as it is. An amendment is identified
-    by its place after the submissions before it with its figures and reason, so the same request
+    by its place after the amendments before it (those a restore dropped as never sent included)
+    with its figures and reason, so the same request
     sent again (its answer was lost) is the amendment already recorded, with its event and its
     operation; one the authority rejected is sent again as a new amendment. A new amendment is
     refused (409) while the authority has not answered the return's newest submission, and a
@@ -789,7 +828,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     newest = amendments[-1] if amendments else {}
     repeat = {k: newest.get(k) for k in request} == request and (
         await operations.state(session, company.id, newest["operation_id"]) if newest.get("operation_id") else None) != "rejected"
-    key = f"{ret.entity_id}:amended:{len(amendments) - repeat}"
+    key = f"{ret.entity_id}:amended:{len(amendments) + ret.stored.get('unsent', 0) - repeat}"
     stored = await keyed_event(session, company.id, key, request)
     if stored is None and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
         refuse(409, "err_unanswered")

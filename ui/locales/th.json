@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "จัดทำแบบยื่นภาษีแล้ว",
   "event.tax_return.filed": "ยื่นแบบภาษีแล้ว",
   "event.tax_return.amended": "ยื่นแบบภาษีแก้ไขแล้ว",
+  "event.tax_return.answered": "หน่วยงานภาษีตอบกลับแบบภาษีแล้ว",
+  "event.tax_return.restored": "ลบการยื่นแบบภาษีที่ไม่ได้รับการยอมรับเมื่อกู้คืนข้อมูล",
   "event.tax_return.line_classified": "จัดประเภทรายการในแบบยื่นแล้ว",
   "event.tax_return.line_excluded": "ตัดรายการออกจากแบบยื่นแล้ว",
   "event.tax_return.line_unmarked": "ยกเลิกการทำเครื่องหมายรายการในแบบยื่นแล้ว",

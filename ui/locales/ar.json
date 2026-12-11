@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "تم إعداد الإقرار الضريبي",
   "event.tax_return.filed": "تم تقديم الإقرار الضريبي",
   "event.tax_return.amended": "تم تعديل الإقرار الضريبي",
+  "event.tax_return.answered": "ردّت الهيئة الضريبية على الإقرار الضريبي",
+  "event.tax_return.restored": "تمت إزالة تقديم الإقرار الضريبي غير المقبول عند الاستعادة",
   "event.tax_return.line_classified": "تم تصنيف بند في الإقرار",
   "event.tax_return.line_excluded": "تم استبعاد بند من الإقرار",
   "event.tax_return.line_unmarked": "تم إلغاء علامة بند في الإقرار",

@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "የግብር መግለጫ ተዘጋጅቷል",
   "event.tax_return.filed": "የግብር መግለጫ ቀርቧል",
   "event.tax_return.amended": "የግብር መግለጫ ተሻሽሏል",
+  "event.tax_return.answered": "የግብር ባለሥልጣኑ ለግብር መግለጫው መልስ ሰጥቷል",
+  "event.tax_return.restored": "ተቀባይነት ያላገኘ የግብር መግለጫ ማቅረቢያ በመልሶ ማስመለስ ጊዜ ተወግዷል",
   "event.tax_return.line_classified": "የመግለጫ ረድፍ ተመድቧል",
   "event.tax_return.line_excluded": "ረድፍ ከመግለጫ ተወግዷል",
   "event.tax_return.line_unmarked": "የመግለጫ ረድፍ ምልክት ተነስቷል",

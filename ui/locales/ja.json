@@ -9637,6 +9637,8 @@
   "event.tax_return.prepared": "税務申告書を作成しました",
   "event.tax_return.filed": "税務申告書を提出済みにしました",
   "event.tax_return.amended": "税務申告書を修正しました",
+  "event.tax_return.answered": "税務当局が税務申告書に回答しました",
+  "event.tax_return.restored": "受理されていない税務申告書の提出を復元時に削除しました",
   "event.tax_return.line_classified": "申告書明細を分類しました",
   "event.tax_return.line_excluded": "申告書から明細を除外しました",
   "event.tax_return.line_unmarked": "申告書明細の設定を取り消しました",
