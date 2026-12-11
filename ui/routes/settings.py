@@ -284,312 +284,327 @@ def _list_append(gname: str, pname: str, redir: str, row: dict, *, fingerprinted
     return create_row
 
 
-def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
-    """Register GET edit, PATCH, POST new, DELETE for tax CRUD at /settings/{prefix}/...
 
-    get_fn_name/patch_fn_name are attribute names on the ``api`` module, resolved
-    at call time so that ``unittest.mock.patch`` can intercept them.
-    """
+async def _read_taxes(request: Request, gname: str) -> list[dict] | FT:
+    """The list ``gname`` reads, or the cell-error paragraph to show instead."""
+    token = _token(request)
+    if not token:
+        return P(t("error.session_expired"), cls="cell-error")
+    try:
+        return await getattr(api, gname)(token)
+    except APIError as e:
+        if e.status == 401:
+            raise
+        return P(str(e.detail), cls="cell-error")
 
-    async def _read_taxes(request: Request, gname: str) -> list[dict] | FT:
-        """The list ``gname`` reads, or the cell-error paragraph to show instead."""
+
+async def _tax_at(request: Request, gname: str, idx: int, field: str) -> dict | FT:
+    """The tax row ``idx`` of the list ``gname`` reads (an empty row past its end), or the
+    cell-error paragraph to show instead."""
+    if idx < 0 or field not in _TAX_FIELDS:
+        return P(t("error.invalid_value"), cls="cell-error")
+    taxes = await _read_taxes(request, gname)
+    if not isinstance(taxes, list):
+        return taxes
+    return taxes[idx] if idx < len(taxes) else {}
+
+
+async def _version_at(request: Request, gname: str, idx: int, v: int, field: str) -> dict | FT:
+    """Rate version ``v`` of tax row ``idx``, or the cell-error paragraph to show instead."""
+    taxes = await _read_taxes(request, gname)
+    if not isinstance(taxes, list):
+        return taxes
+    if field not in _VERSION_FIELDS or not (0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"])):
+        return P(t("error.invalid_value"), cls="cell-error")
+    return taxes[idx]["versions"][v]
+
+
+async def _cell_day(request: Request, field: str) -> date | None:
+    """The company's today for a rate cell (the rate shown is the one in force that day)."""
+    return date.fromisoformat(await _company_today(_token(request))) if field == "rate" else None
+
+
+def _tax_edit(pfx, gname):
+    async def tax_field_edit(request: Request, idx: int, field: str):
+        tax = await _tax_at(request, gname, idx, field)
+        if not isinstance(tax, dict):
+            return tax
+        restore_url = f"/settings/{pfx}/{idx}/{field}/display"
+        esc_js = call("celerpCellKey", THIS, EVENT, {"url": restore_url})
+        if field in _TAX_SELECT_FIELDS:
+            if field in _TAX_BOOL_FIELDS:
+                val = str(bool(tax.get(field))).lower()
+                choices = [("true", "settings.yes"), ("false", "settings.no")]
+            else:
+                val = str(tax.get(field, "") or "")
+                choices = [(v, f"enum.tax_type.{v}") for v in TAX_TYPES]
+            return Td(
+                Select(
+                    *[Option(t(label), value=v, selected=(v == val)) for v, label in choices],
+                    name="value",
+                    hx_patch=f"/settings/{pfx}/{idx}/{field}",
+                    hx_target="closest td", hx_swap="outerHTML", hx_include=f"this,#{pfx}-fingerprint",
+                    hx_trigger="change",
+                    cls="cell-input cell-input--select", autofocus=True,
+                    onkeydown=esc_js,
+                ),
+                cls="cell cell--editing",
+            )
+        # Typed fields use the shared cell editor: Enter saves, Escape restores, and an
+        # untouched editor puts the shown cell back without a write.
+        val = _rate_on(tax, await _cell_day(request, field)) if field == "rate" else tax.get(field)
+        if field == "rate" and val not in (None, ""):
+            val = plain_number(to_float(val))
+        return editable_cell(str(idx), field, val, cell_type="rate" if field == "rate" else "text",
+                             patch_url=f"/settings/{pfx}/{idx}/{field}", restore_url=restore_url,
+                             cls_extra="cell--number" if field == "rate" else "",
+                             include=f"#{pfx}-fingerprint")
+    return tax_field_edit
+
+
+def _tax_display(pfx, gname):
+    async def tax_field_display(request: Request, idx: int, field: str):
+        """The display cell again (the Escape cancel handler)."""
+        tax = await _tax_at(request, gname, idx, field)
+        if not isinstance(tax, dict):
+            return tax
+        return _tax_display_cell(idx, field, tax, await _cell_day(request, field), prefix=pfx)
+    return tax_field_display
+
+
+def _tax_patch(pfx, gname, pname):
+    async def tax_field_patch(request: Request, idx: int, field: str):
         token = _token(request)
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
+        if idx < 0 or field not in _TAX_FIELDS:
+            return P(t("error.invalid_value"), cls="cell-error")
+        form = await request.form()
+        value = str(form.get("value", ""))
+        if field in _TAX_BOOL_FIELDS and value.strip().lower() not in _YES_NO:
+            return P(t("settings.value_must_be_yes_or_no"), cls="cell-error")
+        if field == "tax_type" and value not in TAX_TYPES:
+            return P(t("error.invalid_tax_type", value=repr(value)), cls="cell-error")
+        if field == "rate":
+            try:
+                rate = api.typed_amount(value)
+            except APIError as e:
+                return P(str(e.detail), cls="cell-error")
+            except ValueError:
+                return P(t("settings.rate_must_be_a_number"), cls="cell-error")
+        day = await _cell_day(request, field)
+        at = None
         try:
-            return await getattr(api, gname)(token)
+            taxes = await getattr(api, gname)(token)
+            if idx < len(taxes):
+                if field == "rate":
+                    # The rate shown is the one in force today, so the edit changes that version.
+                    try:
+                        at = version_on(TaxCode.model_validate(taxes[idx]), day)
+                    except NoRateInForce:
+                        return P(t("settings.no_rate_in_force", name=taxes[idx].get("name", ""), date=day),
+                                 cls="cell-error")
+                    taxes[idx]["versions"][at]["rate"] = rate
+                elif field in _TAX_BOOL_FIELDS:
+                    taxes[idx][field] = _YES_NO[value.strip().lower()]
+                else:
+                    taxes[idx][field] = value
+            await getattr(api, pname)(token, taxes, str(form.get("fingerprint", "")))
+            taxes = await getattr(api, gname)(token)
         except APIError as e:
             if e.status == 401:
                 raise
             return P(str(e.detail), cls="cell-error")
+        tax = taxes[idx] if idx < len(taxes) else {}
+        # The version the rate cell edited also shows in the rate versions under the row.
+        version = (_version_cell(pfx, idx, at, "rate", tax["versions"][at], oob=True)
+                   if at is not None and at < len(tax.get("versions", [])) else "")
+        return (_tax_display_cell(idx, field, tax, day, prefix=pfx), version,
+                _tax_fingerprint(pfx, taxes, oob=True))
+    return tax_field_patch
 
-    async def _tax_at(request: Request, gname: str, idx: int, field: str) -> dict | FT:
-        """The tax row ``idx`` of the list ``gname`` reads (an empty row past its end), or the
-        cell-error paragraph to show instead."""
-        if idx < 0 or field not in _TAX_FIELDS:
-            return P(t("error.invalid_value"), cls="cell-error")
-        taxes = await _read_taxes(request, gname)
-        if not isinstance(taxes, list):
-            return taxes
-        return taxes[idx] if idx < len(taxes) else {}
 
-    async def _version_at(request: Request, gname: str, idx: int, v: int, field: str) -> dict | FT:
-        """Rate version ``v`` of tax row ``idx``, or the cell-error paragraph to show instead."""
-        taxes = await _read_taxes(request, gname)
-        if not isinstance(taxes, list):
-            return taxes
-        if field not in _VERSION_FIELDS or not (0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"])):
-            return P(t("error.invalid_value"), cls="cell-error")
-        return taxes[idx]["versions"][v]
+def _tax_version_edit(pfx, gname):
+    async def version_field_edit(request: Request, idx: int, v: int, field: str):
+        version = await _version_at(request, gname, idx, v, field)
+        if not isinstance(version, dict):
+            return version
+        val = version.get(field)
+        if field == "rate":
+            val = plain_number(float(val))
+        base = f"/settings/{pfx}/{idx}/versions/{v}/{field}"
+        return editable_cell(f"{idx}-{v}", field, "" if val is None else str(val), cell_type=_VERSION_FIELDS[field],
+                             patch_url=base, restore_url=f"{base}/display",
+                             cls_extra="cell--number" if field == "rate" else "", include=f"#{pfx}-fingerprint")
+    return version_field_edit
 
-    async def _cell_day(request: Request, field: str) -> date | None:
-        """The company's today for a rate cell (the rate shown is the one in force that day)."""
-        return date.fromisoformat(await _company_today(_token(request))) if field == "rate" else None
 
-    def _make_edit(pfx, gname):
-        async def tax_field_edit(request: Request, idx: int, field: str):
-            tax = await _tax_at(request, gname, idx, field)
-            if not isinstance(tax, dict):
-                return tax
-            restore_url = f"/settings/{pfx}/{idx}/{field}/display"
-            esc_js = call("celerpCellKey", THIS, EVENT, {"url": restore_url})
-            if field in _TAX_SELECT_FIELDS:
-                if field in _TAX_BOOL_FIELDS:
-                    val = str(bool(tax.get(field))).lower()
-                    choices = [("true", "settings.yes"), ("false", "settings.no")]
-                else:
-                    val = str(tax.get(field, "") or "")
-                    choices = [(v, f"enum.tax_type.{v}") for v in TAX_TYPES]
-                return Td(
-                    Select(
-                        *[Option(t(label), value=v, selected=(v == val)) for v, label in choices],
-                        name="value",
-                        hx_patch=f"/settings/{pfx}/{idx}/{field}",
-                        hx_target="closest td", hx_swap="outerHTML", hx_include=f"this,#{pfx}-fingerprint",
-                        hx_trigger="change",
-                        cls="cell-input cell-input--select", autofocus=True,
-                        onkeydown=esc_js,
-                    ),
-                    cls="cell cell--editing",
-                )
-            # Typed fields use the shared cell editor: Enter saves, Escape restores, and an
-            # untouched editor puts the shown cell back without a write.
-            val = _rate_on(tax, await _cell_day(request, field)) if field == "rate" else tax.get(field)
-            if field == "rate" and val not in (None, ""):
-                val = plain_number(to_float(val))
-            return editable_cell(str(idx), field, val, cell_type="rate" if field == "rate" else "text",
-                                 patch_url=f"/settings/{pfx}/{idx}/{field}", restore_url=restore_url,
-                                 cls_extra="cell--number" if field == "rate" else "",
-                                 include=f"#{pfx}-fingerprint")
-        return tax_field_edit
+def _tax_version_display(pfx, gname):
+    async def version_field_display(request: Request, idx: int, v: int, field: str):
+        """The version cell again (the Escape cancel handler)."""
+        version = await _version_at(request, gname, idx, v, field)
+        if not isinstance(version, dict):
+            return version
+        return _version_cell(pfx, idx, v, field, version)
+    return version_field_display
 
-    def _make_display(pfx, gname):
-        async def tax_field_display(request: Request, idx: int, field: str):
-            """The display cell again (the Escape cancel handler)."""
-            tax = await _tax_at(request, gname, idx, field)
-            if not isinstance(tax, dict):
-                return tax
-            return _tax_display_cell(idx, field, tax, await _cell_day(request, field), prefix=pfx)
-        return tax_field_display
 
-    def _make_patch(pfx, gname, pname):
-        async def tax_field_patch(request: Request, idx: int, field: str):
-            token = _token(request)
-            if not token:
-                return P(t("error.session_expired"), cls="cell-error")
-            if idx < 0 or field not in _TAX_FIELDS:
-                return P(t("error.invalid_value"), cls="cell-error")
-            form = await request.form()
-            value = str(form.get("value", ""))
-            if field in _TAX_BOOL_FIELDS and value.strip().lower() not in _YES_NO:
-                return P(t("settings.value_must_be_yes_or_no"), cls="cell-error")
-            if field == "tax_type" and value not in TAX_TYPES:
-                return P(t("error.invalid_tax_type", value=repr(value)), cls="cell-error")
-            if field == "rate":
-                try:
-                    rate = api.typed_amount(value)
-                except APIError as e:
-                    return P(str(e.detail), cls="cell-error")
-                except ValueError:
-                    return P(t("settings.rate_must_be_a_number"), cls="cell-error")
-            day = await _cell_day(request, field)
-            at = None
+def _tax_version_patch(pfx, gname, pname):
+    async def version_field_patch(request: Request, idx: int, v: int, field: str):
+        token = _token(request)
+        form = await request.form()
+        raw = str(form.get("value", "")).strip()
+        if field == "rate":
             try:
-                taxes = await getattr(api, gname)(token)
-                if idx < len(taxes):
-                    if field == "rate":
-                        # The rate shown is the one in force today, so the edit changes that version.
-                        try:
-                            at = version_on(TaxCode.model_validate(taxes[idx]), day)
-                        except NoRateInForce:
-                            return P(t("settings.no_rate_in_force", name=taxes[idx].get("name", ""), date=day),
-                                     cls="cell-error")
-                        taxes[idx]["versions"][at]["rate"] = rate
-                    elif field in _TAX_BOOL_FIELDS:
-                        taxes[idx][field] = _YES_NO[value.strip().lower()]
-                    else:
-                        taxes[idx][field] = value
-                await getattr(api, pname)(token, taxes, str(form.get("fingerprint", "")))
-                taxes = await getattr(api, gname)(token)
+                value = api.typed_amount(raw)
             except APIError as e:
-                if e.status == 401:
-                    raise
                 return P(str(e.detail), cls="cell-error")
-            tax = taxes[idx] if idx < len(taxes) else {}
-            # The version the rate cell edited also shows in the rate versions under the row.
-            version = (_version_cell(pfx, idx, at, "rate", tax["versions"][at], oob=True)
-                       if at is not None and at < len(tax.get("versions", [])) else "")
-            return (_tax_display_cell(idx, field, tax, day, prefix=pfx), version,
-                    _tax_fingerprint(pfx, taxes, oob=True))
-        return tax_field_patch
-
-    def _make_version_edit(pfx, gname):
-        async def version_field_edit(request: Request, idx: int, v: int, field: str):
-            version = await _version_at(request, gname, idx, v, field)
-            if not isinstance(version, dict):
-                return version
-            val = version.get(field)
-            if field == "rate":
-                val = plain_number(float(val))
-            base = f"/settings/{pfx}/{idx}/versions/{v}/{field}"
-            return editable_cell(f"{idx}-{v}", field, "" if val is None else str(val), cell_type=_VERSION_FIELDS[field],
-                                 patch_url=base, restore_url=f"{base}/display",
-                                 cls_extra="cell--number" if field == "rate" else "", include=f"#{pfx}-fingerprint")
-        return version_field_edit
-
-    def _make_version_display(pfx, gname):
-        async def version_field_display(request: Request, idx: int, v: int, field: str):
-            """The version cell again (the Escape cancel handler)."""
-            version = await _version_at(request, gname, idx, v, field)
-            if not isinstance(version, dict):
-                return version
-            return _version_cell(pfx, idx, v, field, version)
-        return version_field_display
-
-    def _make_version_patch(pfx, gname, pname):
-        async def version_field_patch(request: Request, idx: int, v: int, field: str):
-            token = _token(request)
-            form = await request.form()
-            raw = str(form.get("value", "")).strip()
-            if field == "rate":
-                try:
-                    value = api.typed_amount(raw)
-                except APIError as e:
-                    return P(str(e.detail), cls="cell-error")
-                except ValueError:
-                    return P(t("settings.rate_must_be_a_number"), cls="cell-error")
-            elif field in _VERSION_FIELDS:
-                try:
-                    value = date.fromisoformat(raw).isoformat() if raw else None
-                except ValueError:
-                    return P(t("error.date_invalid", value=raw), cls="cell-error")
-            else:
+            except ValueError:
+                return P(t("settings.rate_must_be_a_number"), cls="cell-error")
+        elif field in _VERSION_FIELDS:
+            try:
+                value = date.fromisoformat(raw).isoformat() if raw else None
+            except ValueError:
+                return P(t("error.date_invalid", value=raw), cls="cell-error")
+        else:
+            return P(t("error.invalid_value"), cls="cell-error")
+        try:
+            taxes = await getattr(api, gname)(token)
+            if not (0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"])):
                 return P(t("error.invalid_value"), cls="cell-error")
-            try:
-                taxes = await getattr(api, gname)(token)
-                if not (0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"])):
-                    return P(t("error.invalid_value"), cls="cell-error")
-                taxes[idx]["versions"][v][field] = value
-                await getattr(api, pname)(token, taxes, str(form.get("fingerprint", "")))
-                taxes = await getattr(api, gname)(token)
-            except APIError as e:
-                if e.status == 401:
-                    raise
-                return P(str(e.detail), cls="cell-error")
-            tax = taxes[idx]
-            # A version's rate or dates can change the rate in force today, shown in the row above.
-            return (_version_cell(pfx, idx, v, field, tax["versions"][v]),
-                    _tax_display_cell(idx, "rate", tax, await _cell_day(request, "rate"), prefix=pfx, oob=True),
-                    _tax_fingerprint(pfx, taxes, oob=True))
-        return version_field_patch
+            taxes[idx]["versions"][v][field] = value
+            await getattr(api, pname)(token, taxes, str(form.get("fingerprint", "")))
+            taxes = await getattr(api, gname)(token)
+        except APIError as e:
+            if e.status == 401:
+                raise
+            return P(str(e.detail), cls="cell-error")
+        tax = taxes[idx]
+        # A version's rate or dates can change the rate in force today, shown in the row above.
+        return (_version_cell(pfx, idx, v, field, tax["versions"][v]),
+                _tax_display_cell(idx, "rate", tax, await _cell_day(request, "rate"), prefix=pfx, oob=True),
+                _tax_fingerprint(pfx, taxes, oob=True))
+    return version_field_patch
 
-    def _make_add_version(gname, pname, redir):
-        async def add_version(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            try:
-                taxes = await getattr(api, gname)(token)
-                if 0 <= idx < len(taxes):
-                    _append_version(taxes[idx]["versions"], date.fromisoformat(await _company_today(token)))
-                    await getattr(api, pname)(token, taxes, str((await request.form()).get("fingerprint", "")))
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return add_version
 
-    def _make_remove_version(gname, pname, redir):
-        async def remove_version(request: Request, idx: int, v: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            try:
-                taxes = await getattr(api, gname)(token)
-                if 0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"]):
-                    # The server refuses a code left with no version.
-                    taxes[idx]["versions"].pop(v)
-                    await getattr(api, pname)(token, taxes, request.query_params.get("fingerprint", ""))
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return remove_version
+def _tax_add_version(gname, pname, redir):
+    async def add_version(request: Request, idx: int):
+        from starlette.responses import Response as _R
+        token = _token(request)
+        try:
+            taxes = await getattr(api, gname)(token)
+            if 0 <= idx < len(taxes):
+                _append_version(taxes[idx]["versions"], date.fromisoformat(await _company_today(token)))
+                await getattr(api, pname)(token, taxes, str((await request.form()).get("fingerprint", "")))
+        except APIError as e:
+            return api.refusal_response(e)
+        return _R("", status_code=204, headers={"HX-Redirect": redir})
+    return add_version
 
-    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
-    app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
-    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/display")(_make_display(prefix, get_fn_name))
-    app.post(f"/settings/{prefix}/new")(_list_append(
-        get_fn_name, patch_fn_name, redirect_url, {"name": "New Tax", "tax_type": "sales", "versions": [{"rate": 0.0}]}, fingerprinted=True))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url, fingerprinted=True))
+
+def _tax_remove_version(gname, pname, redir):
+    async def remove_version(request: Request, idx: int, v: int):
+        from starlette.responses import Response as _R
+        token = _token(request)
+        try:
+            taxes = await getattr(api, gname)(token)
+            if 0 <= idx < len(taxes) and 0 <= v < len(taxes[idx]["versions"]):
+                # The server refuses a code left with no version.
+                taxes[idx]["versions"].pop(v)
+                await getattr(api, pname)(token, taxes, request.query_params.get("fingerprint", ""))
+        except APIError as e:
+            return api.refusal_response(e)
+        return _R("", status_code=204, headers={"HX-Redirect": redir})
+    return remove_version
+
+
+def _register_list_cells(app, prefix: str, edit, patch, new_row, delete_row) -> None:
+    """The routes of a settings list kept as one array at /settings/{prefix}/...: a cell's editor
+    and its save, a new row and a row's delete."""
+    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(edit)
+    app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(patch)
+    app.post(f"/settings/{prefix}/new")(new_row)
+    app.delete(f"/settings/{prefix}/{{idx}}")(delete_row)
+
+
+def _register_tax_cells(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
+    """The routes of a tax list at /settings/{prefix}/...: its cells and rows, and each row's
+    rate versions.
+
+    get_fn_name/patch_fn_name are attribute names on the ``api`` module, resolved
+    at call time so that ``unittest.mock.patch`` can intercept them.
+    """
+    _register_list_cells(
+        app, prefix, _tax_edit(prefix, get_fn_name), _tax_patch(prefix, get_fn_name, patch_fn_name),
+        _list_append(get_fn_name, patch_fn_name, redirect_url,
+                     {"name": "New Tax", "tax_type": "sales", "versions": [{"rate": 0.0}]}, fingerprinted=True),
+        _list_delete(get_fn_name, patch_fn_name, redirect_url, fingerprinted=True))
+    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/display")(_tax_display(prefix, get_fn_name))
     versions = f"/settings/{prefix}/{{idx}}/versions"
-    app.get(f"{versions}/{{v}}/{{field}}/edit")(_make_version_edit(prefix, get_fn_name))
-    app.get(f"{versions}/{{v}}/{{field}}/display")(_make_version_display(prefix, get_fn_name))
-    app.patch(f"{versions}/{{v}}/{{field}}")(_make_version_patch(prefix, get_fn_name, patch_fn_name))
-    app.post(versions)(_make_add_version(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"{versions}/{{v}}")(_make_remove_version(get_fn_name, patch_fn_name, redirect_url))
+    app.get(f"{versions}/{{v}}/{{field}}/edit")(_tax_version_edit(prefix, get_fn_name))
+    app.get(f"{versions}/{{v}}/{{field}}/display")(_tax_version_display(prefix, get_fn_name))
+    app.patch(f"{versions}/{{v}}/{{field}}")(_tax_version_patch(prefix, get_fn_name, patch_fn_name))
+    app.post(versions)(_tax_add_version(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"{versions}/{{v}}")(_tax_remove_version(get_fn_name, patch_fn_name, redirect_url))
 
 
-def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
-    """Register GET edit, PATCH, POST new, DELETE for terms CRUD at /settings/{prefix}/..."""
 
-    def _make_edit(pfx, gname):
-        async def term_field_edit(request: Request, idx: int, field: str):
-            token = _token(request)
-            if not token:
-                return P(t("error.session_expired"), cls="cell-error")
+
+def _term_edit(pfx, gname):
+    async def term_field_edit(request: Request, idx: int, field: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        try:
+            terms = await getattr(api, gname)(token)
+        except APIError as e:
+            return P(e.detail, cls="cell-error")
+        term = terms[idx] if idx < len(terms) else {}
+        val = str(term.get(field, "") or "")
+        input_type = "number" if field == "days" else "text"
+        return Td(
+            Input(
+                type=input_type, name="value", value=val,
+                hx_patch=f"/settings/{pfx}/{idx}/{field}",
+                hx_target="closest td", hx_swap="outerHTML", hx_include="this",
+                hx_trigger="blur delay:200ms",
+                cls="cell-input" + (" cell-input--number" if input_type == "number" else ""),
+                autofocus=True,
+            ),
+            cls="cell cell--editing",
+        )
+    return term_field_edit
+
+
+def _term_patch(pfx, gname, pname):
+    async def term_field_patch(request: Request, idx: int, field: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        value = str(form.get("value", ""))
+        if field == "days":
             try:
-                terms = await getattr(api, gname)(token)
-            except APIError as e:
-                return P(e.detail, cls="cell-error")
-            term = terms[idx] if idx < len(terms) else {}
-            val = str(term.get(field, "") or "")
-            input_type = "number" if field == "days" else "text"
-            return Td(
-                Input(
-                    type=input_type, name="value", value=val,
-                    hx_patch=f"/settings/{pfx}/{idx}/{field}",
-                    hx_target="closest td", hx_swap="outerHTML", hx_include="this",
-                    hx_trigger="blur delay:200ms",
-                    cls="cell-input" + (" cell-input--number" if input_type == "number" else ""),
-                    autofocus=True,
-                ),
-                cls="cell cell--editing",
-            )
-        return term_field_edit
-
-    def _make_patch(pfx, gname, pname):
-        async def term_field_patch(request: Request, idx: int, field: str):
-            token = _token(request)
-            if not token:
-                return P(t("error.session_expired"), cls="cell-error")
-            form = await request.form()
-            value = str(form.get("value", ""))
-            if field == "days":
-                try:
-                    days = api.typed_amount(value)
-                except APIError as e:
-                    return P(str(e.detail), cls="cell-error")
-                except ValueError:
-                    return P(t("error.days_must_be_number"), cls="cell-error")
-                if days < 0:
-                    return P(t("error.days_negative"), cls="cell-error")
-                if not days.is_integer():
-                    return P(t("error.days_must_be_number"), cls="cell-error")
-            try:
-                terms = await getattr(api, gname)(token)
-                if idx < len(terms):
-                    terms[idx][field] = int(days) if field == "days" else value
-                await getattr(api, pname)(token, terms)
-                terms = await getattr(api, gname)(token)
+                days = api.typed_amount(value)
             except APIError as e:
                 return P(str(e.detail), cls="cell-error")
-            term = terms[idx] if idx < len(terms) else {}
-            return _term_display_cell(idx, field, term, prefix=pfx)
-        return term_field_patch
-
-
-    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
-    app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
-    app.post(f"/settings/{prefix}/new")(_list_append(
-        get_fn_name, patch_fn_name, redirect_url, {"name": "New Term", "days": 30, "description": ""}))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
+            except ValueError:
+                return P(t("error.days_must_be_number"), cls="cell-error")
+            if days < 0:
+                return P(t("error.days_negative"), cls="cell-error")
+            if not days.is_integer():
+                return P(t("error.days_must_be_number"), cls="cell-error")
+        try:
+            terms = await getattr(api, gname)(token)
+            if idx < len(terms):
+                terms[idx][field] = int(days) if field == "days" else value
+            await getattr(api, pname)(token, terms)
+            terms = await getattr(api, gname)(token)
+        except APIError as e:
+            return P(str(e.detail), cls="cell-error")
+        term = terms[idx] if idx < len(terms) else {}
+        return _term_display_cell(idx, field, term, prefix=pfx)
+    return term_field_patch
 
 
 def _toast_response(message: str, *fragments: FT):
@@ -1536,12 +1551,17 @@ def setup_routes(app):
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/general?tab=users"})
 
     # ── Taxes PATCH endpoints ────────────────────────────────────────
-    _register_tax_crud(app, "taxes", "get_taxes", "patch_taxes", TAX_LIST_PAGES["sales"])
-    _register_tax_crud(app, "purchasing-taxes", "get_purchasing_taxes", "patch_purchasing_taxes", TAX_LIST_PAGES["purchase"])
+    _register_tax_cells(app, "taxes", "get_taxes", "patch_taxes", TAX_LIST_PAGES["sales"])
+    _register_tax_cells(app, "purchasing-taxes", "get_purchasing_taxes", "patch_purchasing_taxes", TAX_LIST_PAGES["purchase"])
 
     # ── Payment Terms PATCH endpoints ────────────────────────────────
-    _register_terms_crud(app, "terms", "get_payment_terms", "patch_payment_terms", PAYMENT_TERMS_URL)
-    _register_terms_crud(app, "purchasing-terms", "get_purchasing_payment_terms", "patch_purchasing_payment_terms", "/settings/purchasing?tab=terms")
+    for terms, terms_get, terms_patch, terms_url in (
+            ("terms", "get_payment_terms", "patch_payment_terms", PAYMENT_TERMS_URL),
+            ("purchasing-terms", "get_purchasing_payment_terms", "patch_purchasing_payment_terms", "/settings/purchasing?tab=terms")):
+        _register_list_cells(
+            app, terms, _term_edit(terms, terms_get), _term_patch(terms, terms_get, terms_patch),
+            _list_append(terms_get, terms_patch, terms_url, {"name": "New Term", "days": 30, "description": ""}),
+            _list_delete(terms_get, terms_patch, terms_url))
 
     # ── Price Lists CRUD endpoints ───────────────────────────────────
     _register_price_lists_crud(app, "price-lists", "get_price_lists", "patch_price_lists", "/settings/contacts?tab=price-lists")
@@ -4195,11 +4215,10 @@ def _register_tc_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, re
         return tc_field_patch
 
 
-    app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
-    app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
-    app.post(f"/settings/{prefix}/new")(_list_append(
-        get_fn_name, patch_fn_name, redirect_url, {"name": "New Template", "text": "", "doc_types": [], "default_for": []}))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
+    _register_list_cells(
+        app, prefix, _make_edit(prefix, get_fn_name), _make_patch(prefix, get_fn_name, patch_fn_name),
+        _list_append(get_fn_name, patch_fn_name, redirect_url, {"name": "New Template", "text": "", "doc_types": [], "default_for": []}),
+        _list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _pl_select(select_id: str, post_url: str, status_id: str, names: list[str], selected: str, oob: bool = False) -> FT:
