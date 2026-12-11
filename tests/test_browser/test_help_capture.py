@@ -47,7 +47,6 @@ from celerp.services.business_time import business_today
 from celerp_ai.ui_routes import QUESTION_POLL_S
 from celerp_subscriptions import billing as subscription_billing
 from celerp_labels.presets import PRESET_TEMPLATES
-from l10n_b_support import zz_company
 from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, zz_modules  # noqa: F401 (fixture)
 from tax_money_support import doc, line, ok, post
@@ -128,6 +127,7 @@ _SHOWS_EMPTY_STATE: dict[str, str] = {
     "core.accounting-sync-accounts#2": "a new company's accounts have nothing to fix, the state the step describes",
     "fixed-assets.settings#1": _NO_TAX_REGIME,
     "fixed-assets.settings#3": _NO_TAX_REGIME,
+    "core.settings-tax-compliance#2": "the step adds the obligation, which a company without one does from this message",
 }
 # Labels a step names that its picture leaves out, because they are not on the part of the
 # screen the step works in: "<page id>#<step>": {label name: why}. A label listed here that the picture does show
@@ -154,6 +154,10 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "manufacturing.make-from-recipe#4": {"issue": _BULK_OPTION},
     "manufacturing.make-from-recipe#5": {"complete": _BULK_OPTION},
     "manufacturing.demand-planning#4": {"req": "the bulk action that opens the pictured page"},
+    "core.tax-returns#3": {"classify": _BULK_OPTION, "exclude": _BULK_OPTION, "unmark": _BULK_OPTION},
+    "contacts.finance-company-details#2": {"files": "the section under the tax numbers, below the part of the page the picture keeps"},
+    "core.settings-withholding-corrections#2": {"post": _BULK_OPTION},
+    "core.settings-withholding-corrections#3": {"undo": _BULK_OPTION},
 }
 # Pages whose steps add records (a sample import, a dropped bank statement, an AI conversation and
 # the item it adds): each is taken on a company of its own.
@@ -973,9 +977,9 @@ async def seed_bank_statement(client: httpx.AsyncClient, auth: dict, today: date
 
 
 async def seed_withholding_corrections(client: httpx.AsyncClient, token: str, today: str) -> None:
-    """Two bills an earlier version posted with withholding as negative tax, through the upgrade
-    every company goes through; one is corrected on the company's today, so the corrections page
-    lists one bill waiting and one corrected."""
+    """Two bills an earlier version posted a month before ``today`` with withholding as negative
+    tax, through the upgrade every company goes through; one is corrected on the company's today,
+    so the corrections page lists one bill waiting and one corrected."""
     from jose import jwt
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
@@ -986,9 +990,11 @@ async def seed_withholding_corrections(client: httpx.AsyncClient, token: str, to
     owner = {"company_id": uuid.UUID(claims["company_id"]), "user_id": uuid.UUID(claims["sub"])}
     engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
     try:
+        issued = (date.fromisoformat(today) - timedelta(days=30)).isoformat()
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-            await old_bill(session, owner)
-            corrected = await old_bill(session, owner)
+            with patch("tax_legacy_support.ISSUE", issued):
+                await old_bill(session, owner)
+                corrected = await old_bill(session, owner)
             await upgrade(session, owner)
     finally:
         await engine.dispose()
@@ -1055,8 +1061,8 @@ def compliance_company(api_server, zz_modules, data_dir, monkeypatch):  # noqa: 
     """A zzPH company under its fixture module's obligation, set up until its checklist reads
     Ready (a branch with its permit, a credential, an approved and authorized baseline), with a
     rule change coming, an invoice range running out, an invoice the authority has not answered,
-    the quarter before last filed and last quarter prepared with one unclassified and one
-    excluded line."""
+    the quarter before last filed and last quarter prepared, each with figures in its boxes and
+    last quarter with one unclassified and one excluded line."""
     import celerp_l10n_zzph.compliance as zzph
     from celerp.compliance.scheduler import send_due
     from celerp.modules import loader
@@ -1071,8 +1077,13 @@ def compliance_company(api_server, zz_modules, data_dir, monkeypatch):  # noqa: 
         "summary": "Invoices carry the buyer's branch code"}])
 
     async def seed(client, session):
-        auth = await zz_company(client, session, "zzPH")
+        auth, codes = await tax_returns._ph(client, session)
         h = auth["headers"]
+        # Each quarter has sales and a purchase under tagged codes, so its return has figures in its boxes.
+        for quarter in (-2, -1):
+            await tax_returns._issued(client, auth, "invoice", [line(1200.0, codes["vat"]), line(300.0, codes["exempt"])],
+                                      return_day(quarter))
+            await tax_returns._issued(client, auth, "bill", [line(400.0, codes["input"])], return_day(quarter, 15))
         # The invoices an earlier version issued are in the books before the obligation starts:
         # under it an invoice is issued only with Issue on the document.
         excluded = await old_invoice(session, auth, return_day(-1), "OLD-1", "USD")
@@ -1445,7 +1456,8 @@ _LIST_INTRO = "the list page holds both the sidebar entry and its New button"
 _SAME_VISUAL = {
     frozenset({"core.companies#1", "core.companies#2"}): "the company card holds the list, New and the client list link",
     frozenset({"core.help#2", "core.help#3"}): "the help index holds the search box and the guide list",
-    frozenset({"core.modules#1", "core.modules#2"}): "the modules page holds the installed list and its toggles",
+    frozenset({"core.modules#1", "core.modules#2", "core.modules#3"}):
+        "the modules page holds the installed list, its toggles and its version column",
     frozenset({"ai.usage-settings#3", "core.users#2"}): "the role matrix holds the assistant permission row",
     frozenset({"manufacturing.demand-planning#1", "manufacturing.make-from-recipe#2"}):
         "the demand planning board lists the open lines waiting to be made",

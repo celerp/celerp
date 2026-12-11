@@ -24,7 +24,7 @@
       "text": "When the marketplace lists a newer version of a module, its version column reads Update available with the release notes; nothing installs from the notice. A module that a tax authority obligation names can't be turned off while that obligation is in force or starts later, and the page names the obligation beside the button.",
       "labels": {},
       "image": "img/modules-versions.webp",
-      "capture": {"route": "/modules", "selector": "main", "actions": [], "evidence": ["#local-modules-table"]}
+      "capture": {"route": "/modules", "selector": "main", "actions": [], "evidence": ["#local-modules-table th:nth-child(4)"]}
     },
     {
       "text": "You can also ask the assistant which modules are on, or to turn one on or off. It shows each change as a card and makes it only when you confirm.",

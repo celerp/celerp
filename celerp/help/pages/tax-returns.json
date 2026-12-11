@@ -24,7 +24,7 @@
       "text": "{unclassified} lists lines that carry tax with no tax code. Tick them, then {classify} them with a code or {exclude} them with a reason. {unmark} undoes either until the return is filed. The documents themselves are not changed.",
       "labels": {"unclassified": "tax_return.unclassified_title", "classify": "tax_return.btn_classify", "exclude": "tax_return.btn_exclude", "unmark": "tax_return.btn_unmark"},
       "image": "img/tax-returns-3.webp",
-      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "main", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}, {"click": "#tax-return-unclassified .bulk-select"}, {"click": "#tax-return-excluded .bulk-select"}], "evidence": ["{unclassified}", "{classify}", "{exclude}", "{unmark}"]}
+      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "div:has(> #tax-return-unclassified)", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}, {"click": "#tax-return-unclassified .bulk-select"}, {"click": "#tax-return-excluded .bulk-select"}], "evidence": ["{unclassified}", "#tax-return-unclassified .bulk-select:checked", "#tax-return-excluded .bulk-select:checked"]}
     },
     {
       "text": "Once the period has ended, click {file} to record the figures as submitted. The books lock through the period end, and filing cannot be undone.",
