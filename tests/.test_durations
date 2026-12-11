@@ -37007,5 +37007,6 @@
     "tests/test_landed_cost_provenance.py::test_a_receipt_undone_after_its_lot_moved_takes_shipping_off_the_account_and_fund_that_hold_it": 0.6017236681655049,
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_account_takes_a_cent_back": 0.6941326749511063,
     "tests/test_landed_cost_provenance.py::test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_the_funds_that_paid": 0.622406936949119,
-    "tests/test_landed_cost_provenance.py::test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund": 0.8634006020147353
+    "tests/test_landed_cost_provenance.py::test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund": 0.8634006020147353,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after": 2.6666417738888413
 }
