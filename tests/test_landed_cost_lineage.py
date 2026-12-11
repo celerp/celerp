@@ -186,6 +186,7 @@ _SPREADERS = {
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/exchange/en16931.py", "from_document"): "an e-invoice's header discount over its lines, so each VAT group takes its own share as an allowance",
+    ("celerp/exchange/en16931.py", "_taxed_part"): "an e-invoice amount over the part a tax's base fraction reaches and the rest",
     ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, or a note's application over the funds both records hold open, pro rata to each balance",
     (_JA, "fund_open_shares"): "a settlement over the weights of an explicit fund allocation",
