@@ -496,6 +496,7 @@
  },
  "exemptions": {
   "celerp/compliance/returns.py::_adjustments": "celerp/compliance/returns.py::_adjustments is validation or rescale arithmetic, not a money split",
+  "celerp/exchange/en16931.py::_part_unit_price": "bridge night mode 2026-12-12 01:4x: unit-price rescale at 6 places for the file, no amount shared over parts; DECISIONS.md fix-25",
   "celerp/exchange/en16931.py::_vat": "celerp/exchange/en16931.py::_vat checks that the summed rate of a line's taxes gives their summed amount, a validation, not a money split",
   "celerp/exchange/en16931.py::check": "celerp/exchange/en16931.py::check is validation or rescale arithmetic, not a money split"
  }

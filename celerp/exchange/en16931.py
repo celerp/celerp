@@ -180,6 +180,14 @@ def _taxed_part(amount: Decimal, fraction: Decimal, currency: str) -> Decimal:
     return allocate_pro_rata(amount, [fraction, 1 - fraction], currency)[0]
 
 
+def _part_unit_price(price: Decimal, part_net: Decimal, amount: Decimal) -> Decimal:
+    """A line's unit price (BT-146) rescaled to the part of the line whose net is ``part_net``, out
+    of the line's ``amount``: the whole line keeps its own price."""
+    if not amount or part_net == amount:
+        return price
+    return round_places(price * part_net / amount, _PRICE_PLACES)
+
+
 def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -> Decimal:
     """The taxed share of ``base`` (``taxed``, its fraction rounded) as stated in the file: when its
     rate rounds to another cent than the stored tax, the base whose rate gives that tax, so a reader
@@ -272,7 +280,7 @@ def from_document(doc: dict) -> Invoice:
             parts = [(category, rate, tax, taxed_net, taxed), ("Z", ZERO, ZERO, net - taxed_net, taxable - taxed)]
         name = str(li.get("description") or li.get("name") or "")
         for k, (part_category, part_rate, part_tax, part_net, part_taxable) in enumerate(parts):
-            part_price = round_places(price * part_net / amount, _PRICE_PLACES) if amount and part_net != amount else price
+            part_price = _part_unit_price(price, part_net, amount)
             allowance = money(quantity * part_price) - part_net
             lines.append(Line(f"{n}.{k}" if k else str(n), quantity, part_net, name, part_category, part_rate,
                               part_price, allowance=allowance if allowance > 0 else None))
