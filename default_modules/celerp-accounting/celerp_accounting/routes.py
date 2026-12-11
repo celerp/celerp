@@ -16,7 +16,7 @@ from fastapi.responses import PlainTextResponse
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +26,7 @@ from celerp.events.engine import (
 )
 from celerp.importers.results import BatchImportResult, record_refused, row_n, row_refusal
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.ledger_sources import SOURCE_KEYS, record_entry_ids, source_meta
+from celerp.services.ledger_sources import SOURCE_KEYS, linked_events, record_entry_ids, source_meta
 from celerp.services.periods import first_fiscal_year_end, fiscal_year_start_month, last_fiscal_year_end
 from celerp_accounting import import_service
 from celerp_accounting.account_tree import account_tree_lines
@@ -1458,30 +1458,99 @@ def _build_balances(posted: list[tuple[str, dict, str]], date_from: str | None, 
     return balances
 
 
-async def _je_ordinals(session: AsyncSession, company_id: uuid.UUID) -> dict[str, tuple[str, int]]:
+# The source keys an entry's number counts under, first one set wins (_je_source).
+_NUMBER_SOURCE_KEYS = ("doc_id", "cn_id", "dn_id", "list_id")
+# Past this many entries a whole-ledger read is cheaper than reading each one's record.
+_SCOPED_NUMBERING_MAX = 500
+
+
+def _je_source(entity_id: str, meta: dict | None) -> str:
+    """The record a journal entry's number counts under: "" for an entry posted for none."""
+    found = source_meta(entity_id, meta or {})
+    return str(next((found[k] for k in _NUMBER_SOURCE_KEYS if found.get(k)), ""))
+
+
+async def _je_ordinals(session: AsyncSession, company_id: uuid.UUID,
+                       je_ids: list[str] | None = None) -> dict[str, tuple[str, int]]:
     """Where each journal entry stands in the order it was made: {je_id: (source, n)}.
 
     ``source`` is the record the entry was posted for (a document, note or list; "" for any
-    other) and ``n`` counts that source's entries, oldest first, in ledger order. The ledger
-    only ever grows, so an entry's place never moves; nothing is stored, and the same read
-    answers the same way every time."""
+    other) and ``n`` counts that source's entries, oldest first, in ledger order (an entry
+    counts once, at its first created event). The ledger only ever grows, so an entry's place
+    never moves; nothing is stored, and the same read answers the same way every time.
+
+    Given ``je_ids`` (a page of the journal), only those entries are placed (ACC-012), and the
+    read stays as small as the page: each entry's first created event, then one count over the
+    plain entries made before it and the entries of the records it was posted for. The places
+    are exactly those of the whole-ledger reading."""
     from celerp.models.ledger import LedgerEntry
 
-    rows = (await session.execute(
-        select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
-            LedgerEntry.company_id == company_id,
-            LedgerEntry.event_type == "acc.journal_entry.created",
-        ).order_by(LedgerEntry.id)
-    )).all()
-    counts: dict[str, int] = {}
+    created = (LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created")
+    wanted = sorted({je_id.removesuffix(REVERSAL_SUFFIX) for je_id in je_ids or ()})
+    if je_ids is None or len(wanted) > _SCOPED_NUMBERING_MAX:
+        rows = (await session.execute(
+            select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(*created).order_by(LedgerEntry.id)
+        )).all()
+        counts: dict[str, int] = {}
+        out: dict[str, tuple[str, int]] = {}
+        for entity_id, meta in rows:
+            if entity_id in out:
+                continue
+            source = _je_source(entity_id, meta)
+            counts[source] = counts.get(source, 0) + 1
+            out[entity_id] = (source, counts[source])
+        return out
+    if not wanted:
+        return {}
+
+    async def first_sources(condition) -> dict[str, tuple[int, str]]:
+        """{entry: (its first created event, its source)} for the entries ``condition`` names:
+        every created event of theirs is read, so the first one is the first one made."""
+        found: dict[str, tuple[int, dict | None]] = {}
+        for entity_id, row_id, meta in (await session.execute(
+            select(LedgerEntry.entity_id, LedgerEntry.id, LedgerEntry.metadata_).where(*created, condition)
+        )).all():
+            if entity_id not in found or row_id < found[entity_id][0]:
+                found[entity_id] = (row_id, meta)
+        return {e: (row_id, _je_source(e, meta)) for e, (row_id, meta) in found.items()}
+
+    sources = {e: source for e, (_, source) in (await first_sources(LedgerEntry.entity_id.in_(wanted))).items()}
     out: dict[str, tuple[str, int]] = {}
-    for entity_id, meta in rows:
-        if entity_id in out:
-            continue
-        found = source_meta(entity_id, meta or {})
-        source = str(found.get("doc_id") or found.get("cn_id") or found.get("dn_id") or found.get("list_id") or "")
-        counts[source] = counts.get(source, 0) + 1
-        out[entity_id] = (source, counts[source])
+    plain = sorted(e for e, source in sources.items() if not source)
+    if plain:
+        # A plain entry's place among the plain ones, counted in the database in one pass over the
+        # created events (window functions, no join, whatever the table's statistics say); only the
+        # page's rows come back. No source key set is exactly _je_source's "": source_meta only
+        # rewrites a list_id that is already set.
+        events = select(
+            LedgerEntry.entity_id, LedgerEntry.id,
+            (func.row_number().over(partition_by=LedgerEntry.entity_id, order_by=LedgerEntry.id) == 1).label("first"),
+            and_(*(func.coalesce(LedgerEntry.metadata_[k].as_string(), "") == "" for k in _NUMBER_SOURCE_KEYS)).label("plain"),
+        ).where(*created).subquery()
+        counted = select(
+            events.c.entity_id, events.c.first, events.c.plain,
+            func.sum(case((and_(events.c.first, events.c.plain), 1), else_=0)).over(order_by=events.c.id).label("n"),
+        ).subquery()
+        for entity_id, n in (await session.execute(
+            select(counted.c.entity_id, counted.c.n).where(counted.c.first, counted.c.plain, counted.c.entity_id.in_(plain))
+        )).all():
+            out[entity_id] = ("", int(n))
+    named = sorted({source for source in sources.values() if source})
+    if named:
+        # A record's entries are few: read every entry that can name one of the records
+        # (linked_events), take each one's first created event, and count them per record in the
+        # order they were made, as the whole-ledger reading does.
+        dialect = session.get_bind().dialect.name
+        linked = {e for e, in (await session.execute(
+            select(LedgerEntry.entity_id).where(*created, or_(*(linked_events(source, dialect) for source in named)))
+        )).all()}
+        counts: dict[str, int] = {}
+        for entity_id, (_, source) in sorted((await first_sources(LedgerEntry.entity_id.in_(sorted(linked)))).items(),
+                                             key=lambda item: item[1][0]):
+            if source in named:
+                counts[source] = counts.get(source, 0) + 1
+                if sources.get(entity_id) == source:
+                    out[entity_id] = (source, counts[source])
     return out
 
 
@@ -1509,6 +1578,7 @@ async def _journal_payload(
     filt: _JournalFilter | None = None,
     survivors: dict[str, str] | None = None,
     entry_ids: list[str] | None = None,
+    page: tuple[int | None, int, str | None] | None = None,
 ) -> tuple[dict, dict, str]:
     """The journal, its source-doc refs and the base currency.
 
@@ -1518,7 +1588,9 @@ async def _journal_payload(
     here for the same reason: both books, and both of their exports, narrow alike.
     Given the merge survivors, each line also carries its ``party_id`` (_line_party),
     read from the stored line it was built from, so a reader never has to line the
-    stored lines up with these again.
+    stored lines up with these again. Given a ``page`` (_paged), the answer is that page,
+    and only its entries are numbered (ACC-012), unless a search term needs every number to
+    match against.
     """
     _require_date_range(date_from, date_to)
     rows = await journal_rows(session, company_id, include_void=True, entry_ids=entry_ids)
@@ -1540,7 +1612,9 @@ async def _journal_payload(
     ).scalars().all()
     account_names = {a.code: a.name for a in accounts}
     refs = await _je_doc_refs(session, company_id, [je_id for je_id, _, _ in rows])
-    ordinals = await _je_ordinals(session, company_id)
+    # A search can find an entry by its number, so it numbers every entry first; otherwise
+    # only the entries answered are numbered, once the filter and the page have cut them.
+    ordinals = await _je_ordinals(session, company_id) if filt is not None and filt.terms else None
     base = await _base_currency(session, company_id)
 
     total_debit = Decimal(0)
@@ -1593,7 +1667,7 @@ async def _journal_payload(
         out = {
             "je_id": je_id,
             # The number it is read by (ACC-004): derived from the ledger, never stored.
-            "entry_no": _entry_number(je_id, ref, ordinals),
+            "entry_no": _entry_number(je_id, ref, ordinals) if ordinals is not None else None,
             "ts": ts,
             "memo": _je_memo(state.get("memo", ""), ref),
             "status": state.get("status"),
@@ -1615,7 +1689,7 @@ async def _journal_payload(
         total_credit += entry_credit
         entries_out.append(out)
 
-    return ({
+    payload = {
         "date_from": date_from,
         "date_to": date_to,
         "entries": entries_out,
@@ -1625,7 +1699,15 @@ async def _journal_payload(
         # the page, the print sheet and the CSV cannot disagree about whether
         # what they are showing is the whole book.
         "filtered": bool(filt and filt.active),
-    }, refs, base)
+    }
+    if page is not None:
+        payload = _paged(payload, page)
+    if ordinals is None:
+        shown = payload["entries"]
+        ordinals = await _je_ordinals(session, company_id, [e["je_id"] for e in shown])
+        for e in shown:
+            e["entry_no"] = _entry_number(e["je_id"], refs.get(e["je_id"]), ordinals)
+    return payload, refs, base
 
 
 @router.get("/journal", openapi_extra={"x-celerp-agent": True}, summary="List journal entries with their lines, source documents and currency details, filtered by date or account.")
@@ -1652,8 +1734,8 @@ async def journal(
     `entry` (a journal entry id) asks for the page that holds that entry instead of `offset`.
     """
     payload, _refs, _base = await _journal_payload(
-        session, company_id, date_from, date_to, filt)
-    return _paged(payload, page)
+        session, company_id, date_from, date_to, filt, page=page)
+    return payload
 
 
 # Which side of the books a document's items post to: a sale credits what it
@@ -1847,8 +1929,7 @@ async def extended_journal(
     different entry sets.
     """
     payload, refs, base = await _journal_payload(
-        session, company_id, date_from, date_to, filt)
-    payload = _paged(payload, page)
+        session, company_id, date_from, date_to, filt, page=page)
     for entry in payload["entries"]:
         lines, status = _expand_item_lines(entry["lines"], refs.get(entry["je_id"]), base)
         entry["lines"] = lines
