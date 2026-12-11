@@ -3233,7 +3233,9 @@ async def create_for_supplier_return(
             funds = await _posted_line_funds(session, company_id, doc_id)
             # Each lot's goods take their landed cost off stock on the funds that paid for it
             # and for the lines that paid, as the capitalisation that put it on that lot booked
-            # it (_landed_cell), by what each still holds there. What the lot's own record does
+            # it (_landed_cell), by what each still holds there: the cells of the line whose
+            # goods go back, every cell of the lot where the goods of several lines go back as
+            # one (the return names no line). What the lot's own record does
             # not hold was capitalised by a release that booked it on no fund and named no
             # lot, so it comes off no fund: never off what another lot's record holds.
             weights: dict[str, dict[tuple[int | None, str], _Dec]] = {}
@@ -3250,7 +3252,7 @@ async def create_for_supplier_return(
             paid: dict[tuple[int | None, str], list[tuple[str | None, _Dec, dict[int, int]]]] = {}
             for of, part in by_lot.items():
                 own = {key: v for key, v in cells.items()
-                       if key[0] == of[1] and key[1] in (0, 0 if of[0] is None else of[0] + 1) and v > 0}
+                       if key[0] == of[1] and (of[0] is None or key[1] in (0, of[0] + 1)) and v > 0}
                 need = money_total(part.values())
                 first = min(need, money_total(own.values()))
                 paid[of] = [*(_as_booked(fund, share, named)
@@ -6558,16 +6560,17 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         funds = await _posted_line_funds(session, company_id, doc_id)
         put = _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e),
                             cell=lambda e: (_landed_cell(e)[0], e["account"]))
-        cells: dict[tuple, dict[tuple, _Dec]] = {}  # (role, account) -> (fund, lines that paid) -> amount
-        for (code, lot, _, fund, named), amount in spent.items():
+        cells: dict[tuple, dict[tuple, _Dec]] = {}  # (role, account) -> the cell as booked (_landed_cell) -> amount
+        for (code, *cell), amount in spent.items():
             on = {(R.STOCK_SHRINKAGE, code): amount, **{(None, stock): part for stock, part in split_on_weights(
-                {stock: v for (of, stock), v in put.items() if of == lot} or left, amount, currency)}}
+                {stock: v for (of, stock), v in put.items() if of == cell[0]} or left, amount, currency)}}
             for at, part in on.items():
-                cells.setdefault(at, {})[(fund, named)] = money_total((cells.get(at, {}).get((fund, named), _Dec(0)), part))
+                cells.setdefault(at, {})[tuple(cell)] = money_total((cells.get(at, {}).get(tuple(cell), _Dec(0)), part))
 
         def booked(at: tuple, credit: bool) -> list[dict]:
             role, code = at
-            return [leg for (fund, named), part in sorted(cells.get(at, {}).items()) if part
+            return [{**leg, **_took_landed(index - 1 if index else None, lot)}
+                    for (lot, index, fund, named), part in sorted(cells.get(at, {}).items()) if part
                     for leg in _side_by_funds(
                         [_line(code, role, **{"credit" if credit else "debit": part}) if role
                          else _lot_line(settings, code, **{"credit" if credit else "debit": part})],

@@ -462,3 +462,34 @@ async def test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_li
         assert await _landed_cells(session, auth, f, doc) == back
         assert await _held_by_fund(session, auth, f, "1130-P", "6970", "6950") == {
             ("6970", None): 10.0, ("6950", service): 80.0}
+
+
+async def test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_the_funds_that_paid(client, session, auth):
+    """Two order lines add to one older lot, 2 at 14 on one fund and 8 at 14 on another, shipping
+    of 10: the lot takes 2 for the first line and 8 for the second, each on its line's
+    fund. The lot's goods sent back together spend each part on the fund that paid for it and
+    leave nothing of it in stock; the order taken back to draft puts each part back where it left."""
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 2, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"item_id": lot, "name": "Lot", "quantity": 8, "unit_price": 14.0, "fund_id": f["U2"]}], shipping=10.0)
+    for n, quantity in enumerate((2, 8)):
+        r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": quantity})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    took = {("1130-OB", "U1", (1,), lot): 2.0, ("1130-OB", "U2", (2,), lot): 8.0}
+    assert await _landed_cells(session, auth, f, doc) == took
+    r = await _return(client, auth, doc, lot, 10)
+    assert r.status_code == 200, r.text
+    spent = {("6970", "U1", (1,), lot): 2.0, ("6970", "U2", (2,), lot): 8.0}
+    assert await _landed_cells(session, auth, f, doc) == spent
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {("6970", "U1"): 2.0, ("6970", "U2"): 8.0}
+    r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert await _landed_cells(session, auth, f, doc) == {}
+    assert await _held_by_fund(session, auth, f, "1130-FRT", "6970") == {}
