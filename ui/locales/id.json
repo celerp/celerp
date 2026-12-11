@@ -9605,6 +9605,7 @@
   "exchange.err_shipping_taxes": "Faktur ini tidak dapat dikirim sebagai e-faktur: pajak yang dikenakan pada pengiriman termasuk kategori PPN yang berbeda atau berlaku atas bagian jumlah yang berbeda, sedangkan EN 16931 hanya memberi pengiriman satu kategori dan tarif PPN. Beri kategori dan bagian yang sama, atau tagih pengiriman sebagai baris.",
   "exchange.err_line_rate": "Faktur ini tidak dapat dikirim sebagai e-faktur: EN 16931 memberi setiap baris satu tarif PPN, dan pajak yang dikenakan pada baris {line} berjumlah lain dari hasil tarif gabungannya. Ganti pajak-pajak itu pada baris tersebut dengan satu pajak.",
   "exchange.err_shipping_rate": "Faktur ini tidak dapat dikirim sebagai e-faktur: EN 16931 memberi pengiriman satu tarif PPN, dan pajak yang dikenakan pada pengiriman berjumlah lain dari hasil tarif gabungannya. Ganti pajak-pajak itu pada pengiriman dengan satu pajak.",
+  "exchange.err_group_tax_rounding": "Faktur ini tidak dapat dikirim sebagai e-faktur: PPN baris-barisnya, yang masing-masing dibulatkan sendiri, berbeda satu satuan mata uang penuh atau lebih dari tarif atas jumlah totalnya, dan EN 16931 (aturan BR-CO-17) tidak mengizinkannya. Pecah menjadi beberapa faktur yang lebih kecil, atau gabungkan baris barang yang sama menjadi satu.",
   "exchange.err_unexportable": "Faktur ini tidak dapat dikirim sebagai e-faktur karena berkasnya akan melanggar aturan EN 16931: {reason}",
   "doc.download_ubl": "Faktur elektronik UBL",
   "doc.download_ubl_tip": "Unduh dokumen ini sebagai berkas faktur elektronik UBL",

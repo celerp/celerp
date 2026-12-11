@@ -9605,6 +9605,7 @@
   "exchange.err_shipping_taxes": "This invoice cannot be sent as an e-invoice: the taxes charged on the shipping fall in different VAT categories or apply to different shares of the amount, and EN 16931 gives the shipping one VAT category and rate. Give them the same category and share, or charge the shipping as a line.",
   "exchange.err_line_rate": "This invoice cannot be sent as an e-invoice: EN 16931 gives each line one VAT rate, and the taxes charged on line {line} come to a different amount than their combined rate gives. Replace them on that line with a single tax.",
   "exchange.err_shipping_rate": "This invoice cannot be sent as an e-invoice: EN 16931 gives the shipping one VAT rate, and the taxes charged on the shipping come to a different amount than their combined rate gives. Replace them on the shipping with a single tax.",
+  "exchange.err_group_tax_rounding": "This invoice cannot be sent as an e-invoice: the VAT of its lines, each rounded on its own, differs from the rate of their total by a whole currency unit or more, and EN 16931 (rule BR-CO-17) does not allow that. Split it into smaller invoices, or merge lines of the same item into one.",
   "exchange.err_unexportable": "This invoice cannot be sent as an e-invoice, because the file would break an EN 16931 rule: {reason}",
   "doc.download_ubl": "UBL e-invoice",
   "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",

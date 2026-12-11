@@ -307,9 +307,9 @@ def test_line_taxes_no_single_vat_group_states_are_refused(second):
     assert refused.value.key == "err_line_taxes" and refused.value.params == {"doc_id": "d1", "line": 1}
 
 
-def _three_lines_at_7(price: float, inclusive: bool) -> dict:
-    """An invoice of three equal lines at 7%, each line's tax the amount the app computes for it
-    (compute_tax_amounts), so the group's tax is three taxes rounded one by one."""
+def _equal_lines_at_7(price: float, inclusive: bool, count: int = 3) -> dict:
+    """An invoice of ``count`` equal lines at 7%, each line's tax the amount the app computes for it
+    (compute_tax_amounts), so the group's tax is that many taxes rounded one by one."""
     from celerp.localization.taxcodes import LineTaxSnapshot
     from celerp_docs.taxes import compute_tax_amounts
 
@@ -317,9 +317,10 @@ def _three_lines_at_7(price: float, inclusive: bool) -> dict:
     tax = compute_tax_amounts([snapshot], price, "EUR", inclusive=inclusive)[0].model_dump()
     gross = price if inclusive else price + tax["amount"]
     return {"doc_type": "invoice", "ref_id": "INV-1", "issue_date": "2026-11-01", "currency": "EUR",
-            "company_name": "A", "contact_company_name": "B", "tax": round(3 * tax["amount"], 2),
-            "total": round(3 * gross, 2),
-            "line_items": [{"description": "x", "quantity": 1, "unit_price": price, "taxes": [dict(tax)]} for _ in range(3)]}
+            "company_name": "A", "contact_company_name": "B", "tax": round(count * tax["amount"], 2),
+            "total": round(count * gross, 2),
+            "line_items": [{"description": "x", "quantity": 1, "unit_price": price, "taxes": [dict(tax)]}
+                           for _ in range(count)]}
 
 
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])
@@ -334,7 +335,7 @@ def test_own_export_of_lines_taxed_one_by_one_passes_own_import_check(fmt, price
     from celerp.exchange import cii, ubl
     from celerp.exchange.en16931 import check, exported
 
-    doc = _three_lines_at_7(price, inclusive)
+    doc = _equal_lines_at_7(price, inclusive)
     invoice = exported(doc, "d1")
     (group,) = invoice.tax_subtotals
     assert (group.tax, invoice.tax_total, invoice.total) == (Decimal(tax), Decimal(tax), Decimal(str(doc["total"])))
@@ -372,6 +373,31 @@ def test_a_group_tax_is_read_within_a_minor_unit_for_each_amount_of_the_group_an
     check(invoice("0.26", charge=True))  # 7% of 4.28 is 0.2996; four amounts in the group
     with pytest.raises(Unreadable, match="BT-117"):
         check(invoice("0.35", charge=True))
+
+
+def test_a_group_tax_a_whole_currency_unit_from_its_rate_is_refused_on_import_and_export():
+    """BR-CO-17 allows a group's tax to differ from the rounded rate of its taxable amount by less
+    than one whole currency unit, however many lines the group has. 204 lines of 1.07 at 7% book
+    14.28 against 15.28 and are 1.00 off: the import check refuses the file naming BT-117, and the
+    export refuses the document with the way on. 203 lines, 0.99 off, are read and exported."""
+    from celerp.exchange import ubl
+    from celerp.exchange.en16931 import Unexportable, Unreadable, check, exported, from_document
+
+    within = exported(_equal_lines_at_7(1.07, False, 203), "d1")
+    assert (within.tax_total, within.tax_subtotals[0].taxable) == (Decimal("14.21"), Decimal("217.21"))
+    check(ubl.read(ubl.write(within)))
+
+    doc = _equal_lines_at_7(1.07, False, 204)
+    received = ubl.read(ubl.write(from_document(doc)))
+    assert (received.tax_total, received.tax_subtotals[0].taxable) == (Decimal("14.28"), Decimal("218.28"))
+    with pytest.raises(Unreadable, match=r"BT-117 is 14\.28 but 7\.0% of BT-116 is 15\.28"):
+        check(received)
+    with pytest.raises(Unexportable) as refused:
+        exported(doc, "d1")
+    assert refused.value.key == "err_group_tax_rounding"
+    assert refused.value.detail["message_key"] == "exchange.err_group_tax_rounding"
+    assert "BR-CO-17" in refused.value.detail["message"] and "Split it" in refused.value.detail["message"]
+    assert refused.value.detail["fix"]["href"] == "/docs/d1"
 
 
 def test_export_refuses_a_group_tax_its_own_import_check_refuses():

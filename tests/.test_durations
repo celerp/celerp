@@ -33446,5 +33446,9 @@
     "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.07-False-0.21-0.2247-cii]": 0.003384950337931514,
     "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.07-False-0.21-0.2247-ubl]": 0.0030835319776088,
     "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.91-True-0.36-0.3759-cii]": 0.003083987860009074,
-    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.91-True-0.36-0.3759-ubl]": 0.0037373160012066364
+    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.91-True-0.36-0.3759-ubl]": 0.0037373160012066364,
+    "tests/test_l10n_exchange.py::test_a_group_tax_a_whole_currency_unit_from_its_rate_is_refused_on_import_and_export": 0.05017628148198128,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-None]": 0.003195999190211296,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-settings1]": 0.00275168614462018,
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-settings2]": 0.0027462381403893232
 }

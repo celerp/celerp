@@ -7,7 +7,7 @@ refused."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
@@ -43,6 +43,11 @@ class Unreadable(ValueError):
 
         self.refusal = catalog_refusal(f"exchange.unreadable.{key}", **params)
         super().__init__(self.refusal["message"])
+
+
+class _GroupTaxOverUnit(Unreadable):
+    """A VAT group whose tax is a whole currency unit or more from the rate of its taxable amount
+    (BR-CO-17), which only taxes rounded line by line over many lines reach."""
 
 
 class _Unstated(ValueError):
@@ -190,7 +195,8 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     """The EN 16931 invoice the document ``doc_id`` is sent as (from_document), or Unexportable
     naming it when EN 16931 cannot state it: a line or the shipping whose taxes are no single VAT
     group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
-    the document's tax (BR-CO-14), or any other rule our own import checks (check), as a file our
+    the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
+    from its rate (BR-CO-17), or any other rule our own import checks (check), as a file our
     own import refuses is never sent."""
     try:
         invoice = from_document(doc)
@@ -202,6 +208,8 @@ def exported(doc: dict, doc_id: str) -> Invoice:
         _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), ZERO,
                _what("breakdown"))
         check(invoice)
+    except _GroupTaxOverUnit as exc:
+        raise Unexportable("err_group_tax_rounding", doc_id=doc_id) from exc
     except Unreadable as exc:
         raise Unexportable("err_unexportable", doc_id=doc_id, reason=exc.refusal) from exc
     return invoice
@@ -340,6 +348,7 @@ def number(value: Decimal) -> str:
 
 _MAX_NUMBER, _MAX_PARTY, _MAX_SELLER_ID, _MAX_LINE_NAME = 64, 500, 100, 2000
 _HUNDRED = Decimal(100)
+_CENT = Decimal("0.01")  # BR-CO-17 is validated on the rate rounded to two decimals, whatever the currency
 
 
 def _iso_date(value: str | None, term: str) -> None:
@@ -364,7 +373,8 @@ def check(invoice: Invoice) -> None:
     document totals (BG-22) and tax breakdown (BG-23) against the lines, within one minor unit
     per line. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
     each line, allowance and charge of the group, as a sender may round the tax of each on its
-    own (BR-CO-17 allows for that rounding)."""
+    own, and always under one whole currency unit from that rate rounded to two decimals (the
+    slack BR-CO-17 is validated with)."""
     from celerp.services.currencies import CURRENCY_CODES
     from celerp.services.money import currency_dp
 
@@ -417,8 +427,12 @@ def check(invoice: Invoice) -> None:
     for sub in invoice.tax_subtotals:
         _close("BT-116", sub.taxable, taxable.get((sub.category, sub.rate), ZERO), tolerance,
                _what("category", category=sub.category, rate=number(sub.rate)))
-        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED,
-               unit * max(amounts.get((sub.category, sub.rate), 0), 1), _what("rate_of_taxable", rate=number(sub.rate)))
+        at_rate, what = sub.taxable * sub.rate / _HUNDRED, _what("rate_of_taxable", rate=number(sub.rate))
+        _close("BT-117", sub.tax, at_rate, unit * max(amounts.get((sub.category, sub.rate), 0), 1), what)
+        rounded = at_rate.quantize(_CENT, ROUND_HALF_UP)
+        if abs(sub.tax - rounded) >= 1:
+            raise _GroupTaxOverUnit("mismatch", term="BT-117", stated=number(sub.tax), what=what,
+                                    computed=number(rounded))
     _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), tolerance,
            _what("breakdown"))
     _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, _what("formula", formula="BT-109 + BT-110"))
