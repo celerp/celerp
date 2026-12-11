@@ -63,3 +63,88 @@ async def test_merge_reads_a_stale_weight_unit_as_the_sell_unit(client, session,
     r = await merge_items(client, headers=auth["headers"],
                           json={"source_entity_ids": [a, b], "target_sku_from": a})
     assert r.status_code == 200, r.text
+
+
+# The owner's contract for patch_item: the effective sell unit and quantity are resolved once
+# from the stored item plus what the caller sent, then weight, weight_unit and pieces follow.
+
+async def _refused(client, session, auth, item, **changes):
+    session.expire_all()
+    before = await _state(session, auth, item)
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={
+        "fields_changed": {k: {"old": None, "new": v} for k, v in changes.items()}})
+    assert r.status_code == 422, r.text
+    session.expire_all()
+    assert await _state(session, auth, item) == before
+
+
+def _amounts(s):
+    return (s.get("quantity"), s.get("sell_by"), s.get("weight"), s.get("weight_unit"))
+
+
+@pytest.mark.asyncio
+async def test_a_unit_only_correction_keeps_the_numbers_and_the_money(client, session, auth):
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Gold", "quantity": 200.0, "sell_by": "gram",
+        "status": "available", "cost_total": 100.0, "retail_price": 7.5})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    await _patch(client, auth, item, sell_by="carat")
+    s = await _state(session, auth, item)
+    assert _amounts(s) == (200, "carat", 200, "carat")
+    assert (float(s["cost_total"]), float(s["retail_price"])) == (100.0, 7.5)
+
+
+@pytest.mark.asyncio
+async def test_a_quantity_only_edit_moves_the_weight_and_its_stale_unit(client, session, auth):
+    item = await _gram_item(client, auth)
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
+    row.state = {**row.state, "sell_by": "carat"}
+    await session.flush()
+    await _patch(client, auth, item, quantity=150.25)
+    assert _amounts(await _state(session, auth, item)) == (150.25, "carat", 150.25, "carat")
+
+
+@pytest.mark.asyncio
+async def test_unit_and_quantity_together_keep_both_requested_values(client, session, auth):
+    item = await _gram_item(client, auth)
+    await _patch(client, auth, item, sell_by="carat", quantity=1000)
+    s = await _state(session, auth, item)
+    assert _amounts(s) == (1000, "carat", 1000, "carat")
+    assert float(s["cost_total"]) == 100.0
+
+
+@pytest.mark.asyncio
+async def test_precision_is_checked_against_the_unit_the_item_ends_with(client, session, auth):
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Stone", "quantity": 5, "sell_by": "piece",
+        "weight": 2.5, "status": "available"})
+    assert r.status_code == 200, r.text
+    stone = r.json()["id"]
+    await _patch(client, auth, stone, sell_by="carat", quantity=2.75)
+    assert _amounts(await _state(session, auth, stone)) == (2.75, "carat", 2.75, "carat")
+    gold = await _gram_item(client, auth)
+    await _refused(client, session, auth, gold, sell_by="piece", quantity=2.5)
+    kilo = await _gram_item(client, auth, 1.5)
+    await _patch(client, auth, kilo, sell_by="kg", quantity=1.234)
+    await _refused(client, session, auth, kilo, sell_by="gram")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_unit_edit_leaves_the_item_as_it_was(client, session, auth):
+    item = await _gram_item(client, auth)
+    await _refused(client, session, auth, item, sell_by="carat", quantity=1.005)
+    await _refused(client, session, auth, item, quantity=-1)
+    assert _amounts(await _state(session, auth, item)) == (200, "gram", 200, "gram")
+
+
+@pytest.mark.asyncio
+async def test_a_weight_edit_on_a_weight_sold_item_cannot_split_quantity_and_weight(client, session, auth):
+    item = await _gram_item(client, auth)
+    await _refused(client, session, auth, item, quantity=300, weight=250)
+    await _refused(client, session, auth, item, sell_by="carat", weight_unit="gram")
+    await _patch(client, auth, item, weight=250)
+    assert _amounts(await _state(session, auth, item)) == (250, "gram", 250, "gram")
+    await _patch(client, auth, item, sell_by="carat", quantity=90, weight=90)
+    assert _amounts(await _state(session, auth, item)) == (90, "carat", 90, "carat")
