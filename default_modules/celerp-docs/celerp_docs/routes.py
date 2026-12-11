@@ -2001,7 +2001,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
     doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
                                                 await read_company_units(session, company_id))).reasons
-    if doc.get("doc_type") in ("bill", "purchase_order") and doc.get("received_items"):
+    if doc.get("doc_type") in _BILL_POSTED and doc.get("received_items"):
         try:
             await _check_receipt_undo(session, company_id, entity_id, row.state,
                                       await _receipt_owned(session, company_id, entity_id), lock=False)
@@ -2972,7 +2972,8 @@ async def _shared_lots(session, company_id, entity_id: str, state: dict) -> list
     return out
 
 
-# Documents whose finalize posts the bill entry, each line to its own account when it names one.
+# Documents whose finalize posts the bill entry, each line to its own account when it names one;
+# their receipts are the ones that undo.
 _BILL_POSTED = frozenset({"purchase_order", "bill"})
 
 
@@ -14044,7 +14045,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
 
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     state = row.state
-    if state.get("doc_type") not in ("bill", "purchase_order"):
+    if state.get("doc_type") not in _BILL_POSTED:
         raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
     # Whether a receipt of its own stands is read from the document's receipt events, never from
     # its stored fields: a receipt the stored document lost still undoes.

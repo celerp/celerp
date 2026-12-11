@@ -519,6 +519,7 @@ from ui.components.files import _safe_id
 from ui.config import get_token as _token, get_role as _get_role
 from ui.i18n import category_label, doc_type_label, get_lang, refusal_text, sentence, t
 from ui.routes.csv_import import cell_number
+from ui.routes.docs_import import _GOODS_STATUSES
 from ui.routes.reports import _company_today, _date_presets, _get_company, _parse_dates, _resolve_preset
 
 logger = logging.getLogger(__name__)
@@ -1468,11 +1469,10 @@ def _list_line_pager(entity_id: str, offset: int, limit: int, total: int, save_f
 
 
 def _render_undo_receipt_section(doc: dict, can_undo: bool):
-    """Undo receipt on a bill or a purchase order that has received anything, unless the API
-    would refuse it (``undo_receipt_refused``): goods sold, split, returned to the supplier
-    or otherwise moved on since."""
-    if (not can_undo or doc.get("doc_type") not in ("bill", "purchase_order")
-            or not doc.get("received_items") or doc.get("undo_receipt_refused")):
+    """Undo receipt where the API says the receipt undoes (``undo_receipt_refused`` is False:
+    a bill or purchase order that has received goods not sold, split, returned to the supplier
+    or otherwise moved on since)."""
+    if not can_undo or doc.get("undo_receipt_refused") is not False:
         return ""
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     return Form(
@@ -8242,7 +8242,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         and not (_inv_ref and not _inv_ref.upper().startswith("PF"))
     )
     _received_po = (doc_type == "purchase_order" and not doc.get("finalized")
-                    and status in ("partially_received", "received"))
+                    and status in _GOODS_STATUSES)
     if not is_list and (status == "draft" or _sent_but_unissued or _received_po):
         _finalize_labels = {
             "invoice": t("documents.finalize_label_invoice"),
@@ -11324,7 +11324,6 @@ async function celerpCsvImport(input, entityId) {
         # They do NOT use fulfill-lines; the toolbar posts to /receive instead.
         _inbound_receivable = (
             _is_vendor_doc
-            and doc_type in ("bill", "consignment_in", "purchase_order")
             and status in RECEIVABLE_STATUSES[doc_type]
             and bool(line_items)
             and (doc_type != "purchase_order" or (

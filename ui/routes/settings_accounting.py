@@ -18,7 +18,7 @@ from ui.components.icons import import_icon
 from ui.components.journal import money_or_empty
 from ui.api_client import APIError, error_message
 from ui.components.shell import base_shell, bug_report_url, flash, page_header, page_title
-from celerp.accounting_roles import account_label
+from celerp.accounting_roles import ACCOUNTING_SETTINGS_PATH, account_label
 from celerp.services.lot_origin import OLDER_STOCK_PATH
 from celerp.services.money import to_decimal
 from ui.components.table import (EMPTY, select_all_th, add_new_option, bulk_toolbar, searchable_select, display_enum, fmt_money,
@@ -452,7 +452,7 @@ def _older_stock_filters(filters: dict, accounts: list[str]) -> FT:
               Select(*[Option(label, value=v, selected=v == account) for v, label in options],
                      name="account", cls="form-input", aria_label=t("older_stock.col_account")))
     return filter_panel(
-        "/settings/accounting",
+        ACCOUNTING_SETTINGS_PATH,
         filter_field(t("older_stock.col_account"), picker, field_id="older-stock-account"),
         filter_field(
             t("older_stock.search"),
@@ -460,7 +460,7 @@ def _older_stock_filters(filters: dict, accounts: list[str]) -> FT:
                   cls="form-input", onkeydown="if(event.key==='Escape'){this.value='';this.blur();}"),
             field_id="older-stock-search", wide=True,
         ),
-        hidden={"tab": "older-stock"}, reset_href="/settings/accounting?tab=older-stock",
+        hidden={"tab": "older-stock"}, reset_href=OLDER_STOCK_PATH,
         submit_label=t("btn.apply"), panel_id="older-stock-filters",
     )
 
@@ -493,7 +493,7 @@ def _move_all_form(view: dict, filters: dict) -> FT | None:
     value = fmt_money(matching.get("value") or 0, view.get("currency"))
     target_id = "older-stock-move-target"
     panel = filter_panel(
-        "/settings/accounting",
+        ACCOUNTING_SETTINGS_PATH,
         filter_field(t("older_stock.move_to"),
                      _move_target(view, input_id=target_id, cls_extra="form-input"), field_id=target_id),
         Input(type="hidden", name="selection", value=matching.get("selection") or ""),

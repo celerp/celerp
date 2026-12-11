@@ -120,7 +120,8 @@ def _po_page(**state) -> str:
 
 
 def test_po_page_offers_undo_receipt_after_a_partial_receive():
-    html = _po_page(status="partially_received", received_items=[{"quantity_received": 1, "sku": "B"}])
+    html = _po_page(status="partially_received", received_items=[{"quantity_received": 1, "sku": "B"}],
+                    undo_receipt_refused=False)
     assert 'hx-delete="/docs/doc:PO-1/receive"' in html
     assert "Undo receipt" in html
 
@@ -130,11 +131,12 @@ def test_undo_receipt_confirm_names_the_document_it_is_on():
     from ui.routes.documents import _doc_detail
 
     received = [{"quantity_received": 1, "sku": "B"}]
-    po = _po_page(status="partially_received", received_items=received)
+    po = _po_page(status="partially_received", received_items=received, undo_receipt_refused=False)
     assert "Undo everything received on this purchase order?" in po
     assert "bill" not in t("documents.undo_receipt_confirm_po")
     bill = to_xml(_doc_detail({"entity_id": "doc:BILL-1", "doc_type": "bill", "ref_id": "BILL-1", "status": "final",
-                               "line_items": [{"quantity": 4, "name": "Beads"}], "received_items": received},
+                               "line_items": [{"quantity": 4, "name": "Beads"}], "received_items": received,
+                               "undo_receipt_refused": False},
                               role="owner"))
     assert "Undo everything received on this bill?" in bill
 

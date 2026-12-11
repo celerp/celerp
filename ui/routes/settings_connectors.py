@@ -61,7 +61,7 @@ def _store_url_error(store_url: str, platform: str) -> str | None:
 # Where a client sends its accountant to learn how Celerp works for firms.
 ACCOUNTANTS_URL = "https://celerp.com/accountants"
 
-# Each connector's icon name (ui.components.icons); one not listed draws _DEFAULT_CONNECTOR_ICON.
+# Each connector's icon name (ui.components.icons); one not listed draws the puzzle piece.
 _CONNECTOR_ICONS: dict[str, str] = {
     "shopify": "package",
     "woocommerce": "shopping-cart",
@@ -69,11 +69,9 @@ _CONNECTOR_ICONS: dict[str, str] = {
     "xero": "file-text",
     "celerp": "book-open",
 }
-_DEFAULT_CONNECTOR_ICON = "puzzle"
-
 
 def _connector_icon(platform: str) -> FT:
-    return icon(_CONNECTOR_ICONS.get(platform, _DEFAULT_CONNECTOR_ICON))
+    return icon(_CONNECTOR_ICONS.get(platform, "puzzle"))
 
 
 def _connector_title(platform: str, name: str) -> FT:

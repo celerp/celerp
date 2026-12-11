@@ -20,7 +20,7 @@ from ui.components.operation_key import (
 )
 from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.posting_accounts import account_picker, distinct_name
-from ui.components.list_page import filter_field, filter_panel, list_page_header
+from ui.components.list_page import DATE_KEYS, filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
@@ -547,9 +547,10 @@ def setup_routes(app):
         if active in ("incomplete", "all"):
             active = "active"
         shown = _searched_runs(orders_all, active, q)
+        path = "/manufacturing/production"
         body = (
             _intro("factory", t("manufacturing.wip_intro")),
-            _mfg_status_cards(orders_all, active, "/manufacturing/production"),
+            _mfg_status_cards(orders_all, active, path),
             bulk_toolbar("mfg-table", [
                 {"value": "start", "label": t("btn.start"), "method": "post",
                  "url": f"/manufacturing/runs/bulk/start?status={active}"},
@@ -573,8 +574,7 @@ def setup_routes(app):
             Div(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)), cls="table-scroll-wrap"),
             Script(COLUMN_FILTER_JS),
         )
-        path = "/manufacturing/production"
-        search_params = {k: v for k, v in request.query_params.items() if k in ("preset", "from", "to")}
+        search_params = {k: v for k, v in request.query_params.items() if k in DATE_KEYS}
         search_params["status"] = active
         search = search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
                             url="/manufacturing/search?" + urlencode(search_params), value=q)
