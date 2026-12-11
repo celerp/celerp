@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from datetime import date, datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Collection, Mapping
 from decimal import Decimal as _Dec
 
 from celerp.accounting_roles import (
@@ -3113,6 +3113,7 @@ async def create_for_supplier_return(
     billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: dict[str, _Dec], loss: dict[str, _Dec],
     landed_by_account: dict[str, _Dec],
     landed_lines: Mapping[tuple[int | None, str], Mapping[str, _Dec]],
+    landed_counted: Collection[tuple[int | None, str]],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
     for them. Returns what the return takes off what the document owes, in the document's
@@ -3139,7 +3140,8 @@ async def create_for_supplier_return(
     beyond the goods cost, to the cent, either sign), the bill's shipping among it, is a cost of
     goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts,
     each lot's part (``landed_lines``: the same by the line the goods came from and the lot
-    their receipt put them on) on the funds that paid for it and for the lines that paid, as
+    their receipt put them on; ``landed_counted``: those of them that are goods named by
+    their lot, for a line they count against) on the funds that paid for it and for the lines that paid, as
     the capitalisation onto that lot booked them (_landed_cell), as far as that left so much
     there (_landed_on_lots); the rest, which a release that named no lot put there on no
     fund, on no fund.
@@ -3267,10 +3269,11 @@ async def create_for_supplier_return(
             # Each lot's goods take their landed cost off stock on the funds that paid for it
             # and for the lines that paid, as the capitalisation that put it on that lot booked
             # it (_landed_cell), by what each still holds there: the cells of the line whose
-            # goods go back, every cell of the lot where the goods of several lines go back as
-            # one (the return names no line). What the lot's own record does
-            # not hold was capitalised by a release that booked it on no fund and named no
-            # lot, so it comes off no fund: never off what another lot's record holds.
+            # goods go back or, named by the lot, count against (document_lines.take_off_lines),
+            # every cell of the lot only where its goods can be told from no line. What the
+            # lot's own record does not hold was capitalised by a release that booked it on no
+            # fund and named no lot, so it comes off no fund: never off what another lot's
+            # record holds.
             weights: dict[str, dict[tuple[int | None, str], _Dec]] = {}
             for of, by_account in landed_lines.items():
                 for code, v in by_account.items():
@@ -3296,13 +3299,15 @@ async def create_for_supplier_return(
                 lambda e: _on_lot(settings, e), cell=_landed_cell)}
             in_order = sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
             for of, part in in_order:
-                # The line's own cells give first. Where the lot was booked cells for that
-                # line's goods and they hold less than the goods now take (goods of the lot
-                # sent back naming no line took them), the lot's other cells give the rest,
-                # each written as the cell it is.
+                # The line's own cells give first. Where they hold less than the goods now
+                # take, the lot's other cells give the rest, each written as the cell it is:
+                # for goods named by their lot and counted against the line
+                # (``landed_counted``), which take the lot's cost per unit whatever the line
+                # paid of it, and for a line the lot was booked cells for (goods named by the
+                # lot took them); never for a line named whose goods no cell was booked for.
                 need = money_total(part.values())
                 paid[of] = []
-                for mine in (True, False) if (of[1], (of[0] or 0) + 1) in booked else (True,):
+                for mine in (True, False) if of in landed_counted or (of[1], (of[0] or 0) + 1) in booked else (True,):
                     own = {key: v for key, v in cells.items() if key[0] == of[1] and v > 0 and mine == (
                         of[0] is None or key[1] in (0, of[0] + 1))}
                     give = min(need, money_total(own.values()))

@@ -8014,6 +8014,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     # by inventory account.
     lot_moved: dict[tuple[int | None, str], dict[str, Decimal]] = {}
     goods_off: dict[tuple[int | None, str], dict[str, Decimal]] = {}
+    # Goods named by a lot several lines added to count against those lines (take_off_lines):
+    # the units of each line that went, per lot, so their landed cost leaves for those lines.
+    counted: dict[str, dict[int | None, Decimal]] = {}
     # The tax a finalized bill charged on each line's goods, per unit of what they cost.
     charging = await _bill_charge_rates(session, company_id, entity_id, row.state) if owned else None
     tax: dict[int | None, Decimal] = {}  # the tax on those goods, per line (_BillCharges.tax_line)
@@ -8172,7 +8175,11 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 # Later goods in this return count these off what the document added.
                 lot_qty, lot_cost = added[root]
                 added[root] = (to_decimal(lot_qty) - taken, money_net(lot_cost, taken_cost))
-                take_off_lines(by_line, taken, taken_cost, line_index)
+                went = take_off_lines(by_line, taken, taken_cost, line_index)
+                if from_line is None:
+                    lines_gone = counted.setdefault(root, {})
+                    for i, units in went.items():
+                        lines_gone[i] = sum_quantities((lines_gone.get(i, 0), units))
             if freight_of is None:
                 freight_of = await _bill_freight(session, company_id, entity_id, row.state, currency)
             if (freight := freight_of.get(root)) is not None and own_units > 1e-12:
@@ -8245,6 +8252,20 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
         (x.get("receive_as") or "stock") != "stock" for x in row.state.get("received_items") or [])
     payable_credit = 0.0
     if owned:
+        # What each lot's goods take of its landed cost, for the line they came from: goods
+        # named by a lot several lines added to, for the lines they count against, by units
+        # (``landed_counted`` names those parts).
+        landed_lines: dict[tuple[int | None, str], dict[str, Decimal]] = {}
+        landed_counted: set[tuple[int | None, str]] = set()
+        for of, by in lot_moved.items():
+            for code, value in by.items():
+                landed = money_net(value, goods_off.get(of, {}).get(code, 0))
+                lines_gone = counted.get(of[1]) if of[0] is None and landed > 0 else None
+                for i, part in auto_je.split_on_weights(lines_gone, landed, currency) if lines_gone else [(of[0], landed)]:
+                    line_landed = landed_lines.setdefault((i, of[1]), {})
+                    line_landed[code] = money_total((line_landed.get(code, Decimal(0)), part))
+                    if lines_gone:
+                        landed_counted.add((i, of[1]))
         rate = _require_doc_rate_http(row.state, currency)
         doc_currency = str(row.state.get("currency") or currency)
         settles = charging.settles(row.state, rate, currency) if charging and all_returned else None
@@ -8255,8 +8276,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 code: money_total(by.get(code, 0) for by in lot_moved.values())
                 - round_money(money_total(by.get(code, 0) for by in goods_off.values()), currency)
                 for code in sorted({code for by in lot_moved.values() for code in by})},
-            landed_lines={of: {code: money_net(value, goods_off.get(of, {}).get(code, 0))
-                               for code, value in by.items()} for of, by in lot_moved.items()},
+            landed_lines=landed_lines, landed_counted=landed_counted,
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
                                           tax=tax, settles=settles and settles[1],
                                           owed=charging.owed(row.state, rate, currency) if charging else None),

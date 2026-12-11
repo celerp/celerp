@@ -934,12 +934,14 @@ def line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]]
                   for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
 
 
-def take_off_lines(by_line: dict, units, cost, line: int | None) -> None:
+def take_off_lines(by_line: dict, units, cost, line: int | None) -> dict[int | None, Decimal]:
     """Take ``units`` costing ``cost`` that went back off what each line added to a lot (line ->
     (stock quantity, cost)): off the line named, else off the lines in line order, each at its
     share of the cost. Quantities and costs are read exactly (to_decimal) and kept as Decimals,
     and the last line taken from takes what the others left of ``cost``, so the parts taken
-    off always sum to it."""
+    off always sum to it. Returns the units taken off each line: the lines the goods count
+    against, which what they carried leaves stock for too."""
+    counted: dict[int | None, Decimal] = {}
     order = [line] if line in by_line else sorted(by_line, key=lambda i: (i is None, i or 0))
     units, cost = to_decimal(units), to_decimal(cost)
     left, cost_left = units, cost
@@ -950,4 +952,6 @@ def take_off_lines(by_line: dict, units, cost, line: int | None) -> None:
             continue
         part = cost_left if take == left else cost * take / units
         by_line[index] = (qty - take, money_net(line_cost, part))
+        counted[index] = take
         left, cost_left = left - take, money_net(cost_left, part)
+    return counted

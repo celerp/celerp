@@ -557,13 +557,138 @@ async def test_one_of_two_goods_sent_back_at_a_time_each_take_one_lines_cent_of_
     left = await _recorded(session, auth, f, doc)
     assert len(left) == 1, left
     [(_, kept, _, _)] = left
-    assert left == held(kept) and (first == "lot" or kept != int(first[-1]))
+    assert left == held(kept) and kept == (2 if first == "lot" else 3 - int(first[-1]))
     assert await _landed_cells(session, auth, f, doc) == booked(kept)
     assert await _held_by_fund(session, auth, f, "6970") == {("6970", cents[3 - kept]): 0.01}
     await send_back(second)
     assert await _recorded(session, auth, f, doc) == {}
     assert await _landed_cells(session, auth, f, doc) == booked()
     assert await _held_by_fund(session, auth, f, "6970") == {("6970", "U1"): 0.01, ("6970", "U2"): 0.01}
+
+
+@pytest.mark.parametrize("came", [(1, 3), (2, 2)])
+async def test_goods_sent_back_by_their_lot_take_shipping_off_the_line_their_units_count_against(
+        client, session, auth, came):
+    """Two order lines add to one older lot at the same price, one on each of two funds, a
+    cent of shipping for each unit, on its line's fund. The lot's goods go back named by the
+    lot only: one unit, then two, then the last. Units named by the lot count against the
+    lines in line order, so each takes its cent off the line it counts against: after every
+    return each fund has spent a cent for each of its own line's units gone and holds a cent in
+    stock for each still there, never a cent of the other line's goods."""
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    funds = {1: "U1", 2: "U2"}
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": units, "unit_price": 14.0, "fund_id": f[funds[n]]}
+        for n, units in enumerate(came, 1)], shipping=0.04)
+    for n, units in enumerate(came):
+        r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": units})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    there = dict(enumerate(came, 1))
+
+    def cells() -> dict:
+        return {(account, funds[n], (n,), n, lot): round(units / 100, 2)
+                for n in funds for account, units in (("1130-OB", there[n]), ("6970", came[n - 1] - there[n])) if units}
+
+    assert await _landed_cells(session, auth, f, doc) == cells()
+    for going in (1, 2, 1):
+        r = await _return(client, auth, doc, lot, going)
+        assert r.status_code == 200, r.text
+        for n in funds:
+            off = min(going, there[n])
+            there[n], going = there[n] - off, going - off
+        assert await _landed_cells(session, auth, f, doc) == cells(), there
+        assert await _recorded(session, auth, f, doc) == {
+            (lot, n, funds[n], (n,)): round(units / 100, 2) for n, units in there.items() if units}, there
+        assert await _held_by_fund(session, auth, f, "6970") == {
+            ("6970", funds[n]): round((came[n - 1] - there[n]) / 100, 2) for n in funds if came[n - 1] - there[n]}, there
+    assert there == {1: 0, 2: 0}
+
+
+async def test_goods_sent_back_by_their_lot_for_a_line_that_paid_no_cent_take_the_lots_cent_as_it_was_booked(
+        client, session, auth):
+    """Two order lines add to one older lot at the same price, one unit on one fund and two
+    on another, shipping of one cent: the second line's, on its fund; the first line paid
+    none. A unit named by the lot counts against the first line and takes the cent the lot
+    gives up for it: the only one there is, written as the second line's on the fund that paid
+    for it, never on no fund. Nothing is then recorded in stock, and the rest going back
+    changes nothing."""
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 1, "unit_price": 14.0, "fund_id": f["U1"]},
+        {"item_id": lot, "name": "Lot", "quantity": 2, "unit_price": 14.0, "fund_id": f["U2"]}], shipping=0.01)
+    for n, units in enumerate((1, 2)):
+        r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": units})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    assert await _landed_cells(session, auth, f, doc) == {("1130-OB", "U2", (2,), 2, lot): 0.01}
+    assert await _recorded(session, auth, f, doc) == {(lot, 2, "U2", (2,)): 0.01}
+    for going in (1, 2):
+        r = await _return(client, auth, doc, lot, going)
+        assert r.status_code == 200, r.text
+        assert await _landed_cells(session, auth, f, doc) == {("6970", "U2", (2,), 2, lot): 0.01}
+        assert await _recorded(session, auth, f, doc) == {}
+        assert await _held_by_fund(session, auth, f, "6970") == {("6970", "U2"): 0.01}
+
+
+async def test_lines_sent_back_together_never_take_a_cent_another_of_them_took_in_the_same_return(
+        client, session, auth, monkeypatch):
+    """Three order lines add 1, 3 and 2 units to one older lot at the same price, shipping of
+    six cents: one, three and two cents, each on its line's fund. All three lines go back in
+    one return. Where the first line's goods take a cent more than was booked for them and the
+    third's a cent less (no return was found to do so, so the amounts are handed to the posting
+    here), the first takes the cent it is short off the second line's, the second then takes
+    the cent it is short off the third's, and each cent leaves stock once: nothing is recorded
+    in stock afterwards and every cent is spent as the line and fund it was booked for."""
+    from decimal import Decimal
+
+    from test_change_fund import _state
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    from celerp.services import auto_je
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    came, funds = (1, 3, 2), ("U1", "U2", "U1")
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": units, "unit_price": 14.0, "fund_id": f[fund]}
+        for units, fund in zip(came, funds)], shipping=0.06)
+    for n, units in enumerate(came):
+        r = await _receive(client, auth, doc, {"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": units})
+        assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+
+    def cells(account: str) -> dict:
+        return {(account, fund, (n,), n, lot): round(units / 100, 2) for n, (units, fund) in enumerate(zip(came, funds), 1)}
+
+    assert await _landed_cells(session, auth, f, doc) == cells("1130-OB")
+    posting = auto_je.create_for_supplier_return
+
+    async def a_cent_across(*args, landed_lines, **rest):
+        assert landed_lines == {(n, lot): {"1130-OB": Decimal(units) / 100} for n, units in enumerate(came)}
+        return await posting(*args, **rest, landed_lines={
+            (n, lot): {"1130-OB": Decimal(cents) / 100} for n, cents in enumerate((2, 3, 1))})
+
+    monkeypatch.setattr(auto_je, "create_for_supplier_return", a_cent_across)
+    lines = (await _state(session, auth, doc))["line_items"]
+    r = await client.post(f"/docs/{doc}/return-items", headers=auth["headers"], json={"lines": [
+        {"line_id": line["line_id"], "quantity_returned": units} for line, units in zip(lines, came)]})
+    assert r.status_code == 200, r.text
+    assert await _recorded(session, auth, f, doc) == {}
+    assert await _landed_cells(session, auth, f, doc) == cells("6970")
+    assert await _held_by_fund(session, auth, f, "6970") == {("6970", "U1"): 0.03, ("6970", "U2"): 0.03}
 
 
 async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is_recorded_to_hold(client, session, auth):

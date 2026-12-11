@@ -37017,5 +37017,9 @@
     "tests/test_landed_cost_provenance.py::test_shipping_a_released_build_booked_stands_the_same_whenever_the_records_are_built_again": 4.188181503210217,
     "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a fund change after they went back]": 1.6374961019027978,
     "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a fund change while they are in stock]": 1.630980092100799,
-    "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a void refused]": 1.2925103821326047
+    "tests/test_landed_cost_provenance.py::test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before[a void refused]": 1.2925103821326047,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_take_shipping_off_the_line_their_units_count_against[came0]": 1.8698925499338657,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_take_shipping_off_the_line_their_units_count_against[came1]": 1.0376753306481987,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_for_a_line_that_paid_no_cent_take_the_lots_cent_as_it_was_booked": 1.4701826367527246,
+    "tests/test_landed_cost_provenance.py::test_lines_sent_back_together_never_take_a_cent_another_of_them_took_in_the_same_return": 0.787065708078444
 }
