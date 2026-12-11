@@ -33450,5 +33450,13 @@
     "tests/test_l10n_exchange.py::test_a_group_tax_a_whole_currency_unit_from_its_rate_is_refused_on_import_and_export": 0.05017628148198128,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-None]": 0.003195999190211296,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-settings1]": 0.00275168614462018,
-    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-settings2]": 0.0027462381403893232
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_group_tax_rounding-settings2]": 0.0027462381403893232,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_return_stands_only_as_the_authority_accepted_it[accepted]": 2.0533083032350987,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_return_stands_only_as_the_authority_accepted_it[amendment unanswered]": 1.8156474879942834,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_return_stands_only_as_the_authority_accepted_it[none]": 1.8351081071887165,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_return_stands_only_as_the_authority_accepted_it[rejected]": 1.7346356501802802,
+    "tests/test_l10n_c_outcome_grid.py::test_return_waits_for_the_answer_to_every_invoice_of_its_period": 0.897355830995366,
+    "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[-0.02-108.90-10.00-18.90]": 0.2093169679865241,
+    "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[-0.02-121.00-0.00-21.00]": 0.2786325141787529,
+    "tests/test_l10n_exchange.py::test_received_payable_rounding_is_booked[0.03-121.05-0.00-21.00]": 0.30436895322054625
 }
