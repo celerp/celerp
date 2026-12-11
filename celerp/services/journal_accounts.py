@@ -1494,6 +1494,15 @@ def stock_codes(settings: dict) -> set[str]:
     return set().union(*(scope_codes(settings, role) for role in STOCK_ROLES))
 
 
+def for_no_line(leg: Mapping, stock: set[str]) -> bool:
+    """Whether ``leg`` of a document's entry stands behind no document line and not behind the
+    document either, so no fund choice reaches it and it keeps the fund it was booked on: a
+    line on a stock account (``stock``, stock_codes), or landed cost (it names the goods that
+    took it, ``goods_lot`` or ``goods_lines``) booked for no line (it has no ``source_lines``;
+    auto_je._as_booked). A line the document itself stands behind names an empty list."""
+    return leg["account"] in stock or ("source_lines" not in leg and bool(leg.get("goods_lot") or leg.get("goods_lines")))
+
+
 def _check_fund_lines(settings: dict, entries: list[dict], named: set[str], funds: dict[str, dict],
                       restricted_na: set[str], retained: set[str], *, new: bool) -> None:
     """Rules 1, 2, 3 and 7 of check_fund_rules, for a company with funds turned on."""

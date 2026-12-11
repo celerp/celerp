@@ -360,7 +360,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     that arrived from outside (``data["origin"]``) is its own record, each line covered by its
     own choice or the entry's. A line is covered when every line behind it has a choice and
     the line carries the fund that choice gives; stock and stock cost lines carry no fund and
-    need none, nor does a stock line (one whose own legs all go to stock) on the entry's
+    need none, nor does landed cost booked on no fund for no line (for_no_line), nor does a stock line (one whose own legs all go to stock) on the entry's
     other lines (the payable for goods added to stock), a copy of a line the record posted (_copied_legs) keeps the fund it posted
     with, and a credit note's revenue on an (account, fund) cell its invoice booked revenue on
     carries the revenue it takes back (auto_je.credited_cells), not a choice, as does the
@@ -369,7 +369,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     FundChoiceNeeded naming the lines to choose for."""
     from celerp.models.projections import Projection
     from celerp.services.account_roles import line_has_role
-    from celerp.services.journal_accounts import FundChoiceNeeded, stock_codes
+    from celerp.services.journal_accounts import FundChoiceNeeded, for_no_line, stock_codes
 
     from celerp.services import auto_je
 
@@ -405,7 +405,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     blocked = False
     for i, (line, numbers) in enumerate(legs):
         account, fund = line["account"], line.get("fund_id") or None
-        if account in stock or i in copied:
+        if account in stock or i in copied or (not fund and for_no_line(line, stock)):
             continue
         if (account, fund) in taken_back or (fund in back_funds and line_has_role(settings, line, R.RECEIVABLE)):
             continue
@@ -715,14 +715,14 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     (rule LG): a leg takes the fund of the lines behind it, split by their gross shares
     (bill_line_charges) when several stand behind it, a leg no line stands behind the
     document's fund, the receivable or payable each fund's balancing figure, a stock or cost
-    leg no line stands behind no fund, as it posted (the goods a line bought carry the line's
+    leg no line stands behind (for_no_line) no fund, as it posted (the goods a line bought carry the line's
     fund as its purchase posting gave it, _post_po_receipt; rule 7 refuses a restricted one);
     last, legs of one account and fund booked for the same lines are regrouped, so what each
     line's own legs hold stays apart and a later Change fund moves exactly that."""
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
     from celerp.services.auto_je import line_gross
-    from celerp.services.journal_accounts import CONTROL, HEADER, fund_legs, require_conserved, stock_codes
+    from celerp.services.journal_accounts import CONTROL, HEADER, for_no_line, fund_legs, require_conserved, stock_codes
 
     funds, header = leg_funds(doc)
     gross = line_gross(dict(doc))
@@ -733,7 +733,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
         if leg["account"] in control:
             return CONTROL
         lines = tuple(leg.get("source_lines") or ())
-        return lines or (None if leg["account"] in stock else HEADER)
+        return lines or (None if for_no_line(leg, stock) else HEADER)
 
     def relabel(lines: list[dict]) -> list[dict]:
         # A document's entry is laid out afresh by its lines' funds, so no line keeps a number.

@@ -14,8 +14,9 @@ from test_income_accounts import _line
 ACCOUNTS = ("1130-FRT", "1130-P", "6970")
 
 
-async def _bill(client, auth, f: dict) -> tuple[str, str]:
-    """An imported bill on fund U1 for 10 at 12 and a service of 80, with shipping of 10."""
+async def _bill(client, auth, f: dict, **lines: str) -> tuple[str, str]:
+    """An imported bill on fund U1 for 10 at 12 and a service of 80, with shipping of 10;
+    ``lines`` gives a line its own choice (``line2="unrestricted"``)."""
     from test_change_fund import _issued_import
 
     doc, beads = f"doc:IMP-{uuid.uuid4().hex[:8]}", f"A-{uuid.uuid4().hex[:6]}"
@@ -24,7 +25,8 @@ async def _bill(client, auth, f: dict) -> tuple[str, str]:
         {**_line(None, "Handling service", 80), "quantity": 1, "unit_price": 80.0}])
     record["data"].update(doc_type="bill", contact_id="supplier:1", shipping=10.0, total=210.0, amount_outstanding=210.0)
     r = await client.post("/docs/import/batch", headers=auth["headers"], json={
-        "records": [record], "fund_choices": {"records": {doc: f["U1"]}}})
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]},
+                                              "lines": {f"{doc}:{key[4:]}": choice for key, choice in lines.items()}}})
     assert r.status_code == 200 and r.json()["created"] == 1, r.text
     return doc, beads
 
@@ -416,3 +418,47 @@ async def test_older_stock_whose_shipping_an_earlier_release_booked_moves_and_go
     r = await _return(client, auth, doc, lot, 5)
     assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, *accounts) == {("1131", None): 100.0, ("6970", None): 10.0}
+
+
+async def _landed_cells(session, auth, f: dict, doc: str) -> dict:
+    """What the purchase ``doc``'s landed-cost entries hold on stock and shrinkage, cell by
+    cell: (account, fund by its name in ``f``, the purchase lines it is booked for or None
+    where the line names none, the parcel it names) -> debit less credit, zeros left out."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(f"je:auto:{doc}:landed-")))).scalars().all()
+    names = {fund: name for name, fund in f.items()}
+    return _summed(
+        (e["account"], names.get(e.get("fund_id")), tuple(e["source_lines"]) if "source_lines" in e else None,
+         e.get("goods_lot"), (e.get("debit") or 0) - (e.get("credit") or 0))
+        for row in rows if row.state.get("status") == "posted" for e in row.state["entries"]
+        if not e["account"].startswith("1130-FRT"))
+
+
+async def test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund(client, session, auth):
+    """Goods of 120 on a fund and a service of 80 kept on no fund, shipping of 10 that an
+    earlier release put into stock on no fund and for no line. The goods go back, the service
+    then changes fund and changes back: at every step the 10 stands on no fund and for no
+    line, in stock and where it was spent, and only the service's own 80 follows its line."""
+    from test_change_fund import _state
+
+    f = await _setup(client, auth)
+    doc, beads = await _bill(client, auth, f, line2="unrestricted")
+    await _receive_all(client, auth, doc, beads)
+    await _booked_as_an_earlier_release_did(session, auth, doc)
+    [parcel] = (await _state(session, auth, doc))["received_item_ids"]
+    booked = {("1130-P", None, None, None): 10.0}
+    assert await _landed_cells(session, auth, f, doc) == booked
+    await _send_back(client, session, auth, doc)
+    back = {**booked, ("1130-P", None, None, parcel): -10.0, ("6970", None, None, parcel): 10.0}
+    assert await _landed_cells(session, auth, f, doc) == back
+    for fund, service in ((f["U2"], "U2"), ("unrestricted", None), (f["U2"], "U2")):
+        await _change(client, session, auth, doc, 1, fund)
+        assert await _landed_cells(session, auth, f, doc) == back
+        assert await _held_by_fund(session, auth, f, "1130-P", "6970", "6950") == {
+            ("6970", None): 10.0, ("6950", service): 80.0}
