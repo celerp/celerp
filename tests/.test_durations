@@ -37002,5 +37002,10 @@
     "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_off_the_account_and_fund_it_stands_on[in one return]": 0.6857562747318298,
     "tests/test_landed_cost_provenance.py::test_goods_whose_shipping_an_earlier_release_booked_go_back_off_the_account_and_fund_it_stands_on[one after the other]": 0.7273539949674159,
     "tests/test_landed_cost_provenance.py::test_older_stock_whose_shipping_an_earlier_release_booked_moves_and_goes_back_on_no_fund": 0.6130346888676286,
-    "tests/test_landed_cost_provenance.py::test_shipping_on_two_stock_accounts_goes_back_and_is_spent_again_on_each_accounts_own_funds": 0.9371143185999244
+    "tests/test_landed_cost_provenance.py::test_shipping_on_two_stock_accounts_goes_back_and_is_spent_again_on_each_accounts_own_funds": 0.9371143185999244,
+    "tests/test_landed_cost_provenance.py::test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is_recorded_to_hold": 1.2665521930903196,
+    "tests/test_landed_cost_provenance.py::test_a_receipt_undone_after_its_lot_moved_takes_shipping_off_the_account_and_fund_that_hold_it": 0.6017236681655049,
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_account_takes_a_cent_back": 0.6941326749511063,
+    "tests/test_landed_cost_provenance.py::test_goods_two_lines_on_different_funds_put_into_one_lot_go_back_on_the_funds_that_paid": 0.622406936949119,
+    "tests/test_landed_cost_provenance.py::test_shipping_an_earlier_release_booked_for_no_line_never_follows_a_line_on_no_fund": 0.8634006020147353
 }
