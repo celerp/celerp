@@ -963,32 +963,40 @@ def setup_routes(app):
         return await _page(request, page_header(t("page.reports", lang)), content,
                            title=page_title("page.reports"))
 
-    @app.get("/reports/pnl")
-    async def pnl_report(request: Request):
+    async def _period_report(request: Request, key: str, fetch, view, heading: str, title: str):
+        """A report over a date range: its nav, date filter, print and CSV actions, and
+        ``view(data, currency, date_from, date_to, period)`` (the report's own blocks)."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
             company = await _get_company(token)
-            currency = company.get("currency")
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
-            data = await api.get_pnl(token, params)
-            actions = _report_actions("pnl", params)
+            data = await fetch(token, params)
+            actions = _report_actions(key, params)
             content = Div(
-                report_nav("pnl", d_from or "", d_to or "", company),
-                _date_filter_bar(_report_path("pnl"), d_from, d_to, preset,
+                report_nav(key, d_from or "", d_to or "", company),
+                _date_filter_bar(_report_path(key), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                _pnl_view(data, currency, date_from=d_from or "", date_to=d_to or "",
-                          period=(d_from, d_to, f"{_report_path('pnl')}?preset=all")),
+                *view(data, company.get("currency"), d_from or "", d_to or "",
+                      (d_from, d_to, f"{_report_path(key)}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_pnl", get_lang(request)), actions=actions), content,
-                           title=page_title("page.profit_loss"))
+        return await _page(request, page_header(t(heading, get_lang(request)), actions=actions), content,
+                           title=page_title(title))
+
+    @app.get("/reports/pnl")
+    async def pnl_report(request: Request):
+        return await _period_report(
+            request, "pnl", api.get_pnl,
+            lambda data, currency, d_from, d_to, period: (
+                _pnl_view(data, currency, date_from=d_from, date_to=d_to, period=period),),
+            "acct.tab_pnl", "page.profit_loss")
 
     @app.get("/reports/balance-sheet")
     async def balance_sheet_report(request: Request):
@@ -1022,31 +1030,12 @@ def setup_routes(app):
 
     @app.get("/reports/trial-balance")
     async def trial_balance_report(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        try:
-            company = await _get_company(token)
-            currency = company.get("currency")
-            d_from, d_to, preset = await _dates(request, token)
-            params = date_params(d_from, d_to)
-            data = await api.get_trial_balance(token, params)
-            actions = _report_actions("trial-balance", params)
-            content = Div(
-                report_nav("trial-balance", d_from or "", d_to or "", company),
-                _date_filter_bar(_report_path("trial-balance"), d_from, d_to, preset,
-                                 settings_link="/settings/general?tab=company"),
+        return await _period_report(
+            request, "trial-balance", api.get_trial_balance,
+            lambda data, currency, d_from, d_to, period: (
                 _trial_balance_summary(data, currency),
-                _trial_balance_table(data, currency, date_from=d_from or "", date_to=d_to or "",
-                                     period=(d_from, d_to, f"{_report_path('trial-balance')}?preset=all")),
-            )
-        except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
-            actions = ()
-            content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_trial_balance", get_lang(request)), actions=actions),
-                           content, title=page_title("acct.tab_trial_balance"))
+                _trial_balance_table(data, currency, date_from=d_from, date_to=d_to, period=period)),
+            "acct.tab_trial_balance", "acct.tab_trial_balance")
 
     @app.get("/reports/opening-tie-out")
     async def opening_tie_out_report(request: Request):

@@ -637,12 +637,15 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     refuse_draft(p, out_id)
     await require_unit_precision(op.session, op.company_id, [(p, qty)])
 
+    from celerp_inventory.services import allocate_internal_codes, carve_cost, resolve_item_amounts
+
     wip = _wip(state)
     if extra_id is not None:
         amount = _ZERO
     else:
-        amount = (wip if qty >= outstanding - EPS
-                  else round_money(wip * to_decimal(qty) / to_decimal(outstanding), op.currency))
+        # The run's work in progress divides by quantity as a lot's cost does (carve_cost).
+        amount = (wip if qty >= outstanding - EPS else to_decimal(
+            carve_cost({"quantity": outstanding, "cost_base": wip}, qty, op.currency).part_goods))
     wip_code = state.get("wip_account_code")
     if op.books:
         code = await resolve(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
@@ -650,8 +653,6 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
             wip_code = await continue_role(op.session, op.company_id, AccountRole.WORK_IN_PROGRESS, wip_code)
     else:
         code = await new_lot_account(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
-
-    from celerp_inventory.services import allocate_internal_codes, resolve_item_amounts
 
     lot_id = f"item:{uuid.uuid5(MFG_LOT_NS, f'{op.order_id}:{rk}')}"
     # Sold by weight, the lot weighs its quantity in its unit, so the weight moves as it is produced.
