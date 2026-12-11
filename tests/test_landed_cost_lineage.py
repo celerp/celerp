@@ -211,6 +211,7 @@ _BOOKED_READERS = {
     ("celerp/services/fulfill.py", "take"): "_return_attribution's share of one return",
     ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over its lots, inside each account or consignor",
     ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
+    ("celerp/services/lot_origin.py", "_value_by_fund"): "a bill's landed cost on a lot moved to another stock account, over the funds recorded to hold it there",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
     (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",

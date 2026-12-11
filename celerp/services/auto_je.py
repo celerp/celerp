@@ -6514,7 +6514,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     held_by_account: dict[str, _Dec] = {}
     for by_account in held_by_lot.values():
         for code, amount in by_account.items():
-            held_by_account[code] = held_by_account.get(code, _Dec(0)) + to_decimal(amount)
+            held_by_account[code] = money_total((held_by_account.get(code, _Dec(0)), amount))
     left = {code: round_money(on_lots.get(code, _Dec(0)) - held_by_account.get(code, _Dec(0)), currency)
             for code in sorted({*on_lots, *held_by_account})}
     left = {code: v for code, v in left.items() if v}
