@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Saisissez la référence de l'administration fiscale, sur 100 caractères maximum.",
   "compliance.err_record_body": "Une approbation enregistre l'état actuel de l'installation en cours d'exécution et ne nécessite aucun détail supplémentaire.",
   "compliance.err_record_version": "La version {version} n'est ni la version approuvée ni celle en attente d'approbation.",
+  "compliance.err_record_package": "La mise à jour en attente d'approbation n'est pas le paquet pour lequel cet enregistrement a été fait. Rechargez cette page, vérifiez de nouveau la version {version}, puis enregistrez-le à nouveau.",
   "compliance.err_record_classification": "Choisissez « Non substantielle » ou « Approuvée à nouveau ».",
   "compliance.err_record_no_evidence": "La version {version} n'a pas encore fait l'objet d'une vérification de conformité fiscale ; elle ne peut donc pas être classée comme non substantielle.",
   "compliance.err_record_unclassified": "Classez la version {version} avant d'enregistrer son autorisation.",

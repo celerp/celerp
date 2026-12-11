@@ -113,7 +113,9 @@ def _record_forms(state: dict) -> list:
     versions = [v for v in (state.get("candidate"), state.get("approved")) if v]
     if not versions:
         return []
-    version = Label(t("th.version"), searchable_select("module_version", versions, value=versions[0]))
+    # A record of the version waiting names the package this page read.
+    version = Div(Label(t("th.version"), searchable_select("module_version", versions, value=versions[0])),
+                  Input(type="hidden", name="module_digest", value=state.get("candidate_digest") or ""))
     forms = [_record_form("classification", t("compliance.classify"), version, Label(
         t("compliance.th_classification"),
         searchable_select("classification", [(c, t(f"compliance.classification_{c}")) for c in _CLASSIFICATIONS])),
@@ -505,6 +507,7 @@ def setup_routes(app):
         body = {"kind": kind, "reference": form.get("reference") or None}
         if kind != "approval":
             body["module_version"] = form.get("module_version") or ""
+            body["module_digest"] = form.get("module_digest") or None
             body["body"] = ({"classification": form.get("classification") or ""} if kind == "classification" else
                             {"key": form.get("key") or "", "state": form.get("state") or ""}
                             if kind == "submission" else {})

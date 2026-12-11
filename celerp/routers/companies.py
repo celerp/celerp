@@ -2372,7 +2372,8 @@ async def list_modules(
     waiting = await asyncio.to_thread(importer.candidates)
     for m in modules:
         if version := waiting.get(m["name"]):
-            m["candidate"] = {"version": version, "waiting": await records.waiting(session, m["name"], version)}
+            m["candidate"] = {"version": version, "waiting": await records.waiting(
+                session, m["name"], version, await asyncio.to_thread(importer.candidate_digest, m["name"]))}
         if m["enabled"]:
             try:
                 m["turn_off"] = await outstanding(session, company_id, m["name"])

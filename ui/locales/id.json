@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Masukkan referensi otoritas pajak maksimal 100 karakter.",
   "compliance.err_record_body": "Persetujuan mencatat kondisi instalasi yang sedang berjalan apa adanya, tanpa rincian tambahan.",
   "compliance.err_record_version": "Versi {version} bukan versi yang disetujui maupun yang sedang menunggu persetujuan.",
+  "compliance.err_record_package": "Pembaruan yang menunggu persetujuan bukan paket yang dimaksud catatan ini. Muat ulang halaman ini, periksa lagi versi {version}, lalu catat kembali.",
   "compliance.err_record_classification": "Pilih Tidak material atau Disetujui ulang.",
   "compliance.err_record_no_evidence": "Versi {version} belum menjalani pemeriksaan fiskal, sehingga tidak dapat diklasifikasikan sebagai tidak material.",
   "compliance.err_record_unclassified": "Klasifikasikan versi {version} sebelum mencatat otorisasinya.",

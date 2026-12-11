@@ -9772,6 +9772,7 @@
   "compliance.err_record_reference": "Enter the tax authority's reference, up to 100 characters.",
   "compliance.err_record_body": "An approval records the running installation as it is, so it takes no details.",
   "compliance.err_record_version": "Version {version} is neither the approved version nor the one waiting for approval.",
+  "compliance.err_record_package": "The update waiting for approval is not the package this record was made for. Reload this page, check version {version} again, then record it again.",
   "compliance.err_record_classification": "Choose non-material or reapproved.",
   "compliance.err_record_no_evidence": "Version {version} has no fiscal check yet, so it cannot be classified as non-material.",
   "compliance.err_record_unclassified": "Classify version {version} before recording its authorization.",

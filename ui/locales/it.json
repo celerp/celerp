@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Inserisci il riferimento dell'autorità fiscale, fino a 100 caratteri.",
   "compliance.err_record_body": "Un'approvazione registra lo stato attuale dell'installazione in esecuzione, senza richiedere ulteriori dettagli.",
   "compliance.err_record_version": "La versione {version} non è né quella approvata né quella in attesa di approvazione.",
+  "compliance.err_record_package": "L'aggiornamento in attesa di approvazione non è il pacchetto per cui è stata fatta questa registrazione. Ricarica questa pagina, controlla di nuovo la versione {version}, poi registrala di nuovo.",
   "compliance.err_record_classification": "Scegli «Non sostanziale» o «Riapprovata».",
   "compliance.err_record_no_evidence": "La versione {version} non è stata ancora sottoposta a verifica fiscale, quindi non può essere classificata come non sostanziale.",
   "compliance.err_record_unclassified": "Classifica la versione {version} prima di registrarne l'autorizzazione.",

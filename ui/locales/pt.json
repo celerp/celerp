@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Informe a referência da autoridade tributária com até 100 caracteres.",
   "compliance.err_record_body": "Uma aprovação registra o estado atual da instalação em execução, sem detalhes adicionais.",
   "compliance.err_record_version": "A versão {version} não é a versão aprovada nem a que aguarda aprovação.",
+  "compliance.err_record_package": "A atualização que aguarda aprovação não é o pacote para o qual este registro foi feito. Recarregue esta página, verifique novamente a versão {version} e registre-o de novo.",
   "compliance.err_record_classification": "Escolha \"Não substancial\" ou \"Reaprovada\".",
   "compliance.err_record_no_evidence": "A versão {version} ainda não passou por uma verificação fiscal e não pode ser classificada como não substancial.",
   "compliance.err_record_unclassified": "Classifique a versão {version} antes de registrar sua autorização.",

@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Nhập mã tham chiếu của cơ quan thuế, tối đa 100 ký tự.",
   "compliance.err_record_body": "Việc phê duyệt ghi nhận trạng thái hiện tại của hệ thống đang chạy nên không cần thêm thông tin chi tiết.",
   "compliance.err_record_version": "Phiên bản {version} không phải phiên bản đã được phê duyệt hoặc đang chờ phê duyệt.",
+  "compliance.err_record_package": "Bản cập nhật đang chờ phê duyệt không phải là gói mà bản ghi này được lập cho. Hãy tải lại trang này, kiểm tra lại phiên bản {version}, rồi ghi lại lần nữa.",
   "compliance.err_record_classification": "Chọn Không trọng yếu hoặc Đã phê duyệt lại.",
   "compliance.err_record_no_evidence": "Phiên bản {version} chưa qua kiểm tra tài chính thuế nên không thể được phân loại là không trọng yếu.",
   "compliance.err_record_unclassified": "Phân loại phiên bản {version} trước khi ghi nhận quyền sử dụng.",

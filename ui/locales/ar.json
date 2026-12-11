@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "أدخل مرجع السلطة الضريبية بحد أقصى 100 حرف.",
   "compliance.err_record_body": "تسجّل الموافقة حالة النسخة المثبتة التي تعمل حاليًا كما هي، ولذلك لا تتطلب تفاصيل إضافية.",
   "compliance.err_record_version": "الإصدار {version} ليس الإصدار المعتمد ولا الإصدار المنتظر اعتماده.",
+  "compliance.err_record_package": "التحديث المنتظر اعتماده ليس الحزمة التي أُعدّ هذا السجل لها. أعد تحميل هذه الصفحة، وتحقق من الإصدار {version} مرة أخرى، ثم سجّله من جديد.",
   "compliance.err_record_classification": "اختر «غير جوهري» أو «أُعيد اعتماده».",
   "compliance.err_record_no_evidence": "لم يخضع الإصدار {version} بعد للتحقق الضريبي، لذا لا يمكن تصنيفه على أنه غير جوهري.",
   "compliance.err_record_unclassified": "صنّف الإصدار {version} قبل تسجيل تفويض استخدامه.",

@@ -150,6 +150,14 @@ def _of(found: list[ComplianceRecordRow], kind: str, version: str) -> list[Compl
     return [r for r in found if r.kind == kind and r.module_version == version]
 
 
+def of_package(found: list[ComplianceRecordRow], version: str, digest: str) -> list[ComplianceRecordRow]:
+    """``found`` without the records of ``version`` that name other package contents than
+    ``digest``: a package stored again under the version of another starts with none of that
+    one's evidence, classification, submissions or authorization."""
+    return [r for r in found if r.kind == "approval" or r.module_version != version
+            or json.loads(r.body).get("module_digest") == digest]
+
+
 def open_submissions(found: list[ComplianceRecordRow], version: str) -> list[str]:
     """The submission keys of ``version`` whose newest state is not yet resolved."""
     states: dict[str, str] = {}
@@ -194,43 +202,47 @@ def _conflict(key: str, /, **params) -> None:
     raise HTTPException(status_code=409, detail=catalog_refusal(key, **params))
 
 
-async def waiting(session: AsyncSession, module: str, version: str) -> list[str]:
+async def waiting(session: AsyncSession, module: str, version: str, digest: str) -> list[str]:
     """The names of the taxpayers whose approval names ``module`` and who have not yet
-    authorized ``version``, in name order."""
+    authorized the package of ``version`` with the content ``digest``, in name order."""
     names = []
     for company_id in await approvals(session, module):
-        if not authorized(await rows(session, company_id, module), version):
+        if not authorized(of_package(await rows(session, company_id, module), version, digest), version):
             names.append((await session.get(Company, company_id)).name)
     return sorted(names)
 
 
-async def ready(session: AsyncSession, module: str, version: str) -> bool:
-    """Whether every taxpayer whose approval names ``module`` has authorized ``version``."""
-    return bool(await approvals(session, module)) and not await waiting(session, module, version)
+async def ready(session: AsyncSession, module: str, version: str, digest: str) -> bool:
+    """Whether every taxpayer whose approval names ``module`` has authorized that package."""
+    return bool(await approvals(session, module)) and not await waiting(session, module, version, digest)
 
 
 async def state(session: AsyncSession, company: Company) -> dict:
     """What the approval page offers the company: its compliance module, the approved and the
-    waiting version, and the submissions the module lists (None when it fills none), or
+    waiting version, the content digest of the package waiting (a record of that version
+    names it), and the submissions the module lists (None when it fills none), or
     ``submissions_unreadable`` when the module failed to list them."""
     from celerp.modules import importer
 
     settings = company.settings or {}
     module = (obligation.named(settings) or {}).get("module") or None
     kinds = submission_kinds(settings) if module else None
+    candidate = importer.candidates().get(module) if module else None
     return {"module": module,
             "approved": ((await approved(session, company.id)) or {}).get("module_version"),
-            "candidate": importer.candidates().get(module) if module else None,
+            "candidate": candidate,
+            "candidate_digest": importer.candidate_digest(module) if candidate else None,
             "submission_kinds": None if kinds is entries.NOT_CHECKED else kinds,
             "submissions_unreadable": kinds is entries.NOT_CHECKED}
 
 
-async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> tuple[dict, bool]:
+async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> dict:
     """Record what a person sends for the company's compliance module (V7): ``approval``
     pins the running install; ``classification``, ``submission`` and ``authorization`` name
-    the approved version or the candidate waiting. Returns the record and whether it completes
-    every approved taxpayer's authorization of the candidate, which the caller then activates
-    with ``activate`` once the record is committed."""
+    the approved version or the candidate waiting. A record of the candidate names its
+    package by ``module_digest``, the content digest the approval page read, and is refused
+    when another package waits now; the record keeps the digest, and only records naming the
+    same package count for it. The caller commits, then calls ``activate``."""
     from celerp.compliance import gate
     from celerp.modules import importer
 
@@ -245,7 +257,6 @@ async def submit(session: AsyncSession, company: Company, raw: dict, actor: str 
     if reference and len(reference) > REFERENCE_MAX:
         _refuse("compliance.err_record_reference", "reference")
     body = raw.get("body")
-    candidate = None
     if kind == "approval":
         if not reference:
             _refuse("compliance.err_record_reference", "reference")
@@ -266,23 +277,31 @@ async def submit(session: AsyncSession, company: Company, raw: dict, actor: str 
             _conflict("compliance.err_record_superseded", version=version)
         if not version or version not in {(approved_row or {}).get("module_version"), candidate}:
             _refuse("compliance.err_record_version", "module_version", version=version or "--")
+        package = None
         if version == candidate:
-            await gate.candidate_evidence(session, module, importer.candidates_dir() / module, version)
-            if importer.candidates().get(module) != version:
-                _refuse("compliance.err_record_version", "module_version", version=version)
-            found = await rows(session, company.id, module)
+            package = raw.get("module_digest")
+            if not package or (version, package) != await gate.candidate_evidence(session, module, company.id):
+                _refuse("compliance.err_record_package", "module_digest", version=version)
+            found = of_package(await rows(session, company.id, module), version, package)
         body = await _checked(kind, body, reference, version, found, settings, module)
+        if package:
+            body = {**body, "module_digest": package}
     row = await append(session, company.id, kind=kind, module=module, module_version=version, body=body,
                        reference=reference, actor=actor)
-    return as_json(row), bool(candidate and version == candidate and await ready(session, module, version))
+    return as_json(row)
 
 
-async def activate(record: dict) -> None:
-    """Swap in the candidate a committed ``submit`` record completed the authorization of, by
-    the version it authorized."""
+async def activate(session: AsyncSession, record: dict) -> bool:
+    """After ``record`` is committed: swap in the package it names once every taxpayer whose
+    approval names the module has authorized that package. Read after the commit, so of two
+    taxpayers authorizing at once the one committed last sees both. Returns whether it was
+    swapped in; a swap that fails raises and is tried again by the next record of the package."""
     from celerp.modules import importer
 
-    await asyncio.to_thread(importer.activate_candidate, record["module"], record["module_version"])
+    module, version, digest = record["module"], record["module_version"], record["body"].get("module_digest")
+    if record["kind"] == "approval" or not digest or not await ready(session, module, version, digest):
+        return False
+    return await asyncio.to_thread(importer.activate_candidate, module, version, digest)
 
 
 async def _checked(kind: str, body: dict, reference: str | None, version: str,

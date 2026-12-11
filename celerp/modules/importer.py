@@ -704,13 +704,36 @@ def _activate(name: str) -> None:
     shutil.rmtree(previous, ignore_errors=True)
 
 
-def activate_candidate(name: str, version: str) -> bool:
-    """Install the stored candidate of ``name`` in place of the running copy when it is still
-    ``version``, the version authorized; it runs from the next restart. A newer candidate
-    stored since waits for its own authorization. Returns whether it was swapped in."""
+def _package_of(folder: Path) -> tuple[str, str]:
+    """``(version, content digest)`` of the package stored in ``folder``: what evidence, an
+    approval and an activation name. The digest is empty when there is none to read."""
+    from celerp.modules.loader import module_content_digest
+
+    return _version_of(folder), (module_content_digest(folder) if folder.is_dir() else None) or ""
+
+
+def checked_candidate(name: str, check=None) -> tuple[str, str, object]:
+    """``(version, content digest, check(folder))`` of the stored candidate of ``name``, read
+    with no install in between, so what ``check`` answers is of exactly those contents."""
     _validate_name_chars(name)
     with _one_install_at_a_time():
-        if _version_of(candidates_dir() / name) != version:
+        folder = candidates_dir() / name
+        return (*_package_of(folder), check(folder) if check else None)
+
+
+def candidate_digest(name: str) -> str:
+    """The content digest of the stored candidate of ``name``, empty when there is none."""
+    return checked_candidate(name)[1]
+
+
+def activate_candidate(name: str, version: str, digest: str) -> bool:
+    """Install the stored candidate of ``name`` in place of the running copy when it is still
+    the package authorized, by ``version`` and content ``digest``, read under the same lock
+    as the swap; it runs from the next restart. Another package stored since, of a newer or
+    of the same version, waits for its own authorization. Returns whether it was swapped in."""
+    _validate_name_chars(name)
+    with _one_install_at_a_time():
+        if not digest or _package_of(candidates_dir() / name) != (version, digest):
             return False
         _activate(name)
         return True

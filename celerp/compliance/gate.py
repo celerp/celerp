@@ -84,25 +84,30 @@ def startup_check() -> list[str]:
             for name in compare(fixtures)]
 
 
-async def evaluate(session, answers: dict, versions: dict | None = None) -> dict:
+async def evaluate(session, answers: dict, packages: dict | None = None, taxpayer=None) -> dict:
     """Compare ``answers`` ({module: fixtures list | exception}) with the baseline of every
     approved taxpayer whose approval names the module, appending one ``evidence`` record per
-    taxpayer, for the module version in ``versions`` (else the approved one). Held when any
+    taxpayer, naming the package in ``packages`` ({module: (version, content digest)}; else
+    the approved version), for ``taxpayer`` alone when one is given. Held when any
     taxpayer's outputs differ or could not be compared; ``differences`` lists the differing
     fixture names, or ``[COULD_NOT_COMPARE]``."""
     from celerp.compliance import records
     from celerp.models.company import Company
     from celerp.services.company_lock import lock_company
 
-    named = {c: a for c, a in (await records.approvals(session)).items() if a.module in answers}
+    named = {c: a for c, a in (await records.approvals(session)).items()
+             if a.module in answers and taxpayer in (None, c)}
     # Each record is written under its company's lock, as every compliance record is.
     await lock_company(session, *named)
     taxpayers, differences = [], set()
     for company_id, approval in named.items():
         diff = compare(answers[approval.module], json.loads(approval.body).get("baseline_digests") or {})
-        version = (versions or {}).get(approval.module) or approval.module_version
+        body = {"differences": diff, "approval": str(approval.id)}
+        version = approval.module_version
+        if approval.module in (packages or {}):
+            version, body["module_digest"] = packages[approval.module]
         await records.append(session, company_id, kind="evidence", module=approval.module, module_version=version,
-                             body={"differences": diff, "approval": str(approval.id)})
+                             body=body)
         if diff:
             taxpayers.append((await session.get(Company, company_id)).name)
             differences |= set(diff)
@@ -148,20 +153,29 @@ async def check_release(session, env: dict, timeout: float) -> dict | None:
     return await evaluate(session, {m: answers.get(m, failure) for m in approved})
 
 
-async def candidate_evidence(session, module: str, folder: Path, version: str) -> None:
-    """Check the candidate ``module`` at ``version`` stored in ``folder`` against every
-    approved taxpayer whose approval names it, once per version."""
+async def candidate_evidence(session, module: str, taxpayer=None) -> tuple[str, str]:
+    """Check the stored candidate of ``module`` against every approved taxpayer whose approval
+    names it, once per package, and answer the package checked as ``(version, content
+    digest)``. A request made under one company's lock names it as ``taxpayer`` and checks
+    for that company alone, so it never waits on another company's lock. The fixtures run with no install in between, so the evidence is of exactly the
+    contents it names."""
     from celerp.compliance import records
+    from celerp.modules import importer
 
-    pinned = await records.approvals(session, module)
-    checked = [records.has_evidence(await records.rows(session, c, module), version) for c in pinned]
-    if all(checked):
-        return
-    try:
-        answers, _ = _answers(await asyncio.to_thread(run_fixtures, [folder]))
-    except Exception as exc:
-        answers = {module: exc}
-    await evaluate(session, {module: answers.get(module, RuntimeError("no fixtures"))}, {module: version})
+    def run(folder: Path) -> dict:
+        try:
+            return _answers(run_fixtures([folder]))[0]
+        except Exception as exc:
+            return {module: exc}
+
+    pinned = [c for c in await records.approvals(session, module) if taxpayer in (None, c)]
+    version, digest, _ = await asyncio.to_thread(importer.checked_candidate, module)
+    if all([records.has_evidence(records.of_package(await records.rows(session, c, module), version, digest), version)
+            for c in pinned]):
+        return version, digest
+    version, digest, answers = await asyncio.to_thread(importer.checked_candidate, module, run)
+    await evaluate(session, {module: answers.get(module, RuntimeError("no fixtures"))}, {module: (version, digest)}, taxpayer)
+    return version, digest
 
 
 async def install(session, install_fn, *args, **kwargs) -> dict:
@@ -174,7 +188,7 @@ async def install(session, install_fn, *args, **kwargs) -> dict:
     await records.refresh_pins(session)
     info = await asyncio.to_thread(install_fn, *args, **kwargs)
     if info.get("activated") is False:
-        await candidate_evidence(session, info["name"], importer.candidates_dir() / info["name"], info["version"])
+        await candidate_evidence(session, info["name"])
         await session.commit()
     return info
 

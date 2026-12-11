@@ -22,6 +22,7 @@ from l10n_c_support import (  # noqa: F401 (fixtures)
     _mock_get_modules_default, data_dir, governed, module_dir, module_zip, obliged, record,
 )
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
+from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
 from tax_money_support import doc, finalized, line, ok
 from test_update_service import FakeSteps, _staged, cfg_dir  # noqa: F401 (fixture)
 
@@ -287,28 +288,29 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         assert (await finalized(client, es, es_doc))["status"] == "final"
 
         # A newer candidate stored while the evidence of 0.2.0 is read refuses the record of 0.2.0.
-        evidence = gate.candidate_evidence
+        package = await _package(client, auth)
 
         with monkeypatch.context() as m:
             async def replaced(*args):
-                await evidence(*args)
-                m.setattr(importer, "candidates", lambda: {"celerp_l10n_zzph": "0.3.0"})
+                return "0.3.0", "another package"
 
             m.setattr(gate, "candidate_evidence", replaced)
-            moved = await record(client, auth, "classification", module_version="0.2.0",
+            moved = await record(client, auth, "classification", module_version="0.2.0", module_digest=package,
                                  body={"classification": "non_material"})
-        assert moved.status_code == 422 and moved.json()["detail"]["params"]["field"] == "module_version", moved.text
-        early = await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7")
+        assert moved.status_code == 422 and moved.json()["detail"]["params"]["field"] == "module_digest", moved.text
+        early = await record(client, auth, "authorization", module_version="0.2.0", module_digest=package,
+                             reference="AUTH-7")
         assert early.status_code == 422 and early.json()["detail"]["params"]["field"] == "classification"
-        ok(await record(client, auth, "classification", module_version="0.2.0",
+        ok(await record(client, auth, "classification", module_version="0.2.0", module_digest=package,
                         body={"classification": "non_material"}))
         for kind in ("cas_notification", "pti_amendment", "eis_retesting"):
-            ok(await record(client, auth, "submission", module_version="0.2.0",
+            ok(await record(client, auth, "submission", module_version="0.2.0", module_digest=package,
                             body={"key": kind, "state": "not_required"}))
         # A submission whose newest state is required again holds the authorized version back.
-        ok(await record(client, auth, "submission", module_version="0.2.0",
+        ok(await record(client, auth, "submission", module_version="0.2.0", module_digest=package,
                         body={"key": "cas_notification", "state": "required"}))
-        ok(await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7"))
+        ok(await record(client, auth, "authorization", module_version="0.2.0", module_digest=package,
+                        reference="AUTH-7"))
         assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
         # The version swaps in only once the record completing its authorization is committed,
         # and by the version authorized.
@@ -325,9 +327,9 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
 
         monkeypatch.setattr(AsyncSession, "commit", committed)
         monkeypatch.setattr(importer, "activate_candidate", activated)
-        ok(await record(client, auth, "submission", module_version="0.2.0",
+        ok(await record(client, auth, "submission", module_version="0.2.0", module_digest=package,
                         body={"key": "cas_notification", "state": "approved"}))
-        swapped = ("activate", "celerp_l10n_zzph", "0.2.0")
+        swapped = ("activate", "celerp_l10n_zzph", "0.2.0", package)
         assert swapped in steps and "commit" in steps[:steps.index(swapped)], steps
         assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.2.0"
         assert importer.candidates() == {}
@@ -436,8 +438,7 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
         assert r.status_code == 200, r.text
         assert r.json()["activated"] is False and r.json()["version"] == "0.2.0"
         assert await evidence() == [("0.2.0", [])]
-        folder = importer.candidates_dir() / module
-        await gate.candidate_evidence(session, module, folder, "0.2.0")
+        assert (await gate.candidate_evidence(session, module))[0] == "0.2.0"
         assert await evidence() == [("0.2.0", [])]
 
         package = module_zip(version="0.2.1", name=module)
@@ -461,7 +462,9 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
             raise RuntimeError("the fiscal check stopped")
 
         monkeypatch.setattr(gate, "run_fixtures", stopped)
-        await gate.candidate_evidence(session, module, folder, "0.2.3")
+        r = await client.post("/companies/me/modules/import", headers=auth["headers"],
+                              files={"file": ("module.zip", module_zip(version="0.2.3", name=module))})
+        assert r.status_code == 200, r.text
         assert ("0.2.3", [gate.COULD_NOT_COMPARE]) in await evidence()
 
 
@@ -474,9 +477,10 @@ def test_candidate_activates_only_as_the_version_authorized(module_dir, data_dir
         (root / "zzmod").mkdir(parents=True)
         (root / "zzmod" / "__init__.py").write_text(f'PLUGIN_MANIFEST = {{"name": "zzmod", "version": "{version}"}}\n')
     assert importer.candidates() == {"zzmod": "0.3.0"}
-    assert importer.activate_candidate("zzmod", "0.2.0") is False
+    package = importer.candidate_digest("zzmod")
+    assert importer.activate_candidate("zzmod", "0.2.0", package) is False
     assert _installed_version(module_dir / "zzmod") == "0.1.0" and importer.candidates() == {"zzmod": "0.3.0"}
-    assert importer.activate_candidate("zzmod", "0.3.0") is True
+    assert importer.activate_candidate("zzmod", "0.3.0", package) is True
     assert _installed_version(module_dir / "zzmod") == "0.3.0" and importer.candidates() == {}
 
 
@@ -555,3 +559,176 @@ async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, z
     other = await doc(client, plain, "invoice", [line(100.0)])
     assert (await finalized(client, plain, other))["status"] == "final"
 
+
+
+# -- One package, one approval --------------------------------------------------------------------
+
+ZZPH = "celerp_l10n_zzph"
+SUBMISSIONS = ("cas_notification", "pti_amendment", "eis_retesting")
+
+
+def _rebuilt(package: bytes) -> bytes:
+    """``package`` with one more source file: other contents under the same version."""
+    buf = io.BytesIO(package)
+    with zipfile.ZipFile(buf, "a") as zf:
+        zf.writestr(f"{ZZPH}/rebuilt.py", "# another build of the same version\n")
+    return buf.getvalue()
+
+
+def _waits(client, session, monkeypatch, module_dir):
+    """Runs the caller's block once with zzPH 0.1.0 installed and admitted; ``taxpayer()`` in
+    it answers a new company whose approved baseline names that module."""
+    from celerp.modules import importer
+
+    shutil.copytree(MODULES / ZZPH, module_dir / ZZPH, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(importer, "_validate_name", lambda name, official=False: None)
+
+    async def taxpayer() -> dict:
+        auth = await zz_company(client, session, "zzPH")
+        await governed(client, auth, "zzPH")
+        return auth
+
+    for _ in admit(monkeypatch, ZZPH):
+        yield taxpayer
+
+
+async def _package(client, auth) -> str | None:
+    """The content digest of the package waiting, as the approval page reads it."""
+    return ok(await client.get("/compliance/approval", headers=auth["headers"])).get("candidate_digest")
+
+
+async def _cleared(client, auth, package: str | None, version: str = "0.2.0") -> None:
+    """Classify the package waiting and resolve its submissions for the taxpayer."""
+    ok(await record(client, auth, "classification", module_version=version, module_digest=package,
+                    body={"classification": "non_material"}))
+    for key in SUBMISSIONS:
+        ok(await record(client, auth, "submission", module_version=version, module_digest=package,
+                        body={"key": key, "state": "not_required"}))
+
+
+async def _authorize(client, auth, package: str | None, version: str = "0.2.0"):
+    return await record(client, auth, "authorization", module_version=version, module_digest=package,
+                        reference="AUTH-1")
+
+
+async def test_an_approval_holds_only_for_the_package_it_was_given_to(client, session, monkeypatch, module_dir,
+                                                                       data_dir):
+    """[V7] Evidence, classification, authorization and activation name the content of the
+    package, not its version alone. One taxpayer approves package P of 0.2.0; another package
+    of 0.2.0 then replaces it. The second taxpayer's approval of the new package does not
+    activate it, because the first approved other contents; a record naming the package that
+    was replaced, or none, is refused; the new package has its own evidence; an activation by
+    the replaced package's identity swaps nothing in. Once the first taxpayer approves the new
+    package too, that package, and no other, runs."""
+    from celerp.compliance import records
+    from celerp.modules import importer
+    from celerp.modules.importer import install_from_zip
+    from celerp.modules.loader import module_content_digest
+
+    first_package = module_zip(version="0.2.0", name=ZZPH)
+    for taxpayer in _waits(client, session, monkeypatch, module_dir):
+        a, b = await taxpayer(), await taxpayer()
+        assert install_from_zip(first_package)["activated"] is False
+        p = await _package(client, a)
+        await _cleared(client, a, p)
+        ok(await _authorize(client, a, p))
+        assert importer.candidates() == {ZZPH: "0.2.0"} and _installed_version(module_dir / ZZPH) == "0.1.0"
+
+        assert install_from_zip(_rebuilt(first_package))["activated"] is False
+        other = await _package(client, b)
+        await _cleared(client, b, other)
+        ok(await _authorize(client, b, other))
+        # The first taxpayer approved other contents, so the package waits for its approval.
+        assert _installed_version(module_dir / ZZPH) == "0.1.0" and importer.candidates() == {ZZPH: "0.2.0"}
+        assert p and other and p != other == module_content_digest(importer.candidates_dir() / ZZPH)
+        name = ok(await client.get("/companies/me", headers=a["headers"]))["name"]
+        assert await records.waiting(session, ZZPH, "0.2.0", other) == [name]
+        assert importer.activate_candidate(ZZPH, "0.2.0", p) is False
+        assert _installed_version(module_dir / ZZPH) == "0.1.0"
+
+        # A record names the package on the page it was sent from.
+        for stale in (p, None):
+            refused = await _authorize(client, a, stale)
+            assert refused.status_code == 422 and refused.json()["detail"]["params"]["field"] == "module_digest"
+        # The first taxpayer's classification was of the replaced package.
+        early = await _authorize(client, a, other)
+        assert early.status_code == 422 and early.json()["detail"]["params"]["field"] == "classification"
+
+        await _cleared(client, a, other)
+        ok(await _authorize(client, a, other))
+        assert importer.candidates() == {} and module_content_digest(module_dir / ZZPH) == other
+        # Each package has its own evidence, and every record of a package names it.
+        named = [(r.kind, json.loads(r.body).get("module_digest"))
+                 for r in await records.rows(session, a["company_id"], ZZPH) if r.module_version == "0.2.0"]
+        assert {d for k, d in named if k == "evidence"} == {p, other}
+        assert all(d in (p, other) for _, d in named), named
+
+
+async def test_a_failed_activation_keeps_the_running_module_and_is_tried_again(client, session, monkeypatch,
+                                                                                module_dir, data_dir):
+    """The record completing the approval is kept when the package cannot be swapped in: the
+    answer says why, the module that ran keeps running with the package still waiting, and
+    recording the authorization again swaps it in."""
+    from celerp.modules import importer
+    from celerp.modules.importer import install_from_zip
+
+    for taxpayer in _waits(client, session, monkeypatch, module_dir):
+        auth = await taxpayer()
+        assert install_from_zip(module_zip(version="0.2.0", name=ZZPH))["activated"] is False
+        package = await _package(client, auth)
+        await _cleared(client, auth, package)
+        real = importer.os.replace
+
+        def stuck(src, dst):
+            if str(src) == str(importer.candidates_dir() / ZZPH):
+                raise OSError("busy")
+            return real(src, dst)
+
+        with monkeypatch.context() as m:
+            m.setattr(importer.os, "replace", stuck)
+            failed = await _authorize(client, auth, package)
+        assert failed.status_code == 503 and "busy" in json.dumps(failed.json()), failed.text
+        assert _installed_version(module_dir / ZZPH) == "0.1.0" and not (module_dir / f".{ZZPH}.previous").exists()
+        assert importer.candidates() == {ZZPH: "0.2.0"}
+        kept = ok(await client.get("/compliance/records", headers=auth["headers"]))
+        assert [r["module_version"] for r in kept if r["kind"] == "authorization"][0] == "0.2.0"
+        ok(await _authorize(client, auth, package))
+        assert _installed_version(module_dir / ZZPH) == "0.2.0" and importer.candidates() == {}
+
+
+async def test_two_taxpayers_authorizing_at_once_activate_the_package_pg(real_client, real_engine, monkeypatch,
+                                                                         module_dir, data_dir):
+    """Two taxpayers record the last authorizations of one package at the same moment, each
+    request on its own connection and neither seeing the other's until both are committed:
+    the package is swapped in, once."""
+    import asyncio
+
+    from celerp.compliance import records
+    from celerp.modules import importer
+    from celerp.modules.importer import install_from_zip
+
+    async with maker(real_engine)() as s:
+        for taxpayer in _waits(real_client, s, monkeypatch, module_dir):
+            a, b = await taxpayer(), await taxpayer()
+            assert install_from_zip(module_zip(version="0.2.0", name=ZZPH))["activated"] is False
+            package = await _package(real_client, a)
+            await _cleared(real_client, a, package)
+            await _cleared(real_client, b, package)
+            both, submit, swaps, activate = asyncio.Barrier(2), records.submit, [], importer.activate_candidate
+
+            async def together(*args):
+                stored = await submit(*args)
+                await asyncio.wait_for(both.wait(), 30)
+                return stored
+
+            def swapped(*args):
+                swaps.append(activate(*args))
+                return swaps[-1]
+
+            monkeypatch.setattr(records, "submit", together)
+            monkeypatch.setattr(importer, "activate_candidate", swapped)
+            for answer in await asyncio.gather(_authorize(real_client, a, package),
+                                               _authorize(real_client, b, package)):
+                ok(answer)
+            assert _installed_version(module_dir / ZZPH) == "0.2.0" and importer.candidates() == {}
+            assert swaps.count(True) == 1

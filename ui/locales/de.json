@@ -9740,6 +9740,7 @@
   "compliance.err_record_reference": "Geben Sie die Referenz der Steuerbehörde mit höchstens 100 Zeichen ein.",
   "compliance.err_record_body": "Bei einer Genehmigung wird der aktuelle Stand der laufenden Installation erfasst; zusätzliche Angaben sind nicht erforderlich.",
   "compliance.err_record_version": "Version {version} ist weder die genehmigte Version noch die Version, die auf Genehmigung wartet.",
+  "compliance.err_record_package": "Das Update, das auf Genehmigung wartet, ist nicht das Paket, für das dieser Eintrag erstellt wurde. Laden Sie diese Seite neu, prüfen Sie Version {version} erneut und erfassen Sie den Eintrag dann noch einmal.",
   "compliance.err_record_classification": "Wählen Sie „Nicht wesentlich“ oder „Erneut genehmigt“.",
   "compliance.err_record_no_evidence": "Für Version {version} liegt noch keine steuerliche Prüfung vor. Sie kann daher nicht als unwesentlich eingestuft werden.",
   "compliance.err_record_unclassified": "Klassifizieren Sie Version {version}, bevor Sie ihre Autorisierung erfassen.",
