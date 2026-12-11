@@ -3348,6 +3348,10 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
         data=finalize_data,
         actor_id=_user_id, location_id=None, source="api", idempotency_key=str(uuid.uuid4()), metadata_={},
     )
+    if _initial_doc_state.get("issued_in") and _initial_doc_state.get("import_treatment") == OPENING_BALANCES:
+        # Issued before its import and already in the opening balances: it books nothing,
+        # as the same import books nothing where no tax authority obligation held it.
+        return {"event_id": entry.id, "shared_lots": shared_lots}
     # Modules react to the finalize before its entry is booked, so stock a module makes
     # for the document (manufacturing's make-on-finalize) is what the invoice is costed
     # and later fulfilled from.

@@ -3203,8 +3203,9 @@ async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
     out: list[OpeningHeld] = []
     for row in created:
         snapshot = row.data or {}
-        kind = imported_issue_kind(snapshot)
-        if not (row.metadata_ or {}).get(IMPORTED_SNAPSHOT) or kind is None:
+        # One held as a draft for the tax authority (issued_in) was issued before its import.
+        kind = imported_issue_kind(snapshot) or (snapshot.get("issued_in") and str(snapshot.get("doc_type")))
+        if not (row.metadata_ or {}).get(IMPORTED_SNAPSHOT) or not kind:
             continue
         currency = str(snapshot.get("currency") or base).upper()
         rate = require_doc_rate(snapshot, base)

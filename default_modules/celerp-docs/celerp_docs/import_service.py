@@ -221,17 +221,19 @@ async def create_imported_doc(
     elif rec.data.get("total") in (None, "") and rec.data.get("line_items"):
         # A draft the file gives no totals for is worth what its lines are, as in the app.
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
+    # Decided from the document as the file gives it, so the choice outlasts a hold.
+    treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
     if (str(priced.get("status") or "draft") not in UNISSUED_STATUSES
             and governs(settings, priced.get("doc_type"), document_day(priced.get("issue_date"), settings))):
         # Issued before it was imported, of a type a tax authority obligation governs: held
-        # with its number and date, which only finalize_document's answer issues. A held
-        # document holds no payment, so one the file says was paid is refused.
+        # with its number and date, which only finalize_document's answer issues, and that
+        # is when it is booked as its treatment says (complete_finalize). A held document
+        # holds no payment, so one the file says was paid is refused.
         if to_decimal(priced.get("amount_paid") or 0) != 0 or priced.get("payments"):
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "doc_import.settlement_held",
                 number=str(priced.get("doc_number") or priced.get("ref_id") or rec.entity_id.removeprefix("doc:"))))
         priced = held_issued_in(priced, IMPORTED)
-    treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
     data = imported_settlement_free(priced)
     received: list[dict] = []
     if post_ledger:

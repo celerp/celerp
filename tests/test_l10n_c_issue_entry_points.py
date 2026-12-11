@@ -166,6 +166,55 @@ async def test_invoice_issued_before_it_is_imported_is_never_issued_again(real_c
     assert _unchecked(await _docs(real_engine, auth)) == []
 
 
+async def _journal_entries(engine, auth, doc_id: str) -> list[str]:
+    """The journal entries booked for the document, by their id."""
+    from celerp.models.projections import Projection
+    async with maker(engine)() as s:
+        return sorted((await s.execute(select(Projection.entity_id).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+            Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True)))).scalars())
+
+
+async def _receivables_in_opening(client, auth) -> float:
+    """What the opening balance tie-out expects the imported documents to leave receivable."""
+    r = await client.patch("/companies/me/books", headers=auth["headers"], json={"opening_balance_date": "2026-09-30"})
+    assert r.status_code == 200, r.text
+    r = await client.get("/accounting/opening-tie-out", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return next(c for c in r.json()["checks"] if c["key"] == "receivables")["expected"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
+@pytest.mark.parametrize("treatment,booked", [("opening_balances", 0), ("record_now", 1), (None, 1)])
+async def test_held_import_books_what_the_person_chose_for_it(real_client, real_engine, treatment, booked, way):
+    """How an issued invoice or credit note enters the books is chosen once, at import, and holds
+    while it waits as a draft: one the opening balances already hold books nothing when a person
+    says where it stands with the authority, and one recorded now is booked then, once."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    chosen = {"import_treatment": treatment} if treatment else {}
+    invoice_id, note_id = (f"doc:{uuid.uuid4().hex[:8]}" for _ in range(2))
+    for doc_id, data in ((invoice_id, IMPORTED_INVOICE | {"amount_outstanding": 100.0}),
+                         (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9001",
+                                                       "total": 40.0, "amount_outstanding": 40.0,
+                                                       "line_items": [line(40.0)], "original_doc_id": invoice_id})):
+        r = await _import_single(real_client, auth, doc_id, data | chosen | {"from_location_id": loc})
+        assert r.status_code in (200, 201), r.text
+        held = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
+        assert (held["status"], held.get("issued_in"), held.get("import_treatment")) == ("draft", "import", treatment), held
+        assert await _journal_entries(real_engine, auth, doc_id) == []
+        r = await post(real_client, auth, f"/docs/{doc_id}/finalize", {"provenance": way})
+        assert r.status_code == 200, r.text
+        if way == "report":
+            await _accept()
+        final = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
+        assert final["status"] != "draft" and final["legal_facts"], final
+        assert len(await _journal_entries(real_engine, auth, doc_id)) == booked, (doc_id, treatment)
+    if treatment == "opening_balances":
+        assert await _receivables_in_opening(real_client, auth) == 60.0
+
+
 @pytest.mark.asyncio
 async def test_imported_issued_invoice_that_says_it_was_paid_is_refused_whole(real_client, real_engine):
     """A held invoice holds no payment, so one the file says was paid is refused with the way
