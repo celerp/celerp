@@ -5974,6 +5974,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
         goods_basis,
         goods_cost_known,
         resolve_catalog_anchor_for_item,
+        resolve_item_amounts,
         topped_up_cost,
     )
 
@@ -6167,6 +6168,9 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 item_data["weight"] = measures["weight"]
             if "pieces" in measures:
                 item_data["attributes"] = {**(item_data.get("attributes") or {}), "pieces": measures["pieces"]}
+            # Sold by weight, the parcel weighs its quantity, in the unit it is sold by.
+            item_data.update(resolve_item_amounts(
+                {}, {k: item_data[k] for k in ("sell_by", "quantity", "weight") if k in item_data}, unit_map))
             # Fresh sequential barcode per physical lot (unique + scannable), taken
             # from the batch allocated under the code-namespace lock above.
             item_data["barcode"] = _recv_barcodes[_recv_barcode_idx]

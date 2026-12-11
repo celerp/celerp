@@ -277,3 +277,17 @@ async def test_a_merge_quantity_finer_than_its_unit_is_refused(client, session, 
     assert r.status_code == 422, r.text
     session.expire_all()
     assert [await _state(session, auth, x) for x in (a, b)] == before
+
+
+async def test_the_demo_items_sold_by_weight_weigh_their_quantity(client, session):
+    from celerp.services.demo import seed_demo_items
+    from test_tax_acceptance_matrix import _demo_company
+
+    auth, _ = await _demo_company(client, session, "USD")
+    await seed_demo_items(session, auth["company_id"], auth["user_id"], vertical="gemstones")
+    await session.flush()
+    body = (await client.get("/items?limit=200", headers=auth["headers"])).json()
+    lots = [i for i in (body["items"] if isinstance(body, dict) else body) if i.get("sell_by") == "carat"]
+    assert lots
+    assert [(i["sku"], float(i.get("weight") or 0), i.get("weight_unit")) for i in lots] == [
+        (i["sku"], float(i["quantity"]), "carat") for i in lots]
