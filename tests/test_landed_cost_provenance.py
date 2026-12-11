@@ -727,3 +727,97 @@ async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing
     assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970") == {
         ("1130-OB", None): 100.0, ("6970", "U1"): 7.0, ("6970", "U2"): 3.0}
     await to_order()
+
+
+@pytest.mark.parametrize("replaced_by", ["a fund change while they are in stock", "a fund change after they went back", "a void refused"])
+async def test_shipping_received_after_entries_were_replaced_is_not_taken_by_goods_sent_back_before(
+        client, session, auth, replaced_by):
+    """An imported order for 10 into older stock, shipping of 10, a unit each. 4 received, billed
+    and sent back, and the bill goes back to its order: nothing of the shipping is left. 3 more
+    received and billed hold their own 3, whatever was sent back before, also once the line
+    changes fund and the bill's entries are written again on the new fund: all of them, the
+    ones of the goods sent back before and what took their shipping back included. The bill
+    cannot be voided (the order booked its receipts), so nothing is written again that way.
+    Sent back and back to its order, nothing is left again, and the last 3 received and
+    billed hold their 3 on the fund the line has now."""
+    from test_change_fund import _change_doc, _issued_import, _state
+    from test_older_stock_placement import _older_company, _startup
+    from test_receipt_accounting import _finalize, _receive, _return
+
+    f = await _setup(client, auth)
+    [lot] = await _older_company(session, client, auth, [100.0])
+    await _startup(session)
+    doc = f"doc:IMP-{uuid.uuid4().hex[:8]}"
+    record = _issued_import(doc, [{**_line(None, "Lot", 120), "item_id": lot, "quantity": 10, "unit_price": 12.0,
+                                   "receive_as": "stock"}])
+    record["data"].update(doc_type="purchase_order", contact_id="supplier:1", shipping=10.0, total=130.0,
+                          amount_outstanding=130.0)
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json={
+        "records": [record], "fund_choices": {"records": {doc: f["U1"]}, "lines": {}}})
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+
+    async def post(path: str, **body) -> None:
+        r = await client.post(f"/docs/{doc}/{path}", headers=auth["headers"], json=body)
+        assert r.status_code == 200, r.text
+
+    async def receive(quantity: float) -> None:
+        r = await _receive(client, auth, doc, {"po_line_index": 0, "item_id": lot, "name": "Lot", "quantity_received": quantity})
+        assert r.status_code == 200, r.text
+
+    async def send_back(quantity: float) -> None:
+        r = await _return(client, auth, doc, lot, quantity)
+        assert r.status_code == 200, r.text
+
+    def cells(fund: str, in_stock: float = 0, sent_back: float = 0, gone_before: float = 0) -> dict:
+        """The shipping the bill's entries hold: on the lot, spent with goods sent back from
+        it, and spent at billing for goods that had gone back before it."""
+        return {cell: v for cell, v in {
+            ("1130-OB", fund, (1,), 1, lot): in_stock, ("6970", fund, (1,), 1, lot): sent_back,
+            ("6970", fund, (1,), 1, None): gone_before}.items() if v}
+
+    async def stands(fund: str, **held: float) -> None:
+        assert await _landed_cells(session, auth, f, doc) == cells(fund, **held)
+        assert await _recorded(session, auth, f, doc) == (
+            {(lot, 1, fund, (1,)): held["in_stock"]} if held.get("in_stock") else {})
+        spent = held.get("sent_back", 0) + held.get("gone_before", 0)
+        assert await _held_by_fund(session, auth, f, "6970") == ({("6970", fund): spent} if spent else {})
+
+    await receive(4)
+    await _finalize(client, auth, doc)
+    await stands("U1", in_stock=4.0)
+    await send_back(4)
+    await stands("U1", sent_back=4.0)
+    await post("revert-to-draft")
+    await stands("U1")
+    await receive(3)
+    await _finalize(client, auth, doc)
+    await stands("U1", in_stock=3.0, gone_before=4.0)
+    fund = "U1"
+
+    async def change() -> None:
+        nonlocal fund
+        fund = "U2"
+        line = (await _state(session, auth, doc))["line_items"][0]["line_id"]
+        r = await _change_doc(client, session, auth, doc, lines={line: f[fund]})
+        assert r.status_code == 200, r.text
+
+    if replaced_by == "a fund change while they are in stock":
+        await change()
+        await stands(fund, in_stock=3.0, gone_before=4.0)
+    await send_back(3)
+    await stands(fund, sent_back=3.0, gone_before=4.0)
+    if replaced_by == "a fund change after they went back":
+        await change()
+    elif replaced_by == "a void refused":
+        r = await client.post(f"/docs/{doc}/void", headers=auth["headers"], json={"reason": "Entered twice"})
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "docs.void_order_receipt", r.text
+    await stands(fund, sent_back=3.0, gone_before=4.0)
+    await post("revert-to-draft")
+    await stands(fund)
+    await receive(3)
+    await _finalize(client, auth, doc)
+    await stands(fund, in_stock=3.0, gone_before=7.0)
+    await send_back(3)
+    await stands(fund, sent_back=3.0, gone_before=7.0)
+    assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970") == {
+        ("1130-OB", None): 100.0, ("6970", fund): 10.0}

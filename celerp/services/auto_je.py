@@ -2840,23 +2840,28 @@ async def _landed_on_lots(session, company_id, doc_id: str, settings: dict, **ap
 
 async def _landed_returns(session, company_id, doc_id: str) -> list[Projection]:
     """The posted entries by which a bill's goods sent back took landed cost off its lots and
-    its standing capitalisation still answers for: those entered since its capitalisation was
-    last reversed (void_landed_capitalisation). That reversal took every lot's landed cost off
-    stock and brought back what the returns before it had expensed, so those are settled and
-    take nothing off what a later receipt capitalises."""
+    its standing capitalisation still answers for: those of the returns made since its
+    capitalisation was last reversed (void_landed_capitalisation). That reversal took every
+    lot's landed cost off stock and brought back what the returns before it had expensed, so
+    those are settled and take nothing off what a later receipt capitalises. A return and a
+    reversal are placed by when the entry first made for them was entered: an entry written
+    again in its place (Change fund, a void undone) is the same return or reversal
+    (_without_restores)."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
 
     returns = await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)
     reversals = await _doc_auto_jes(session, company_id, doc_id, "landed-left:", posted=True)
     if not (returns and reversals):
         return returns
+    first = {row.entity_id: _without_restores(row.entity_id) for row in (*returns, *reversals)}
     entered = dict((await session.execute(_select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.entity_id.in_(sorted(row.entity_id for row in (*returns, *reversals))),
-        LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.entity_id.in_(sorted(set(first.values()))),
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
     ).group_by(LedgerEntry.entity_id))).all())
-    reversed_at = max(entered[row.entity_id] for row in reversals)
-    return [row for row in returns if entered[row.entity_id] > reversed_at]
+    reversed_at = max(entered[first[row.entity_id]] for row in reversals)
+    return [row for row in returns if entered[first[row.entity_id]] > reversed_at]
 
 
 async def create_for_landed_capitalisation(
@@ -4061,7 +4066,7 @@ _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 # The entries of a bill's own receipts and returns to the supplier: the goods, the landed
 # cost the receipts capitalised and the returns expensed, and the returns' tax reversed when
 # the bill went back to its order (reverse_return_charges).
-_GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "rtn-bill")
+_GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "landed-left", "rtn-bill")
 
 
 def _without_restores(je_id: str) -> str:
