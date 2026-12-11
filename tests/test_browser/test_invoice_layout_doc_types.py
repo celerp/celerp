@@ -172,7 +172,7 @@ def test_doc_lines_headers_align_over_their_column_and_qty_inputs_uniform(page, 
     quantity input is the same width on every row (the unit slot is reserved even when a row has
     no unit)."""
     g = api.post("/items", json={"status": "available", "sku": "HQ-G", "name": "Gold", "quantity": 10, "sell_by": "carat",
-                                 "weight": 2, "weight_unit": "carat"}).json()["id"]
+                                 "weight": 10, "weight_unit": "carat"}).json()["id"]
     r = api.post("/docs", json={"doc_type": "invoice", "status": "draft", "line_items": [
         {"sku": "HQ-G", "entity_id": g, "name": "Gold", "quantity": 2, "unit_price": 500, "line_total": 1000},
         {"name": "Plain", "quantity": 1, "unit_price": 120, "line_total": 120}], "total": 1120})
@@ -193,3 +193,20 @@ def test_doc_lines_headers_align_over_their_column_and_qty_inputs_uniform(page, 
     qty_widths = page.eval_on_selector_all(
         "td.col-qty input[data-name=quantity]", "els => els.map(e => Math.round(e.offsetWidth))")
     assert len(qty_widths) == 2 and qty_widths[0] == qty_widths[1], qty_widths  # same width on both rows
+
+
+def test_doc_lines_quantity_shows_its_unit_in_full(page, ui_server, api):
+    """A sent purchase order line ordered by a unit reads in full in the Qty column ('4.25 carat'),
+    not cut to '4.25 ...' by a column narrower than a number and its unit."""
+    r = api.post("/docs", json={"doc_type": "purchase_order", "status": "draft", "line_items": [
+        {"name": "Rough sapphire", "quantity": 4.25, "unit": "carat", "unit_price": 100, "line_total": 425}],
+        "total": 425})
+    assert r.status_code in {200, 201}, r.text
+    doc_id = r.json()["id"]
+    assert api.post(f"/docs/{doc_id}/send", json={"sent_via": "manual"}).status_code == 200
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="domcontentloaded")
+    cell = page.locator("table.doc-lines tbody td.col-qty").first
+    expect(cell).to_contain_text("4.25 carat")
+    fits = cell.evaluate("c => c.scrollWidth <= c.clientWidth")
+    assert fits, cell.evaluate("c => [c.scrollWidth, c.clientWidth]")

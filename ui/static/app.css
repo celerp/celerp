@@ -935,10 +935,10 @@ input[type="number"] { text-align: right; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 160px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
 .doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 96px;  }
-.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 300px; }
+.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 265px; }
 .doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 60px;  }
 .doc-lines th.col-type,        .doc-lines td.col-type        { width: 55px;  }
-.doc-lines th.col-qty,         .doc-lines td.col-qty         { width: 45px;  text-align: right; }
+.doc-lines th.col-qty,         .doc-lines td.col-qty         { width: 80px;  text-align: right; }
 .doc-lines th.col-pcs,         .doc-lines td.col-pcs         { width: 45px;  text-align: right; }
 .doc-lines th.col-weight,      .doc-lines td.col-weight      { width: 45px;  text-align: right; }
 /* Internal demand docs (production orders) carry no money: hide the price/discount/tax/total
