@@ -185,7 +185,7 @@ def invoice_files(settings: dict, state: dict, module: str, entity_id: str) -> d
         return {"invoice": None, "serialized": {}}
     serialized = {}
     for profile in profiles:
-        answer = entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"})
+        answer = entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"}, module=module)
         if answer is entries.NOT_CHECKED:
             raise KeyedRefusal.of(_refuse("compliance.issue_serializer", "serializer", module=module, profile=profile))
         if answer is not None:
@@ -253,6 +253,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
     if not records.has_authorization(found, version):
         return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
+    if refused := operations.transport_refusal(module):
+        return _reasoned(refused, "transport")
     if refused := await operations.credential_refusal(session, company.id, module):
         return _reasoned(refused, "credential")
     if refused := _snapshot_refusal(settings, state, day, entity_id):

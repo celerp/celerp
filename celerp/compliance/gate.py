@@ -68,12 +68,12 @@ def running_fixtures() -> dict:
     from celerp.compliance.entries import SLOT
 
     out: dict = {}
-    for key, handler in SLOT.registry().rules[FIXTURES].items():
-        module = (SLOT.module_of(FIXTURES, key) or ("", ""))[0]
-        try:
-            out[module] = handler()
-        except Exception as exc:  # a module's own code: compared as "could not compare"
-            out[module] = exc
+    for (kind, _key), held in SLOT.registry().owned.items():
+        for module, handler in held.items() if kind == FIXTURES else ():
+            try:
+                out[module] = handler()
+            except Exception as exc:  # a module's own code: compared as "could not compare"
+                out[module] = exc
     return out
 
 

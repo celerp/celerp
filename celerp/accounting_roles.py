@@ -411,7 +411,7 @@ REFUSAL_FIXES = {
     "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
                                           "manage_company_settings"),
     **{f"compliance.issue_{reason}": fix for reasons, fix in (
-        (("obligation", "serializer", "not_checked"), ("/modules", "nav.modules", "manage_company_settings")),
+        (("obligation", "serializer", "not_checked", "transport"), ("/modules", "nav.modules", "manage_company_settings")),
         (("permit", "startup_check", "branch_missing"),
          (compliance.SETTINGS_PATH, "page.tax_compliance", "manage_company_settings")),
         (("not_approved", "approved_version", "authorization"),

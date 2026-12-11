@@ -750,6 +750,75 @@ async def test_governed_void_without_cancel(client, session, monkeypatch, data_d
         assert voided["status"] == "void" and voided["ref_id"] == number
 
 
+# -- Two country modules on one install ---------------------------------------------------------------
+
+class EsClearance:
+    """zzES's own invoice clearance: it keeps the operations it was sent and answers under its own name."""
+    CALLS: list[str] = []
+
+    @classmethod
+    def send(cls, operation: dict, handle: str) -> dict:
+        cls.CALLS.append(operation["operation_id"])
+        return {"state": "accepted", "authority_ids": {"control_number": f"ES-{operation['number']}"}, "message": ""}
+
+    query = send
+
+
+def _two_invoice_transports(monkeypatch):
+    """zzES and zzPH admitted, each with an ``invoice`` transport of its own; zzES's is registered first."""
+    from celerp.modules import slots
+    from celerp.modules.loader import _runtime_keys
+    EsClearance.CALLS.clear()
+    slots.register("tax_compliance", {"kind": "authority_transport", "key": "invoice",
+                                      "handler": "test_l10n_c_issuance:EsClearance",
+                                      **_runtime_keys("celerp_l10n_zzes", False)})
+    return admit(monkeypatch, "celerp_l10n_zzes", "celerp_l10n_zzph")
+
+
+async def test_two_country_modules_each_send_their_own_companys_invoice(client, session, monkeypatch, data_dir,
+                                                                        _authority):
+    """Two country modules that both clear invoices serve two companies on one install: each
+    company's invoice waits for and is answered by its own module's authority, and a void is
+    cancelled only where the company's own module has a cancellation call."""
+    from celerp.compliance import operations
+    for _ in _two_invoice_transports(monkeypatch):
+        ph, _g, ph_loc = await _setup(client, session)
+        es, _g, es_loc = await _setup(client, session, "zzES")
+        ph_doc, es_doc = await _draft(client, ph, ph_loc), await _draft(client, es, es_loc)
+        ph_op, es_op = await _issue(client, ph, ph_doc), await _issue(client, es, es_doc)
+        assert await _entries(session, ph, ph_doc) == 0 and await _entries(session, es, es_doc) == 0
+        for auth in (ph, es):
+            (row,) = ok(await client.get("/compliance/operations", headers=auth["headers"]))
+            assert row["state"] == "pending" and row["waiting"] is None
+
+        assert await _run() == 2
+        assert [c[:2] for c in _authority.CALLS] == [("send", ph_op)] and EsClearance.CALLS == [es_op]
+        ph_issued, es_issued = await get(client, ph, ph_doc), await get(client, es, es_doc)
+        assert ph_issued["legal_facts"]["authority"]["control_number"] == f"ZZ-{ph_issued['ref_id']}"
+        assert es_issued["legal_facts"]["authority"]["control_number"] == f"ES-{es_issued['ref_id']}"
+
+        # zzES has no void transport: its company's void is settled at once and zzPH's authority hears nothing.
+        ok(await post(client, es, f"/docs/{es_doc}/void", {"idempotency_key": uuid.uuid4().hex}))
+        session.expire_all()  # both companies number their first invoice alike, so read through the company
+        issue_op, void_op = await operations.for_document(session, uuid.UUID(str(es["company_id"])), es_doc)
+        assert (issue_op.operation_id, void_op.kind) == (es_op, "void")
+        assert await _op_state(session, void_op.operation_id) == "voided"
+        assert await _run(10) == 0 and [c[0] for c in _authority.CALLS] == ["send"]
+        assert (await get(client, es, es_doc))["status"] == "void"
+
+
+async def test_a_declared_transport_that_cannot_load_refuses_the_issue(client, session, monkeypatch, data_dir):
+    """A module that declares an invoice transport whose handler cannot be loaded never issues
+    locally: the issue is refused naming the module, with no operation and no number."""
+    for _ in admit(monkeypatch, "celerp_l10n_zzph", handlers={
+            ("authority_transport", "invoice"): "test_l10n_c_issuance:NoSuchTransport"}):
+        auth, g, loc = await _setup(client, session)
+        doc_id = await _draft(client, auth, loc)
+        detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "transport")
+        assert detail["message_key"] == "compliance.issue_transport" and "celerp_l10n_zzph" in detail["message"]
+        assert await _ops(session, doc_id) == [] and (await get(client, auth, doc_id))["status"] == "draft"
+
+
 # -- Record chain and checks a module answers ---------------------------------------------------------
 
 class RaisingChain:

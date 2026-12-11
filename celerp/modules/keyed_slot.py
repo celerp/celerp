@@ -9,6 +9,10 @@ loads. Every entry of a module the pack admission refuses (``celerp.modules.pack
 is skipped and the module kept in ``refused``. The registry is built once per set of slot
 entries and admission verdicts. A registered value applies to
 a company only while the company uses the module that registered it (``is_available``).
+
+A ``per_module`` slot keeps every key inside the module that registers it: two modules may
+fill the same (kind, key), neither drops the other, and the slot's own reader picks the
+module that serves a company (``registered``). Its registry has ``owned`` only.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ _log = logging.getLogger(__name__)
 class Registry:
     rules: dict      # kind -> {key: value}
     modules: dict    # (kind, key) -> (module name, display name), absent for core values
+    owned: dict      # (kind, key) -> {module name: value}: each module's own registration
     problems: tuple  # {"module", "kind", "key", "reason"} per skipped entry
     refused: tuple   # names of the modules the pack admission refuses, sorted
 
@@ -44,8 +49,8 @@ class KeyedSlot:
     why a created value cannot be the kind it was registered as, or returns None."""
 
     def __init__(self, slot: str, kinds: Iterable[str], core: dict, *,
-                 create: Callable, problem: Callable, noun: str):
-        self.slot, self.kinds, self.core = slot, tuple(kinds), core
+                 create: Callable, problem: Callable, noun: str, per_module: bool = False):
+        self.slot, self.kinds, self.core, self._per_module = slot, tuple(kinds), core, per_module
         self._create, self._problem, self._noun = create, problem, noun
         self._memo: tuple = ((), None)
 
@@ -53,7 +58,7 @@ class KeyedSlot:
         from celerp.modules.slots import resolve_handler
 
         rules = {kind: dict(self.core.get(kind, {})) for kind in self.kinds}
-        modules, problems = {}, []
+        modules, owned, problems = {}, {}, []
         for entry in entries:
             module, kind, key = entry.get("_module"), entry.get("kind"), entry.get("key")
 
@@ -70,8 +75,10 @@ class KeyedSlot:
             if key in self.core.get(kind, {}):
                 skip(f"{key} is a core {kind.replace('_', ' ')} and cannot be replaced.")
                 continue
-            if key in rules[kind]:
-                skip(f"{key} is already registered by {modules[(kind, key)][0]}.")
+            held = owned.get((kind, key), {})
+            taken = module if module in held else None if self._per_module else next(iter(held), None)
+            if taken:
+                skip(f"{key} is already registered by {taken}.")
                 continue
             try:
                 value = self._create(resolve_handler(entry["handler"]))
@@ -82,9 +89,11 @@ class KeyedSlot:
             if reason:
                 skip(reason)
                 continue
-            rules[kind][key] = value
-            modules[(kind, key)] = (module, display_name(module))
-        return Registry(rules, modules, tuple(problems), tuple(sorted(m for m, v in verdicts.items() if v)))
+            owned.setdefault((kind, key), {})[module] = value
+            if not self._per_module:
+                rules[kind][key] = value
+                modules[(kind, key)] = (module, display_name(module))
+        return Registry(rules, modules, owned, tuple(problems), tuple(sorted(m for m, v in verdicts.items() if v)))
 
     def registry(self) -> Registry:
         """Every registered value, built once per set of slot entries and admission verdicts."""
@@ -97,6 +106,10 @@ class KeyedSlot:
         if self._memo[1] is None or self._memo[0] != key:
             self._memo = (key, self._build(entries, verdicts))
         return self._memo[1]
+
+    def registered(self, kind: str, key: str) -> dict:
+        """``{module: value}`` of every module that registered (kind, key)."""
+        return self.registry().owned.get((kind, key), {})
 
     def get(self, kind: str, key: str):
         """The value registered under (kind, key), or None."""

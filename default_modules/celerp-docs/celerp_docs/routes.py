@@ -2181,7 +2181,7 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
             raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_profile", profile=profile))
         if xml is NOT_CHECKED:
             raise HTTPException(status_code=409, detail=catalog_refusal(
-                "exchange.err_profile_failed", module=module_name("invoice_serializer", profile), profile=profile))
+                "exchange.err_profile_failed", module=module_name("invoice_serializer", profile, company.get("settings")), profile=profile))
     filename = f"{doc.get('ref_id') or entity_id}.{suffix}.xml".replace("/", "-").replace(" ", "_")
     return _Resp(content=xml, media_type="application/xml",
                  headers={"Content-Disposition": content_disposition("attachment", filename)})

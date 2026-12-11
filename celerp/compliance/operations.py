@@ -48,13 +48,25 @@ def _capped(response: str | None) -> str | None:
     return response.encode()[:RESPONSE_MAX_BYTES].decode(errors="ignore")
 
 
+def transport_refusal(module: str, kind: str | None = None) -> dict | None:
+    """The refusal while ``module`` declares a transport (of ``kind``; with None, any) that is
+    not running: what it would send could reach no authority, and settling it here instead
+    would issue without the authority. None otherwise."""
+    if entries.unavailable(module, "authority_transport", kind):
+        return catalog_refusal("compliance.issue_transport", module=module)
+    return None
+
+
 def awaits_transport(module: str, kind: str) -> bool:
     """Whether an operation of ``kind`` opened for ``module`` waits for the scheduler to send
-    it: the module has a transport of that kind, and a void only when the ``void`` transport
-    has a ``cancel`` call. Any other operation is settled where it is opened."""
-    if kind == "void":
-        return entries.handles("authority_transport", "void", "cancel")
-    return kind in entries.keys_of(module, "authority_transport")
+    it: the module itself has a transport of that kind, and a void only when its ``void``
+    transport has a ``cancel`` call. Only a module that declares no such transport has the
+    operation settled where it is opened; one whose declared transport is not running is
+    refused (``transport_refusal``)."""
+    if refused := transport_refusal(module, kind):
+        raise KeyedRefusal.of(refused)
+    transport = entries.handler_of(module, "authority_transport", kind)
+    return transport is not None and (kind != "void" or callable(getattr(transport, "cancel", None)))
 
 
 async def credential_refusal(session: AsyncSession, company_id, module: str, kind: str | None = None) -> dict | None:

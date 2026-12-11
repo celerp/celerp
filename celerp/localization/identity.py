@@ -92,13 +92,13 @@ def refuse_stale(current: list[dict] | dict, fingerprint: str | None, key: str) 
 def identity_messages(rows: list[dict], settings: dict) -> list[str | None]:
     """Per row, the country module's validator message (None: the number reads as valid), or
     Not checked when no module the company uses checks that scheme or its check failed."""
-    from celerp.compliance.entries import NOT_CHECKED, SLOT, ask
+    from celerp.compliance.entries import NOT_CHECKED, ask, serving
     from ui.i18n import english, t
 
     out: list[str | None] = []
     for row in rows:
         answer = ask("id_validator", row["scheme"], settings, None, row["scheme"], row["number"])
-        if answer is NOT_CHECKED or (answer is None and not SLOT.is_available("id_validator", row["scheme"], settings)):
+        if answer is NOT_CHECKED or (answer is None and serving("id_validator", row["scheme"], settings) is None):
             with english():
                 answer = str(t("tax_id.not_checked"))
         out.append(answer)

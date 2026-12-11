@@ -34,7 +34,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
-from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, module_name, module_version, rule_version
+from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, module_version, rule_version, serving
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
@@ -111,8 +111,8 @@ def _stands(stored: dict, authority: dict | None) -> bool:
     return status in _SUBMITTED and not (status == "filed" and (authority or {}).get("state") == "rejected")
 
 
-def _module_failed(rtype: str):
-    refuse(409, "err_module_failed", module=module_name("return_mapping", rtype), type=rtype)
+def _module_failed(rtype: str, settings: dict):
+    refuse(409, "err_module_failed", module=module_name("return_mapping", rtype, settings), type=rtype)
 
 
 def periods(settings: dict, rtype: str, today) -> list[dict]:
@@ -121,7 +121,7 @@ def periods(settings: dict, rtype: str, today) -> list[dict]:
     if answer is None:
         refuse(422, "err_type", type=rtype)
     if answer is NOT_CHECKED:
-        _module_failed(rtype)
+        _module_failed(rtype, settings)
     return answer
 
 
@@ -195,7 +195,7 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
     stored = await _stored(session, company.id, entity_id(rtype, period))
     authority = await _authority(session, company.id, entity_id(rtype, period), stored)
     currency = str(settings.get("currency") or "USD").upper()
-    if not SLOT.is_available("return_mapping", rtype, settings):
+    if serving("return_mapping", rtype, settings) is None:
         if not stored:
             refuse(422, "err_type", type=rtype)
         if live:
@@ -208,7 +208,7 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
         refuse(422, "err_period", period=period, type=rtype)
     boxes = ask("return_mapping", rtype, settings, "boxes", rtype)
     if boxes is NOT_CHECKED or boxes is None:
-        _module_failed(rtype)
+        _module_failed(rtype, settings)
     return Return(rtype, period, row["start"], row["end"], boxes, settings, stored, currency, authority)
 
 
@@ -726,9 +726,10 @@ def _today(ret: Return) -> str:
     return business_today(ret.settings.get("timezone")).isoformat()
 
 
-def _module(rtype: str) -> dict:
-    owner = SLOT.module_of("return_mapping", rtype)
-    return {"module": owner[0], "module_name": owner[1]} if owner else {"module": None, "module_name": None}
+def _module(ret: Return) -> dict:
+    """The module that answers the company for the return's type, by name and display name."""
+    return {"module": serving("return_mapping", ret.type, ret.settings),
+            "module_name": module_name("return_mapping", ret.type, ret.settings)}
 
 
 def _figures(figures: dict) -> list[dict]:
@@ -743,7 +744,7 @@ async def prepare(session, company, user_id, rtype: str, period: str) -> dict:
     if figures["digest"] != ret.stored.get("digest"):
         await _record(session, company, user_id, ret, "prepared", {
             "type": rtype, "period": period, "start": ret.start, "end": ret.end, "digest": figures["digest"],
-            "boxes": _figures(figures), **_module(rtype)})
+            "boxes": _figures(figures), **_module(ret)})
         await session.commit()
         ret = await resolve(session, company, rtype, period)
     return _view(ret, figures, business_today(ret.settings.get("timezone")))
@@ -777,7 +778,7 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
     a filing, also one filed again after a rejection, does not) and cites the return's earlier
     submissions (``_cited``; None where there is none): ``previous``, the newest, and
     ``accepted``, the newest the authority accepted, which is what an amendment amends."""
-    module, operation_id = _module(ret.type)["module"], None
+    module, operation_id = _module(ret)["module"], None
     submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
     if module and operations.awaits_transport(module, "return"):
         earlier = await _sent(session, company.id, ret.entity_id, ret.stored)
@@ -827,7 +828,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
     figures = await _compute(session, company.id, ret)
     _refuse_unfileable(ret, figures)
     _current(ret, figures, digest)
-    module = _module(rtype)
+    module = _module(ret)
     rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
     operation_id = await _submit(session, company, user_id, ret, "filed", {
         **module, "module_version": module_version(module["module"]) if module["module"] else "",
@@ -880,7 +881,7 @@ async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]
     view = _view(ret, await _compute(session, company.id, ret), business_today(ret.settings.get("timezone")))
     answer = ask("return_exporter", rtype, ret.settings, None, view)
     if answer is None or answer is NOT_CHECKED:
-        _module_failed(rtype)
+        _module_failed(rtype, ret.settings)
     return answer
 
 
@@ -949,10 +950,10 @@ async def listing(session, company, rtype: str | None, status: str | None, perio
     and its stored returns, newest period first, filtered by type, status and period."""
     settings = dict(company.settings or {})
     types, problems = [], []
-    for key in sorted(SLOT.registry().rules["return_mapping"]):
+    for key in keys("return_mapping"):
         answer = ask("return_mapping", key, settings, "types")
         if answer is NOT_CHECKED:
-            problem = catalog_refusal("tax_return.err_types_failed", module=module_name("return_mapping", key))
+            problem = catalog_refusal("tax_return.err_types_failed", module=module_name("return_mapping", key, settings))
             problems.append(problem["message"])
         elif answer:
             types.extend(t for t in answer if t["type"] == key)

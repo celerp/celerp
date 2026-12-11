@@ -9794,6 +9794,7 @@
   "compliance.issue_startup_check": "Kiểm tra lúc khởi động phát hiện kết quả mô-đun tuân thủ không đúng như mong đợi ({failures}), do đó không thể phát hành tài liệu theo nghĩa vụ thuế. Mở Tuân thủ thuế để xem hướng xử lý.",
   "compliance.issue_authorization": "Công ty chưa cấp quyền cho {module} {version}. Ghi nhận việc cấp quyền trong Tuân thủ thuế > Phê duyệt rồi phát hành lại tài liệu.",
   "compliance.issue_credential": "{module} gửi tài liệu đến cơ quan thuế nhưng không có thông tin xác thực nào đọc được. Hãy thêm hoặc nhập lại trong Tuân thủ thuế > Thông tin xác thực.",
+  "compliance.issue_transport": "{module} gửi tài liệu đến cơ quan thuế nhưng không tải được kết nối tới cơ quan thuế, nên không thể phát hành hay gửi gì. Hãy kiểm tra mô-đun trong Mô-đun rồi thử lại.",
   "compliance.issue_snapshot": "Một thuế suất không còn hiệu lực vào {date} vẫn đang áp dụng cho: {lines}. Hãy dùng thuế suất có hiệu lực trên tài liệu và phát hành lại.",
   "compliance.issue_legal_fields": "{module} không chấp nhận các trường thông tin pháp lý của tài liệu: {problems}. Hãy sửa trên tài liệu rồi phát hành lại.",
   "compliance.issue_not_checked": "{module} không thể kiểm tra các trường pháp lý của tài liệu nên không được phát hành theo nghĩa vụ thuế. Hãy kiểm tra mô-đun trong Mô-đun rồi thử lại.",

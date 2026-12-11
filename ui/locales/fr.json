@@ -9794,6 +9794,7 @@
   "compliance.issue_startup_check": "Le contrôle au démarrage a relevé des résultats non conformes du module ({failures}) : aucun document soumis à l'obligation fiscale ne peut donc être émis. Ouvrez Conformité fiscale pour connaître la marche à suivre.",
   "compliance.issue_authorization": "Cette entreprise n'a pas autorisé {module} {version}. Enregistrez l'autorisation dans Conformité fiscale > Approbation, puis émettez de nouveau le document.",
   "compliance.issue_credential": "{module} transmet des documents à l'administration fiscale, mais il n'a aucun identifiant d'accès lisible. Ajoutez-en un ou saisissez-le à nouveau dans Conformité fiscale > Identifiants.",
+  "compliance.issue_transport": "{module} transmet des documents à l'administration fiscale, mais sa connexion à l'administration n'a pas pu être chargée ; rien ne peut donc être émis ni envoyé. Vérifiez le module dans Modules, puis réessayez.",
   "compliance.issue_snapshot": "Un taux de taxe qui n'est pas en vigueur au {date} est encore utilisé sur : {lines}. Appliquez le taux en vigueur sur le document, puis émettez-le de nouveau.",
   "compliance.issue_legal_fields": "{module} a refusé les mentions légales de ce document : {problems}. Corrigez-les sur le document, puis émettez-le de nouveau.",
   "compliance.issue_not_checked": "{module} n'a pas pu contrôler les mentions légales de ce document ; celui-ci ne peut donc pas être émis au titre de l'obligation fiscale. Vérifiez le module dans Modules, puis réessayez.",

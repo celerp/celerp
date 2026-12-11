@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -35,10 +36,11 @@ _running = False
 _DUE = ("pending", "cancel_pending", "sent")
 
 
-def held(kind: str, state: str, settings: dict | None) -> str | None:
-    """Why an operation of ``kind`` at ``state`` waits without a transport call, or None:
-    ``module_off`` while it is due and no module the company uses sends ``kind``."""
-    if state in _DUE and not entries.SLOT.is_available("authority_transport", kind, settings):
+def held(module: str, kind: str, state: str, settings: dict | None) -> str | None:
+    """Why ``module``'s operation of ``kind`` at ``state`` waits without a transport call, or
+    None: ``module_off`` while it is due and the company does not use the module that opened
+    it, or that module no longer sends ``kind``. No other module's transport ever takes it."""
+    if state in _DUE and entries.serving("authority_transport", kind, settings, module) is None:
         return "module_off"
     return None
 
@@ -123,7 +125,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
             await _settle(operation_id, company_id, sent_seq, "outcome_unknown", None, now)
             return 0
         company = await session.get(Company, company_id)
-        if held(kind, rows[-1].state, company.settings):
+        if held(module, kind, rows[-1].state, company.settings):
             await session.rollback()
             return 0
         handle = await credentials.readable_handle(session, company_id, module)
@@ -142,7 +144,8 @@ async def _attempt(operation_id: str, now: datetime) -> int:
     with credentials.scope(company_id, module):
         try:
             answer = await asyncio.wait_for(asyncio.to_thread(
-                entries.ask, "authority_transport", kind, settings, step, operation, handle), TRANSPORT_TIMEOUT)
+                partial(entries.ask, "authority_transport", kind, settings, step, operation, handle, module=module)),
+                TRANSPORT_TIMEOUT)
         except TimeoutError:
             answer = None
     if isinstance(answer, dict):

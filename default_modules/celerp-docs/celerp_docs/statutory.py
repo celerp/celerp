@@ -64,7 +64,7 @@ async def _open_chained(session: AsyncSession, company: Company, entity_id: str,
     await credentials.load(session, company.id, module)
     with credentials.scope(company.id, module):
         def chained(method: str, *args) -> bytes:
-            answer = entries.ask("record_chain", chain[0], settings, method, *args)
+            answer = entries.ask("record_chain", chain[0], settings, method, *args, module=module)
             if not isinstance(answer, bytes):
                 raise _ChainRefused
             return answer

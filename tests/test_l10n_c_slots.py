@@ -23,7 +23,7 @@ def test_compliance_slots_open_to_non_first_party(zz_modules):
     reader, with the contract's answer shapes; the I-4 kinds and states are as frozen."""
     from celerp.compliance import contracts
     from celerp.compliance.answers import validate_answer
-    from celerp.compliance.entries import SLOT
+    from celerp.compliance.entries import SLOT, handler_of
     from celerp.modules.slots import SLOT_NAMES
 
     assert "tax_compliance" in SLOT_NAMES
@@ -32,16 +32,16 @@ def test_compliance_slots_open_to_non_first_party(zz_modules):
         "authority_transport", "fiscal_fixtures", "record_chain", "submission_kinds")
     assert get_args(contracts.StatutoryOperationState) == (
         "pending", "sent", "accepted", "rejected", "outcome_unknown", "cancel_pending", "cancelled", "voided")
-    owners = {(kind, key): SLOT.module_of(kind, key)[0] for kind, key in (
+    owners = {(kind, key): next(iter(SLOT.registered(kind, key))) for kind, key in (
         ("authority_transport", "invoice"), ("authority_transport", "void"), ("fiscal_fixtures", "zzPH"),
         ("submission_kinds", "zzPH"), ("record_chain", "zzES"), ("authority_transport", "return"))}
     assert owners == {
         ("authority_transport", "invoice"): "celerp_l10n_zzph", ("authority_transport", "void"): "celerp_l10n_zzph",
         ("fiscal_fixtures", "zzPH"): "celerp_l10n_zzph", ("submission_kinds", "zzPH"): "celerp_l10n_zzph",
         ("record_chain", "zzES"): "celerp_l10n_zzes", ("authority_transport", "return"): "celerp_l10n_zzes"}
-    assert validate_answer("fiscal_fixtures", SLOT.get("fiscal_fixtures", "zzPH")())
-    assert validate_answer("submission_kinds", SLOT.get("submission_kinds", "zzPH")())
-    assert isinstance(validate_answer("record_chain", SLOT.get("record_chain", "zzES").hash_input({"n": 1}),
+    assert validate_answer("fiscal_fixtures", handler_of("celerp_l10n_zzph", "fiscal_fixtures", "zzPH")())
+    assert validate_answer("submission_kinds", handler_of("celerp_l10n_zzph", "submission_kinds", "zzPH")())
+    assert isinstance(validate_answer("record_chain", handler_of("celerp_l10n_zzes", "record_chain", "zzES").hash_input({"n": 1}),
                                       "hash_input"), bytes)
 
 
@@ -53,7 +53,7 @@ def test_entry_handler_that_cannot_be_called_is_skipped():
     entry = {"_module": "celerp_l10n_zzqq", "kind": "fiscal_fixtures"}
     registry = SLOT._build(({**entry, "key": "zzQQ", "handler": "math:pi"},
                             {**entry, "key": "zzQR", "handler": "math:floor"}), {})
-    assert set(registry.rules["fiscal_fixtures"]) == {"zzQR"}
+    assert set(registry.owned) == {("fiscal_fixtures", "zzQR")}
     assert [(p["key"], p["reason"]) for p in registry.problems] == [("zzQQ", "Its handler cannot be called.")]
 
 
@@ -113,7 +113,7 @@ async def test_module_pack_tag_mismatch_disables_slots(client, session, module_d
     the modules page shows the notice and a governed issue is refused naming the module."""
     import shutil
 
-    from celerp.compliance.entries import SLOT
+    from celerp.compliance.entries import handler_of
     from celerp.modules import loader
     from l10n_b_support import ui
 
@@ -121,10 +121,10 @@ async def test_module_pack_tag_mismatch_disables_slots(client, session, module_d
                     ignore=shutil.ignore_patterns("__pycache__"))
     for _ in admit(monkeypatch, "celerp_l10n_zzph"):
         auth = await zz_company(client, session, "zzPH")
-        assert SLOT.get("authority_transport", "invoice") is not None
+        assert handler_of("celerp_l10n_zzph", "authority_transport", "invoice") is not None
         manifest = next(m for m in loader._loaded if m["name"] == "celerp_l10n_zzph")
         monkeypatch.setitem(manifest, "pack_tags", ["zz-not-in-any-pack"])
-        assert SLOT.get("authority_transport", "invoice") is None
+        assert handler_of("celerp_l10n_zzph", "authority_transport", "invoice") is None
         page = await ui(auth, "GET", "/modules")
         assert "This module needs pack tags or version zz-not-in-any-pack" in page.text
         from celerp.compliance.guard import mismatched_modules
