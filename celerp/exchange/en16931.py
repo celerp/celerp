@@ -189,8 +189,9 @@ def mixes_out_of_scope(invoice: Invoice) -> bool:
 def exported(doc: dict, doc_id: str) -> Invoice:
     """The EN 16931 invoice the document ``doc_id`` is sent as (from_document), or Unexportable
     naming it when EN 16931 cannot state it: a line or the shipping whose taxes are no single VAT
-    group or no single rate, an out-of-scope group beside another (BR-O-11), or a breakdown that does not add up to
-    the document's tax (BR-CO-14), as a file our own import refuses is never sent."""
+    group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
+    the document's tax (BR-CO-14), or any other rule our own import checks (check), as a file our
+    own import refuses is never sent."""
     try:
         invoice = from_document(doc)
     except _Unstated as exc:
@@ -200,6 +201,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     try:
         _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), ZERO,
                _what("breakdown"))
+        check(invoice)
     except Unreadable as exc:
         raise Unexportable("err_unexportable", doc_id=doc_id, reason=exc.refusal) from exc
     return invoice
@@ -360,7 +362,9 @@ def check(invoice: Invoice) -> None:
     """The V7 rules of a received invoice's terms, each failure raising Unreadable naming the
     term: field lengths and formats, the type code, the currency, every line's amount, and the
     document totals (BG-22) and tax breakdown (BG-23) against the lines, within one minor unit
-    per line."""
+    per line. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
+    each line, allowance and charge of the group, as a sender may round the tax of each on its
+    own (BR-CO-17 allows for that rounding)."""
     from celerp.services.currencies import CURRENCY_CODES
     from celerp.services.money import currency_dp
 
@@ -382,6 +386,7 @@ def check(invoice: Invoice) -> None:
 
     unit = Decimal(1).scaleb(-currency_dp(invoice.currency))
     taxable: dict[tuple[str, Decimal], Decimal] = {}
+    amounts: dict[tuple[str, Decimal], int] = {}
     for line in invoice.lines:
         if len(line.name) > _MAX_LINE_NAME:
             raise Unreadable("line_too_long", term="BT-153", line=line.id, max=_MAX_LINE_NAME)
@@ -395,12 +400,14 @@ def check(invoice: Invoice) -> None:
                unit, _what("line_price", line=line.id))
         key = (line.category, line.rate)
         taxable[key] = taxable.get(key, ZERO) + line.net
+        amounts[key] = amounts.get(key, 0) + 1
     tolerance = unit * len(invoice.lines)
     allowances = sum((a.amount for a in invoice.allowances if not a.charge), ZERO)
     charges = sum((a.amount for a in invoice.allowances if a.charge), ZERO)
     for a in invoice.allowances:
         key = (a.category, a.rate)
         taxable[key] = taxable.get(key, ZERO) + (a.amount if a.charge else -a.amount)
+        amounts[key] = amounts.get(key, 0) + 1
     _close("BT-106", invoice.line_total, sum((line.net for line in invoice.lines), ZERO), tolerance,
            _what("lines"))
     _close("BT-107", invoice.allowance_total, allowances, tolerance, _what("allowances"))
@@ -410,7 +417,8 @@ def check(invoice: Invoice) -> None:
     for sub in invoice.tax_subtotals:
         _close("BT-116", sub.taxable, taxable.get((sub.category, sub.rate), ZERO), tolerance,
                _what("category", category=sub.category, rate=number(sub.rate)))
-        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED, unit, _what("rate_of_taxable", rate=number(sub.rate)))
+        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED,
+               unit * max(amounts.get((sub.category, sub.rate), 0), 1), _what("rate_of_taxable", rate=number(sub.rate)))
     _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), tolerance,
            _what("breakdown"))
     _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, _what("formula", formula="BT-109 + BT-110"))

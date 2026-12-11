@@ -307,6 +307,87 @@ def test_line_taxes_no_single_vat_group_states_are_refused(second):
     assert refused.value.key == "err_line_taxes" and refused.value.params == {"doc_id": "d1", "line": 1}
 
 
+def _three_lines_at_7(price: float, inclusive: bool) -> dict:
+    """An invoice of three equal lines at 7%, each line's tax the amount the app computes for it
+    (compute_tax_amounts), so the group's tax is three taxes rounded one by one."""
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    from celerp_docs.taxes import compute_tax_amounts
+
+    snapshot = LineTaxSnapshot(code="VAT7", rate=7.0, inclusive=inclusive, category="standard")
+    tax = compute_tax_amounts([snapshot], price, "EUR", inclusive=inclusive)[0].model_dump()
+    gross = price if inclusive else price + tax["amount"]
+    return {"doc_type": "invoice", "ref_id": "INV-1", "issue_date": "2026-11-01", "currency": "EUR",
+            "company_name": "A", "contact_company_name": "B", "tax": round(3 * tax["amount"], 2),
+            "total": round(3 * gross, 2),
+            "line_items": [{"description": "x", "quantity": 1, "unit_price": price, "taxes": [dict(tax)]} for _ in range(3)]}
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize(("price", "inclusive", "tax", "rate_of_base"), [
+    (1.07, False, "0.21", "0.2247"),  # 0.07 a line; 7% of 3.21 rounds to 0.22
+    (1.91, True, "0.36", "0.3759"),  # 0.12 a line; 7% of 5.37 rounds to 0.38
+])
+def test_own_export_of_lines_taxed_one_by_one_passes_own_import_check(fmt, price, inclusive, tax, rate_of_base):
+    """An invoice whose lines are each taxed and rounded on their own states a group tax that is
+    not the rounded rate of the group's taxable amount (BR-CO-17 allows for that rounding). The
+    file states the tax and total the document booked, and Celerp's own import check reads it."""
+    from celerp.exchange import cii, ubl
+    from celerp.exchange.en16931 import check, exported
+
+    doc = _three_lines_at_7(price, inclusive)
+    invoice = exported(doc, "d1")
+    (group,) = invoice.tax_subtotals
+    assert (group.tax, invoice.tax_total, invoice.total) == (Decimal(tax), Decimal(tax), Decimal(str(doc["total"])))
+    assert group.taxable * 7 / 100 == Decimal(rate_of_base)
+    wire = {"ubl": ubl, "cii": cii}[fmt]
+    read = wire.read(wire.write(invoice))
+    check(read)
+    assert (read.tax_total, read.total) == (invoice.tax_total, invoice.total)
+
+
+def test_a_group_tax_is_read_within_a_minor_unit_for_each_amount_of_the_group_and_refused_beyond():
+    """A received file's group tax may differ from the rate of its taxable amount by one minor unit
+    for each line, allowance and charge of the group, never by more, and another group's lines do
+    not widen it."""
+    from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable, check
+
+    d = Decimal
+
+    def invoice(tax_7: str, charge: bool = False) -> Invoice:
+        lines = tuple(Line(str(n), d(1), d("1.07"), "x", "S", d(7), d("1.07")) for n in (1, 2, 3))
+        other = tuple(Line(str(n), d(1), d("10.00"), "y", "Z", d(0), d("10.00")) for n in (4, 5, 6))
+        charges = (AllowanceCharge(True, d("1.07"), "S", d(7)),) if charge else ()
+        base = d("3.21") + (d("1.07") if charge else 0)
+        net, tax = d("33.21") + (d("1.07") if charge else 0), d(tax_7)
+        return Invoice("SUP-1", "2026-11-01", "380", "EUR", Party("Supplier", None), Party("Buyer", None), lines + other,
+                       (TaxSubtotal("S", d(7), base, tax), TaxSubtotal("Z", d(0), d("30.00"), d(0))),
+                       d("33.21"), net, tax, net + tax, net + tax, charge_total=net - d("33.21"), allowances=charges)
+
+    check(invoice("0.21"))  # 7% of 3.21 is 0.2247: three lines of 0.07
+    check(invoice("0.25"))
+    with pytest.raises(Unreadable, match="BT-117"):
+        check(invoice("0.26"))  # 0.0353 off with three amounts in the group
+    with pytest.raises(Unreadable, match="BT-117"):
+        check(invoice("0.19"))
+    check(invoice("0.26", charge=True))  # 7% of 4.28 is 0.2996; four amounts in the group
+    with pytest.raises(Unreadable, match="BT-117"):
+        check(invoice("0.35", charge=True))
+
+
+def test_export_refuses_a_group_tax_its_own_import_check_refuses():
+    """A document whose line stores a tax that is not its rate of the line (30.00 at 21% of 100.00)
+    adds up to the document's tax, and is still refused naming BT-117: the file is checked by the
+    rules our import applies before it is served or sent to a module."""
+    from celerp.exchange.en16931 import Unexportable, exported
+
+    doc = {"doc_type": "invoice", "currency": "EUR", "ref_id": "I1", "issue_date": "2026-10-01", "tax": "30.00",
+           "total": "130.00", "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
+                                              "taxes": [{"code": "S", "rate": 21, "amount": "30.00", "category": "standard"}]}]}
+    with pytest.raises(Unexportable) as refused:
+        exported(doc, "d1")
+    assert refused.value.key == "err_unexportable" and "BT-117" in refused.value.params["reason"]["message"]
+
+
 def _two_taxes_doc(base: str, gst: str, pst: str, **fields) -> dict:
     taxes = [{"code": "GST", "rate": 5, "amount": gst, "category": "standard"},
              {"code": "PST", "rate": 7, "amount": pst, "category": "standard", **fields}]
