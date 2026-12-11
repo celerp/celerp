@@ -805,15 +805,24 @@ async def test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_acco
         ("6970", "U2", (2,), 2, second): 5.0}
 
 
+@pytest.mark.parametrize("sold", [0, 1], ids=["nothing sold", "one sold first"])
 async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after(
-        client, session, auth):
+        client, session, auth, sold):
     """An order for 10 on one fund with a service on another and shipping of 10: 4 received
     into older stock, billed and sent back, the bill goes back to its order and nothing of
     its shipping is left anywhere. The other 6 received into the same lot and billed again,
     the lot holds the 4.20 and 1.80 the two lines paid for them, and that is what the bill
     is recorded to hold there. Sent back, each fund's part leaves stock and is spent on that
-    fund, and the bill going back to its order once more takes all of it back."""
+    fund, and the bill going back to its order once more takes all of it back.
+
+    One of the lot's 7 sold before the 6 go back costs 21.14 (148.00 over 7) and takes 0.86 of
+    the shipping with it (6.00 over 7), whatever went back before the first time the bill went
+    back to its order. The 6 sent back then spend only what the lot still holds, 3.60 and 1.54
+    on the funds that paid, and the rest of the lot's value leaves with them on no fund. The
+    bill going back to its order takes the 3.60 and 1.54 back off what was spent on each fund
+    and the 0.86 back off the cost of the sale, so no fund is left holding stock or spending."""
     from test_older_stock_placement import _older_company, _startup
+    from test_posting_roles_merge import _sell
     from test_receipt_accounting import _doc, _finalize, _receive, _return
 
     f = await _setup(client, auth)
@@ -832,26 +841,48 @@ async def test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing
             r = await _return(client, auth, doc, lot, quantity)
             assert r.status_code == 200, r.text
 
-    async def to_order() -> None:
+    async def to_order(left: dict) -> None:
         r = await client.post(f"/docs/{doc}/revert-to-draft", headers=auth["headers"], json={})
         assert r.status_code == 200, r.text
-        assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970") == {("1130-OB", None): 100.0}
+        assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970", "5100") == left
+
+    async def spent() -> dict:
+        """The bill's shipping spent on goods sent back from the lot, by fund, the lines that paid and the parcel."""
+        return {cell: v for cell, v in (await _landed_cells(session, auth, f, doc)).items()
+                if cell[0] == "6970" and cell[4] == lot}
 
     await step(4)
-    await to_order()
+    await to_order({("1130-OB", None): 100.0})
     await step(6, send_back=False)
     on_stock = {("1130-OB", "U1", (1,), 1, lot): 4.2, ("1130-OB", "U2", (2,), 1, lot): 1.8}
     assert {cell: v for cell, v in (await _landed_cells(session, auth, f, doc)).items() if cell[0] == "1130-OB"} == on_stock
     assert await _recorded(session, auth, f, doc) == {
         (of, goods, fund, lines): v for (_, fund, lines, goods, of), v in on_stock.items()}
+    # What the first 4, gone before this bill, were billed of the shipping is spent at billing.
+    at_billing = {("6970", "U1"): 2.8, ("6970", "U2"): 1.2}
+    assert await _held_by_fund(session, auth, f, "6970", "5100") == at_billing
+    sale = {("5100", None): 21.14} if sold else {}
+    if sold:
+        await _sell(client, auth, lot, sold)
+        assert await _held_by_fund(session, auth, f, "6970", "5100") == {**at_billing, **sale}
+        assert {cell: v for cell, v in (await _landed_cells(session, auth, f, doc)).items() if cell[0] == "1130-OB"} == on_stock
+        assert await spent() == {}
     r = await _return(client, auth, doc, lot, 6)
     assert r.status_code == 200, r.text
+    took = {"U1": 3.6, "U2": 1.54} if sold else {"U1": 4.2, "U2": 1.8}
     first = [("1130-OB", "U1", (1,), -4.0), ("6970", "U1", (1,), 4.0)]
     assert sorted(await _shipping_into_stock(session, auth, f, doc, "landed-rtn")) == sorted([
-        *first, ("1130-OB", "U1", (1,), -4.2), ("1130-OB", "U2", (2,), -1.8), ("6970", "U1", (1,), 4.2), ("6970", "U2", (2,), 1.8)])
-    assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970") == {
-        ("1130-OB", None): 100.0, ("6970", "U1"): 7.0, ("6970", "U2"): 3.0}
-    await to_order()
+        *first, ("1130-OB", "U1", (1,), -took["U1"]), ("1130-OB", "U2", (2,), -took["U2"]),
+        ("6970", "U1", (1,), took["U1"]), ("6970", "U2", (2,), took["U2"])])
+    assert await spent() == {("6970", "U1", (1,), 1, lot): took["U1"], ("6970", "U2", (2,), 1, lot): took["U2"]}
+    # The lot went back whole: what it held beyond the goods' price and their shipping leaves with it.
+    whole_lot = {("6970", None): 79.72} if sold else {}
+    assert await _held_by_fund(session, auth, f, "6970", "5100") == {
+        ("6970", "U1"): round(2.8 + took["U1"], 2), ("6970", "U2"): round(1.2 + took["U2"], 2), **whole_lot, **sale}
+    await to_order({**whole_lot, ("5100", None): 20.28} if sold else {("1130-OB", None): 100.0})
+    assert await spent() == {}
+    assert {cell: v for cell, v in (await _landed_cells(session, auth, f, doc)).items() if cell[0] == "5100"} == (
+        {("5100", None, None, None, None): -0.86} if sold else {})
 
 
 @pytest.mark.parametrize("replaced_by", ["a fund change while they are in stock", "a fund change after they went back", "a void refused"])

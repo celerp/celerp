@@ -6540,7 +6540,8 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     the cost goes back to the clearing accounts it came from. ``held_by_lot`` is what each
     lot still holds of it on its inventory account, which is what leaves them. Where that
     differs from what was capitalised there, the difference is what the lots let go of since:
-    the part that went back to the supplier with returned goods (``sent_back``) comes back off
+    the part that went back to the supplier with returned goods (``sent_back``, never more than
+    the returns it still answers for booked there, _landed_returns) comes back off
     stock shrinkage, where the return expensed it, and the rest off cost of goods sold, where
     the sales expensed it. With ``sent_back`` None (an undone receipt) all of it is stock
     shrinkage, so the undo never takes back more than the lots still hold and the books follow
@@ -6598,8 +6599,16 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         return
     total = money_total(left.values())
     shrinkage = total
+    # What the returns this capitalisation still answers for expensed, cell by cell (_landed_cell).
+    returned = _held_by_fund(went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e),
+                             cell=lambda e: (e["account"], *_landed_cell(e)))
     if sent_back is not None and total > 0:
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
+        # Never more than those returns booked there: goods gone before the bill were expensed
+        # by the capitalisation voided above, so what their lots record came off no stock. A
+        # return an earlier release booked no entry for leaves ``sent_back`` as it is.
+        if returned:
+            shrinkage = min(shrinkage, money_total(returned.values()))
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
                            credit=max(-v, _Dec(0))) for code, v in left.items())]
     sold = total - shrinkage
@@ -6641,9 +6650,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     # account, in the fund and for the lines that paid each return expensed it on, and onto the
     # stock account the capitalisation put that lot's landed cost on, in the same fund and for
     # the same lines; what the sales expensed carries no fund, as the sales booked it.
-    spent = dict(split_on_weights(_held_by_fund(
-        went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e),
-        cell=lambda e: (e["account"], *_landed_cell(e))), shrinkage, currency))
+    spent = dict(split_on_weights(returned, shrinkage, currency))
     funded = shrinkage > 0 and any(fund for _, _, _, fund, _ in spent)
     for (code, *cell), amount in spent.items() if funded else ():
         cell_takes((R.STOCK_SHRINKAGE, code), tuple(cell), amount)
