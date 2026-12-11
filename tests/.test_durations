@@ -33433,12 +33433,18 @@
     "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[doc_taxes]": 0.032481265952810645,
     "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[line]": 0.003802824765443802,
     "tests/test_tax_list_readers.py::test_contents_reads_every_holder_through_tax_entries_not_raw[shipping_taxes]": 0.0029880038928240538,
-    "tests/test_l10n_c_backup_lifecycle.py::test_restored_invoice_accepted_but_never_posted_comes_back_as_a_draft": 2.412402258021757,
     "tests/test_l10n_c_backup_lifecycle.py::test_restored_issued_invoice_stays_issued_and_names_what_to_do": 1.5770838861353695,
     "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[legal_facts]": 0.5356175631750375,
     "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[statutory_issue]": 0.4883699701167643,
     "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[statutory_message]": 0.5386905558407307,
     "tests/test_l10n_c_issue_entry_points.py::test_statutory_facts_are_written_by_the_app_only[void_numbers]": 0.5300655397586524,
     "tests/test_l10n_c_outcome_grid.py::test_rejected_return_is_filed_again_and_an_accepted_one_amended": 0.8855015302542597,
-    "tests/test_l10n_c_permissions.py::test_statutory_operation_reached_only_from_its_company": 0.7028697500936687
+    "tests/test_l10n_c_permissions.py::test_statutory_operation_reached_only_from_its_company": 0.7028697500936687,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_invoice_accepted_but_never_posted_is_posted_under_its_accepted_number": 2.6168036910239607,
+    "tests/test_l10n_exchange.py::test_a_group_tax_is_read_within_a_minor_unit_for_each_amount_of_the_group_and_refused_beyond": 0.00362982414662838,
+    "tests/test_l10n_exchange.py::test_export_refuses_a_group_tax_its_own_import_check_refuses": 0.0025544757954776287,
+    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.07-False-0.21-0.2247-cii]": 0.003384950337931514,
+    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.07-False-0.21-0.2247-ubl]": 0.0030835319776088,
+    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.91-True-0.36-0.3759-cii]": 0.003083987860009074,
+    "tests/test_l10n_exchange.py::test_own_export_of_lines_taxed_one_by_one_passes_own_import_check[1.91-True-0.36-0.3759-ubl]": 0.0037373160012066364
 }
