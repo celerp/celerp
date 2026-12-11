@@ -31,7 +31,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
-from celerp.services.money import allocate_pro_rata, round_money, to_decimal, to_stored_float
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, round_money, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day
 from celerp.tax_regimes import cash_basis_cutoff, charged, doc_side, tax_entries
 
@@ -127,6 +127,13 @@ async def _post(session, company_id, user_id, doc_id: str, state: dict, family: 
     return f"{prefix}{suffix}"
 
 
+def _still_pending(issued: Decimal, owed, due, currency: str) -> Decimal:
+    """The part of a fund's issue pending tax ``issued`` (a debit balance: negative on a sale)
+    that stays pending while ``owed`` of the document's ``due`` is outstanding."""
+    share = booked_shares([Booked(abs(issued), due)], [owed], currency)[0]
+    return -share if issued < 0 else share
+
+
 async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
     each fund is that fund's issue pending tax times the share still outstanding (none once its
@@ -141,7 +148,7 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
         now, issued, cut = await _pending(session, company_id, doc_id, _roles(state)[0])
         due, owed = amount_due(state), outstanding_balance(state)
         moves = {fund: held - (Decimal(0) if cut or not due or owed is None
-                               else round_money(issued.get(fund, Decimal(0)) * owed / due, currency))
+                               else _still_pending(issued.get(fund, Decimal(0)), owed, due, currency))
                  for fund, held in now.items()}
         moves = {fund: amount for fund, amount in moves.items() if round_money(amount, currency)}
         if moves:

@@ -20,7 +20,7 @@ from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
-from ui.components.pack_fields import add_pack_field_routes, pack_fields_card
+from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
@@ -1057,20 +1057,15 @@ _CONTACT_IMPORT_LABEL_KEYS = {
 }
 
 
-async def _pack_fields_state(request: Request, token: str, contact_id: str) -> tuple[dict, dict, dict, bool]:
-    contact = await api.get_contact(token, contact_id)
-    settings = (await api.get_company(token)).get("settings") or {}
-    return (contact.get("attributes") or {}, contact.get("field_messages") or {}, settings,
-            not role_has_permission(settings, _get_role(request), "edit_contacts"))
-
-
 async def _save_pack_fields(token: str, contact_id: str, edited_from: dict, attributes: dict) -> dict:
     return await api.patch_contact(token, contact_id, {"attributes": {
         "old": edited_from, "new": attributes, "old_fingerprint": list_fingerprint(edited_from)}})
 
 
 def setup_routes(app):
-    add_pack_field_routes(app, "/contacts/{entity_id}", "contact", _pack_fields_state, _save_pack_fields, _token)
+    add_pack_field_routes(app, "/contacts/{entity_id}", "contact",
+                          pack_fields_state(lambda token, entity_id: api.get_contact(token, entity_id), "edit_contacts", _get_role),
+                          _save_pack_fields, _token)
 
     # ── /contacts/customers ───────────────────────────────────────────────
 
@@ -1723,8 +1718,9 @@ def setup_routes(app):
             cls="inline-form",
         )
 
-    @app.post("/contacts/{contact_id}/addresses")
-    async def contact_address_create(request: Request, contact_id: str):
+    async def _save_address(request: Request, contact_id: str, save):
+        """The address form saved through ``save(token, data, form)`` and the address section
+        drawn again, or the cell error to show instead."""
         token = _token(request)
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
@@ -1734,12 +1730,17 @@ def setup_routes(app):
         is_default = str(form.get("is_default", "")).strip().lower() in ("true", "on", "1")
         data["is_default"] = is_default
         try:
-            await api.add_contact_address(token, contact_id, data)
+            await save(token, data, form)
             contact, settings = await _address_book(token, contact_id)
         except APIError as e:
             api.raise_if_signed_out(e)
             return P(str(e.detail), cls="cell-error")
         return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
+
+    @app.post("/contacts/{contact_id}/addresses")
+    async def contact_address_create(request: Request, contact_id: str):
+        return await _save_address(request, contact_id, lambda token, data, form: api.add_contact_address(
+            token, contact_id, data))
 
     @app.get("/contacts/{contact_id}/addresses/{address_id}/edit")
     async def contact_address_edit_form(request: Request, contact_id: str, address_id: str):
@@ -1786,23 +1787,9 @@ def setup_routes(app):
 
     @app.patch("/contacts/{contact_id}/addresses/{address_id}")
     async def contact_address_update(request: Request, contact_id: str, address_id: str):
-        token = _token(request)
-        if not token:
-            return P(t("error.session_expired"), cls="cell-error")
-        form = await request.form()
-        data = {k: str(form.get(k, "")).strip() for k in _ADDRESS_FORM_FIELDS}
-        data = {k: v for k, v in data.items() if v}
-        is_default = str(form.get("is_default", "")).strip().lower() in ("true", "on", "1")
-        data["is_default"] = is_default
-        try:
-            # An emptied region picker clears the stored code.
-            await api.update_contact_address(token, contact_id, address_id,
-                                             {**data, "subdivision": str(form.get("subdivision", "")).strip()})
-            contact, settings = await _address_book(token, contact_id)
-        except APIError as e:
-            api.raise_if_signed_out(e)
-            return P(str(e.detail), cls="cell-error")
-        return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
+        # An emptied region picker clears the stored code.
+        return await _save_address(request, contact_id, lambda token, data, form: api.update_contact_address(
+            token, contact_id, address_id, {**data, "subdivision": str(form.get("subdivision", "")).strip()}))
 
     @app.delete("/contacts/{contact_id}/addresses/{address_id}")
     async def contact_address_delete(request: Request, contact_id: str, address_id: str):

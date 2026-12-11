@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 import zoneinfo as _zi
@@ -265,6 +266,24 @@ def _list_delete(gname: str, pname: str, redir: str, *, fingerprinted: bool = Fa
     return delete_row
 
 
+def _list_append(gname: str, pname: str, redir: str, row: dict, *, fingerprinted: bool = False):
+    """POST /new for a settings list kept as one array: add a copy of ``row`` and save; a
+    ``fingerprinted`` list is saved with the fingerprint of the list the row was added to."""
+    async def create_row(request: Request):
+        from starlette.responses import Response as _R
+        token = _token(request)
+        if not token:
+            return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        try:
+            rows = await getattr(api, gname)(token)
+            rows.append(copy.deepcopy(row))
+            await getattr(api, pname)(token, rows, *([str((await request.form()).get("fingerprint", ""))] if fingerprinted else []))
+        except APIError as e:
+            return api.refusal_response(e)
+        return _R("", status_code=204, headers={"HX-Redirect": redir})
+    return create_row
+
+
 def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
     """Register GET edit, PATCH, POST new, DELETE for tax CRUD at /settings/{prefix}/...
 
@@ -491,25 +510,11 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return remove_version
 
-    def _make_new(gname, pname, redir):
-        async def create_tax(request: Request):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                taxes = await getattr(api, gname)(token)
-                taxes.append({"name": "New Tax", "tax_type": "sales", "versions": [{"rate": 0.0}]})
-                await getattr(api, pname)(token, taxes, str((await request.form()).get("fingerprint", "")))
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return create_tax
-
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/display")(_make_display(prefix, get_fn_name))
-    app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
+    app.post(f"/settings/{prefix}/new")(_list_append(
+        get_fn_name, patch_fn_name, redirect_url, {"name": "New Tax", "tax_type": "sales", "versions": [{"rate": 0.0}]}, fingerprinted=True))
     app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url, fingerprinted=True))
     versions = f"/settings/{prefix}/{{idx}}/versions"
     app.get(f"{versions}/{{v}}/{{field}}/edit")(_make_version_edit(prefix, get_fn_name))
@@ -577,25 +582,11 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             return _term_display_cell(idx, field, term, prefix=pfx)
         return term_field_patch
 
-    def _make_new(gname, pname, redir):
-        async def create_term(request: Request):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                terms = await getattr(api, gname)(token)
-                terms.append({"name": "New Term", "days": 30, "description": ""})
-                await getattr(api, pname)(token, terms)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return create_term
-
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
-    app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
+    app.post(f"/settings/{prefix}/new")(_list_append(
+        get_fn_name, patch_fn_name, redirect_url, {"name": "New Term", "days": 30, "description": ""}))
     app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
@@ -4201,25 +4192,11 @@ def _register_tc_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, re
             return _tc_display_cell(idx, field, tmpl, prefix=pfx)
         return tc_field_patch
 
-    def _make_new(gname, pname, redir):
-        async def create_tc(request: Request):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                templates = await getattr(api, gname)(token)
-                templates.append({"name": "New Template", "text": "", "doc_types": [], "default_for": []})
-                await getattr(api, pname)(token, templates)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return create_tc
-
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
-    app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
+    app.post(f"/settings/{prefix}/new")(_list_append(
+        get_fn_name, patch_fn_name, redirect_url, {"name": "New Template", "text": "", "doc_types": [], "default_for": []}))
     app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 

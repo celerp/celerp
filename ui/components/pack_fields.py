@@ -15,7 +15,8 @@ from fasthtml.common import FT, H3, Div, P, Table, Td, Tr
 from starlette.requests import Request
 
 from celerp.services.field_schema import effective_field_schema
-from ui.api_client import APIError, raise_if_signed_out
+from celerp.services.permissions import role_has_permission
+from ui.api_client import APIError, get_company, raise_if_signed_out
 from ui.components.encode import html_response
 from ui.components.shell import toast_header
 from ui.components.table import EMPTY, editable_cell
@@ -52,6 +53,17 @@ def pack_fields_card(base_url: str, entity: str, settings: dict, attributes: dic
                 for f in fields], cls="detail-table"),
         cls="detail-card section-card",
     )
+
+
+def pack_fields_state(get: Callable[[str, str], Awaitable[dict]], permission: str, role_of: Callable[[Request], str]) -> Read:
+    """The ``read`` of a page's pack field routes: the record ``get`` returns with its attributes
+    and field messages, the company's settings, and whether the signed-in role lacks ``permission``."""
+    async def read(request: Request, token: str, entity_id: str) -> tuple[dict, dict, dict, bool]:
+        record = await get(token, entity_id)
+        settings = (await get_company(token)).get("settings") or {}
+        return (record.get("attributes") or {}, record.get("field_messages") or {}, settings,
+                not role_has_permission(settings, role_of(request), permission))
+    return read
 
 
 def add_pack_field_routes(app, base: str, entity: str, read: Read, save: Save, token_of: Callable[[Request], str | None]) -> None:

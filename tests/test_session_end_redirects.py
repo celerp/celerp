@@ -233,7 +233,7 @@ _SIGN_IN_GUARDED = {
     "ui/routes/modules_page.py": {"modules_page"},
     "ui/routes/settings.py": {
         "add_version", "backup_import", "backup_import_continue", "cloud_activate", "cloud_send_otp",
-        "company_field_edit", "company_field_patch", "company_reset_ui", "create_tax", "invite_user_submit",
+        "company_field_edit", "company_field_patch", "company_reset_ui", "create_row", "invite_user_submit",
         "location_field_patch", "price_list_field_edit", "price_list_field_patch", "settings_category_create",
         "tax_field_patch", "tc_field_patch", "version_field_patch"},
     "ui/routes/settings_inventory.py": {"settings_inventory_page"},
