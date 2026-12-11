@@ -644,8 +644,8 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
         amount = _ZERO
     else:
         # The run's work in progress divides by quantity as a lot's cost does (carve_cost).
-        amount = (wip if qty >= outstanding - EPS else to_decimal(
-            carve_cost({"quantity": outstanding, "cost_base": wip}, qty, op.currency).part_goods))
+        amount = (wip if qty >= outstanding - EPS else round_money(
+            carve_cost({"quantity": outstanding, "cost_base": wip}, qty, op.currency).part_goods, op.currency))
     wip_code = state.get("wip_account_code")
     if op.books:
         code = await resolve(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)

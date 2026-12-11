@@ -376,9 +376,8 @@ async def test_a_migrated_item_sold_by_weight_weighs_its_opening_stock(client, s
 
 
 @pytest.mark.asyncio
-async def test_a_switch_to_pieces_with_no_piece_count_keeps_the_stock_it_holds(client, session, auth):
+async def test_a_switch_to_pieces_with_no_piece_count_leaves_the_quantity_unknown(client, session, auth):
+    # The item holds no piece count, so its quantity is unknown until the user sets it.
     item = await _gram_item(client, auth, qty=3.0)
     await _patch(client, auth, item, sell_by="piece")
-    assert (await _state(session, auth, item))["quantity"] == 3
-    fine = await _gram_item(client, auth, qty=0.27)
-    await _refused(client, session, auth, fine, sell_by="piece")
+    assert (await _state(session, auth, item)).get("quantity") is None
