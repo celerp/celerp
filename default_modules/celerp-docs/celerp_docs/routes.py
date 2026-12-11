@@ -3192,6 +3192,10 @@ async def finalize_document(
     # A governed issue (under a tax authority obligation) is held before a number is claimed by
     # every refusal it could meet, its own checks first and the posting's after.
     _day = document_day(_initial_doc_state.get("issue_date"), settings)
+    if not _initial_doc_state.get("issue_date") and governs(settings, doc_type, _day):
+        # A governed document stored without a date is issued on its tax point, and its file
+        # and the document itself say so.
+        _initial_doc_state["issue_date"] = finalize_data["issue_date"] = _day.isoformat()
     _later = [("credit_note_currency", lambda: credit_note_currency(
         _cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
         _initial_doc_state.get("conversion_rate")))] if doc_type == "credit_note" and _cn_invoice_state else []

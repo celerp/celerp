@@ -4,6 +4,7 @@ is issued through that check, and an invoice an accounting system issued waits a
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 
 import pytest
@@ -185,6 +186,12 @@ async def test_accounting_system_invoice_in_a_governed_company_waits_for_issue(
 
     r = await post(real_client, auth, f"/docs/{invoice['entity_id']}/finalize")
     assert r.status_code == 200, r.text
+    # The record came without a date: the invoice is issued on its tax point, which the issue
+    # it froze for the authority states.
+    [sent] = await _docs(real_engine, auth)
+    assert not invoice.get("issue_date"), invoice
+    day = sent.get("issue_date") or sent["statutory_issue"]["issue_date"]
+    assert dt.date.fromisoformat(day) and len(day) == 10, sent
     issued = await _sync_orders(monkeypatch, auth, platform, [])
     assert issued.attention == [], issued
     assert _unchecked(await _docs(real_engine, auth)) == []

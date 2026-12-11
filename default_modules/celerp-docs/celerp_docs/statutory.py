@@ -170,12 +170,15 @@ async def post_accepted(session: AsyncSession, company_id, entity_id: str, actor
     """Post the issue the tax authority accepted of the company's document ``entity_id`` under
     the caller's company lock: lots and stock checked again, then ``complete_finalize`` with the
     number and facts frozen at issue, which the document itself holds. Nothing is sent, so a
-    restored copy, which holds no operation, posts it the same way. A refusal raises its
+    restored copy, whose facts name no operation, posts it the same way; an operation the facts
+    do name is the company's own, or the posting is refused (409). A refusal raises its
     HTTPException."""
     import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
 
     row = await doc_routes._get_doc(session, company_id, entity_id, for_update=True)
     state = dict(row.state)
+    if operation_id := state["legal_facts"].get("operation"):
+        await _issue_of(session, company_id, operation_id)
     if state.get("doc_type") == "invoice":
         company = await session.get(Company, uuid.UUID(str(company_id)))
         await doc_routes._refuse_unsellable_lots(session, company_id, entity_id, state)

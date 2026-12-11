@@ -275,6 +275,8 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current["doc_number"] = data["ref_id"]
         if data.get("source_proforma_ref"):
             current["source_proforma_ref"] = data["source_proforma_ref"]
+        if data.get("issue_date"):  # a governed document stored without a date: its tax point
+            current["issue_date"] = data["issue_date"]
         _copy_issue_snapshot(current, data)
     elif event_type == "doc.converted_to_bill":
         current["status"] = "awaiting_payment"
