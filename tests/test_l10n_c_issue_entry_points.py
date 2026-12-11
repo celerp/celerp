@@ -195,6 +195,11 @@ async def test_accounting_system_invoice_in_a_governed_company_waits_for_issue(
     issued = await _sync_orders(monkeypatch, auth, platform, [])
     assert issued.attention == [], issued
     assert _unchecked(await _docs(real_engine, auth)) == []
+    # Once the authority accepts it, the issued document itself states that day.
+    from celerp.compliance.scheduler import send_due
+    await send_due(dt.datetime.now(dt.timezone.utc))
+    [final] = await _docs(real_engine, auth)
+    assert (final["status"] != "draft", final.get("issue_date")) == (True, day), final
 
 
 @pytest.mark.asyncio
