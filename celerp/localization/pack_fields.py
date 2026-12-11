@@ -11,9 +11,8 @@ reads under (the service label for a chapter 99 code when the pack names one).
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
-
 from celerp.localization import applied_pack
+from celerp.services.money import to_decimal
 
 
 def pack_fields(settings: dict, entity: str) -> list[dict]:
@@ -22,10 +21,7 @@ def pack_fields(settings: dict, entity: str) -> list[dict]:
 
 
 def _is_number(value) -> bool:
-    try:
-        return Decimal(str(value)).is_finite()
-    except InvalidOperation:
-        return False
+    return to_decimal(value, tolerant=True) is not None
 
 
 def _rule_message(row: dict, value) -> str | None:

@@ -20,7 +20,7 @@ from collections.abc import Callable, Collection
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import round_money
+from celerp.services.money import money_total, round_money, to_decimal, to_float, to_stored_float
 
 # The sides a tax is for; a row stored without one, or with a blank one, is for both.
 TAX_TYPES = ("sales", "purchase", "both")
@@ -487,14 +487,14 @@ def tax_summary(doc: dict) -> list[dict]:
         name = item.get("code") or item.get("label") or None
         row = grouped.setdefault((item.get("code") or "", rate if not item.get("code") else None),
                                  {"name": name, "rate": rate, "amount": 0.0, "document": False})
-        row["amount"] += float(item.get("amount") or 0)
+        row["amount"] = to_stored_float(money_total((row["amount"], item.get("amount") or 0)))
     rows = list(grouped.values()) + [
         {"name": dtax.get("code") or dtax.get("label") or None, "rate": float(dtax.get("rate", 0) or 0),
-         "amount": float(dtax.get("amount") or 0), "document": True}
+         "amount": to_float(dtax.get("amount") or 0), "document": True}
         for dtax in filter(charged, tax_entries(doc.get("doc_taxes")))]
-    stored = float(doc_tax(doc) or 0)
+    stored = to_stored_float(to_decimal(doc_tax(doc)))
     cur = doc.get("currency") or ""
-    if (round_money(sum(row["amount"] for row in rows), cur) == round_money(stored, cur)
+    if (money_total((row["amount"] for row in rows), cur) == round_money(stored, cur)
             or unreadable_tax(doc.get("doc_taxes")) is not None):
         return rows
     rates = {float(li.get("tax_rate") or 0) for li in line_items if float(li.get("tax_rate") or 0)}

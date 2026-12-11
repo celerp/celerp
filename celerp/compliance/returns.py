@@ -288,8 +288,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         if issued:
             # Placed on its tax day; a document voided out of a locked period also comes off on the
             # day its reversal posts (reversed_on), as its entries do.
-            accrual = sum((Decimal(1 if ret.start <= day <= ret.end else 0) * weight for day, weight in (
-                (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1))), Decimal(0))
+            accrual = Decimal(sum(weight for day, weight in (
+                (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1)) if ret.start <= day <= ret.end))
             if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
                 share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
         rows = _rows(doc_id, doc, ret, marks, accrual, share)
@@ -427,7 +427,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     negative), a cash-basis tax at ``share`` (the share of it due in the period); a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
-    side, sign = doc_side(doc.get("doc_type")), Decimal(-1 if doc.get("doc_type") in _NEGATIVE else 1)
+    side, sign = doc_side(doc.get("doc_type")), Decimal(-1) if doc.get("doc_type") in _NEGATIVE else Decimal(1)
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
     for index, source, source_base, taxes in _sources(doc, dcur):
         mark = marks.get(f"{doc_id}:{index}")
@@ -436,11 +436,11 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
             row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
                    "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
             if mark is None:
-                unclassified.append({**row, "tax": _money(sign * accrual * sum(
-                    to_decimal(t.get("amount") or 0) for t in loose), dcur)})
+                unclassified.append({**row, "tax": _money(sign * accrual * money_total(
+                    t.get("amount") or 0 for t in loose), dcur)})
             else:
-                excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * sum(
-                    to_decimal(t.get("amount") or 0) for t in loose if charged(t)), dcur)})
+                excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * money_total(
+                    t.get("amount") or 0 for t in loose if charged(t)), dcur)})
         for tax in taxes:
             tags, marked = tax.get("report_tags") or [], {}
             if _unclassified(tax):

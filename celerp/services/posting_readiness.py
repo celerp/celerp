@@ -108,7 +108,7 @@ async def used_groups(session: AsyncSession, company_id, settings: dict) -> set[
             groups.add("consignment")
         if to_float(state.get("tax") or 0):
             groups.add("tax")
-        if float(state.get("withheld") or 0):
+        if to_float(state.get("withheld") or 0):
             groups.add("sales_withholding" if doc_side(state.get("doc_type")) == "sales" else "withholding")
         if any(p.get("method") == "stripe" for p in state.get("payments") or ()):
             groups.add("online_payments")

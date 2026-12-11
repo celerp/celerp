@@ -431,7 +431,7 @@ def _tax_version_edit(pfx, gname):
             return version
         val = version.get(field)
         if field == "rate":
-            val = plain_number(float(val))
+            val = plain_number(to_float(val))
         base = f"/settings/{pfx}/{idx}/versions/{v}/{field}"
         return editable_cell(f"{idx}-{v}", field, "" if val is None else str(val), cell_type=_VERSION_FIELDS[field],
                              patch_url=base, restore_url=f"{base}/display",

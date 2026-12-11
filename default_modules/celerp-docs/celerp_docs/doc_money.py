@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import (charged, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
@@ -391,7 +391,7 @@ def refuse_negative_taxes(state: dict) -> None:
         if named is None and to_decimal(rate or 0) < 0:
             named = f"{float(rate):g}%"
     if named is None and not _has_rate(state) and to_decimal(state.get("tax") or 0) < 0:
-        named = f"{float(state['tax']):g}"
+        named = f"{to_float(state['tax']):g}"
     if named is not None:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_negative", tax=named))
 
@@ -662,8 +662,8 @@ def _stated_difference(state: dict, lines: list, shipping_taxes, currency: str) 
         if not entries or round_money(_entries_base(entries), currency) != round_money(group["base"], currency):
             continue
         tax, on_shipping = max(entries, key=lambda entry: to_decimal(entry[0].get("base") or 0))
-        difference = round_money(group["tax"], currency) - sum(
-            (to_decimal(t.get("amount") or 0) for t, _ in entries), to_decimal(0))
+        difference = money_net(round_money(group["tax"], currency),
+                               money_total(t.get("amount") or 0 for t, _ in entries))
         tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + difference)
         added[on_shipping] = money_total((added[on_shipping], difference))
     return added[False], added[True]

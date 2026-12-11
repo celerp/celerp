@@ -23,6 +23,7 @@ from celerp.services.account_roles import current_settings, resolve_many
 from celerp.services.company_lock import lock_projections
 from celerp.services.je_keys import je_idempotency_key
 from celerp.services.journal_accounts import HEADER
+from celerp.services.money import to_stored_float
 from celerp.services.posting_dates import correction_day
 from celerp.tax_regimes import withheld_on_document
 
@@ -72,7 +73,7 @@ async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
     )
     state = await _doc(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
-    withheld = float(_ledger_withheld(state, currency))
+    withheld = to_stored_float(_ledger_withheld(state, currency))
     if not state.get("legacy_wht_entry") or not withheld or state.get("status") in (None, "draft", "void"):
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "tax.withholding_correction_not_needed", document=_number(doc_id, state)))

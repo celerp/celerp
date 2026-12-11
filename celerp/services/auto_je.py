@@ -2300,8 +2300,8 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     posted = [e for e in posted if e not in kept]
     kept_back = [{**_reversal_template(e), "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0}
                  for e in kept] if withheld else []
-    ledger_kept = to_stored_float(sum((to_decimal(e.get("debit") or 0) + to_decimal(e.get("credit") or 0)
-                                       for e in kept_back), _Dec(0)))
+    ledger_kept = to_stored_float(money_total(side for e in kept_back
+                                              for side in (e.get("debit") or 0, e.get("credit") or 0)))
 
     def entries_for(control, bank):
         bank_line = bank if isinstance(bank, dict) else {"account": bank}
@@ -3709,8 +3709,7 @@ def _tax_by_line(doc: dict, keep) -> tuple[dict[int, _Dec], _Dec]:
     currency = doc.get("currency", "USD")
 
     def due(taxes) -> _Dec:
-        return round_money(sum((to_decimal(t.get("amount") or 0) for t in tax_entries(taxes) if keep(t)),
-                               _Dec(0)), currency)
+        return money_total((t.get("amount") or 0 for t in tax_entries(taxes) if keep(t)), currency)
 
     by_line = {n: d for n, li in enumerate(doc.get("line_items") or [], 1)
                if isinstance(li, dict) and (d := due(li.get("taxes"))) > 0}

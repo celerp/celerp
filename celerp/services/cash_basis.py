@@ -31,7 +31,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
-from celerp.services.money import Booked, allocate_pro_rata, booked_shares, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, money_net, money_total, round_money, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day
 from celerp.tax_regimes import cash_basis_cutoff, charged, doc_side, tax_entries
 
@@ -163,8 +163,8 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     for row in await _doc_auto_jes(session, company_id, doc_id):
         family = row.entity_id[len(prefix):].split(":")[0]
         for _, entry, day in entry_rows(row.entity_id, row.state):
-            net = sum((to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
-                       for e in entry.get("entries") or [] if pending in line_roles(settings, e)), Decimal(0))
+            net = money_total(money_net(e.get("debit") or 0, e.get("credit") or 0)
+                              for e in entry.get("entries") or [] if pending in line_roles(settings, e))
             if family not in (MOVE, CUTOFF):
                 issued = money_total((issued, net))
             elif days[0] <= day <= days[1]:

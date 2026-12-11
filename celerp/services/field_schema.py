@@ -365,7 +365,7 @@ def _with_pack_item_fields(settings: dict, schema: list[dict]) -> list[dict]:
     out = [{k: v for k, v in f.items() if k != "label_key"} | {"label": label, "service_label": service}
            if label and f["key"] == "hs_code" and f.get("label_key") else f for f in schema]
     keys = {f["key"] for f in out}
-    last = max((float(f.get("position") or 0) for f in out), default=0)
+    last = max((f.get("position") or 0 for f in out), default=0)
     return out + [f for f in _pack_schema_fields(settings, "item", last) if f["key"] not in keys]
 
 

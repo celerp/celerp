@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from decimal import Decimal
 import re
 import secrets
 import uuid as _uuid
@@ -151,7 +150,7 @@ def _num(v) -> float:
         f = to_float(v)
     except (TypeError, ValueError):
         return 0.0
-    if not within_money_limit(Decimal(f)):
+    if not within_money_limit(to_decimal(f)):
         raise HTTPException(status_code=422, detail=t("documents.err_share_bad_number"))
     return f
 

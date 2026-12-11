@@ -231,7 +231,7 @@ def _item_held(state: dict, settings: dict) -> bool:
 _HOLDERS = {"doc": (_doc_change, _doc_held), "item": (_item_change, _item_held)}
 
 
-def _unmatched(state: dict, settings: dict) -> int:
+def _unmatched_count(state: dict, settings: dict) -> int:
     known = {c["id"] for c in (*(settings.get("taxes") or ()), *(settings.get("purchasing_taxes") or ()))}
     return sum(1 for v in state.get("tax_codes") or () if v not in known)
 
@@ -287,7 +287,7 @@ def upgrade_connection(conn, company_id) -> dict:
                 _write_event(conn, company_id, entity_id, entity_type, f"{entity_type}.updated", state, change)
             moved.setdefault(entity_type, []).append((state, change))
     awaiting = sum(bool(change.get("legacy_wht_entry")) for _state, change in moved.get("doc", ()))
-    unmatched = sum(_unmatched({**state, **change}, settings) for state, change in moved.get("item", ()))
+    unmatched = sum(_unmatched_count({**state, **change}, settings) for state, change in moved.get("item", ()))
     lists = (*settings["taxes"], *settings["purchasing_taxes"])
     settings["upgrade_notice"] = notice = {
         "country_missing": not settings.get("country"),

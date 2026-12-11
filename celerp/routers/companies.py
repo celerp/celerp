@@ -418,7 +418,7 @@ class CountryPack(_PackPart):
         """The identity, subdivision, field and legal blocks: one default scheme when any is
         listed, subdivision codes prefixed by the country and listed once, rules naming listed
         codes and known components, field keys once per entity, known legal keys."""
-        if self.identity_schemes and sum(s.default for s in self.identity_schemes) != 1:
+        if self.identity_schemes and sum(1 for s in self.identity_schemes if s.default) != 1:
             raise ValueError("identity_schemes: exactly one scheme is the default")
         _refuse_duplicates("identity_schemes scheme", [s.scheme for s in self.identity_schemes])
         prefix = f"{self.country.removeprefix('zz')}-"

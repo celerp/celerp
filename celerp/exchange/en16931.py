@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
-from celerp.services.money import money_net, money_total
+from celerp.services.money import money_net, money_total, round_places, to_decimal, to_float
 
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
 INVOICE, CREDIT_NOTE = "380", "381"
@@ -20,7 +20,7 @@ TYPE_CODES = {"invoice": INVOICE, "credit_note": CREDIT_NOTE}
 MAX_BYTES = 5 * 1024 * 1024
 ZERO = Decimal(0)
 # A tax-inclusive line's net price (BT-146) is carried to this many places.
-_PRICE_PLACES = Decimal("0.000001")
+_PRICE_PLACES = 6
 
 # A tax snapshot's category as its VAT category code (UNCL 5305, BT-151).
 _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", "out_of_scope": "O",
@@ -153,7 +153,6 @@ def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
     one by one, or one compounding on another): _Unstated naming the ``line`` (the shipping when
     None)."""
     from celerp.localization.taxcodes import tax_share
-    from celerp.services.money import to_decimal
     from celerp.tax_regimes import charged, tax_entries
 
     taxes = [tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")]
@@ -233,7 +232,7 @@ def from_document(doc: dict) -> Invoice:
     up to the document's tax and ``exported`` refuses the file."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
-    from celerp.services.money import allocate_pro_rata, document_line_amount, round_money, to_decimal
+    from celerp.services.money import allocate_pro_rata, document_line_amount, round_money
     from celerp.tax_regimes import charged, tax_entries
 
     currency = doc.get("currency") or "USD"
@@ -265,7 +264,7 @@ def from_document(doc: dict) -> Invoice:
             parts = [(category, rate, tax, taxed_net, taxed), ("Z", ZERO, ZERO, net - taxed_net, taxable - taxed)]
         name = str(li.get("description") or li.get("name") or "")
         for k, (part_category, part_rate, part_tax, part_net, part_taxable) in enumerate(parts):
-            part_price = (price * part_net / amount).quantize(_PRICE_PLACES) if amount and part_net != amount else price
+            part_price = round_places(price * part_net / amount, _PRICE_PLACES) if amount and part_net != amount else price
             allowance = money(quantity * part_price) - part_net
             lines.append(Line(f"{n}.{k}" if k else str(n), quantity, part_net, name, part_category, part_rate,
                               part_price, allowance=allowance if allowance > 0 else None))
@@ -330,11 +329,12 @@ def amount(text: str | None, term: str) -> Decimal:
     naming its term, and so does one past the money limit (within_money_limit)."""
     from celerp.schemas.numbers import within_money_limit
 
+    text = (text or "").strip()
     try:
-        value = Decimal((text or "").strip())
+        value = to_decimal(text) if text else None
     except InvalidOperation:
-        raise Unreadable("not_number", term=term) from None
-    if not value.is_finite():
+        value = None
+    if value is None or not value.is_finite():
         raise Unreadable("not_number", term=term)
     if not within_money_limit(value):
         raise Unreadable("past_money_limit", term=term)
@@ -511,12 +511,12 @@ def to_document(invoice: Invoice) -> dict:
         price = line.price / line.base_quantity
         gross = line.quantity * price
         lines.append({
-            "name": line.name, "quantity": float(line.quantity), "unit_price": float(price),
+            "name": line.name, "quantity": float(line.quantity), "unit_price": to_float(price),
             "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
             "taxes": _tax(line.category, line.rate),
         })
     if invoice.rounding:
-        lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": float(invoice.rounding),
+        lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": to_float(invoice.rounding),
                       "discount_pct": 0.0, "taxes": []})
     charges: dict[tuple[str, Decimal], Decimal] = {}
     for a in invoice.allowances:
@@ -532,7 +532,7 @@ def to_document(invoice: Invoice) -> dict:
         "currency": invoice.currency, "company_name": invoice.seller.name,
         "company_tax_id": invoice.seller.tax_id, "contact_company_name": invoice.buyer.name,
         "line_items": lines, "discount_type": "flat",
-        "discount": float(invoice.allowance_total), "shipping": float(invoice.charge_total),
+        "discount": to_float(invoice.allowance_total), "shipping": to_float(invoice.charge_total),
         "shipping_taxes": shipping_taxes,
-        "stated_paid": float(invoice.prepaid),
+        "stated_paid": to_float(invoice.prepaid),
     }
