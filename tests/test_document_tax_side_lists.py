@@ -230,7 +230,7 @@ async def test_a_subscription_reads_its_taxes_on_the_company_day(ui_client, tz):
     sub = {"entity_id": "sub:1", "doc_type": "invoice", "status": "active", "line_items": []}
     read = AsyncMock(return_value=[])
     ui_client.cookies.update(_authed())
-    with patch("ui.api_client.get_subscription", new=AsyncMock(return_value=sub)), \
+    with patch("ui.api_client.get_doc", new=AsyncMock(return_value=sub)), \
          patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": tz, "settings": {}})), \
          patch("ui.api_client.get_subscription_periods",
                new=AsyncMock(return_value={"rows": [], "review": [], "set_aside": []})), \

@@ -175,7 +175,7 @@ async def _journal_entries(engine, auth, doc_id: str) -> list[str]:
             Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True)))).scalars())
 
 
-async def _receivables_in_opening(client, auth) -> float:
+async def _receivables_in_opening(client, auth) -> str:
     """What the opening balance tie-out expects the imported documents to leave receivable."""
     r = await client.patch("/companies/me/books", headers=auth["headers"], json={"opening_balance_date": "2026-09-30"})
     assert r.status_code == 200, r.text
@@ -212,7 +212,7 @@ async def test_held_import_books_what_the_person_chose_for_it(real_client, real_
         assert final["status"] != "draft" and final["legal_facts"], final
         assert len(await _journal_entries(real_engine, auth, doc_id)) == booked, (doc_id, treatment)
     if treatment == "opening_balances":
-        assert await _receivables_in_opening(real_client, auth) == 60.0
+        assert await _receivables_in_opening(real_client, auth) == "60.00"
 
 
 @pytest.mark.asyncio
