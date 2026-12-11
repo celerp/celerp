@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
-from celerp.services.money import money_net, money_total, round_places, to_decimal, to_float
+from celerp.services.money import allocate_pro_rata, money_net, money_total, round_places, to_decimal, to_float
 
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
 INVOICE, CREDIT_NOTE = "380", "381"
@@ -174,6 +174,12 @@ def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
     return category, rate, tax, share
 
 
+def _taxed_part(amount: Decimal, fraction: Decimal, currency: str) -> Decimal:
+    """The part of ``amount`` a tax's rate applies to (its base ``fraction``, tax_share), shared
+    from the rest by the one allocation, so the two parts always add up to the amount."""
+    return allocate_pro_rata(amount, [fraction, 1 - fraction], currency)[0]
+
+
 def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -> Decimal:
     """The taxed share of ``base`` (``taxed``, its fraction rounded) as stated in the file: when its
     rate rounds to another cent than the stored tax, the base whose rate gives that tax, so a reader
@@ -232,7 +238,7 @@ def from_document(doc: dict) -> Invoice:
     up to the document's tax and ``exported`` refuses the file."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
-    from celerp.services.money import allocate_pro_rata, document_line_amount, round_money
+    from celerp.services.money import document_line_amount, round_money
     from celerp.tax_regimes import charged, tax_entries
 
     currency = doc.get("currency") or "USD"
@@ -260,7 +266,7 @@ def from_document(doc: dict) -> Invoice:
         category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], taxable, money, line=n)
         parts = [(category, rate, tax, net, taxable)]
         if fraction != 1:
-            taxed_net, taxed = money(net * fraction), money(taxable * fraction)
+            taxed_net, taxed = _taxed_part(net, fraction, currency), _taxed_part(taxable, fraction, currency)
             fitted = _fitted(taxed, taxable, rate, tax, money)
             taxed_net, taxed = taxed_net + fitted - taxed, fitted
             parts = [(category, rate, tax, taxed_net, taxed), ("Z", ZERO, ZERO, net - taxed_net, taxable - taxed)]
@@ -283,7 +289,7 @@ def from_document(doc: dict) -> Invoice:
         category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed], shipping,
                                             money, "O" if out_of_scope else "Z")
         key = (category, rate)
-        taxed = _fitted(money(shipping * fraction), shipping, rate, tax, money)
+        taxed = _fitted(_taxed_part(shipping, fraction, currency), shipping, rate, tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
             if part:
                 allowances.append(AllowanceCharge(True, part, *part_key))

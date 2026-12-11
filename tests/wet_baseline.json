@@ -497,7 +497,6 @@
  "exemptions": {
   "celerp/compliance/returns.py::_adjustments": "celerp/compliance/returns.py::_adjustments is validation or rescale arithmetic, not a money split",
   "celerp/exchange/en16931.py::_vat": "celerp/exchange/en16931.py::_vat checks that the summed rate of a line's taxes gives their summed amount, a validation, not a money split",
-  "celerp/exchange/en16931.py::check": "celerp/exchange/en16931.py::check is validation or rescale arithmetic, not a money split",
-  "celerp/exchange/en16931.py::from_document": "celerp/exchange/en16931.py::from_document states a line's taxed share at its tax's base fraction, fitted to the stored tax, for the file; the discount it spreads goes through allocate_pro_rata, so it is not a second money split"
+  "celerp/exchange/en16931.py::check": "celerp/exchange/en16931.py::check is validation or rescale arithmetic, not a money split"
  }
 }
