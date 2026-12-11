@@ -2929,8 +2929,11 @@ async def create_for_landed_capitalisation(
             gave.setdefault(n, {})[source] = money_total((gave.setdefault(n, {}).get(source, _Dec(0)), line["credit"]))
         parts = {n: [(fund, amount, dict.fromkeys(named, 0)) for (fund, named), amount in
                      sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
-        # Each line's lots and expense take on what that line drew, as its credits name it.
-        entries = [{**line, **_took_landed(n)} for n in every if n in parts
+        # Each line's lots and expense take on what that line drew, as its credits name it. A
+        # lot's line no line paid for names none, the cell what takes it off again writes
+        # (_as_booked): on a stock account an empty list says nothing more (for_no_line).
+        entries = [{**{k: v for k, v in line.items() if k != "source_lines" or v or not _on_lot(settings, line)},
+                    **_took_landed(n)} for n in every if n in parts
                    for line in _side_by_funds(landed_debits([n]), parts[n], funds, currency)]
     entries += [line for _, line in drawn]
     await _emit_auto_posted_je(
@@ -4064,8 +4067,9 @@ async def void_supplier_return(session, *, company_id, user_id, doc_id: str, ret
 _RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj")
 _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 # The entries of a bill's own receipts and returns to the supplier: the goods, the landed
-# cost the receipts capitalised and the returns expensed, and the returns' tax reversed when
-# the bill went back to its order (reverse_return_charges).
+# cost the receipts capitalised and the returns expensed, that expense put back when the bill
+# went back to its order (landed-left) and the returns' tax reversed then
+# (reverse_return_charges). One family: an entry and what settled it are replaced together.
 _GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "landed-left", "rtn-bill")
 
 
@@ -4123,7 +4127,7 @@ async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Pr
 
 
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
-    """JE id suffixes of the doc's receipt (rcv) and supplier-return (rtn) entries."""
+    """JE id suffixes of the doc's receipt and supplier-return entries (_GOODS_MOVEMENTS)."""
     prefix = _doc_je_prefix(doc_id)
     suffixes = [row.entity_id[len(prefix):] for row in await _doc_auto_jes(session, company_id, doc_id)]
     return [suffix for suffix in suffixes if suffix.split(":")[0] in _GOODS_MOVEMENTS]

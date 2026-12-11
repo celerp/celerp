@@ -821,3 +821,60 @@ async def test_shipping_received_after_entries_were_replaced_is_not_taken_by_goo
     await stands(fund, sent_back=3.0, gone_before=7.0)
     assert await _held_by_fund(session, auth, f, "1130-OB", "1130-FRT", "6970") == {
         ("1130-OB", None): 100.0, ("6970", fund): 10.0}
+
+
+async def test_shipping_a_released_build_booked_stands_the_same_whenever_the_records_are_built_again(client, session):
+    """The released company (tests/fixtures/released_ledgers/v2.10.0.json, the ledger as
+    v2.10.0 stored it): a bill for 3 at 10.00 with shipping, 1 received under the release,
+    started on this build. The other 2 are received here, then 1 of them and the release's 1
+    go back. After the upgrade and after every step the records built again from the ledger
+    alone hold the shipping in the same cells the running records do, and every later
+    movement reads the same holdings off them: the release's shipping names no line, parcel
+    or fund and never gains one, this build's names its own parcel and line and, the release
+    having recorded no line as paying, no line that paid."""
+    from test_receipt_accounting import _receive, _return
+    from test_released_landed_receipt import _upgraded
+
+    from celerp.models.projections import Projection
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    old = await _upgraded(session, "drawn_ahead")
+    cid, doc = old["company_id"], old["runs"]["bill"]
+    auth = {"headers": old["headers"], "company_id": cid}
+
+    async def stands(cells: dict, recorded: dict) -> None:
+        assert await _landed_cells(session, auth, {}, doc) == cells
+        assert await _recorded(session, auth, {}, doc) == recorded
+        await lock_company(session, cid)
+        await ProjectionEngine.rebuild(session, cid)
+        await session.commit()
+        assert await _landed_cells(session, auth, {}, doc) == cells
+        assert await _recorded(session, auth, {}, doc) == recorded
+
+    released_cell = {("1130-P", None, None, None, None): 33333333333333.36}
+    unnamed = {("", None, None, ()): 33333333333333.36}
+    await stands(released_cell, unnamed)
+    await _setup(client, auth)
+    r = await _receive(client, auth, doc, {"po_line_index": 0, "sku": "PART", "name": "Part", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    released, ours = (await session.get(Projection, {"company_id": cid, "entity_id": doc})).state["received_item_ids"]
+    await stands({**released_cell, ("1130-P", None, None, 1, ours): 66666666666666.70},
+                 {**unnamed, (ours, 1, None, ()): 66666666666666.70})
+    r = await _return(client, auth, doc, ours, 1)
+    assert r.status_code == 200, r.text
+    await stands({**released_cell, ("1130-P", None, None, 1, ours): 33333333333333.35,
+                  ("6970", None, None, 1, ours): 33333333333333.35},
+                 {**unnamed, (ours, 1, None, ()): 33333333333333.35})
+    r = await _return(client, auth, doc, released, 1)
+    assert r.status_code == 200, r.text
+    # The release's shipping names no parcel, so its goods take it off their account naming
+    # the parcel and line that left: the account holds none of it on any fund, cell by cell
+    # the release's record and what left stand side by side.
+    await stands({**released_cell, ("1130-P", None, None, 1, released): -33333333333333.36,
+                  ("1130-P", None, None, 1, ours): 33333333333333.35, ("6970", None, None, 1, ours): 33333333333333.35,
+                  ("6970", None, None, 1, released): 33333333333333.36},
+                 {**unnamed, (ours, 1, None, ()): 33333333333333.35})
+    assert await _held_by_fund(session, auth, {}, "1130-P", "6970") == {
+        ("1130-P", None): 33333333333343.35, ("6970", None): 66666666666666.71}
