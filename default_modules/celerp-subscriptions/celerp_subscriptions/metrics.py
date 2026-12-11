@@ -27,7 +27,7 @@ from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.business_time import business_date_of
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.money import doc_rate, round_money, to_stored_float
+from celerp.services.money import doc_rate, money_text, money_total, own_currency, to_decimal
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
@@ -87,10 +87,6 @@ def monthly_factor(state: dict) -> Decimal | None:
     return Decimal(365) / 12 / days
 
 
-def own_currency(state: dict, books: str) -> str:
-    return str(state.get("currency") or books).upper()
-
-
 def agreement_mrr(state: dict, day: date, books: str, currency: str | None) -> Decimal | None:
     """The agreement's MRR on ``day`` in ``currency`` (its own, no conversion), or with no
     ``currency`` in the books' at its stored rate. None when it cannot be converted."""
@@ -101,7 +97,7 @@ def agreement_mrr(state: dict, day: date, books: str, currency: str | None) -> D
     inputs = {f: state[f] for f in HEADER_MONEY_FIELDS if f in state}
     inputs["currency"] = own
     money = document_money(inputs, billing.lines_on(state, day), own, keep_unrated_tax=True)
-    amount = (Decimal(str(money["subtotal"])) - Decimal(str(money["discount_amount"]))) * factor
+    amount = (to_decimal(money["subtotal"]) - to_decimal(money["discount_amount"])) * factor
     if currency is None:
         try:
             rate = doc_rate({**state, "currency": own}, books)
@@ -121,11 +117,10 @@ class _Point:
 
 
 def _ratio(part: Decimal | int, whole: Decimal | int) -> float | None:
-    return round(float(Decimal(part) / Decimal(whole)), 4) if whole else None
-
-
-def _money(value: Decimal, currency: str) -> float:
-    return to_stored_float(round_money(value, currency))
+    if not whole:
+        return None
+    ratio = to_decimal(part) / to_decimal(whole)
+    return round(float(ratio), 4)
 
 
 async def _histories(session: AsyncSession, company_id) -> dict[str, list]:
@@ -194,18 +189,18 @@ def _month(prev: _Point, cur: _Point, cur_code: str) -> dict:
     was, now = prev.mrr, cur.mrr
     kept = was.keys() & now.keys()
     churned = [e for e in was if e not in now]
-    new = sum((now[e] for e in now if e not in was), Decimal(0))
-    expansion = sum((now[e] - was[e] for e in kept if now[e] > was[e]), Decimal(0))
-    contraction = sum((was[e] - now[e] for e in kept if was[e] > now[e]), Decimal(0))
-    lost = sum((was[e] for e in churned), Decimal(0))
-    mrr = sum(now.values(), Decimal(0))
+    new = money_total(now[e] for e in now if e not in was)
+    expansion = money_total(now[e] - was[e] for e in kept if now[e] > was[e])
+    contraction = money_total(was[e] - now[e] for e in kept if was[e] > now[e])
+    lost = money_total(was[e] for e in churned)
+    mrr = money_total(now.values())
     return {
         "month": cur.day.strftime("%Y-%m"), "day": cur.day.isoformat(),
-        "mrr": _money(mrr, cur_code), "arr": _money(mrr * 12, cur_code), "active": len(now),
-        "new_mrr": _money(new, cur_code), "expansion_mrr": _money(expansion, cur_code),
-        "contraction_mrr": _money(contraction, cur_code), "churned_mrr": _money(lost, cur_code),
+        "mrr": money_text(mrr, cur_code), "arr": money_text(mrr * 12, cur_code), "active": len(now),
+        "new_mrr": money_text(new, cur_code), "expansion_mrr": money_text(expansion, cur_code),
+        "contraction_mrr": money_text(contraction, cur_code), "churned_mrr": money_text(lost, cur_code),
         "logo_churn": _ratio(len(churned), len(was)),
-        "revenue_churn": _ratio(lost + contraction, sum(was.values(), Decimal(0))),
+        "revenue_churn": _ratio(lost + contraction, money_total(was.values())),
         "not_converted": sorted(cur.not_converted),
     }
 
@@ -223,7 +218,7 @@ def _cohorts(points: list[_Point], starts: dict[str, date], cur_code: str) -> li
         out.append({
             "month": month, "size": len(members),
             "active": [len(members & p.mrr.keys()) for p in later],
-            "mrr": [_money(sum((p.mrr[e] for e in members & p.mrr.keys()), Decimal(0)), cur_code) for p in later],
+            "mrr": [money_text(money_total(p.mrr[e] for e in members & p.mrr.keys()), cur_code) for p in later],
         })
     return out
 

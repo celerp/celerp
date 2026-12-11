@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from decimal import Decimal
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -30,6 +31,8 @@ from celerp.services.line_measures import splitting_allowed
 from ui.i18n import t
 from celerp.services.lot_origin import DELETED
 from celerp.services.record_quantities import FULFILLABLE_STATUSES
+from celerp.services.money import money_net, money_total, round_basis, to_decimal, to_float
+from celerp.services.units import sum_quantities
 
 # The uniqueness invariant is an OUTBOUND customer-stock rule: a customer-facing
 # invoice or memo must not list the same non-splittable physical lot twice.
@@ -104,7 +107,7 @@ def _drawn_refusal(key: str, line: dict) -> HTTPException:
 
 def _measure(line: dict, key: str):
     value = line.get(key)
-    return None if value is None else float(value)
+    return None if value is None else to_float(value)
 
 
 def _stored_drawn_lines(stored: dict) -> dict[str, dict]:
@@ -903,3 +906,52 @@ async def assert_protected_lines_kept(session, company_id, owner_id: str, stored
     if shipped:
         doc = str(stored.get("doc_number") or stored.get("ref_id") or owner_id)
         raise HTTPException(status_code=409, detail=shipped_elsewhere({doc: shipped}))
+
+
+def received_lot_of(returned: dict) -> str:
+    """The lot a document's receipt brought a returned item's goods into: the lot sent back
+    from, or the lot it was split off when the goods went back from a part split off it."""
+    return returned.get("received_lot_id") or returned["item_id"]
+
+
+def line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]]]:
+    """Lot id -> document line -> (stock quantity, cost) the line's receipts added to the lot,
+    a lot already on hand, and that is still there: what came in, less what went back. A
+    return names its line when it went back by line; one by lot comes off the lot's lines in
+    line order, at each line's own cost per unit."""
+    lines = doc.get("line_items") or []
+    added: dict[str, dict[int | None, tuple[Decimal, Decimal]]] = {}
+    for x in doc.get("received_items") or []:
+        if "lot_quantity_added" in x:
+            by_line = added.setdefault(x["item_id"], {})
+            index = received_line_index(lines, x)
+            qty, cost = by_line.get(index, (Decimal(0), Decimal(0)))
+            by_line[index] = (sum_quantities((qty, x["lot_quantity_added"])), money_total((cost, x["lot_cost_added"])))
+    for x in doc.get("returned_items") or []:
+        if (lot := received_lot_of(x)) in added and "lot_quantity_taken" in x:
+            take_off_lines(added[lot], x["lot_quantity_taken"], x["lot_cost_taken"] or 0, x.get("source_line_index"))
+    return {lot: {index: (to_float(max(Decimal(0), qty)), max(0.0, round_basis(cost, refuse=False)))
+                  for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
+
+
+def take_off_lines(by_line: dict, units, cost, line: int | None) -> dict[int | None, Decimal]:
+    """Take ``units`` costing ``cost`` that went back off what each line added to a lot (line ->
+    (stock quantity, cost)): off the line named, else off the lines in line order, each at its
+    share of the cost. Quantities and costs are read exactly (to_decimal) and kept as Decimals,
+    and the last line taken from takes what the others left of ``cost``, so the parts taken
+    off always sum to it. Returns the units taken off each line: the lines the goods count
+    against, which what they carried leaves stock for too."""
+    counted: dict[int | None, Decimal] = {}
+    order = [line] if line in by_line else sorted(by_line, key=lambda i: (i is None, i or 0))
+    units, cost = to_decimal(units), to_decimal(cost)
+    left, cost_left = units, cost
+    for n, index in enumerate(order):
+        qty, line_cost = (to_decimal(v) for v in by_line[index])
+        take = left if n == len(order) - 1 else min(left, max(Decimal(0), qty))
+        if take <= 0:
+            continue
+        part = cost_left if take == left else cost * take / units
+        by_line[index] = (qty - take, money_net(line_cost, part))
+        counted[index] = take
+        left, cost_left = left - take, money_net(cost_left, part)
+    return counted

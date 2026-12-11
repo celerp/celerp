@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from celerp.events.engine import find_event_by_idempotency
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import amount_due
-from celerp.services.money import books_currency, to_stored_float
+from celerp.services.money import books_currency, to_float, to_stored_float
 
 # key, supplier, line name, quantity, unit price, months back, day of month, account code
 _BILLS = (
@@ -53,7 +53,7 @@ async def seed_demo_assets(session, company_id, user_id) -> None:
         return
     today = business_today(company.settings.get("timezone"))
     for key, supplier, name, quantity, price, months, day, account in _BILLS:
-        line = {"line_id": str(uuid.uuid4()), "name": name, "quantity": quantity, "unit_price": float(price),
+        line = {"line_id": str(uuid.uuid4()), "name": name, "quantity": quantity, "unit_price": to_float(price),
                 "receive_as": "asset"}
         if account:
             line["account_code"] = account

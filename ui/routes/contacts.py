@@ -40,6 +40,7 @@ from celerp.localization.identity import OTHER, default_scheme
 from celerp.localization.subdivision import subdivision_label, subdivision_names
 from ui.components.table import searchable_select
 from celerp.localization.taxcodes import list_fingerprint
+from celerp.services.money import money_total, to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -398,10 +399,8 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
     # when it is unavailable, which reads as the original consigned value.
     if consigned_total is None:
         consignment_docs = [d for d in docs if d.get("doc_type") == "consignment_in"]
-        total_consigned = sum(
-            float(d.get("total") or 0) for d in consignment_docs
-            if d.get("status") not in ("void", "converted")
-        )
+        total_consigned = money_total(
+            d.get("total") for d in consignment_docs if d.get("status") not in ("void", "converted"))
     else:
         total_consigned = consigned_total
 
@@ -425,7 +424,7 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
         _card(t("contacts.total_paid"), _money("paid"), sub_label=t("contacts.paid_year_to_date"),
               href=f"/docs?type=invoice&all_issued=1{contact_filter}{ytd_filter}" if contact_id else ""),
         _card(t("th.outstanding"), _money("outstanding"),
-              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if totals.get("open_credit") else "",
+              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if to_decimal(totals.get("open_credit")) else "",
               href=(f"/docs?type=invoice&awaiting_only=1{contact_filter}&preset=all"
                     if contact_id else "")),
         _card(t("contacts.avg_days_to_pay"), avg_dtp),
@@ -440,19 +439,6 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
                     else (f"/docs?type=consignment_in{contact_filter}" if contact_id else ""))),
         cls="financial-cards",
     )
-
-
-def _compose_address_str(addr: dict) -> str:
-    """Build a single-line address string for display/sync."""
-    parts = [
-        addr.get("line1", ""),
-        addr.get("line2", ""),
-        addr.get("city", ""),
-        addr.get("state", ""),
-        addr.get("postal_code", ""),
-        addr.get("country", ""),
-    ]
-    return ", ".join(p for p in parts if p)
 
 
 def _address_card(cid: str, addr: dict, names: dict[str, str], *, read_only: bool = False) -> FT:
@@ -775,11 +761,13 @@ def _contacts_content(
     sort: str,
     sort_dir: str,
     currency: str | None = None,
+    layout: dict | None = None,
 ) -> FT:
-    """Inner content fragment for contacts list - used by full page and HTMX partial."""
+    """Inner content fragment for contacts list - used by full page and HTMX partial. ``layout``
+    is the signed-in user's saved column setup for this list."""
     schema = _contact_schema(contact_type)
     # All columns are rendered in the DOM so the column manager can toggle them.
-    # show_in_table controls only the *initial* visible set (seeded into localStorage).
+    # show_in_table controls only the visible set until the user saves their own.
     base_url = f"/contacts/{contact_type}s"
     create_url = f"/contacts/create?type={contact_type}"
     extra_params = {"type": contact_type, "q": q, "dir": sort_dir} if q else {"type": contact_type, "dir": sort_dir}
@@ -800,6 +788,7 @@ def _contacts_content(
             schema,
             [{**c, "_row_read_only": True} if c.get("is_self") else c for c in contacts],
             entity_type=f"{contact_type}s",
+            layout=layout,
             sort_key=sort,
             sort_dir=sort_dir,
             sort_url="/contacts/content",
@@ -836,6 +825,7 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
     search_url = f"/contacts/content?type={contact_type}"
     schema = _contact_schema(contact_type)
     et = f"{contact_type}s"
+    layout = (await api.column_layouts(_token(request))).get(et)
 
     _settings = settings or {}
     _role = _get_role(request)
@@ -856,9 +846,9 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
             A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
             A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
         ),
-        Div(column_manager(schema, et), cls="column-manager-row"),
+        Div(column_manager(schema, et, layout=layout), cls="column-manager-row"),
         _contacts_bulk_toolbar(),
-        _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency),
+        _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency, layout),
         Script("""
 (function(){
   var PAGE = JSON.parse(document.currentScript.dataset.cfg);
@@ -1272,7 +1262,8 @@ def setup_routes(app):
         contacts = sorted(contacts, key=lambda c: (0 if (c.get("name") or "").strip() == _placeholder else 1))
         page_query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "type"])
         return search_results(
-            _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency),
+            _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency,
+                              (await api.column_layouts(token)).get(f"{contact_type}s")),
             f"/contacts/{contact_type}s?{page_query}",
         )
 
@@ -2105,13 +2096,15 @@ def setup_routes(app):
         # A withdrawn currency the contact already has may be saved unchanged; the API refuses moving to one.
         if field == "currency" and value and value not in KNOWN_CURRENCY_CODES:
             return P(t("contacts.invalid_currency", code=value), cls="cell-error")
-        data = {field: float(value) if field == "credit_limit" and value
-                else (value or None) if field == "document_language" else value}
         try:
+            data = {field: api.typed_amount(value) if field == "credit_limit" and value
+                    else (value or None) if field == "document_language" else value}
             await api.patch_contact(token, contact_id, data)
         except APIError as e:
             api.raise_if_signed_out(e)
-            refused = e
+            refused = str(e.detail)
+        except ValueError:  # a credit limit typed as text that is no number
+            refused = t("acct.err_not_a_number", where=t("label.credit_limit"), value=value)
         else:
             refused = None
         try:
@@ -2122,7 +2115,7 @@ def setup_routes(app):
         cell = _contact_display_cell(contact_id, field, contact.get(field))
         if refused is not None:
             # The stored value stays in the cell and the reason shows as a toast.
-            return html_response(cell, headers=toast_header(str(refused.detail), "error"))
+            return html_response(cell, headers=toast_header(refused, "error"))
         if field == "name":
             # The page's heading and breadcrumb carry the name too (absent on Company Details).
             name = contact.get("name") or ""
@@ -2461,6 +2454,7 @@ def setup_routes(app):
     # ── CSV import (kept at original URL for backward compat) ─────────────
 
     from ui.routes.csv_import import (
+        finite_float,
         CsvImportSpec, discard_import_csv, resolve_import_csv, _rows_to_csv, stash_import_csv,
         upload_form as _csv_upload_form, validate_cell as _csv_validate_cell,
         stage_tabular_upload, validation_result as _csv_validation_result,
@@ -2476,7 +2470,7 @@ def setup_routes(app):
     _CONTACT_IMPORT_SPEC = CsvImportSpec(
         cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "tax_ids", "credit_limit", "contact_type", "payment_terms"],
         required={"name"},
-        type_map={"credit_limit": float},
+        type_map={"credit_limit": finite_float},
     )
 
     @app.get("/crm/import/contacts")
@@ -2683,6 +2677,7 @@ def setup_routes(app):
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []
+        refused: list[str] = []
         for r in rows:
             name = str(r.get("name", "")).strip()
             if not name:
@@ -2706,7 +2701,10 @@ def setup_routes(app):
             credit_limit_raw = str(r.get("credit_limit", "")).strip()
             if credit_limit_raw:
                 try:
-                    data["credit_limit"] = float(credit_limit_raw)
+                    data["credit_limit"] = api.typed_amount(credit_limit_raw)
+                except APIError as e:  # a figure the books cannot keep as typed: the contact is refused
+                    refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
+                    continue
                 except ValueError:
                     data["credit_limit"] = credit_limit_raw
 
@@ -2727,9 +2725,9 @@ def setup_routes(app):
 
         created = int(result.get("created", 0) or 0)
         skipped = int(result.get("skipped", 0) or 0)
-        errors = list(result.get("errors", []) or [])
+        errors = [*refused, *(result.get("errors", []) or [])]
 
-        await discard_import_csv(token, form, result)
+        await discard_import_csv(token, form, {**result, "errors": errors})
         return _csv_import_result_panel(
             created=created,
             skipped=skipped,

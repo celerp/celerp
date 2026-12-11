@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import ClassVar
+from celerp.services.money import money_total
 
 ZERO = Decimal(0)
 SALES = frozenset({"invoice", "credit_note"})
@@ -36,7 +37,7 @@ class Account:
     name: str
     account_type: str
     control: str | None = None
-    currency: str | None = None                 # a bank account kept in a foreign currency
+    currency: str | None = None                 # the account's currency, as the source's account list states it
     active: bool = True
     # Each account built, or its control changed, anywhere: Book.control rebuilds its index after one.
     edits: ClassVar[int] = 0
@@ -117,7 +118,7 @@ class DocLine:
 
     @property
     def tax(self) -> Decimal:
-        return sum((x.amount for x in self.taxes), ZERO)
+        return money_total(x.amount for x in self.taxes)
 
 
 @dataclass
@@ -150,7 +151,7 @@ class Document:
 
     @property
     def withheld_total(self) -> Decimal:
-        return sum(self.withheld.values(), ZERO)
+        return money_total(self.withheld.values())
 
     @property
     def sales(self) -> bool:
@@ -161,10 +162,13 @@ class Document:
 class GLLine:
     account: str
     amount: Decimal                             # base, debit positive
-    foreign: Decimal | None                     # the same line in the journal's currency, when stated
+    foreign: Decimal | None                     # the same line in `currency`, when stated
     description: str
     tracking: dict[str, str] = field(default_factory=dict)
     contact: str | None = None                  # the line's own contact, where it names one other than its journal's
+    # The currency the source states the line in. A reader whose source states none per line (Sage 50,
+    # whose lines are all in the books' currency) gives the journal's.
+    currency: str = field(kw_only=True)
 
 
 @dataclass
@@ -208,6 +212,9 @@ class Book:
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
     tracking: set[str] = field(default_factory=set)          # tracking category names
+    # Bank account code -> the currency its lines suggest (None: none), for a bank whose currency the
+    # source's account list does not state: a person chooses it (steps.bank_questions).
+    undecided_banks: dict[str, str | None] = field(default_factory=dict)
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
     # stock), as the source states it. An item's figures include those of its holdings.
     stock: dict[str, tuple[Decimal, Decimal | None]] = field(default_factory=dict)
@@ -224,7 +231,8 @@ class Book:
     @property
     def currencies(self) -> tuple[str, ...]:
         found = {self.base, *(d.currency for d in self.documents.values()), *(j.currency for j in self.journals),
-                 *(a.currency for a in self.accounts.values() if a.currency)}
+                 *(a.currency for a in self.accounts.values() if a.currency),
+                 *(c.currency for c in self.contacts.values() if c.currency)}
         return tuple(sorted(found - {""}))
 
     def is_foreign(self, currency: str | None) -> bool:

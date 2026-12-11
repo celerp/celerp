@@ -18,6 +18,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
+from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,15 @@ class APIError(Exception):
         self.detail = detail
         self.data = data
         super().__init__(f"API {status}: {detail}")
+
+
+class TypedNumberRefused(APIError, ValueError):
+    """A typed figure no stored float keeps (typed_amount): money's refusal naming it (an
+    APIError, its words as str) and a ValueError, so a form that refuses a typed figure that is
+    no number answers this one in words too."""
+
+    def __str__(self) -> str:
+        return self.detail
 
 
 class _SharedTransport(httpx.AsyncHTTPTransport):
@@ -414,12 +424,11 @@ def _api_error(status: int, body, text: str) -> APIError:
         extra = {k: v for k, v in body.items() if k != "detail"}
         return APIError(status, refusal_text(detail) or t("error.unexpected_error_body"), data={**extra, **detail})
     if isinstance(detail, list):
-        # A request validation error: name the rejected fields in a sentence and
-        # carry the original list on data.
-        fields = ", ".join(dict.fromkeys(
-            str(e["loc"][-1]) for e in detail if isinstance(e, dict) and e.get("loc")))
-        return APIError(status, t("error.invalid_input_fields", fields=fields) if fields
-                        else t("error.invalid_input"), data=body)
+        # A request validation error: one sentence (validation_refusal), the original
+        # list carried on data.
+        from celerp.error_body import validation_refusal
+
+        return APIError(status, refusal_text(validation_refusal(detail)), data=body)
     if isinstance(detail, str):
         detail = refusal_text(detail)
     return APIError(status, detail, data=body if set(body) - {"detail"} else None)
@@ -441,12 +450,25 @@ def error_code(e: APIError) -> str:
     return ""
 
 
+def connect_refused(e: APIError) -> bool:
+    """Whether ``e`` is the Connect session gate's 401 (celerp.session_gate): this install
+    is not connected to the AI service, which the page says; the sign-in still holds."""
+    from celerp.session_gate import CONNECT_REFUSALS
+
+    return e.status == 401 and isinstance(e.data, dict) and e.data.get("message_key") in CONNECT_REFUSALS
+
+
+def signed_out(e: APIError) -> bool:
+    """Whether ``e`` is an ended sign-in: a 401 other than the Connect session gate's."""
+    return e.status == 401 and not connect_refused(e)
+
+
 def raise_if_signed_out(e: APIError) -> None:
-    """Raise ``e`` again when it is an ended session (401), so the app's handler clears the
-    session cookies and sends the browser to the sign-in page. Not part of error_message:
+    """Raise ``e`` again when it is an ended sign-in (signed_out), so the app's handler clears
+    the session cookies and sends the browser to the sign-in page. Not part of error_message:
     the API also answers 401 for a wrong password on a confirmation prompt, which the
     routes asking for one show as text."""
-    if e.status == 401:
+    if signed_out(e):
         raise e
 
 
@@ -466,6 +488,46 @@ def error_text(r: httpx.Response, fallback: str) -> str:
     except ValueError:
         return fallback
     return refusal_text(body.get("detail") if isinstance(body, dict) else None) or fallback
+
+
+def typed_amount(text) -> float:
+    """An amount typed in a form, read through money's one reader (money.money_number) and kept
+    as typed (money.typed_float): a figure no float keeps exactly raises money's refusal naming it
+    (TypedNumberRefused, an APIError and a ValueError); text that is no money number ("12_50",
+    "nan", "1e3", "12,50") raises ValueError, as the form's own not-a-number refusal answers it. A
+    number already parsed (a JSON body's value, a default 0) is read from its text."""
+    from fastapi import HTTPException
+
+    from celerp.services.money import money_number, typed_float
+
+    number = money_number(text) if isinstance(text, str) else str(text)
+    if number is None:
+        raise ValueError(f"not a money number: {text!r}")
+    try:
+        return typed_float(number)
+    except HTTPException as refusal:
+        error = _api_error(refusal.status_code, {"detail": refusal.detail}, "")
+        raise TypedNumberRefused(error.status, error.detail, error.data) from None
+
+
+def typed_refusal(error: Exception, not_a_number: str) -> str:
+    """The words a form answers a typed figure it refused with: money's own bounded refusal for a
+    figure no float keeps (TypedNumberRefused, from typed_amount), else the form's own
+    ``not_a_number`` words for text that is no number."""
+    return str(error) if isinstance(error, TypedNumberRefused) else not_a_number
+
+
+def typed_count(text) -> int:
+    """A count of whole things typed in a form (a unit's decimal places, a schedule's days, a port),
+    read as the API reads one (schemas.numbers.WholeCount: money's one reader, then whole and not
+    below zero): text that is no number ("12_50", a full-width digit, "abc"), a figure that is not
+    whole (2.5) or one below zero raises ValueError (pydantic's ValidationError is one), as the
+    form's own refusal answers it; never read as another count."""
+    from pydantic import TypeAdapter
+
+    from celerp.schemas.numbers import WholeCount
+
+    return TypeAdapter(WholeCount).validate_python(text.strip() if isinstance(text, str) else text)
 
 
 def _raise(r: httpx.Response) -> httpx.Response:
@@ -708,8 +770,11 @@ import copy as _copy  # noqa: E402
 _REFRESH_GRACE_SECONDS = 0.5
 
 
-def _refresh_key(refresh_token: str) -> bytes:
-    return hashlib.sha256(refresh_token.encode()).digest()
+def _token_key(token: str) -> bytes:
+    """The cache key of a token: SHA-256 of the whole token, never a decoded claim.
+    The UI does not verify JWT signatures locally, so keying on a claim would let a
+    forged token collide with an authorized entry; a different token is a different key."""
+    return hashlib.sha256(token.encode()).digest()
 
 
 async def _refresh_upstream(refresh_token: str) -> tuple[str, str]:
@@ -900,7 +965,7 @@ async def refresh_access_token(refresh_token: str) -> tuple[str, str]:
     # every caller of this single refresh seam.
     if not isinstance(refresh_token, str) or not refresh_token.strip():
         raise APIError(401, "Invalid refresh token")
-    key = _refresh_key(refresh_token)
+    key = _token_key(refresh_token)
     return await _refresh_coordinator.run(key, lambda: _refresh_upstream(refresh_token))
 
 
@@ -1323,9 +1388,21 @@ async def get_column_prefs(token: str) -> dict:
         return _raise(await c.get("/companies/me/column-prefs")).json()
 
 
-async def patch_column_prefs(token: str, prefs: dict[str, list[str]]) -> dict:
+async def column_layouts(token: str) -> dict:
+    """The signed-in user's saved column setup for a page to render with: when it cannot be read,
+    each table opens with its default columns (an ended session still raises)."""
+    try:
+        return await get_column_prefs(token)
+    except APIError as e:
+        if e.status == 401:
+            raise
+        return {}
+
+
+async def patch_column_prefs(token: str, prefs: dict[str, dict | None], *, keep_saved: bool = False) -> dict:
     async with _api_client(token) as c:
-        result = _raise(await c.patch("/companies/me/column-prefs", json={"prefs": prefs})).json()
+        result = _raise(await c.patch("/companies/me/column-prefs",
+                                      json={"prefs": prefs, "keep_saved": keep_saved})).json()
     _invalidate_inventory_metadata()
     return result
 
@@ -1660,14 +1737,6 @@ class InventoryMetadata(NamedTuple):
     units: list[dict]
 
 
-def _metadata_key(token: str) -> bytes:
-    # SHA-256 of the whole validated access token, never a decoded company_id:
-    # the UI does not verify JWT signatures locally, so keying on a claim would
-    # let a forged token collide with an authorized entry. A different token is
-    # a different key even when it claims the same company.
-    return hashlib.sha256(token.encode()).digest()
-
-
 _metadata_coordinator = _SingleFlightCoordinator(
     grace_seconds=lambda: _METADATA_TTL_SECONDS,
     track_tasks=True,
@@ -1725,7 +1794,7 @@ async def get_inventory_metadata(token: str) -> InventoryMetadata:
     Failures are never cached. Every returned snapshot is a defensive deep copy
     so a caller mutating what it reads cannot corrupt the stored entry.
     """
-    key = _metadata_key(token)
+    key = _token_key(token)
     return await _metadata_coordinator.run(key, lambda: _fetch_inventory_metadata(token))
 
 
@@ -1864,12 +1933,12 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
     def _coerce(k, v):
         if k == "pieces" and v is not None:
             try:
-                return int(float(v))
+                return int(to_float(v))
             except (ValueError, TypeError):
                 pass
         if _NUMERIC(k) and v is not None:
             try:
-                return float(v)
+                return to_float(v)
             except (ValueError, TypeError):
                 pass
         return v
@@ -2185,10 +2254,10 @@ async def reserve_lines(token: str, entity_id: str, *, line_ids: list[str] | Non
 
 
 async def receive_return(token: str, entity_id: str, items: list[dict], notes: str | None = None,
-                         idempotency_key: str | None = None) -> dict:
+                         idempotency_key: str | None = None, extra: bool = False) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/docs/{entity_id}/receive-return", json={
-            "items": items, "notes": notes, "idempotency_key": idempotency_key,
+            "items": items, "notes": notes, "idempotency_key": idempotency_key, "extra": extra,
         })).json()
 
 
@@ -2515,11 +2584,6 @@ async def list_subscriptions(token: str, params: dict | None = None) -> dict:
         return _raise(await c.get("/subscriptions", params=params or {})).json()
 
 
-async def get_subscription(token: str, entity_id: str) -> dict:
-    async with _api_client(token) as c:
-        return _raise(await c.get(f"/docs/{entity_id}")).json()
-
-
 async def list_ledger(token: str, params: dict | None = None) -> dict:
     """A page of the events History shows, by the /ledger filters ``params``."""
     p = {"resolve": "true", **(params or {}), "history": "true"}
@@ -2538,11 +2602,6 @@ async def entity_history(token: str, entity_id: str, query: dict, *, limit: int,
                                      **cursor, **query}),
             c.get("/ledger/facets", params={"entity_id": entity_id}))
     return _raise(page).json(), _raise(facets).json()
-
-
-async def create_subscription(token: str, data: dict) -> dict:
-    async with _api_client(token) as c:
-        return _raise(await c.post("/docs", json=data)).json()
 
 
 SUBSCRIPTION_ACTIONS = ("activate", "generate-due", "bill-early", "pause", "resume", "cancel")

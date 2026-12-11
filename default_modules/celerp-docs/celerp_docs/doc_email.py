@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import html
 
-from celerp.services.money import currency_dp
+from celerp.services.money import money_display
 from ui.i18n import t
 
 # Brand green, matching the app's primary action colour.
@@ -25,8 +25,8 @@ def _esc(s) -> str:
 def fmt_amount(total, currency: str) -> str:
     """Amount at the currency's own precision: 'USD 486.00', 'JPY 1,200'."""
     try:
-        return f"{currency} {float(total):,.{currency_dp(currency)}f}"
-    except (TypeError, ValueError):
+        return f"{currency} {money_display(total, currency)}"
+    except ArithmeticError:
         return f"{currency} {total}"
 
 
@@ -56,11 +56,7 @@ def compose_doc_email(
     "Amount due" line is added when it differs from the total.
     """
     amount = fmt_amount(total, currency)
-    try:
-        _due = float(amount_due) if amount_due is not None else float(total or 0)
-    except (TypeError, ValueError):
-        _due = 0.0
-    due = fmt_amount(_due, currency)
+    due = fmt_amount(total if amount_due is None else amount_due, currency)
     show_due_line = pay_url and due != amount
     intro = (message or "").strip() or t("documents.email_body", lang=lang, type=doc_type_label, number=doc_number)
     amount_label, due_label = t("label.amount", lang=lang), t("documents.email_amount_due", lang=lang)

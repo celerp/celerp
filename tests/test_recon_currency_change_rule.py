@@ -89,7 +89,7 @@ async def test_a_correction_held_by_a_completed_reconciliation_names_reopen_and_
     assert r.status_code == 409 and refusal_text(r.json()["detail"]) == t("acct.err_bank_currency_reconciled", currency="THB"), r.text
     assert (await client.post(f"/accounting/reconciliation/{sid}/reopen", headers=h)).status_code == 200
     r = await client.patch(f"/accounting/bank-accounts/{b['id']}", json={"currency": "USD"}, headers=h)
-    assert r.status_code == 200 and r.json()["balance"] == 50.0, r.text
+    assert r.status_code == 200 and r.json()["balance"] == "50.00", r.text
     await complete(client, h, sid)
 
 

@@ -4,7 +4,7 @@
 """Tax codes for companies from before them
 
 Revision ID: t8k3m5p7q9r2
-Revises: c4d1e7a2f9b3
+Revises: e5c2b8d1f4a7
 Create Date: 2026-11-27
 
 Every company's tax lists gain ids, rate versions and a category; a negative purchase rate
@@ -24,7 +24,7 @@ from celerp.localization.upgrade import codes_downgrade_refusal, upgrade_connect
 from celerp.migrations._locks import lock_tables
 
 revision = "t8k3m5p7q9r2"
-down_revision = "c4d1e7a2f9b3"
+down_revision = "e5c2b8d1f4a7"
 branch_labels = None
 depends_on = None
 

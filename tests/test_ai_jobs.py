@@ -446,6 +446,24 @@ async def test_a_file_that_keeps_raising_ends_retryable_and_the_other_files_fini
     assert (job["status"], job["retry_failed"]["count"]) == ("completed", 1)
 
 
+async def test_a_read_cut_at_the_length_limit_ends_retryable_not_done(client, owner, cloud):
+    """A file's read that stopped at the length limit is incomplete, even when the part that came
+    back holds one whole JSON object: the file ends failed with the reason and can be retried."""
+    token, company_id, user_id = owner
+    conv = await _conversation(client, token)
+    [file_id] = _files(company_id, user_id, 1)
+    cloud.script = lambda identity, body: answer('{"kind": "receipt", "total": "12.00"}')
+    cloud.finish_reason = "length"
+    r = await client.post(f"/ai/conversations/{conv}/query", headers=AUTH(token), json={
+        "query": "Read", "file_ids": [file_id], "document_mode": "receipts", "operation_id": str(uuid.uuid4())})
+    job = await _finished(client, token, uuid.UUID(r.json()["job_id"]))
+
+    read = _by_file(job)[file_id]
+    assert read["status"] == "error"
+    assert read["error"] == "This reply reached the length limit and was cut off."
+    assert job["retry_failed"]["count"] == 1
+
+
 async def test_a_runner_that_raises_is_started_again_and_finishes_without_resending_a_file(
         client, owner, cloud, monkeypatch):
     monkeypatch.setattr(jobs, "STEP_RETRY_DELAY_S", 0.01)
@@ -605,6 +623,15 @@ async def _question(client, token, conv, qid) -> dict:
     return r.json()
 
 
+async def _promoted(client, token, conv, qid, timeout: float = 10.0) -> dict:
+    """The question's state once it is promoted (P counts from its first slot, so the wait is open-ended)."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not (state := await _question(client, token, conv, qid))["promoted"]:
+        assert asyncio.get_running_loop().time() < deadline, state
+        await asyncio.sleep(0.05)
+    return state
+
+
 async def test_a_question_past_p_is_promoted_notified_and_resumes_from_its_journal(
         client, owner, cloud, session, monkeypatch):
     """Promoted at P after its first model step took the gate; killed during its second
@@ -627,9 +654,8 @@ async def test_a_question_past_p_is_promoted_notified_and_resumes_from_its_journ
     r = await _ask(client, token, conv, qid)
     assert r.status_code == 202, r.text
     await until(lambda: second in cloud.arrived)
-    await asyncio.sleep(0.3)
-    state = await _question(client, token, conv, qid)
-    assert (state["state"], state["promoted"]) == ("running", True)
+    state = await _promoted(client, token, conv, qid)
+    assert state["state"] == "running"
     assert state["notice"] == ("This is taking longer than usual. It keeps working in the background, "
                                "and you'll get a notification when it's done.")
 
@@ -670,8 +696,7 @@ async def test_a_background_question_resumed_after_a_restart_answers_in_its_aske
                           json={"query": "How do I add a supplier?", "operation_id": str(qid)})
     assert r.status_code == 202, r.text
     await until(lambda: second in cloud.arrived)
-    await asyncio.sleep(0.3)
-    assert (await _question(client, token, conv, qid))["promoted"] is True
+    await _promoted(client, token, conv, qid)
 
     set_lang("en")
     await _kill_and_restart()
@@ -824,6 +849,7 @@ async def test_with_one_slot_a_question_goes_ahead_of_every_queued_file_and_says
     qconv = await _conversation(client, token)
     qid = uuid.uuid4()
     assert (await _ask(client, token, qconv, qid)).status_code == 202
+    await until(lambda: jobs.waiting_for(qid) == "documents")
     await asyncio.sleep(0.4)                # longer than P, all of it at the gate
     state = await _question(client, token, qconv, qid)
     assert (state["state"], state["waiting"], state["promoted"]) == ("running", "documents", False)
@@ -845,7 +871,7 @@ async def test_a_waiting_question_names_another_question(client, owner, cloud, m
     await until(lambda: str(a) in cloud.arrived)
     conv = await _conversation(client, token)
     await _ask(client, token, conv, b)
-    await asyncio.sleep(0.05)
+    await until(lambda: jobs.waiting_for(b) == "questions")
     state = await _question(client, token, conv, b)
     assert (state["waiting"], state["notice"]) == ("questions", "Waiting for another AI question to finish")
     cloud.release(str(a))

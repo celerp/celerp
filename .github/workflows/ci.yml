@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58]
 
     services:
       postgres:
@@ -64,7 +64,7 @@ jobs:
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run tests (shard ${{ matrix.group }}/52)
+      - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         env:
           ALLOW_INSECURE_JWT: "true"
           CELERP_LOCK_RANK_DIR: lockgraph
@@ -79,7 +79,7 @@ jobs:
         # The split balances measured time from tests/.test_durations (refresh it with
         # --store-durations when a test is added or a shard nears the cap). The same
         # shard runs up to 1.6 times slower on a slow runner, and collection takes
-        # up to 160s there, so share * 1.6 + 160 stays within the timeout below
+        # up to 155s, so share * 1.6 + 155 stays within the timeout below
         # (tests/test_ci_shard_split.py reads that timeout, holds the split to it and the
         # file to the tests this job and the browser job run). The file sits under tests/ so the
         # repo-wide name checks, which skip tests/, never read its test ids. A test missing
@@ -88,7 +88,7 @@ jobs:
         run: >
           timeout 630 pytest tests/ default_modules/*/tests/ -n auto -q --tb=short --no-cov
           -m "not browser and not embedded_pg and not process and not integration and not real_packs"
-          --splits 52 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 58 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
@@ -194,7 +194,7 @@ jobs:
           CELERP_TEST_DATABASE_URL: postgresql+asyncpg://celerp:celerp@localhost:5432/celerp_test
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
         run: >
-          timeout 600 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
+          timeout 900 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
 
@@ -299,7 +299,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     services:
       postgres:
@@ -333,10 +333,15 @@ jobs:
       - name: Install Chromium for Playwright
         run: python -m playwright install --with-deps chromium
 
+      # The fonts the help pictures are taken with (pinned in tests/test_browser/test_help_capture.py),
+      # so the read-only freshness check renders each screen as its committed picture was.
+      - name: Install the help capture fonts
+        run: sudo apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-freefont-ttf fonts-noto-color-emoji
+
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run browser tests (shard ${{ matrix.group }}/7)
+      - name: Run browser tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         env:
           ALLOW_INSECURE_JWT: "true"
           # Each xdist worker gets its own database AND its own server ports (see
@@ -345,11 +350,12 @@ jobs:
           # The servers run in the test process, so the write observer sees every request.
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
         # Clear the default `-m 'not browser'` addopts, select browser tests, and shard them across
-        # 7 runners with pytest-split. Each runner runs its group SERIALLY (no -n): a browser test
+        # 9 runners with pytest-split. Each runner runs its group SERIALLY (no -n): a browser test
         # is CPU-heavy (Chromium + an API + a UI server), so intra-runner parallelism on a 2-vCPU
         # box causes contention timeouts. The thread-based timeout is required for Playwright tests.
-        # Browser startup and first-run migration journeys vary with runner load: share * 1.6 + 80
-        # stays within the 1100 second cap, inside the 22 minute job limit.
+        # Browser startup and first-run migration journeys vary with runner load, and each shard
+        # fills the help capture company once: share * 1.6 + 80 + 210 stays within the 1100 second
+        # cap, inside the 22 minute job limit.
         # As in the unit job, the split balances measured time from tests/.test_durations: a
         # first-run test boots a new install, so one costs as much as fifty others, and a split
         # by count alone put them all on one shard. Refresh the browser entries with
@@ -358,7 +364,7 @@ jobs:
         run: >
           timeout 1100 pytest tests/test_browser -m browser -o addopts=""
           --timeout=120 --timeout-method=thread --no-cov --tb=short -p no:cacheprovider
-          --splits 7 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 9 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
 
       - name: Upload the write observer's census
@@ -561,6 +567,34 @@ jobs:
       - name: No country branch in core
         run: python scripts/check_core_has_no_country_branch.py
 
+  # One job, one function: no copy and no second implementation of a job beyond
+  # tests/wet_baseline.json, and nothing the change writes or edits adds one; a baselined
+  # copy is deleted or made to call the function kept, never patched (scripts/wet_guard.py).
+  wet:
+    name: No new WET code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request: the merge commit and the main it merges into. A push: the whole
+          # history, so every commit the push lands is judged, not only the last.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The whole source against the baseline
+        run: python scripts/wet_guard.py --check
+      - name: What the change writes, against main
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=HEAD^1
+          if [ "${{ github.event_name }}" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          python scripts/wet_guard.py --diff "$base"
+
   # The Intel macOS desktop build installs into an x86_64 bundled Python, where a
   # package with no x86_64 wheel fails. Runs on every PR so Test gates on it.
   mac-intel-deps:
@@ -686,7 +720,7 @@ jobs:
 
   test:
     name: Test
-    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, country-packs, mac-intel-deps, update-changes, update-e2e, l10n-golden]
+    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, country-packs, wet, mac-intel-deps, update-changes, update-e2e, l10n-golden]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -744,6 +778,10 @@ jobs:
             echo "A country with installs has no locked pack, or core branches on a country (result: ${{ needs.country-packs.result }})"
             exit 1
           fi
+          if [ "${{ needs.wet.result }}" != "success" ]; then
+            echo "WET code beyond the baseline, or the guard could not run (result: ${{ needs.wet.result }})"
+            exit 1
+          fi
           if [ "${{ needs.mac-intel-deps.result }}" != "success" ] && [ "${{ needs.mac-intel-deps.result }}" != "skipped" ]; then
             echo "Intel macOS bundled Python could not install constraints.txt (result: ${{ needs.mac-intel-deps.result }})"
             exit 1
@@ -756,4 +794,4 @@ jobs:
             echo "Self-update end to end failed (result: ${{ needs.update-e2e.result }})"
             exit 1
           fi
-          echo "All unit, census, process, browser, embedded, electron, lockfile, constraints, and self-update checks passed."
+          echo "All unit, census, process, browser, embedded, electron, lockfile, constraints, translation, WET, and self-update checks passed."

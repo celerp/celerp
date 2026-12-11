@@ -47,7 +47,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Context, Decimal
+from decimal import Context
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -64,6 +64,7 @@ from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_
 from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
+from celerp.services.money import to_decimal
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, Location, User
 from celerp.modules.importer import TABLE_NAME, InstalledModules, installed_modules
@@ -538,7 +539,7 @@ def _dump_rows(rows: list[dict]) -> str:
 
 def _number(spelled: str) -> str:
     """A number by its exact value, whatever its spelling: 0.00, 0.0 and 0 are one value."""
-    value = Decimal(spelled)
+    value = to_decimal(spelled)
     if not value:
         return "\x000"
     return "\x00" + str(value.normalize(Context(prec=max(len(value.as_tuple().digits), 1))))
@@ -885,10 +886,10 @@ class BackupFile:
 
     def summary(self) -> dict:
         m = self.manifest
-        tables = {t: meta["rows"] for t, meta in m["tables"].items()}
+        row_counts = {t: meta["rows"] for t, meta in m["tables"].items()}
         return {
             "backup_id": m["backup_id"], "company_name": m["company"]["name"], "created_at": m["created_at"],
-            "records": sum(tables.values()), "tables": tables, "attachments": len(m["attachments"]),
+            "records": sum(row_counts.values()), "tables": row_counts, "attachments": len(m["attachments"]),
             "provenance": m.get("provenance"),
         }
 
@@ -1790,13 +1791,14 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
     produces exactly the records the backup holds. The replay itself is undone, so the
     restored records keep their own times and versions. A backup whose records were built
     by older projection rules (``rebuild``) keeps the replay instead, as an upgraded
-    database does (run_upgrade_guard)."""
+    database does (run_upgrade_guard), each record keeping the amounts its journal was
+    booked from (ProjectionEngine.rebuild keep_booked)."""
     from celerp.projections.engine import ProjectionEngine
     restored = await _projection_states(session, company_id)
     # Taken outside the savepoint, so the replay's rollback keeps the lock.
     await lock_company(session, company_id)
     if rebuild:
-        await ProjectionEngine.rebuild(session, company_id)
+        await ProjectionEngine.rebuild(session, company_id, keep_booked=True)
         await session.flush()
         return
     savepoint = await session.begin_nested()

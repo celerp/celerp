@@ -594,6 +594,10 @@ def _number_routes() -> dict[tuple[str, str], tuple[str, ...]]:
 
 
 _NUMBER_ROUTES = _number_routes()
+# A record's doc_number mirrors its ref_id: creation and renumber write both, so an edit that
+# names doc_number is refused (lifecycle-owned, as at creation and import) and the number it sent
+# is never stored; its ref_id goes through the edit as any number does.
+_CLOSED = {(door, "doc_number"): "err_fields_not_patchable" for door in ("patch doc", "patch list")}
 # A record an earlier version saved under its key as sent, through the event the import wrote.
 _EARLIER = "written before numbers were trimmed"
 
@@ -665,6 +669,10 @@ async def test_a_number_in_a_hostile_spelling_is_one_number_through_every_door(c
         key = sent if field == "key without colon" else f"{kind}:{sent}" if field == "key" else None
         eid, refused = await _give(client, h, contacts, door, None if key else sent, target=target, key=key,
                                    field="ref_id" if key else field)
+        if (door, field) in _CLOSED:
+            assert refused == _CLOSED[door, field], refused
+            assert (await client.get(f"/{kind}s/{eid}", headers=h)).json().get(field) != strip_number(sent)
+            return
         assert refused is None, refused
         if key:  # stored under the key with its number stripped
             assert (await client.get(f"/{kind}s/{strip_key(key)}", headers=h)).status_code == 200

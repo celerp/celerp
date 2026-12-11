@@ -47,6 +47,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from celerp.services.money import holding, money_total
 
 from celerp.services.doc_balance import amount_due
 
@@ -114,11 +115,10 @@ def _spent_elsewhere(note: dict, invoice_id: str) -> Decimal:
     applications to other invoices."""
     from celerp.services.money import to_decimal
 
-    return sum((to_decimal(p.get("amount") or 0) for p in note.get("payments") or []
+    return money_total(p.get("amount") or 0 for p in note.get("payments") or []
                 if p.get("status", "active") == "active"
                 and (p.get("method") == "refund"
-                     or (p.get("method") == "applied" and p.get("target_doc_id") != invoice_id))),
-               Decimal(0))
+                     or (p.get("method") == "applied" and p.get("target_doc_id") != invoice_id)))
 
 
 async def _mark_invoice(session, company_id, invoice_id: str, inv: dict, cn_id: str, *, effect: str,
@@ -204,7 +204,7 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
     while its invoice is in draft) with the notice lines it adds, or None when it was
     left as it is."""
     from celerp.models.projections import Projection
-    from celerp.services.money import round_money, to_decimal
+    from celerp.services.money import round_money, to_decimal, to_stored_float
     from celerp_docs.routes import emit_credit_settlement, legacy_credit_reduction
 
     invoice = await session.get(Projection, {"company_id": company_id, "entity_id": invoice_id}, populate_existing=True)
@@ -224,15 +224,12 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
         return "pending", []
     currency = str(inv.get("currency") or "USD").upper()
 
-    def money(state, key):
-        return round_money(to_decimal(state.get(key) or 0), currency)
-
     reduction = legacy_credit_reduction(effect, inv)
     issued = note.get("status") in _ISSUED
     if inv.get("status") == "void" or not issued:
         await _mark_invoice(session, company_id, invoice_id, inv, cn_id, effect="restored", settled=Decimal(0),
                             credit_amount=reduction, currency=currency)
-        if inv.get("status") == "void" and issued and not money(note, "amount_paid"):
+        if inv.get("status") == "void" and issued and not round_money(note.get("amount_paid") or 0, currency):
             await _void_with_invoice(session, company_id, cn_id, note)
             log.info("Earlier %s voided: its invoice is void", label)
             return "restored", [("voided", number)]
@@ -243,23 +240,23 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
 
             await _post(session, company_id, cn_id, note, inv, label)
             await close_credit_on_void_invoice(session, company_id, None, cn_id)
-            log.warning("Earlier %s paid out %s before its invoice was voided", label, money(note, "amount_paid"))
+            log.warning("Earlier %s paid out %s before its invoice was voided", label, round_money(note.get("amount_paid") or 0, currency))
             return "settled", [("settled", number)]
         log.info("Earlier %s is %s: gave the invoice back the %s it reduced", label,
                  note.get("status") or "deleted", reduction)
         return "restored", [("restored", number)]
 
-    room = max(Decimal(0), round_money(amount_due(inv), currency) - money(inv, "amount_paid") - money(inv, "credited"))
-    left = money(note, "amount_outstanding")
+    room = max(Decimal(0), round_money(amount_due(inv), currency) - round_money(inv.get("amount_paid") or 0, currency) - round_money(inv.get("credited") or 0, currency))
+    left = round_money(note.get("amount_outstanding") or 0, currency)
     settled = min(left, room, reduction)
     await _mark_invoice(session, company_id, invoice_id, inv, cn_id, effect="reduced", settled=settled,
                         credit_amount=settled, currency=currency)
     if settled:
         await emit_credit_settlement(
             session, company_id, None, cn_id, note, outstanding=left - settled,
-            credited=money(note, "credited") + settled, idempotency_key=f"credit-note-backfill:{cn_id}:credit-note",
+            credited=round_money(note.get("credited") or 0, currency) + settled, idempotency_key=f"credit-note-backfill:{cn_id}:credit-note",
             metadata={"source_credit_note": cn_id, "credit_note_effect": "reduced",
-                      "credit_amount": float(settled), SOURCE: True})
+                      "credit_amount": to_stored_float(settled), SOURCE: True})
     await _post(session, company_id, cn_id, note, inv, label)
     lines: list = [("settled", number)]
     unsettled = reduction - settled
@@ -276,11 +273,13 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
     return "settled", lines
 
 
+@holding
 async def settle_legacy_credit_notes(session: AsyncSession, company_id=None, invoice_id: str | None = None) -> dict:
     """Settle every credit note an earlier release issued (one company's, or all, or the
     ones on one invoice, as its finalize does). Caller owns the transaction. A credit
     note that cannot be settled is logged and left; one whose invoice is in draft is
-    pending until the invoice is issued again."""
+    pending until the invoice is issued again. It works from the notes and invoices the
+    books hold (holding), so an amount an older release stored past today's ceiling settles."""
     from celerp.notifications.service import notify_once
     from celerp.services.migrations import is_company_migration_staged
 

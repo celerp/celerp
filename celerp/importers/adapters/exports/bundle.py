@@ -37,7 +37,7 @@ from celerp.importers.schema import (
     CoverageClass,
 )
 from celerp.importers.tax_types import tax_fields
-from celerp.services.money import checked_exchange_rate
+from celerp.services.money import implied_rate
 from ui.i18n import t
 
 # Journal parts of the ledger, and the source id suffix each part's journal carries.
@@ -152,16 +152,18 @@ def _transfers(ledger: Ledger, src: Source) -> list[CIFBankTransfer]:
 
 def _lines(postings: list[Posting], currency=lambda p: None) -> list[CIFJournalLine]:
     """Base currency lines; `currency` names a posting's foreign currency when it was booked
-    in one, so the foreign amount and the rate it implies travel with the line."""
+    in one, so the foreign amount and the rate it implies travel with the line, when the posting
+    states its amount in that currency. A foreign amount whose books' amount is zero implies no
+    rate: its line carries none, and the journal boundary refuses it by name."""
     out = []
     for p in postings:
-        if not p.amount:
-            continue
         foreign = currency(p)
         native = {}
-        if foreign and p.native:
+        if foreign and p.currency == foreign and p.native:
             native = {"fx_debit": max(p.native, ZERO) or None, "fx_credit": max(-p.native, ZERO) or None,
-                      "fx_currency": foreign, "fx_rate": checked_exchange_rate(abs(p.amount / p.native))}
+                      "fx_currency": foreign, "fx_rate": implied_rate(p.amount, p.native) if p.amount else None}
+        elif not p.amount:
+            continue
         out.append(CIFJournalLine(account_external_id=p.account, debit=max(p.amount, ZERO),
                                   credit=max(-p.amount, ZERO), description=p.description,
                                   contact_external_id=p.contact, **native))
@@ -171,12 +173,9 @@ def _lines(postings: list[Posting], currency=lambda p: None) -> list[CIFJournalL
 def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
     book = ledger.book
     out = []
-    if ledger.opening:
-        def held(p: Posting) -> str | None:
-            currency = book.accounts[p.account].currency
-            return currency if book.is_foreign(currency) else None
+    if lines := _lines(ledger.opening, _held(book)):
         out.append(CIFJournalEntry(**src("Opening balances", ledger.opening_key), entry_date=ledger.cutover,
-                                   narration=OPENING_NARRATION, currency=book.base, lines=_lines(ledger.opening, held)))
+                                   narration=OPENING_NARRATION, currency=book.base, lines=lines))
     groups: dict[tuple[str, str], list[Posting]] = defaultdict(list)
     for p in ledger.imported_postings():
         if p.part in JOURNAL_PARTS:
@@ -184,15 +183,15 @@ def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
     for (record, part), postings in groups.items():
         journal = ledger.journals.get(record)
         if part == "journal":
-            foreign = journal.currency if book.is_foreign(journal.currency) else None
-            lines = _lines(postings, lambda p: foreign)
+            lines = _lines(postings, lambda p: p.currency if book.is_foreign(p.currency) else None)
             source_type, ref = journal.source, journal.reference
             narration = next((ln.description for ln in journal.lines if ln.description), None) or journal.reference
         else:
-            lines = _lines(postings)
-            source_type, ref = _fallback_type(ledger, record), None
+            source_type, kept = _fallback_record(ledger, record)
+            lines = _lines(postings, _held(book, kept))
+            ref = None
             narration = FALLBACK_NARRATION
-        if len(lines) < 2:
+        if not lines:
             continue
         out.append(CIFJournalEntry(**src(source_type, record + JOURNAL_PARTS[part], ref), entry_date=postings[0].date,
                                    narration=narration or None, currency=book.base, fallback=part == "fallback",
@@ -200,11 +199,22 @@ def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
     return out
 
 
-def _fallback_type(ledger: Ledger, record: str) -> str:
-    """The source type of the record a fallback journal belongs to."""
+def _held(book: Book, record_currency: str | None = None):
+    """A posting's foreign currency: that of the account it is on, when the account is kept in a
+    foreign currency (and, for a record's lines, in the record's own)."""
+    def held(p: Posting) -> str | None:
+        currency = book.accounts[p.account].currency
+        return currency if book.is_foreign(currency) and record_currency in (None, currency) else None
+    return held
+
+
+def _fallback_record(ledger: Ledger, record: str) -> tuple[str, str]:
+    """The source type and currency of the record a fallback journal belongs to."""
     if record in ledger.settlements:
-        return ledger.settlements[record].source
-    return ledger.book.documents[record].source_type
+        s = ledger.settlements[record]
+        return s.source, s.currency
+    doc = ledger.book.documents[record]
+    return doc.source_type, doc.currency
 
 
 def _currencies(book: Book, src: Source) -> list[CIFCurrency]:
@@ -247,7 +257,7 @@ def coverage(ledger: Ledger, skipped: dict[str, CoverageClass],
     mapped.update(j.source for j in ledger.journals.values())
     mapped.update(s.source for s in ledger.settlements.values())
     mapped.update("Bank Transfer" for _ in ledger.transfers)
-    fallbacks = Counter(_fallback_type(ledger, record)
+    fallbacks = Counter(_fallback_record(ledger, record)[0]
                         for record in {p.record for p in ledger.postings if p.part == "fallback"})
     rows = [CIFCoverageEntry(source_type=label, count=count, coverage_class=CoverageClass.MAPPED)
             for label, count in mapped.items() if count]

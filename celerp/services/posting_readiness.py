@@ -53,6 +53,7 @@ from celerp.services.account_roles import (
     target_problems,
     with_role,
 )
+from celerp.services.money import to_float
 from celerp.tax_regimes import doc_side
 
 NOTICE_CATEGORY = "accounting"
@@ -105,7 +106,7 @@ async def used_groups(session: AsyncSession, company_id, settings: dict) -> set[
             continue
         if state.get("doc_type") == "consignment_in":
             groups.add("consignment")
-        if float(state.get("tax") or 0):
+        if to_float(state.get("tax") or 0):
             groups.add("tax")
         if float(state.get("withheld") or 0):
             groups.add("sales_withholding" if doc_side(state.get("doc_type")) == "sales" else "withholding")

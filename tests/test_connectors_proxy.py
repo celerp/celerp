@@ -315,7 +315,7 @@ async def test_connector_refusals_show_the_reason_without_the_status_code():
     from ui.app import app as ui_app
 
     token = make_test_token(role="owner")
-    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session."))
+    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session.", {"message_key": "error.connect_account_first"}))
     with _ui_owner_patches(), patch("ui.api_client.delete_connector_credentials", refused), \
             patch("ui.api_client.start_connector_sync", refused):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
@@ -340,7 +340,7 @@ async def test_accountant_pairing_refused_without_connect_offers_connect():
     from ui.app import app as ui_app
 
     token = make_test_token(role="owner")
-    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session."))
+    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session.", {"message_key": "error.connect_account_first"}))
     with _ui_owner_patches(), patch("ui.api_client.store_connector_credentials", refused), \
             patch("celerp.services.peer_access.parse_pairing_link",
                   return_value=("https://firm.example", "key")):

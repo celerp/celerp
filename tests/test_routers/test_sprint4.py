@@ -141,9 +141,10 @@ async def test_patch_noop_emits_no_event(client):
 
 @pytest.mark.asyncio
 async def test_patch_doc_updates_totals(client):
-    """Patching subtotal/tax/total stores them in projection."""
+    """Patching subtotal/tax/total of a draft with no lines stores them in projection (a draft
+    with lines works them out from its lines)."""
     token = await _register(client)
-    eid = await _create_invoice(client, token)
+    eid = await _create_invoice(client, token, line_items=[])
     patch = {
         "fields_changed": {
             "subtotal": {"old": None, "new": 10000},

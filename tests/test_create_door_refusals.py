@@ -187,6 +187,105 @@ async def test_work_center_refusal_is_shown():
         assert _signed_out(r), (r.status_code, dict(r.headers))
 
 
+@pytest.mark.parametrize("field,typed,sent", [
+    ("labor_rate", "1234567.89", 1234567.89), ("labor_rate", "", None), ("labor_rate", " 7.5 ", 7.5),
+    ("capacity", "2.5", 2.5), ("capacity", "1,250", 1250.0), ("hours_per_day", "-0", None), ("capacity", "-0", 0.0), ("hours_per_day", "7.5", 7.5), ("hours_per_day", "0", None),
+    ("hours_per_day", "-1", None), ("name", "Bench 2", "Bench 2"), ("notes", "", None), ("name", "", "unsent"),
+])
+async def test_work_center_inline_edit_sends_each_field_as_entered(field, typed, sent):
+    """A cell edit sends its field to the API: numbers read from their text (the labor rate as
+    a typed amount), a working day of zero or less unset, a blank name not sent at all."""
+    patch_wc = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_work_center", new=patch_wc), \
+         patch("ui.api_client.list_work_centers", new=AsyncMock(return_value={"items": []})), \
+         patch("ui.api_client.get_locations", new=AsyncMock(return_value=_LOCATIONS)):
+        r = await _ui("post", f"/manufacturing/work-centers/wc:1/save/{field}", data={"value": typed})
+    assert r.status_code == 200 and 'id="wc-table"' in r.text
+    assert [c.args[1:] for c in patch_wc.await_args_list] == ([] if sent == "unsent" else [("wc:1", {field: sent})])
+
+
+@pytest.mark.parametrize("field", ["labor_rate", "capacity", "hours_per_day"])
+@pytest.mark.parametrize("typed", ["12_50", "1_0.5", "nan", "inf", "1e3", "abc", "\uff15"])
+async def test_work_center_number_cell_that_is_no_number_is_refused_naming_it(field, typed):
+    """A work-center number cell is read by money's one reader: text that is no number is refused
+    naming the field and the text, nothing is sent, and the stored value is never cleared."""
+    patch_wc = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_work_center", new=patch_wc), \
+         patch("ui.api_client.list_work_centers", new=AsyncMock(return_value={"items": []})), \
+         patch("ui.api_client.get_locations", new=AsyncMock(return_value=_LOCATIONS)):
+        r = await _ui("post", f"/manufacturing/work-centers/wc:1/save/{field}", data={"value": typed})
+    assert r.status_code == 200 and patch_wc.await_count == 0
+    said = json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+    assert said == t("migration.err_export_number", where=t(f"field.{field}"), value=typed)
+
+
+async def test_work_center_labor_rate_no_float_keeps_is_refused_naming_it():
+    patch_wc = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_work_center", new=patch_wc), \
+         patch("ui.api_client.list_work_centers", new=AsyncMock(return_value={"items": []})), \
+         patch("ui.api_client.get_locations", new=AsyncMock(return_value=_LOCATIONS)):
+        r = await _ui("post", "/manufacturing/work-centers/wc:1/save/labor_rate", data={"value": "99999999999999.99"})
+    assert patch_wc.await_count == 0
+    assert "99999999999999.99" in json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+
+
+async def test_contact_default_credit_limit_is_sent_as_typed_or_refused_naming_it():
+    """The default credit limit is a typed amount: one a stored float keeps is sent exactly,
+    one it would change is refused naming it, and nothing is saved."""
+    patch_defaults = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_contact_defaults", new=patch_defaults), \
+         patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])):
+        kept = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "1234567.89"})
+        refused = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "99999999999999.99"})
+    assert kept.status_code == 200
+    assert [c.args[1]["default_credit_limit"] for c in patch_defaults.await_args_list] == [1234567.89]
+    assert refused.status_code == 422 and "99999999999999.99" in refused.text
+
+
+_RECIPE_ITEM = {"id": "it:1", "recipe": {"output_qty": 1, "components": [{"item_id": "it:2", "quantity": 1}],
+                                         "labor": [{"operation": "Cut", "kind": "hourly", "hours": 1, "rate": 5}]}}
+
+
+@pytest.mark.parametrize("field,typed,sent,title", [
+    ("recipe__labor__0__rate", "1234567.89", 1234567.89, None),
+    ("recipe__labor__0__rate", "99999999999999.99", "unsent", "99999999999999.99"),
+    ("recipe__components__0__quantity", "0", "unsent", t("inventory.not_saved_quantity_positive")),
+])
+async def test_recipe_cell_is_saved_as_typed_or_refused_naming_it(field, typed, sent, title):
+    """A recipe cell's figure is read as typed: one a stored float keeps is saved exactly, one it
+    would change is refused naming it, and a component of nothing is refused as such."""
+    import copy
+    set_recipe = AsyncMock(return_value={})
+    with patch("ui.api_client.get_item", new=AsyncMock(side_effect=lambda *a: copy.deepcopy(_RECIPE_ITEM))), \
+         patch("ui.api_client.set_item_recipe", new=set_recipe):
+        r = await _ui("patch", f"/api/items/it:1/field/{field}", data={"value": typed})
+    assert r.status_code == 200
+    _, section, idx, fname = field.split("__")
+    assert [c.args[2][section][int(idx)][fname] for c in set_recipe.await_args_list] == ([] if sent == "unsent" else [sent])
+    if title:
+        assert "cell--error" in r.text and title in html.unescape(r.text)
+
+
+@pytest.mark.parametrize("typed,sent", [("40", 40.0), ("99999999999999.99", "refused")])
+async def test_bulk_transform_child_cost_below_freight_is_sent_as_typed_or_refused_naming_it(typed, sent):
+    """A child cost below the parent's freight is the child's goods cost entire, sent as typed;
+    one no stored float keeps is refused naming it and nothing is transformed."""
+    from celerp_inventory.services import CostTotalBelowLanded
+    transform = AsyncMock(return_value={"child_sku": "C-1", "parent_sku": "P-1"})
+    with patch("ui.api_client.get_item", new=AsyncMock(return_value={"id": "it:1"})), \
+         patch("ui.routes.inventory._company_currency", new=AsyncMock(return_value="USD")), \
+         patch("ui.routes.inventory._cost_written_back", side_effect=CostTotalBelowLanded(30.0)), \
+         patch("ui.api_client.transform_item", new=transform):
+        r = await _ui("post", "/api/items/bulk/transform", data={
+            "entity_id": "it:1", "child_sku": "C-1", "child_qty": "1", "child_cost_total": typed})
+    if sent == "refused":
+        assert transform.await_count == 0
+        assert "flash--warning" in r.text and typed in html.unescape(r.text)
+    else:
+        assert [c.args[2]["child_cost_total"] for c in transform.await_args_list] == [sent]
+
+
 # ── Reorder to a purchase order (J7) ───────────────────────────────────────
 
 _UNITS = [{"name": "piece", "decimals": 0}, {"name": "kg", "decimals": 2}, {"name": "bag"}]
@@ -204,11 +303,10 @@ def _item(eid: str, unit: str, reorder_qty=None, **extra) -> dict:
 def _send_to_reads(items: dict, units=_UNITS):
     get_item = AsyncMock(side_effect=lambda token, eid: items[eid]) if isinstance(items, dict) else items
     get_units = AsyncMock(return_value=units) if isinstance(units, list) else units
-    return (patch("ui.api_client.get_item", new=get_item),
-            patch("ui.api_client.get_units", new=get_units),
-            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_doc", new=AsyncMock(return_value=_PO)))
+    return patch.multiple("ui.api_client", get_item=get_item, get_units=get_units,
+                          get_document_taxes=AsyncMock(return_value=[]),
+                          get_line_tax_component=AsyncMock(return_value=None), get_doc=AsyncMock(return_value=_PO),
+                          get_company=AsyncMock(return_value={"currency": "USD"}))
 
 
 async def _send_to(doc_type: str, ids: list[str], target: str = ""):
@@ -221,8 +319,8 @@ async def test_reorder_refuses_items_without_reorder_quantity():
     items = {"item:a": _item("item:a", "piece", 5), "item:b": _item("item:b", "piece")}
     for target in ("", "doc:PO-1"):
         create, patch_doc = AsyncMock(return_value={"id": "doc:PO-9"}), AsyncMock(return_value={})
-        a, b, c, d, e = _send_to_reads(items)
-        with a, b, c, d, e, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
+        reads = _send_to_reads(items)
+        with reads, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
             r = await _send_to("purchase_order", ["item:a", "item:b"], target)
         body = html.unescape(r.text)
         assert (target, t("inv.reorder_needs_quantity", items="B") in body) == (target, True), body
@@ -233,8 +331,8 @@ async def test_reorder_refuses_items_without_reorder_quantity():
 async def test_reorder_uses_the_api_unit_rule():
     """A unit in the company list with no decimals key is whole units, as the API reads it."""
     from ui.routes.documents import _reorder_lines_from_inventory
-    a, b, c, d, e = _send_to_reads({"item:a": _item("item:a", "bag", 2.5)})
-    with a, b, c, d, e:
+    reads = _send_to_reads({"item:a": _item("item:a", "bag", 2.5)})
+    with reads:
         lines = await _reorder_lines_from_inventory("tok", ["item:a"])
     assert lines[0]["quantity"] == 3
 
@@ -248,8 +346,8 @@ async def test_reorder_lines_pass_the_api_quantity_rule():
     for unit in ("piece", "kg", "bag", "unknown-unit", "service"):
         for reorder_qty in (None, 0.3, 5):
             item = _item("item:q", unit, reorder_qty)
-            a, b, c, d, e = _send_to_reads({"item:q": item})
-            with a, b, c, d, e:
+            reads = _send_to_reads({"item:q": item})
+            with reads:
                 try:
                     lines = await _reorder_lines_from_inventory("tok", ["item:q"])
                 except APIError as e:
@@ -268,14 +366,14 @@ async def test_reorder_shows_a_failed_read_and_creates_nothing():
     for which, failing in failing_reads:
         for target in ("", "doc:PO-1"):
             create, patch_doc = AsyncMock(return_value={"id": "doc:PO-9"}), AsyncMock(return_value={})
-            a, b, c, d, e = _send_to_reads(failing if which == "item" else items, failing if which == "units" else _UNITS)
-            with a, b, c, d, e, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
+            reads = _send_to_reads(failing if which == "item" else items, failing if which == "units" else _UNITS)
+            with reads, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
                 r = await _send_to("purchase_order", ["item:a"], target)
             assert (which, target, "could not be read." in html.unescape(r.text)) == (which, target, True), r.text
             create.assert_not_called()
             patch_doc.assert_not_called()
-    a, b, c, d, e = _send_to_reads(items, AsyncMock(side_effect=APIError(401, "Session expired")))
-    with a, b, c, d, e:
+    reads = _send_to_reads(items, AsyncMock(side_effect=APIError(401, "Session expired")))
+    with reads:
         r = await _send_to("purchase_order", ["item:a"], "doc:PO-1")
     assert _signed_out(r), (r.status_code, dict(r.headers))
 
@@ -285,8 +383,8 @@ async def test_line_builder_shows_a_failed_item_read():
     failing = AsyncMock(side_effect=APIError(500, "Item could not be read."))
     for doc_type in ("invoice", "list", "memo", "purchase_order"):
         create_doc, create_list = AsyncMock(return_value={"id": "doc:X"}), AsyncMock(return_value={"id": "list:X"})
-        a, b, c, d, e = _send_to_reads(failing)
-        with a, b, c, d, e, patch("ui.api_client.create_doc", new=create_doc), \
+        reads = _send_to_reads(failing)
+        with reads, patch("ui.api_client.create_doc", new=create_doc), \
                 patch("ui.api_client.create_list", new=create_list):
             r = await _send_to(doc_type, ["item:a"])
         assert (doc_type, "Item could not be read." in html.unescape(r.text)) == (doc_type, True), r.text
@@ -314,3 +412,262 @@ async def test_new_messages_in_every_locale(key):
     for path in catalogs:
         value = json.loads(path.read_text(encoding="utf-8")).get(key) or ""
         assert (path.stem, "{items}" in value) == (path.stem, True), value
+
+
+_NO_NUMBER = ["12_50", "1_0.5", "nan", "inf", "1e3", "abc", "５"]
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER)
+@pytest.mark.parametrize("route,sender", [("payment", "record_payment"), ("refund", "refund_payment")])
+async def test_payment_amount_that_is_no_number_is_refused_as_no_number(route, sender, typed):
+    """A payment or refund amount that is no number is refused as no number, naming it, and nothing
+    is sent; it is never read as 0 and refused as not greater than zero."""
+    send = AsyncMock(return_value={})
+    with patch(f"ui.api_client.{sender}", new=send):
+        r = await _ui("post", f"/docs/doc:1/{route}", data={"amount": typed, "payment_index": "0"})
+    assert send.await_count == 0
+    said = json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+    assert said == t("migration.err_export_number", where=t("label.amount"), value=typed)
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER)
+async def test_recipe_output_quantity_that_is_no_number_is_refused_as_no_number(typed):
+    """A recipe's output quantity that is no number is refused naming it; nothing is saved."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.set_item_recipe", new=send), \
+         patch("ui.api_client.get_item", new=AsyncMock(return_value={"recipe": None})):
+        r = await _ui("post", "/api/items/item:1/recipe-autosave", data={"output_qty": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("inventory.output_qty_label"), value=typed),
+                       quote=False) in r.text
+
+
+# A count of whole things typed in a form: int would read "12_50" as 1250, "0_2" as 2 and a
+# full-width digit as a digit; each is refused as no whole number (api.typed_count).
+_NO_WHOLE = ["12_50", "0_2", "1_0", "\uff12", "abc", "2.5", "nan", "inf", "1e3", "-1"]
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_unit_decimals_that_are_no_whole_number_are_refused_naming_them(typed):
+    """A new unit's decimals that are no whole number are refused naming them; the unit is not
+    created with 0 decimals."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[])):
+        r = await _ui("post", "/settings/units/add", data={"name": "box", "decimals": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("th.decimals"), value=typed), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_unit_decimals_cell_that_is_no_whole_number_is_refused_naming_it(typed):
+    """An existing unit's decimals cell that is no whole number is refused naming it and nothing
+    is saved; before, the typed text was dropped and the unit saved unchanged without a word."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])):
+        r = await _ui("patch", "/settings/units/box/decimals", data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("th.decimals"), value=typed), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed, sent", [("3", 3), (" 4 ", 4), ("2.0", 2), ("0", 0)])
+async def test_unit_decimals_whole_number_is_sent_as_typed(typed, sent):
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])):
+        await _ui("patch", "/settings/units/box/decimals", data={"value": typed})
+    assert send.await_args.args[1][0]["decimals"] == sent
+
+
+@pytest.mark.parametrize("path, reader, sender", [
+    ("/settings/schema/0/position", "get_item_schema", "patch_item_schema"),
+    ("/settings/cat-schema/gem/0/position", "get_category_schema", "patch_category_schema")])
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_schema_position_that_is_no_whole_number_is_refused(path, reader, sender, typed):
+    """A schema field's position that is no whole number is refused and nothing is saved; int read
+    "1_0" as position 10."""
+    send = AsyncMock(return_value={})
+    with patch(f"ui.api_client.{sender}", new=send), \
+         patch(f"ui.api_client.{reader}", new=AsyncMock(return_value=[{"key": "a", "label": "A", "position": 0}])):
+        r = await _ui("patch", path, data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("settings.position_must_be_a_whole_number"), quote=False) in r.text
+
+
+@pytest.mark.parametrize("path, reader, sender", [
+    ("/settings/schema/1/position", "get_item_schema", "patch_item_schema"),
+    ("/settings/cat-schema/gem/1/position", "get_category_schema", "patch_category_schema")])
+async def test_schema_position_whole_number_is_saved_as_typed(path, reader, sender):
+    send = AsyncMock(return_value={})
+    fields = [{"key": "a", "label": "A", "position": 0}, {"key": "b", "label": "B", "position": 1}]
+    with patch(f"ui.api_client.{sender}", new=send), \
+         patch(f"ui.api_client.{reader}", new=AsyncMock(return_value=fields)):
+        await _ui("patch", path, data={"value": " 7 "})
+    assert {f["key"]: f["position"] for f in send.await_args.args[-1]} == {"a": 0, "b": 7}
+
+
+@pytest.mark.parametrize("field, key", [("custom_interval_days", "subscriptions.err_custom_days"),
+                                        ("catchup_periods", "subscriptions.err_catchup_window"),
+                                        ("grace_days", "subscriptions.err_grace_days")])
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_subscription_day_count_that_is_no_whole_number_is_refused_naming_it(field, key, typed):
+    """A schedule's day or period count that is no whole number gets the field's refusal; nothing
+    is read or saved (int read "12_50" as 1250 days)."""
+    get_doc = AsyncMock(return_value={})
+    with patch("ui.api_client.get_doc", new=get_doc):
+        r = await _ui("patch", f"/subscriptions/sub:1/schedule/{field}", data={"value": typed})
+    assert get_doc.await_count == 0
+    assert json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"] == t(key)
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_payment_term_days_that_are_no_whole_number_are_refused(typed):
+    """A payment term's days that are no whole number are refused; nothing is saved."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        r = await _ui("patch", "/settings/terms/0/days", data={"value": typed})
+    assert send.await_count == 0
+    key = "error.days_negative" if typed == "-1" else "error.days_must_be_number"
+    assert html.escape(t(key), quote=False) in r.text
+
+
+async def test_payment_term_whole_days_are_saved_as_typed():
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        await _ui("patch", "/settings/terms/0/days", data={"value": "45.0"})
+    assert send.await_args.args[1] == [{"name": "Net", "days": 45}]
+
+
+async def test_payment_term_days_no_float_keeps_are_refused_naming_them_in_the_users_language():
+    """typed_amount's refusal reaches the cell through refusal_text, translated; nothing is saved."""
+    from celerp.services.money import MONEY_DIGITS
+
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        r = await _ui("patch", "/settings/terms/0/days", data={"value": "99999999999999.99"})
+    assert send.await_count == 0
+    shown = t("money.err_amount_unstorable", amount="99999999999999.99", digits=MONEY_DIGITS)
+    assert html.escape(shown, quote=False) in r.text, r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_numbering_next_that_is_no_whole_number_is_refused(typed):
+    """A document sequence's next number that is no whole number is refused; nothing is saved."""
+    send = AsyncMock(return_value={})
+    seq = [{"doc_type": "invoice", "prefix": "INV", "next": 1, "pattern": ""}]
+    with patch("ui.api_client.patch_doc_sequence", new=send), \
+         patch("ui.api_client.get_company", new=AsyncMock(return_value={**_COMPANY, "current_role": "owner"})), \
+         patch("ui.api_client.get_doc_sequences", new=AsyncMock(return_value=seq)):
+        r = await _ui("patch", "/settings/numbering/invoice/next", data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("settings.must_be_a_number"), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_expiring_report_days_that_are_no_whole_number_are_refused(typed):
+    """The expiring report's day window that is no whole number is refused, never read as
+    another window."""
+    read = AsyncMock(return_value={"count": 0, "days_threshold": 30, "lines": []})
+    with patch("ui.api_client.get_expiring", new=read):
+        r = await _ui("get", "/reports/expiring", params={"days": typed})
+    assert read.await_count == 0
+    assert r.status_code == 400 and t("error.days_must_be_number") in r.text
+
+
+async def test_bank_opening_balance_no_float_keeps_is_refused_naming_it():
+    """An opening balance past what a stored figure keeps is refused naming it; no bank account is
+    created."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.create_bank_account", new=send):
+        r = await _ui("post", "/settings/accounting/bank-accounts/new",
+                      data={"bank_name": "B", "account_number": "1", "currency": "USD",
+                            "opening_balance": "9999999999999.999"})
+    assert send.await_count == 0
+    assert "error-banner" in r.text and "9999999999999.999" in r.text
+
+
+async def test_bank_currency_corrected_together_sends_together():
+    """Ticking "change every bank account on this ledger account" sends the correction as one for
+    them all."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_bank_account", new=send):
+        r = await _ui("patch", "/settings/accounting/bank-accounts/b1", data={"currency": "USD", "together": "1"})
+    assert r.status_code == 204
+    assert send.await_args.args[2] == {"currency": "USD", "together": True}
+
+
+async def test_bank_currency_corrected_alone_shows_the_refusal_naming_the_way_out():
+    """Correcting one bank of a shared ledger account alone sends it alone; the books' refusal,
+    naming the way out, is shown on the form."""
+    refusal = t("acct.err_bank_code_change_together", account="1010", banks="A, B", currency="USD",
+                together=t("settings_accounting.bank_currency_together"))
+    send = AsyncMock(side_effect=APIError(422, refusal))
+    with patch("ui.api_client.patch_bank_account", new=send):
+        r = await _ui("patch", "/settings/accounting/bank-accounts/b1", data={"currency": "USD"})
+    assert send.await_args.args[2] == {"currency": "USD"}
+    assert html.escape(refusal, quote=False) in r.text and "error-banner" in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER + ["1,5", "NaN", "1e20"])
+async def test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it(typed):
+    """A default credit limit typed as text that is no number is refused in words naming it, and
+    nothing is saved; never a server error."""
+    patch_defaults = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_contact_defaults", new=patch_defaults):
+        r = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": typed})
+    assert patch_defaults.await_count == 0
+    assert r.status_code == 422
+    assert r.text == t("acct.err_not_a_number", where=t("label.default_credit_limit"), value=typed)
+
+
+# A figure the books cannot store exactly is a number: every reader that refuses text that is no
+# number lets money's own bounded refusal through, never calling the figure no number and echoing
+# it whole (owner O1): the import cell reader (docs and subscriptions imports read through it), a
+# picked line's quantity and a recipe's output quantity.
+_UNSTORABLE = ["99999999999999999999", "1." + "1" * 2000, "9" * 5000]
+
+
+def _money_words(said: str) -> None:
+    assert "can't be stored" in said and len(said.encode()) < 2000, said[:300]
+
+
+@pytest.mark.parametrize("typed", _UNSTORABLE)
+async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_reader(typed):
+    from collections import OrderedDict
+
+    from ui.routes import documents
+    from ui.routes.csv_import import cell_number
+    from ui.routes.docs_import import _group_row
+    for read in (lambda: cell_number({"total": typed}, "total"),
+                 lambda: _group_row(OrderedDict(), ("invoice", "D-1"), {"total": typed}),
+                 lambda: documents._picked_quantity(typed, "Line 1")):
+        with pytest.raises(ValueError) as refused:
+            read()
+        _money_words(str(getattr(refused.value, "detail", refused.value)))
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.set_item_recipe", new=send), \
+         patch("ui.api_client.get_item", new=AsyncMock(return_value={"recipe": None})):
+        r = await _ui("post", "/api/items/item:1/recipe-autosave", data={"output_qty": typed})
+    assert send.await_count == 0 and len(r.text.encode()) < 6000 and "can't be stored" in r.text, r.text[:300]
+
+
+@pytest.mark.parametrize("typed", _UNSTORABLE)
+async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_form_door(typed):
+    """An item's reserve quantity, a split's child quantity and a stock count's counted quantity
+    answer a figure no float keeps in money's own bounded words, not as text that is no number."""
+    from ui.routes import documents
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.reserve_item", new=send), patch("ui.api_client.split_item", new=send), \
+         patch("ui.api_client.set_audit_count", new=send):
+        for path, data in (("/api/items/item:1/reserve", {"quantity": typed}),
+                           ("/api/items/item:1/split-inline", {"child_qty": typed}),
+                           ("/lists/doc:1/line/item:1", {"counted_qty": typed})):
+            r = await _ui("post", path, data=data, headers={"HX-Request": "true"})
+            said = r.text + json.dumps(json.loads(r.headers.get("HX-Trigger", "{}")), ensure_ascii=False)
+            assert send.await_count == 0, path
+            assert len(said.encode()) < 6000 and "can't be stored" in said, (path, said[:300])
+    _money_words(documents._return_measures({"weight_k": typed}, "k"))

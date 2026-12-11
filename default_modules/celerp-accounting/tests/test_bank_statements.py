@@ -100,6 +100,25 @@ async def test_a_completed_first_statement_keeps_its_cleared_list_when_earlier_e
         assert r.status_code == 200, r.text
     assert (await client.get(url, headers=co["h"])).json()["reconciled_je_ids"] == cleared
 
+async def test_a_carried_in_entry_moving_money_both_ways_is_listed_once(client):
+    """An entry before the first statement moving money both ways on the bank reads as two rows
+    but is one entry: the statement's carry-in lists it once."""
+    co, bk = await _co_bank(client)
+    code = bk["chart_account_code"]
+    r = await client.post("/accounting/journal-entries", headers=co["h"], json={
+        "ts": "2025-12-20", "memo": "both ways", "idempotency_token": B.key(),
+        "entries": [{"account": code, "debit": 25.0, "credit": 0.0}, {"account": code, "debit": 0.0, "credit": 10.0},
+                    {"account": "4100", "debit": 0.0, "credit": 15.0}]})
+    assert r.status_code == 200, r.text
+    je = r.json()["je_id"]
+    jan = await _one_month(client, co, bk, [("2026-01-05", "SUPPLIER ONE", "-40.00")], opening="15.00")
+    await _post(client, co, bk, B.all_lines(await B.groups(client, co, bk["id"]))[0])
+    r = await client.post(f"{B.API}/bank/{bk['id']}/complete", json={"idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200 and r.json()["completed"], r.text
+    cleared = (await client.get(f"{B.API}/{jan['sessions'][0]['id']}", headers=co["h"])).json()["reconciled_je_ids"]
+    assert cleared.count(je) == 1, cleared
+
+
 async def test_complete_from_the_bank_page_completes_the_statement(client):
     co, bk = await _co_bank(client)
     await _one_month(client, co, bk, [("2026-01-05", "SUPPLIER ONE", "-40.00")], opening="0.00")
@@ -250,7 +269,7 @@ async def test_an_answered_line_names_the_accounts_its_entries_went_to(client):
 
 
 async def test_signed_split_amounts_are_refused_saying_to_drop_the_sign(client):
-    from celerp_accounting.routes import _money_text
+    from celerp.services.money import money_text
     from ui.i18n import t
 
     co, bk = await _co_bank(client)
@@ -261,7 +280,7 @@ async def test_signed_split_amounts_are_refused_saying_to_drop_the_sign(client):
     res = r.json()["results"][0]
     cur = bk.get("currency")
     assert res["ok"] is False and refusal_text(res["reason"]) == t(
-        "acct.err_split_total", "en", total=_money_text(Decimal("-100"), cur), amount=_money_text(Decimal("100"), cur))
+        "acct.err_split_total", "en", total=money_text(Decimal("-100"), cur), amount=money_text(Decimal("100"), cur))
     assert "minus sign" in refusal_text(res["reason"])
     assert B.all_lines(await B.groups(client, co, bk["id"]))[0]["status"] == "unmatched"
 
@@ -651,8 +670,8 @@ async def test_cash_withdrawal_goes_to_cash_account(client):
     line = B.all_lines(await B.groups(client, co, a["id"]))[0]
     r = await B.resolve(client, co, a["id"], decisions=[{"line_ids": [line["id"]], "kind": "cash"}])
     assert r.json()["results"][0]["ok"], r.text
-    assert (await B.bank_row(client, co["h"], cash["id"]))["balance"] == 200.0
-    assert (await B.bank_row(client, co["h"], till["id"]))["balance"] == 0.0
+    assert Decimal((await B.bank_row(client, co["h"], cash["id"]))["balance"]) == Decimal("200.0")
+    assert Decimal((await B.bank_row(client, co["h"], till["id"]))["balance"]) == Decimal("0.0")
 
 
 # ── Document payments ───────────────────────────────────────────────────────
@@ -839,7 +858,7 @@ async def test_set_opening_once_then_adjustment(client, session):
     je = await B.journal(session, co, adj)
     assert je["ts"].startswith("2026-01-01")
     bank_side = next(e for e in je["entries"] if e["account"] == bk["chart_account_code"])
-    assert bank_side["debit"] == 20.0
+    assert Decimal(bank_side["debit"]) == Decimal("20.0")
     assert (await B.journal(session, co, first))["status"] == "posted"
     await client.post("/accounting/period-lock", json={"lock_date": "2026-01-31"}, headers=co["h"])
     r = await client.put(url, json={"amount": 530.0, "date": "2026-01-01", "idempotency_key": B.key()}, headers=co["h"])
@@ -890,7 +909,8 @@ async def test_reclassify_moves_suspense_to_answer(client, session):
     await _one_month(client, co, bk, [("2026-01-05", "WITHDRAWAL", "-50.00")])
     line = B.all_lines(await B.groups(client, co, bk["id"]))[0]
     r = await B.resolve(client, co, bk["id"], decisions=[{"line_ids": [line["id"]], "kind": "suspense"}])
-    suspense_je = await B.journal(session, co, r.json()["results"][0]["je_ids"][0])
+    r_suspense = r.json()["results"][0]["je_ids"][0]
+    suspense_je = await B.journal(session, co, r_suspense)
     suspense_leg = next(e for e in suspense_je["entries"] if e["account"] != bk["chart_account_code"])
     assert (await B.groups(client, co, bk["id"]))["suspense_count"] == 1
     r = await client.post(f"{B.API}/lines/{line['id']}/reclassify", json={"account_code": "5100", "idempotency_key": B.key()},
@@ -903,6 +923,8 @@ async def test_reclassify_moves_suspense_to_answer(client, session):
     assert answer_leg["debit"] == suspense_leg["debit"] and answer_leg["credit"] == suspense_leg["credit"]
     reversal_leg = next(e for e in reclass_je["entries"] if e["account"] == suspense_leg["account"])
     assert reversal_leg["debit"] == suspense_leg["credit"] and reversal_leg["credit"] == suspense_leg["debit"]
+    # Both legs are copies of the posted Suspense line (copy_posted_lines), naming the entry they copy.
+    assert {e.get("posted_from") for e in reclass_je["entries"]} == {r_suspense}
 
 
 # ── Rules ───────────────────────────────────────────────────────────────────
@@ -1468,3 +1490,35 @@ async def test_a_spreadsheet_statement_keeps_text_past_ascii():
     buf = io.BytesIO()
     wb.save(buf)
     assert "ค่าเช่า มกราคม" in _statement_csv_bytes(buf.getvalue(), "statement.xlsx", None).decode("utf-8")
+
+
+async def test_a_bank_kept_in_another_currency_is_refused_where_a_statement_line_or_rule_chooses_it(client, session):
+    """A reclassified line and a rule's target post the line's amount in the books' currency
+    only, so a bank kept in EUR is refused when it is chosen, naming the account, its currency
+    and the way out (another account); an expense account is taken. Moving money between two
+    banks is a transfer, which carries both amounts."""
+    co, bk = await _co_bank(client)
+    eur = (await B.bank(client, co["h"], currency="EUR", name="Euro Bank"))["chart_account_code"]
+    await _one_month(client, co, bk, [("2026-01-05", "WITHDRAWAL", "-50.00")])
+    line = B.all_lines(await B.groups(client, co, bk["id"]))[0]
+    r = await B.resolve(client, co, bk["id"], decisions=[{"line_ids": [line["id"]], "kind": "suspense"}])
+    assert r.json()["results"][0]["ok"], r.text
+
+    def refused(r) -> None:
+        detail = r.json()["detail"]
+        assert r.status_code == 422 and detail["message_key"] == "posting.destination.foreign_bank", r.text
+        assert detail["params"] == {"code": eur, "currency": "EUR"} and refusal_text(detail) == detail["message"]
+
+    move = f"{B.API}/lines/{line['id']}/reclassify"
+    refused(await client.post(move, json={"account_code": eur, "idempotency_key": B.key()}, headers=co["h"]))
+    assert (await B.groups(client, co, bk["id"]))["suspense_count"] == 1
+    r = await client.post(move, json={"account_code": "5100", "idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200, r.text
+
+    refused(await client.post("/accounting/rules", json={"match_pattern": "COFFEE", "target_account_code": eur},
+                              headers=co["h"]))
+    made = await client.post("/accounting/rules", json={"match_pattern": "COFFEE", "target_account_code": "5100"},
+                             headers=co["h"])
+    assert made.status_code == 200, made.text
+    refused(await client.patch(f"/accounting/rules/{made.json()['id']}", json={"target_account_code": eur},
+                               headers=co["h"]))

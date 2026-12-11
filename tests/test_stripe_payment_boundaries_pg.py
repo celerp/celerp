@@ -141,7 +141,7 @@ async def test_a_refund_here_and_a_release_applying_stripes_refund_never_give_ba
     # Release first: 870.00 is left, so 900.00 is too much. Refund first: Stripe still holds it.
     assert here.status_code == 422, here.text
     assert refusal_text(here.json()["detail"]) == (
-        t("documents.err_refund_too_much", "en", amount=870.0, currency="USD") if release_first else STRIPE_OWNED)
+        t("documents.err_refund_too_much", "en", amount="870.00", currency="USD") if release_first else STRIPE_OWNED)
     await _assert_books(real_engine, invoice, refunded="200")
     assert (await _ledger(real_engine, invoice)).count("doc.payment.refunded") == 1
     assert await _kept_refunds(real_engine) == []

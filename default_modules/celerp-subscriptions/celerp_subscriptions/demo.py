@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 
 from celerp.services.doc_balance import amount_due
-from celerp.services.money import books_currency, to_stored_float
+from celerp.services.money import books_currency, to_float, to_stored_float
 
 class _Sample(NamedTuple):
     key: str
@@ -84,7 +84,7 @@ async def seed_demo_agreements(session, company_id, user_id) -> None:
             seeded.append(idem)
             continue
         line = {"line_id": str(uuid.uuid4()), "name": sample.name, "description": sample.name,
-                "quantity": sample.quantity, "unit_price": float(sample.price)}
+                "quantity": sample.quantity, "unit_price": to_float(sample.price)}
         money = document_money({}, [line], currency, keep_unrated_tax=True)
         ref = await claim_number(session, company, draft_counter("subscription_invoice", company.settings or {}))
         doc_id = f"doc:{ref}"

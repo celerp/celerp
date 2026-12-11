@@ -10,16 +10,16 @@ reading and are never stored per item.
 """
 from __future__ import annotations
 
-import math
 import uuid as _uuid
 from decimal import ROUND_HALF_UP, Decimal
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import round_rate
+from celerp.services.money import check_typed_amount, round_rate, to_decimal, to_float, to_stored_float, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -49,24 +49,13 @@ ROUNDING_CHOICES: tuple[str, ...] = ("0.01", "0.05", "0.10", "0.50", "1", "5", "
 MAX_FACTOR: float = 1_000_000.0
 
 
-def coerce_price(value) -> float | None:
-    """A stored or submitted price-like value as a finite float, else None.
-
-    Booleans are not prices (json ``true`` would otherwise coerce to 1.0), and neither are
-    NaN/Infinity, integers too large for a float or unparseable strings.
-    """
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        f = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return f if math.isfinite(f) else None
-
-
 def price_key(name: str) -> str:
     """The conventional item key for a price list name (``Retail`` -> ``retail_price``)."""
     return f"{name.lower()}_price"
+
+
+PRICE_SUFFIXES = ("_price", "_price_total")
+"""The key endings that make an item key a price."""
 
 
 def is_price_item_key(key: str, price_lists: list[dict] = ()) -> bool:
@@ -75,7 +64,7 @@ def is_price_item_key(key: str, price_lists: list[dict] = ()) -> bool:
     (stored_price reads it directly). Every item writer gates these keys on the
     set_inventory_prices permission."""
     return (
-        key == "cost_total" or key in COST_DERIVED_ITEM_KEYS or key.endswith(("_price", "_price_total"))
+        key == "cost_total" or key in COST_DERIVED_ITEM_KEYS or key.endswith(PRICE_SUFFIXES)
         or any(key == pl.get("name") for pl in price_lists)
     )
 
@@ -83,10 +72,15 @@ def is_price_item_key(key: str, price_lists: list[dict] = ()) -> bool:
 def price_keys_in(values: dict, price_lists: list[dict] = ()) -> set[str]:
     """The price keys a write sets with a value: its own keys and those nested in
     ``attributes``, which the item read model lifts to the top level (so a price
-    written inside ``attributes`` is a price). Every item writer gates this set."""
+    written inside ``attributes`` is a price). Every item writer gates this set, and
+    each price in it is a new figure held to money's storage check (check_typed_amount):
+    one past what the books store is refused (422) before anything is written."""
     nested = values.get("attributes")
     items = list(values.items()) + (list(nested.items()) if isinstance(nested, dict) else [])
-    return {k for k, v in items if v is not None and is_price_item_key(k, price_lists)}
+    prices = [(k, v) for k, v in items if v is not None and is_price_item_key(k, price_lists)]
+    for _, v in prices:
+        check_typed_amount(v)
+    return {k for k, _ in prices}
 
 
 def line_price_list(doc_type: str | None, price_list: str | None) -> str:
@@ -136,34 +130,34 @@ def stored_price(item: dict, price_list: str) -> float | None:
     """The item's price on this list, or None when it has none. A non-numeric or
     non-finite stored value reads as missing; item state is not schema-validated,
     and one garbage value must not take down every read that prices items."""
-    val = coerce_price(item.get(price_list))
+    val = to_float(item.get(price_list), tolerant=True)
     if val is not None:
         return val
-    return coerce_price(item.get(price_key(price_list)))
+    return to_float(item.get(price_key(price_list)), tolerant=True)
 
 
-def round_half_up_to_increment(value: float, increment: float | None) -> float:
+def round_half_up_to_increment(value: float | Decimal, increment: float | None) -> Decimal:
     """Round to the nearest multiple of ``increment``, halves up. ``None`` leaves it unrounded."""
     if increment is None:
-        return float(value)
-    inc = Decimal(str(increment))
-    return float((Decimal(str(value)) / inc).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * inc)
+        return to_decimal(value)
+    inc = to_decimal(increment)
+    return (to_decimal(value) / inc).to_integral_value(rounding=ROUND_HALF_UP) * inc
 
 
-def derived_price(base_value: float, pl: dict) -> float:
+def derived_price(base_value: float, pl: dict) -> Decimal:
     """Compute a derived list's value from the base value: multiplier, then rounding.
 
     A positive price never rounds to zero: when the increment is coarser than the raw
     value (a 5-increment on a 1.47 raw price), the result floors at one increment
     instead of pricing the item free.
     """
-    raw = float(Decimal(str(base_value)) * Decimal(str(pl["multiplier"])))
+    raw = to_decimal(base_value) * to_decimal(pl["multiplier"])
     rounding = pl.get("rounding")
     if rounding is None:
         return raw
-    rounded = round_half_up_to_increment(raw, float(rounding))
+    rounded = round_half_up_to_increment(raw, rounding)
     if rounded == 0 and raw > 0:
-        return float(rounding)
+        return to_decimal(rounding)
     return rounded
 
 
@@ -195,8 +189,8 @@ def inject_derived_prices(flat: dict, price_lists: list[dict], base_name: str, c
         value = 0.0
         if base_value > 0:
             try:
-                value = float(round_rate(derived_price(base_value, pl), currency))
-            except (ArithmeticError, TypeError, ValueError):
+                value = to_stored_float(round_rate(derived_price(base_value, pl), currency))
+            except (ArithmeticError, TypeError, ValueError, HTTPException):
                 # A config the validator would reject (overflow-sized factor, junk types)
                 # must degrade to "unpriced" per list, never fail the whole item read.
                 value = 0.0
@@ -218,7 +212,7 @@ def validate_price_lists(price_lists: list[dict], base_name: str, base_explicit:
     def _valid_factor(v) -> bool:
         # Bool would pass float() but detonate as Decimal("True") at read time; the read
         # path evaluates through Decimal, so the gate must be at least as strict as it.
-        f = coerce_price(v)
+        f = to_float(v, tolerant=True)
         return f is not None and 0 < f <= MAX_FACTOR
 
     names = [str(pl.get("name", "")).strip() for pl in price_lists]
@@ -281,16 +275,27 @@ def price_config_error(price_lists: list[dict], explicit_base: str | None,
     ) or new_cost_name_error(price_lists, stored_price_lists)
 
 
+# A price list's numeric settings: its factor on the base list and the step its prices round to.
+PRICE_FACTOR_KEYS = ("multiplier", "rounding")
+
+
 def normalized_price_lists(price_lists: list[dict]) -> list[dict]:
-    """Canonicalize a validated config for storage: factors and rounding as plain floats,
-    so the read path never re-parses strings or exotic JSON types."""
+    """Canonicalize a submitted config before it is judged: factors and rounding are kept as
+    typed (money.typed_float: text read by money's one reader, a JSON number as its token read),
+    or refused naming the figure when a float would change it, so the config price_config_error
+    judges is the one stored and the read path never re-parses text. A value that is no number
+    is kept as sent, so validation still refuses it. money.to_float(..., tolerant=True) stays the reader of what is
+    already stored."""
     out = []
     for pl in price_lists:
         pl = dict(pl)
-        if pl.get("multiplier") is not None:
-            pl["multiplier"] = float(pl["multiplier"])
-        if pl.get("rounding") is not None:
-            pl["rounding"] = float(pl["rounding"])
+        for key in PRICE_FACTOR_KEYS:
+            value = pl.get(key)
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                continue
+            number = to_decimal(value, tolerant=True)
+            if number is not None:
+                pl[key] = typed_float(number)
         out.append(pl)
     return out
 

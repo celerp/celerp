@@ -20,6 +20,7 @@ Covers uncovered route lines:
 
 from __future__ import annotations
 
+from decimal import Decimal
 import functools
 
 import json
@@ -648,7 +649,7 @@ async def test_proposals_idempotent_and_vendor_resolved(auth_client, session):
     assert bill["contact_name"] == "Acme Supplies"
     assert bill["issue_date"] == "2026-09-14"
     assert bill["currency"] == "USD"
-    assert bill["total"] == 27.5 and bill["tax"] == 2.5 and bill["subtotal"] == 25.0
+    assert Decimal(bill["total"]) == Decimal("27.5") and Decimal(bill["tax"]) == Decimal("2.5") and Decimal(bill["subtotal"]) == Decimal("25.0")
     assert bill["line_items"][0]["item_id"] == "i-1"
     assert "item_id" not in bill["line_items"][1]
     assert bill["notes"] == "Vendor reference: R-1001"

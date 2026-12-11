@@ -121,7 +121,8 @@ async def test_a_quotation_document_converts_to_an_invoice_of_the_quoted_total_a
     auth, h, cust, line = await _company(client, session)
     quote = await _quotation_doc(client, h, cust, line)
     assert all(quote.get(k) for k in CONVERSION_KEYS), quote
-    inv = await _ok(await client.get(f"/docs/{(await _ok(await client.post(f'/docs/{quote['id']}/convert', headers=h, json={})))['target_doc_id']}", headers=h))
+    converted = await _ok(await client.post(f"/docs/{quote['id']}/convert", headers=h, json={}))
+    inv = await _ok(await client.get(f"/docs/{converted['target_doc_id']}", headers=h))
     _kept(inv, quote)
     for key in ("subtotal", "discount_amount", "tax", "total"):
         assert inv[key] == pytest.approx(quote[key]), key
@@ -145,7 +146,8 @@ async def test_a_quotation_list_converts_to_a_document_of_the_quoted_total(clien
     auth, h, cust, line = await _company(client, session)
     quote = await _quotation_list(client, h, cust, line)
     assert quote["discount_amount"] and quote["tax_amount"], quote
-    doc = await _ok(await client.get(f"/docs/{(await _ok(await client.post(f'/lists/{quote['id']}/convert', headers=h, json={'target_type': target})))['target_doc_id']}", headers=h))
+    converted = await _ok(await client.post(f"/lists/{quote['id']}/convert", headers=h, json={"target_type": target}))
+    doc = await _ok(await client.get(f"/docs/{converted['target_doc_id']}", headers=h))
     _kept(doc, quote, tax_rate_key="tax")
     assert (doc["subtotal"], doc["discount_amount"], doc["tax"], doc["total"]) == (
         pytest.approx(quote["subtotal"]), pytest.approx(quote["discount_amount"]),
@@ -165,7 +167,8 @@ async def test_a_bought_consignment_keeps_its_money_and_term(client, session):
 async def test_a_duplicate_keeps_none_of_the_conversion_keys_but_its_currency(client, session):
     auth, h, cust, line = await _company(client, session)
     quote = await _quotation_list(client, h, cust, line)
-    dup = await _ok(await client.get(f"/lists/{(await _ok(await client.post(f'/lists/{quote['id']}/duplicate', headers=h)))['id']}", headers=h))
+    copied = await _ok(await client.post(f"/lists/{quote['id']}/duplicate", headers=h))
+    dup = await _ok(await client.get(f"/lists/{copied['id']}", headers=h))
     blank = await _ok(await client.get(f"/lists/{(await _ok(await client.post('/lists', headers=h, json={'list_type': 'quotation'})))['id']}", headers=h))
     for key in CONVERSION_KEYS - {"currency"}:
         assert dup.get(key) == blank.get(key), key

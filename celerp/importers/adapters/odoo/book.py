@@ -36,7 +36,7 @@ from celerp.importers.adapters.odoo.dump import (
     DAMAGED, DOCUMENT_BYTES, DOCUMENT_LINE_BYTES, HOLDING_BYTES, KEY_ID_BYTES, MONTH_ACCOUNT_BYTES, STOCK_MOVE_BYTES,
     TRANSLATED, Backup, Row, freed, json_value,
 )
-from celerp.services.money import allocate_pro_rata, round_money
+from celerp.services.money import SIDES, allocate_pro_rata, money_net, money_total, round_money, to_decimal
 from ui.i18n import t
 
 SOURCE_SYSTEM = "odoo"
@@ -71,7 +71,7 @@ LEGACY_TYPES = {
 # A type the company made itself, by its internal type, else its group.
 LEGACY_KINDS = {"receivable": "asset_receivable", "payable": "liability_payable", "liquidity": "asset_cash"}
 GROUP_TYPES = {"asset": "asset_current", "liability": "liability_current", "equity": "equity", "income": "income",
-               "expense": "expense", "off_balance": OFF_BALANCE}
+               "expense": "expense", OFF_BALANCE: OFF_BALANCE}  # Odoo names the group as the kind
 
 # Odoo move type -> (document type, the source's name for it, ledger journal kind).
 DOCUMENTS = {
@@ -224,21 +224,17 @@ class OdooBook:
     other_entries: int = 0                      # entries of the companies not imported
 
 
-def _dec(value: str | None) -> Decimal:
-    return Decimal(value) if value not in (None, "") else ZERO
-
-
 def _day(value: str | None) -> date | None:
     return date.fromisoformat(value[:10]) if value else None
 
 
 def _shares(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
     """`total` split in proportion to `weights`, the last part taking what is left."""
-    whole = sum(weights, ZERO)
+    whole = money_total(weights)
     if whole == total:
         return list(weights)
     shares = [total * w / whole for w in weights[:-1]]
-    return [*shares, total - sum(shares, ZERO)]
+    return [*shares, total - money_total(shares)]
 
 
 def _true(value: str | None) -> bool:
@@ -364,7 +360,7 @@ class _Reader:
         own = {self.company["partner_id"]}
         named = {commercial[i] for i in referenced if i in commercial}
         carried = sorted((i for i, r in rows.items() if commercial[i] == i and (
-            i in named or (i not in own and (_dec(r.get("customer_rank")) > 0 or _dec(r.get("supplier_rank")) > 0)))),
+            i in named or (i not in own and (to_decimal(r.get("customer_rank")) > 0 or to_decimal(r.get("supplier_rank")) > 0)))),
             key=int)
         keys = self._unique({i: self._name(rows[i]["name"], f"Partner {i}") for i in carried})
         for i in carried:
@@ -375,9 +371,9 @@ class _Reader:
             address = ", ".join([*street, " ".join(place)] if place else street)
             contact = Contact(keys[i], email=r.get("email") or None, phone=r.get("phone") or r.get("mobile") or None,
                               address=address or None, tax_id=r.get("vat") or None)
-            if _dec(r.get("customer_rank")) > 0:
+            if to_decimal(r.get("customer_rank")) > 0:
                 contact.roles.add("customer")
-            if _dec(r.get("supplier_rank")) > 0:
+            if to_decimal(r.get("supplier_rank")) > 0:
                 contact.roles.add("supplier")
             self.book.contacts[keys[i]] = contact
         self.partners = {i: keys[c] for i, c in commercial.items() if c in keys}
@@ -395,12 +391,12 @@ class _Reader:
             price = template.get("list_price")
             self.book.items[codes[r["id"]]] = Item(
                 codes[r["id"]], names[r["product_tmpl_id"]],
-                descriptions[r["product_tmpl_id"]], _dec(price) if price else None,
+                descriptions[r["product_tmpl_id"]], to_decimal(price) if price else None,
                 _true(r["active"]) and _true(template["active"]))
         self.products = {r["id"]: codes[r["id"]] for r in products}
         self.uoms = {r["id"]: r for r in self.rows.get("uom_uom", [])}
         # Odoo requires a unit's ratio and rounding above zero; the ratio divides a quantity.
-        if any(_dec(r.get(c)) <= 0 for r in self.uoms.values() for c in ("factor", "rounding")):
+        if any(to_decimal(r.get(c)) <= 0 for r in self.uoms.values() for c in ("factor", "rounding")):
             raise ValueError("unit of measure")
         self.units = {r["id"]: self.uoms.get(templates[r["product_tmpl_id"]].get("uom_id")) for r in products}
 
@@ -414,7 +410,7 @@ class _Reader:
             if r["repartition_type"] == "tax" and tax and r["account_id"] in self.accounts:
                 accounts.setdefault(tax, self.accounts[r["account_id"]])
         for r in rows:
-            rate = _dec(r["amount"]) if r["amount_type"] in ("percent", "division") else ZERO
+            rate = to_decimal(r["amount"]) if r["amount_type"] in ("percent", "division") else ZERO
             # Its type as celerp.importers.tax_types names it: a tax for neither side has none.
             use = {"sale": "sale", "purchase": "purchase"}.get(r["type_tax_use"], "none")
             kind = f'{use}{" withholding" if rate < 0 else " zero" if not rate else ""}'
@@ -537,7 +533,7 @@ class _Reader:
         book = self.book
         move_type = self._move_type(move)
         parties = book.controlled("receivable", "payable")
-        merged: dict[tuple[str, str | None], GLLine] = {}
+        merged: dict[tuple[str, str | None, str], GLLine] = {}
         out: list[GLLine] = []
         for r in sorted(rows, key=lambda r: int(r["id"])):
             if r["account_id"] not in self.accounts:
@@ -545,21 +541,21 @@ class _Reader:
                     book.skipped[OFF_BALANCE_LINE] += 1
                 continue
             account = self.accounts[r["account_id"]]
-            amount = _dec(r["debit"]) - _dec(r["credit"])
-            currency = self.currency(r["currency_id"])
-            foreign = _dec(r["amount_currency"]) if book.is_foreign(currency) else None
+            amount = money_net(r["debit"], r["credit"])
+            currency = self.currency(r["currency_id"]) or book.base
+            foreign = to_decimal(r["amount_currency"]) if book.is_foreign(currency) else None
             contact = self.partners.get(r["partner_id"] or "")
             if account in parties:
-                held = merged.get((account, contact))
+                held = merged.get((account, contact, currency))
                 if held is not None:
                     held.amount += amount
                     held.foreign = None if held.foreign is None or foreign is None else held.foreign + foreign
                     continue
             line = GLLine(account, amount, foreign, r["name"] or "", self._tracking(r),
-                          contact=contact if account in parties else None)
+                          contact=contact if account in parties else None, currency=currency)
             out.append(line)
             if account in parties:
-                merged[(account, contact)] = line
+                merged[(account, contact, currency)] = line
         out = [ln for ln in out if ln.amount or ln.foreign]
         if not out:
             return None
@@ -601,8 +597,8 @@ class _Reader:
         sign = PARTY_SIGN[doc_type]
 
         def amount(r: Row) -> Decimal:
-            return -sign * (_dec(r["amount_currency"]) if book.is_foreign(currency)
-                            else _dec(r["debit"]) - _dec(r["credit"]))
+            return -sign * (to_decimal(r["amount_currency"]) if book.is_foreign(currency)
+                            else money_net(r["debit"], r["credit"]))
 
         carried = [(r, kind) for r in sorted(rows, key=lambda r: (int(r.get("sequence") or 0), int(r["id"])))
                    if (kind := self._line_kind(r)) is not None and r["account_id"] in self.accounts]
@@ -610,10 +606,10 @@ class _Reader:
         lines: list[DocLine] = []
         for r, kind in carried:
             net = amount(r)
-            tax = _dec(r["price_total"]) - _dec(r["price_subtotal"]) if kind == "product" else ZERO
-            discount = _dec(r.get("discount"))
-            lines.append(DocLine(self.products.get(r["product_id"] or ""), r["name"] or "", _dec(r["quantity"]),
-                                 _dec(r["price_unit"]), discount or None, net,
+            tax = money_net(r["price_total"], r["price_subtotal"]) if kind == "product" else ZERO
+            discount = to_decimal(r.get("discount"))
+            lines.append(DocLine(self.products.get(r["product_id"] or ""), r["name"] or "", to_decimal(r["quantity"]),
+                                 to_decimal(r["price_unit"]), discount or None, net,
                                  self._line_taxes(tax_rel.get(r["id"], []), net, tax, currency),
                                  self.accounts[r["account_id"]],
                                  self._tracking(r)))
@@ -622,22 +618,22 @@ class _Reader:
         booked: dict[str | None, Decimal] = defaultdict(lambda: ZERO)
         for r in rows:
             if r.get("tax_line_id") and r["account_id"] in self.accounts:
-                booked[self.taxes.get(r["tax_line_id"])] += amount(r)
+                booked[self.taxes.get(r["tax_line_id"])] = money_total((booked[self.taxes.get(r["tax_line_id"])], amount(r)))
         carrying: dict[str | None, list[LineTax]] = defaultdict(list)
         for ln in lines:
             for x in ln.taxes:
                 carrying[x.code].append(x)
         last = ([ln for ln in lines if ln.taxes] or lines or [None])[-1]
         for code, target in booked.items():
-            if difference := target - sum((x.amount for x in carrying[code]), ZERO):
+            if difference := target - money_total(x.amount for x in carrying[code]):
                 if carrying[code]:
-                    carrying[code][-1].amount += difference
+                    carrying[code][-1].amount = money_total((carrying[code][-1].amount, difference))
                 elif last is not None:
                     last.taxes.append(LineTax(code, difference))
         for x in (x for ln in lines for x in ln.taxes):
             if book.tax_account_for(x.code) is None:
                 raise ScanError(t("migration.err_export_tax_account", tax=x.code or ""))
-        total, tax_total = _dec(move["amount_total"]), _dec(move["amount_tax"])
+        total, tax_total = to_decimal(move["amount_total"]), to_decimal(move["amount_tax"])
         withheld: dict[str, Decimal] = defaultdict(lambda: ZERO)
         if doc_type in ("invoice", "credit_note"):
             # A sale holds no tax below zero: tax the customer withholds is part of the total,
@@ -648,12 +644,13 @@ class _Reader:
                     if x.code is None or book.tax_codes[x.code].rate >= 0:
                         kept.append(x)
                     else:
-                        withheld[book.tax_account_for(x.code)] -= x.amount
+                        account = book.tax_account_for(x.code)
+                        withheld[account] = money_total((withheld[account], x.amount.copy_negate()))
                 ln.taxes = kept
-            total += sum(withheld.values(), ZERO)
-            tax_total += sum(withheld.values(), ZERO)
+            total = money_total((total, money_total(withheld.values())))
+            tax_total = money_total((tax_total, money_total(withheld.values())))
         number = move["name"] if move["name"] and move["name"] != "/" else f"Draft {move['id']}"
-        if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
+        if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_odoo_doc_total", number=number))
         side = "S" if doc_type in ("invoice", "credit_note") else "P"
         numbered = (side, ":", number)
@@ -661,7 +658,7 @@ class _Reader:
             key = self.backup.held_text(*parts)
             if key not in book.documents:
                 break
-        due = _dec(move["amount_residual"])
+        due = to_decimal(move["amount_residual"])
         book.documents[key] = Document(
             key=key, number=number, doc_type=doc_type, source_type=source, contact=contact, reference="",
             date=_day(move["date"]), due=_day(move.get("invoice_date_due")),
@@ -677,7 +674,7 @@ class _Reader:
         rates = [self.rates[i] for i in taxes]
         out = [LineTax(self.taxes[i], round_money(net * rate / 100, currency) if any(rates) else ZERO)
                for i, rate in zip(taxes, rates)]
-        out[-1].amount += tax - sum((x.amount for x in out), ZERO)
+        out[-1].amount = money_total((out[-1].amount, tax - money_total(x.amount for x in out)))
         return out
 
     def _line_kind(self, row: Row) -> str | None:
@@ -701,34 +698,33 @@ class _Reader:
         out: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
         base: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in self.rows.get("account_partial_reconcile", []):
-            sides = {side: self.lines.get(r[f"{side}_move_id"]) for side in ("debit", "credit")}
+            sides = {side: self.lines.get(r[f"{side}_move_id"]) for side in SIDES}
             if None in sides.values():
                 continue
-            for side, other in (("debit", "credit"), ("credit", "debit")):
+            for side, other in zip(SIDES, SIDES[::-1]):
                 doc, move = self.documents.get(sides[side]["move_id"]), sides[other]["move_id"]
                 if doc is None:
                     continue
                 if (note := self.documents.get(move)) is not None:
                     if note.doc_type in ("credit_note", "debit_note"):
-                        note.applied[doc.key] = note.applied.get(doc.key, ZERO) + self._applied(
-                            r, other, sides[other], note)
+                        note.applied[doc.key] = money_total((note.applied.get(doc.key, ZERO), self._applied(r, other, sides[other], note)))
                 elif move in self.posted:
-                    out[move][doc.key] += self._applied(r, side, sides[side], doc)
-                    base[move] += _dec(r["amount"])
+                    out[move][doc.key] = money_total((out[move][doc.key], self._applied(r, side, sides[side], doc)))
+                    base[move] = money_total((base[move], to_decimal(r["amount"])))
         return {move: dict(docs) for move, docs in out.items()}, dict(base)
 
     def _applied(self, partial: Row, side: str, line: Row, doc: Document) -> Decimal:
         """A reconciliation's amount in the currency of the document on its `side`: Odoo 14 and
         later state it per side, Odoo 13 once in the currency both lines share."""
-        amount = _dec(partial["amount"])
+        amount = to_decimal(partial["amount"])
         if not self.book.is_foreign(doc.currency):
             return amount
         if partial.get(f"{side}_amount_currency") is not None:
-            return abs(_dec(partial[f"{side}_amount_currency"]))
+            return abs(to_decimal(partial[f"{side}_amount_currency"]))
         if partial.get("currency_id") is not None and partial["currency_id"] == line["currency_id"]:
-            return abs(_dec(partial["amount_currency"]))
-        balance = _dec(line["debit"]) - _dec(line["credit"])
-        return round_money(amount * abs(_dec(line["amount_currency"]) / balance), doc.currency)
+            return abs(to_decimal(partial["amount_currency"]))
+        balance = money_net(line["debit"], line["credit"])
+        return round_money(amount * abs(to_decimal(line["amount_currency"]) / balance), doc.currency)
 
     # ── The source's own figures ─────────────────────────────────────────────
 
@@ -765,7 +761,7 @@ class _Reader:
             for r in self.lines.values():
                 if r["move_id"] in self.posted and self.accounts.get(r["account_id"]) in codes \
                         and r["partner_id"] in self.partners:
-                    owed[self.partners[r["partner_id"]]] += _dec(r["amount_residual"])
+                    owed[self.partners[r["partner_id"]]] = money_total((owed[self.partners[r["partner_id"]]], to_decimal(r["amount_residual"])))
             book.aged[side] = (on, dict(owed))
 
     # ── Stock ────────────────────────────────────────────────────────────────
@@ -809,7 +805,7 @@ class _Reader:
         by_move: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in layers:
             if r.get("stock_move_id"):
-                by_move[r["stock_move_id"]] += _dec(r["value"])
+                by_move[r["stock_move_id"]] = money_total((by_move[r["stock_move_id"]], to_decimal(r["value"])))
         done = "quantity" if self.out.version >= 17 else "qty_done"
         lines: dict[str, list[Row]] = defaultdict(list)
         for r in self.table("stock_move_line"):
@@ -817,7 +813,7 @@ class _Reader:
         events = [(r["date"] or "", 0, int(r["id"]), r) for r in self.table("stock_move")
                   if r["state"] == "done" and r["product_id"] in self.products]
         events += [(r["create_date"] or "", 1, int(r["id"]), r) for r in layers
-                   if not r.get("stock_move_id") and _dec(r["value"])]
+                   if not r.get("stock_move_id") and to_decimal(r["value"])]
         held: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])    # key -> [quantity, value]
         stocked_under: dict[str, set[str]] = defaultdict(set)                # item -> its keys holding any
         moves: list[StockMove] = []
@@ -840,15 +836,15 @@ class _Reader:
                 holders = sorted(stocked_under[code])
                 # A set keeps the room of every key it once held; its copy iterates in its own size.
                 stocked_under[code] = set(holders)
-                shares = allocate_pro_rata(_dec(r["value"]), [held[k][0] for k in holders], base) if holders \
-                    else [_dec(r["value"])]
+                shares = allocate_pro_rata(to_decimal(r["value"]), [held[k][0] for k in holders], base) if holders \
+                    else [to_decimal(r["value"])]
                 description = r.get("description") or ""
                 for target, share in zip(holders or [code], shares):
                     add(record, self.backup.held_text(record, ":", target) if holders else record, "Stock valuation",
                         description, on, target, ZERO, share)
                 continue
             # A move Odoo recorded without lines moves as one line of its own.
-            ordered, in_units = _dec(r.get("product_uom_qty")), _dec(r["product_qty"])
+            ordered, in_units = to_decimal(r.get("product_uom_qty")), to_decimal(r["product_qty"])
             own = sorted(lines.get(r["id"], []), key=lambda ln: int(ln["id"]))
             parts = [(f"stock:{ln['id']}", ln.get("lot_id"), ln["location_id"], ln["location_dest_id"]) for ln in own] \
                 or [(f"stock:move:{r['id']}", None, r["location_id"], r["location_dest_id"])]
@@ -857,14 +853,14 @@ class _Reader:
             # record nothing share the order.
             counted = [self._in_product_units(ln, done, r["product_id"]) for ln in own]
             by_line = bool(own) and None not in counted
-            weights = counted if by_line else [_dec(ln.get(done)) for ln in own] or [ordered]
+            weights = counted if by_line else [to_decimal(ln.get(done)) for ln in own] or [ordered]
             if not any(weights):
                 weights = [Decimal(1)] * len(parts)
                 quantities = _shares(in_units, weights)
             elif by_line or ordered in (ZERO, in_units):
                 quantities = list(weights)
             else:
-                quantities = _shares(sum(weights, ZERO) * in_units / ordered, weights)
+                quantities = _shares(money_total(weights) * in_units / ordered, weights)
             values = allocate_pro_rata(by_move[r["id"]], weights, base) if by_move[r["id"]] else [ZERO] * len(parts)
             ref = r.get("reference") or r.get("name") or ""
             for (record, lot, src, dest), quantity, value in zip(parts, quantities, values):
@@ -886,12 +882,12 @@ class _Reader:
         for r in self.table("stock_quant"):
             if r["location_id"] in names and r["product_id"] in self.products:
                 key = bucket(r["product_id"], r["location_id"], r.get("lot_id"))
-                on_hand[key] += _dec(r["quantity"])
+                on_hand[key] += to_decimal(r["quantity"])
                 if key in book.holdings:
-                    on_hand[book.holdings[key].item] += _dec(r["quantity"])
+                    on_hand[book.holdings[key].item] += to_decimal(r["quantity"])
         value: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in layers:
-            value[self.products[r["product_id"]]] += _dec(r["value"])
+            value[self.products[r["product_id"]]] = money_total((value[self.products[r["product_id"]]], to_decimal(r["value"])))
         for code in {*value, *(book.stock_item(k) for k in (*on_hand, *(m.item for m in moves)))}:
             book.stock[code] = (on_hand[code], value[code] if valued else None)
         for key in book.holdings:
@@ -905,13 +901,13 @@ class _Reader:
         that, the line's own unit converts through each unit's ratio to its category's reference
         unit, rounded to the product's unit as Odoo rounds it. None when a unit is not known."""
         if line.get("quantity_product_uom") is not None:
-            return _dec(line["quantity_product_uom"])
+            return to_decimal(line["quantity_product_uom"])
         own, unit = self.uoms.get(line.get("product_uom_id")), self.units[product]
         if own is None or unit is None:
             return None
         if own is unit:
-            return _dec(line.get(done))
-        quantity, step = _dec(line.get(done)) * _dec(unit["factor"]) / _dec(own["factor"]), _dec(unit["rounding"])
+            return to_decimal(line.get(done))
+        quantity, step = to_decimal(line.get(done)) * to_decimal(unit["factor"]) / to_decimal(own["factor"]), to_decimal(unit["rounding"])
         return (quantity / step).quantize(Decimal(1), ROUND_HALF_UP) * step if step else quantity
 
     # ── Attachments ──────────────────────────────────────────────────────────

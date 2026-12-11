@@ -27,11 +27,12 @@ from celerp.output.layout import doc_title, document_layout, legal_notes, printe
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, SUPPLIER_DOC_TYPES
-from celerp.services.money import document_line_amount, to_decimal
+from celerp.services.money import document_discount_amount, document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
 from ui.components.encode import safe_url, to_markup
+from ui.i18n import t
 
 EMPTY = "--"
 
@@ -87,21 +88,20 @@ def currency_symbol(currency: str | None) -> str:
 
 def fmt_money(value: str | float, currency: str | None = None) -> str:
     """Format a money AMOUNT (total, tax, etc.) at currency precision."""
-    from celerp.services.money import currency_dp as _cdp
+    d = to_decimal(value, tolerant=True)
     try:
-        v = float(value)
-    except (ValueError, TypeError):
+        return EMPTY if d is None else _signed(d, money_display(abs(d), currency), currency)
+    except ArithmeticError:
         return EMPTY
-    return _signed(v, f"{abs(v):,.{_cdp(currency or 'USD')}f}", currency)
 
 
 def input_money(value: str | float, currency: str | None = None) -> str:
     """A money AMOUNT as an editable number input holds it: currency precision, no symbol
     or grouping (9000.00, never 9000.0)."""
-    from celerp.services.money import currency_dp as _cdp
+    d = to_decimal(value, tolerant=True)
     try:
-        return f"{float(value):.{_cdp(currency or 'USD')}f}"
-    except (ValueError, TypeError):
+        return "" if d is None else money_text(d, currency)
+    except ArithmeticError:
         return ""
 
 
@@ -111,7 +111,7 @@ def money_step(currency: str | None) -> str:
     return f"{Decimal(1).scaleb(-_cdp(currency or 'USD')):f}"
 
 
-def _signed(value: float, digits: str, currency: str | None) -> str:
+def _signed(value: Decimal, digits: str, currency: str | None) -> str:
     """``digits`` after the currency symbol, with the minus sign in front of both
     (-$50.00, not $-50.00); a figure that shows as zero carries no sign."""
     shown = f"{currency_symbol(currency)}{digits}"
@@ -121,29 +121,23 @@ def _signed(value: float, digits: str, currency: str | None) -> str:
 def fmt_rate(value: str | float, currency: str | None = None) -> str:
     """Format a unit price (a RATE): currency symbol + at least currency_dp decimals, up to rate_dp,
     with trailing zeros beyond currency precision trimmed (15.28, 15.285, 15.30 - never 15.2850)."""
-    try:
-        v = float(value)
-    except (ValueError, TypeError):
-        return EMPTY
-    return _signed(v, _rate_digits(abs(v), currency, ","), currency)
+    v = to_decimal(value, tolerant=True)
+    return EMPTY if v is None else _signed(v, rate_digits(abs(v), currency, ","), currency)
 
 
 def input_rate(value: str | float, currency: str | None = None) -> str:
     """A unit price as an editable number input holds it: the digits of :func:`fmt_rate`
     without symbol or grouping (9000.00, 15.285)."""
-    try:
-        v = float(value)
-    except (ValueError, TypeError):
-        return ""
-    return ("-" if v < 0 else "") + _rate_digits(abs(v), currency, "")
+    v = to_decimal(value, tolerant=True)
+    return "" if v is None else ("-" if v < 0 else "") + rate_digits(abs(v), currency, "")
 
 
-def _rate_digits(v: float, currency: str | None, grouping: str) -> str:
+def rate_digits(v: Decimal, currency: str | None, grouping: str) -> str:
     """At least currency_dp decimals and up to rate_dp, trailing zeros beyond currency
     precision trimmed; ``grouping`` is the thousands separator ("," or "")."""
-    from celerp.services.money import currency_dp as _cdp, rate_dp as _rdp
-    lo, hi = _cdp(currency or "USD"), _rdp(currency or "USD")
-    s = f"{v:{grouping}.{hi}f}"
+    from celerp.services.money import currency_dp as _cdp, round_rate
+    lo = _cdp(currency or "USD")
+    s = format(round_rate(v, currency or "USD"), f"{grouping}f")
     if "." in s:
         intp, frac = s.split(".")
         frac = frac.rstrip("0")
@@ -170,13 +164,6 @@ def unwrap_address(raw) -> str:
                 text = text + ("\n" if text else "") + v
         return text
     return str(raw)
-
-
-def compose_address(a: dict) -> str:
-    """One-line address from a contact address dict (for the letterhead)."""
-    parts = [a.get("line1", ""), a.get("line2", ""), a.get("city", ""), a.get("state", ""),
-             a.get("postal_code", ""), a.get("country", "")]
-    return ", ".join(p for p in parts if p)
 
 
 DOC_PRINT_CSS = """
@@ -272,7 +259,7 @@ def _pay_bar(tr, pay_url: str | None, doc: dict, currency: str):
     view. Hidden in print CSS - paper carries no buttons."""
     if not pay_url or not is_awaiting_payment(doc.get("doc_type"), doc.get("status")):
         return None
-    outstanding = float(outstanding_balance(doc) or 0)
+    outstanding = to_decimal(outstanding_balance(doc) or 0)
     if outstanding <= 0:
         return None
     amount = fmt_money(outstanding, currency)
@@ -312,10 +299,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     list_type = (doc.get("list_type") or DEFAULT_LIST_TYPE) if doc_type == "list" else ""
     list_type = "quotation" if list_type == "quote" else list_type
     is_shipping = doc_type == "list" and doc.get("list_type") == SHIPPING_LIST_TYPE
-    if layout is not None and not is_shipping:
-        raise ValueError("layout is only valid for shipping documents")
-    if layout is not None and layout not in ("delivery_note", "commercial_invoice"):
-        raise ValueError(f"Unknown shipping layout: {layout}")
+    if layout is not None and (not is_shipping or layout not in ("delivery_note", "commercial_invoice")):
+        raise ValueError(t("documents.err_print_layout"))
     ship_layout = (layout or "delivery_note") if is_shipping else None
     doc_number = doc.get("doc_number") or doc.get("ref_id") or entity_id
     source_doc_refs = [s.split(":", 1)[1] if ":" in s else s
@@ -350,11 +335,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     line_items = doc.get("line_items") or []
 
     def _money(v) -> str:
-        try:
-            return fmt_money(v, currency)
-        except Exception:
-            sym = currency_symbol(currency)
-            return f"{sym}{float(v or 0):,.2f}"
+        return fmt_money(v, currency)
 
     def _line_amount_value(li: dict) -> Decimal | None:
         return document_line_amount({**li, "quantity": li.get("quantity") or li.get("qty") or 0}, currency)
@@ -383,13 +364,13 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         w = li.get("weight")
         if w in (None, "", 0):
             return ""
-        return f"{float(w):g} {li.get('weight_unit') or ''}".strip()
+        return f"{to_float(w):g} {li.get('weight_unit') or ''}".strip()
 
     def _line_gross(li: dict) -> str:
         w = li.get("gross_weight")
         if w in (None, "", 0):
             return ""
-        return f"{float(w):g} {li.get('gross_weight_unit') or ''}".strip()
+        return f"{to_float(w):g} {li.get('gross_weight_unit') or ''}".strip()
 
     def _weight_total(key: str, unit_key: str) -> str:
         """A per-line weight summed by :func:`shared_unit_total`; blank when the lines do not
@@ -422,8 +403,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                     Td(qty_label(li), cls="r"),
                     Td(_line_weight(li), cls="r"),
                     Td(_line_gross(li), cls="r"),
-                    Td(fmt_rate(price, currency) if float(price or 0) else "", cls="r"),
-                    Td(_line_amount(li) if float(price or 0) else "", cls="r"),
+                    Td(fmt_rate(price, currency) if to_float(price or 0) else "", cls="r"),
+                    Td(_line_amount(li) if to_float(price or 0) else "", cls="r"),
                 ))
         if ship_layout == "delivery_note":
             headers = Tr(Th(_ident_header), Th(tr("th.description")), Th(tr("field.label.weight"), cls="r"),
@@ -437,7 +418,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         for li in line_items:
             qty = li.get("quantity") or li.get("qty") or 0
             price = li.get("unit_price") or li.get("price") or 0
-            disc = li.get("discount_pct") or 0
+            disc_pct = li.get("discount_pct") or 0
             # Description holds only the description (the SKU has its own column) plus
             # Pieces / Weight as labelled sub-lines when the line carries them.
             desc = li.get("description") or li.get("name") or ""
@@ -453,7 +434,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 Td(Div(*_desc_parts)),
                 Td(qty_label(li), cls="r"),
                 Td(fmt_rate(price, currency), cls="r"),
-                *([] if not has_disc else [Td(f"{to_decimal(disc).normalize():f}%" if disc else "", cls="r")]),
+                *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
                 Td(_line_amount(li), cls="r"),
             ))
 
@@ -481,7 +462,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         # Gross = the FINAL weighed package (typed on the shipment, box included);
         # fallback = sum of per-line gross weights when they share a unit.
         _amounts = [_line_amount_value(li) for li in line_items]
-        declared = None if None in _amounts else sum(_amounts, Decimal(0))
+        declared = None if None in _amounts else money_total(_amounts)
         _total_gross = str(doc.get("gross_weight") or "").strip() or _weight_total("gross_weight", "gross_weight_unit")
         _totals_cells = [
             (tr("print.total_packages"), str(doc.get("package_count") or "")),
@@ -496,12 +477,10 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         totals_rows = [Tr(Td(tr("label.subtotal"), cls="label"), Td(_money(subtotal), cls="amount"))]
         # Header (whole-document) discount, when set. grand_total/total already reflects it.
-        _disc_amt = list_totals["discount_amount"] if list_totals else float(doc.get("discount_amount") or 0)
-        _disc_raw = float(doc.get("discount") or 0)
+        _disc_amt = list_totals["discount_amount"] if list_totals else document_discount_amount(doc, subtotal, currency)
+        _disc_raw = to_float(doc.get("discount") or 0)
         _disc_type = doc.get("discount_type") or "flat"
-        if not list_totals and not _disc_amt and _disc_raw:
-            _disc_amt = subtotal * _disc_raw / 100 if _disc_type == "percentage" else _disc_raw
-        if _disc_amt > 0.005:
+        if _disc_amt and to_decimal(_disc_amt) > 0:
             _dlabel = (f"{tr('label.discount')} ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw
                        else tr("label.discount"))
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
@@ -509,7 +488,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         for tax_row in blocks["tax_rows"]:
             totals_rows.append(Tr(Td(tax_row["label"], cls="label"), Td(_money(tax_row["amount"]), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.
-        if float(doc.get("shipping") or 0):
+        if to_float(doc.get("shipping") or 0):
             totals_rows.append(Tr(Td(tr("field.shipping"), cls="label"), Td(_money(doc["shipping"]), cls="amount")))
         totals_rows.append(Tr(Td(tr("label.total"), cls="label"), Td(_money(grand_total), cls="amount"), cls="grand"))
         if withheld := blocks["withheld"]:

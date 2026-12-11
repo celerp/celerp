@@ -19,9 +19,10 @@ from fasthtml.common import Input
 FIELD = "idempotency_key"
 
 
-def operation_key_input():
-    """Hidden field with a new key, for an action form."""
-    return Input(type="hidden", name=FIELD, value=str(uuid.uuid4()))
+def operation_key_input(kept: str = ""):
+    """Hidden field with a new key (or the ``kept`` one of a form answered with a correction),
+    for an action form."""
+    return Input(type="hidden", name=FIELD, value=kept or str(uuid.uuid4()))
 
 
 def operation_key_vals(kept: str = "", **fields) -> str:

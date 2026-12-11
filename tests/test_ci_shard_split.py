@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """The unit and browser shards split their suites by the measured durations in
 tests/.test_durations. A shard's own `timeout N` is the only budget: a shard pays for
-collection on top of its measured share (COLLECTION_S, the slowest runner's own figure for each
-job), and a slow runner stretches the run by up to 1.6 times (177 s against 110 s to the first
-7% at one head), so the split keeps share * 1.6 + collection <= N, and the matrix runs every
-group the split makes. The share only means
+collection on top of its measured share (up to 155 s for the unit job's tests across the 50
+shards of one run, 111 s at the median; under 20 s for the browser job's), and a slow runner
+stretches the run by up to 1.6 times (177 s against 110 s to the first 7% at one head), so the
+split keeps share * 1.6 + collection <= N, and the matrix runs every group the split makes. A shard that takes help
+pictures also fills the capture company once (about 210 s on a CI runner at one head), which the
+file charges to one test while every such shard pays it, so that shard's budget counts it too. The share only means
 something while the file measures the tests each job runs, compared by their full ids with
 parameters, as the job collects them: every test a job runs has an entry (a missing one counts
 as the file's average, however slow it is), and no entry names a test no job runs. The ids
@@ -34,11 +36,9 @@ from shard_durations import (  # noqa: E402
 pytestmark = pytest.mark.timeout(1200)
 
 SLOW_RUNNER = 1.6
-# From the job start to the first test on the slowest runner. Each xdist worker of a unit shard
-# collects the whole suite before the split picks its group: 87 to 160 s over the 44 shards of
-# one run, where a shard that passed every test was stopped by its timeout. A browser shard
-# collects tests/test_browser alone, in one process.
-COLLECTION_S = {"shard": 160, "browser": 80}
+# By job: collecting takes as long as the tests the job is pointed at, whatever its group runs.
+COLLECTION_S = {"shard": 155, "browser": 80}
+CAPTURE_SEED_S = 210
 # A release of any of these can change the collected ids or the shard each id lands on.
 SHAPES_THE_SPLIT = ("pytest", "pytest-playwright", "pytest-split")
 
@@ -87,8 +87,9 @@ def test_each_shard_fits_its_own_timeout_on_a_slow_runner(job):
     timeout = int(args[args.index("timeout") + 1])
     splits = int(flag(args, "--splits")[0])
     measured = durations()
-    share = sum(measured.get(t, 0) for t in ids_the_job_runs(job)) / splits
-    slow = share * SLOW_RUNNER + COLLECTION_S[job]
-    assert slow <= timeout, (
-        f"{share:.0f} s a shard: {slow:.0f} s on a slow runner "
+    ids = ids_the_job_runs(job)
+    share = sum(measured.get(t, 0) for t in ids) / splits
+    fixed = COLLECTION_S[job] + CAPTURE_SEED_S * any("test_help_capture.py::" in t for t in ids)
+    assert share * SLOW_RUNNER + fixed <= timeout, (
+        f"{share:.0f} s a shard: {share * SLOW_RUNNER + fixed:.0f} s on a slow runner "
         f"against timeout {timeout}; raise --splits")

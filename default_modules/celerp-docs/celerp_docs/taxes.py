@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction, tax_share
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, to_decimal, to_stored_float
 from celerp.tax_regimes import charged
 
 
@@ -43,7 +43,7 @@ def compute_tax_amounts(
                                               "base": to_stored_float(round_money(tax_base, currency)),
                                               "inclusive": inclusive}))
         if charged(item):
-            running += amount
+            running = money_total((running, amount))
             last_charged = len(result) - 1
     if inclusive and last_charged is not None:
         remainder = round_money(to_decimal(base), currency) - base_d - running

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import money_net, round_money, to_decimal
 
 # Older keys a document may carry a displayed value under (imported documents store their
 # number, dates and amounts this way). A field that is missing or empty is read from its first
@@ -108,7 +108,7 @@ def amount_due(state: dict) -> Decimal:
     """What a document is owed in full: its total less the tax withheld on the document
     (``withheld``, none when absent). The one owed figure every balance starts from. Raises as
     to_decimal does on a value that is not a number."""
-    return to_decimal(doc_value(state, "total") or 0) - to_decimal(state.get("withheld") or 0)
+    return money_net(doc_value(state, "total") or 0, state.get("withheld") or 0)
 
 
 # Only a credit note and the invoice it credits settle each other (``credited``). A bill is
@@ -130,7 +130,7 @@ def payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
     here and is owed on the note instead. What an issued credit note settled between itself and the invoice it
     credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
     currency = str(state.get("currency") or "USD")
-    owed = round_money(amount_due(state) - to_decimal(state.get("returned_credit", 0) or 0)
+    owed = round_money(money_net(amount_due(state), state.get("returned_credit", 0) or 0)
                        + to_decimal(state.get("supplier_credit", 0) or 0), currency)
     paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
     credited = round_money(credited_amount(state), currency)

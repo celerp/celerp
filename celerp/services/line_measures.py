@@ -16,12 +16,12 @@ way, so the rules live here:
 
 from __future__ import annotations
 
-import math
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
+from celerp.services.money import to_decimal, to_float, typed_float
 from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
 from ui.i18n import t
 
@@ -42,16 +42,13 @@ FULL = "full"
 
 def stored_sell_qty(value) -> Decimal | str | None:
     """A stored Default Sell Qty read as FULL, a positive finite Decimal, or None (unset).
-    Anything else (a stray string, zero, a negative, a boolean) reads as unset."""
+    Anything else (text that is no money number, zero, a negative, a boolean) reads as unset."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str) and value.strip().lower() == FULL:
         return FULL
-    try:
-        qty = Decimal(str(value).strip())
-    except (InvalidOperation, ValueError):
-        return None
-    return qty if qty.is_finite() and qty > 0 else None
+    qty = to_decimal(value, tolerant=True)
+    return qty if qty is not None and qty > 0 else None
 
 
 def floor_to_unit(qty: Decimal, unit_name: str | None, unit_map: dict) -> Decimal:
@@ -88,16 +85,17 @@ def proposed_sell_qty(state: dict, unit_map: dict) -> Decimal | str:
 
 def validate_default_sell_qty(value, sell_by: str | None, unit_map: dict) -> str | float | None:
     """The Default Sell Qty to store: None for unset or blank, FULL in any case, or a
-    positive finite number the item's unit allows. Anything else is refused with 422."""
+    positive number the item's unit allows that the stored float keeps exactly (typed_float,
+    judged before the unit). Anything else is refused with 422."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     stored = stored_sell_qty(value)
-    qty = float(stored) if stored not in (None, FULL) else None
-    if stored is None or (qty is not None and not math.isfinite(qty)):
+    if stored is None:
         raise HTTPException(status_code=422, detail=refusal(
             "item.default_sell_qty_invalid", "Default Sell Qty must be Full or a number above 0."))
     if stored == FULL:
         return FULL
+    qty = typed_float(stored)
     unit = unit_map.get(sell_by or "")
     if unit is not None:
         validate_quantity(qty, int(unit.get("decimals") or 0), label=t("field.label.default_sell_qty"))
@@ -129,22 +127,22 @@ def splitting_off(sku: str, action: str) -> dict:
 
 def _g(value) -> str:
     """Format a measure number without trailing zeros (3.0 -> '3', 4.5 -> '4.5')."""
-    return f"{float(value):g}"
+    return f"{to_float(value):g}"
 
 
 def shared_unit_total(measures) -> tuple[float, str] | None:
     """The sum of per-line ``(value, unit)`` measures and their unit, or None unless EVERY line
     carries a value in one shared, named unit. A partial sum would understate the total and a
     mixed one (kg plus carats) means nothing, so incomplete or mixed data has no total."""
-    values, units = [], set()
+    quantities, units = [], set()
     for value, unit in measures:
         if value in (None, "", 0) or not unit:
             return None
-        values.append(float(value))
+        quantities.append(to_float(value))
         units.add(unit)
     if len(units) != 1:
         return None
-    return sum(values), units.pop()
+    return sum(quantities), units.pop()
 
 
 def item_measure_meta(item: dict, unit_map: dict) -> dict:

@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from fasthtml.common import *
 from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA, cost_columns
 from celerp.services.list_behavior import SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 from celerp.services.pricing import PRICE_LISTS_FALLBACK
 from celerp.services.units import line_receive_kind
 from celerp.tax_regimes import tax_entries, tax_text
@@ -210,15 +210,15 @@ def entity_url(entity_id: str) -> str:
     return ""
 
 
-def fmt_qty(value) -> str:
+def fmt_qty(quantity) -> str:
     """Format a quantity/pieces/weight with the right decimal count: trims trailing
     zeros and float noise (8.0 -> '8', 7.50 -> '7.5', 7.1000000001 -> '7.1')."""
-    if value is None:
+    if quantity is None:
         return ""
     try:
-        d = Decimal(str(value)).normalize()
+        d = to_decimal(quantity).normalize()
     except (InvalidOperation, ValueError, TypeError):
-        return str(value)
+        return str(quantity)
     # "f" writes a normalized whole number (8E+1) in full (80), at any size.
     return format(d, "f")
 
@@ -624,12 +624,12 @@ def _discount_change_summary(fields_changed: dict, currency: str | None):
         if key in fields_changed:
             amt_old, amt_new = _change_old_new(fields_changed[key])
             break
-    has_amount = bool(float(amt_old or 0) or float(amt_new or 0))
+    has_amount = bool(to_float(amt_old or 0) or to_float(amt_new or 0))
 
     changed = False
     if "discount" in fields_changed:
         old, new = _change_old_new(fields_changed["discount"])
-        changed = float(old or 0) != float(new or 0)
+        changed = to_float(old or 0) != to_float(new or 0)
     if not changed and has_amount and "discount_type" in fields_changed:
         old, new = _change_old_new(fields_changed["discount_type"])
         changed = old != new
@@ -637,11 +637,11 @@ def _discount_change_summary(fields_changed: dict, currency: str | None):
         # Discount inputs that did not change the discount are hidden, not dumped as fields.
         return None, frozenset({"discount", "discount_type"})
 
-    if float(amt_new or 0) > 0:
+    if to_float(amt_new or 0) > 0:
         new_str = fmt_price(amt_new, "discount_amount", currency)
         # When an existing discount is changed, show "old → new" like every other field;
         # a brand-new discount (no prior amount) just shows the applied figure.
-        if amt_old is not None and float(amt_old) > 0 and amt_old != amt_new:
+        if amt_old is not None and to_float(amt_old) > 0 and amt_old != amt_new:
             parts = [t("activity.discount_applied_change",
                        old=fmt_price(amt_old, 'discount_amount', currency), new=new_str)]
         else:
@@ -995,15 +995,15 @@ def _delta_detail(data: dict) -> FT | None:
     if delta is None:
         return None
     try:
-        dv = float(delta)
+        weight_delta = float(delta)
     except (TypeError, ValueError):
         return None
-    if round(dv, 6) == 0:
+    if round(weight_delta, 6) == 0:
         return None
     unit = str(data.get("weight_unit") or "").strip()
-    text = f"{t('inv.split_delta')}: {fmt_qty(dv)}{(' ' + unit) if unit else ''}"
+    text = f"{t('inv.split_delta')}: {fmt_qty(weight_delta)}{(' ' + unit) if unit else ''}"
     attrs = {"title": t("inv.split_delta_tooltip")}
-    if dv < 0:
+    if weight_delta < 0:
         attrs["cls"] = "cell--negative"
     return Span(text, **attrs)
 
@@ -1169,7 +1169,6 @@ def activity_table(ledger: list[dict], *, title: str | None = None,
                    history_url: str | None = None,
                    currency: str | None = None,
                    category_names: dict | None = None,
-                   resizable: bool = False,
                    deleted: dict[str, dict] | None = None,
                    docs_on: bool = False) -> FT:
     """Unified DRY activity table used by all detail pages and dashboard.
@@ -1244,20 +1243,12 @@ def activity_table(ledger: list[dict], *, title: str | None = None,
         )),
         Tbody(*display_rows),
         cls="data-table activity-table",
-        **({"style": "table-layout:fixed;width:100%"} if resizable else {}),
     )
-    # Drag-to-resize columns, reusing the shared resizer + width persistence (opt-in so the
-    # compact dashboard/contacts/doc activity widgets keep their auto layout).
-    resizer = ""
-    if resizable:
-        from ui.components.table import col_resize_script
-        resizer = col_resize_script("table.activity-table", "celerp_activity_wpct_v1")
 
     return Div(
         Div(*header_parts, cls="section-header") if icon else H3(title, cls="section-title"),
         Div(table, cls="table-scroll-wrap"),
         footer,
-        resizer,
         cls=section_cls,
     )
 

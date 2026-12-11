@@ -10,7 +10,8 @@ A line writer creates or replaces document lines (``line_items``) or journal lin
   data is a dict literal with none of ``line_items``, ``entries`` and ``fields_changed``.
 - SEND: a function that builds a ``line_items`` or ``entries`` value, itself or through a
   function that returns one (a line builder, such as tax_regimes.taxes_in_force), and hands it to
-  the API client (``api.*``), so its write lands in the EMIT row of the route it calls.
+  the API client (an ``api.*`` request, one of the client's async functions; its sync helpers such
+  as ``api.error_message`` send nothing), so its write lands in the EMIT row of the route it calls.
 
 Every writer has one row in ROWS (path::function -> class, reason), and every class has one cell
 per fund key in CELLS (rules LK1 to LK7 of the funds design). HELPERS are the functions the funds
@@ -25,6 +26,8 @@ from fund_census import sources
 from shipped_sources import REPO
 
 LINE_KEYS = frozenset({"line_items", "entries"})
+_REQUESTS = frozenset(fn.name for fn in ast.parse((REPO / "ui/api_client.py").read_text(encoding="utf-8")).body
+                      if isinstance(fn, ast.AsyncFunctionDef))
 ARRIVAL_CLASSES = frozenset({"ARRIVAL", "ARRIVAL-JE"})
 
 _KEPT = "omitted keeps the stored value (LK1)"
@@ -282,7 +285,7 @@ def census() -> tuple[list[Writer], set[str], list[str]]:
                 if isinstance(node.func, ast.Name) and node.func.id in builders:
                     builds = True
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and \
-                        node.func.value.id in ("api", "_api"):
+                        node.func.value.id in ("api", "_api") and node.func.attr in _REQUESTS:
                     calls.add(node.func.attr)
                 if _called(node) != "emit_event":
                     continue

@@ -19,13 +19,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from celerp import __version__, runtime as _runtime
 _runtime.watch_supervisor_pipe()
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
-from celerp.error_body import error_response
+from celerp.error_body import error_response, money_refusal
 from celerp.db import create_tables, engine, get_lifecycle_session_ctx, lifecycle_engine, mask_db_credentials, sqlstate
 from celerp.modules.boundary import LOCK_TIMEOUT, CompanyBusy
 from celerp.openapi_parameters import describe_parameters
 from celerp.services.account_roles import PostingRoleError
 from celerp.services.business_time import InvalidTimezoneError
 from celerp.services.journal_accounts import UnbalancedJournalEntry
+from celerp.services.money import holding
 from celerp.config import settings, assert_secure_jwt, ensure_instance_id, load_cloud_config, load_backup_config
 load_cloud_config()
 load_backup_config()
@@ -226,6 +227,7 @@ async def _hold_back(app: FastAPI, cause: HeldBack) -> bool:
     return False
 
 
+@holding
 async def _bring_data_current(app: FastAPI, *, modules_ready: bool) -> bool:
     """Startup data steps, in order: projections are rebuilt when the handlers that
     wrote them computed state differently (the upgrade guard), then the loaded
@@ -237,7 +239,9 @@ async def _bring_data_current(app: FastAPI, *, modules_ready: bool) -> bool:
     Returns whether the stored records are current, and records it as
     ``app.state.data_current``: while it is False, changes to records are refused
     (``DrainMiddleware``) and nothing that reads the projections to change data runs.
-    ``app.state.held_back`` records why (``celerp.held_back``)."""
+    ``app.state.held_back`` records why (``celerp.held_back``). Every step works from the
+    records the books hold, with no amount coming in (money.holding): a figure an older
+    release stored past today's ceiling is carried, never refused."""
     # Upgrade guard: after a develop build, or a change in projection semantics,
     # rebuild projections with this build's handlers (now that all handlers are
     # registered). Gated by markers so it runs once per change. A failure must not
@@ -862,7 +866,11 @@ def _finite_or_text(value: float) -> float | str:
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
-    # A rejected NaN or Infinity is echoed back as text, since JSON cannot carry it as a number.
+    # A figure past what the books store reads as money's own refusal, as at every other money
+    # door; any other field error is the field list (error_body.keyed), a rejected NaN or
+    # Infinity echoed back as text, since JSON cannot carry it as a number.
+    if (money := money_refusal(exc.errors())) is not None:
+        return error_response(request, 422, money.detail)
     return error_response(request, 422, jsonable_encoder(exc.errors(), custom_encoder={float: _finite_or_text}))
 
 

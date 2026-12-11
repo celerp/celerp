@@ -37,13 +37,17 @@ from ui.config import get_token as _token
 from ui.security import not_permitted_redirect, owner_refusal
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
-from celerp.services.pricing import ROUNDING_CHOICES
+from celerp.services.pricing import PRICE_FACTOR_KEYS, ROUNDING_CHOICES
 from ui.i18n import category_label, get_lang, lang_label, language_options, refusal_text, t, tier_label
 from ui.routes.documents import _action_error
 from ui.routes.reports import _company_today
 from ui.routes.setup import business_type_label, business_type_options
 from ui.components.encode import call, EVENT, html_response, inert_media_type, safe_url, THIS
+from celerp.services.money import to_float
 
+
+# Where a page moves a browser's older column copy (celerp-page.js importBrowserColumns).
+_KEEP_SAVED_PREFS = "/column-prefs/keep-saved"
 
 def _refusal_message(e: APIError) -> str:
     """An API refusal as its message in the user's language."""
@@ -223,10 +227,6 @@ def _load_cat_schema_sorted(fields_raw: list[dict]) -> list[dict]:
     return sorted(fields_raw, key=lambda x: x.get("position", 0))
 
 
-def _load_cat_schema_sorted(fields_raw: list[dict]) -> list[dict]:
-    return sorted(fields_raw, key=lambda x: x.get("position", 0))
-
-
 # ── DRY tax/terms CRUD registration helpers ──────────────────────────────
 
 _TAX_FIELDS = frozenset({"name", "rate", "tax_type", "is_default", "is_compound", "description"})
@@ -243,6 +243,26 @@ def _tax_fingerprint(prefix: str, taxes: list[dict], oob: bool = False) -> FT:
     fingerprint of the list it left)."""
     return Input(type="hidden", id=f"{prefix}-fingerprint", name="fingerprint", value=list_fingerprint(taxes),
                  **({"hx_swap_oob": "true"} if oob else {}))
+
+
+def _list_delete(gname: str, pname: str, redir: str, *, fingerprinted: bool = False):
+    """DELETE /{idx} for a settings list kept as one array: drop that row and save the rest;
+    a ``fingerprinted`` list is saved with the fingerprint of the list the row was deleted from."""
+    async def delete_row(request: Request, idx: int):
+        from starlette.responses import Response as _R
+        token = _token(request)
+        if not token:
+            return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        try:
+            rows = await getattr(api, gname)(token)
+            if 0 <= idx < len(rows):
+                rows.pop(idx)
+                # htmx sends a DELETE's values in the query string.
+                await getattr(api, pname)(token, rows, *([request.query_params.get("fingerprint", "")] if fingerprinted else []))
+        except APIError as e:
+            return api.refusal_response(e)
+        return _R("", status_code=204, headers={"HX-Redirect": redir})
+    return delete_row
 
 
 def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
@@ -317,7 +337,7 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             # untouched editor puts the shown cell back without a write.
             val = _rate_on(tax, await _cell_day(request, field)) if field == "rate" else tax.get(field)
             if field == "rate" and val not in (None, ""):
-                val = plain_number(float(val))
+                val = plain_number(to_float(val))
             return editable_cell(str(idx), field, val, cell_type="rate" if field == "rate" else "text",
                                  patch_url=f"/settings/{pfx}/{idx}/{field}", restore_url=restore_url,
                                  cls_extra="cell--number" if field == "rate" else "",
@@ -348,8 +368,10 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
                 return P(t("error.invalid_tax_type", value=repr(value)), cls="cell-error")
             if field == "rate":
                 try:
-                    float(value)
-                except (ValueError, TypeError):
+                    rate = api.typed_amount(value)
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
+                except ValueError:
                     return P(t("settings.rate_must_be_a_number"), cls="cell-error")
             day = await _cell_day(request, field)
             at = None
@@ -363,7 +385,7 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
                         except NoRateInForce:
                             return P(t("settings.no_rate_in_force", name=taxes[idx].get("name", ""), date=day),
                                      cls="cell-error")
-                        taxes[idx]["versions"][at]["rate"] = float(value)
+                        taxes[idx]["versions"][at]["rate"] = rate
                     elif field in _TAX_BOOL_FIELDS:
                         taxes[idx][field] = _YES_NO[value.strip().lower()]
                     else:
@@ -484,28 +506,11 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_tax
 
-    def _make_delete(gname, pname, redir):
-        async def delete_tax(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                taxes = await getattr(api, gname)(token)
-                if 0 <= idx < len(taxes):
-                    taxes.pop(idx)
-                    # htmx sends a DELETE's values in the query string.
-                    await getattr(api, pname)(token, taxes, request.query_params.get("fingerprint", ""))
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_tax
-
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/display")(_make_display(prefix, get_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url, fingerprinted=True))
     versions = f"/settings/{prefix}/{{idx}}/versions"
     app.get(f"{versions}/{{v}}/{{field}}/edit")(_make_version_edit(prefix, get_fn_name))
     app.get(f"{versions}/{{v}}/{{field}}/display")(_make_version_display(prefix, get_fn_name))
@@ -551,15 +556,19 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             value = str(form.get("value", ""))
             if field == "days":
                 try:
-                    days_int = int(value)
-                except (ValueError, TypeError):
+                    days = api.typed_amount(value)
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
+                except ValueError:
                     return P(t("error.days_must_be_number"), cls="cell-error")
-                if days_int < 0:
+                if days < 0:
                     return P(t("error.days_negative"), cls="cell-error")
+                if not days.is_integer():
+                    return P(t("error.days_must_be_number"), cls="cell-error")
             try:
                 terms = await getattr(api, gname)(token)
                 if idx < len(terms):
-                    terms[idx][field] = int(value) if field == "days" else value
+                    terms[idx][field] = int(days) if field == "days" else value
                 await getattr(api, pname)(token, terms)
                 terms = await getattr(api, gname)(token)
             except APIError as e:
@@ -583,26 +592,11 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_term
 
-    def _make_delete(gname, pname, redir):
-        async def delete_term(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                terms = await getattr(api, gname)(token)
-                if 0 <= idx < len(terms):
-                    terms.pop(idx)
-                    await getattr(api, pname)(token, terms)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_term
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _toast_response(message: str, *fragments: FT):
@@ -660,7 +654,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
             if field == "rounding":
                 def _selected(choice: str) -> bool:
                     try:
-                        return val != "" and float(val) == float(choice)
+                        return val != "" and to_float(val) == to_float(choice)
                     except ValueError:
                         return False
                 return Td(
@@ -716,7 +710,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                 renamed_base: str | None = None
                 renamed_default = False
                 if idx < len(price_lists):
-                    if field in ("multiplier", "rounding"):
+                    if field in PRICE_FACTOR_KEYS:
                         if value.strip() == "":
                             price_lists[idx].pop(field, None)
                             if field == "multiplier":
@@ -724,7 +718,9 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                                 price_lists[idx].pop("rounding", None)
                         else:
                             try:
-                                price_lists[idx][field] = float(value)
+                                price_lists[idx][field] = api.typed_amount(value)
+                            except APIError:
+                                raise  # a figure the books cannot keep: refused below naming it
                             except ValueError:
                                 return _pl_cell_error(idx, field, price_lists[idx], pfx,
                                                       t("settings.enter_a_number_greater_than_0"))
@@ -928,6 +924,26 @@ def _company_reset_card(company_name: str) -> FT:
 
 
 def setup_routes(app):
+
+    async def column_prefs_save(request: Request):
+        """Save the signed-in user's column setup ({table: layout or null}) to their server copy,
+        the one every device reads. Posted to _KEEP_SAVED_PREFS it moves a browser's older copy:
+        the parts the user has saved are kept."""
+        token = _token(request)
+        if not token:
+            return Response(status_code=401)
+        try:
+            prefs = await request.json()
+        except ValueError:
+            return Response(status_code=400)
+        try:
+            await api.patch_column_prefs(token, prefs, keep_saved=request.url.path == _KEEP_SAVED_PREFS)
+        except APIError as e:
+            return api.refusal_response(e)
+        return Response(status_code=204)
+
+    app.post("/column-prefs")(column_prefs_save)
+    app.post(_KEEP_SAVED_PREFS)(column_prefs_save)
 
     @app.get("/settings")
     async def settings_redirect(request: Request):
@@ -1647,8 +1663,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             schema = await api.get_item_schema(token)
@@ -1657,7 +1673,7 @@ def setup_routes(app):
                 if field in ("required", "editable"):
                     sorted_schema[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_schema[idx][field] = int(value)
+                    sorted_schema[idx][field] = position
                 elif field == "options":
                     sorted_schema[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
@@ -1768,8 +1784,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             fields = await api.get_category_schema(token, category)
@@ -1778,7 +1794,7 @@ def setup_routes(app):
                 if field in ("required", "editable", "show_in_table"):
                     sorted_fields[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_fields[idx][field] = int(value)
+                    sorted_fields[idx][field] = position
                 elif field == "options":
                     sorted_fields[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
@@ -3113,7 +3129,7 @@ def _rate_on(tax: dict, day: date) -> float | None:
 
 def _rate_text(rate) -> str:
     """A rate as a tax list cell shows it."""
-    return f"{plain_number(float(rate))}%" if rate not in (None, "") else EMPTY
+    return f"{plain_number(to_float(rate))}%" if rate not in (None, "") else EMPTY
 
 
 def _tax_cell(display: str, edit_url: str, number: bool, cell_id: str | None, oob: bool) -> FT:
@@ -4200,26 +4216,11 @@ def _register_tc_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, re
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_tc
 
-    def _make_delete(gname, pname, redir):
-        async def delete_tc(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                templates = await getattr(api, gname)(token)
-                if 0 <= idx < len(templates):
-                    templates.pop(idx)
-                    await getattr(api, pname)(token, templates)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_tc
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _pl_select(select_id: str, post_url: str, status_id: str, names: list[str], selected: str, oob: bool = False) -> FT:

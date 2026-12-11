@@ -26,6 +26,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import SETTLEMENT_KINDS, find_document
 from ui.i18n import t
+from celerp.services.money import money_total
 
 SOURCE_SYSTEM = "xero"
 
@@ -49,11 +50,12 @@ LEDGER = Layout("ledger", "General Ledger", frozenset({
 TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"account code", "account"}),
                        title="Trial Balance", many=True, menu="Accounting > Reports > Trial Balance > Export",
                        range_key="migration.export_range_tb_months")
-AGED_RECEIVABLES = Layout("aged_receivable", "Aged Receivables Detail", frozenset({"invoice number", "total"}),
+_AGED_HEADERS = frozenset({"invoice number", "total"})
+AGED_RECEIVABLES = Layout("aged_receivable", "Aged Receivables Detail", _AGED_HEADERS,
                           title="Aged Receivables Detail",
                           menu="Accounting > Reports > Aged Receivables Detail > Export",
                           range_key="migration.export_range_last_day")
-AGED_PAYABLES = Layout("aged_payable", "Aged Payables Detail", frozenset({"invoice number", "total"}),
+AGED_PAYABLES = Layout("aged_payable", "Aged Payables Detail", _AGED_HEADERS,
                        title="Aged Payables Detail", menu="Accounting > Reports > Aged Payables Detail > Export",
                        range_key="migration.export_range_last_day")
 LAYOUTS = (CHART, CONTACTS, ITEMS, DOCUMENTS, LEDGER, TRIAL_BALANCE, AGED_RECEIVABLES, AGED_PAYABLES)
@@ -191,7 +193,7 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader) -> None:
                                  tb.value(row, "accountcode"),
                                  tracking))
         total = money(tb.value(first, "total"), where)
-        if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
+        if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_export_doc_total", number=number, file=tb.name))
         doc_type = DOCUMENT_TYPES[normalize(tb.value(first, "type"))]
         key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[(sales, number)] > 1 else "")
@@ -228,7 +230,7 @@ def _ledger(book: Book, tables: list[Table], read_date: DateReader) -> None:
             tracking = {k: v for k, v in tracking.items()}
             book.tracking |= set(tracking)
             if base or fx:
-                lines.append(GLLine(code, base, fx, tb.value(row, "description"), tracking))
+                lines.append(GLLine(code, base, fx, tb.value(row, "description"), tracking, currency=tb.value(row, "currency").upper()))
         source = tb.value(first, "source")
         book.journals.append(GLJournal(
             f"J:{number}", number, read_date(tb.value(first, "date"), where), source, source.lower(),
@@ -324,7 +326,7 @@ def _settles(book: Book) -> None:
                 j.settles = {doc.key: None}
 
 
-def read_xero(artifacts: ArtifactSet) -> Book:
+def read_xero(artifacts: ArtifactSet, currency: str | None) -> Book:
     tables, strangers = read_set(artifacts, LAYOUTS)
     _check(tables, strangers).refuse()
     read_date = _dates(tables)
@@ -333,9 +335,11 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _contacts(book, tables)
     _items(book, tables)
     _ledger(book, tables, read_date)
-    book.base = steps.base_currency(book)
+    book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
+        for ln in j.lines:
+            ln.currency = ln.currency or j.currency
     _documents(book, tables, read_date)
     for doc in book.documents.values():
         doc.currency = doc.currency or book.base
