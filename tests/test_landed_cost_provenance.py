@@ -531,3 +531,80 @@ async def test_a_lot_holding_shipping_of_both_bookings_moves_only_what_a_fund_is
     r = await _move(client, auth, [lot], await _new_inventory_account(client, auth))
     assert r.status_code == 200, r.text
     assert await _held_by_fund(session, auth, f, *accounts) == {("1131", "U1"): 126.0, ("1131", None): 104.0}
+
+
+async def test_a_receipt_undone_after_its_lot_moved_takes_shipping_off_the_account_and_fund_that_hold_it(
+        client, session, auth):
+    """An order adds 5 at 14 to each of two older lots, the first line on one fund and the
+    second on another, shipping of 10: each lot takes 5 its own line paid. The first lot moves
+    to another stock account and its 5 moves with it on its fund. The receipt undone, that 5
+    leaves the account it stands on now, on its fund, the other lot's 5 leaves where it was
+    booked on the other fund, and all 10 are back in clearing on the funds that paid."""
+    from test_older_stock_placement import _move, _older_company, _startup
+    from test_posting_roles_lots import _new_inventory_account
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    f = await _setup(client, auth)
+    lots = await _older_company(session, client, auth, [100.0, 100.0])
+    await _startup(session)
+    doc = await _doc(client, auth, "purchase_order", [
+        {"item_id": lot, "name": "Lot", "quantity": 5, "unit_price": 14.0, "fund_id": f[fund]}
+        for lot, fund in zip(lots, ("U1", "U2"))], shipping=10.0)
+    r = await _receive(client, auth, doc, *({"po_line_index": n, "item_id": lot, "name": "Lot", "quantity_received": 5}
+                                           for n, lot in enumerate(lots)))
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    accounts = ("1130-FRT", "1130-OB", "1131")
+    put = {("1130-OB", "U1", (1,), lots[0]): 5.0, ("1130-OB", "U2", (2,), lots[1]): 5.0}
+    assert await _landed_cells(session, auth, f, doc) == put
+    r = await _move(client, auth, [lots[0]], await _new_inventory_account(client, auth))
+    assert r.status_code == 200, r.text
+    assert await _landed_cells(session, auth, f, doc) == put
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1131", "U1"): 75.0, ("1131", None): 100.0, ("1130-OB", "U2"): 75.0, ("1130-OB", None): 100.0}
+    r = await client.delete(f"/docs/{doc}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _landed_cells(session, auth, f, doc) == {
+        ("1130-OB", "U1", (1,), lots[0]): 5.0, ("1131", "U1", (1,), lots[0]): -5.0}
+    assert await _held_by_fund(session, auth, f, *accounts) == {
+        ("1130-FRT", "U1"): 5.0, ("1130-FRT", "U2"): 5.0, ("1131", None): 100.0, ("1130-OB", None): 100.0}
+
+
+async def test_goods_sent_back_keep_their_shipping_on_its_fund_when_another_account_takes_a_cent_back(
+        client, session, auth, monkeypatch):
+    """Goods on two stock accounts, each line on its own fund, go back in one return. Where one
+    account's lot gives up a cent less than its goods were billed (no return was found to do
+    so, so the amounts are handed to the posting here), that cent goes back onto that account on
+    no fund and for no line, and the other account's shipping still leaves on the fund and for
+    the line that paid for it."""
+    from decimal import Decimal
+
+    from test_receipt_accounting import _finalize, _receive
+
+    from celerp.services import auto_je
+
+    f = await _setup(client, auth)
+    doc, lots = await _order_onto_two_stock_accounts(
+        client, session, auth, [{"quantity": 10, "unit_price": 12.0, "fund_id": f["U1"]},
+                                {"quantity": 10, "unit_price": 12.0, "fund_id": f["U2"]}], shipping=10.0)
+    first, second = (lot["item_id"] for lot in lots)
+    r = await _receive(client, auth, doc, *({"po_line_index": n, **lot, "name": "Goods", "quantity_received": 10}
+                                           for n, lot in enumerate(lots)))
+    assert r.status_code == 200, r.text
+    await _finalize(client, auth, doc)
+    put = {("1130-OB", "U1", (1,), first): 5.0, ("1131", "U2", (2,), second): 5.0}
+    assert await _landed_cells(session, auth, f, doc) == put
+    posting = auto_je.create_for_supplier_return
+
+    async def a_cent_short(*args, landed_by_account, landed_lines, **rest):
+        assert landed_by_account == {"1130-OB": 5, "1131": 5}
+        return await posting(*args, **rest, landed_by_account={**landed_by_account, "1130-OB": Decimal("-0.01")},
+                             landed_lines={**landed_lines, (0, first): {"1130-OB": Decimal("-0.01")}})
+
+    monkeypatch.setattr(auto_je, "create_for_supplier_return", a_cent_short)
+    r = await client.post(f"/docs/{doc}/return-items", headers=auth["headers"], json={
+        "items": [{"item_id": lot, "quantity_returned": 10} for lot in (first, second)]})
+    assert r.status_code == 200, r.text
+    assert await _landed_cells(session, auth, f, doc) == {
+        ("1130-OB", "U1", (1,), first): 5.0, ("1130-OB", None, None, None): 0.01, ("6970", None, None, None): -0.01,
+        ("6970", "U2", (2,), second): 5.0}

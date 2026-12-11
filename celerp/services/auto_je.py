@@ -3242,13 +3242,21 @@ async def create_for_supplier_return(
             for of, by_account in landed_lines.items():
                 for code, v in by_account.items():
                     weights.setdefault(code, {})[of] = v
+            # A lot that gives up less than its goods were billed takes nothing off: that
+            # amount goes back onto its account as it stands, on no fund and for no line, and
+            # the lots that do give up landed cost there share the rest, each on its own record.
             by_lot: dict[tuple[int | None, str], dict[str, _Dec]] = {}
-            if all(v > 0 and all(w >= 0 for w in weights.get(code, {}).values()) and any(weights.get(code, {}).values())
-                   for code, v in landed.items() if v):
-                for code, v in landed.items():
-                    for of, part in split_on_weights(weights[code], v, currency) if v else []:
+            unrecorded: dict[str, _Dec] = {}
+            for code, v in landed.items():
+                gave = {of: w for of, w in weights.get(code, {}).items() if w > 0}
+                back = money_total(round_money(w, currency) for w in weights.get(code, {}).values() if w < 0)
+                if gave and v - back > 0:
+                    for of, part in split_on_weights(gave, v - back, currency):
                         if part:
                             by_lot.setdefault(of, {})[code] = part
+                    v = back
+                if v:
+                    unrecorded[code] = v
             paid: dict[tuple[int | None, str], list[tuple[str | None, _Dec, dict[int, int]]]] = {}
             for of, part in by_lot.items():
                 own = {key: v for key, v in cells.items()
@@ -3259,10 +3267,11 @@ async def create_for_supplier_return(
                               for (_, _, fund, named), share in split_on_weights(own, first, currency) if share),
                             *([_as_booked(None, need - first, ())] if need > first else [])]
             if paid:
-                entries = [{**line, **_took_landed(*of)}
-                           for of, part in sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
-                           for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
-                           for line in _side_by_funds(lines, paid[of], funds, currency)]
+                entries = [*({**line, **_took_landed(*of)}
+                             for of, part in sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
+                             for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
+                             for line in _side_by_funds(lines, paid[of], funds, currency)),
+                           *leaving(unrecorded)]
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -6471,13 +6480,13 @@ async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, 
 
 
 async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: str, undo_key: str,
-                                     held_by_account: dict[str, float], lots: list[tuple[dict[str, _Dec], _Dec]],
+                                     held_by_lot: dict[str, dict[str, float]], lots: list[tuple[dict[str, _Dec], _Dec]],
                                      trigger: str, reason: str,
                                      sent_back: float | None) -> None:
     """Void the entries that capitalised a bill's landed cost when its receipt is undone or
     the bill goes back to its purchase order (``trigger``, with the void's ``reason``), so
-    the cost goes back to the clearing accounts it came from. ``held_by_account`` is what the
-    lots still hold of it on each inventory account, which is what leaves them. Where that
+    the cost goes back to the clearing accounts it came from. ``held_by_lot`` is what each
+    lot still holds of it on its inventory account, which is what leaves them. Where that
     differs from what was capitalised there, the difference is what the lots let go of since:
     the part that went back to the supplier with returned goods (``sent_back``) comes back off
     stock shrinkage, where the return expensed it, and the rest off cost of goods sold, where
@@ -6502,10 +6511,38 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
             idem_key=f"{row.entity_id}:void:{undo_key}", reason=reason, trigger=trigger,
         )
     currency = await company_currency(session, company_id)
-    left = {code: round_money(on_lots.get(code, _Dec(0)) - to_decimal(held_by_account.get(code, 0.0)), currency)
+    held_by_account: dict[str, _Dec] = {}
+    for by_account in held_by_lot.values():
+        for code, amount in by_account.items():
+            held_by_account[code] = held_by_account.get(code, _Dec(0)) + to_decimal(amount)
+    left = {code: round_money(on_lots.get(code, _Dec(0)) - held_by_account.get(code, _Dec(0)), currency)
             for code in sorted({*on_lots, *held_by_account})}
     left = {code: v for code, v in left.items() if v}
-    if not left:
+    went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
+    put = _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e),
+                        cell=lambda e: (_landed_cell(e)[0], e["account"]))
+    # (role, account) -> the cell as booked (_landed_cell) -> amount: onto a stock account
+    # (role None; negative: off it), off an expense account.
+    cells: dict[tuple, dict[tuple, _Dec]] = {}
+
+    def cell_takes(at: tuple, cell: tuple, part: _Dec) -> None:
+        cells.setdefault(at, {})[cell] = money_total((cells.get(at, {}).get(cell, _Dec(0)), part))
+
+    # A lot that stands on another stock account than the one its landed cost was capitalised
+    # on (moved there since) gives it up where it stands, cell by cell as the books hold it
+    # for that lot (_landed_cell) and never more than they hold, and the account it was
+    # capitalised on takes the same cells back; what the lot holds beyond its record holds no fund.
+    holds = _held_by_fund([*entry_lines(rows), *went_back], lambda e: _on_lot(settings, e), cell=_landed_cell)
+    for lot, by_account in sorted(held_by_lot.items()):
+        came = {stock: v for (of, stock), v in put.items() if of == lot}
+        own = {cell: v for cell, v in holds.items() if cell[0] == lot}
+        for code, amount in sorted(by_account.items()):
+            if came and code not in came and any(fund for _, _, fund, _ in own):
+                recorded = min(round_money(to_decimal(amount), currency), money_total(own.values()))
+                for cell, part in split_on_weights(own, recorded, currency):
+                    for stock, piece in ((code, -part), *split_on_weights(came, part, currency)):
+                        cell_takes((None, stock), cell, piece)
+    if not left and not cells:
         return
     total = money_total(left.values())
     shrinkage = total
@@ -6535,7 +6572,6 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
                for seller in sorted(carried) if carried[seller] > 0}
     held_on = {seller: on for seller, on in held_on.items() if on}
     taken: dict[str, dict[str, str]] = {}
-    went_back = entry_lines(await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True))
     parts = [(R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
         session, company_id, went_back, R.STOCK_SHRINKAGE), shrinkage, currency)]
     for seller, share in zip(held_on, allocate_pro_rata(sold, [carried[d] for d in held_on], currency) if held_on else ()):
@@ -6556,31 +6592,30 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     spent = dict(split_on_weights(_held_by_fund(
         went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e),
         cell=lambda e: (e["account"], *_landed_cell(e))), shrinkage, currency))
-    if shrinkage > 0 and any(fund for _, _, _, fund, _ in spent) and all(v > 0 for v in left.values()):
+    funded = shrinkage > 0 and any(fund for _, _, _, fund, _ in spent)
+    for (code, *cell), amount in spent.items() if funded else ():
+        cell_takes((R.STOCK_SHRINKAGE, code), tuple(cell), amount)
+        for stock, part in split_on_weights({stock: v for (of, stock), v in put.items() if of == cell[0]}
+                                            or {stock: v for stock, v in left.items() if v > 0}, amount, currency):
+            cell_takes((None, stock), tuple(cell), part)
+    if cells:
         funds = await _posted_line_funds(session, company_id, doc_id)
-        put = _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e),
-                            cell=lambda e: (_landed_cell(e)[0], e["account"]))
-        cells: dict[tuple, dict[tuple, _Dec]] = {}  # (role, account) -> the cell as booked (_landed_cell) -> amount
-        for (code, *cell), amount in spent.items():
-            on = {(R.STOCK_SHRINKAGE, code): amount, **{(None, stock): part for stock, part in split_on_weights(
-                {stock: v for (of, stock), v in put.items() if of == cell[0]} or left, amount, currency)}}
-            for at, part in on.items():
-                cells.setdefault(at, {})[tuple(cell)] = money_total((cells.get(at, {}).get(tuple(cell), _Dec(0)), part))
 
-        def booked(at: tuple, credit: bool) -> list[dict]:
+        def booked(at: tuple) -> list[dict]:
             role, code = at
             return [{**leg, **_took_landed(index - 1 if index else None, lot)}
-                    for (lot, index, fund, named), part in sorted(cells.get(at, {}).items()) if part
+                    for (lot, index, fund, named), part in sorted(cells[at].items()) if part
+                    for side in (("credit" if (role is None) == (part < 0) else "debit"),)
                     for leg in _side_by_funds(
-                        [_line(code, role, **{"credit" if credit else "debit": part}) if role
-                         else _lot_line(settings, code, **{"credit" if credit else "debit": part})],
-                        [_as_booked(fund, part, named)], funds, currency)]
+                        [_line(code, role, **{side: abs(part)}) if role else _lot_line(settings, code, **{side: abs(part)})],
+                        [_as_booked(fund, abs(part), named)], funds, currency)]
         entries = []
-        for code, v in left.items():
-            rest = v - money_total(cells.get((None, code), {}).values())
-            entries += [*booked((None, code), False),
+        for code in sorted({*left, *(code for role, code in cells if role is None)}):
+            rest = left.get(code, _Dec(0)) - money_total(cells.get((None, code), {}).values())
+            entries += [*(booked((None, code)) if (None, code) in cells else ()),
                         *([_lot_line(settings, code, debit=max(rest, _Dec(0)), credit=max(-rest, _Dec(0)))] if rest else [])]
-        expensed[R.STOCK_SHRINKAGE] = [line for at in sorted(at for at in cells if at[0]) for line in booked(at, True)]
+        if funded:
+            expensed[R.STOCK_SHRINKAGE] = [line for at in sorted(at for at in cells if at[0]) for line in booked(at)]
     entries += [*expensed[R.STOCK_SHRINKAGE], *expensed[R.COGS]]
     await _emit_auto_posted_je(
         session,
