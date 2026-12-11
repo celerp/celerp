@@ -38063,5 +38063,6 @@
     "tests/test_typed_rate_doors.py::test_a_rate_that_is_no_number_never_reaches_the_write[inf-tax version rate cell]": 0.00675150309689343,
     "tests/test_typed_rate_doors.py::test_a_rate_that_is_no_number_never_reaches_the_write[nan-tax version rate cell]": 0.013638674980029464,
     "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[1,234.56-figure1-tax version rate cell]": 0.011391832958906889,
-    "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[7.5-figure0-tax version rate cell]": 0.007925093173980713
+    "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[7.5-figure0-tax version rate cell]": 0.007925093173980713,
+    "tests/test_l10n_c_issued_fulfilment.py::test_an_issued_invoice_takes_its_card_collection": 0.029706340050324798
 }
