@@ -6,7 +6,7 @@
   "routes": ["/history"],
   "permission": "view_dashboards",
   "order": 2,
-  "checked": "cf1ab96b2cd552f1f689ecb7cb21192b97ec0aaa46d0391d79256a92331db374",
+  "checked": "c471343678c9dc4556cda243efb3fcd9fc3c2e3b2b06b9c37f4e1db385a74b6e",
   "steps": [
     {
       "text": "{title} lists every change made in the company, newest first. Enter a record, person or word in {search}. To narrow the dates, fill in {start} or {end}, then choose {submit} to search.",

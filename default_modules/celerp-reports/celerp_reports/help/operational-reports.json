@@ -6,7 +6,7 @@
   "routes": ["/reports", "/reports/ar-aging", "/reports/ap-aging", "/reports/sales", "/reports/purchases", "/reports/expiring"],
   "permission": "view_financial_reports",
   "order": 1,
-  "checked": "c169283ceb49c32ecf6b33290cae6a1fbb296911dafc9878b2ecf4c8f5c0dffc",
+  "checked": "fea33152ce8a4fd177b9c7bf015d0f7642b0a47d8de6651bf662fe7c050cfb39",
   "steps": [
     {
       "text": "Open {rep} from the sidebar; the operational reports sit alongside the financial statements.",

@@ -26,7 +26,7 @@
   ],
   "permission": "manage_accounting",
   "order": 6,
-  "checked": "328e6f11b561c4ee3d087349754915b4bc6a4d2fead318b64e0973f427b510b4",
+  "checked": "9567e506cfd57b691c8d05fd3095d24d807fe7e8b41fb7a286a61d9d8304f8b8",
   "steps": [
     {
       "text": "A fund is a pot of money you track on its own. A restricted fund holds gifts a donor limited to a purpose. An unrestricted fund holds money you set aside for a use of your own, and you can spend or move it as you decide. Money on no fund shows as {unres}.",

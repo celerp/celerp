@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/setup/cloud", "/commercial/checkout", "/settings/billing-portal"],
   "permission": "manage_integrations",
   "order": 2,
-  "checked": "b10a4d01da0727621a3ad3e4da90ad4138b05d614c2de73ec908cebc6e143e0a",
+  "checked": "54d320565598ec0a0213949eadb3b9fa3d429f30ad607ea7705be7ddb7c44024",
   "steps": [
     {
       "text": "{get} opens the Celerp Connect page, which lists what the subscription adds, such as {backup} and {web}, and takes you to checkout.",

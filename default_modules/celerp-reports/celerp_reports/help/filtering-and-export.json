@@ -6,7 +6,7 @@
   "routes": ["/reports/ar-aging"],
   "permission": "view_financial_reports",
   "order": 2,
-  "checked": "cc407bbc18ff9899ade955b8ee0d7201edb5cc04e46b37ec14c389616bec265a",
+  "checked": "9b9940db9b5f10a6dce7cbff7e7488334f51662ac07499507f0899f0d601e6af",
   "steps": [
     {
       "text": "On an aging report, choose a preset such as {month}. For a custom period, enter the start and end dates and choose {apply}.",
