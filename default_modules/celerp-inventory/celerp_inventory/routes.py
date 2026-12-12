@@ -4014,12 +4014,16 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     if payload.child_sell_by not in _transform_unit_map:
         raise HTTPException(status_code=422, detail=t("inventory.err_unit_unknown", unit=payload.child_sell_by))
     # The child's weight as sent; its quantity, and sold by weight its weight, resolved from it.
-    child_sent = {"sell_by": payload.child_sell_by, "quantity": payload.child_quantity}
+    # The child's sent weight is kept as sent (sold by pieces) or checked against its quantity
+    # (sold by weight, where the resolved amounts replace it).
+    child_weight_sent: dict = {}
     if payload.child_weight is not None:
-        child_sent["weight"] = payload.child_weight
+        child_weight_sent["weight"] = payload.child_weight
     if payload.child_weight_unit:
-        child_sent["weight_unit"] = payload.child_weight_unit
-    child_amounts = resolve_item_amounts({}, child_sent, _transform_unit_map)
+        child_weight_sent["weight_unit"] = payload.child_weight_unit
+    child_amounts = resolve_item_amounts(
+        {}, {"sell_by": payload.child_sell_by, "quantity": payload.child_quantity, **child_weight_sent},
+        _transform_unit_map)
 
     # Child SKU uniqueness against existing items is no longer enforced - SKUs may
     # repeat across physical lots; lot identity is carried by barcode / entity_id.
@@ -4076,7 +4080,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # A transform yields a DIFFERENT product, so no product-family identity carries.
     child_data.pop("gtin", None)
     child_data.pop("catalog_item_id", None)
-    child_data.update({k: v for k, v in child_sent.items() if k in ("weight", "weight_unit")})
+    child_data.update(child_weight_sent)
     child_data.update(child_amounts)
     if payload.child_pieces is not None:
         child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}

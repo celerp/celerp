@@ -64,6 +64,19 @@ async def test_transform_into_a_weight_unit_takes_that_unit(client, session, aut
 
 
 @pytest.mark.asyncio
+async def test_transform_into_pieces_keeps_the_weight_sent_for_the_child(client, session, auth):
+    """A child sold by the piece is not weighed by its quantity: the weight typed for it is kept."""
+    parent = await _gram_item(client, auth)
+    r = await client.post(f"/items/{parent}/transform", headers=auth["headers"], json={
+        "child_sku": f"WC-{uuid.uuid4().hex[:6]}", "child_category": "Gold", "child_sell_by": "piece",
+        "child_quantity": 4, "child_weight": 2.5, "child_weight_unit": "carat"})
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    s = await _state(session, auth, r.json().get("child_id") or r.json().get("id"))
+    assert (s["quantity"], s["sell_by"], s["weight"], s["weight_unit"]) == (4, "piece", 2.5, "carat")
+
+
+@pytest.mark.asyncio
 async def test_merge_reads_a_stale_weight_unit_as_the_sell_unit(client, session, auth):
     a, b = await _gram_item(client, auth, 10), await _gram_item(client, auth, 20)
     for item in (a, b):
