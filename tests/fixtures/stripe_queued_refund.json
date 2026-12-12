@@ -1,0 +1,184 @@
+{
+  "in_b": [
+    [
+      {
+        "event_type": "invoice.payment",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "amount_minor": 60000,
+          "currency": "usd",
+          "reference": "pi_split",
+          "paid_at": "2026-03-05T10:00:00+00:00",
+          "occurred_at": "2026-03-05T10:00:00+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "managed": true,
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 60000
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "event_type": "invoice.payment",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "amount_minor": 60000,
+          "currency": "usd",
+          "reference": "pi_split",
+          "paid_at": "2026-03-05T10:00:00+00:00",
+          "occurred_at": "2026-03-05T10:00:00+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "managed": true,
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 30000
+            },
+            {
+              "invoice": "in_b",
+              "amount_minor": 30000
+            }
+          ]
+        }
+      },
+      {
+        "event_type": "invoice.refund",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "reference": "pi_split",
+          "refund_id": "re_1",
+          "cycle": 1,
+          "transition": "applied",
+          "amount_minor": 20000,
+          "currency": "usd",
+          "occurred_at": "2023-11-14T22:21:40+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 30000
+            },
+            {
+              "invoice": "in_b",
+              "amount_minor": 30000
+            }
+          ],
+          "stripe_invoice": "in_b"
+        }
+      }
+    ]
+  ],
+  "None": [
+    [
+      {
+        "event_type": "invoice.payment",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "amount_minor": 60000,
+          "currency": "usd",
+          "reference": "pi_split",
+          "paid_at": "2026-03-05T10:00:00+00:00",
+          "occurred_at": "2026-03-05T10:00:00+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "managed": true,
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 60000
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "event_type": "invoice.payment",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "amount_minor": 60000,
+          "currency": "usd",
+          "reference": "pi_split",
+          "paid_at": "2026-03-05T10:00:00+00:00",
+          "occurred_at": "2026-03-05T10:00:00+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "managed": true,
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 30000
+            },
+            {
+              "invoice": "in_b",
+              "amount_minor": 30000
+            }
+          ]
+        }
+      },
+      {
+        "event_type": "invoice.refund",
+        "payload": {
+          "company_id": "c1",
+          "entity_id": "doc:stripe:invoice:in_a",
+          "reference": "pi_split",
+          "refund_id": "re_1",
+          "cycle": 1,
+          "transition": "applied",
+          "amount_minor": 20000,
+          "currency": "usd",
+          "occurred_at": "2023-11-14T22:21:40+00:00",
+          "context": {
+            "deposit_account": "1111",
+            "timezone": "Asia/Bangkok",
+            "base_currency": "USD",
+            "rate": "1"
+          },
+          "shares": [
+            {
+              "invoice": "in_a",
+              "amount_minor": 30000
+            },
+            {
+              "invoice": "in_b",
+              "amount_minor": 30000
+            }
+          ],
+          "stripe_invoice": null
+        }
+      }
+    ]
+  ]
+}
