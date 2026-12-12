@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets/tax-books"],
   "permission": "view_fixed_assets",
   "order": 13,
-  "checked": "463aff808948cc1fdf8f4f446913d7020e6bef4b27180963fb42e72f47581785",
+  "checked": "7ee6061c0dad4d171925a73014f562d550a3d4e50441605a373f140e93a568b4",
   "steps": [
     {
       "text": "{title} shows the tax value of each asset under a tax regime, year by year. A tax regime comes from a country module; until one is installed and chosen, the page says so and links to Modules. A category or election set here changes the open years only, and these figures never post to the ledger.",

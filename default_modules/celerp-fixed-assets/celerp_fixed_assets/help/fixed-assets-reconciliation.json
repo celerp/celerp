@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets/reconciliation"],
   "permission": "view_fixed_assets",
   "order": 9,
-  "checked": "f9519c6981d2e64756596a65f58ee0203c965c33485907b40e9349dc0a3d6e49",
+  "checked": "c4d8a6142f0979cd103758c2eead47bf513f19365947d632fcbe5ce1f16d166c",
   "steps": [
     {
       "text": "{title} compares the register with the ledger on each asset account at the date in {at}. Each difference shows its cause and what clears it.",

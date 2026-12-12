@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets/year-end", "/fixed-assets/year-end/print"],
   "permission": "manage_accounting",
   "order": 14,
-  "checked": "fb838d3b986988361425b8afc3bed3626565cfe1ed53228d98f9979ea6c7fbd0",
+  "checked": "e934cc543cf57a4e9a53cbd995f789072726e08b2b3817d745b3d7d1a38a9e40",
   "steps": [
     {
       "text": "{title} lists what to check before the year closes, for the {year} you choose. Each item links to its fix; mark it Noted to keep a record while it stays open, or Accepted with a reason. The year closes once every item is accepted.",

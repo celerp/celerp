@@ -6,7 +6,7 @@
   "routes": ["/subscriptions", "/subscriptions/{entity_id}"],
   "permission": "view_subscriptions",
   "order": 1,
-  "checked": "9779ad3a9398d31808e0505b6ab1aaf19fa1e9cd555e15416c3db7f72a5dd93c",
+  "checked": "a971cafdf4c9214310fd34f234bba8044e354c8fb7cce9d5bb0044f7001c1677",
   "steps": [
     {
       "text": "Open {sales} or {purch} from the sidebar to see sales and purchasing subscriptions separately.",
