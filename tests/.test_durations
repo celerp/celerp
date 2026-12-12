@@ -32495,7 +32495,6 @@
     "tests/test_doc_ref_label.py::test_missing_document_without_an_id_reads_no_draft_state": 0.0018424158915877342,
     "tests/test_list_items_csv_export.py::test_each_export_route_refuses_the_other_kind_of_record": 1.544263708870858,
     "tests/test_list_items_csv_export.py::test_list_and_document_lines_export_as_the_same_csv": 0.6403781240805984,
-    "tests/test_list_page_kit.py::test_page_header_takes_its_actions_by_keyword_only": 0.006032583070918918,
     "tests/test_list_print_bulk_items.py::test_list_print_reads_items_in_one_bulk_call": 1.3487437488511205,
     "tests/test_peer_documents.py::test_a_peer_purchase_order_is_never_marked_sent": 0.008329792879521847,
     "tests/test_po_status_colours.py::test_po_status_card_and_badges_share_one_colour[draft]": 0.1278057089075446,
@@ -37224,5 +37223,15 @@
     "tests/test_import_hint_targets.py::test_a_failed_upload_keeps_the_import_page_header[/subscriptions]": 0.13134563784115016,
     "tests/test_weight_unit_follows_sell_by.py::test_a_batch_import_unit_switch_keeps_the_stock_and_the_piece_count": 0.24725748435594141,
     "tests/test_weight_unit_follows_sell_by.py::test_a_piece_item_created_with_a_weight_and_no_quantity_holds_nothing": 0.05771290697157383,
-    "tests/test_weight_unit_follows_sell_by.py::test_an_item_edit_unit_switch_with_a_quantity_keeps_the_piece_count": 0.1304020513780415
+    "tests/test_weight_unit_follows_sell_by.py::test_an_item_edit_unit_switch_with_a_quantity_keeps_the_piece_count": 0.1304020513780415,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row10-carat-expected10]": 0.02778349118307233,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row11-piece-expected11]": 0.0029228769708424807,
+    "tests/test_list_page_kit.py::test_page_header_takes_its_actions_positionally_as_published_modules_call_it": 0.06151776807382703,
+    "tests/test_mapped_import_steps.py::test_a_fix_typed_on_the_fix_step_reaches_the_staged_rows": 0.009355563204735518,
+    "tests/test_mapped_import_steps.py::test_a_mapping_error_shows_the_mapping_step_again_with_the_error_and_the_file_kept": 0.006416887044906616,
+    "tests/test_mapped_import_steps.py::test_an_expired_file_on_the_fix_step_shows_the_upload_form_with_its_reason": 0.004263340029865503,
+    "tests/test_po_undo_receipt.py::test_undo_a_po_receipt_in_a_closed_period_reverses_on_the_next_open_day": 0.8668077730108052,
+    "tests/test_weight_unit_follows_sell_by.py::test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_was": 0.2660787079948932,
+    "tests/test_weight_unit_follows_sell_by.py::test_an_import_unit_switch_with_no_amount_in_the_new_unit_is_refused_whole": 0.08624862064607441,
+    "tests/test_weight_unit_follows_sell_by.py::test_an_import_upsert_with_no_amount_in_the_sell_unit_keeps_the_stock": 0.2277125238906592
 }
