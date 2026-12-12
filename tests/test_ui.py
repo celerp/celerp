@@ -6830,6 +6830,23 @@ class TestCompanyFilesAggregation:
         assert r.status_code == 400 and "files-section-" not in r.text
 
     @pytest.mark.asyncio
+    async def test_an_upload_by_a_signed_in_user_is_stored_with_their_session(self, ui_client):
+        """The file reaches storage on the company's own contact under the uploader's session,
+        and the reply is the refreshed section read with that same session."""
+        cookies = _authed()
+        ui_client.cookies.update(cookies)
+        store = AsyncMock(return_value={})
+        company = AsyncMock(return_value={"settings": {"self_contact_id": "c-self"}, "current_role": "admin"})
+        with self._patches(upload_contact_file=store, get_company=company):
+            r = await ui_client.post("/finance/company-files", data={"description": "deed", "document_tag": "other"},
+                                     files={"file": ("deed.pdf", b"%PDF-1", "application/pdf")})
+        assert r.status_code == 200 and "files-section-" in r.text, r.text
+        store.assert_awaited_once()
+        assert store.await_args.args == (cookies["celerp_token"], "c-self", b"%PDF-1", "deed.pdf", "application/pdf",
+                                         "deed", "other")
+        assert company.await_args_list and all(c.args[0] == cookies["celerp_token"] for c in company.await_args_list)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("caller", ["expired session", "manager"])
     async def test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body(self, ui_client, caller):
         """The upload route judges its caller by the check named for it before the body is read
