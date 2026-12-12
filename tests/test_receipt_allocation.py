@@ -40,7 +40,7 @@ async def test_a_share_for_an_invoice_not_imported_is_kept_unmatched(stripe_comp
     await _open(co, ("in_a", "EX-A", 60000))
     assert await receive_payment(_split(co, 100000, (("in_a", 60000), ("in_z", 40000)))) is True
     kept = (await _unmatched(co))["items"]
-    assert [(p["reference"], p["amount"]) for p in kept] == [("pi_split:in_z", 400.0)]
+    assert [(p["reference"], float(p["amount"])) for p in kept] == [("pi_split:in_z", 400.0)]
     assert await _accounted(co, ["in_a"]) == 1000.0
 
 
@@ -55,7 +55,7 @@ async def test_a_changed_allocation_replays_its_current_state(stripe_company):
     assert await _accounted(co, ["in_a", "in_b"]) == 1000.0
     assert await receive_payment(_split(co, 100000, (("in_a", 60000), ("in_b", 25000)))) is True
     kept = (await _unmatched(co))["items"]
-    assert [(p["reference"], p["amount"]) for p in kept] == [("pi_split:balance", 150.0)]
+    assert [(p["reference"], float(p["amount"])) for p in kept] == [("pi_split:balance", 150.0)]
     assert await _accounted(co, ["in_a", "in_b"]) == 1000.0
 
 

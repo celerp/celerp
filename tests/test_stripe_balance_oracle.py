@@ -597,6 +597,27 @@ async def test_marking_a_whole_listed_charge_records_its_fee_as_asked_by_the_lis
         w.relay.__exit__(None, None, None)
 
 
+async def test_a_payment_settled_after_import_from_for_an_invoice_from_before_it_is_listed_whole(
+        real_engine, real_client, monkeypatch):
+    # The invoice is older than import-from, so it is never imported and its payment never
+    # posts; the payment settles after import-from, so its money is not in the opening figure
+    # either. The sync lists the whole settled amount for a person to record, on every run
+    # until they do, and the books then equal Stripe.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        tid = w._txn("charge", w._id("ch_"), 107000, 3133, payment_intent=w._id("pi_"))
+        for _ in range(2):
+            open_ = await w.check()
+            assert [(e["id"], e["missing"], e["reason"]["message_key"]) for e in open_] == [
+                (tid, 107000 - 3133, "connectors.stripe_balance_unposted")], w.log
+        assert not await w._posted(tid)
+        await w.mark(open_[0])
+        assert await w.check() == []
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
 async def _foreign_fee_charge(w: World, **kw) -> str:
     """A charge whose fee report, in a currency the payment's books cannot take, is held back."""
     await w.charge(fee_later=True, foreign_fee=True, **kw)

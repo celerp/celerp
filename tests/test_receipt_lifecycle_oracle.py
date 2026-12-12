@@ -152,7 +152,7 @@ async def test_what_stripe_takes_off_an_invoice_after_a_person_recorded_the_bala
         assert await receive_payment(payload) is True
         await invariants(co, 900.0)
         if step != 2:
-            assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == kept
+            assert [(p["reference"], float(p["amount"])) for p in (await _unmatched(co))["items"]] == kept
     held = {p.get("allocation") for _, p in await _postings(co)}
     assert "pi_split:balance" in held, held
     await _reset(co, monkeypatch)

@@ -116,7 +116,7 @@ async def _balance(co, bank: dict, on: str = TODAY) -> float:
     r = await co.api.get(f"/accounting/ledger/{bank['chart_account_code']}", headers=co.headers,
                          params={"date_to": on})
     assert r.status_code == 200, r.text
-    return r.json()["closing_balance"]
+    return float(r.json()["closing_balance"])
 
 
 # ── Payouts ──────────────────────────────────────────────────────────────────

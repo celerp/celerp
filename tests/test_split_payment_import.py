@@ -65,7 +65,7 @@ async def test_a_payment_over_two_invoices_and_the_balance_records_each_share_on
     [balance] = (await _unmatched(co))["items"]
     assert balance["reference"] == "pi_split:balance"
     # Conservation: the shares and the balance part are the amount received.
-    assert sum(_held(a) + _held(b)) + balance["amount"] == 1000.0
+    assert sum(_held(a) + _held(b)) + float(balance["amount"]) == 1000.0
 
     fee = {"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a", "reference": "pi_split",
            "occurred_at": PAID, "fees": {"version": 1, "currency": "usd", "transaction_id": "txn_split",
@@ -101,7 +101,7 @@ async def test_an_invoice_imported_later_takes_its_share_when_the_payment_comes_
     assert await receive_payment(_split(co, 90000)) is True
     assert _held(await doc_of(co, "in_a")) == [600.0]
     # in_b's share is kept until in_b exists, never only acknowledged and never a guess
-    assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == [("pi_split:in_b", 300.0)]
+    assert [(p["reference"], float(p["amount"])) for p in (await _unmatched(co))["items"]] == [("pi_split:in_b", 300.0)]
 
     co.relay.change("invoice.finalized", invoice("in_b", number="EX-B", status="open", amount=30000))
     assert (await sync(co)).ok
@@ -118,7 +118,7 @@ async def test_a_share_its_invoice_refuses_stays_unmatched_under_its_own_key(str
     # Stripe applied more to in_b than in_b owes in Celerp: in_b refuses it.
     assert await receive_payment(_split(co, 100000, (("in_a", 60000), ("in_b", 40000)))) is True
     assert _held(await doc_of(co, "in_a")) == [600.0] and _held(await doc_of(co, "in_b")) == []
-    assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == [
+    assert [(p["reference"], float(p["amount"])) for p in (await _unmatched(co))["items"]] == [
         ("pi_split:in_b", 400.0)]
 
 
@@ -820,7 +820,7 @@ async def test_deleting_a_share_a_person_recorded_puts_that_share_back_and_nothi
     r = await co.api.delete(f"/docs/doc:stripe:invoice:in_c/payments/{recorded['index']}", headers=co.headers)
 
     assert r.status_code == 200, r.text
-    assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == [("pi_split:in_a", 700.0)]
+    assert [(p["reference"], float(p["amount"])) for p in (await _unmatched(co))["items"]] == [("pi_split:in_a", 700.0)]
     b, c = _held(await doc_of(co, "in_b")), _held(await doc_of(co, "in_c"))
     assert (b, c) == ([300.0], [300.0])
     assert sum(b) + sum(c) + 700 == 1300
