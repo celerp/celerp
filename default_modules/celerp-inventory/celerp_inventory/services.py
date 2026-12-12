@@ -4432,7 +4432,7 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     derived = {"quantity": qty}
     if by_weight:
         derived |= {"weight": qty, "weight_unit": unit}
-    elif by_pieces and old_unit and "quantity" in changes and "pieces" not in changes and qty is not None:
+    elif by_pieces and is_pieces_unit(old_unit, unit_map) and "quantity" in changes and "pieces" not in changes and qty is not None:
         derived["pieces"] = int(round(float(qty)))
     return derived
 

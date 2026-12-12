@@ -381,3 +381,39 @@ async def test_a_switch_to_pieces_with_no_piece_count_leaves_the_quantity_unknow
     item = await _gram_item(client, auth, qty=3.0)
     await _patch(client, auth, item, sell_by="piece")
     assert (await _state(session, auth, item)).get("quantity") is None
+
+
+async def _carat_lot_of_three_stones(client, auth) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Rubies", "sell_by": "carat",
+        "quantity": 10.0, "attributes": {"pieces": 3}, "status": "available"})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_import_unit_switch_keeps_the_stock_and_the_piece_count(client, session, auth):
+    # An import record that switches a 10 ct lot of 3 stones to piece and names no quantity
+    # keeps the stock it holds, as on main; the piece count is not rewritten from that quantity.
+    item = await _carat_lot_of_three_stones(client, auth)
+    r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [{
+        "entity_id": item, "event_type": "item.patched", "source": "csv_import",
+        "data": {"name": "Rubies", "sell_by": "piece"},
+        "idempotency_key": f"csv:item:{item}:patch:{uuid.uuid4().hex}"}]})
+    assert r.status_code == 200 and not r.json()["errors"], r.text
+    session.expire_all()
+    s = await _state(session, auth, item)
+    assert (s["sell_by"], s["quantity"], (s.get("attributes") or {}).get("pieces")) == ("piece", 10, 3), s
+
+
+@pytest.mark.asyncio
+async def test_an_item_edit_unit_switch_with_a_quantity_keeps_the_piece_count(client, session, auth):
+    # The same switch on the item page with an explicit quantity keeps that quantity and the
+    # stored piece count: the switch never rewrites pieces, only an edit of a piece-sold quantity does.
+    item = await _carat_lot_of_three_stones(client, auth)
+    await _patch(client, auth, item, sell_by="piece", quantity=5)
+    s = await _state(session, auth, item)
+    assert (s["sell_by"], s["quantity"], (s.get("attributes") or {}).get("pieces")) == ("piece", 5, 3), s
+    await _patch(client, auth, item, quantity=4)
+    s = await _state(session, auth, item)
+    assert (s["quantity"], (s.get("attributes") or {}).get("pieces")) == (4, 4), s
