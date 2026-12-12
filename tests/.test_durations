@@ -37634,12 +37634,7 @@
     "tests/test_import_hint_targets.py::test_a_failed_upload_keeps_the_import_page_header[/subscriptions]": 0.24123257817700505,
     "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_a_weight_sold_row_whose_weight_is_not_its_quantity_is_refused": 0.5097147771157324,
     "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row0-gram-3.0]": 0.007283561397343874,
-    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row1-carat-None]": 0.005567546933889389,
-    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row2-gram-None]": 0.005772110540419817,
-    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row3-piece-4.0]": 0.005737575702369213,
     "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row4-carat-None]": 0.0056476290337741375,
-    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row5-carat-None]": 0.005623372737318277,
-    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row6-piece-None]": 0.005530017428100109,
     "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_piece_count_in_a_piece_default_category_leaves_a_carat_lot_unchanged": 0.4663678715005517,
     "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_ct_on_a_piece_lot_is_written": 0.40011139400303364,
     "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[agreeing-weight]": 0.4918675860390067,
@@ -37849,5 +37844,13 @@
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-1440]": 0.8204567967914045,
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-390]": 0.691132690757513,
     "tests/test_browser/test_scan_fills_starter_row.py::test_long_scan_refusal_fits_phone[chromium]": 1.733399098739028,
-    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 3.082210742868483
+    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 3.082210742868483,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row1-carat-1.5]": 0.09008588595315814,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row2-carat-1.5]": 0.005772601347416639,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row3-gram-None]": 0.006137430667877197,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row5-gram-None]": 0.005132015328854322,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row6-piece-4.0]": 0.005130439531058073,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row7-carat-None]": 0.003575711976736784,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row8-carat-None]": 0.003222848754376173,
+    "tests/test_import_invariants.py::TestUnitAndPriceInvariant::test_quantity_derivation_table[row9-piece-None]": 0.0035247760824859142
 }
