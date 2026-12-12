@@ -8778,15 +8778,9 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
             "The return this vendor credit memo was raised for cannot be found, so voiding it cannot "
             "put the goods back. Void the goods with a stock adjustment instead."))
     data = returned.data or {}
-    # The return's entries come off in place, or on the day a locked period sends them to
-    # (posting_dates.void_reversal): the tax the return moved goes back on that same day.
-    goods = await session.get(Projection, {"company_id": company_id, "entity_id": await auto_je.current_entry(
-        session, company_id, f"je:auto:{doc_id}:rtn:{key}")})
-    sent_back_on = (goods.state or {}).get("ts") if goods is not None else None
-    undone_on = (await correction_day(session, company_id, sent_back_on)
-                 or await auto_je.entry_day(session, company_id, sent_back_on))
-    await auto_je.void_supplier_return(session, company_id=company_id, user_id=user_id, doc_id=doc_id,
-                                       return_key=key, note_id=note_id)
+    # The tax the return moved goes back on the day its goods entry comes off.
+    undone_on = await auto_je.void_supplier_return(session, company_id=company_id, user_id=user_id, doc_id=doc_id,
+                                                   return_key=key, note_id=note_id)
     items = [x for x in data.get("items") or [] if x.get("return_key") == key]
     lots = {x.get("returned_lot_id") or x["item_id"]: x.get("lot_status") or "available" for x in items}
     held = await lock_projections(session, company_id, lots)

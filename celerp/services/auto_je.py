@@ -4400,17 +4400,26 @@ async def _void_je_if_posted(session, *, company_id, user_id, doc_id: str, je_id
 
 
 async def void_supplier_return(session, *, company_id, user_id, doc_id: str, return_key: str,
-                               note_id: str) -> None:
+                               note_id: str) -> str:
     """Reverse the entries one return to the supplier posted on a document (the goods, their
     corrected cost and their landed cost), when the supplier credit note it raised is voided,
     each at the entry standing for it (current_entry). An entry already void is skipped, so a
-    retry reverses nothing twice."""
+    retry reverses nothing twice. Returns the day the goods entry comes off: its own day, or the
+    day a locked period sends the reversal to (void_reversal), so what the return moved with it
+    goes back in the same period."""
+    undone_on = None
     for kind in ("rtn", "rtn-value", "landed-rtn"):
         je_id = await current_entry(session, company_id, f"je:auto:{doc_id}:{kind}:{return_key}")
+        if kind == "rtn":
+            goods = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+            sent_back_on = (goods.state or {}).get("ts") if goods is not None else None
+            undone_on = (await correction_day(session, company_id, sent_back_on)
+                         or await entry_day(session, company_id, sent_back_on))
         await _void_je_if_posted(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, je_id=je_id,
             idem_key=f"{je_id}:void:{note_id}", reason=f"Reversed: supplier credit note {note_id} voided",
             trigger="doc.supplier_return_undone")
+    return undone_on
 
 
 # The JE families that carry a doc's recognized economics: finalize (fin, and
