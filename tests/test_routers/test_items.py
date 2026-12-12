@@ -2564,8 +2564,9 @@ async def test_sell_by_change_weight_to_piece_pulls_pieces_into_qty(client):
 
 
 @pytest.mark.asyncio
-async def test_sell_by_change_piece_to_weight_no_weight_gives_none_qty(client):
-    """Switching sell_by from piece to carat when weight is unset: quantity must become None."""
+async def test_sell_by_change_piece_to_weight_with_no_weight_is_refused_until_the_weight_is_given(client):
+    """Switching sell_by from piece to carat with no weight stored or sent leaves the quantity
+    unknown: the switch is refused and the item kept as it was; given the carats, it lands."""
     import time as _t
     _ts = str(int(_t.time() * 1000))[-6:]
     token = await _token(client)
@@ -2576,16 +2577,24 @@ async def test_sell_by_change_piece_to_weight_no_weight_gives_none_qty(client):
     }, headers=h)
     assert r.status_code == 200, r.text
     item_id = r.json()["id"]
+    before = (await client.get(f"/items/{item_id}", headers=h)).json()
 
     pr = await client.patch(f"/items/{item_id}", json={
         "fields_changed": {"sell_by": {"old": "piece", "new": "carat"}},
     }, headers=h)
-    assert pr.status_code == 200, pr.text
-
+    assert pr.status_code == 422, pr.text
+    assert pr.json()["detail"]["message_key"] == "inventory.err_switch_needs_weight"
     item = (await client.get(f"/items/{item_id}", headers=h)).json()
-    assert item.get("quantity") is None or item.get("quantity") == 0, (
-        f"qty should be None/0 when weight was unset, got {item.get('quantity')}"
-    )
+    assert (item["sell_by"], item["quantity"], item.get("weight")) == (
+        before["sell_by"], before["quantity"], before.get("weight")), item
+
+    pr = await client.patch(f"/items/{item_id}", json={
+        "fields_changed": {"sell_by": {"old": "piece", "new": "carat"}, "weight": {"old": None, "new": 1.25}},
+    }, headers=h)
+    assert pr.status_code == 200, pr.text
+    item = (await client.get(f"/items/{item_id}", headers=h)).json()
+    assert (item["sell_by"], item["quantity"], item["weight"], item["weight_unit"]) == (
+        "carat", 1.25, 1.25, "carat"), item
 
 
 @pytest.mark.asyncio
