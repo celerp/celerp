@@ -618,3 +618,53 @@ async def test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_w
     rebuilt = await _state(session, auth, item)
     assert (*_amounts(rebuilt), rebuilt.get("cost_total")) == (*_amounts(live), live.get("cost_total")), rebuilt
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sell_by, quantity, weight, received, expected", [
+    ("carat", 2, 2, 3.5, (3.5, "carat", 3.5, "carat")),
+    ("piece", 2, 1.5, 3, (3, "piece", None, "gram")),
+], ids=["sold_by_weight_takes_the_sell_unit", "sold_by_pieces_keeps_the_stored_unit"])
+async def test_a_receipt_reads_the_reference_weight_unit_as_stored_not_sent(
+        client, session, auth, sell_by, quantity, weight, received, expected):
+    # The weight unit a receipt copies from its reference item is that item's stored value, not
+    # one the user sent: sold by weight, the parcel weighs its quantity in the sell unit even
+    # when the reference holds a stale gram; sold by pieces, the copied unit is kept.
+    from celerp.events.engine import emit_event
+    from test_receipt_accounting import _doc, _finalize, _parcels, _receive
+    sku, item = f"RS-{uuid.uuid4().hex[:6]}", f"item:{uuid.uuid4()}"
+    await emit_event(session, company_id=auth["company_id"], entity_id=item, entity_type="item",
+                     event_type="item.created", data={
+                         "sku": sku, "name": "Rough", "quantity": quantity, "sell_by": sell_by,
+                         "weight": weight, "weight_unit": "gram", "status": "available", "cost_price": 10},
+                     actor_id=None, location_id=None, source="api", idempotency_key=f"ref:{item}")
+    await session.commit()
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "Rough", "quantity": received, "unit_price": 10.0}])
+    await _finalize(client, auth, bill)
+    r = await _receive(client, auth, bill, {"po_line_index": 0, "quantity_received": received})
+    assert r.status_code == 200, r.text
+    [parcel] = await _parcels(session, auth, bill)
+    assert _amounts(parcel) == expected, parcel
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["edit", "import"])
+async def test_a_sent_weight_unit_that_disagrees_with_the_sell_unit_is_refused(client, session, auth, door):
+    # A weight unit the user sends for an item sold by carat must be carat, at every door.
+    item = await _switch_lot(client, auth, "w2p", False)
+    session.expire_all()
+    before = await _state(session, auth, item)
+    if door == "edit":
+        r = await client.patch(f"/items/{item}", headers=auth["headers"], json={
+            "fields_changed": {"weight_unit": {"old": "carat", "new": "gram"}}})
+        assert r.status_code == 422, r.text
+        refused = r.json()["detail"]["message_key"]
+    else:
+        r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [{
+            "entity_id": item, "event_type": "item.patched", "source": "csv_import", "data": {"weight_unit": "gram"},
+            "idempotency_key": f"csv:item:{item}:patch:{uuid.uuid4().hex}"}]})
+        assert r.status_code == 200, r.text
+        refused = r.json()["errors"][0]["params"]["refusal"]["message_key"]
+    assert refused == "inventory.err_weight_is_quantity", r.text
+    session.expire_all()
+    assert await _state(session, auth, item) == before
