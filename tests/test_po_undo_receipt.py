@@ -109,6 +109,37 @@ async def test_po_finalized_after_an_undone_receipt_books_only_what_was_not_rece
     assert doc["amount_outstanding"] == pytest.approx(40.0)
 
 
+
+@pytest.mark.asyncio
+async def test_undo_a_po_receipt_in_a_closed_period_reverses_on_the_next_open_day(client, session, auth, monkeypatch):
+    # The receipt's entry stays in the closed period it was booked in; the undo reverses it on
+    # the first open business day, as any void of a locked entry does (posting_dates.void_reversal).
+    from datetime import date, datetime, timedelta, timezone
+
+    from celerp.services.auto_je import _doc_receipt_jes
+    from celerp.services.company_lock import locked_company
+    from test_posting_roles_older_stock import _clock
+
+    sku = f"POU-{uuid.uuid4().hex[:6]}"
+    po = await _sent_po(client, auth, [{"sku": sku, "name": "Beads", "quantity": 4, "unit_price": 10.0}])
+    r = await _receive(client, auth, po, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    [entry] = [row.entity_id for row in await _doc_receipt_jes(session, auth["company_id"], po)]
+    booked_on = (await _state(session, auth, entry))["ts"][:10]
+    company = await locked_company(session, auth["company_id"])
+    company.settings = {**company.settings, "timezone": "UTC", "lock_date": booked_on}
+    await session.commit()
+    next_day = date.fromisoformat(booked_on) + timedelta(days=1)
+    _clock(monkeypatch, datetime(next_day.year, next_day.month, next_day.day, 12, tzinfo=timezone.utc), next_day)
+
+    r = await client.delete(f"/docs/{po}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    voided = await _state(session, auth, entry)
+    assert (voided["status"], voided["ts"][:10], voided["reversed_on"]) == ("void", booked_on, next_day.isoformat()), voided
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 0.0, "2110": 0.0}
+    assert (await _state(session, auth, po))["line_items"][0]["quantity_received"] == 0
+
 def _po_page(**state) -> str:
     from ui.routes.documents import _doc_detail
 

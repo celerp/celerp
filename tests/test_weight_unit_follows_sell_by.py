@@ -479,3 +479,45 @@ async def test_an_import_unit_switch_with_no_amount_in_the_new_unit_is_refused_w
     session.expire_all()
     s = await _state(session, auth, item)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (*_amounts(before), 3), s
+
+
+@pytest.mark.asyncio
+async def test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_was(client, session, auth):
+    # A unit correction on the item page (item.updated), then an import row that switches the unit
+    # back with a new quantity (item.patched): delivering each again under its idempotency key
+    # writes nothing, and a rebuild of the projections from the ledger lands on the same
+    # quantity, weight, units and cost as the live writes did.
+    from sqlalchemy import func, select
+
+    from celerp.events.engine import emit_event
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    item = await _gram_item(client, auth)
+    await _patch(client, auth, item, sell_by="carat")
+    sku = (await _state(session, auth, item))["sku"]
+    await _upsert(session, auth, {"sku": sku, "name": "Gold", "sell_by": "gram", "quantity": "150"})
+    live = await _state(session, auth, item)
+    assert (*_amounts(live), live.get("cost_total")) == (150, "gram", 150, "gram", 100.0), live
+
+    of_item = select(LedgerEntry).where(LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == item)
+    count = select(func.count()).select_from(of_item.subquery())
+    events = await session.scalar(count)
+    for event_type in ("item.updated", "item.patched"):
+        last = (await session.execute(of_item.where(LedgerEntry.event_type == event_type)
+                                      .order_by(LedgerEntry.id.desc()).limit(1))).scalar_one()
+        await emit_event(session, company_id=auth["company_id"], entity_id=item, entity_type="item",
+                         event_type=last.event_type, data=dict(last.data), actor_id=last.actor_id,
+                         location_id=last.location_id, source=last.source, idempotency_key=last.idempotency_key)
+    await session.commit()
+    session.expire_all()
+    assert await session.scalar(count) == events
+    assert await _state(session, auth, item) == live
+
+    await lock_company(session, auth["company_id"])
+    await ProjectionEngine.rebuild(session, auth["company_id"])
+    await session.commit()
+    session.expire_all()
+    rebuilt = await _state(session, auth, item)
+    assert (*_amounts(rebuilt), rebuilt.get("cost_total")) == (*_amounts(live), live.get("cost_total")), rebuilt
