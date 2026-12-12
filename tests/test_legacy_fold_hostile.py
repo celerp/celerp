@@ -2,7 +2,8 @@
 
 A release before the core weight field stored a category's Weight (g) as given, so the ledger
 can hold any JSON value there: text, nan, an infinity, a number too large for a float, true, a
-list. Every event and every rebuild folds that value. A value that is not a finite number stays
+list. Every event and every rebuild folds that value. A value that is not a finite number, or
+text in exponent form (6e142: no typed reader takes one, the money reader's grammar), stays
 in the attributes as stored; it never becomes a weight the database refuses, so neither the
 upgrade rebuild nor a save of such an item is refused.
 
@@ -51,6 +52,8 @@ def _reference_weight(value) -> float | None:
     """A finite number of grams, read by decimal parsing; None for anything else."""
     if isinstance(value, bool) or value is None or isinstance(value, (list, dict)):
         return None
+    if isinstance(value, str) and "e" in value.lower().replace("inf", ""):
+        return None   # exponent text: no typed reader takes it, so it is never spelled out as a weight
     try:
         number = Decimal(value.strip()) if isinstance(value, str) else Decimal(value)
     except (InvalidOperation, ValueError, TypeError):

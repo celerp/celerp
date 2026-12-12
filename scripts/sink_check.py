@@ -138,7 +138,8 @@ ENCODERS_CSS = {"css_color"}
 LOWER_BUILDERS = {"ft", "ft_hx", "ft_html", "ft_datastar"}
 RESPONSES = {"Response", "StreamingResponse", "FileResponse"}
 URL_ATTR_TAG = {"data": "object", "poster": "video"}  # these names are URLs only on one element
-NUMERIC_CALLS = {"int", "len", "round", "float", "bool", "abs", "min", "max", "sum"}
+NUMERIC_CALLS = {"int", "len", "round", "float", "bool", "abs", "min", "max", "sum",
+                 "to_float"}  # the money module's float reader: a number or None, never markup
 JS_LIKE_RE = re.compile(r"\b(document|window|location|this|self|el|e|evt|event|htmx|fetch)\.|"
                         r"\bfunction\s*\(|=>|\)\s*;|\b(var|let|const)\s+\w+\s*=|:\s*\S*javascript\s*:", re.I)
 HTML_TAGS = ("a|abbr|b|body|br|button|code|div|em|form|h[1-6]|head|hr|html|i|iframe|img|input|label|li|link|"
@@ -149,6 +150,16 @@ UI_ROOTS = ("ui/", "default_modules/")  # where in-repo components wrap elements
 LOCAL_TOPS: set[str] = set()  # top-level packages of the scanned repo
 MODULE_CONSTS: dict[str, dict[str, ast.AST]] = {}
 MODULE_CLASSES: dict[str, set[str]] = {}  # value classes per module (_value_class)
+
+
+_RETURNS: dict[ast.AST, list[ast.Return]] = {}
+
+
+def _returns(fn) -> list[ast.Return]:
+    """Every return statement under the function *fn*, read once per function."""
+    if fn not in _RETURNS:
+        _RETURNS[fn] = [r for r in ast.walk(fn) if isinstance(r, ast.Return)]
+    return _RETURNS[fn]
 
 
 def _inline_consts(table: dict[str, ast.AST]) -> dict[str, ast.AST]:
@@ -400,6 +411,7 @@ class PyScan(ast.NodeVisitor):
         self.mapping_params: list[set[str]] = []
         self.classes: set[str] = set()  # value classes (_value_class): calls build values, not elements
         self.fstack: list[ast.AST] = []  # enclosing function definitions
+        self.bindings: dict[ast.AST, tuple[dict[str, int], dict[str, list[ast.AST]]]] = {}  # _scope_bindings
 
     def snip(self, node):
         return (ast.get_source_segment(self.src, node) or "")[:140]
@@ -1058,11 +1070,24 @@ class PyScan(ast.NodeVisitor):
         scope = self.fstack[-1] if self.fstack else None
         if scope is None:
             return False
-        stores = sum(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == name
-                     for n in ast.walk(scope))
-        loops = [sub for sub in ast.walk(scope) if isinstance(sub, (ast.For, ast.comprehension))
-                 and any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(sub.target))]
-        return bool(loops) and stores == len(loops) and all(self._is_const(sub.iter) for sub in loops)
+        stores, targets = self._scope_bindings(scope)
+        loops = targets.get(name, [])
+        return bool(loops) and stores.get(name, 0) == len(loops) and all(self._is_const(sub.iter) for sub in loops)
+
+    def _scope_bindings(self, scope):
+        """Per name in the function *scope*: how often it is stored, and the loops naming it in
+        their target. Read once per function, as every name of a call in it asks."""
+        if scope not in self.bindings:
+            stores: dict[str, int] = {}
+            targets: dict[str, list[ast.AST]] = {}
+            for sub in ast.walk(scope):
+                if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                    stores[sub.id] = stores.get(sub.id, 0) + 1
+                if isinstance(sub, (ast.For, ast.comprehension)):
+                    for name in {n.id for n in ast.walk(sub.target) if isinstance(n, ast.Name)}:
+                        targets.setdefault(name, []).append(sub)
+            self.bindings[scope] = (stores, targets)
+        return self.bindings[scope]
 
     def _id_status(self, node):
         """True for a prefixed id, a ``(function, parameter, position, default)`` tuple when it
@@ -1130,7 +1155,7 @@ class PyScan(ast.NodeVisitor):
                 fn = MODULE_FUNCS.get(self.imported[node.func.id][0], {}).get(self.imported[node.func.id][1])
             if fn is not None:
                 leads = {self._lead(r.value, depth + 1, ok) if r.value is not None else None
-                         for r in ast.walk(fn) if isinstance(r, ast.Return)}
+                         for r in _returns(fn)}
                 safe = [ld for ld in leads if ld is not None and ok(ld)]
                 if leads and len(safe) == len(leads):
                     return safe[0]

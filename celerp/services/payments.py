@@ -26,7 +26,7 @@ from sqlalchemy import case, delete, func, select, update
 from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
 from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import figure_text, money_total, round_money, to_decimal
 from ui.i18n import t
 from celerp.accounting_roles import Refused, named_refusal
 
@@ -108,7 +108,7 @@ def _stripe_exponent(currency: str) -> int:
 
 def stripe_amount(api_amount: int, currency: str) -> Decimal:
     """*api_amount*, an integer amount in Stripe's units, as an amount of *currency*."""
-    return Decimal(api_amount).scaleb(-_stripe_exponent(currency))
+    return to_decimal(api_amount).scaleb(-_stripe_exponent(currency))
 
 
 def to_stripe_amount(amount, currency: str) -> int:
@@ -776,7 +776,7 @@ async def receive_fees(payload: dict) -> bool:
             or not isinstance(currency, str) or len(currency) != 3
             or not currency.isascii() or not currency.isalpha()
             or any(type(fees.get(key)) is not int or abs(fees[key]) > 10**14 for key in names)
-            or sum(fees[key] for key in names[:3]) != fees["total_minor"]):
+            or money_total(fees[key] for key in names[:3]) != fees["total_minor"]):
         return False
     try:
         when = datetime.fromisoformat(str(payload.get("occurred_at")))
@@ -862,7 +862,7 @@ _FEE_UNRECORDABLE = ("deleted", "unmatched", "currency", "books")
 
 def _fee_amount(fees: dict) -> str:
     amount = abs(stripe_amount(fees["total_minor"], fees["currency"]))
-    return f"{amount:.{_stripe_exponent(fees['currency'])}f} {fees['currency'].upper()}"
+    return f"{figure_text(amount)} {fees['currency'].upper()}"
 
 
 async def _fee_recorded(session, cid, doc_id: str, document: str, fees: dict, account: str) -> None:
@@ -967,7 +967,7 @@ def dispute_status_key(dispute: dict) -> str:
 
 
 def dispute_amount(amount_minor: int, currency: str) -> str:
-    return f"{stripe_amount(amount_minor, currency):.{_stripe_exponent(currency)}f} {currency.upper()}"
+    return f"{figure_text(stripe_amount(amount_minor, currency))} {currency.upper()}"
 
 
 @_on_invoices

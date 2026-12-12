@@ -18,6 +18,7 @@ from ui.config import PAYMENT_TERMS_URL, get_token as _token
 from ui.i18n import t
 from ui.routes.settings import _check_permission
 from ui.routes.csv_import import (
+    finite_float,
     CsvImportSpec,
     serve_import_template,
     discard_import_csv,
@@ -47,7 +48,7 @@ _LOCATION_SPEC = CsvImportSpec(
 _TAX_SPEC = CsvImportSpec(
     cols=["name", "rate", "tax_type", "is_default", "description"],
     required={"name", "rate"},
-    type_map={"rate": float},
+    type_map={"rate": finite_float},
 )
 
 _TERMS_SPEC = CsvImportSpec(

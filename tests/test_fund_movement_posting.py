@@ -331,18 +331,18 @@ async def test_release_spending_lists_what_a_release_can_still_name(client, sess
         assert r.status_code == 200, r.text
         return [(i["je_id"], i["line_index"], i["left"]) for i in r.json()["items"]]
 
-    assert await listed() == [(newer, 0, 30), (older, 0, 60), (full, 0, 5)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "60.00"), (full, 0, "5.00")]
     r = await _post(client, auth, "release", fund=f["R"], to_fund=None,
                     backing=[{"je_id": older, "line_index": 0, "amount": "25"},
                              {"je_id": full, "line_index": 0, "amount": "5"}])
     assert r.status_code == 200, r.text
-    assert await listed() == [(newer, 0, 30), (older, 0, 35)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "35.00")]
     item = (await client.get("/accounting/funds/release-spending", headers=auth["headers"])).json()["items"][1]
     assert item["date"] == "2026-02-01" and item["account"] == "6200" and item["memo"] == "Funds"
     back = await client.post(f"/accounting/funds/movements/{r.json()['je_id']}/reverse", headers=auth["headers"],
                              json={"date": DATE, "reason": "Wrong bill"})
     assert back.status_code == 200, back.text
-    assert await listed() == [(newer, 0, 30), (older, 0, 60), (full, 0, 5)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "60.00"), (full, 0, "5.00")]
     await _set_role(session, auth, "viewer")
     await session.commit()
     assert (await client.get("/accounting/funds/release-spending", headers=auth["headers"])).status_code == 403
@@ -622,3 +622,18 @@ async def test_year_close_reverse_restores_and_reclose(client, session, auth):
     assert reclosed.status_code == 200, reclosed.text
     assert reclosed.json()["je_id"] != closed.json()["je_id"]
     assert await _results(session, auth, "4100") == {} and await _results(session, auth, f["rna"]) == {f["R"]: -100}
+
+
+async def test_a_typed_amount_finer_than_the_currency_is_refused_not_rounded(client, session, auth):
+    """A fund movement and a payment are money doors: 0.004 or 29.995 USD is refused by name,
+    as a bank transfer refuses it, never rounded into another figure."""
+    from test_change_fund import _outside_invoice
+
+    f = await _setup(client, auth)
+    await _gift(session, auth, f["U1"])
+    r = await _post(client, auth, "transfer", from_fund=f["U1"], to_fund=f["U2"], amount="0.004")
+    assert r.status_code == 422 and _key(r) == "acct.err_amount_minor_unit", r.text
+    paid = await _outside_invoice(client, auth, f["U1"])
+    pay = await client.post(f"/docs/{paid}/payment", headers=auth["headers"], json={
+        "amount": 29.995, "payment_date": "2026-03-02", "bank_account": "1111", "idempotency_key": uuid.uuid4().hex})
+    assert pay.status_code == 422 and _key(pay) == "acct.err_amount_minor_unit", pay.text

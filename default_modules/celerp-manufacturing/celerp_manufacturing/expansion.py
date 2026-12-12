@@ -119,6 +119,6 @@ def explode_demand(lines: list[tuple[str, float]], lookup: ItemLookup) -> dict:
                 raise for_product(state, exc) from None
 
     return {
-        "sub_assemblies": {k: round(v, 6) for k, v in sub.items()},
-        "raw_materials": {k: round(v, 6) for k, v in raw.items()},
+        "sub_assemblies": {item_id: round(qty, 6) for item_id, qty in sub.items()},
+        "raw_materials": {item_id: round(qty, 6) for item_id, qty in raw.items()},
     }

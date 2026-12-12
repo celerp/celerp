@@ -23,7 +23,6 @@ import httpx
 
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
 from celerp.connectors.execution import stored_line
-from celerp.connectors.util import money
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -40,6 +39,7 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
+from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
@@ -191,7 +191,7 @@ class ShopifyConnector(ConnectorBase):
                 out.append(RemoteProduct(
                     key=f"{product['id']}:{variant['id']}", product_id=str(product["id"]),
                     variation_id=str(variant["id"]), sku=(variant.get("sku") or "").strip(),
-                    name=name, description=None, price=money(variant.get("price")),
+                    name=name, description=None, price=to_float(variant.get("price"), tolerant=True),
                     modified=_when(variant.get("updated_at") or product.get("updated_at")),
                     stock=(float(variant.get("inventory_quantity") or 0)
                            if variant.get("inventory_management") == "shopify" else None),
@@ -212,7 +212,7 @@ class ShopifyConnector(ConnectorBase):
         return [RemoteOrder(
             id=str(o["id"]), number=str(o.get("name") or o["id"]),
             status=str(o.get("financial_status") or ""), created=_when(o.get("created_at")),
-            total=money(o.get("total_price")), currency=o.get("currency"), posts=False,
+            total=to_float(o.get("total_price"), tolerant=True), currency=o.get("currency"), posts=False,
         ) for o in orders]
 
     @staticmethod

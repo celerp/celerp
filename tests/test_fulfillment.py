@@ -4,6 +4,9 @@
 """Tests for document fulfillment: fulfill/revert lines, memos, reservations and lifecycle wiring."""
 
 from __future__ import annotations
+from decimal import Decimal
+
+from celerp.services.money import money_total, to_decimal, to_float
 
 import uuid
 from datetime import datetime
@@ -1079,7 +1082,29 @@ async def test_fulfill_spans_across_lots_specific_id_cogs(client, session, auth,
     led = (await client.get(f"/ledger?entity_id={doc_id}", headers=h)).json()["items"]
     fulfilled = next((e for e in led if e.get("event_type") == "doc.fulfilled"), None)
     assert fulfilled is not None
-    assert abs(float(fulfilled["data"].get("total_cogs", 0)) - 140.0) < 1e-6
+    assert money_total(fulfilled["data"]["total_cogs"]) == 140
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_whose_total_cost_no_float_keeps_ships(client, auth):
+    """Two lots costing 450,000,000,000,000.06 each sell on one invoice. Finalize posts that
+    cost exactly; shipping it stores the total cost as the parts that hold it, not a refusal."""
+    h = auth["headers"]
+    tag = uuid.uuid4().hex[:6]
+    ids = []
+    for n in "AB":
+        r = await client.post("/items", headers=h, json={"status": "available", "sku": f"BIG-{tag}-{n}", "name": n,
+                              "quantity": 1, "sell_by": "piece", "cost_price": "450000000000000.06"})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["id"])
+    doc_id = await _create_and_finalize_invoice(client, auth, [
+        {"entity_id": i, "sku": f"BIG-{tag}-{n}", "name": n, "quantity": 1, "unit_price": 1, "sell_by": "piece"}
+        for i, n in zip(ids, "AB")])
+    r = await client.post(f"/docs/{doc_id}/fulfill-lines", headers=h, json={"line_entity_ids": ids})
+    assert r.status_code == 200, r.text
+    led = (await client.get(f"/ledger?entity_id={doc_id}", headers=h)).json()["items"]
+    fulfilled = next(e for e in led if e.get("event_type") == "doc.fulfilled")
+    assert money_total(fulfilled["data"]["total_cogs"]) == Decimal("900000000000000.12")
 
 
 # ---------------------------------------------------------------------------
@@ -1118,8 +1143,8 @@ async def test_items_on_memo_to_lists_outstanding_at_quoted_price(client, sessio
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert {i["id"] for i in resp["items"]} == {eid_a, eid_b}
-    assert {i["id"]: i["holding_value"] for i in resp["items"]} == {eid_a: 500.0, eid_b: 750.0}
-    assert resp["value_total"] == 1250.0
+    assert {i["id"]: i["holding_value"] for i in resp["items"]} == {eid_a: "500.00", eid_b: "750.00"}
+    assert resp["value_total"] == "1250.00"
 
 
 @pytest.mark.asyncio
@@ -1131,9 +1156,9 @@ async def test_items_on_memo_to_uses_quoted_override_not_catalog(client, session
     eid, _ = await _memo_out(client, auth, sku, 800.0, cust, cost_price=400.0, retail_price=1000.0)
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
-    assert resp["value_total"] == 800.0
+    assert resp["value_total"] == "800.00"
     (item,) = resp["items"]
-    assert item["holding_value"] == 800.0
+    assert item["holding_value"] == "800.00"
     # Prove it is genuinely the quoted price, not the catalog value carried on the item.
     assert item.get("retail_price") in (1000.0, None) and item["holding_value"] != 1000.0
 
@@ -1146,7 +1171,7 @@ async def test_items_on_memo_to_excludes_other_customer(client, session, auth, _
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": a})).json()
     assert {i["id"] for i in resp["items"]} == {eid_a}
-    assert resp["value_total"] == 100.0
+    assert resp["value_total"] == "100.00"
 
 
 @pytest.mark.asyncio
@@ -1160,7 +1185,7 @@ async def test_items_on_memo_to_excludes_returned_item(client, session, auth, _s
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert resp["items"] == []
-    assert resp["value_total"] == 0.0
+    assert resp["value_total"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -1172,7 +1197,7 @@ async def test_items_on_memo_to_aggregates_multiple_memos(client, session, auth,
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert {i["id"] for i in resp["items"]} == {eid_1, eid_2}
-    assert resp["value_total"] == 1000.0
+    assert resp["value_total"] == "1000.00"
 
 
 @pytest.mark.asyncio
@@ -1185,7 +1210,7 @@ async def test_items_value_total_reconciles_with_listed_items(client, session, a
     resp = (await client.get("/items", headers=auth["headers"],
                              params={"on_memo_to": cust, "limit": 999})).json()
     listed = round(sum(float(i["holding_value"]) for i in resp["items"]), 2)
-    assert resp["value_total"] == listed == 802.35
+    assert to_float(resp["value_total"]) == listed == 802.35
 
 
 # ---------------------------------------------------------------------------
@@ -1211,7 +1236,7 @@ async def test_partial_memo_return_keeps_balance_out_with_customer(client, sessi
     assert fr.status_code == 200, fr.text
 
     before = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
-    assert before["value_total"] == 700.0
+    assert before["value_total"] == "700.00"
 
     # Customer returns 3, keeps 4.
     rr = await client.post(f"/docs/{doc_id}/revert-lines", headers=auth["headers"],
@@ -1227,7 +1252,7 @@ async def test_partial_memo_return_keeps_balance_out_with_customer(client, sessi
     (still_out,) = after["items"]
     assert still_out["quantity"] == 4.0
     assert still_out["status"] == "memo_out"
-    assert after["value_total"] == 400.0, "4 units still out at the quoted 100 each"
+    assert after["value_total"] == "400.00", "4 units still out at the quoted 100 each"
 
     # The 3 that came back are in stock, and are not counted as still out.
     returned_item = (await client.get(f"/items/{returned['item_id']}", headers=auth["headers"])).json()
@@ -2017,7 +2042,7 @@ async def test_list_items_sold_total_over_full_set(client, session, auth, _setup
     assert len(body["items"]) == 1, "limit must still page the rows"
     assert body["total"] == 3
     # 2 x 100 + 1 x 50 + 3 x 10.5, across all three rows although only one is on the page.
-    assert body["sold_total"] == 281.5
+    assert body["sold_total"] == "281.50"
     assert body["sold_total_missing"] == 0
 
     # Not a sold view: no sold total is computed.
@@ -2334,6 +2359,38 @@ async def test_cogs_posts_at_finalize(client, session, auth, _setup_ids):
     nets = await _je_net(client, auth["headers"])
     assert nets.get("5100") == 10.0, f"finalize must debit COGS 5100 = 2*5, got {nets.get('5100')} (nets={nets})"
     assert nets.get("1130-OB") == -10.0, f"finalize must credit inventory 1130-OB, got {nets.get('1130-OB')} (nets={nets})"
+
+
+@pytest.mark.asyncio
+async def test_cogs_of_lots_whose_sum_no_float_keeps_posts_exactly(client, session, auth, _setup_ids):
+    """Two lots each costing 450,000,000,000,000.06 (a float keeps each) sold on one invoice:
+    their cost, 900,000,000,000,000.12, is a figure no float keeps, yet the books relieve it to
+    the cent instead of refusing the invoice (or, earlier, storing 900,000,000,000,000.1)."""
+    from decimal import Decimal
+    tag = uuid.uuid4().hex[:6]
+    ids = []
+    for n in "AB":
+        r = await client.post("/items", headers=auth["headers"], json={
+            "sku": f"COGSSUM-{tag}-{n}", "name": n, "quantity": 1, "sell_by": "piece", "status": "available",
+            "cost_price": "450000000000000.06"})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["id"])
+    r = await client.post("/docs", headers=auth["headers"], json={"doc_type": "invoice", "line_items": [
+        {"entity_id": i, "sku": f"COGSSUM-{tag}-{n}", "name": n, "quantity": 1, "unit_price": 1, "sell_by": "piece"}
+        for i, n in zip(ids, "AB")]})
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    led = (await client.get("/ledger?entity_type=journal_entry", headers=auth["headers"])).json()["items"]
+    lines = [x for e in led if e["entity_id"].startswith(f"je:auto:{doc_id}") and e["event_type"].endswith(".created")
+             for x in (e.get("data") or {}).get("entries", [])]
+    def net(code):
+        return sum((Decimal(str(x.get("debit") or 0)) - Decimal(str(x.get("credit") or 0))
+                    for x in lines if x["account"] == code), Decimal(0))
+    want = Decimal("900000000000000.12")
+    assert net("5100") == want, lines
+    assert net("1130-OB") == -want, lines
 
 
 @pytest.mark.asyncio
@@ -3180,4 +3237,4 @@ async def test_dashboard_memo_out_counts_and_values_what_is_still_out(client, se
 
     after = (await client.get("/dashboard/kpis", headers=auth["headers"])).json()["inventory"]
     assert after["items_on_memo"] - before["items_on_memo"] == 2
-    assert after["memo_out_value"] - before["memo_out_value"] == 1250.0
+    assert to_decimal(after["memo_out_value"]) - to_decimal(before["memo_out_value"]) == 1250.0

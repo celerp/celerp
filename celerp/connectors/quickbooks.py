@@ -25,7 +25,6 @@ import httpx
 
 from celerp.connectors.http import RateLimitedClient
 from celerp.connectors.execution import stored_line
-from celerp.connectors.util import money
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -43,6 +42,9 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from celerp.models.projections import strip_number
 from celerp.modules.boundary import needs_modules
+from decimal import Decimal
+
+from celerp.services.money import to_decimal, to_float
 
 log = logging.getLogger(__name__)
 
@@ -180,7 +182,7 @@ class QuickBooksConnector(ConnectorBase):
                 ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
                 matches.append(
                     strip_number(ref_id) == strip_number(str(record.get("ref_id") or ""))
-                    and abs((money(invoice.get("TotalAmt")) or 0.0) - float(record.get("total") or 0)) < 0.005
+                    and abs(to_decimal(to_float(invoice.get("TotalAmt"), tolerant=True)) - to_decimal(record.get("total"))) < Decimal("0.005")
                 )
             elif customer is not None:
                 matches.append(contact_matches(record, {
@@ -248,8 +250,8 @@ class QuickBooksConnector(ConnectorBase):
                     name=qb_item.get("Name") or sku,
                     description=qb_item.get("Description") or "",
                     sell_by=sell_by,
-                    sale_price=money(qb_item.get("UnitPrice")),
-                    cost_price=money(qb_item.get("PurchaseCost")),
+                    sale_price=to_float(qb_item.get("UnitPrice"), tolerant=True),
+                    cost_price=to_float(qb_item.get("PurchaseCost"), tolerant=True),
                     idempotency_key=idempotency_key,
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
@@ -268,7 +270,7 @@ class QuickBooksConnector(ConnectorBase):
         return [RemoteProduct(
             key=str(i["Id"]), product_id=str(i["Id"]), variation_id=None, sku=_qb_sku(i),
             name=i.get("Name") or "", description=i.get("Description"),
-            price=money(i.get("UnitPrice")),
+            price=to_float(i.get("UnitPrice"), tolerant=True),
             modified=_qb_when((i.get("MetaData") or {}).get("LastUpdatedTime")),
         ) for i in items if i.get("Type", "") in _QB_ITEM_TYPES]
 
@@ -276,8 +278,8 @@ class QuickBooksConnector(ConnectorBase):
         invoices = await _query(ctx, f"SELECT * FROM Invoice{_where(_from_date(orders_from))}")
         return [RemoteOrder(
             id=str(inv["Id"]), number=str(inv.get("DocNumber") or inv["Id"]),
-            status="paid" if money(inv.get("Balance")) == 0 else "open",
-            created=_qb_when(inv.get("TxnDate")), total=money(inv.get("TotalAmt")),
+            status="paid" if to_float(inv.get("Balance"), tolerant=True) == 0 else "open",
+            created=_qb_when(inv.get("TxnDate")), total=to_float(inv.get("TotalAmt"), tolerant=True),
             currency=(inv.get("CurrencyRef") or {}).get("value"), posts=False,
         ) for inv in invoices]
 
@@ -370,11 +372,11 @@ class QuickBooksConnector(ConnectorBase):
                     line_items = [
                         {
                             "DetailType": "SalesItemLineDetail",
-                            "Amount": float(line.get("total", 0)),
+                            "Amount": to_float(line.get("total", 0)),
                             "Description": line.get("description", ""),
                             "SalesItemLineDetail": {
                                 "Qty": float(line.get("quantity", 1)),
-                                "UnitPrice": float(line.get("unit_price", 0)),
+                                "UnitPrice": to_float(line.get("unit_price", 0)),
                             },
                         }
                         for line in (inv.get("line_items") or [])

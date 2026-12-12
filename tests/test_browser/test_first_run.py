@@ -9,6 +9,7 @@ where a new user starts.
 from __future__ import annotations
 
 import os
+import threading
 from urllib.parse import urlsplit
 
 import httpx
@@ -112,19 +113,16 @@ def test_a_new_test_waits_for_the_restart_the_last_one_started(install):
     assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False
 
 
-def test_a_new_test_waits_for_a_restart_the_api_has_not_reached_yet(install):
-    """POST /system/restart writes its request and keeps serving a moment before it stops: the
-    next test waits for the API that starts after it, never asking the one about to stop."""
-    import threading
-
-    install.restart_requested.touch()
+def test_a_new_test_waits_for_a_restart_still_to_come(install):
+    """The next test can start while a restart is scheduled but the API still serves (setup
+    stops it moments after it answers, schedule_restart): it waits for the restart, never
+    finding the API gone under it."""
+    install.ensure_new()
+    install.restart_requested.touch()  # as schedule_restart does before it stops the API
     api = install.servers.procs[0]
-    stopping = threading.Timer(1.0, api.terminate)
-    stopping.start()
-    try:
-        install.ensure_new()
-    finally:
-        stopping.join()
+    threading.Timer(0.7, api.terminate).start()
+
+    install.ensure_new()
 
     assert install.servers.procs[0] is not api
     assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False

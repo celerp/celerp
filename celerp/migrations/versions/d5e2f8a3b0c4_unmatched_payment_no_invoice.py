@@ -4,7 +4,7 @@
 """A payment kept among the unmatched payments may name no invoice
 
 Revision ID: d5e2f8a3b0c4
-Revises: c4d1e7a2f9b3
+Revises: e5c2b8d1f4a7
 Create Date: 2026-11-30
 
 A payment taken in Stripe that pays no invoice (a payment link, a one-off charge) is kept
@@ -20,7 +20,7 @@ from alembic import op
 from celerp.migrations._locks import lock_tables
 
 revision = "d5e2f8a3b0c4"
-down_revision = "c4d1e7a2f9b3"
+down_revision = "e5c2b8d1f4a7"
 branch_labels = None
 depends_on = None
 

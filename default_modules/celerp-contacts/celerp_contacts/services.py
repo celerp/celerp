@@ -13,6 +13,7 @@ from celerp.importers.results import ImportOutcome, failure_reason, record_refus
 from celerp.models.projections import Projection
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.services.currencies import require_currency_code, require_email, require_phone
+from celerp.services.money import check_typed_amount
 from celerp.services.peer_import import SourceRevision
 
 CONTACT_CREATED = "crm.contact.created"
@@ -45,16 +46,16 @@ class CRMImportRecord(BaseModel):
 
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
     """Refuse (422) a contact write breaking the rules every contact keeps, whichever door
-    it comes through: a name that is not blank, a supported currency, a phone with enough
-    digits and one email address. ``values`` are the fields the write sets; ``current`` is
-    the contact as it stands, None for a new one. A currency the contact already holds is
-    kept even where ISO 4217 has since withdrawn it."""
+    it comes through: a name that is not blank, a recognised currency, a phone with enough
+    digits, one email address and a credit limit the books can store (money's storage
+    check). ``values`` are the fields the write sets; ``current`` is the contact as it
+    stands, None for a new one."""
     if (current is None or "name" in values) and not str(values.get("name") or "").strip():
         raise HTTPException(status_code=422, detail=catalog_refusal("contacts.err_name_required"))
-    if values.get("currency") != (current or {}).get("currency"):
-        require_currency_code(values.get("currency"))
+    require_currency_code(values.get("currency"))
     require_phone(values.get("phone"))
     require_email(values.get("email"))
+    check_typed_amount(values.get("credit_limit"))
 
 
 def contact_import_identity(data: dict) -> str:

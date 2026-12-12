@@ -91,14 +91,26 @@ def failure_reason(exc: BaseException) -> str:
     return str(exc)
 
 
+def _raised_refusal(exc: BaseException):
+    """The refusal a raised error carries: a schema's field errors as validation_refusal
+    reads them, else its detail as as_refusal reads it."""
+    from pydantic import ValidationError
+
+    from celerp.error_body import as_refusal, validation_refusal
+
+    if isinstance(exc, ValidationError):
+        return validation_refusal(exc.errors())
+    return as_refusal(getattr(exc, "detail", None))
+
+
 def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
     """A refused record's reason naming it (``entity_id``, its id or a refusal such as
     ``import.row_n``): a keyed refusal, given or raised by the write, stays keyed inside
     ``import.record_refused``, so it reads in each reader's language; any other reason as text."""
     from celerp.accounting_roles import catalog_refusal
-    from celerp.error_body import as_refusal, keyed
+    from celerp.error_body import keyed
 
-    detail = why if isinstance(why, dict) else as_refusal(getattr(why, "detail", None))
+    detail = why if isinstance(why, dict) else _raised_refusal(why)
     if isinstance(detail, dict) and keyed(detail):
         return catalog_refusal("import.record_refused", entity_id=entity_id, refusal=detail)
     return f"{message_text(entity_id)}: {failure_reason(why)}"
@@ -107,9 +119,9 @@ def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
 def keyed_reason(why: BaseException | str | dict) -> dict:
     """A reason as a keyed refusal: the keyed refusal given or raised, else its text as written."""
     from celerp.accounting_roles import catalog_refusal
-    from celerp.error_body import as_refusal, keyed
+    from celerp.error_body import keyed
 
-    detail = as_refusal(getattr(why, "detail", None)) if isinstance(why, BaseException) else why
+    detail = _raised_refusal(why) if isinstance(why, BaseException) else why
     if isinstance(detail, dict) and keyed(detail):
         return detail
     text = failure_reason(why) if isinstance(why, BaseException) else message_text(why)

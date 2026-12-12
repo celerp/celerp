@@ -113,7 +113,7 @@ SCHEDULE_TERM_FIELDS: frozenset[str] = frozenset({
 LIFECYCLE_OWNED_FIELDS: frozenset[str] = frozenset({
     "status", "finalized", "amount_paid", "amount_outstanding", "payments", "credited",
     "sent_to", "sent_via", "finalized_at", "sent_at", "issued_at", "accepted_at",
-    "received_items", "received_item_ids", "returned_items", "returned_credit", "supplier_credit", "return_received_items",
+    "received_items", "received_item_ids", "returned_items", "returned_credit", "supplier_credit", "return_received_items", "source_return",
     "fulfilled_items", "fulfillment_status", "fulfilled_at", "fulfilled_by", "fulfill_cycle",
     "converted_to", "converted_to_type", "invoiced_on", "source_po_ref", "source_proforma_ref", "source_memo_id", "linked",
     "result", "close_reason", "void_reason", "revert_count", "files",

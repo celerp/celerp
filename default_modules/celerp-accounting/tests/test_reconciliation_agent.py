@@ -268,7 +268,7 @@ async def test_workbench_caps_and_scopes(client):
     assert wb["book_entries_truncated"] is False
     assert wb["session"]["id"] == sid
     assert wb["bank_account"]["id"] == bank["id"]
-    assert wb["difference"] == pytest.approx(5000.0)
+    assert wb["difference"] == "5000.00"
 
     other = await _second_company(client, h)
     r = await client.get(f"/accounting/reconciliation/{sid}/workbench", headers=other)

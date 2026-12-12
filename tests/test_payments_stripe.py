@@ -241,13 +241,17 @@ async def test_a_stripe_amount_the_books_cannot_hold_is_kept_among_the_unmatched
     assert await _pay_je_entities(session, _company_id(tok), eid) == []
     r = await client.get("/payments/unmatched", headers=_h(tok))
     assert [(p["reference"], p["amount"], p["currency"]) for p in r.json()["items"]] == [
-        ("pi_ugx_frac", 100000.5, "UGX")]
+        ("pi_ugx_frac", "100000.50", "UGX")]
 
 
 @pytest.mark.asyncio
-async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, payments_on, monkeypatch):
-    """A balance of 1,000.50 CLP: Stripe charges CLP in whole pesos, so the payment page
-    is refused with a reason rather than charging a rounded amount."""
+async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, session, payments_on, monkeypatch):
+    """A balance of 1,000.50 CLP, as an older release could store it (a peso amount finer than
+    the peso is refused on every write now): Stripe charges CLP in whole pesos, so the payment
+    page is refused with a reason rather than charging a rounded amount."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
     opened = []
 
     async def _mk(**kw):
@@ -259,11 +263,14 @@ async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(c
                                headers=_h(tok))).status_code == 200
     r = await client.post("/docs", json={
         "doc_type": "invoice", "contact_name": "Buyer",
-        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000.5}],
-        "subtotal": 1000.5, "tax": 0.0, "total": 1000.5, "currency": "CLP",
+        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000}], "currency": "CLP",
     }, headers=_h(tok))
     eid = r.json()["id"]
     assert (await client.post(f"/docs/{eid}/finalize", headers=_h(tok))).status_code == 200
+    row = await session.get(Projection, (_company_id(tok), eid))
+    row.state = {**row.state, "subtotal": 1000.5, "total": 1000.5, "amount_outstanding": 1000.5}
+    flag_modified(row, "state")
+    await session.commit()
     token = (await client.post(f"/docs/{eid}/share", headers=_h(tok))).json()["token"]
 
     r = await client.get(f"/pay/{token}", follow_redirects=False)
@@ -436,11 +443,11 @@ async def test_a_payment_clears_to_the_deposit_account_its_page_opened_with(clie
 
 # ── where online payments are deposited ──────────────────────────────────────
 
-async def _bank(client: AsyncClient, tok: str, *, active: bool = True) -> str:
-    """A bank account's chart code; deactivated when not *active*."""
+async def _bank(client: AsyncClient, tok: str, *, active: bool = True, currency: str = "USD") -> str:
+    """A bank account's chart code, kept in *currency*; deactivated when not *active*."""
     r = await client.post("/accounting/bank-accounts", json={
         "bank_name": "Harbor Bank", "account_number": "0001", "bank_type": "checking",
-        "currency": "USD"}, headers=_h(tok))
+        "currency": currency}, headers=_h(tok))
     assert r.status_code == 200, r.text
     bank = r.json()
     if not active:
@@ -545,6 +552,27 @@ async def test_a_payment_whose_deposit_account_is_not_cash_or_an_active_bank_is_
     assert await _pay_je_entities(session, _company_id(tok), eid) == []
     r = await client.get("/payments/unmatched", headers=_h(tok))
     assert [p["reference"] for p in r.json()["items"]] == ["pi_dep"]
+
+
+@pytest.mark.asyncio
+async def test_a_payment_to_a_bank_kept_in_a_third_currency_is_kept_among_the_unmatched(client, session, payments_on):
+    """A USD invoice paid online into a EUR bank on USD books: the bank line could carry no
+    amount in the bank's own currency, so the invoice refuses it and the paid payment is kept
+    whole among the unmatched for a person to record, never lost."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    code = await _bank(client, tok, currency="EUR")
+    delivery = {"company_id": _company_id(tok), "entity_id": eid, "reference": "pi_eur",
+                "amount_minor": 107000, "currency": "usd", "paid_at": PAID.isoformat(),
+                "context": {**BOOKS, "deposit_account": code}, "managed": True}
+
+    assert await receive_payment(delivery) is True
+
+    doc = await _doc_state(client, tok, eid)
+    assert not doc.get("payments") and doc["status"] != "paid"
+    r = await client.get("/payments/unmatched", headers=_h(tok))
+    assert [p["reference"] for p in r.json()["items"]] == ["pi_eur"]
 
 
 @pytest.mark.asyncio
@@ -1005,10 +1033,10 @@ async def test_unmatched_payments_are_listed_newest_first(client, session):
 
     assert r.status_code == 200
     assert r.json() == {"items": [
-        {"reference": "pi_new", "amount": 5000, "currency": "JPY", "company_id": "c-new", "company_name": None,
+        {"reference": "pi_new", "amount": "5000", "currency": "JPY", "company_id": "c-new", "company_name": None,
          "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None,
          "paid_on_set_by_person": False, "action": "set_paid_date"},
-        {"reference": "pi_old", "amount": 1070.0, "currency": "USD", "company_id": "c-old", "company_name": None,
+        {"reference": "pi_old", "amount": "1070.00", "currency": "USD", "company_id": "c-old", "company_name": None,
          "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25",
          "paid_on_set_by_person": False, "action": None},
     ], "refunds": []}

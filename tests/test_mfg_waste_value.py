@@ -262,3 +262,22 @@ async def test_issued_value_is_finished_value_plus_waste_through_the_run_life(cl
     await _sell(client, session, auth, second)
     assert await _identity(session, auth, order) == {"issued": 1010.0, "transferred": 10.0, "wasted": 1000.0}
     await assert_settled(client, session, auth)
+
+
+async def test_no_lot_is_valued_at_a_figure_the_books_cannot_hold(client, session, auth):
+    """A run of 3 (900,000,000,000,001.50 issued) receives a lot of 1 at 300,000,000,000,000.50. Completion
+    records three beads (0.15) wasted and receives the other 2, so the first lot takes a third of
+    900,000,000,000,001.35: 300,000,000,000,000.45, a figure no stored float reads back as (it would store
+    .4375, read as .44, with the shared inventory account hiding the gap). The run is refused naming the
+    figure and nothing changes."""
+    raw = await _component(client, auth, 900000000000000.0, 3, "piece")
+    bead = await _component(client, auth, 1.5, 30, "piece")
+    order = await run(client, auth, await product(client, auth, [(raw, 1), (bead, 10)]), 3)
+    assert (await issue(client, auth, order, key="i")).status_code == 200
+    r = await receive(client, auth, order, 1, key="r")
+    assert r.status_code == 200, r.text
+    lot = r.json()["lot_item_id"]
+    before = await snapshot(session, auth, order, raw, bead, lot)
+    r = await complete(client, auth, order, key="c", waste_items=[{"item_id": bead, "quantity": 3}])
+    assert refusal(r, 422, "money.err_total_unstorable")["params"]["amount"] == "300000000000000.45"
+    assert await snapshot(session, auth, order, raw, bead, lot) == before

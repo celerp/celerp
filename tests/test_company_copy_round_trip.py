@@ -5,6 +5,7 @@ trial balance, receivables and payables as the company it was taken from."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 import importlib.util
 from pathlib import Path
 
@@ -25,8 +26,8 @@ _spec.loader.exec_module(seed_demo)
 
 def _aging(body: dict) -> tuple:
     names = [next(v for k, v in line.items() if k.endswith("_name")) for line in body["lines"]]
-    return ({k: round(v, 2) for k, v in body["buckets"].items()},
-            sorted((name, round(line["total"], 2)) for name, line in zip(names, body["lines"])))
+    return ({k: v for k, v in body["buckets"].items()},
+            sorted((name, line["total"]) for name, line in zip(names, body["lines"])))
 
 
 async def _books(client, tok: str) -> dict:
@@ -37,8 +38,8 @@ async def _books(client, tok: str) -> dict:
     for r in (tb, ar, ap):
         assert r.status_code == 200, r.text
     return {
-        "trial_balance": {line["code"]: (round(line["total_debit"], 2), round(line["total_credit"], 2))
-                          for line in tb.json()["lines"] if line["total_debit"] or line["total_credit"]},
+        "trial_balance": {line["code"]: (Decimal(line["total_debit"]), Decimal(line["total_credit"]))
+                          for line in tb.json()["lines"] if Decimal(line["total_debit"]) or Decimal(line["total_credit"])},
         "receivables": _aging(ar.json()),
         "payables": _aging(ap.json()),
     }

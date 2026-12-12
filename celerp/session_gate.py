@@ -9,6 +9,9 @@ from fastapi import HTTPException, Request, status
 
 from celerp.gateway.state import get_session_token
 
+# The refusals this gate answers with 401: this install has no Connect session, or the
+# session proof is stale. Neither is an ended sign-in (ui.api_client.connect_refused).
+CONNECT_REFUSALS = frozenset({"error.connect_account_first", "error.relay_signed_out"})
 
 
 def _not_connected() -> dict:
