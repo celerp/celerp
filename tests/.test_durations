@@ -38077,5 +38077,10 @@
     "tests/test_l10n_tax_returns.py::test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries[one-account]": 0.7974713104777038,
     "tests/test_l10n_tax_returns.py::test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries[own-account]": 0.9248201595619321,
     "tests/test_tax_cash_basis.py::test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate[one-account]": 0.768685266841203,
-    "tests/test_tax_cash_basis.py::test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate[own-account]": 0.8483802187256515
+    "tests/test_tax_cash_basis.py::test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate[own-account]": 0.8483802187256515,
+    "tests/test_l10n_tax_returns.py::test_a_cash_basis_move_with_no_day_is_refused": 1.5026696538552642,
+    "tests/test_l10n_tax_returns.py::test_return_follows_cash_basis_input_tax_of_goods_sent_back_after_payment_and_the_return_undone": 1.6275073308497667,
+    "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due": 1.4397486229427159,
+    "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_of_a_credit_application_voided_later": 1.2710027378052473,
+    "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_of_a_payment_voided_later": 0.9197623929940164
 }
