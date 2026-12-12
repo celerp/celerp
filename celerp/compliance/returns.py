@@ -470,7 +470,7 @@ def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
         return ()
     role = _OUT if side == "sales" else _IN
     account = tax.get("account")
-    if account and not tax.get("cash_basis") and role not in line_roles(settings, {"account": account}):
+    if account and role not in line_roles(settings, {"account": account}):
         return ()
     return (role,)
 

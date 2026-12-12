@@ -296,6 +296,26 @@ async def test_return_period_attribution_credit_note_cash_basis(client, session,
     assert _box(second, "03") == (600.0, 126.0)
 
 
+async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(client, session, zz_modules):
+    """Two cash-basis rates on one invoice, each due on its own account: a credit note on the line
+    of one rate makes that rate's tax due and leaves the other rate pending, so the return lists
+    the credited line's tax against the note and nothing on the other line."""
+    auth, c = await _es(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output VAT reduced",
+                                                          "account_type": "liability", "parent_code": "2100"}))
+    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True, output_account="2121",
+                                                    report_tags=["es_303_03"])]))["IVA reducido caja"]["id"]
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 6))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex, "date": day(-1, 6)}))
+    await _prepare(client, auth, "303", period("zzES"))
+    box = await _return(client, auth, "303", period("zzES"), box="03")
+    assert sorted((row["doc_id"] == inv["id"], row["line_index"], row["tax"]) for row in box["lines"]
+                  if row["doc_id"] in (inv["id"], note["id"])) == [(False, 0, -100.0), (True, 1, 100.0)]
+
+
 async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     auth, c = await _ph(client, session)
     await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(30.0, c["exempt"])], day())
