@@ -28,10 +28,10 @@ from ui.routes.csv_import import (
     apply_fixes_to_rows,
     column_mapping_form,
     error_report_response,
+    import_upload_form,
     import_upload_page,
     import_result_panel,
     stage_tabular_upload,
-    upload_form,
     validate_cell,
     validate_column_mapping,
     validation_result,
@@ -102,19 +102,7 @@ def setup_routes(app):
         form = await request.form()
         rows, csv_ref, err = await stage_tabular_upload(token, form)
         if err:
-            return await base_shell(
-                page_header(t("subscriptions_import.hdr_import")),
-                upload_form(
-                    cols=_SUB_IMPORT_SPEC.cols,
-                    template_href="/subscriptions/import/template",
-                    preview_action="/subscriptions/import/preview",
-                    has_mapping=True,
-                    error=err,
-                ),
-                title=page_title("subscriptions_import.hdr_import"),
-                nav_active="subscriptions",
-                request=request,
-            )
+            return await import_upload_page(request, "subscriptions_import.hdr_import", "/subscriptions", _SUB_IMPORT_SPEC, "subscriptions", error=err)
         cols = list(rows[0].keys()) if rows else []
         return await base_shell(
             page_header(t("subscriptions_import.hdr_import")),
@@ -141,19 +129,7 @@ def setup_routes(app):
         form = await request.form()
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
-            return await base_shell(
-                page_header(t("subscriptions_import.hdr_import")),
-                upload_form(
-                    cols=_SUB_IMPORT_SPEC.cols,
-                    template_href="/subscriptions/import/template",
-                    preview_action="/subscriptions/import/preview",
-                    has_mapping=True,
-                    error=t("inventory.csv_expired"),
-                ),
-                title=page_title("subscriptions_import.hdr_import"),
-                nav_active="subscriptions",
-                request=request,
-            )
+            return await import_upload_page(request, "subscriptions_import.hdr_import", "/subscriptions", _SUB_IMPORT_SPEC, "subscriptions", error=t("inventory.csv_expired"))
 
         original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_SUB_IMPORT_SPEC.cols), required_targets=_SUB_IMPORT_SPEC.required)
@@ -210,13 +186,7 @@ def setup_routes(app):
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return upload_form(
-                cols=_SUB_IMPORT_SPEC.cols,
-                template_href="/subscriptions/import/template",
-                preview_action="/subscriptions/import/preview",
-                has_mapping=True,
-                error=t("inventory.csv_expired"),
-            )
+            return import_upload_form("/subscriptions", _SUB_IMPORT_SPEC, error=t("inventory.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _SUB_IMPORT_SPEC.cols
         rows = apply_fixes_to_rows(form, rows, cols)

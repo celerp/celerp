@@ -36,11 +36,10 @@ from ui.routes.csv_import import (
     error_report_response,
     import_result_panel,
     import_numbered,
-    import_page_header,
+    import_upload_form,
     import_upload_page,
     translated_labels,
     stage_tabular_upload,
-    upload_form,
     validate_cell,
     validate_column_mapping,
     validation_result,
@@ -540,12 +539,10 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
 
 def setup_routes(app):
 
-    def _upload_header():
-        return import_page_header(t("docs_import.import_documents"), "/docs")
-
-    async def _import_page(request: Request, *, shared_error: str | None = None, link: str = ""):
+    async def _import_page(request: Request, *, shared_error: str | None = None, link: str = "",
+                           upload_error: str | None = None):
         return await import_upload_page(request, "docs_import.import_documents", "/docs", _DOC_IMPORT_SPEC, "docs",
-                                        shared_import_panel(error=shared_error, link=link))
+                                        shared_import_panel(error=shared_error, link=link), error=upload_error)
 
     @app.get("/docs/import")
     async def docs_import_page(request: Request, link: str = ""):
@@ -712,19 +709,7 @@ def setup_routes(app):
         form = await request.form()
         rows, csv_ref, err = await stage_tabular_upload(token, form)
         if err:
-            return await base_shell(
-                _upload_header(),
-                upload_form(
-                    cols=_DOC_IMPORT_SPEC.cols,
-                    template_href="/docs/import/template",
-                    preview_action="/docs/import/preview",
-                    has_mapping=True,
-                    error=err,
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
+            return await _import_page(request, upload_error=err)
         cols = list(rows[0].keys()) if rows else []
         return await base_shell(
             page_header(t("docs_import.import_documents")),
@@ -752,19 +737,7 @@ def setup_routes(app):
         form = await request.form()
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
-            return await base_shell(
-                _upload_header(),
-                upload_form(
-                    cols=_DOC_IMPORT_SPEC.cols,
-                    template_href="/docs/import/template",
-                    preview_action="/docs/import/preview",
-                    has_mapping=True,
-                    error=t("import.csv_expired"),
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
+            return await _import_page(request, upload_error=t("import.csv_expired"))
 
         original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_DOC_IMPORT_SPEC.cols), required_targets=_DOC_IMPORT_SPEC.required)
@@ -824,13 +797,7 @@ def setup_routes(app):
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return upload_form(
-                cols=_DOC_IMPORT_SPEC.cols,
-                template_href="/docs/import/template",
-                preview_action="/docs/import/preview",
-                has_mapping=True,
-                error=t("import.csv_expired"),
-            )
+            return import_upload_form("/docs", _DOC_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols
         rows = apply_fixes_to_rows(form, rows, cols)

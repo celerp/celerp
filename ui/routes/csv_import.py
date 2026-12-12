@@ -288,19 +288,26 @@ def import_page_header(title: str, home: str) -> FT:
     ])
 
 
+def import_upload_form(home: str, spec: CsvImportSpec, error: str | None = None) -> FT:
+    """The upload form of a mapped CSV import under ``home``, with ``error`` after a failed upload."""
+    return upload_form(
+        cols=spec.cols,
+        template_href=f"{home}/import/template",
+        preview_action=f"{home}/import/preview",
+        has_mapping=True,
+        error=error,
+    )
+
+
 async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
-                             *extra: Any) -> Any:
-    """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels."""
+                             *extra: Any, error: str | None = None) -> Any:
+    """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels,
+    the same after a failed upload, which shows ``error``."""
     from ui.components.shell import base_shell, page_title
 
     return await base_shell(
         import_page_header(t(title_key), home),
-        upload_form(
-            cols=spec.cols,
-            template_href=f"{home}/import/template",
-            preview_action=f"{home}/import/preview",
-            has_mapping=True,
-        ),
+        import_upload_form(home, spec, error),
         *extra,
         title=page_title(title_key),
         nav_active=nav_active,
