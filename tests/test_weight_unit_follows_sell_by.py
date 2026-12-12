@@ -657,6 +657,34 @@ async def test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_w
 
 
 @pytest.mark.asyncio
+async def test_a_unit_correction_after_an_adjustment_keeps_the_adjusted_number_through_a_rebuild(client, session, auth):
+    # A carat lot adjusted to 30.25, then corrected to gram with no amount: the number stays
+    # (no carat to gram conversion), the weight follows it in the new unit, and a rebuild of the
+    # projections from the ledger lands on the same state.
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Parcel", "quantity": 10, "sell_by": "carat",
+        "status": "available", "cost_total": 100.0})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    r = await client.post(f"/items/{item}/adjust", headers=auth["headers"], json={"new_qty": 30.25})
+    assert r.status_code == 200, r.text
+    cost = (await _state(session, auth, item)).get("cost_total")
+    await _patch(client, auth, item, sell_by="gram")
+    live = await _state(session, auth, item)
+    assert (*_amounts(live), live.get("cost_total")) == (30.25, "gram", 30.25, "gram", cost), live
+
+    await lock_company(session, auth["company_id"])
+    await ProjectionEngine.rebuild(session, auth["company_id"])
+    await session.commit()
+    session.expire_all()
+    rebuilt = await _state(session, auth, item)
+    assert (*_amounts(rebuilt), rebuilt.get("cost_total")) == (*_amounts(live), live.get("cost_total")), rebuilt
+
+
+@pytest.mark.asyncio
 async def test_a_csv_unit_switch_is_undone_by_switching_back_on_the_item(client, session, auth):
     # A CSV upsert that only changes items records no Import History entry to undo; the switch is
     # undone where it is shown, on the item, and switching back lands the lot exactly as it was.
