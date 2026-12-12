@@ -1454,7 +1454,7 @@ async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_Tak
         LedgerEntry.company_id == cid, LedgerEntry.entity_id == row.entity_id,
         LedgerEntry.event_type == "doc.payment.refunded",
         LedgerEntry.idempotency_key.startswith("stripe-refund:", autoescape=True)))).all()
-    for refund_id in sorted(r for r in refund_ids if r):
+    for refund_id in sorted(r for r in refund_ids if r and not _is_person_refund_id(r)):
         failed = {(p.cycle, p.landing) for p in await refund_postings(session, cid, refund_id, "reversed")}
         for posting in await refund_postings(session, cid, refund_id, "applied"):
             if posting.application is not None or (posting.cycle, posting.landing) in failed:
@@ -1478,15 +1478,15 @@ async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_Tak
 async def _take_back_refunds(session, cid: uuid.UUID, row, key: str, refunds: list[_TakenBack]) -> None:
     """Take the *refunds* standing on the share *key* (_refunds_on_share) off the locked
     invoice *row* before Stripe's move takes the share off it, so no refund sits on more than
-    the share under it: one a person applied is undone (unapply_unmatched_refund) and waits
+    the share under it: one a person applied is undone (_unapply_kept_refund) and waits
     again; one Stripe's delivery booked is taken back under its own ledger name
     (record_stripe_refund "moved") and waits kept."""
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
     reference = receipt_of(key)
     currency = str(row.state.get("currency") or "USD").upper()
     for refund in refunds:
-        if refund.person:
-            await unapply_unmatched_refund(session, cid, refund.refund_id, refund.cycle)
+        if refund.person:  # its kept row is locked already (_lock_kept_refunds)
+            await _unapply_kept_refund(session, cid, await unmatched_refund(session, cid, refund.refund_id, refund.cycle))
             continue
         await record_stripe_refund(
             session, cid, row, refund_id=refund.refund_id, cycle=refund.cycle, transition="moved",
@@ -1507,15 +1507,15 @@ async def _follow_taken_back(session, cid: uuid.UUID, doc_id: str, reference: st
             UnmatchedRefund.transition == "applied", REFUND_OPEN))
         if kept is None or kept.applied_document is not None:
             continue
+        waiting = {"reference": reference, "amount_minor": kept.amount_minor, CURRENCY: kept.currency}
         if kept.applications:
             try:
                 async with session.begin_nested():
-                    await apply_unmatched_refund(session, cid, refund_id, cycle, doc_id)
+                    await _apply_kept_refund(session, cid, kept, doc_id)
                 continue
             except UnmatchedRefused:
                 pass
-        await _notify_unmatched_refund(session, cid, {
-            "reference": reference, "amount_minor": kept.amount_minor, CURRENCY: kept.currency}, moved_off=document)
+        await _notify_unmatched_refund(session, cid, waiting, moved_off=document)
 
 
 @_on_invoices
@@ -2016,6 +2016,12 @@ def _person_refund_id(refund_id: str, application: int, allocation: str) -> str:
     return f"{refund_id}:person:{application}:{allocation}"
 
 
+def _is_person_refund_id(refund_id: str) -> bool:
+    """Whether *refund_id* is one a person's application is recorded under (_person_refund_id)
+    rather than the id of Stripe's refund itself."""
+    return ":person:" in refund_id
+
+
 @dataclass(frozen=True)
 class RefundPosting:
     """One journal entry a change to a Stripe refund posted: its ledger name (*key*,
@@ -2244,9 +2250,13 @@ async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str,
     when it no longer waits, belongs to another company, or the invoice is gone, does
     not hold its payment ("not_held") or cannot take it, or Stripe reported it failed
     ("reversed": the reversal waits to take it back from where it is applied)."""
+    await _apply_kept_refund(session, company_id, await _kept_refund(session, company_id, refund_id, cycle), entity_id)
+
+
+async def _apply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, entity_id: str) -> None:
+    """apply_unmatched_refund on the kept refund *kept*, already locked by the caller."""
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes import holds_online_payment
-    kept = await _kept_refund(session, company_id, refund_id, cycle)
     if kept.applied_document == entity_id:
         return
     if await _waiting_reversal(session, kept) is not None:
@@ -2257,7 +2267,7 @@ async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str,
     if not holds_online_payment(row.state or {}, kept.reference):
         raise UnmatchedRefused("not_held")
     if kept.applied_document is not None:
-        await unapply_unmatched_refund(session, company_id, refund_id, cycle)
+        await _unapply_kept_refund(session, company_id, kept)
     kept.applications += 1
     await _person_refund(session, company_id, kept, entity_id, "applied", kept.occurred_at)
     kept.applied_document, kept.applied_company = entity_id, str(company_id)
@@ -2272,14 +2282,18 @@ async def unapply_unmatched_refund(session, company_id: uuid.UUID, refund_id: st
     closes for good. Undoing one that waits changes nothing. UnmatchedRefused, nothing
     changed, when it is gone, belongs to another company, or the invoice can no longer
     take the undo."""
-    kept = await _kept_refund(session, company_id, refund_id, cycle)
+    await _unapply_kept_refund(session, company_id, await _kept_refund(session, company_id, refund_id, cycle))
+
+
+async def _unapply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund) -> None:
+    """unapply_unmatched_refund on the kept refund *kept*, already locked by the caller."""
     if kept.applied_document is None:
         return
     reversal = await _waiting_reversal(session, kept)
     await _person_refund(session, company_id, kept, kept.applied_document, "reversed",
                          (reversal and reversal.occurred_at) or datetime.now(timezone.utc))
     if reversal is not None:
-        await _close_refund_cycle(session, refund_id, cycle)
+        await _close_refund_cycle(session, kept.refund_id, kept.cycle)
     else:
         kept.applied_document = kept.applied_company = None
     await session.flush()
