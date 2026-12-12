@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 
 import ast
+import importlib
 import json
 import subprocess
 import sys
@@ -831,11 +832,18 @@ def _units(tree: ast.Module):
 
 
 def _file_names(tree: ast.Module) -> dict[str, set[str]]:
-    """Module-level names that stand for modules: a string constant, or a decorator
-    made by needs_modules."""
+    """Module-level names that stand for modules: a string constant, one imported from
+    the module that owns it (journal_accounts.CHART_MODULE), or a decorator made by
+    needs_modules."""
     names = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            owner = importlib.import_module(node.module) if node.module.startswith("celerp.") else None
+            for alias in node.names:
+                value = getattr(owner, alias.name, None)
+                if isinstance(value, str) and value in _PACKAGES.values():
+                    names[alias.asname or alias.name] = {value}
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             value = node.value
             if isinstance(value, ast.Constant) and value.value in _PACKAGES.values():
                 names[node.targets[0].id] = {value.value}
@@ -1014,7 +1022,9 @@ def test_every_connector_method_reaching_a_module_refuses_without_it():
     for path in sorted(_CONNECTORS.glob("*.py")):
         if path.name == "upsert.py":
             continue
-        for cls in ast.parse(path.read_text()).body:
+        tree = ast.parse(path.read_text())
+        names = _file_names(tree)
+        for cls in tree.body:
             if not isinstance(cls, ast.ClassDef):
                 continue
             for fn in cls.body:
@@ -1023,8 +1033,8 @@ def test_every_connector_method_reaching_a_module_refuses_without_it():
                 needs = _module_imports(fn) | {
                     pkg for n in ast.walk(fn) if isinstance(n, ast.Attribute)
                     and getattr(n.value, "id", None) == "_upsert" for pkg in helpers.get(n.attr, ())}
-                if needs - _guarded(fn, {}):
-                    missing[f"{path.name}:{cls.name}.{fn.name}"] = sorted(needs - _guarded(fn, {}))
+                if needs - _guarded(fn, names):
+                    missing[f"{path.name}:{cls.name}.{fn.name}"] = sorted(needs - _guarded(fn, names))
     assert not missing, missing
 
 

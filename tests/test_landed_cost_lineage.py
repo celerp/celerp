@@ -217,6 +217,8 @@ _BOOKED_READERS = {
     (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",
     (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
     (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"):
+        "a shop order line's total over the stock lots it was drawn from, by quantity",
 }
 
 # Functions that put a rounding unit on one part, and why that is not a spread over parts.
