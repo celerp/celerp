@@ -957,9 +957,15 @@ def _posts_to(tax: dict, target) -> bool:
 
 def _line_tax_basis(doc: dict, target):
     """Where a document's tax that posts to ``target`` (_posts_to) belongs: each line's share of
-    it (bill_line_charges) by line number, or the document's own fund when no line carries any."""
-    basis = {n: tax for n, (_, _, tax) in enumerate(
-        bill_line_charges(doc, lambda t: _posts_to(t, target)), 1) if tax > 0}
+    it (bill_line_charges) by line number, or the document's own fund when no line carries any.
+    The side's tax role (target None) takes each line's whole tax less what posts elsewhere, so
+    tax the document states without itemising it stays on the lines (as _sale_tax_lines' rest)."""
+    if target is None:
+        elsewhere = bill_line_charges(doc, lambda t: not _posts_to(t, None))
+        taxes = [tax - other for (_, _, tax), (_, _, other) in zip(bill_line_charges(doc), elsewhere)]
+    else:
+        taxes = [tax for _, _, tax in bill_line_charges(doc, lambda t: _posts_to(t, target))]
+    basis = {n: tax for n, tax in enumerate(taxes, 1) if tax > 0}
     return basis or HEADER
 
 
