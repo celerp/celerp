@@ -503,7 +503,8 @@ def _register_routes(app, report: Report) -> None:
                 return RedirectResponse("/login", status_code=302)
             body = await _error_box(request, e)
         return await _page(request, _crumbs(report),
-                           page_header(t(report.title_key), actions=report_action_buttons(f"{here}/print", f"{here}.csv", params)),
+                           page_header(t(report.title_key),
+                                       *report_action_buttons(f"{here}/print", f"{here}.csv", params)),
                            P(t(report.hint_key), cls="settings-hint"), _chooser(report, params, classes, setup, here),
                            *([H2(_subtitle(params), cls="section-title")] if _subtitle(params) else []), body,
                            title_key=report.title_key)

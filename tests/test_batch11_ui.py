@@ -15,7 +15,7 @@ CSS = ROOT / "ui/static/app.css"
 
 def test_shared_header_actions_slot():
     action = A("Back", href="/reports", cls="btn btn--secondary")
-    for header in (page_header("Reports", actions=(action,)), list_page_header("Reports", action)):
+    for header in (page_header("Reports", action), list_page_header("Reports", action)):
         soup = BeautifulSoup(to_xml(header), "html.parser")
         assert soup.select_one(".page-header > .page-actions > a.btn.btn--secondary")["href"] == "/reports"
     css = CSS.read_text()

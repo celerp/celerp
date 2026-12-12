@@ -288,7 +288,8 @@ def setup_routes(app):
             actions = ()
             content = _error_content(e)
         title = REPORTS[key][3]
-        return await _page(request, page_header(t(title, get_lang(request)), actions=actions), content, title=page_title(title))
+        return await _page(request, page_header(t(title, get_lang(request)),
+                                                *actions), content, title=page_title(title))
 
     async def _balance_sheet(request, token, company):
         as_of = _as_of(request, company)

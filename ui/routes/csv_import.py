@@ -264,7 +264,7 @@ def serve_import_template(app, area: str, home: str) -> None:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             return await base_shell(
-                page_header(t("btn.download_template"), actions=[import_back_link(home)]),
+                page_header(t("btn.download_template"), import_back_link(home)),
                 flash(refusal_text(e.detail)),
                 title=page_title("btn.download_template"), request=request,
             )
@@ -282,10 +282,9 @@ def import_page_header(title: str, home: str) -> FT:
     The same before and after a failed upload."""
     from ui.components.shell import page_header
 
-    return page_header(title, actions=[
-        import_back_link(home),
-        A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"),
-    ])
+    return page_header(title,
+                       import_back_link(home),
+                       A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"))
 
 
 def import_upload_form(home: str, spec: CsvImportSpec, error: str | None = None) -> FT:

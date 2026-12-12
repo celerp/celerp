@@ -162,7 +162,7 @@ def setup_routes(app):
         # report page, so a caller can swap it into #main-content.
         return await _page_or_fragment(
             request,
-            page_header(t("page.accounting", get_lang(request)), actions=actions),
+            page_header(t("page.accounting", get_lang(request)), *actions),
             content,
             title=page_title("page.accounting"),
             nav_active="accounting",

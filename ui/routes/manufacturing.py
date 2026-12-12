@@ -681,7 +681,7 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("manufacturing.component_requirements"),
-                actions=[Button(t("btn.print"), type="button", cls="btn btn--primary", onclick="window.print()")],
+                Button(t("btn.print"), type="button", cls="btn btn--primary", onclick="window.print()"),
             ),
             _intro("clipboard-list", t("manufacturing.requirements_intro")),
             head,

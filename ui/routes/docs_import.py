@@ -561,7 +561,7 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("received.title"),
-                actions=[A(t("received.import_shared"), href="/docs/import#shared-import", cls="btn btn--primary")],
+                A(t("received.import_shared"), href="/docs/import#shared-import", cls="btn btn--primary"),
             ),
             P(t("received.hint"), cls="text-muted"),
             received_table(items),

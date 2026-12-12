@@ -1221,10 +1221,7 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("contacts.sales_funnel"),
-                actions=[
-                    A(t("page.new_deal"), href="/crm/deals/new", cls="btn btn--primary") if sfn_installed else "",
-                    toggle,
-                ],
+                A(t("page.new_deal"), href="/crm/deals/new", cls="btn btn--primary") if sfn_installed else "", toggle,
             ),
             kanban,
             Span("", id="deal-error"),
@@ -2224,7 +2221,7 @@ def setup_routes(app):
         if not token:
             return RedirectResponse("/login", status_code=302)
         return await base_shell(
-            page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
             _csv_upload_form(
                 cols=_CONTACT_IMPORT_SPEC.cols,
                 template_href="/crm/import/contacts/template",
@@ -2263,7 +2260,7 @@ def setup_routes(app):
         rows, csv_ref, err = await stage_tabular_upload(token, form)
         if err:
             return await base_shell(
-                page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
                 _csv_upload_form(
                     cols=_CONTACT_IMPORT_SPEC.cols,
                     template_href="/crm/import/contacts/template",
@@ -2278,7 +2275,7 @@ def setup_routes(app):
         import csv as _csv_mod, io as _io
         cols = list(rows[0].keys()) if rows else []
         return await base_shell(
-            page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
             _csv_column_mapping_form(
                 csv_cols=cols,
                 target_cols=_CONTACT_IMPORT_SPEC.cols,
@@ -2305,7 +2302,7 @@ def setup_routes(app):
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
             return await base_shell(
-                page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
                 _csv_upload_form(
                     cols=_CONTACT_IMPORT_SPEC.cols,
                     template_href="/crm/import/contacts/template",
@@ -2324,7 +2321,7 @@ def setup_routes(app):
             csv_ref = await stash_import_csv(token, csv_text)
             rows = list(_csv_mod.DictReader(_io.StringIO(csv_text)))
             return await base_shell(
-                page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
                 _csv_column_mapping_form(
                     csv_cols=original_cols,
                     target_cols=_CONTACT_IMPORT_SPEC.cols,
@@ -2348,7 +2345,7 @@ def setup_routes(app):
         cols = remapped_cols or (list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols)
 
         return await base_shell(
-            page_header(t("contacts.import_contacts"), actions=[_csv_import_back_link("/contacts/customers")]),
+            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
             _csv_validation_result(
                 col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
                 csv_ref=csv_ref,

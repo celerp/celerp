@@ -162,7 +162,7 @@ def setup_routes(app):
                          (t("firm_view.title", lang), None)]),
             page_header(
                 t("firm_view.title", lang),
-                actions=[A(t("firm_view.move", lang), href=MOVE_PAGE, cls="btn btn--secondary btn--sm")],
+                A(t("firm_view.move", lang), href=MOVE_PAGE, cls="btn btn--secondary btn--sm"),
             ),
             P(t("firm_view.description", lang)),
             _filters(q, sync, lang),

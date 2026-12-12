@@ -987,7 +987,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t(heading, get_lang(request)), actions=actions), content,
+        return await _page(request, page_header(t(heading, get_lang(request)), *actions), content,
                            title=page_title(title))
 
     @app.get("/reports/pnl")
@@ -1025,7 +1025,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_balance_sheet"))
 
     @app.get("/reports/trial-balance")
@@ -1056,7 +1056,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
                            content, title=page_title("rpt.opening_tie_out"))
 
     @app.get("/reports/general-ledger")
@@ -1091,7 +1091,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_general_ledger"))
 
     @app.get("/reports/cash-flow")
@@ -1117,7 +1117,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_cash_flow"))
 
     @app.get("/reports/extended-journal")
@@ -1157,7 +1157,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_extended_journal"))
 
     @app.get("/reports/ledger/{account_code}")
@@ -1376,7 +1376,7 @@ def setup_routes(app):
             selector,
             body,
         )
-        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), actions=actions),
+        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), *actions),
                            content, title=page_title("acct.soa_title"))
 
     # ── Print ──────────────────────────────────────────────────────────────

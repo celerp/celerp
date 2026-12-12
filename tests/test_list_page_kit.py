@@ -45,15 +45,18 @@ def test_page_header_without_summary_is_unchanged():
     # The markup every page (and the report goldens) had before the summary keyword existed.
     expected = ('<div class="page-header">\n  <h1 class="page-title">Lists</h1>\n'
                 '  <div class="page-actions">\n<a href="/new">New</a>  </div>\n</div>\n')
-    assert to_xml(page_header("Lists", actions=[A("New", href="/new")])) == expected
-    assert to_xml(page_header("Lists", actions=[A("New", href="/new")], summary="")) == expected
+    assert to_xml(page_header("Lists", A("New", href="/new"))) == expected
+    assert to_xml(page_header("Lists", A("New", href="/new"), summary="")) == expected
     assert to_xml(list_page_header("Lists", A("New", href="/new"))) == expected
 
 
-def test_page_header_takes_its_actions_by_keyword_only():
-    # One slot, one way to fill it: a positional action would be a second name for actions=.
+def test_page_header_takes_its_actions_positionally_as_published_modules_call_it():
+    # The module template builds its pages with page_header(title, *actions); that published form is
+    # the one form, so the actions land in the slot in order and there is no actions= second name.
+    soup = _soup(page_header("Maintenance", A("Calendar", href="/cal"), A("New", href="/new")))
+    assert [a["href"] for a in soup.select(".page-header > .page-actions > a")] == ["/cal", "/new"]
     with pytest.raises(TypeError):
-        page_header("Lists", A("New", href="/new"))
+        page_header("Maintenance", actions=[A("New", href="/new")])
 
 
 def test_header_summary_sits_under_the_title_and_keeps_the_actions():
