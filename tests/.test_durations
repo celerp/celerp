@@ -29165,7 +29165,6 @@
     "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:doc.fund_changed]": 0.8622703420114703,
     "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:doc.payment.disputed]": 0.7611745710019022,
     "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:rev_schedule.created]": 0.7276514339610003,
-    "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:rev_schedule.fund_changed]": 1.6470952550298534,
     "default_modules/celerp-subscriptions/tests/test_subscriptions_ui.py::test_an_agreement_with_documents_in_history_review_names_its_next_bill_not_its_first": 0.34450678405119106,
     "default_modules/celerp-subscriptions/tests/test_vertical_pages.py::test_agreement_kind_member_grace_checked_and_changed_on_schedule": 0.35558043903438374,
     "default_modules/celerp-subscriptions/tests/test_vertical_pages.py::test_an_empty_view_with_agreements_says_nothing_matches": 0.3346722779679112,
@@ -37905,5 +37904,8 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_by_their_lot_for_a_line_that_paid_no_cent_take_the_lots_cent_as_it_was_booked": 1.4701826367527246,
     "tests/test_landed_cost_provenance.py::test_lines_sent_back_together_never_take_a_cent_another_of_them_took_in_the_same_return": 0.787065708078444,
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[nothing sold]": 1.4178384349215776,
-    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[one sold first]": 1.7160029518418014
+    "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[one sold first]": 1.7160029518418014,
+    "tests/test_stripe_balance_oracle.py::test_a_payment_settled_after_import_from_for_an_invoice_from_before_it_is_listed_whole": 2.1807709988206625,
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_imported_on_its_own_is_refunded_disputed_and_released_where_it_is_held": 1.1335792429745197,
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[adopted on its own]": 1.3358145128004253
 }

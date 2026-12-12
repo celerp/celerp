@@ -16,6 +16,7 @@ Run as a script for the census table: ``python owned_fields_census.py``.
 from __future__ import annotations
 
 import ast
+import importlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from shipped_sources import PREMIUM_ROOT, SHIPPED_ROOTS
@@ -302,15 +303,31 @@ def _event_types(event, fn, constants: dict) -> set[str] | None:
     return found or None
 
 
+def _constants(tree: ast.Module) -> dict[str, object]:
+    """{name: value} for the module's own constants and the string constants it imports from
+    another module (at the top or inside a function), so a call naming one is read as its value."""
+    found: dict[str, object] = {n.targets[0].id: n.value.value for n in tree.body
+                                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                                and isinstance(n.value, ast.Constant)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            for alias in n.names:
+                try:
+                    value = getattr(importlib.import_module(n.module), alias.name, None)
+                except ImportError:
+                    continue
+                if isinstance(value, str):
+                    found.setdefault(alias.asname or alias.name, value)
+    return found
+
+
 def doors() -> list[Door]:
     """Every call that writes a doc.created or doc.updated event (emit_event or
     connector_upsert), with the owned-field check its function runs. An event type that is
     not a string the census can read is kept as its source text."""
     found = []
     for path, tree in _sources():
-        constants = {n.targets[0].id: n.value.value for n in tree.body
-                     if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
-                     and isinstance(n.value, ast.Constant)}
+        constants = _constants(tree)
         for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
             inner = {id(c) for g in ast.walk(fn) if g is not fn and isinstance(g, (ast.FunctionDef, ast.AsyncFunctionDef))
                      for c in ast.walk(g)}
