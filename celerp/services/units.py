@@ -119,6 +119,8 @@ def settings_units(settings: dict | None) -> list[dict]:
 # The weight fields engine._seal_net_weight records on an item event whose data the item does
 # not take as its fields (a sale, an adjustment): the projection stores them as given.
 SEALED_NET_WEIGHT = "sealed_net_weight"
+# The fields that record a lot's weight: how much, and in which unit.
+WEIGHT_FIELDS = ("weight", "weight_unit")
 
 
 def is_weight_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
@@ -204,7 +206,7 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
     if sell_unit_needs_quantity(given, before, item, unit_map):
         return "quantity"
     fields = net_weight_fields(item, unit_map, before)
-    for key in ("weight_unit", "weight"):
+    for key in reversed(WEIGHT_FIELDS):  # the unit first: a weight in another unit reads as a wrong weight
         value = given.get(key)
         if key not in fields or value in (None, ""):
             continue

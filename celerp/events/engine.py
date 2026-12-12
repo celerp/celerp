@@ -475,8 +475,8 @@ _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated"
 
 
 # Item events whose data the item takes as its fields: the seal writes its weight fields there.
-_NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
-_NET_WEIGHT_KEYS = ("quantity", "sell_by", "weight", "weight_unit")
+NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+NET_WEIGHT_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
 
 
 async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -> None:
@@ -498,7 +498,7 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     event_type = kwargs["event_type"]
     before = previous_state or {}
     after = ProjectionEngine._apply(before, event_type, kwargs["data"])
-    if event_type not in _NET_WEIGHT_WRITES and all(after.get(k) == before.get(k) for k in _NET_WEIGHT_KEYS):
+    if event_type not in NET_WEIGHT_WRITES and all(after.get(k) == before.get(k) for k in NET_WEIGHT_KEYS):
         return
     from celerp.services.company_lock import held_company
     from celerp.services.units import (SEALED_NET_WEIGHT, build_unit_map, net_weight_fields, net_weight_refusal,
@@ -520,7 +520,7 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     if event_type == "item.updated":
         data["fields_changed"] = {**data["fields_changed"],
                                   **{k: {"old": before.get(k), "new": v} for k, v in fill.items()}}
-    elif event_type in _NET_WEIGHT_WRITES:
+    elif event_type in NET_WEIGHT_WRITES:
         data.update(fill)
     else:
         data[SEALED_NET_WEIGHT] = fill

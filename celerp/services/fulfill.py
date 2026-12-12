@@ -86,7 +86,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     older release recorded instead). This is the one reading of what came back of a lot.
 
     No lot has more back than it went out with: units a return recorded past that (a release
-    valued a whole return from one lot) count against the other sold lots of its SKU the return
+    valued a whole return from one lot, or from a lot no sale sent out) count against the other sold lots of its SKU the return
     could have taken back, most recent first, each sold before the return was received and, on
     a credit note raised on an invoice, sent out by that invoice. Returns are read in the order
     they were received, so the answer is the same whichever lots are asked about.
@@ -134,9 +134,10 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
     items = Projection.company_id == cid, Projection.entity_type == "item"
     skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
         *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
+    # Every lot of the SKUs: an older release valued a return on no invoice from whichever lot
+    # its line named, sold or still in stock.
     rows = (await session.execute(select(Projection).where(*items, or_(
-        Projection.entity_id.in_(lot_ids),
-        (Projection.state["status"].as_string() == "sold") & Projection.state["sku"].as_string().in_(skus),
+        Projection.entity_id.in_(lot_ids), Projection.state["sku"].as_string().in_(skus),
     )))).scalars().all()
     pool = {r.entity_id: r.state or {} for r in rows}
     # The lot's age: its row's creation time, as receive_return's _returned_parts orders lots.
@@ -161,7 +162,10 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(pool)),
         LedgerEntry.event_type.in_(("item.created", "item.fulfilled")),
     ).order_by(LedgerEntry.id))).scalars().all()}
-    sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
+    # A lot no sale sent out has nothing to take back: what a return valued from it took counts
+    # against the SKU's sold lots, as units past what a sold lot sent out do.
+    sent = {lot: to_decimal(state.get("quantity") or 0) if lot in lot_ids or state.get("status") == "sold"
+            else Decimal(0) for lot, state in pool.items()}
     units_back: dict[str, Decimal] = {}
     parts: dict[int, list[tuple[str, Decimal]]] = {}  # return -> (lot, its sale's share) taken, named lot first
     currency = await auto_je.company_currency(session, cid)

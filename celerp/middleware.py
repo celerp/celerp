@@ -25,6 +25,7 @@ from celerp.held_back import HeldBack, held_back
 from celerp.services.money import typed_float
 from celerp.services.runtime_state import is_draining
 from ui.i18n import t
+from ui.routes.auth import IMPORT_BACKUP
 
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 _UNCAPPED = (
     "/backup/import", "/backup/import-bootstrap", "/migrations/bootstrap/scan", "/migrations/scan",
     "/migrations/start-company/scan", "/migrations/several",
-    "/setup/import-backup", "/setup/migrate/scan", "/setup/new-company/migrate/scan",
+    IMPORT_BACKUP, "/setup/migrate/scan", "/setup/new-company/migrate/scan",
     "/setup/migrate/check", "/setup/new-company/migrate/check", "/setup/new-company/migrate/several",
 )
 # A bulk attachment archive is taken up to the total its files may unpack to.

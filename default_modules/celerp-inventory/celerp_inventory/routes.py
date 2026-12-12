@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
-from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
+from celerp.events.engine import NET_WEIGHT_KEYS, HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
 from celerp.importers.tabular import HEADER_SEARCH_LINES, MAX_CELLS, MAX_ROWS
 from celerp.inventory_codes import (
@@ -2848,7 +2848,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     # A weight or weight unit typed against a weight-sold item is refused, naming it: the
     # item stores its sell unit and quantity there; so is a sell unit change that would
     # carry the quantity across units unconverted (units.net_weight_refusal).
-    if changed_keys & {"weight", "weight_unit", "quantity", "sell_by"}:
+    if changed_keys & NET_WEIGHT_KEYS:
         _given = {k: (c or {}).get("new") for k, c in payload.fields_changed.items()}
         _after = {**_proj.state, **_given}
         weight_refusal = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)),

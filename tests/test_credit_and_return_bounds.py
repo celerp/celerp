@@ -61,8 +61,8 @@ async def _return(client, auth, cn: str, sku: str, qty: float, lot: str | None =
 async def _no_sale(session, auth, r, cost: float | set[float], sku: str) -> dict:
     """``r`` received one lot of ``sku`` that no sale sent out, at ``cost`` (or one of a set,
     where lots made in one test transaction tie on age): it takes no cost
-    of sales back, carries no sold lot it was valued from, and its value is a stock gain on the
-    return's own journal entry."""
+    of sales back, carries no sold lot it was valued from, and its value, to the currency, is a
+    stock gain on the return's own journal entry."""
     from celerp.models.projections import Projection
     assert r.status_code == 200, r.text
     body = r.json()
@@ -83,7 +83,10 @@ async def _no_sale(session, auth, r, cost: float | set[float], sku: str) -> dict
         if je.state.get("status") == "posted" for e in je.state.get("entries") or []]
     gained = sum(Decimal(str(e.get("credit") or 0)) - Decimal(str(e.get("debit") or 0))
                  for e in entries if "stock_gain" in (e.get("account_roles") or []))
-    assert gained == Decimal(str(cost)), entries
+    from celerp.services.auto_je import company_currency
+    from celerp.services.money import round_money
+    # The journal books the lot's value to the currency (a sub-cent unit cost rounds there).
+    assert gained == round_money(cost, await company_currency(session, auth["company_id"])), entries
     return back
 
 
@@ -340,8 +343,8 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
 
 async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str | None = None, unit_cost=None) -> None:
     """Rewrite returned ``lots`` as v2.10.0 created them: valued from ``valued_from`` (else as
-    recorded), a unit ``cost_price`` (``unit_cost``, else the head's cost_total over the
-    quantity) and no cost_total, on the creation entry and the lot, and each receipt's journal
+    recorded), a unit ``cost_price`` (``unit_cost``, one for every lot or {lot: unit cost}, else
+    the head's cost_total over the quantity) and no cost_total, on the creation entry and the lot, and each receipt's journal
     entry as that release posted it (_receipt_entries_as_the_release_posted)."""
     from sqlalchemy import update
 
@@ -353,7 +356,8 @@ async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str
     rewrites = []
     for m in made:
         data = dict(m.data)
-        price = unit_cost if unit_cost is not None else data.pop("cost_total") / data["quantity"]
+        price = unit_cost.get(m.entity_id) if isinstance(unit_cost, dict) else unit_cost
+        price = price if price is not None else data.pop("cost_total") / data["quantity"]
         data.pop("cost_total", None)
         rewrites.append((m, {**data, "cost_price": price}))
     entries = await _receipt_entries_as_the_release_posted(session, auth["company_id"], {m.entity_id: d for m, d in rewrites})
@@ -638,12 +642,10 @@ async def _unlinked_return(client, auth, sku: str, lines: list[float], lot: str 
         "idempotency_key": f"ret-{uuid.uuid4()}"})
 
 
-async def _receipt_past_the_sale(client, session, auth, sku: str, lot: str | None):
-    """A unit of ``sku`` back on no invoice once every unit sold is back: a receipt at no cost."""
-    r = await _unlinked_return(client, auth, sku, [1], lot)
-    assert r.status_code == 200, (lot, r.text)
-    [got] = r.json()["received_items"]
-    assert float((await _state(session, auth, got["item_id"]))["cost_total"]) == 0.0, (lot, got)
+async def _receipt_past_the_sale(client, session, auth, sku: str, lot: str | None, cost: float | set[float]):
+    """A unit of ``sku`` back on no invoice once every unit sold is back: no sale to take back,
+    received at ``cost`` (_no_sale)."""
+    await _no_sale(session, auth, await _unlinked_return(client, auth, sku, [1], lot), cost, sku)
     await session.rollback()
 
 
@@ -658,7 +660,7 @@ async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_t
     assert await _net(session, auth, "5100") == 0.01
     # Credit notes on no invoice take back the lot a unit at a time: together the units give
     # back the 0.01 its sale booked, not 0.01 each. A third unit has no sale left to take back:
-    # it comes in as a receipt that gives nothing back (owner return spec 2026-12-04).
+    # it comes in at the lot's unit cost as a stock gain, never a second cost of sales credit.
     costs = []
     for call in calls:
         r = await _unlinked_return(client, auth, sku, call, sold if by_lot else None)
@@ -668,7 +670,7 @@ async def test_units_taken_back_on_credit_notes_with_no_invoice_give_back_what_t
     assert costs == [0.01, 0.0], costs
     assert await _net(session, auth, "5100") == 0.0
     assert await _net(session, auth, "1130-OB") == 0.01
-    await _receipt_past_the_sale(client, session, auth, sku, sold if by_lot else None)
+    await _receipt_past_the_sale(client, session, auth, sku, sold if by_lot else None, 0.005)
     assert await _net(session, auth, "5100") == 0.0
     await assert_settled(client, session, auth)
 
@@ -682,7 +684,7 @@ async def test_a_lot_holding_nothing_comes_back_at_its_unit_cost(client, session
     assert (await _state(session, auth, lot))["cost_price"] == 5.0
     r = await _unlinked_return(client, auth, sku, [2], lot)
     assert r.status_code == 200, r.text
-    assert r.json()["received_items"][0]["cost_price"] == 5.0, r.text
+    assert r.json()["received_items"][0]["cost_total"] == 10.0, r.text
     assert float((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"]) == 10.0
     await assert_settled(client, session, auth)
 
@@ -701,7 +703,7 @@ async def test_lots_of_one_sku_taken_back_on_credit_notes_with_no_invoice_each_c
         costs += [float((await _state(session, auth, got["item_id"]))["cost_total"]) for got in r.json()["received_items"]]
     assert sorted(costs) == [10.0, 30.0], costs
     assert await _net(session, auth, "5100") == 0.0
-    await _receipt_past_the_sale(client, session, auth, sku, None)
+    await _receipt_past_the_sale(client, session, auth, sku, None, {10.0, 30.0})
     assert await _net(session, auth, "5100") == 0.0
     await assert_settled(client, session, auth)
 
@@ -721,14 +723,11 @@ async def test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_anothe
             return await _return(client, auth, cn, sku, 1, sold)
         return await _unlinked_return(client, auth, sku, [1], sold)
 
-    # The one unit sold comes back once, whichever credit note takes it first: its invoice's
-    # note refuses it again, a note on no invoice takes it in as a receipt that gives nothing back.
+    # The one unit sold comes back once, whichever credit note takes it first: the
+    # other note takes a unit in with no sale to take back, at the lot's unit cost as a stock gain.
     assert (r := await take(first)).status_code == 200, r.text
-    if first == "invoice":
-        await _receipt_past_the_sale(client, session, auth, sku, sold)
-    else:
-        assert (r := await take("invoice")).status_code == 422, r.text
-        await session.rollback()
+    await _no_sale(session, auth, await take("no-invoice" if first == "invoice" else "invoice"), 10.0, sku)
+    await session.rollback()
     assert await _net(session, auth, "5100") == 0.0
     assert await _net(session, auth, "1130-OB") == 10.0
     await assert_settled(client, session, auth)
@@ -742,12 +741,8 @@ async def test_a_lot_in_stock_named_on_no_invoice_gives_back_only_what_its_sku_s
     lot = await _lot(client, auth, sku, 10, 100.0)
     [sold] = (await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot))["fulfilled"]
     assert sold != lot and await _net(session, auth, "5100") == 10.0
-    # The line names the lot still on the shelf: its 9 units were never sold, 1 of the SKU was.
-    r = await _unlinked_return(client, auth, sku, [5], lot)
-    assert r.status_code == 422, r.text
-    assert refusal_text(r.json()["detail"]) == t("documents.err_return_over_sold", "en", available="1", sku=sku, qty="5")
-    await session.rollback()
-    # The one unit sold comes back from the lot that sold it, at what its sale booked.
+    # The line names the lot still on the shelf (its 9 units were never sold, 1 of the SKU was):
+    # the one unit sold comes back from the lot that sold it, at what its sale booked.
     r = await _unlinked_return(client, auth, sku, [1], lot)
     assert r.status_code == 200, r.text
     [back] = [got["item_id"] for got in r.json()["received_items"]]
@@ -760,9 +755,9 @@ async def test_a_lot_in_stock_named_on_no_invoice_gives_back_only_what_its_sku_s
         await session.execute(update(LedgerEntry).where(*made).values(
             metadata_={**entry.metadata_, VALUED_FROM_KEY: lot}))
         await session.commit()
-    # It is back: a note taking it again, by lot or by SKU, is a receipt that gives nothing back.
+    # It is back: a note taking it again, by lot or by SKU, has no sale to take back.
     for name in (lot, sold, None):
-        await _receipt_past_the_sale(client, session, auth, sku, name)
+        await _receipt_past_the_sale(client, session, auth, sku, name, 10.0)
     assert await _net(session, auth, "5100") == 0.0
     assert float((await _state(session, auth, lot))["quantity"]) == 9.0
     await assert_settled(client, session, auth)
@@ -804,7 +799,7 @@ async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_retu
     await assert_settled(client, session, auth)
 
 
-async def test_an_undone_costed_receipt_leaves_a_later_zero_cost_receipt_at_zero(client, session, auth):
+async def test_an_undone_costed_receipt_leaves_a_later_receipt_with_no_sale_as_it_was(client, session, auth):
     sku = f"RES-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 10.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
@@ -813,29 +808,24 @@ async def test_an_undone_costed_receipt_leaves_a_later_zero_cost_receipt_at_zero
     r = await _return(client, auth, first, sku, 1)
     assert r.status_code == 200, r.text
     assert await _net(session, auth, "5100") == 0.0
-    # The unit sold is back, so a second note on no invoice takes one in as stock at no cost,
-    # giving back no cost of sales; the sale still cannot be un-shipped over the unit back.
+    # The unit sold is back, so a second note on no invoice takes one in with no sale to take
+    # back (a stock gain, no cost of sales); the sale cannot be un-shipped over the unit back.
     second = await _unlinked_cn(client, auth, sku, 1)
-    r = await _return(client, auth, second, sku, 1)
-    assert r.status_code == 200, r.text
-    [later] = [got["item_id"] for got in r.json()["received_items"]]
-    assert float((await _state(session, auth, later))["cost_total"]) == 0.0
-    assert (await _state(session, auth, later))["status"] == "available"
+    [later] = [(await _no_sale(session, auth, await _return(client, auth, second, sku, 1), 10.0, sku))["item_id"]]
     assert await _net(session, auth, "5100") == 0.0
     body = {"line_entity_ids": [sold]}
     assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
     await session.rollback()
-    # Undoing the costed receipt books its cost of sales again. The later receipt now fills the
-    # room at no cost: the sale's cost stays on the books (an under-credit, never an
-    # over-credit), and the sale still cannot be un-shipped over the unit that came back.
+    # Undoing the costed receipt books its cost of sales again; the later receipt stays the
+    # stock gain it was, never taking the sale's cost back, so nothing of the sale is back
+    # and it can be un-shipped.
     u = await client.delete(f"/docs/{first}/receive-return", headers=auth["headers"])
     assert u.status_code == 200, u.text
     await session.rollback()
     assert await _net(session, auth, "5100") == 10.0
-    assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
-    await session.rollback()
+    assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 200, r.text
     session.expire_all()
-    assert (await _state(session, auth, sold))["status"] == "sold"
+    assert await _net(session, auth, "5100") == 0.0
     assert (await _state(session, auth, later))["status"] == "available"
     await assert_settled(client, session, auth)
 
@@ -871,44 +861,6 @@ async def test_a_line_whose_other_lot_came_back_in_part_cannot_be_unshipped(clie
 # A return receipt written by a released version
 
 
-async def _as_released(session, auth, cn: str, unit_cost: dict[str, float]) -> None:
-    """Rewrite the returned lots ``unit_cost`` (lot -> unit cost) and their receipt's journal entry as
-    v2.10.0 wrote them: a unit cost_price and no cost_total on each lot, and one line per inventory
-    account at the sum of its lots' cost_price times quantity, rounded once."""
-    from sqlalchemy import update
-
-    from celerp.models.projections import Projection
-    from celerp.services.account_roles import sold_lot_key
-    from celerp.services.auto_je import _cogs_entries
-    cid = auth["company_id"]
-
-    def released(state: dict, lot: str) -> dict:
-        return {**{k: v for k, v in state.items() if k != "cost_total"}, "cost_price": unit_cost[lot]}
-
-    receipt = (await session.execute(select(LedgerEntry).where(
-        LedgerEntry.company_id == cid, LedgerEntry.entity_id == cn,
-        LedgerEntry.event_type == "doc.return_received"))).scalars().one()
-    raw: dict[str, float] = {}
-    states = {lot: (await session.get(Projection, {"company_id": cid, "entity_id": lot})).state for lot in unit_cost}
-    for lot, state in states.items():
-        code = await sold_lot_key(session, cid, lot, state)
-        raw[code] = raw.get(code, 0.0) + unit_cost[lot] * float(state["quantity"])
-    lines = await _cogs_entries(session, cid, raw, expense=False)
-    for lot, state in states.items():
-        await session.execute(update(Projection).where(Projection.company_id == cid, Projection.entity_id == lot)
-                              .values(state=released(state, lot)))
-    je = f"je:auto:{cn}:return:{receipt.idempotency_key}"
-    row = await session.get(Projection, {"company_id": cid, "entity_id": je})
-    await session.execute(update(Projection).where(Projection.company_id == cid, Projection.entity_id == je)
-                          .values(state={**row.state, "entries": lines}))
-    for e in (await session.execute(select(LedgerEntry).where(
-            LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_([je, *unit_cost]),
-            LedgerEntry.event_type.in_(("acc.journal_entry.created", "item.created"))))).scalars().all():
-        await session.execute(update(LedgerEntry).where(LedgerEntry.id == e.id).values(
-            data={**e.data, "entries": lines} if e.entity_id == je else released(e.data, e.entity_id)))
-    await session.commit()
-
-
 @pytest.mark.parametrize("then", ["undone", "rest-together", "rest-one-by-one"])
 async def test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booked(client, session, auth, then):
     """Lots A and B (2 units, 0.006 each) and C (2 units, 2.00) of one inventory account sold on an
@@ -931,7 +883,8 @@ async def test_a_return_receipt_a_released_version_wrote_counts_at_what_it_booke
         return r.json()["received_items"]
 
     unit = dict(zip(skus, (0.003, 0.003, 1.0)))
-    await _as_released(session, auth, cn, {got["item_id"]: unit[got["sku"]] for got in await take([0, 1, 2])})
+    back = {got["item_id"]: unit[got["sku"]] for got in await take([0, 1, 2])}
+    await _as_the_release_wrote(session, auth, list(back), unit_cost=back)
     assert await _net(session, auth, "5100") == 1.01
     if then == "undone":
         # The undo reverses the 1.01 the receipt booked, not each lot's own cost rounded (1.00).

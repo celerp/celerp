@@ -32890,7 +32890,7 @@
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[invoice-by-sku]": 0.7183791764546186,
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[no-invoice-by-lot]": 0.7262343806214631,
     "tests/test_credit_and_return_bounds.py::test_a_unit_taken_back_on_one_credit_note_gives_back_nothing_on_another[no-invoice-by-sku]": 0.7073486589360982,
-    "tests/test_credit_and_return_bounds.py::test_an_undone_costed_receipt_leaves_a_later_zero_cost_receipt_at_zero": 1.3447706080041826,
+    "tests/test_credit_and_return_bounds.py::test_an_undone_costed_receipt_leaves_a_later_receipt_with_no_sale_as_it_was": 1.3447706080041826,
     "default_modules/celerp-accounting/tests/test_accounting_gaps.py::test_accounting_import_refuses_a_line_on_no_account_and_the_trial_balance_stays_balanced[line0]": 0.3043913522269577,
     "default_modules/celerp-accounting/tests/test_accounting_gaps.py::test_accounting_import_refuses_a_line_on_no_account_and_the_trial_balance_stays_balanced[line1]": 0.2886648951098323,
     "default_modules/celerp-accounting/tests/test_accounting_gaps.py::test_accounting_import_refuses_a_line_on_no_account_and_the_trial_balance_stays_balanced[line2]": 0.2761084211524576,

@@ -373,7 +373,6 @@ def setup_code_field() -> FT:
 # browser keeps it for the setup pages; each step hands it to the API (X-Setup-Code).
 SETUP_CODE_COOKIE = "celerp_setup_code"
 SETUP_CODE_STEP = "/setup/setup-code"
-_SETUP_PAGES = "/setup"
 
 
 def setup_code(request: Request) -> str | None:
@@ -390,8 +389,8 @@ def _setup_code_page(request: Request, page: str, error: str | None = None) -> R
         Form(setup_code_field(), Input(type="hidden", name="next", value=page),
              Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
              method="post", action=SETUP_CODE_STEP, cls="auth-form",
-             onkeydown=call("celerpGoOnEscape", EVENT, _SETUP_PAGES)),
-        back_link(_SETUP_PAGES),
+             onkeydown=call("celerpGoOnEscape", EVENT, "/setup")),
+        back_link("/setup"),
         title="label.setup_code",
     ))
 
@@ -410,7 +409,7 @@ async def setup_code_step(request: Request, page: str, *, check: bool = False) -
         resp = (hx_redirect(page) if request.headers.get("hx-request")
                 else _setup_code_page(request, page, refusal_text(e.detail)))
         if e.status == 403:
-            resp.delete_cookie(SETUP_CODE_COOKIE, path=_SETUP_PAGES, domain=cookie_domain(request))
+            resp.delete_cookie(SETUP_CODE_COOKIE, path="/setup", domain=cookie_domain(request))
         return resp
     return None
 
@@ -426,14 +425,14 @@ def setup_code_first(check, page: str):
 async def _setup_code_submit(request: Request):
     form = await request.form()
     code, page = str(form.get("setup_code", "")).strip(), str(form.get("next", ""))
-    page = page if is_app_local_path(page) and page.startswith(_SETUP_PAGES + "/") else _SETUP_PAGES
+    page = page if is_app_local_path(page) and page.startswith("/setup" + "/") else "/setup"
     try:
         await api.check_setup_code(code or None)
     except APIError as e:
         return _setup_code_page(request, page, refusal_text(e.detail))
     resp = RedirectResponse(page, status_code=303)
     if code:
-        wizard_cookie(resp, request, SETUP_CODE_COOKIE, code, UPLOAD_TICKET_SECONDS, _SETUP_PAGES)
+        wizard_cookie(resp, request, SETUP_CODE_COOKIE, code, UPLOAD_TICKET_SECONDS, "/setup")
     return resp
 
 
