@@ -293,9 +293,10 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
         inside = schedule.start(schedule.current(ends)) != ends
         notice = catalog_refusal(_STRIPE_ENDS[inside], label=label, ends=ends)
     changes = {"status": _status(sub), "cancel_at_period_end": last}
-    if terms_differ(state, terms) == "lines":
+    from celerp_docs.doc_money import document_money, figures_from_lines
+
+    if terms_differ(state, terms) == "lines" and figures_from_lines(terms["line_items"], state.get("line_items")):
         from celerp.services.money import to_stored_float
-        from celerp_docs.doc_money import document_money
 
         money = document_money({}, terms["line_items"], terms[CURRENCY], keep_unrated_tax=True)
         changes |= {"line_items": terms["line_items"], **money, "amount_outstanding": to_stored_float(money["total"])}

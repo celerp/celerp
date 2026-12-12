@@ -189,7 +189,7 @@ _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("celerp/services/lot_origin.py", "evidence_entries"): "reads entries; posts nothing to a bank",
     ("celerp/events/engine.py", "emit_event"): "the event store itself",
 }
-_POSTS = ("acc.journal_entry.created", "_emit_auto_posted_je", "JOURNAL_CREATED")
+_POSTS = ("acc.journal_entry.created", "ACC_JOURNAL_ENTRY_CREATED", "_emit_auto_posted_je", "JOURNAL_CREATED")
 _BANKISH = ("bank", "chart_account_code", "deposit_account")
 
 

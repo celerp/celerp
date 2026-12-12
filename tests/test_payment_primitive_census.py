@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 from shipped_sources import shipped_sources
 
+from celerp.services.payments import STRIPE
+
 # Writes to an unmatched payment row that change what it holds; released_at, paid_at and
 # who set it change no amount and no place.
 _HOLDING_COLUMNS = {"amount_minor", "recorded_company", "recorded_document", "reference", "currency"}
@@ -106,6 +108,13 @@ def _writes_holding(fn) -> bool:
     return False
 
 
+def _is_stripe(value) -> bool:
+    """The provider source, written as the literal or as payments.STRIPE imported by name."""
+    if isinstance(value, ast.Constant):
+        return value.value == STRIPE
+    return _name(value) == "STRIPE"
+
+
 def _touches(fn, called: set[str]) -> set[str]:
     names = {_name(n) for n in ast.walk(fn)}
     strings = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
@@ -119,8 +128,7 @@ def _touches(fn, called: set[str]) -> set[str]:
     if called & {"return_unmatched", "returnable_payments", "refuse_stripe_payment_removal"}:
         facts.add("removal")
     for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call) and _name(n.func) == "apply_doc_payment"):
-        if any(k.arg == "source" and isinstance(k.value, ast.Constant) and k.value.value == "stripe"
-               for k in call.keywords):
+        if any(k.arg == "source" and _is_stripe(k.value) for k in call.keywords):
             facts.add("opening")
     return facts
 
