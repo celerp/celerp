@@ -316,6 +316,33 @@ async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(cl
                   if row["doc_id"] in (inv["id"], note["id"])) == [(False, 0, -100.0), (True, 1, 100.0)]
 
 
+async def test_return_places_cash_basis_input_tax_by_the_rate_goods_sent_back_carried(client, session, zz_modules):
+    """Two cash-basis input rates on one bill, the 10% one due on its own account: all of the 10%
+    goods sent back and the rest paid makes the 21% line's tax wholly due and nothing of the 10%
+    line, so the return lists 210 on the first line and no tax on the second."""
+    from test_receipt_accounting import _receive, _return as _send_back
+
+    auth, _ = await _es(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "1159", "name": "Input tax reduced",
+                                                          "account_type": "asset"}))
+    listed = ok(await client.get("/companies/me/purchasing-taxes", headers=auth["headers"]))
+    buy = await codes(client, auth, [*listed, code("IVA soportado caja", 21, "purchase", cash_basis=True,
+                                                   report_tags=["es_303_28"]),
+                                     code("IVA reducido caja", 10, "purchase", cash_basis=True, input_account="1159",
+                                          report_tags=["es_303_28"])], "purchase")
+    skus = [f"CB-{uuid.uuid4().hex[:6]}" for _ in range(2)]
+    bill = await _issued(client, auth, "bill", [
+        {**line(100.0, buy[name]["id"], quantity=10), "sku": sku, "name": sku}
+        for name, sku in zip(("IVA soportado caja", "IVA reducido caja"), skus)], day(0, 0))
+    ok(await _receive(client, auth, bill["id"], *({"po_line_index": i, "sku": sku, "name": sku, "quantity_received": 10}
+                                                  for i, sku in enumerate(skus))))
+    ok(await _send_back(client, auth, bill["id"], (await get(client, auth, bill["id"]))["received_item_ids"][1], 10))
+    ok(await pay(client, auth, bill["id"], 1210.0, date=day(0, 0)))
+    await _prepare(client, auth, "303", period("zzES", 0))
+    box = await _return(client, auth, "303", period("zzES", 0), box="28")
+    assert sorted((row["line_index"], row["tax"]) for row in box["lines"] if row["doc_id"] == bill["id"]) == [(0, 210.0)]
+
+
 async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     auth, c = await _ph(client, session)
     await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(30.0, c["exempt"])], day())
