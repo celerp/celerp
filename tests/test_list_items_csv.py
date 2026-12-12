@@ -92,9 +92,10 @@ async def test_csv_import_refuses_a_quantity_that_is_not_a_number(ui_client, pat
          patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": []})):
         r = await ui_client.post(path, files={"file": (
             "lines.csv", f"description,Quantity,unit_price\nPearl,1,5\nOpal,{cell},5\n".encode())})
-    assert r.status_code == 400, r.text
+    # csv_import.cell_number's refusal: the row, the column's field and the cell as written.
+    assert r.status_code == 422, r.text
     error = r.json()["error"]
-    assert "2" in error and "Quantity" in error and cell in error, error
+    assert "2" in error and "quantity" in error and cell in error, error
     written.assert_not_awaited()
 
 

@@ -1,5 +1,5 @@
 {
- "projection_semantics": 4,
+ "projection_semantics": 5,
  "records": {
   "mfg_runs/generic/item:cb799b92-70ee-4483-9fb9-aae0b8003839": "c3b5fc60e58f5eaf0ebaf09add48401b8d4f1decd0df2fe794e2db1bfd6534db",
   "mfg_runs/generic/je:auto:opening-inventory:b0ac88de-2509-439f-ba1e-153901294829": "c51eae0d408a996c5869eef2b914b289052929cb32c7523a7b98011c67a4dde2",

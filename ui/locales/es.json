@@ -534,7 +534,6 @@
   "doc.csv_no_file": "No se proporcionó ningún archivo",
   "doc.csv_no_headers": "El archivo CSV no tiene encabezados de columna",
   "doc.csv_no_valid_rows": "No se encontraron filas válidas en el CSV",
-  "doc.csv_number_invalid": "Fila {row}: el valor \"{value}\" de {column} no es un número. Corrija el archivo e impórtelo de nuevo.",
   "doc.currency": "Divisa:",
   "doc.custom": "Personalizado…",
   "doc.discount": "Descuento:",

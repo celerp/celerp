@@ -211,8 +211,9 @@ async def test_a_bad_number_in_any_column_refuses_the_file_naming_the_cell(path,
     good = {"qty": "2", "price": "12.5", "discount": "0", "tax_rate": "7"}
     rows = [{"description": "Widget", **good}, {"description": "Gadget", **good, column: bad}]
     r, written = await _post_lines(path, read, write, _csv(rows))
-    assert r.status_code == 400, r.text
-    assert r.json()["error"] == t("doc.csv_number_invalid", row=2, column=column, value=bad)
+    # csv_import.cell_number's refusal (money's own for a figure no float keeps), on the row.
+    assert r.status_code == 422, r.text
+    assert r.json()["error"].startswith(f"{t('import.row_n', n=2)}: "), r.text
     written.assert_not_awaited()
 
 

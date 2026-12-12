@@ -534,7 +534,6 @@
   "doc.csv_no_file": "Nenhum arquivo fornecido",
   "doc.csv_no_headers": "O arquivo CSV não tem cabeçalhos de coluna",
   "doc.csv_no_valid_rows": "Nenhuma linha válida encontrada no CSV",
-  "doc.csv_number_invalid": "Linha {row}: o valor \"{value}\" em {column} não é um número. Corrija o arquivo e importe-o novamente.",
   "doc.currency": "Moeda:",
   "doc.custom": "Personalizado…",
   "doc.discount": "Desconto:",
