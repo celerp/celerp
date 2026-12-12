@@ -1,0 +1,55 @@
+{
+  "id": "core.settings-tax-compliance",
+  "title": "Set up tax compliance",
+  "summary": "Set up the tax authority your company issues invoices under, its credentials and approval, and follow what was sent to it.",
+  "keywords": ["tax authority", "e-invoice", "fiscal", "clearance", "permit", "branch", "point of sale", "credential", "certificate"],
+  "routes": ["/settings/tax-compliance", "/settings/tax-compliance/credentials", "/settings/tax-compliance/approval", "/settings/tax-compliance/operations"],
+  "permission": "manage_company_settings",
+  "order": 13,
+  "checked": "48f6c451e419d9ed052e1c5a4a316ddaf9fb10875cac918df419d57071209093",
+  "steps": [
+    {
+      "text": "Open {settings} and choose {title}. {summary}",
+      "labels": {"settings": "page.settings", "title": "page.tax_compliance", "summary": "compliance.settings_summary"},
+      "image": "img/settings-tax-compliance-1.webp",
+      "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": [], "evidence": ["{settings}", "{title}", "{summary}"]}
+    },
+    {
+      "text": "Click {obligation} to name the tax authority obligation.",
+      "labels": {"obligation": "compliance.obligation_add"},
+      "image": "img/settings-tax-compliance-2.webp",
+      "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": [], "evidence": ["{obligation}"]}
+    },
+    {
+      "text": "Click {branch} for each location or point of sale with the permit the authority gave it. A branch that documents were issued under can't be removed; end its permit on a date instead.",
+      "labels": {"branch": "compliance.branch_add"},
+      "image": "img/settings-tax-compliance-3.webp",
+      "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": [], "evidence": ["{branch}"]}
+    },
+    {
+      "text": "{checklist} lists what issuing under the obligation still needs, and each open item links to the page that fixes it. It reads {ready} once everything passes. Below it, {rules} and {ranges} show what is coming up.",
+      "labels": {"checklist": "compliance.checklist_heading", "ready": "compliance.checklist_ready", "rules": "compliance.rule_changes_heading", "ranges": "compliance.ranges_heading"},
+      "image": "img/settings-tax-compliance-4.webp",
+      "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": [], "evidence": ["{checklist}", "{ready}", "{rules}", "{ranges}"]}
+    },
+    {
+      "text": "{credentials} holds the certificates and keys your compliance module uses with the tax authority. Click {add} to store one from a file or pasted text, {replace} to swap it for a new one, or {delete} to remove it. They are stored encrypted, and only a label and fingerprint are shown.",
+      "labels": {"credentials": "page.tax_compliance_credentials", "add": "compliance.credential_add", "replace": "compliance.credential_replace", "delete": "btn.delete"},
+      "image": "img/settings-tax-compliance-5.webp",
+      "capture": {"route": "/settings/tax-compliance/credentials", "selector": "main", "actions": [], "evidence": ["{credentials}", "{add}", "{replace}", "{delete}"]}
+    },
+    {
+      "text": "{approval} shows the compliance module version the tax authority approved for your company and what lets a newer version replace it.",
+      "labels": {"approval": "page.tax_compliance_approval"},
+      "image": "img/settings-tax-compliance-6.webp",
+      "capture": {"route": "/settings/tax-compliance/approval", "selector": "main", "actions": [], "evidence": ["{approval}"]}
+    },
+    {
+      "text": "{operations} lists every issue, void, return or delivery sent to the tax authority, newest first, with its answer, and checks the record chain. When no answer has come 24 hours after sending, an admin can click {outcome} to record the authority's answer.",
+      "labels": {"operations": "page.tax_compliance_operations", "outcome": "compliance.outcome_record"},
+      "image": "img/settings-tax-compliance-7.webp",
+      "capture": {"route": "/settings/tax-compliance/operations", "selector": "main", "actions": [], "evidence": ["{operations}", "{outcome}"]}
+    }
+  ],
+  "related": ["core.tax-returns", "core.modules"]
+}

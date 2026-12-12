@@ -7,6 +7,7 @@ Nothing here commits: the caller owns the transaction.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid
@@ -16,6 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.accounting_roles import catalog_refusal
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import ImportOutcome, OutcomeStatus, record_refused, row_refusal
 from celerp.models.company import Company
@@ -23,10 +25,12 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.journal_accounts import hold_fund_ledger, require_line_destinations
 from celerp.services.locations import require_ship_from
+from celerp.services.money import to_decimal
 from celerp.services.peer_lines import LINE_KEYS, ImportFundChoices, check_import_fund_choices
-from celerp_docs.doc_money import money_from_lines, refuse_unset_line_tax
+from celerp_docs.doc_money import build_written_taxes, money_from_lines, refuse_unset_line_tax
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 from celerp_docs.routes import (
+    IMPORTED,
     RECORD_NOW,
     DocImportRecord,
     DocPatch,
@@ -39,6 +43,7 @@ from celerp_docs.routes import (
     _require_doc_rate_http,
     check_imported_snapshot,
     free_import_numbers,
+    held_issued_in,
     import_treatment,
     imported_booked_now,
     imported_opening_snapshot,
@@ -203,6 +208,8 @@ async def create_imported_doc(
     if auto_je.imported_issue_kind(rec.data) is not None:
         _require_doc_rate_http(rec.data, base_currency)
     refuse_malformed_input(rec.data)
+    # Checked as creating the document checks them; the file's own taxes and amounts are what is stored.
+    build_written_taxes(copy.deepcopy(rec.data), settings)
     await check_imported_snapshot(session, company_id, rec.entity_id, rec.data, base_currency)
     await require_ship_from(session, company_id, rec.data.get("from_location_id"))
     priced = numbered
@@ -212,32 +219,53 @@ async def create_imported_doc(
     elif rec.data.get("total") in (None, ""):
         # A draft the file gives no totals for is worth what its lines are, as in the app.
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
+    # Decided from the document as the file gives it, so the choice outlasts a hold.
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
-    data = imported_settlement_free(priced)
-    received: list[dict] = []
-    if post_ledger:
-        kind = auto_je.imported_issue_kind(data)
-        if kind == "bill":
-            await require_line_destinations(session, company_id, data.get("line_items"))
-        if treatment == RECORD_NOW and kind in ("purchase_order", "bill"):
-            data, received = imported_booked_now(data)
-        else:
-            data = await imported_opening_snapshot(session, company_id, data)
-    entry = await emit_event(
-        session,
-        origin=origin,
-        company_id=company_id,
-        entity_id=rec.entity_id,
-        entity_type="doc",
-        event_type=DOC_CREATED,
-        data=data,
-        actor_id=user.id,
-        location_id=None,
-        source=rec.source,
-        idempotency_key=rec.idempotency_key,
-        metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
-                                   request=import_digest(rec.entity_id, rec.data), treatment=treatment),
-    )
+
+    for held in (False, True):
+        data = imported_settlement_free(priced)
+        received: list[dict] = []
+        if post_ledger:
+            kind = auto_je.imported_issue_kind(data)
+            if kind == "bill":
+                await require_line_destinations(session, company_id, data.get("line_items"))
+            if treatment == RECORD_NOW and kind in ("purchase_order", "bill"):
+                data, received = imported_booked_now(data)
+            else:
+                data = await imported_opening_snapshot(session, company_id, data)
+        try:
+            entry = await emit_event(
+                session,
+                origin=origin,
+                company_id=company_id,
+                entity_id=rec.entity_id,
+                entity_type="doc",
+                event_type=DOC_CREATED,
+                data=data,
+                actor_id=user.id,
+                location_id=None,
+                source=rec.source,
+                idempotency_key=rec.idempotency_key,
+                metadata_=_import_metadata(rec.source_ts, data, post_ledger=post_ledger,
+                                           request=import_digest(rec.entity_id, rec.data), treatment=treatment),
+            )
+            break
+        except HTTPException as refused:
+            # The event engine's refusal decides what a tax authority obligation governs, so the
+            # import holds no second rule of it.
+            key = refused.detail.get("message_key") if isinstance(refused.detail, dict) else None
+            if held or key != "compliance.issue_unchecked":
+                raise
+            # Issued before it was imported, of a type a tax authority obligation governs: held
+            # with its number and date, which only finalize_document's answer issues, and that
+            # is when it is booked as its treatment says (complete_finalize). A held document
+            # holds no payment, so one the file says was paid is refused.
+            if to_decimal(priced.get("amount_paid") or 0) != 0 or priced.get("payments"):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "doc_import.settlement_held",
+                    number=str(priced.get("doc_number") or priced.get("ref_id")
+                               or rec.entity_id.removeprefix("doc:")))) from None
+            priced = held_issued_in(priced, IMPORTED)
     if getattr(entry, "was_deduped", False):
         return entry
     data = await _chosen_funds(session, company_id, user, rec, data, *funds)

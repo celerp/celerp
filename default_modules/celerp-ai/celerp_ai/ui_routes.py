@@ -1267,6 +1267,7 @@ def _outcome_text(outcome: dict, lang: str = "en") -> tuple[bool, str]:
 # Proposal fields the app already names under another catalog key; every other field
 # reads as ``field.<key>``.
 _LABEL_KEYS = {
+    "authority_reference": "documents.authority_reference",
     "doc_type": "label.document_type", "extra": "documents.receive_as_extra", "contact_type": "label.contact_type", "line_items": "th.items",
     "together": "settings_accounting.bank_currency_together",
     "unit_price": "th.unit_price", "line_total": "th.total", "subtotal": "label.subtotal",
@@ -1279,7 +1280,10 @@ _LABEL_KEYS = {
     "bank_account_id": "field.bank_id", "answer": "bank.answer_label", "body": "label.message",
     "doc_id": "th.document", "docs": "page.documents", "fund_id": "th.fund", "is_active": "label.is_active",
     "line_id": "th.line", "lines": "bank.th_count", "path": "th.file", "session_id": "acct.source_reconciliation",
-    "splits": "bank.split", "also_produces": "inventory.also_produces", "cost_share": "inventory.cost_share",
+    "splits": "bank.split", "inclusive": "th.prices_include_tax", "shipping_taxes": "documents.shipping_tax",
+    "withheld": "documents.withheld", "branch": "field.branch_id", "day": "th.date",
+    "confirm": "settings_sales.numbering_confirm",
+    "also_produces": "inventory.also_produces", "cost_share": "inventory.cost_share",
 }
 
 

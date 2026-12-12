@@ -1098,6 +1098,7 @@ class ItemListFilters:
     q: str | None = None
     sku: str | None = None
     skus: str | None = None  # comma-separated exact SKU list
+    tax_codes: str | None = None  # comma-separated tax code ids; an item carrying any of them
     barcode: str | None = None
     gtin: str | None = None
     rfid_epc: str | None = None
@@ -1398,6 +1399,10 @@ async def query_items(
     if f.skus:
         sku_set = {s.strip() for s in f.skus.split(",") if s.strip()}
         result = [r for r in result if str(r.get("sku", "")) in sku_set]
+
+    if f.tax_codes:
+        code_set = {c.strip() for c in f.tax_codes.split(",") if c.strip()}
+        result = [r for r in result if code_set & set(r.get("tax_codes") or [])]
 
     if f.barcode:
         result = [r for r in result if str(r.get("barcode", "")) == f.barcode]
@@ -2595,16 +2600,19 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     """Change item fields (``fields_changed``: ``{field: {"old": ..., "new": ...}}``). A
     ``cost_total`` here is the item's goods cost, without the landed cost (freight, duty)
     it carries; the list's Cost Total column and the CSV export show goods plus landed
-    cost. A new value of null clears the goods cost."""
+    cost. A new value of null clears the goods cost. The same change sent again answers as
+    the first time, field messages included."""
     if payload.idempotency_key:
         replay = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
         if replay is not None:
             if replay.event_type != "item.updated" or replay.entity_id != entity_id:
                 raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
+            messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
             if set(payload.fields_changed) & COST_ITEM_KEYS:
                 from celerp_inventory.services import cost_correction_notice
-                return {"event_id": replay.id, "cost_correction": await cost_correction_notice(session, company_id, replay)}
-            return {"event_id": replay.id}
+                return {"event_id": replay.id, **messages,
+                        "cost_correction": await cost_correction_notice(session, company_id, replay)}
+            return {"event_id": replay.id, **messages}
 
     # Guard: restricted fields require a role at the schema-configured floor.
     from celerp.services.field_schema import get_effective_field_schema
@@ -2834,11 +2842,26 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         source="api",
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
+    messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
     if changed_keys & COST_ITEM_KEYS:
-        return await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event)
+        return {**await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event),
+                **messages}
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **messages}
+
+
+def _item_field_messages(fields_changed: dict, settings: dict) -> dict[str, str]:
+    """The country pack's message per changed item field that breaks its rule (the commodity
+    code digit count, a pack item field's type, pattern or module check); the value saves."""
+    from celerp.localization.pack_fields import hs_code_message, pack_field_messages
+
+    values = {k: (fc or {}).get("new") for k, fc in fields_changed.items() if k != "attributes"}
+    values |= (fields_changed.get("attributes") or {}).get("new") or {}
+    out = pack_field_messages("item", values, settings)
+    if "hs_code" in fields_changed and (message := hs_code_message(values.get("hs_code"), settings)):
+        out["hs_code"] = message
+    return out
 
 
 async def _restate_cost_or_409(session: AsyncSession, company_id, **event) -> dict:

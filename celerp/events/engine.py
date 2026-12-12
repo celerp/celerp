@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from contextvars import ContextVar
@@ -847,6 +848,19 @@ async def emit_event(
         if not restoring:
             await check_fund_void(session, kwargs.get("company_id"), kwargs["entity_id"])
         await void_reversal(session, kwargs.get("company_id"), kwargs["entity_id"], kwargs["data"])
+
+    # An issued governed document stays as it was issued, and a document of a governed type is
+    # issued only through the check before issuing, whichever path writes to it.
+    if not restoring and kwargs.get("entity_type") == "doc":
+        from celerp.compliance.guard import refuse_issued_change, refuse_unchecked_issue
+
+        proj = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
+        state = proj.state if proj is not None else None
+        refuse_issued_change(state, kwargs["event_type"], kwargs.get("data"))
+        await refuse_unchecked_issue(
+            session, kwargs.get("company_id"), state, kwargs.get("data"), lambda: apply_event(
+                copy.deepcopy(state or {}), LedgerEntry(entity_id=kwargs.get("entity_id"), entity_type="doc",
+                                                        event_type=kwargs["event_type"], data=kwargs.get("data") or {})))
 
     # Enforce period lock
     await _check_period_lock(session, kwargs.get("company_id"), kwargs.get("data", {}))

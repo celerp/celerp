@@ -304,7 +304,8 @@ def _send_to_reads(items: dict, units=_UNITS):
     get_item = AsyncMock(side_effect=lambda token, eid: items[eid]) if isinstance(items, dict) else items
     get_units = AsyncMock(return_value=units) if isinstance(units, list) else units
     return patch.multiple("ui.api_client", get_item=get_item, get_units=get_units,
-                          get_document_taxes=AsyncMock(return_value=[]), get_doc=AsyncMock(return_value=_PO),
+                          get_document_taxes=AsyncMock(return_value=[]),
+                          get_line_tax_component=AsyncMock(return_value=None), get_doc=AsyncMock(return_value=_PO),
                           get_company=AsyncMock(return_value={"currency": "USD"}))
 
 

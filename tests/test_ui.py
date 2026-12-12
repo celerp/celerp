@@ -39,7 +39,7 @@ from ui.routes.inventory import _IMPORT_SPEC
 from ui.components.shell import _CLIENT_JS
 from ui.i18n import refusal_text, t
 from celerp.services.permissions import missing_permission_text
-from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background
+from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background, with_versions
 from ui.config import API_BASE as _API_BASE
 
 
@@ -1130,7 +1130,7 @@ class TestCompanySwitcher:
         """Settings company tab → 'New company' button links to setup wizard."""
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Acme", "currency": "USD", "timezone": "UTC", "fiscal_year_start": "01-01", "tax_id": "", "phone": "", "email": "", "address": "", "settings": {}})),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Acme", "currency": "USD", "timezone": "UTC", "fiscal_year_start": "01-01", "phone": "", "email": "", "address": "", "settings": {}})),
             patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_users", new=AsyncMock(return_value={"items": [], "total": 0})),
@@ -1206,7 +1206,7 @@ _VALUATION = {"item_count": 10, "active_item_count": 8, "total_cost": 5000.0, "t
 _DOC_SUMMARY = {"ar_outstanding": 100.0, "ar_total": 500.0, "invoice_count": 3}
 _COMPANIES = [{"company_id": "c1", "company_name": "Test Corp", "role": "admin"}]
 _CONTACTS = [{"entity_id": "ct:1", "name": "Alice", "phone": "555", "email": "a@b.c",
-              "tax_id": "T1", "credit_limit": 1000, "contact_type": "customer"}]
+              "credit_limit": 1000, "contact_type": "customer"}]
 _DOCS = [{"entity_id": "d:1", "doc_number": "INV-001", "doc_type": "invoice", "contact_name": "Alice",
           "issue_date": "2026-01-01", "due_date": "2026-02-01", "total_amount": 100, "outstanding_balance": 50,
           "status": "sent"}]
@@ -1224,7 +1224,7 @@ _AGING = {"as_of": "2026-02-24", "lines": [{"contact_name": "Alice", "doc_number
 _SALES = {"lines": [{"label": "Alice", "count": 3, "total": 500}], "group_by": "customer", "total": 500}
 _EXPIRING = {"count": 1, "days_threshold": 30, "items": [
     {"sku": "SKU-1", "name": "Ruby", "expiry_date": "2026-03-20", "days_left": 24, "status": "available"}]}
-_TAXES = [{"name": "VAT", "rate": 7, "tax_type": "sales", "is_default": True, "description": "Standard VAT"}]
+_TAXES = with_versions([{"name": "VAT", "rate": 7, "tax_type": "sales", "is_default": True, "description": "Standard VAT"}])
 _TERMS = [{"name": "Net 30", "days": 30, "description": "Payment due in 30 days"}]
 _USERS = [{"id": "u1", "name": "Owner", "email": "owner@test.example", "role": "owner", "is_active": True}]
 
@@ -1664,7 +1664,7 @@ class TestCRMPage:
     @pytest.mark.asyncio
     async def test_crm_empty_values_show_double_dash(self, ui_client):
         contact = {"entity_id": "ct:2", "name": "Bob", "phone": None, "email": "",
-                   "tax_id": "", "credit_limit": None, "contact_type": "customer"}
+                   "credit_limit": None, "contact_type": "customer"}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_contact", new=AsyncMock(return_value=contact)),
@@ -1672,6 +1672,185 @@ class TestCRMPage:
         ):
             r = await ui_client.get("/contacts/ct:2")
         assert b"--" in r.content
+
+
+_NIF_PACK = {"identity_schemes": [{"scheme": "es-nif", "label": "NIF", "default": True}]}
+_TAX_ROWS = [{"scheme": "es-nif", "number": "1234", "label": "", "valid_from": None},
+             {"scheme": "other", "number": "VAT-9", "label": "EU", "valid_from": "2026-11-01"}]
+_TAX_CONTACT = {"entity_id": "ct:7", "name": "Cliente", "contact_type": "customer", "tax_ids": _TAX_ROWS,
+                "tax_id_messages": ["A NIF is 8 digits and a letter", None]}
+
+
+class TestContactTaxNumbers:
+    """The tax numbers section: one click-to-edit row per dated number; each save sends the whole
+    list with the fingerprint of the list shown, and the section comes back whole."""
+
+    @staticmethod
+    def _mocks(contact=None, patched=None):
+        return (
+            patch("ui.api_client.get_contact", new=AsyncMock(return_value=contact or _TAX_CONTACT)),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"settings": {}})),
+            patch("ui.api_client.patch_contact", new=patched or AsyncMock(return_value={})),
+            patch("ui.routes.contacts.applied_pack", return_value=_NIF_PACK),
+            patch("celerp.localization.identity.applied_pack", return_value=_NIF_PACK),
+        )
+
+    @pytest.mark.asyncio
+    async def test_contact_page_lists_numbers_with_check_message(self, ui_client):
+        from celerp.localization.taxcodes import list_fingerprint
+        ui_client.cookies.update(_authed())
+        m = self._mocks()
+        with m[0], m[1], m[2], m[3], m[4], patch("ui.api_client.list_contact_docs",
+                                                 new=AsyncMock(return_value={"items": [], "total": 0})):
+            r = await ui_client.get("/contacts/ct:7")
+        body = r.text
+        assert r.status_code == 200
+        assert 'id="tax-ids-section"' in body and "Tax numbers" in body
+        assert "A NIF is 8 digits and a letter" in body and "VAT-9" in body
+        assert ">NIF<" in body and ">Other<" in body
+        assert f'value="{list_fingerprint(_TAX_ROWS)}"' in body
+        assert 'hx-get="/contacts/ct:7/tax-ids/1/valid_from/edit"' in body
+        assert "/field/tax_id/edit" not in body
+
+    @pytest.mark.asyncio
+    async def test_edit_sends_whole_list_with_fingerprint(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.patch("/contacts/ct:7/tax-ids/1/label", data={"value": "EU VAT", "fingerprint": "fp1"})
+        assert r.status_code == 200
+        assert r.headers["HX-Retarget"] == "#tax-ids-section" and r.headers["HX-Reswap"] == "outerHTML"
+        change = patched.await_args.args[2]["tax_ids"]
+        assert change["old_fingerprint"] == "fp1" and change["old"] == _TAX_ROWS
+        assert change["new"] == [_TAX_ROWS[0], {**_TAX_ROWS[1], "label": "EU VAT"}]
+
+    @pytest.mark.asyncio
+    async def test_cleared_valid_from_saves_as_no_date(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            await ui_client.patch("/contacts/ct:7/tax-ids/1/valid_from", data={"value": "", "fingerprint": "fp"})
+        assert patched.await_args.args[2]["tax_ids"]["new"][1]["valid_from"] is None
+
+    @pytest.mark.asyncio
+    async def test_add_opens_number_editor_and_saves_default_kind(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            opened = await ui_client.get("/contacts/ct:7/tax-ids/_section?adding=1")
+            dropped = await ui_client.get("/contacts/ct:7/tax-ids/2/number/display")
+            await ui_client.patch("/contacts/ct:7/tax-ids/2/number", data={"value": "B1234567X", "fingerprint": "fp"})
+        assert 'hx-patch="/contacts/ct:7/tax-ids/2/number"' in opened.text
+        # The new row's kind shows the default as plain text until the number is saved.
+        assert ">NIF<" in opened.text and "/contacts/ct:7/tax-ids/2/scheme/edit" not in opened.text
+        assert "Add tax number" not in opened.text
+        # Escape on the new row gives the section back without it.
+        assert dropped.headers["HX-Retarget"] == "#tax-ids-section"
+        assert "/tax-ids/2/number" not in dropped.text and "Add tax number" in dropped.text
+        assert patched.await_args.args[2]["tax_ids"]["new"][2] == {
+            "scheme": "es-nif", "number": "B1234567X", "label": "", "valid_from": None}
+
+    @pytest.mark.asyncio
+    async def test_remove_drops_the_row(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            await ui_client.post("/contacts/ct:7/tax-ids/0/remove", data={"fingerprint": "fp"})
+        assert patched.await_args.args[2]["tax_ids"]["new"] == [_TAX_ROWS[1]]
+
+    @pytest.mark.asyncio
+    async def test_refused_save_keeps_section_and_shows_reason(self, ui_client):
+        from ui.api_client import APIError
+        patched = AsyncMock(side_effect=APIError(409, "Someone changed these tax numbers since you opened them"))
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.patch("/contacts/ct:7/tax-ids/0/number", data={"value": "X", "fingerprint": "old"})
+        assert r.headers["HX-Retarget"] == "#tax-ids-section"
+        assert "Someone changed these tax numbers" in r.headers["HX-Trigger"]
+        assert re.search(r">\s*1234\s*<", r.text)
+
+    @pytest.mark.asyncio
+    async def test_no_numbers_shows_dashes(self, ui_client):
+        ui_client.cookies.update(_authed())
+        m = self._mocks(contact={"entity_id": "ct:8", "name": "Bob", "contact_type": "customer"})
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.get("/contacts/ct:8/tax-ids/_section")
+        assert r.text.count("--") >= 4 and "Add tax number" in r.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status,detail", [(404, "Contact not found"), (401, "Not authenticated")])
+    async def test_refused_read_answers_in_the_section_and_an_expired_session_signs_in(self, ui_client, status, detail):
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        cells = (("GET", "/contacts/ct:7/tax-ids/_section"), ("GET", "/contacts/ct:7/tax-ids/0/number/edit"),
+                 ("GET", "/contacts/ct:7/tax-ids/0/number/display"), ("PATCH", "/contacts/ct:7/tax-ids/0/number"),
+                 ("POST", "/contacts/ct:7/tax-ids/0/remove"))
+        for method, url in cells if status == 404 else cells[:1]:
+            with patch("ui.api_client.get_contact", new=AsyncMock(side_effect=APIError(status, detail))), \
+                    patch("ui.api_client.patch_contact", new=AsyncMock(side_effect=AssertionError("saved"))):
+                r = await ui_client.request(method, url, data={"value": "123", "fingerprint": "fp"})
+            if status == 401:
+                assert r.status_code == 302 and r.headers["location"].startswith("/login"), (r.status_code, r.text)
+            else:
+                assert r.status_code == 200 and detail in r.text and "cell-error" in r.text, (url, r.text)
+
+    @pytest.mark.asyncio
+    async def test_edit_cell_opens_an_editor_for_a_listed_number_and_refuses_any_other(self, ui_client):
+        ui_client.cookies.update(_authed())
+        m = self._mocks()
+        with m[0], m[1], m[2], m[3], m[4]:
+            opened = await ui_client.get("/contacts/ct:7/tax-ids/1/label/edit")
+            refused = [(await ui_client.get(url)).text for url in (
+                "/contacts/ct:7/tax-ids/9/label/edit", "/contacts/ct:7/tax-ids/1/colour/edit")]
+        assert opened.status_code == 200 and 'name="value"' in opened.text and "cell-error" not in opened.text, opened.text
+        assert all(t("error.invalid_value") in r and "cell-error" in r for r in refused), refused
+
+    @pytest.mark.asyncio
+    async def test_save_and_remove_refuse_a_row_or_field_the_list_does_not_have(self, ui_client):
+        ui_client.cookies.update(_authed())
+        saved = AsyncMock(return_value={})
+        m = self._mocks(patched=saved)
+        with m[0], m[1], m[2], m[3], m[4]:
+            refused = [(await ui_client.request(method, url, data={"value": "X1", "fingerprint": "fp"})).text
+                       for method, url in (("PATCH", "/contacts/ct:7/tax-ids/9/number"),
+                                           ("PATCH", "/contacts/ct:7/tax-ids/1/colour"),
+                                           ("PATCH", "/contacts/ct:7/tax-ids/2/label"),
+                                           ("POST", "/contacts/ct:7/tax-ids/2/remove"))]
+        assert all(t("error.invalid_value") in r and "cell-error" in r for r in refused), refused
+        saved.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_edit_cell_for_a_member_who_cannot_edit_shows_the_number(self, ui_client):
+        ui_client.cookies.update(_authed())
+        m = self._mocks()
+        with m[0], m[1], m[2], m[3], m[4], patch("ui.routes.contacts.role_has_permission", return_value=False):
+            r = await ui_client.get("/contacts/ct:7/tax-ids/1/number/edit")
+        assert r.status_code == 200 and re.search(r">\s*VAT-9\s*<", r.text) and 'name="value"' not in r.text, r.text
+
+    def test_contact_cells_without_a_session_answer_signed_out_in_place(self):
+        """Mounted where no sign-in guard runs first, the address form and tax number cells answer
+        signed out in the fragment and never call the API."""
+        from fasthtml.common import FastHTML
+        from starlette.testclient import TestClient
+
+        from ui.routes.contacts import setup_routes
+
+        app = FastHTML()
+        setup_routes(app)
+        with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+            for method, path in (("GET", "/contacts/ct:1/addresses/new"), ("GET", "/contacts/ct:1/tax-ids/_section"),
+                                 ("GET", "/contacts/ct:1/tax-ids/0/number/edit"),
+                                 ("GET", "/contacts/ct:1/tax-ids/0/number/display"),
+                                 ("PATCH", "/contacts/ct:1/tax-ids/0/number"),
+                                 ("POST", "/contacts/ct:1/tax-ids/0/remove")):
+                r = c.request(method, path, data={"value": "123"})
+                assert r.status_code == 200 and t("error.session_expired") in r.text and "cell-error" in r.text, (
+                    method, path, r.text)
 
 
 class TestDocsPage:
@@ -2557,6 +2736,18 @@ class TestInventoryCategoryTabs:
             r = await ui_client.get("/settings/terms/0/name/edit")
         assert r.status_code == 200
         assert b"<input" in r.content
+        # Terms that cannot be read: the cell says why instead of opening an editor.
+        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=APIError(503, "Terms are unavailable."))):
+            r = await ui_client.get("/settings/terms/0/name/edit")
+        assert r.status_code == 200 and "cell-error" in r.text and "Terms are unavailable." in r.text
+        assert b"<input" not in r.content
+        # A saved term shows its display cell again, with the value read back. The route edits the
+        # list it reads, so it gets its own copy, never the shared _TERMS later tests read.
+        saved = [{**_TERMS[0], "days": 45}]
+        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=[[dict(t) for t in _TERMS], saved])), \
+                patch("ui.api_client.patch_payment_terms", new=AsyncMock(return_value=None)):
+            r = await ui_client.patch("/settings/terms/0/days", data={"value": "45"})
+        assert r.status_code == 200 and ">45</span>" in r.text and 'hx-get="/settings/terms/0/days/edit"' in r.text, r.text
 
     @pytest.mark.asyncio
     async def test_schema_field_edit(self, ui_client):
@@ -3445,6 +3636,29 @@ class TestConvertedQuotationDetail:
             r = await ui_client.get("/lists/list:LST-2")
         assert "Converted to:" not in r.content.decode()
 
+    @pytest.mark.asyncio
+    async def test_draft_quotation_offers_the_codes_in_force_on_its_day(self, ui_client):
+        """A draft quotation's line tax choice offers the company's taxes for its side in force on
+        the quotation's day."""
+        from datetime import date
+        quotation = {
+            "entity_id": "list:LST-3", "list_type": "quotation", "doc_type": "quotation", "status": "draft",
+            "issue_date": "2026-10-24", "currency": "USD", "discount": 0, "tax": 0, "subtotal": 50, "total": 50,
+            "line_items": [{"description": "Service", "quantity": 1, "unit_price": 50, "taxes": []}],
+        }
+        vat = {"id": "tc-gst", "name": "GST Nine", "category": "standard", "rate": 9.0, "versions": [{"rate": 9.0}]}
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_list", new=AsyncMock(return_value=quotation)),
+            patch("ui.api_client.get_list_page", create=True, new=_list_page_stub(quotation)),
+            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[vat])) as taxes,
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
+        ):
+            r = await ui_client.get("/lists/list:LST-3")
+        assert r.status_code == 200
+        assert taxes.await_args.args[1:] == ("quotation", date(2026, 10, 24))
+        assert "GST Nine" in r.content.decode()
+
 
 class TestWriteoffListDetail:
     """A draft write-off list renders qty_out / account / comment as on-page click-to-edit cells
@@ -4266,7 +4480,7 @@ class TestSortableColumns:
 
     @pytest.mark.asyncio
     async def test_crm_table_has_sort_links(self, ui_client):
-        contacts = [{"entity_id": "c:1", "name": "Acme", "phone": "1", "email": "a@a.example", "tax_id": "", "credit_limit": 1000, "contact_type": "customer"}]
+        contacts = [{"entity_id": "c:1", "name": "Acme", "phone": "1", "email": "a@a.example", "credit_limit": 1000, "contact_type": "customer"}]
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": contacts, "total": len(contacts)})),
@@ -10112,6 +10326,8 @@ _SETTINGS_MOCKS_MODULES = {
     "ui.api_client.get_locations": AsyncMock(return_value={"items": []}),
     "ui.api_client.list_import_batches": AsyncMock(return_value={"batches": []}),
     "ui.api_client.get_modules": AsyncMock(return_value=_MODULES_LIST),
+    # The full page reads the marketplace catalog for update notices: an empty one, never the network.
+    "ui.marketplace_catalog.fetch_catalog": AsyncMock(return_value=([], False)),
 }
 
 
@@ -12441,7 +12657,7 @@ class TestCompanyAllFilesView:
 
 
 class TestCompanyLetterhead:
-    """Document letterhead reads identity (name/phone/tax_id/email + billing address) from the company's
+    """Document letterhead reads identity (name/phone/tax number/email + billing address) from the company's
     self-contact - the Contact Info card / address book is the edit point - falling back to settings."""
 
     @pytest.mark.asyncio
@@ -12449,7 +12665,7 @@ class TestCompanyLetterhead:
         from ui.routes.documents import _company_letterhead
         with (
             patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Workspace", "settings": {"self_contact_id": "contact:self"}})),
-            patch("ui.api_client.get_contact", new=AsyncMock(return_value={"name": "Owner Person", "company_name": "Real Co Ltd", "phone": "555", "tax_id": "TAX9", "email": "x@co.test", "addresses": [{"address_type": "billing", "line1": "1 Main St", "city": "Town"}]})),
+            patch("ui.api_client.get_contact", new=AsyncMock(return_value={"name": "Owner Person", "company_name": "Real Co Ltd", "phone": "555", "tax_ids": [{"scheme": "other", "number": "TAX9", "label": "", "valid_from": None}], "email": "x@co.test", "addresses": [{"address_type": "billing", "line1": "1 Main St", "city": "Town"}]})),
         ):
             lh = await _company_letterhead("tok")
         assert lh["company_name"] == "Real Co Ltd"          # business name, not person/workspace name
@@ -13131,7 +13347,8 @@ class TestBulkActionsPhase6SendTo:
         "quantity": 1, "sell_by": "weight", "weight": 3.5, "weight_unit": "ct",
         "sale_price": 500, "attributes": {},
     }
-    _VAT7 = [{"name": "VAT", "rate": 7, "tax_type": "both", "is_default": True}]
+    # As get_document_taxes gives it (taxes_on): the stored row with its rate on the day.
+    _VAT7 = [{"name": "VAT", "rate": 7, "tax_type": "both", "is_default": True, "versions": [{"rate": 7}]}]
     _PIECE_ITEM = {
         "entity_id": "item:p1", "sku": "JWL-002", "name": "Gold Ring",
         "quantity": 2, "sell_by": "piece",
@@ -13174,6 +13391,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13204,6 +13422,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13229,6 +13448,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13694,6 +13914,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13725,6 +13946,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13744,6 +13966,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing)),
@@ -13791,6 +14014,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13848,6 +14072,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13883,6 +14108,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -15681,7 +15907,7 @@ class TestPriceLists:
     async def test_contact_detail_shows_price_list(self, ui_client):
         """Contact detail page includes a Price List field."""
         contact = {"entity_id": "c:1", "name": "Acme", "email": "", "phone": "", "address": "",
-                    "tax_id": "", "credit_limit": 0, "payment_terms": "", "contact_type": "customer",
+                    "credit_limit": 0, "payment_terms": "", "contact_type": "customer",
                     "price_list": "Wholesale", "tags": []}
         ui_client.cookies.update(_authed())
         with (
@@ -15802,6 +16028,142 @@ class TestPriceLists:
         assert r.json() == result
         args = mock_reprice.await_args.args
         assert args[1:] == ("doc:1", "Wholesale", 41)
+
+    @pytest.mark.asyncio
+    async def test_tax_versions_route_rebuilds_outdated_taxes(self, ui_client):
+        """Use the rate in force sends each outdated line tax back as its code id alone and
+        leaves every other tax as it is."""
+        vat = {"id": "tc-vat", "name": "VAT", "category": "standard", "versions": [
+            {"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}
+        old = {"code": "VAT", "code_id": "tc-vat", "rate": 7.0, "version_from": None}
+        current = {"code": "VAT", "code_id": "tc-vat", "rate": 8.0, "version_from": "2026-07-01"}
+        manual = {"code": "Fee", "rate": 2.0}
+        doc = {**_BLANK_DOC, "doc_type": "invoice", "issue_date": "2026-07-15", "version": 9, "line_items": [
+            {"description": "Service", "taxes": [old, manual]}, {"description": "Goods", "taxes": [current]}]}
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
+            patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[vat])),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": "UTC"})),
+            patch("ui.api_client.patch_doc", new=AsyncMock(return_value={})) as mock_patch,
+        ):
+            r = await ui_client.post("/docs/doc:1/tax-versions")
+        assert r.status_code == 204
+        assert r.headers["HX-Redirect"] == "/docs/doc:1"
+        args, kwargs = mock_patch.await_args
+        assert args[1] == "doc:1" and kwargs["expected_version"] == 9
+        assert [li["taxes"] for li in args[2]["line_items"]] == [[{"code_id": "tc-vat"}, manual], [current]]
+        # A refusal stays on the page as a toast; nothing redirects.
+        from ui.api_client import APIError
+        with (
+            patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
+            patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[vat])),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": "UTC"})),
+            patch("ui.api_client.patch_doc", new=AsyncMock(side_effect=APIError(409, "Changed elsewhere"))),
+        ):
+            r = await ui_client.post("/docs/doc:1/tax-versions")
+        assert r.status_code == 200 and "HX-Redirect" not in r.headers
+        assert "Changed elsewhere" in r.headers["HX-Trigger"]
+
+    @pytest.mark.asyncio
+    async def test_shipping_tax_choice_saves_code_id(self, ui_client):
+        """A draft's shipping shows its tax as a choice of the codes in force on the document's
+        day; a pick sends the code id alone (No Tax sends an empty list) and redraws the money."""
+        vat = {"id": "tc-vat", "name": "VAT", "category": "standard", "rate": 7.0, "versions": [{"rate": 7.0}]}
+        stored = {"code": "VAT", "code_id": "tc-vat", "rate": 7.0, "amount": 7.0}
+        doc = {**_BLANK_DOC, "shipping": 100, "shipping_taxes": [stored], "tax": 7.0, "total": 107.0}
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
+            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[vat])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
+            patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "T", "currency": "USD", "current_role": "owner"})),
+            patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": [], "total": 0})),
+        ):
+            r = await ui_client.get(f"/docs/{doc['entity_id']}")
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert f'hx-patch="/docs/{doc["entity_id"]}/field/shipping_taxes"' in html
+        assert 'data-value="tc-vat"' in html and 'value="tc-vat"' in html
+        # The shipping's tax counts in the VAT row, so the rows add up to the stored tax.
+        assert "VAT (7%):" in html
+        for value, sent in (("tc-vat", [{"code_id": "tc-vat"}]), ("", [])):
+            with patch("ui.api_client.patch_doc", new=AsyncMock(return_value={})) as mock_patch:
+                r = await ui_client.patch("/docs/doc:1/field/shipping_taxes", data={"value": value})
+            assert r.status_code == 204
+            assert "celerpDocMoney" in r.headers["HX-Trigger"]
+            assert mock_patch.await_args.args[1:] == ("doc:1", {"shipping_taxes": sent})
+        # A refusal shows as a toast and the money redraws, putting the stored choice back.
+        from ui.api_client import APIError
+        with patch("ui.api_client.patch_doc", new=AsyncMock(side_effect=APIError(409, "Changed elsewhere"))):
+            r = await ui_client.patch("/docs/doc:1/field/shipping_taxes", data={"value": "tc-vat"})
+        assert r.status_code == 200
+        trigger = json.loads(r.headers["HX-Trigger"])
+        assert "Changed elsewhere" in r.headers["HX-Trigger"] and "celerpDocMoney" in trigger
+        # The stored taxes shown as one option are kept: nothing is sent.
+        with patch("ui.api_client.patch_doc", new=AsyncMock(return_value={})) as mock_patch:
+            r = await ui_client.patch("/docs/doc:1/field/shipping_taxes", data={"value": "|stored"})
+        assert r.status_code == 204 and mock_patch.await_count == 0
+
+    def test_shipping_tax_choice_shows_what_is_held(self):
+        """Read-only, the shipping names its taxes or No Tax. Editable, nothing held selects No
+        Tax, a code in force selects that code, and a tax no code in force matches shows as its
+        own first option, selected."""
+        import re
+        from fasthtml.common import to_xml
+        from ui.routes.documents import _shipping_tax_choice
+        vat = {"id": "tc-vat", "name": "VAT", "category": "standard", "rate": 7.0, "versions": [{"rate": 7.0}]}
+        doc = {"entity_id": "doc:1", "doc_type": "invoice", "issue_date": "2026-01-01", "shipping": 100}
+        held_vat = {**doc, "shipping_taxes": [{"code": "VAT", "code_id": "tc-vat", "rate": 7.0, "amount": 7.0}]}
+        held_old = {**doc, "shipping_taxes": [{"code": "Old", "code_id": "tc-old", "rate": 5.0, "amount": 5.0}]}
+        assert to_xml(_shipping_tax_choice(held_vat, [vat], False)) == '<span class="total-label">VAT (7%)</span>'
+        assert to_xml(_shipping_tax_choice(doc, [vat], False)) == '<span class="total-label">No Tax</span>'
+
+        def chosen(d):
+            html = to_xml(_shipping_tax_choice(d, [vat], True))
+            value = re.search(r'<input type="hidden" name="value"[^>]* value="([^"]*)"', html).group(1)
+            return value, re.findall(r'data-value="([^"]*)" role="option"[^>]*>([^<]*)', html)
+
+        assert chosen(doc) == ("", [("", "No Tax"), ("tc-vat", "VAT (7%)")])
+        assert chosen(held_vat) == ("tc-vat", [("", "No Tax"), ("tc-vat", "VAT (7%)")])
+        assert chosen(held_old) == ("|stored", [("|stored", "Old (5%)"), ("", "No Tax"), ("tc-vat", "VAT (7%)")])
+
+    @pytest.mark.asyncio
+    async def test_prices_include_tax_choice_saves_a_boolean(self, ui_client):
+        """A draft's totals show whether its prices include tax as a Yes or No choice; a pick
+        sends the flag as a boolean and reloads the page, as every line's tax changes. A
+        finalized document names the flag only when it is on."""
+        doc = {**_BLANK_DOC, "prices_include_tax": True, "subtotal": 100.0, "tax": 7.0, "total": 107.0}
+        ui_client.cookies.update(_authed())
+        mocks = (
+            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
+            patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "T", "currency": "USD", "current_role": "owner"})),
+            patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": [], "total": 0})),
+        )
+        pages = {}
+        for name, shown in (("draft", doc), ("final", {**doc, "status": "final"}),
+                            ("final_off", {**doc, "status": "final", "prices_include_tax": False})):
+            with patch("ui.api_client.get_doc", new=AsyncMock(return_value=shown)), \
+                    mocks[0], mocks[1], mocks[2], mocks[3], mocks[4]:
+                r = await ui_client.get(f"/docs/{doc['entity_id']}")
+            assert r.status_code == 200
+            pages[name] = r.content.decode()
+        assert f'hx-patch="/docs/{doc["entity_id"]}/field/prices_include_tax"' in pages["draft"]
+        assert '<option value="true" selected>' in pages["draft"]
+        assert "Prices include tax:" in pages["final"] and "doc-prices-include-tax" not in pages["final"]
+        assert "Prices include tax:" not in pages["final_off"]
+        for value, sent in (("true", True), ("false", False)):
+            with patch("ui.api_client.patch_doc", new=AsyncMock(return_value={})) as mock_patch, \
+                    patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)):
+                r = await ui_client.patch("/docs/doc:1/field/prices_include_tax", data={"value": value})
+            assert r.status_code == 204
+            assert r.headers["HX-Redirect"] == "/docs/doc:1"
+            assert mock_patch.await_args.args[1:] == ("doc:1", {"prices_include_tax": sent})
 
     @pytest.mark.asyncio
     async def test_reprice_manual_line_result_is_passed_through(self, ui_client):

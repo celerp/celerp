@@ -801,10 +801,14 @@ async def reset_unassigned_connector(
     return {"ok": True}
 
 
-def _order_changed() -> dict:
-    """The refusal for marking an order reconciled after WooCommerce changed it again."""
-    return refusal("connectors.order_changed_in_woocommerce",
-                   "This order changed in WooCommerce. Select Try again to review the change.")
+def _order_changed(connector=None) -> dict:
+    """The refusal for marking an order reconciled after its platform changed it again
+    (``connector``; WooCommerce when None)."""
+    if connector is None or connector.name == "woocommerce":
+        return refusal("connectors.order_changed_in_woocommerce",
+                       "This order changed in WooCommerce. Select Try again to review the change.")
+    from celerp.accounting_roles import catalog_refusal
+    return catalog_refusal("connectors.order_changed", service=connector.display_name)
 
 
 class ReconciledRequest(BaseModel):
@@ -822,18 +826,25 @@ def _set_held_order_decision(entry: dict, *, reconciled: bool = False, import_ne
 
 
 async def _set_order_reconciled(
-    session: AsyncSession, company_id, order_id: str, signature: str | None, actor_id,
+    session: AsyncSession, company_id, connector_name: str, order_id: str, signature: str | None, actor_id,
 ) -> dict:
-    """Mark (signature) or unmark (None) one WooCommerce order on the attention
-    list as reconciled by hand, on the list and on the order together."""
+    """Mark (signature) or unmark (None) one order on ``connector_name``'s attention list as
+    reconciled by hand. A WooCommerce order carries the mark too, on the list and on the order
+    together; an issued invoice another platform changed is never written, so the list holds it."""
+    from celerp import connectors
     from celerp.connectors.sync_runner import update_attention_entry
+    try:
+        connector = connectors.get(connector_name)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=t("connectors.unknown_connector", platform=connector_name))
+    woocommerce = connector_name == "woocommerce"
     require_on(await company_settings(company_id), "celerp-docs")
     from celerp_docs.doc_service import (
         WooCommerceReconciliationChanged,
         set_woocommerce_order_reconciled,
     )
 
-    if not order_id.isdigit():
+    if woocommerce and not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
     from celerp.services.company_lock import lock_company
     await lock_company(session, uuid.UUID(str(company_id)))
@@ -845,17 +856,17 @@ async def _set_order_reconciled(
                 detail=t("error.order_clears_itself"),
             )
         if signature is not None and entry["signature"] != signature:
-            raise HTTPException(status_code=409, detail=_order_changed())
+            raise HTTPException(status_code=409, detail=_order_changed(connector))
         _set_held_order_decision(entry, reconciled=signature is not None)
 
     entry = await update_attention_entry(
-        session, str(company_id), "woocommerce", SyncEntity.ORDERS.value, order_id, _apply
+        session, str(company_id), connector_name, SyncEntity.ORDERS.value, order_id, _apply
     )
     if entry is None:
         raise HTTPException(status_code=404, detail=t("error.order_no_attention"))
     try:
         # An order whose number another record holds was never imported: the list holds its mark.
-        if not entry.get("number_held"):
+        if woocommerce and not entry.get("number_held"):
             await set_woocommerce_order_reconciled(
                 session, str(company_id), order_id,
                 signature=entry["signature"], reconciled=signature is not None,
@@ -871,8 +882,9 @@ async def _set_order_reconciled(
     return {"entry": entry}
 
 
-@router.post("/woocommerce/orders/{order_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/woocommerce"}, summary="Mark a changed WooCommerce order as reconciled by hand so the import leaves it alone.")
+@router.post("/{connector_name}/orders/{order_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Mark a changed order of a connected store or accounting system as reconciled by hand so the import leaves it alone.")
 async def mark_order_reconciled(
+    connector_name: str,
     order_id: str,
     payload: ReconciledRequest,
     company_id: Annotated[str, Depends(get_current_company_id)],
@@ -881,8 +893,8 @@ async def mark_order_reconciled(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """A person reconciled this order change by hand; the import leaves the
-    order alone until WooCommerce changes it again."""
-    return await _set_order_reconciled(session, company_id, order_id, payload.signature, user.id)
+    order alone until the platform changes it again."""
+    return await _set_order_reconciled(session, company_id, connector_name, order_id, payload.signature, user.id)
 
 
 @router.post("/woocommerce/orders/{order_id}/import-next", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/woocommerce"}, summary="Import a WooCommerce order whose number is already taken under the next free number.")
@@ -932,8 +944,9 @@ async def import_order_under_next_number(
                         if waiting else t("error.order_no_attention"))
 
 
-@router.delete("/woocommerce/orders/{order_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/woocommerce"}, summary="Clear the reconciled mark of a WooCommerce order so it needs reconciling again.")
+@router.delete("/{connector_name}/orders/{order_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Clear the reconciled mark of an order so it needs reconciling again.")
 async def unmark_order_reconciled(
+    connector_name: str,
     order_id: str,
     company_id: Annotated[str, Depends(get_current_company_id)],
     user=Depends(get_current_user),
@@ -941,7 +954,7 @@ async def unmark_order_reconciled(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Undo a mark: the order needs reconciliation again."""
-    return await _set_order_reconciled(session, company_id, order_id, None, user.id)
+    return await _set_order_reconciled(session, company_id, connector_name, order_id, None, user.id)
 
 
 @router.get("/{connector_name}/first-sync/preview", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connected store or app would bring in and send out, before it starts.")

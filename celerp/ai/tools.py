@@ -820,6 +820,10 @@ async def execute_agent_capability(
     query_values = arguments.get("query") or {}
     header_values = arguments.get("headers") or {}
     body = arguments.get("body") if capability.get("expects_body") else None
+    if body is None and capability.get("expects_body") and "body" not in (
+            capability["tool"]["function"]["parameters"].get("required") or ()):
+        # The tool's schema lets an optional body be left out: the route reads none of its fields.
+        body = {}
     if not isinstance(path_values, dict) or not isinstance(query_values, dict) or not isinstance(header_values, dict):
         return _agent_error("invalid_arguments", "ai.err_invalid_arguments", "Path/query/header arguments must be JSON objects.")
     if set(header_values) - set(capability.get("header_names") or ()) or not all(

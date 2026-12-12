@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from celerp.tax_regimes import get_regime
-from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
+from test_helpers import line_snapshot
+from test_ui import _authed, _mock_get_company, _mock_get_modules, ui_client  # noqa: F401  (fixtures)
 from ui.api_client import APIError
 
 pytestmark = pytest.mark.asyncio
@@ -22,21 +23,24 @@ _ITEM = {"entity_id": "item:p1", "sku": "JWL-002", "name": "Gold Ring", "quantit
          "sale_price": 1200, "cost_price": 10, "reorder_qty": 24, "attributes": {}}
 
 
-def _line_tax(name: str, rate: float) -> list[dict]:
-    return [{"code": name, "rate": rate, "amount": 0, "order": 0, "is_compound": False, "label": ""}]
+def _line_tax(name: str, rate: float, code_id: str = "th-vat-7") -> list[dict]:
+    """The taxes a new line carries for the pack's standard code ``code_id``."""
+    return [line_snapshot(name, rate, code_id=code_id, category="standard")]
 
 
 def _taxes(country: str = "TH") -> AsyncMock:
     return AsyncMock(return_value=get_regime(country)["taxes"])
 
 
-async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=None, doc=None, patch_doc=None):
+async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=None, doc=None, patch_doc=None,
+                component=None):
     ui_client.cookies.update(_authed())
     with (
         patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "piece", "decimals": 0}])),
         patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "USD"})),
         patch("ui.api_client.get_document_taxes", new=taxes),
+        patch("ui.api_client.get_line_tax_component", new=component or AsyncMock(return_value=None)),
         patch("ui.api_client.create_doc", new=create or AsyncMock(return_value={"id": "doc:NEW-1"})),
         patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc or {})),
         patch("ui.api_client.patch_doc", new=patch_doc or AsyncMock(return_value={"event_id": "e1"})),
@@ -46,8 +50,8 @@ async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=No
 
 @pytest.mark.parametrize("country, expected", [
     ("TH", _line_tax("VAT 7%", 7.0)),
-    ("IN", _line_tax("IGST 18%", 18.0)),
-    ("AU", _line_tax("GST 10%", 10.0)),
+    ("IN", _line_tax("IGST 18%", 18.0, "in-igst-18")),
+    ("AU", _line_tax("GST 10%", 10.0, "au-gst-10")),
     ("ZZ", None),  # no pack: the generic list, whose default rate is zero
 ])
 async def test_a_new_invoice_from_items_starts_with_the_default_line_tax(ui_client, country, expected):
@@ -65,6 +69,7 @@ async def test_a_new_invoice_from_items_starts_with_the_default_line_tax(ui_clie
     with (
         patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_document_taxes", new=taxes),
+        patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
         patch("ui.api_client.create_list", new=create),
     ):
         r = await ui_client.post("/lists/from-items/new", content=b"selected=item%3Ap1", headers=_FORM)
@@ -123,6 +128,56 @@ async def test_appending_items_uses_the_target_documents_default(ui_client, url,
     assert patched["line_items"][1]["taxes"] == _line_tax("VAT 7%", 7.0)
     assert "subtotal" not in patched and "total" not in patched
     assert taxes.await_args.args[1] == "invoice"
+
+
+def _with_inter() -> list[dict]:
+    """The Thai list plus a code of the component "inter" a subdivision rule can name."""
+    taxes = get_regime("TH")["taxes"]
+    vat = next(tax for tax in taxes if tax["name"] == "VAT 7%")
+    return [*taxes, {**vat, "id": "zz-inter-7", "name": "Inter 7%", "component": "inter", "is_default": False}]
+
+
+async def test_appending_items_follows_the_buyers_subdivision_rule(ui_client):
+    """A line appended to a draft for a contact the pack's subdivision rule matches takes the
+    component the rule names, not the company default; the rule is read for that contact and
+    that document type."""
+    from celerp.tax_regimes import line_tax, tax_day
+
+    taxes = _with_inter()
+    target = {"doc_type": "invoice", "contact_id": "contact:C1",
+              "line_items": [{"description": "Old", "quantity": 1, "unit_price": 100}]}
+    patch_doc = AsyncMock(return_value={"event_id": "e1"})
+    component = AsyncMock(return_value="inter")
+    r = await _post(ui_client, "/docs/from-items/add", b"selected=item%3Ap1&target_id=doc%3AINV-1",
+                    taxes=AsyncMock(return_value=taxes), doc=target, patch_doc=patch_doc, component=component)
+    assert r.status_code == 204, r.text
+    assert patch_doc.call_args[0][2]["line_items"][1]["taxes"] == [line_tax(taxes[-1], tax_day(target), "sales")]
+    assert component.await_args.args[1:] == ("contact:C1", "invoice")
+
+
+async def test_the_editors_new_line_follows_the_saved_contacts_subdivision_rule(ui_client):
+    """The editor's added-row template starts with the component the rule names for the saved
+    contact (a contact change reloads the page, so the template follows it)."""
+    import json
+
+    from bs4 import BeautifulSoup
+
+    from celerp.tax_regimes import line_tax, tax_day
+
+    taxes = _with_inter()
+    doc = {"doc_type": "invoice", "status": "draft", "contact_id": "contact:C1", "line_items": [],
+           "entity_id": "doc:INV-1", "id": "doc:INV-1", "ref_id": "INV-1", "currency": "THB", "version": 1,
+           "subtotal": 0.0, "tax": 0.0, "total": 0.0}
+    ui_client.cookies.update(_authed())
+    with patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)), \
+            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=taxes)), \
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value="inter")):
+        page = await ui_client.get("/docs/doc:INV-1")
+    assert page.status_code == 200, page.text[-500:]
+    template = page.text.split('id="line-row-tpl">', 1)[1].split("</template>", 1)[0]
+    sel = BeautifulSoup(template, "html.parser").select_one('[data-name="tax_select"]')
+    chosen = sel.find("option", value=sel["data-orig"])
+    assert json.loads(chosen["data-tax"]) == line_tax(taxes[-1], tax_day(doc), "sales")
 
 
 @pytest.mark.parametrize("target", ["__new__", "doc%3APO-1"])
@@ -205,7 +260,8 @@ async def test_save_doc_lines_forwards_doc_taxes(ui_client):
 async def test_save_list_lines_returns_the_stored_money(ui_client, list_type, total):
     """A list save brings back the money the API stored, as a document save does, so the panel
     never keeps its own estimate. A shipping document's total is its declared value."""
-    stored = {**_DRAFT, "entity_id": "list:Q-1", "doc_type": "list", "list_type": list_type}
+    # A list stores its tax amount as tax_amount (its tax field is the header rate).
+    stored = {**_DRAFT, "entity_id": "list:Q-1", "doc_type": "list", "list_type": list_type, "tax_amount": 7.0}
     ui_client.cookies.update(_authed())
     with patch("ui.api_client.patch_list_line_page", new=AsyncMock(return_value={"version": 5})), \
             patch("ui.api_client.get_list", new=AsyncMock(return_value=stored)):
@@ -272,6 +328,7 @@ async def _import_csv(ui_client, csv: str, *, doc: dict, patch_doc: AsyncMock, t
     with (
         patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": [_ITEM]})),
         patch("ui.api_client.get_document_taxes", new=taxes or _taxes()),
+        patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
         patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
         patch("ui.api_client.patch_doc", new=patch_doc),
     ):
@@ -351,7 +408,8 @@ async def test_a_line_field_edit_saves_against_the_version_it_read(ui_client):
 async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_read():
     """A UI route that reads a document and saves its line_items back from that read passes the
     version it read, as the list paths do. The editor's own save forwards the version the page read
-    (tests/test_doc_line_save_version.py)."""
+    (tests/test_doc_line_save_version.py), and Use the rate in force, which saves the tax lists it
+    rebuilds, is checked by its own test below."""
     import re
     from pathlib import Path
 
@@ -359,3 +417,44 @@ async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_
     calls = [m.group(0) for p in root.rglob("*.py")
              for m in re.finditer(r'api\.patch_doc\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
     assert len(calls) == 6 and all("expected_version=" in call for call in calls), calls
+
+
+async def test_use_the_rate_in_force_saves_against_the_version_it_read(ui_client):
+    """Use the rate in force saves the tax lists it rebuilds against the version of the
+    document it read, so a change saved in between is refused, not overwritten."""
+    vat = {"id": "vat", "name": "VAT", "tax_type": "both", "category": "standard",
+           "versions": [{"rate": 7.0, "valid_to": "2026-06-30"}, {"rate": 8.0, "valid_from": "2026-07-01"}]}
+    doc = {**_DRAFT, "version": 9, "issue_date": "2026-07-15",
+           "shipping_taxes": [{"code_id": "vat", "code": "VAT", "rate": 7.0, "version_from": None}]}
+    patch_doc = AsyncMock(return_value={"event_id": "e1"})
+    ui_client.cookies.update(_authed())
+    with patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)), \
+            patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[vat])), \
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": "UTC"})), \
+            patch("ui.api_client.patch_doc", new=patch_doc):
+        r = await ui_client.post("/docs/doc:INV-1/tax-versions")
+    assert r.status_code == 204, r.text
+    assert patch_doc.call_args.args[2] == {"shipping_taxes": [{"code_id": "vat"}]}
+    assert patch_doc.call_args.kwargs.get("expected_version") == 9
+
+
+async def test_line_tax_component_read_sends_only_the_known_contact_and_type(monkeypatch):
+    """The editor asks the server which component a new line takes, naming the contact and the
+    document type it knows and leaving out what it does not, and reads back the component."""
+    import httpx
+
+    import ui.api_client as api
+
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"component": "inter"})
+
+    monkeypatch.setattr(api, "_get_transport", lambda: httpx.MockTransport(answer))
+    assert await api.get_line_tax_component("token", "contact:c1", "invoice") == "inter"
+    assert await api.get_line_tax_component("token", None, "bill") == "inter"
+    assert [(r.url.path, dict(r.url.params)) for r in seen] == [
+        ("/companies/me/line-tax-component", {"contact_id": "contact:c1", "doc_type": "invoice"}),
+        ("/companies/me/line-tax-component", {"doc_type": "bill"}),
+    ]

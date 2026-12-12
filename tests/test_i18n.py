@@ -1071,7 +1071,7 @@ def test_es_uses_usted_register():
 
 # Placeholders that name who or what something belongs to, never a number: "Primera
 # sincronización de {service}" is the first sync of that store, as the English means.
-_OWNER_PLACEHOLDERS = {"{service}", "{company}", "{name}", "{firm}", "{contact}"}
+_OWNER_PLACEHOLDERS = {"{service}", "{company}", "{name}", "{firm}", "{contact}", "{party}"}
 
 
 @pytest.mark.parametrize("lang", ["es", "pt"])

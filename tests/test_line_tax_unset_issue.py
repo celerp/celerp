@@ -153,10 +153,12 @@ async def test_a_quotation_converts_with_its_unset_line_and_the_invoice_is_refus
 # Writers that issue lines no user picks a tax for, each with why "--" cannot reach it.
 _ISSUES_WITHOUT_LINE_TAX = {
     "_supplier_credit_for_return": "its one line, for the goods returned, is built with no taxes",
+    "complete_finalize": "posts a document finalize_document refused an unset line for before it, at once or once the "
+                         "tax authority accepts the document frozen at that issue",
     "imported_opening_snapshot": "create_imported_doc refuses an issued record's unset line before it",
     "write_off_stock": "a write-off's lines are stock taken off, with no tax",
 }
-_ISSUING = re.compile(r'event_type\s*=\s*"doc\.(sent|finalized)"|"list\.finalized"|"finalized": True')
+_ISSUING = re.compile(r'event_type\s*=(?!=)[^\n]*"doc\.(sent|finalized)"|"list\.finalized"|"finalized": True')
 
 
 def test_every_writer_that_issues_a_document_refuses_a_line_whose_tax_is_unset():
@@ -176,6 +178,9 @@ def test_every_writer_that_issues_a_document_refuses_a_line_whose_tax_is_unset()
                         issuing[node.name] = "refuse_unset_line_tax(" in body
     unguarded = sorted(name for name, refuses in issuing.items() if not refuses)
     assert unguarded == sorted(_ISSUES_WITHOUT_LINE_TAX), unguarded
-    assert {"finalize_document", "mark_doc_sent", "finalize_list_record", "buy_consignment"} <= issuing.keys()
+    assert {"complete_finalize", "mark_doc_sent", "finalize_list_record", "buy_consignment"} <= issuing.keys()
+    routes = (root / "default_modules/celerp-docs/celerp_docs/routes.py").read_text()
+    finalize = routes[routes.index("async def finalize_document("):routes.index("async def complete_finalize(")]
+    assert finalize.index("refuse_unset_line_tax(") < finalize.rindex("complete_finalize(")
     import_service = (root / "default_modules/celerp-docs/celerp_docs/import_service.py").read_text()
     assert import_service.index("refuse_unset_line_tax(") < import_service.index("imported_opening_snapshot(")

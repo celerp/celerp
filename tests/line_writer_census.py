@@ -8,9 +8,10 @@ A line writer creates or replaces document lines (``line_items``) or journal lin
 - EMIT: an ``emit_event`` call that can write lines: its ``event_type`` is not a literal (or is a
   ``**`` spread), or is ``acc.journal_entry.created`` or a ``doc.*`` or ``list.*`` event, unless its
   data is a dict literal with none of ``line_items``, ``entries`` and ``fields_changed``.
-- SEND: a function that builds a ``line_items`` or ``entries`` value and hands it to the API
-  client (an ``api.*`` request, one of the client's async functions; its sync helpers such as
-  ``api.error_message`` send nothing), so its write lands in the EMIT row of the route it calls.
+- SEND: a function that builds a ``line_items`` or ``entries`` value, itself or through a
+  function that returns one (a line builder, such as tax_regimes.taxes_in_force), and hands it to
+  the API client (an ``api.*`` request, one of the client's async functions; its sync helpers such
+  as ``api.error_message`` send nothing), so its write lands in the EMIT row of the route it calls.
 
 Every writer has one row in ROWS (path::function -> class, reason), and every class has one cell
 per fund key in CELLS (rules LK1 to LK7 of the funds design). HELPERS are the functions the funds
@@ -82,6 +83,7 @@ ROWS: dict[str, tuple[str, str]] = {
         "ARRIVAL", "required keyword origin: accounting_system for QuickBooks and Xero, none for a shop order"),
     **_many("celerp/routers/companies.py", "batch_import_settings", "NON-LINE"),
     **_many(f"{_CORE}/attachments.py", "attach_file", "NON-LINE"),
+    **_many("celerp/compliance/returns.py", "_record", "NON-LINE", "tax_return.* events: a return's figures and filing"),
     f"{_CORE}/auto_je.py::_emit_auto_posted_je": ("DERIVED-JE", "every document posting"),
     **_many(f"{_CORE}/lot_origin.py", "_record _place _normalize _move correct_placements", "NON-LINE"),
     f"{_CORE}/peer_journals.py::_post_client_journal": (
@@ -122,7 +124,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ROUTES}::_emit_list": ("PATCH", "List create, update and duplicate_list (a duplicate copies lines, LK2b)"),
     **_many(_ROUTES, "mark_doc_sent void_document close_doc reopen_doc revert_doc_to_draft renumber_doc unvoid_doc "
             "apply_doc_payment apply_payment_refund return_consignment_items", "NO-LINE-CHANGE"),
-    **_many(_ROUTES, "finalize_document emit_credit_settlement set_memo_tax_rate record_historical_delivery "
+    **_many(_ROUTES, "complete_finalize emit_credit_settlement set_memo_tax_rate record_historical_delivery "
             "reprice_doc _apply_split_plan _fulfill_lines_impl _reverse_whole_lines", "LOCAL",
             "writes stored lines; the posting check runs in the same transaction"),
     **_many(_ROUTES, "_supplier_credit_for_return convert_doc convert_list", "COPY", "a document made from another"),
@@ -150,7 +152,14 @@ ROWS: dict[str, tuple[str, str]] = {
         "NON-LINE", "records the statement sent on the donor contact"),
     f"{_CORE}/collection.py::record_binding": ("NON-LINE", "records the payer's card on file on the contact"),
     f"{_CORE}/collection.py::set_attempt": ("NO-LINE-CHANGE", "records the invoice's automatic collection state"),
+    "celerp/localization/apply.py::_record": ("NON-LINE", "records a localization update or its undo"),
+    "celerp/services/withholding_correction.py::_mark": (
+        "NO-LINE-CHANGE", "records a bill's withholding correction flag"),
+    "ui/routes/documents.py::doc_tax_versions": (
+        "SEND", "Use the rate in force: stored lines with outdated taxes sent back as their code id"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
+    "ui/routes/subscriptions.py::create_subscription": (
+        "SEND", "New subscriber form: sends the line _subscriber_draft builds from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
     **_many(_UI, "add_items_to_doc add_items_to_list", "SEND", "stored lines plus this company's items"),
@@ -227,15 +236,39 @@ def _passes_origin(call: ast.Call) -> bool:
     return value is not None and not (isinstance(value, ast.Constant) and value.value is None)
 
 
+def _builds_lines(node: ast.AST) -> bool:
+    """``node`` builds a line value: a dict literal with a line key, or a store under one."""
+    if isinstance(node, ast.Dict):
+        return any(isinstance(k, ast.Constant) and k.value in LINE_KEYS for k in node.keys)
+    return isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and \
+        isinstance(node.slice, ast.Constant) and node.slice.value in LINE_KEYS
+
+
+def _functions(tree: ast.AST):
+    return (fn for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))
+
+
+def _returns_lines(fn: ast.AST) -> bool:
+    """``fn`` returns a line value: a dict literal with a line key, or a name it stores one under."""
+    nodes = list(_own_nodes(fn))
+    stored = {node.value.id for node in nodes if _builds_lines(node) and isinstance(node, ast.Subscript)
+              and isinstance(node.value, ast.Name)}
+    return any(isinstance(node, ast.Return) and (
+        (isinstance(node.value, ast.Dict) and _builds_lines(node.value))
+        or (isinstance(node.value, ast.Name) and node.value.id in stored)) for node in nodes)
+
+
 def census() -> tuple[list[Writer], set[str], list[str]]:
     """(every line writer, every function defined as path::function, every connector_upsert
     call that passes no origin= keyword, as path:line)."""
     writers: list[Writer] = []
     defined: set[str] = set()
     bare_upserts: list[str] = []
-    for _module, path in sources():
-        rel = path.relative_to(REPO).as_posix()
-        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    trees = [(path.relative_to(REPO).as_posix(), ast.parse(path.read_text(encoding="utf-8")))
+             for _module, path in sources()]
+    builders = {fn.name for _rel, tree in trees for fn in _functions(tree) if _returns_lines(fn)}
+    for rel, tree in trees:
+        for fn in ast.walk(tree):
             if isinstance(fn, ast.Call) and _called(fn) == "connector_upsert" and \
                     not any(kw.arg == "origin" for kw in fn.keywords):
                 bare_upserts.append(f"{rel}:{fn.lineno}")
@@ -245,14 +278,12 @@ def census() -> tuple[list[Writer], set[str], list[str]]:
             defined.add(key)
             builds, calls, emits = False, set(), []
             for node in _own_nodes(fn):
-                if isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value in LINE_KEYS
-                                                      for k in node.keys):
-                    builds = True
-                if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and \
-                        isinstance(node.slice, ast.Constant) and node.slice.value in LINE_KEYS:
+                if _builds_lines(node):
                     builds = True
                 if not isinstance(node, ast.Call):
                     continue
+                if isinstance(node.func, ast.Name) and node.func.id in builders:
+                    builds = True
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and \
                         node.func.value.id in ("api", "_api") and node.func.attr in _REQUESTS:
                     calls.add(node.func.attr)

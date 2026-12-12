@@ -77,6 +77,7 @@ class EventType(StrEnum):
     DOC_FINALIZED = "doc.finalized"
     DOC_VOIDED = "doc.voided"
     DOC_FUND_CHANGED = "doc.fund_changed"
+    DOC_STATUTORY = "doc.statutory"
     DOC_SENT = "doc.sent"
     DOC_COLLECTION = "doc.collection"
     DOC_PAYMENT_RECEIVED = "doc.payment.received"
@@ -162,3 +163,4 @@ class EventType(StrEnum):
     SYS_MIGRATION_APPLIED = "sys.migration.applied"
     SYS_OLDER_STOCK_PLACED = "sys.older_stock.placed"
     SYS_OLDER_STOCK_CORRECTED = "sys.older_stock.corrected"
+    SYS_LOCALIZATION_APPLIED = "sys.localization.applied"

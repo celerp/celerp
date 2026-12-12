@@ -58,7 +58,7 @@ _EVENT_TYPES: tuple[str, ...] = (
     "doc.collection", "doc.payment.received", "doc.payment.refunded", "doc.payment.refund_reversed", "doc.payment.stripe_released", "doc.payment.disputed",
     "doc.payment.voided", "doc.payment.deleted", "doc.received", "doc.fulfilled", "doc.partially_fulfilled",
     "doc.fulfillment_reversed", "doc.partially_reverted", "doc.line_received",
-    "doc.line_returned", "doc.items_returned", "doc.shared", "doc.reverted_to_draft", "doc.fund_changed",
+    "doc.line_returned", "doc.items_returned", "doc.shared", "doc.reverted_to_draft", "doc.fund_changed", "doc.statutory",
     "fund.created", "fund.updated", "fund.archived", "fund.unarchived",
     "rev_schedule.created", "rev_schedule.amended", "rev_schedule.fund_changed",
     "crm.contact.created", "crm.contact.updated", "crm.contact.merged", "crm.contact.tagged",
@@ -90,8 +90,11 @@ _EVENT_TYPES: tuple[str, ...] = (
     "received_doc.imported", "received_doc.reconciled", "received_doc.revised",
     "shop.sync.disabled", "shop.sync.enabled", "sub.cancelled", "sub.created", "sub.expired",
     "sub.generated", "sub.paused", "sub.resumed", "sub.updated", "sys.api_key.created",
-    "sys.api_key.revoked", "sys.backup.created", "sys.company.created", "sys.user.created",
-    "sys.user.deactivated",
+    "sys.api_key.revoked", "sys.backup.created", "sys.company.created", "sys.localization.applied",
+    "sys.user.created", "sys.user.deactivated", "tax_return.amended", "tax_return.answered",
+    "tax_return.filed",
+    "tax_return.line_classified", "tax_return.line_excluded", "tax_return.line_unmarked",
+    "tax_return.prepared", "tax_return.restored",
 )
 EVENT_TYPE_LABELS: dict[str, str] = {et: f"event.{et}" for et in _EVENT_TYPES}
 

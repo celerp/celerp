@@ -19,7 +19,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.events.engine import emit_event
+from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -34,8 +34,8 @@ def _blank_str(v) -> bool:
 
 
 async def backfill_self_contact_identity(session: AsyncSession, company_id) -> bool:
-    """Sync the company's identity onto its self-contact where missing: the scalar fields tax_id / phone
-    / email from company settings, and a billing address from the default Location. Company setup stored
+    """Sync the company's identity onto its self-contact where missing: phone and email and the tax
+    number rows from company settings, and a billing address from the default Location. Company setup stored
     these on company settings + the Head Office Location, but the Company Details page and the document
     letterhead read the self-contact - so without this they show blank there. Idempotent: each piece is
     skipped when the self-contact already has it. Returns True if anything was added."""
@@ -50,18 +50,26 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
     settings = company.settings or {}
     changed = False
 
-    # 1. Scalar identity (tax_id / phone / email): copy from settings where the self-contact is blank.
-    fields = {f: settings.get(f) for f in ("tax_id", "phone", "email")
-              if _blank_str(state.get(f)) and not _blank_str(settings.get(f))}
-    if fields:
-        await emit_event(
-            session, company_id=company_id, entity_id=sid, entity_type="contact",
-            event_type="crm.contact.updated",
-            data={"fields_changed": {k: {"new": v} for k, v in fields.items()}},
-            actor_id=None, location_id=None, source="migration",
-            idempotency_key=f"self-migrate:identity:{sid}", metadata_={},
-        )
-        changed = True
+    # 1. Identity (phone, email, tax number rows): copy from settings where the self-contact is
+    # blank, each group once ever under its own key, so a field the user cleared afterwards is
+    # never refilled. Phone and email keep the key an earlier release filled them under; the tax
+    # number rows have their own, so a self-contact that release filled still receives them.
+    groups = {
+        f"self-migrate:identity:{sid}": {f: settings.get(f) for f in ("phone", "email")
+                                         if _blank_str(state.get(f)) and not _blank_str(settings.get(f))},
+        f"self-migrate:tax_ids:{sid}": ({"tax_ids": settings["tax_ids"]}
+                                        if _blank(state.get("tax_ids")) and not _blank(settings.get("tax_ids"))
+                                        else {}),
+    }
+    for key, fields in groups.items():
+        if fields and await find_event_by_idempotency(session, company_id, key) is None:
+            await emit_event(
+                session, company_id=company_id, entity_id=sid, entity_type="contact",
+                event_type="crm.contact.updated",
+                data={"fields_changed": {k: {"new": v} for k, v in fields.items()}},
+                actor_id=None, location_id=None, source="migration", idempotency_key=key, metadata_={},
+            )
+            changed = True
 
     # 2. Billing address from the default Location, if the self-contact has none.
     if not (state.get("addresses") or []):
@@ -87,7 +95,7 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
 # Identity fields filled onto the winner from the vendor record only when the winner's value is blank.
 # Customer record wins; vendor fills gaps (owner-approved precedence, Q1).
 _BACKFILL_FIELDS = (
-    "name", "company_name", "email", "phone", "tax_id", "website", "currency",
+    "name", "company_name", "email", "phone", "tax_ids", "website", "currency",
     "billing_address", "shipping_address", "payment_terms",
 )
 

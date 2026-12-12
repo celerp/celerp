@@ -33,7 +33,12 @@ OWNERS: dict[str, str] = {
     "phone": COMPANY_SETTINGS,
     "address": COMPANY_SETTINGS,
     "email": COMPANY_SETTINGS,
-    "tax_id": COMPANY_SETTINGS,
+    # The company's dated tax numbers (celerp.localization.identity rows).
+    "tax_ids": COMPANY_SETTINGS,
+    # The country whose pack Update localization applies; saving it applies nothing.
+    "country": COMPANY_SETTINGS,
+    # The language documents print and are emailed in when the contact has none (celerp.localization.language).
+    "document_language": COMPANY_SETTINGS,
     "reorder_alerts_enabled": COMPANY_SETTINGS,
     "reorder_alert_email": COMPANY_SETTINGS,
     # The order lots are picked in. Cost follows the lot that ships; nothing posted moves.
@@ -90,6 +95,8 @@ OWNERS: dict[str, str] = {
     "posting_source_controls": SYSTEM,
     "inventory_origin_schema": SYSTEM,  # set once older stock is upgraded
     "older_stock_placed": SYSTEM,  # the latest automatic placement, shown on the dashboard
+    "upgrade_notice": SYSTEM,  # what the tax codes upgrade changed (localization/upgrade.py)
+    "upgrade_notice_dismissed": "POST /settings/taxes/upgrade-notice/dismiss",
     "sequences": SYSTEM,  # document numbering, advanced as documents are numbered
     "self_contact_id": SYSTEM,
     "ai_memory": SYSTEM,
@@ -97,6 +104,7 @@ OWNERS: dict[str, str] = {
     "reorder_last_scan_at": SYSTEM,
     "pay_tip_shown": SYSTEM,
     "erased_connector_items": SYSTEM,
+    "localization": SYSTEM,  # the pack Update localization last applied
 }
 
 GENERAL = frozenset(k for k, owner in OWNERS.items() if owner == COMPANY_SETTINGS)

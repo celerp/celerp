@@ -18,6 +18,7 @@ from ui.components.shell import base_shell, no_access_banner, page_header, page_
 from ui.components.table import EMPTY, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
+from celerp.compliance import RETURNS_PATH
 from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
@@ -340,15 +341,18 @@ def _date_filter_bar(base_url: str, date_from: str, date_to: str, active_preset:
     return Div(*parts, cls="date-filter-bar")
 
 
-# Operational report cards contributed to the /reports index. The index itself is
+# Report cards other than the financial reports on the /reports index: the
+# operational reports of this module and core's tax returns. The index itself is
 # owned by the accounting module, which also ships the financial reports, so the
-# section still has a landing page when this module is not installed.
+# section still has a landing page when this module is not installed; it lists a
+# card only when its route is registered.
 OPERATIONAL_REPORTS: list[tuple[str, str, str]] = [
     ("/reports/ar-aging", "page.ar_aging", "rpt.ar_aging_desc"),
     ("/reports/ap-aging", "page.ap_aging", "rpt.ap_aging_desc"),
     ("/reports/sales?group_by=customer", "page.sales_report", "rpt.sales_desc"),
     ("/reports/purchases?group_by=supplier", "page.purchases_report", "rpt.purchases_desc"),
     ("/reports/expiring?days=30", "page.expiring_items", "rpt.expiring_desc"),
+    (RETURNS_PATH, "page.tax_returns", "rpt.tax_returns_desc"),
 ]
 
 

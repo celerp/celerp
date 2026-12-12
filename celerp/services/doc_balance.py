@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import money_net, round_money, to_decimal
 
 # Older keys a document may carry a displayed value under (imported documents store their
 # number, dates and amounts this way). A field that is missing or empty is read from its first
@@ -104,14 +104,47 @@ def settled_on(state: dict) -> str | None:
     return max(days, default=None)
 
 
+def amount_due(state: dict) -> Decimal:
+    """What a document is owed in full: its total less the tax withheld on the document
+    (``withheld``, none when absent). The one owed figure every balance starts from. Raises as
+    to_decimal does on a value that is not a number."""
+    return money_net(doc_value(state, "total") or 0, state.get("withheld") or 0)
+
+
+# Only a credit note and the invoice it credits settle each other (``credited``). A bill is
+# settled by its payments and supplier returns alone, so a ``credited`` an older release
+# wrote on one takes nothing off what it owes.
+CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
+
+
+def credited_amount(state: dict) -> Decimal:
+    """What an issued credit note settled between itself and the invoice it credits."""
+    return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
+
+
+def payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
+    """Return document-currency paid and outstanding balances. Goods sent back to the supplier
+    owe nothing: what their return took off accounts payable (``returned_credit``) comes off
+    what the document is owed (amount_due) the same as a payment, once. The part of it the bill
+    had already paid moved to a supplier credit note (``supplier_credit``), so it stays settled
+    here and is owed on the note instead. What an issued credit note settled between itself and the invoice it
+    credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
+    currency = str(state.get("currency") or "USD")
+    owed = round_money(money_net(amount_due(state), state.get("returned_credit", 0) or 0)
+                       + to_decimal(state.get("supplier_credit", 0) or 0), currency)
+    paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
+    credited = round_money(credited_amount(state), currency)
+    outstanding = round_money(max(Decimal(0), owed - paid_d - credited), currency)
+    return paid_d, outstanding
+
+
 def outstanding_balance(state: dict) -> Decimal | None:
-    """What a document still owes: its recorded balance, else its total when no balance is
-    recorded, else 0. None when the value is not a number, so it is never counted as 0."""
+    """What a document still owes: its recorded balance, else what it is owed in full
+    (amount_due) when no balance is recorded. None when the value is not a number, so it is
+    never counted as 0."""
     balance = doc_value(state, "amount_outstanding")
-    if balance in (None, ""):
-        balance = doc_value(state, "total")
     try:
-        amount = to_decimal(balance or 0)
+        amount = amount_due(state) if balance in (None, "") else to_decimal(balance)
     except (ArithmeticError, TypeError, ValueError):
         return None
     return amount if amount.is_finite() else None

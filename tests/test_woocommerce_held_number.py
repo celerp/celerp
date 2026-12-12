@@ -109,6 +109,16 @@ async def import_as(ui, signature: str, order: dict | None = _ORDER):
         return await ui.api.post("/connectors/woocommerce/orders/61/import-next", json={"signature": signature})
 
 
+async def test_an_order_with_a_tax_below_zero_waits_and_is_never_stored(store):
+    """An order's tax is written under the rule every document write keeps: a tax below zero
+    is refused, so the order waits on the attention list with the reason and no document exists."""
+    order = {**_ORDER, "total": "4.00", "total_tax": "-1.00"}
+    entries = await store.sync(order)
+    assert [entry["id"] for entry in entries] == ["61"], entries
+    assert "below zero" in str(entries[0]["reason"]), entries
+    assert await store.created() == (0, None)
+
+
 @pytest.mark.parametrize("holder", sorted(_HOLDERS))
 async def test_marked_reconciled_the_order_is_never_retried(store, holder):
     """The holder is this order, imported by hand: Mark reconciled takes it off the open

@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
+import json
 import uuid
 from collections.abc import Sequence
 
@@ -12,6 +13,9 @@ from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import ImportOutcome, failure_reason, record_refused, row_refusal
 from celerp.models.projections import Projection
 from celerp.accounting_roles import catalog_refusal
+from celerp.localization.identity import checked_rows, legacy_identity_row
+from celerp.localization.language import require_document_language
+from celerp.services.account_roles import current_settings
 from celerp.services.currencies import require_currency_code, require_email, require_phone
 from celerp.services.money import check_typed_amount
 from celerp.services.peer_import import SourceRevision
@@ -19,8 +23,8 @@ from celerp.services.peer_import import SourceRevision
 CONTACT_CREATED = "crm.contact.created"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
-    "billing_address", "shipping_address", "tax_id", "contact_type",
-    "price_list", "payment_terms", "credit_limit", "attributes", "tags",
+    "billing_address", "shipping_address", "tax_ids", "contact_type",
+    "price_list", "payment_terms", "credit_limit", "attributes", "tags", "document_language",
 })
 
 
@@ -30,7 +34,7 @@ def require_contact_write_fields(values: dict) -> None:
 
 
 _NULLABLE_CONTACT_FIELDS = frozenset({
-    "company_name", "email", "phone", "billing_address", "shipping_address", "currency",
+    "company_name", "email", "phone", "billing_address", "shipping_address", "currency", "document_language",
 })
 
 
@@ -47,15 +51,38 @@ class CRMImportRecord(BaseModel):
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
     """Refuse (422) a contact write breaking the rules every contact keeps, whichever door
     it comes through: a name that is not blank, a recognised currency, a phone with enough
-    digits, one email address and a credit limit the books can store (money's storage
-    check). ``values`` are the fields the write sets; ``current`` is the contact as it
-    stands, None for a new one."""
+    digits, one email address, a document language the app has and a credit limit the books
+    can store (money's storage check). ``values`` are the fields the write sets; ``current``
+    is the contact as it stands, None for a new one."""
     if (current is None or "name" in values) and not str(values.get("name") or "").strip():
         raise HTTPException(status_code=422, detail=catalog_refusal("contacts.err_name_required"))
     require_currency_code(values.get("currency"))
     require_phone(values.get("phone"))
     require_email(values.get("email"))
+    require_document_language(values.get("document_language"))
     check_typed_amount(values.get("credit_limit"))
+
+
+def imported_tax_ids(data: dict, settings: dict) -> tuple[dict, list[dict]]:
+    """An imported row's data with its tax numbers as a ``tax_ids`` list, and the rows converted
+    from a plain ``tax_id``. A ``tax_ids`` cell from a CSV file is JSON text and wins over a
+    ``tax_id`` beside it (an exported file carries both); a blank cell leaves the field as it is.
+    A ``tax_id`` alone becomes one row by the company's country rule, a value over 64 characters
+    kept whole under ``other``. Rows that are not JSON or not a list refuse the row (422)."""
+    out = {k: v for k, v in data.items() if k not in ("tax_id", "tax_ids")}
+    cell, plain = data.get("tax_ids"), data.get("tax_id")
+    if isinstance(cell, str) and cell.strip():
+        try:
+            out["tax_ids"] = json.loads(cell)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=catalog_refusal("tax_id.err_list")) from None
+    elif cell not in (None, ""):
+        out["tax_ids"] = cell
+    elif isinstance(plain, str) and plain.strip():
+        row, _ = legacy_identity_row(plain.strip(), (settings.get("localization") or {}).get("country"), settings)
+        out["tax_ids"] = [row]
+        return out, [row]
+    return out, []
 
 
 def contact_import_identity(data: dict) -> str:
@@ -108,6 +135,7 @@ async def import_contact_records(
         select(Projection.entity_id).where(Projection.company_id == company_id, Projection.entity_type == "contact")
     )).scalars().all()
     states = {cid: dict(r.state or {}) for cid, r in (await lock_contacts(session, company_id, ids)).items()}
+    settings = await current_settings(session, company_id)
     outcome = ImportOutcome()
     for rec in records:
         label = str(rec.data.get("name") or rec.entity_id)
@@ -118,11 +146,12 @@ async def import_contact_records(
             outcome.add(rec.entity_id, "rejected", row_refusal(label, catalog_refusal("contacts.err_import_own_contact")))
             continue
         try:
-            require_contact_write_fields(rec.data)
+            data, converted = imported_tax_ids(rec.data, settings)
+            require_contact_write_fields(data)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue
-        identity = contact_import_identity(rec.data)
+        identity = contact_import_identity(data)
         keyed = await find_event_by_idempotency(session, company_id, rec.idempotency_key)
         # A row sharing the identity of the company's own contact is another contact.
         candidates = {cid for cid, state in states.items() if match_identity and identity and _live(state)
@@ -143,10 +172,13 @@ async def import_contact_records(
             continue
         contact_id = next(iter(candidates), None)
         state = states[contact_id] if contact_id else None
-        incoming = {k: v for k, v in rec.data.items()
+        incoming = {k: v for k, v in data.items()
                     if v is not None or (contact_id and allow_null_updates and k in _NULLABLE_CONTACT_FIELDS)}
         try:
             require_contact_fields(incoming, state)
+            if "tax_ids" in incoming:
+                incoming["tax_ids"] = checked_rows(
+                    incoming["tax_ids"], [*(state or {}).get("tax_ids", []), *converted], settings)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue

@@ -320,21 +320,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /contacts/{contact_id}/addresses",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui PATCH /contacts/{contact_id}/addresses/{address_id}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
-  "route": "ui POST /contacts/{contact_id}/addresses/{address_id}/make-primary",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
   "route": "ui POST /contacts/{contact_id}/files",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -860,11 +845,6 @@
   "reason": "No test requests this route; its source reaches api DELETE."
  },
  {
-  "route": "ui PATCH /settings/locations/{location_id}/{field}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
- },
- {
   "route": "ui POST /settings/partner-claim/accept",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -1207,12 +1187,6 @@
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "default_modules/celerp-docs/celerp_docs/routes.py _payments_tip_suffix add",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
- },
- {
   "site": "default_modules/celerp-docs/celerp_docs/routes.py record_historical_delivery emit_event",
   "count": 4,
   "class": "not reached from a route",
@@ -1331,5 +1305,17 @@
   "count": 1,
   "class": "not reached from a route",
   "reason": "Runs only after the unattended billing pass commits: run_due queues _expire_attempts_for on its report, and celerp_docs.periodic.run_company, called only by the dispatcher's tick and loop with a session of its own, runs it outside any request. It deletes the company's stored send messages past their retention. Driven by default_modules/celerp-subscriptions/tests/test_subscription_sends.py::test_the_pass_drops_stored_messages_past_their_retention."
+ },
+ {
+  "site": "celerp/localization/upgrade.py _write_event execute",
+  "count": 2,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "celerp/services/counter_upgrade.py _save execute",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  }
 ]

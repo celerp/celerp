@@ -1,0 +1,1162 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Tax returns: the country module names the return types, periods and boxes; prepare sums the
+issued documents' tax snapshots by report tag into the boxes and reconciles them to the tax
+accounts; unclassified lines are classified or excluded on the return side only; filing records
+the figures once, moves the lock date forward and never back, and an amendment adds to the
+filed return without editing it."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import uuid
+
+import pytest
+from celerp.services.business_time import business_today
+from l10n_b_support import ui, zz_company
+from l10n_c_support import data_dir, store_credential  # noqa: F401 (fixture)
+from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
+from tax_legacy_support import _emit_doc, _old_tax
+from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post, upload
+from test_l10n_c_issuance import _authority, _run, _setup  # noqa: F401 (fixture)
+from ui.i18n import t
+
+# The companies here set no timezone, so their business day, the one the app lists periods
+# and locks by, is UTC's and not the machine's.
+TODAY = business_today(None)
+_SUFFIX = {"zzPH": "{y}-Q{q}", "zzES": "{y}-{q}T"}
+
+
+def _quarter(offset: int) -> tuple[str, dt.date, dt.date, dict]:
+    """The calendar quarter ``offset`` quarters from today's: (year, start, end, format values)."""
+    index = TODAY.year * 4 + (TODAY.month - 1) // 3 + offset
+    year, q = divmod(index, 4)
+    start = dt.date(year, 3 * q + 1, 1)
+    end = (dt.date(year + (q == 3), (3 * q + 3) % 12 + 1, 1)) - dt.timedelta(days=1)
+    return str(year), start, end, {"y": year, "q": q + 1}
+
+
+def period(country: str, offset: int = -1) -> str:
+    return _SUFFIX[country].format(**_quarter(offset)[3])
+
+
+def day(offset: int = -1, days: int = 10) -> str:
+    return (_quarter(offset)[1] + dt.timedelta(days=days)).isoformat()
+
+
+def end(offset: int = -1) -> str:
+    return _quarter(offset)[2].isoformat()
+
+
+async def _ph(client, session) -> tuple[dict, dict]:
+    """A zzPH company whose codes carry the 2550Q report tags."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    sales = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                       code("Exempt", 0, "sales", "exempt", report_tags=["ph_exempt"])])
+    buy = await codes(client, auth, [code("Input VAT 12", 12, "purchase", report_tags=["ph_input_vat"])], "purchase")
+    return auth, {"vat": sales["VAT 12"]["id"], "exempt": sales["Exempt"]["id"], "input": buy["Input VAT 12"]["id"]}
+
+
+async def _es(client, session) -> tuple[dict, dict]:
+    """A zzES company whose codes carry the 303 report tags, one of them cash basis."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    sales = await codes(client, auth, [code("IVA 21", 21, "sales", report_tags=["es_303_03"]),
+                                       code("IVA caja", 21, "sales", cash_basis=True, report_tags=["es_303_03"]),
+                                       code("Later 15", 15, "sales", versions=[{"rate": 15.0, "valid_from": "2099-01-01"}])])
+    buy = await codes(client, auth, [code("IVA soportado 21", 21, "purchase", report_tags=["es_303_28"])], "purchase")
+    return auth, {"iva": sales["IVA 21"]["id"], "caja": sales["IVA caja"]["id"], "later": sales["Later 15"]["id"],
+                  "input": buy["IVA soportado 21"]["id"]}
+
+
+async def _issued(client, auth, doc_type: str, lines: list[dict], on: str, **fields) -> dict:
+    return await finalized(client, auth, await doc(client, auth, doc_type, lines, issue_date=on, **fields))
+
+
+async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str = "EUR") -> str:
+    """An issued invoice carried from before tax codes: its 7% tax has no code and no category,
+    and the entry that version posted credits it to the output tax account on its issue day."""
+    from celerp.services.auto_je import _emit_auto_posted_je
+
+    doc_id = f"doc:{ref}"
+    await _emit_doc(session, auth, doc_id, {
+        "doc_type": "invoice", "status": "final", "ref_id": ref, "contact_name": "Buyer", "issue_date": on,
+        "currency": currency, "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
+        "amount_outstanding": 1070.0,
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
+                        "taxes": [_old_tax("Old VAT 7%", 7.0, 0)]}]})
+    await _emit_auto_posted_je(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
+        record_id=doc_id, idem_create=uuid.uuid4().hex, idem_posted=uuid.uuid4().hex, memo=ref,
+        metadata_={"source_doc": doc_id}, ts=f"{on}T00:00:00+00:00",
+        entries=[{"account": "1120", "debit": 1070.0, "credit": 0.0},
+                 {"account": "4100", "debit": 0.0, "credit": 1000.0},
+                 {"account": "2120", "debit": 0.0, "credit": 70.0}])
+    await session.commit()
+    return doc_id
+
+
+def _path(rtype: str, per: str, action: str = "") -> str:
+    return f"/tax-returns/{rtype}/{per}" + (f"/{action}" if action else "")
+
+
+async def _prepare(client, auth, rtype: str, per: str) -> dict:
+    return ok(await post(client, auth, _path(rtype, per, "prepare")))
+
+
+async def _return(client, auth, rtype: str, per: str, **params) -> dict:
+    return ok(await client.get(_path(rtype, per), headers=auth["headers"], params=params))
+
+
+async def _file(client, auth, rtype: str, per: str, digest: str):
+    return await post(client, auth, _path(rtype, per, "file"), {"idempotency_key": uuid.uuid4().hex, "digest": digest})
+
+
+def _box(ret: dict, box: str) -> tuple[float, float]:
+    row = next(b for b in ret["boxes"] if b["box"] == box)
+    return row["base"], row["tax"]
+
+
+async def _events(session, auth, event_type: str) -> list[dict]:
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
+    rows = (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_type == "tax_return",
+        LedgerEntry.event_type == event_type).order_by(LedgerEntry.id))).scalars().all()
+    return list(rows)
+
+
+async def _lock(client, auth) -> str | None:
+    return ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
+
+
+async def test_returns_no_module_message(client, session, monkeypatch):
+    auth = await zz_company(client, session, "zzPH", "USD")
+    listed = ok(await client.get("/tax-returns", headers=auth["headers"]))
+    assert listed["types"] == [] and "Install its compliance module" in listed["message"]
+    page = await ui(auth, "GET", "/reports/tax-returns")
+    assert page.status_code == 200 and "Install its compliance module" in page.text and 'href="/modules"' in page.text
+
+    # X3: a raising return_mapping lists the problem, naming the module.
+    gen = admit(monkeypatch, COUNTRY_MODULE["zzPH"],
+                handlers={("return_mapping", "2550Q"): "broken_handlers:RaisingMapping"})
+    next(gen)
+    try:
+        listed = ok(await client.get("/tax-returns", headers=auth["headers"]))
+        problem = "The compliance module zzPH compliance could not list return types"
+        assert problem in listed["problems"]
+        assert problem in (await ui(auth, "GET", "/reports/tax-returns")).text
+    finally:
+        next(gen, None)
+
+
+async def test_return_list_filters_in_url(client, session, zz_modules):
+    auth, _ = await _ph(client, session)
+    older, newer = period("zzPH", -2), period("zzPH", -1)
+    filed = await _prepare(client, auth, "2550Q", older)
+    assert ok(await _file(client, auth, "2550Q", older, filed["digest"]))["status"] == "filed"
+    await _prepare(client, auth, "2550Q", newer)
+
+    async def listed(**params) -> list[tuple[str, str]]:
+        rows = ok(await client.get("/tax-returns", headers=auth["headers"], params=params))["returns"]
+        return [(r["period"], r["status"]) for r in rows]
+
+    assert await listed(type="2550Q") == [(newer, "prepared"), (older, "filed")]
+    assert await listed(status="filed") == [(older, "filed")]
+    assert await listed(period=newer) == [(newer, "prepared")]
+    page = await ui(auth, "GET", "/reports/tax-returns", params={"status": "filed"})
+    assert page.status_code == 200 and older in page.text and newer not in page.text
+    assert 'value="filed"' in page.text
+
+    # V10: each bad filter refused naming it.
+    for name, value in (("type", "nope"), ("status", "bogus"), ("period", "not a period!")):
+        r = await client.get("/tax-returns", headers=auth["headers"], params={name: value})
+        assert r.status_code == 422 and name in r.text, (name, r.text)
+
+
+async def test_return_boxes_sum_snapshots_and_drilldown(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    inv = await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(30.0, c["exempt"])], day())
+    inv2 = await _issued(client, auth, "invoice", [line(200.0, c["vat"])], day(days=20))
+    bill = await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
+    await _issued(client, auth, "invoice", [line(999.0, c["vat"])], day(0, 0))  # the next period
+
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["status"] == "prepared"
+    assert _box(ret, "31A") == (300.0, 36.0)
+    assert _box(ret, "32A") == (30.0, 0.0)
+    assert _box(ret, "45A") == (50.0, 6.0)
+
+    drill = await _return(client, auth, "2550Q", per, box="31A")
+    assert sorted((r["doc_id"], r["line_index"], r["base"], r["tax"]) for r in drill["lines"]) == sorted(
+        [(inv["id"], 0, 100.0, 12.0), (inv2["id"], 0, 200.0, 24.0)])
+    drill = await _return(client, auth, "2550Q", per, box="45A")
+    assert [(r["doc_id"], r["line_index"]) for r in drill["lines"]] == [(bill["id"], 0)]
+    r = await client.get(_path("2550Q", per), headers=auth["headers"], params={"box": "99"})
+    assert r.status_code == 422 and "box" in r.text, r.text
+
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert page.status_code == 200 and "Vatable sales" in page.text and "36.00" in page.text
+
+
+async def test_return_box_adds_two_taxes_of_one_line(client, session, zz_modules):
+    """Two taxes on one line that land in the same box add their tax; the line's base counts once."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    sales = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                       code("Levy 2", 2, "sales", report_tags=["ph_output_vat"])])
+    inv = await _issued(client, auth, "invoice", [line(100.0, sales["VAT 12"]["id"], sales["Levy 2"]["id"])], day())
+
+    per = period("zzPH")
+    assert _box(await _prepare(client, auth, "2550Q", per), "31A") == (100.0, 14.0)
+    drill = await _return(client, auth, "2550Q", per, box="31A")
+    assert [(r["doc_id"], r["line_index"], r["base"], r["tax"]) for r in drill["lines"]] == [(inv["id"], 0, 100.0, 14.0)]
+
+
+async def test_return_prepare_records_once(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    first = await _prepare(client, auth, "2550Q", per)
+    again = await _prepare(client, auth, "2550Q", per)
+    assert again["digest"] == first["digest"] and again["boxes"] == first["boxes"]
+    [event] = await _events(session, auth, "tax_return.prepared")
+    assert event["digest"] == first["digest"] and event["type"] == "2550Q" and event["period"] == per
+    assert {b["box"]: b["tax"] for b in event["boxes"]}["31A"] == 12.0
+
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day(days=30))
+    changed = await _prepare(client, auth, "2550Q", per)
+    assert changed["digest"] != first["digest"] and _box(changed, "31A") == (200.0, 24.0)
+    assert len(await _events(session, auth, "tax_return.prepared")) == 2
+
+    # V12: unknown type or malformed period refused, nothing recorded.
+    for rtype, bad in (("9999", per), ("2550Q", "2026-Q9"), ("2550Q", "garbage")):
+        r = await post(client, auth, _path(rtype, bad, "prepare"))
+        assert r.status_code == 422, (rtype, bad, r.text)
+    assert len(await _events(session, auth, "tax_return.prepared")) == 2
+
+
+async def test_return_file_moves_lock_date_records_figures(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    draft = await doc(client, auth, "invoice", [line(10.0, c["vat"])], issue_date=day(days=40))
+    ret = await _prepare(client, auth, "2550Q", per)
+    page = await ui(auth, "POST", f"/reports{_path('2550Q', per, 'file')}", data={"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]})
+    assert page.status_code == 200, page.text
+    filed = ok(await client.get(_path("2550Q", per), headers=auth["headers"]))
+    assert filed["status"] == "filed" and filed["fileable"] is False
+    [event] = await _events(session, auth, "tax_return.filed")
+    assert event["module"] == "celerp_l10n_zzph" and event["module_version"]
+    assert {b["box"]: (b["base"], b["tax"]) for b in event["boxes"]}["31A"] == (100.0, 12.0)
+    assert await _lock(client, auth) == end()
+
+    # A period edit after filing meets the lock.
+    r = await post(client, auth, f"/docs/{draft}/finalize")
+    assert r.status_code in (409, 422) and "error.period_locked" in r.text, r.text
+
+
+async def test_return_file_keeps_later_lock(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per, earlier = period("zzPH"), period("zzPH", -2)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    later = (dt.date.fromisoformat(end()) + dt.timedelta(days=1)).isoformat()
+    assert later < TODAY.isoformat()
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": later}))
+
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ok(await _file(client, auth, "2550Q", per, ret["digest"]))["status"] == "filed"
+    assert await _lock(client, auth) == later
+    old = await _prepare(client, auth, "2550Q", earlier)
+
+    # A lock on or after today refuses the filing event itself.
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": TODAY.isoformat()}))
+    r = await _file(client, auth, "2550Q", earlier, old["digest"])
+    assert r.status_code in (409, 422) and "error.period_locked" in r.text, r.text
+    assert len(await _events(session, auth, "tax_return.filed")) == 1
+
+
+async def test_return_period_attribution_credit_note_cash_basis(client, session, zz_modules):
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, c["iva"])], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], 726.0, date=day(-1, 20)))
+    ok(await pay(client, auth, inv["id"], 1694.0, date=day(0, 0)))
+    await _issued(client, auth, "credit_note", [line(100.0, c["iva"])], day(0, 0))
+
+    async def lines(n: int) -> list[tuple[int, float, float]]:
+        box = await _return(client, auth, "303", period("zzES", n), box="03")
+        return sorted((row["line_index"], row["base"], row["tax"]) for row in box["lines"] if row["doc_id"] == inv["id"])
+
+    # Unequal payments, so each period's share is told apart from the other period's, and a line taxed on issue
+    # beside the cash-basis line, so the share is told apart from tax spread over every line of the invoice.
+    first, second = [await _prepare(client, auth, "303", period("zzES", n)) for n in (-1, 0)]
+    assert await lines(-1) == [(0, 300.0, 63.0), (1, 1000.0, 210.0)]
+    assert await lines(0) == [(0, 700.0, 147.0)]
+    assert _box(first, "03") == (1300.0, 273.0)
+    assert _box(second, "03") == (600.0, 126.0)
+
+
+async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(client, session, zz_modules):
+    """Two cash-basis rates on one invoice, each due on its own account: a credit note on the line
+    of one rate makes that rate's tax due and leaves the other rate pending, so the return lists
+    the credited line's tax against the note and nothing on the other line."""
+    auth, c = await _es(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output VAT reduced",
+                                                          "account_type": "liability", "parent_code": "2100"}))
+    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True, output_account="2121",
+                                                    report_tags=["es_303_03"])]))["IVA reducido caja"]["id"]
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 6))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex, "date": day(-1, 6)}))
+    await _prepare(client, auth, "303", period("zzES"))
+    box = await _return(client, auth, "303", period("zzES"), box="03")
+    assert sorted((row["doc_id"] == inv["id"], row["line_index"], row["tax"]) for row in box["lines"]
+                  if row["doc_id"] in (inv["id"], note["id"])) == [(False, 0, -100.0), (True, 1, 100.0)]
+
+
+async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(30.0, c["exempt"])], day())
+    await _issued(client, auth, "bill", [line(50.0, c["input"])], day())
+    await _issued(client, auth, "invoice", [line(500.0, c["vat"])], day(-2))  # an earlier period
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 12.0}
+    assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "settled": 0.0, "ledger": 6.0}
+
+
+async def test_return_places_shipping_and_document_tax(client, session, zz_modules):
+    """Every tax a document charges reaches the boxes by the one placement path: the line's, the
+    shipping's (the main supply's code by default) and a document tax (listed to classify at the
+    position after the shipping), so the box equals the output tax the ledger posts."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    inv = await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day(), shipping=50.0,
+                        doc_taxes=[{"code": "Levy 2", "rate": 2.0}])
+    levy = sum(t["amount"] for t in inv["doc_taxes"])
+    assert levy > 0 and inv["tax"] == 18.0 + levy, inv
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(u["line_index"], u["tax"]) for u in ret["unclassified"]] == [(2, levy)]
+    assert _box(ret, "31A") == (150.0, 18.0)
+    ok(await post(client, auth, _path("2550Q", per, "lines/classify"),
+                  {"doc_id": inv["id"], "line_index": 2, "code_id": c["vat"], "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unclassified"] == [] and _box(ret, "31A")[1] == inv["tax"]
+    assert ret["reconciliation"]["tax_output"] == {"boxes": inv["tax"], "excluded": 0.0, "settled": 0.0, "ledger": inv["tax"]}
+    assert ret["fileable"] is True
+    drill = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}", params={"box": "31A"})
+    for label in ("1", t("field.shipping"), t("tax_return.line_document_tax")):
+        assert f"<td>{label}</td>" in drill.text, (label, drill.text)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    assert await _lock(client, auth) == end()
+
+
+async def test_return_filing_refused_while_tax_with_no_document_is_unmarked(client, session, zz_modules):
+    """Tax posted to the tax account outside a document's taxes is a line of its own: the return
+    lists it to classify or exclude, is not fileable, and filing is refused naming it before the
+    lock date moves."""
+    import uuid
+
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Tax adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 17.0}
+    assert [(row["ref_id"], row["tax"]) for row in ret["unclassified"]] == [("Tax adjustment", 5.0)]
+    assert ret["fileable"] is False
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert t("tax_return.next_classify") in page.text, page.text
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text and "Tax adjustment" in r.text, r.text
+    assert await _lock(client, auth) is None
+
+
+async def test_return_filing_refused_while_a_tax_code_reaches_no_box(client, session, zz_modules):
+    """Tax whose code carries report tags of no box of this return is in no box: the boxes fall
+    short of the tax account, the page lists each such line with its way out, and the refusal
+    names the records holding the filing: a document (credit it and issue it again with a code
+    that has a box) and a journal entry with no document classified with such a code (unmark it,
+    then classify it with a code that has a box). The lock date stays."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Stray 12", 12, "sales", report_tags=["es_303_03"]),
+                                   code("WHT 2", 2, "sales", "withholding", withholding_point="document",
+                                        report_tags=["es_303_03"])])
+    vat, stray, wht = (c[name]["id"] for name in ("VAT 12", "Stray 12", "WHT 2"))
+    per = period("zzPH")
+    first = await _issued(client, auth, "invoice", [line(100.0, stray)], day())
+    second = await _issued(client, auth, "invoice", [line(50.0, stray, wht)], day())
+    boxed = await _issued(client, auth, "invoice", [line(100.0, vat)], day(), doc_taxes=[{"code": "Levy 2", "rate": 2.0}])
+    levy = sum(t["amount"] for t in boxed["doc_taxes"])
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Tax adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    for row in sorted(ret["unclassified"], key=lambda row: row["ref_id"] != "Tax adjustment"):
+        ok(await post(client, auth, _path("2550Q", per, "lines/classify"),
+                      {"doc_id": row["doc_id"], "line_index": row["line_index"], "code_id": stray, "digest": ret["digest"]}))
+        ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unclassified"] == []
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 12.0, "excluded": 0.0, "settled": 0.0, "ledger": 35.0 + levy}
+    assert sorted((row["ref_id"], row["tax"], row["step"]) for row in ret["unboxed"]) == sorted([
+        (first["ref_id"], 12.0, "credit"), (second["ref_id"], 6.0, "credit"), (boxed["ref_id"], levy, "unmark"),
+        ("Tax adjustment", 5.0, "unmark")])
+    assert ret["fileable"] is False
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert t("tax_return.next_reconcile") in page.text and t("tax_return.no_box_title") in page.text, page.text
+    rows = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0].split("<tr")
+    for ref, step in ((first["ref_id"], "credit"), ("Tax adjustment", "unmark")):
+        assert any(ref in row and t(f"tax_return.no_box_step_{step}", start=ret["start"], end=ret["end"], place=t("page.period_lock")) in row for row in rows), (ref, page.text)
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and "tax_return.err_unreconciled" in r.text, r.text
+    also = {a["params"]["step"]["message_key"]: sorted(a["params"]["refs"].split(", ")) for a in r.json()["detail"]["also"]}
+    assert also == {"tax_return.no_box_step_credit": sorted([first["ref_id"], second["ref_id"]]),
+                    "tax_return.no_box_step_unmark": sorted([boxed["ref_id"], "Tax adjustment"])}, r.text
+    assert await _lock(client, auth) is None
+
+
+async def test_return_filing_refused_while_a_zero_rated_sale_reaches_no_box(client, session, zz_modules):
+    """A return is complete in its bases, not only in its tax: a zero-rated sale books no tax, so
+    the tax accounts reconcile without it. When its code's report tag has no box of this return
+    the sale is listed in no box with its way out and the filing is refused, while an exempt sale
+    stands in its own box beside the taxed one, each base under its own classification. A sale
+    credited in part holds the rest of its base, one credited in full holds nothing, and a code
+    that carries no report tag reports nothing."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    listed = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                        code("Exempt", 0, "sales", "exempt", report_tags=["ph_exempt"]),
+                                        code("Zero rated", 0, "sales", "zero", report_tags=["ph_zero_rated"]),
+                                        code("Outside", 0, "sales", "out_of_scope")])
+    c = {"vat": listed["VAT 12"]["id"], "exempt": listed["Exempt"]["id"]}
+    zero, outside = listed["Zero rated"]["id"], listed["Outside"]["id"]
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    await _issued(client, auth, "invoice", [line(40.0, c["exempt"])], day())
+    await _issued(client, auth, "invoice", [line(70.0, outside)], day())
+    export = await _issued(client, auth, "invoice", [line(500.0, zero)], day())
+    credited = await _issued(client, auth, "invoice", [line(300.0, zero)], day())
+    await _issued(client, auth, "credit_note", [line(300.0, zero)], day(days=11), original_doc_id=credited["id"])
+
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert (_box(ret, "31A"), _box(ret, "32A")) == ((100.0, 12.0), (40.0, 0.0))
+    assert ret["unreconciled"] is None and ret["reconciliation"]["tax_output"]["ledger"] == 12.0
+    assert [(row["ref_id"], row["base"], row["tax"], row["step"]) for row in ret["unboxed"]] == [
+        (export["ref_id"], 500.0, 0.0, "credit")]
+    assert ret["fileable"] is False
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert t("tax_return.next_reconcile") in page.text and export["ref_id"] in page.text.split(
+        'id="tax-return-no-box-table"')[1].split("</table>")[0]
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_no_box", r.text
+    assert r.json()["detail"]["params"]["refs"] == export["ref_id"]
+    assert await _lock(client, auth) is None
+
+    # Credited in part, the sale is listed with the base it still holds; credited in full, with none.
+    await _issued(client, auth, "credit_note", [line(200.0, zero)], day(days=12), original_doc_id=export["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(row["ref_id"], row["base"], row["tax"]) for row in ret["unboxed"]] == [(export["ref_id"], 300.0, 0.0)]
+    await _issued(client, auth, "credit_note", [line(300.0, zero)], day(days=12), original_doc_id=export["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert ret["unboxed"] == [] and ret["fileable"] is True
+    assert (await _file(client, auth, "2550Q", per, ret["digest"])).status_code == 200
+
+
+async def test_void_in_a_filed_quarter_reaches_the_open_return(client, session, zz_modules):
+    """An invoice of a filed (locked) quarter voided later stays in that quarter, as its posting
+    does, and its decrease lands in the return of the period its reversal posts in; a void in an
+    open period leaves the document out of every return."""
+    auth, c = await _ph(client, session)
+    inv = await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    gone = await _issued(client, auth, "invoice", [line(50.0, c["vat"])], day(0, 0))
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert (await _file(client, auth, "2550Q", period("zzPH"), ret["digest"])).status_code == 200
+    ok(await post(client, auth, f"/docs/{inv['id']}/void", {"reason": "error"}))
+    ok(await post(client, auth, f"/docs/{gone['id']}/void", {"reason": "error"}))
+    filed = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert filed["digest"] == ret["digest"]
+    assert _box(filed, "31A") == (100.0, 12.0)
+    nxt = await _prepare(client, auth, "2550Q", period("zzPH", 0))
+    assert nxt["reconciliation"]["tax_output"] == {"boxes": -12.0, "excluded": 0.0, "settled": 0.0, "ledger": -12.0}
+    assert _box(nxt, "31A") == (-100.0, -12.0)
+
+
+async def test_return_in_company_currency_at_each_document_rate(client, session, zz_modules):
+    """A return is in the company's currency: a foreign-currency document's base and tax convert at
+    its own rate, as its posting does, so the boxes reconcile to the tax accounts."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(0.05, c["vat"])], day(),
+                  currency="EUR", conversion_rate=2.5)
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 42.03, "excluded": 0.0, "settled": 0.0, "ledger": 42.03}
+    assert _box(ret, "31A") == (350.13, 42.03)
+
+
+async def test_return_refuses_a_document_with_no_rate(client, session, zz_modules):
+    """An issued foreign-currency document with no rate to the company's currency never becomes
+    money on the return: the return names it and the way out."""
+    auth, _c = await _ph(client, session)
+    await _old_invoice(session, auth, day(), "OLD-EUR", currency="EUR")
+    r = await post(client, auth, _path("2550Q", period("zzPH"), "prepare"))
+    assert r.status_code == 409, r.text
+    assert "OLD-EUR" in r.text and "EUR" in r.text and "exchange rate" in r.text, r.text
+
+
+async def test_return_amend_never_edits_filed(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+
+    again = await _prepare(client, auth, "2550Q", per)
+    amend = _path("2550Q", per, "amend")
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected exempt sales", "digest": again["digest"]})
+    assert r.status_code == 200 and r.json()["status"] == "amended", r.text
+    [amended] = await _events(session, auth, "tax_return.amended")
+    assert amended["reason"] == "Corrected exempt sales" and amended["boxes"]
+    assert await _events(session, auth, "tax_return.filed") == [filed]
+
+    # V11.
+    for body, status, text in (({"idempotency_key": uuid.uuid4().hex, "reason": "", "digest": again["digest"]}, 422, "reason"),
+                               ({"idempotency_key": uuid.uuid4().hex, "reason": "x" * 501, "digest": again["digest"]}, 422, "reason"),
+                               ({"idempotency_key": uuid.uuid4().hex, "reason": "Late", "digest": "0" * 64}, 409, "prepare again")):
+        r = await post(client, auth, amend, body)
+        assert r.status_code == status and text in r.text, (body, r.text)
+    nothing = period("zzPH", -2)
+    other = await _prepare(client, auth, "2550Q", nothing)
+    r = await post(client, auth, _path("2550Q", nothing, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Late", "digest": other["digest"]})
+    # The refusal names the way out: file it first.
+    assert r.status_code == 409 and "nothing to amend" in r.text and "Use Mark filed to file it" in r.text, r.text
+    assert len(await _events(session, auth, "tax_return.amended")) == 1
+
+
+async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, session, zz_modules, monkeypatch, data_dir):
+    """The digest a return is filed or amended by covers where each figure is reported: when the
+    module moves a tax to another box with the accounting unchanged, the digest of the earlier
+    preparation is refused until the return is prepared again."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
+    per = period("zzES")
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    old = await _prepare(client, auth, "303", per)
+    assert _box(old, "03") == (100.0, 21.0)
+
+    def moved(boxes):
+        return lambda return_type: [{"box": "07", "label": "Output VAT 21% (new box)", "tags": ["es_303_03"]},
+                                    *(b for b in boxes(return_type) if b["box"] != "03")]
+
+    monkeypatch.setattr(zzes.Modelo303, "boxes", staticmethod(moved(zzes.Modelo303.boxes)))
+    stale = await _file(client, auth, "303", per, old["digest"])
+    assert stale.status_code == 409 and "tax_return.err_stale" in stale.text, stale.text
+    assert not await _events(session, auth, "tax_return.filed")
+    new = await _prepare(client, auth, "303", per)
+    assert new["digest"] != old["digest"] and _box(new, "07") == (100.0, 21.0)
+    ok(await _file(client, auth, "303", per, new["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+    assert {b["box"]: b["tax"] for b in filed["boxes"]} == {"07": 21.0, "28": 0.0}
+
+    monkeypatch.undo()
+    amended = await post(client, auth, _path("303", per, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Box", "digest": new["digest"]})
+    assert amended.status_code == 409 and "tax_return.err_stale" in amended.text, amended.text
+
+
+async def test_return_filing_refused_with_unclassified(client, session, zz_modules):
+    auth, c = await _es(client, session)
+    per = period("zzES")
+    old = await _old_invoice(session, auth, day())
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+
+    # Period not ended.
+    current = await _prepare(client, auth, "303", period("zzES", 0))
+    r = await _file(client, auth, "303", period("zzES", 0), current["digest"])
+    assert r.status_code == 409 and current["fileable"] is False, r.text
+    assert "File it after that day" in r.text, r.text
+
+    # Unclassified lines left: refused naming them.
+    ret = await _prepare(client, auth, "303", per)
+    assert ret["fileable"] is False
+    r = await _file(client, auth, "303", per, ret["digest"])
+    assert r.status_code == 409 and "OLD-1" in r.text, r.text
+
+    # Figures changed since prepare.
+    ok(await post(client, auth, _path("303", per, "lines/exclude"),
+                  {"doc_id": old, "line_index": 0, "reason": "Carried from the old books", "digest": ret["digest"]}))
+    ready = await _prepare(client, auth, "303", per)
+    assert ready["fileable"] is True
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day(days=30))
+    r = await _file(client, auth, "303", per, ready["digest"])
+    assert r.status_code == 409 and "prepare again" in r.text, r.text
+    assert await _events(session, auth, "tax_return.filed") == []
+
+
+async def test_return_overlap_refused(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    again = await _prepare(client, auth, "2550Q", per)
+    r = await _file(client, auth, "2550Q", per, again["digest"])
+    # The refusal names the filed return holding these dates and the way out: amend that one.
+    assert r.status_code == 409 and per in r.text and "open that return and amend it" in r.text, r.text
+    assert len(await _events(session, auth, "tax_return.filed")) == 1
+
+
+async def test_return_export_through_module(client, session, zz_modules):
+    from celerp.modules import slots
+
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await client.get(_path("2550Q", per, "export"), headers=auth["headers"])
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/json"), r.text
+    body = json.loads(r.content)
+    assert body["form"] == "2550Q" and body["period"] == per
+    assert {b["box"]: b["tax"] for b in body["boxes"]}["31A"] == 12.0
+    # The return page's Export is a link to the file; the assistant's download tool names the same path.
+    screen = f"/reports/tax-returns/2550Q/{per}/export"
+    assert f'href="{screen}"' in (await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")).text
+    page_file = await ui(auth, "GET", screen)
+    assert page_file.status_code == 200 and json.loads(page_file.content) == body, page_file.text
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+
+    # Module disabled: the filed return stays readable; prepare, export and amend name the module.
+    slots.unregister_module(COUNTRY_MODULE["zzPH"])
+    assert (await _return(client, auth, "2550Q", per))["status"] == "filed"
+    read = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert read.status_code == 200 and "Filed. To correct it" in read.text, read.text
+    assert "Boxes and tax accounts" not in read.text
+    for action, payload in (("prepare", None), ("export", None), ("amend", {"idempotency_key": uuid.uuid4().hex, "reason": "x", "digest": ret["digest"]})):
+        r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
+             else await post(client, auth, _path("2550Q", per, action), payload))
+        assert r.status_code == 409 and "zzPH compliance" in r.text and "Modules page" in r.text, (action, r.text)
+
+
+async def test_return_periods_from_module_ethiopian(client, session, zz_modules):
+    from celerp_l10n_zzet.compliance import MonthlyVat
+
+    auth = await zz_company(client, session, "zzET", "USD")
+    sales = await codes(client, auth, [code("VAT 15", 15, "sales", report_tags=["et_output_vat"])])
+    listed = ok(await client.get("/tax-returns/et-vat-m/periods", headers=auth["headers"]))["periods"]
+    assert listed == MonthlyVat.periods("et-vat-m", TODAY)
+    page = (await ui(auth, "GET", "/reports/tax-returns")).text
+    assert all(f'/reports/tax-returns/et-vat-m/{p["period"]}"' in page for p in listed)
+
+    last = listed[1]  # the last month that has ended
+    await _issued(client, auth, "invoice", [line(100.0, sales["VAT 15"]["id"])], last["start"])
+    await _issued(client, auth, "invoice", [line(100.0, sales["VAT 15"]["id"])], listed[0]["start"])
+    assert _box(await _prepare(client, auth, "et-vat-m", last["period"]), "10") == (100.0, 15.0)
+
+
+async def test_unclassified_lines_listed_in_return(client, session, zz_modules):
+    auth, c = await _es(client, session)
+    per = period("zzES")
+    old = await _old_invoice(session, auth, day())
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    ret = await _prepare(client, auth, "303", per)
+    assert [(u["doc_id"], u["line_index"], u["base"], u["tax"]) for u in ret["unclassified"]] == [
+        (old, 0, 1000.0, 70.0)]
+    page = await ui(auth, "GET", f"/reports/tax-returns/303/{per}")
+    assert page.status_code == 200 and "OLD-1" in page.text and f'href="/docs/{old}"' in page.text
+
+
+async def test_classify_and_exclude_lines(client, session, zz_modules, data_dir):
+    from tax_money_support import roles
+
+    auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
+    per = period("zzES")
+    old = await _old_invoice(session, auth, day())
+    good = await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    before = (await get(client, auth, old), await roles(session, auth))
+    lines = _path("303", per, "lines")
+    ret = await _prepare(client, auth, "303", per)
+    assert _box(ret, "03") == (100.0, 21.0)
+
+    # V5 cases.
+    digest = ret["digest"]
+    for action, body, status in (
+            ("classify", {"doc_id": old, "line_index": 0, "code_id": "nope", "digest": digest}, 422),
+            ("classify", {"doc_id": old, "line_index": 0, "code_id": c["later"], "digest": digest}, 422),
+            ("classify", {"doc_id": good["id"], "line_index": 0, "code_id": c["iva"], "digest": digest}, 422),
+            ("exclude", {"doc_id": old, "line_index": 0, "reason": "", "digest": digest}, 422),
+            ("exclude", {"doc_id": old, "line_index": 0, "reason": "r" * 501, "digest": digest}, 422),
+            ("classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"], "digest": "0" * 64}, 409)):
+        r = await post(client, auth, f"{lines}/{action}", body)
+        assert r.status_code == status, (action, body, r.text)
+        if body.get("code_id") == c["later"]:  # no rate in force that day: names the way out
+            assert "Pick another code, or add a rate" in r.text and "Settings > Taxes" in r.text, r.text
+
+    ok(await post(client, auth, f"{lines}/classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"],
+                                                      "digest": digest}))
+    ret = await _prepare(client, auth, "303", per)
+    assert ret["unclassified"] == [] and _box(ret, "03") == (1100.0, 91.0)
+    ok(await post(client, auth, f"{lines}/unmark", {"doc_id": old, "line_index": 0, "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "303", per)
+    assert len(ret["unclassified"]) == 1 and _box(ret, "03") == (100.0, 21.0)
+
+    ok(await post(client, auth, f"{lines}/exclude", {"doc_id": old, "line_index": 0, "reason": "Not ours",
+                                                     "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "303", per)
+    assert ret["unclassified"] == [] and [(e["doc_id"], e["reason"]) for e in ret["excluded"]] == [(old, "Not ours")]
+    assert _box(ret, "03") == (100.0, 21.0)
+
+    # Totals, snapshots and entries never change.
+    assert (await get(client, auth, old), await roles(session, auth)) == before
+
+    # A marked line is unmarked before it is marked again: the refusal names the step.
+    r = await post(client, auth, f"{lines}/classify", {"doc_id": old, "line_index": 0, "code_id": c["iva"],
+                                                       "digest": ret["digest"]})
+    assert r.status_code == 422 and "tax_return.err_marked" in r.text and "unmark it first" in r.text, r.text
+
+    # Unmark on a filed period works: the amendment is what records the correction.
+    ok(await _file(client, auth, "303", per, ret["digest"]))
+    ok(await post(client, auth, f"{lines}/unmark", {"doc_id": old, "line_index": 0, "digest": ret["digest"]}))
+    ret = await _prepare(client, auth, "303", per)
+    assert len(ret["unclassified"]) == 1 and ret["excluded"] == []
+    r = await post(client, auth, _path("303", per, "amend"), {"idempotency_key": uuid.uuid4().hex, "reason": "Ours after all", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+
+
+async def test_certificate_missing_listed(client, session, zz_modules):
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    ewt = (await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                      code("EWT 2", 2, "sales", "withholding", withholding_point="payment",
+                                           report_tags=["WC160"])]))["EWT 2"]["id"]
+    missing = await _issued(client, auth, "invoice", [line(1000.0)], day())
+    held = await _issued(client, auth, "invoice", [line(1000.0)], day())
+    ok(await pay(client, auth, missing["id"], 980.0, [{"code_id": ewt, "amount": 20.0}], date=day(days=20)))
+    file_id = await upload(client, auth, held["id"])
+    ok(await pay(client, auth, held["id"], 980.0, [{"code_id": ewt, "amount": 20.0, "certificate_file_id": file_id}],
+                 date=day(days=20)))
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [m["doc_id"] for m in ret["certificates_missing"]] == [missing["id"]]
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert page.status_code == 200 and "Certificate missing" in page.text and missing["ref_id"] in page.text
+
+
+def test_return_projection_refuses_an_event_it_does_not_know():
+    from celerp.projections.handlers.tax_return import apply_tax_return_event
+
+    with pytest.raises(ValueError, match="tax_return.reopened"):
+        apply_tax_return_event({"status": "filed"}, "tax_return.reopened", {})
+
+
+@pytest.mark.parametrize("lock", [False, True])
+async def test_return_for_a_company_that_is_gone_is_refused(session, lock):
+    """A tax return request whose company no longer exists answers 404 naming the company as
+    unavailable, read or locked."""
+    import uuid
+
+    from fastapi import HTTPException
+
+    from celerp.routers.tax_returns import _company
+
+    with pytest.raises(HTTPException) as exc:
+        await _company(session, uuid.uuid4(), lock=lock)
+    assert (exc.value.status_code, exc.value.detail) == (404, t("error.company_unavailable"))
+
+
+def _digest(page) -> str:
+    """The digest the return section's forms carry."""
+    import re
+    return re.search(r'name="digest" value="([0-9a-f]+)"', page.text).group(1)
+
+
+async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
+    """[S5] [S6] [S7] The list and one return driven through the pages: each state says what comes
+    next; Prepare, the line bulk actions, Mark filed and Amend answer with the return section;
+    a refusal answers its reason, and a bulk action refused part way shows the lines it marked
+    with the reason; an unknown line action is not found; a refused list or export says why."""
+    auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
+    per, base = period("zzES"), "/reports/tax-returns"
+    page = f"{base}/303/{per}"
+
+    empty = await ui(auth, "GET", page)
+    assert empty.status_code == 200, empty.text
+    for text in ("Not prepared yet", "Next: Prepare records these figures.", "No documents in this period"):
+        assert text in empty.text, text
+    for text in ("Withholding certificates", "Amendments", 'id="tax-return-excluded"'):
+        assert text not in empty.text, text
+    listed = await ui(auth, "GET", base, params={"type": "303"})
+    assert per in listed.text and "Not prepared yet" in listed.text
+    assert "No returns prepared yet" in (await ui(auth, "GET", base, params={"status": "filed"})).text
+    refused = await ui(auth, "GET", base, params={"status": "bogus"})
+    assert refused.status_code == 200 and 'class="error-banner"' in refused.text and "bogus" in refused.text
+
+    olds = [await _old_invoice(session, auth, day(), ref) for ref in ("OLD-1", "OLD-2")]
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    prepared = await ui(auth, "POST", f"{page}/prepare")
+    assert prepared.status_code == 200 and 'id="tax-return"' in prepared.text, prepared.text
+    for text in ("Next: classify or exclude every unclassified line", "Unclassified lines", "OLD-2",
+                 f"{page}/lines/classify", "Boxes and tax accounts"):
+        assert text in prepared.text, text
+    assert (await ui(auth, "POST", f"{page}/lines/bogus", data={"digest": _digest(prepared)})).status_code == 404
+
+    stale = await ui(auth, "POST", f"{page}/lines/exclude",
+                     data={"digest": "0" * 64, "reason": "Not ours", "selected": [f"{olds[0]}|0"]})
+    assert stale.status_code == 409 and "prepare again" in stale.text, stale.text
+
+    # Two lines excluded, then the third refused: the section shows both with the reason.
+    part = await ui(auth, "POST", f"{page}/lines/exclude", data={
+        "digest": _digest(prepared), "reason": "Not ours", "selected": [f"{olds[0]}|0", f"{olds[1]}|0", f"{olds[1]}|9"]})
+    assert part.status_code == 200 and 'class="error-banner"' in part.text, part.text
+    assert "is not an unclassified line" in part.text and "prepare again" not in part.text, part.text
+    assert "Excluded lines" in part.text and "All lines are classified" in part.text
+    assert f'value="{olds[0]}|0"' in part.text and f'value="{olds[1]}|0"' in part.text
+
+    back = await ui(auth, "POST", f"{page}/lines/unmark", data={"digest": _digest(part), "selected": [f"{olds[1]}|0"]})
+    assert back.status_code == 200 and "Next: classify or exclude" in back.text, back.text
+    excluded = await ui(auth, "POST", f"{page}/lines/exclude",
+                        data={"digest": _digest(back), "reason": "Not ours", "selected": [f"{olds[1]}|0"]})
+    assert excluded.status_code == 200 and "Next: classify or exclude" not in excluded.text, excluded.text
+
+    ready = await ui(auth, "POST", f"{page}/prepare")
+    assert f"Next: Mark filed records these figures and locks the books through {end()}" in ready.text, ready.text
+    current = await ui(auth, "POST", f"{base}/303/{period('zzES', 0)}/prepare")
+    assert f"Next: Mark filed once the period has ended on {end(0)}" in current.text, current.text
+
+    assert (await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": "0" * 64})).status_code == 409
+    assert 'name="idempotency_key"' in ready.text
+    filed = await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(ready)})
+    assert 'name="idempotency_key"' in filed.text
+    assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
+    assert f'hx-post="{page}/amend"' in filed.text
+    # The lines stay on the filed return's page (tax that arrives later is classified there); Mark filed is gone.
+    assert "All lines are classified" in filed.text and 'id="tax-return-excluded"' in filed.text
+    assert f'hx-post="{page}/file"' not in filed.text
+
+    # The authority answers the filing; an amendment waits for that.
+    assert await _run() == 1
+    again = await ui(auth, "POST", f"{page}/prepare")
+    amended = await ui(auth, "POST", f"{page}/amend", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(again), "reason": "Corrected sales"})
+    assert amended.status_code == 200 and "Amendments" in amended.text and "Corrected sales" in amended.text, amended.text
+    assert "Amendments" in (await ui(auth, "GET", page)).text
+
+    gone = await ui(auth, "GET", f"{base}/303/not-a-period/export")
+    assert gone.status_code == 200 and 'class="error-banner"' in gone.text and "not-a-period" in gone.text, gone.text
+
+
+def test_tax_return_pages_without_a_session_go_to_sign_in():
+    """Mounted where no sign-in guard runs first, the list and a return send a signed-out request
+    to sign in without reading the API."""
+    from unittest.mock import patch
+
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from ui.routes.tax_returns import LIST, setup_routes
+
+    app = FastHTML()
+    setup_routes(app)
+    with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+        for path in (LIST, f"{LIST}/303/2026-1T"):
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 302 and r.headers["location"] == "/login", (path, r.status_code, r.text)
+
+
+async def test_filed_return_is_corrected_through_the_step_each_refusal_names(client, session, zz_modules):
+    """A filed return is corrected by amendment, and every refusal on the way names a step that
+    works: tax that arrives after the filing is classified or excluded, a classification that
+    reaches no box is unmarked, and the amendment then records."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Stray 12", 12, "sales", report_tags=["es_303_03"])])
+    vat, stray = c["VAT 12"]["id"], c["Stray 12"]["id"]
+    per = period("zzPH")
+    lines, amend = _path("2550Q", per, "lines"), _path("2550Q", per, "amend")
+
+    async def adjustment(memo: str) -> None:
+        ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+            "ts": day(), "memo": memo, "idempotency_token": uuid.uuid4().hex,
+            "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                        {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+
+    async def marked(action: str, row: dict, digest: str, **body):
+        return await post(client, auth, f"{lines}/{action}", {
+            "doc_id": row["doc_id"], "line_index": row["line_index"], "digest": digest, **body})
+
+    await _issued(client, auth, "invoice", [line(100.0, vat)], day())
+    await adjustment("Before filing")
+    ret = await _prepare(client, auth, "2550Q", per)
+    [used] = ret["unclassified"]
+    ok(await marked("classify", used, ret["digest"], code_id=vat))
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+
+    # The correction: the period is unlocked and tax with no document is posted into it.
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None}))
+    await adjustment("After filing")
+    ret = await _prepare(client, auth, "2550Q", per)
+    [late] = ret["unclassified"]
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+    # The filed return's page offers the step: the hint names it and the bulk actions are there.
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    for text in ("Next: classify or exclude every unclassified line, then Amend with the reason.",
+                 f"/reports/tax-returns/2550Q/{per}/lines/classify", "After filing"):
+        assert text in page.text, text
+
+    # err_unclassified names Classify: it works, here with a code that reaches no box.
+    r = await marked("classify", late, ret["digest"], code_id=stray)
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(row["ref_id"], row["step"]) for row in ret["unboxed"]] == [("After filing", "unmark")]
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert "then Amend with the reason" in page.text
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 409, r.text
+    # A filed return cannot be filed again (err_overlap), so the step ends in Amend, in the
+    # refusal and beside the line on the page.
+    [step] = [also["params"]["step"] for also in r.json()["detail"]["also"]]
+    assert step["message_key"] == "tax_return.no_box_step_unmark_amend", step
+    assert step["message"].endswith("then Amend with the reason.") and "file again" not in step["message"], step
+    listed = page.text.split('id="tax-return-no-box-table"')[1].split("</table>")[0]
+    assert step["message"] in listed and "file again" not in listed, listed
+    again = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert again.status_code == 409 and "tax_return.err_overlap" in again.text, again.text
+
+    # The no-box refusal names Unmark: it works on a mark made after the filing.
+    r = await marked("unmark", late, ret["digest"])
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [row["ref_id"] for row in ret["unclassified"]] == ["After filing"]
+
+    # err_unclassified names Exclude: it works, and the amendment the refusals named records.
+    r = await marked("exclude", late, ret["digest"], reason="Not VAT")
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Late adjustment", "digest": ret["digest"]})
+    assert r.status_code == 200 and r.json()["status"] == "amended", r.text
+    # This module sends no return to an authority, so the amendment opens no operation.
+    assert r.json()["operation_id"] is None
+    assert await _events(session, auth, "tax_return.filed") == [filed]
+
+
+async def test_line_misclassified_before_filing_is_moved_to_its_box_by_amendment(client, session, zz_modules):
+    """A line classified with the wrong code and filed is unmarked, classified with the right
+    code and amended: the amendment carries the tax in the right box and names the marks it
+    used, and the filing stays as it was recorded."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Exempt", 12, "sales", report_tags=["ph_exempt"])])
+    per = period("zzPH")
+    lines, amend = _path("2550Q", per, "lines"), _path("2550Q", per, "amend")
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    [row] = ret["unclassified"]
+    body = {"doc_id": row["doc_id"], "line_index": row["line_index"]}
+    key = f"{row['doc_id']}:{row['line_index']}"
+    ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["VAT 12"]["id"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    [filed] = await _events(session, auth, "tax_return.filed")
+    assert {b["box"]: b["tax"] for b in filed["boxes"] if b["box"] in ("31A", "32A")} == {"31A": 5.0, "32A": 0.0}
+    assert filed["marks"] == [key]
+
+    # Classify answers with the step to take first; the step works on the mark the filing used.
+    r = await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["Exempt"]["id"]})
+    assert r.status_code == 422 and "tax_return.err_marked" in r.text and "unmark it first" in r.text, r.text
+    ok(await post(client, auth, f"{lines}/unmark", {**body, "digest": ret["digest"]}))
+    # Until the line is marked again the amendment is refused, naming it.
+    ret = await _prepare(client, auth, "2550Q", per)
+    r = await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong box", "digest": ret["digest"]})
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text and "Adjustment" in r.text, r.text
+    ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["Exempt"]["id"]}))
+    ret = await _prepare(client, auth, "2550Q", per)
+    amended = ok(await post(client, auth, amend, {"idempotency_key": uuid.uuid4().hex, "reason": "Wrong box", "digest": ret["digest"]}))
+
+    newest = amended["amendments"][-1]
+    assert {b["box"]: b["tax"] for b in newest["boxes"] if b["box"] in ("31A", "32A")} == {"31A": 0.0, "32A": 5.0}
+    assert newest["marks"] == [key] and newest["reason"] == "Wrong box"
+    assert await _events(session, auth, "tax_return.filed") == [filed]
+
+
+async def test_filed_return_page_moves_a_classified_line_to_another_box(client, session, zz_modules):
+    """On the page of a filed return the lines of a box are ticked and unmarked, classified
+    again with the right code and amended."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    c = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                   code("Exempt", 12, "sales", report_tags=["ph_exempt"])])
+    per = period("zzPH")
+    page = f"/reports/tax-returns/2550Q/{per}"
+    ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+        "ts": day(), "memo": "Adjustment", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "1111", "debit": 5.0, "credit": 0.0},
+                    {"account": "2120", "debit": 0.0, "credit": 5.0}]}))
+    [row] = (await _prepare(client, auth, "2550Q", per))["unclassified"]
+    picked = f"{row['doc_id']}|{row['line_index']}"
+
+    async def marked(action: str, shown, **fields):
+        r = await ui(auth, "POST", f"{page}/lines/{action}", data={"digest": _digest(shown), "selected": [picked], **fields})
+        assert r.status_code == 200 and 'class="error-banner"' not in r.text, r.text
+        return r
+
+    shown = await marked("classify", await ui(auth, "POST", f"{page}/prepare"), code_id=c["VAT 12"]["id"])
+    filed = await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(await ui(auth, "POST", f"{page}/prepare"))})
+    assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
+
+    # The box's lines carry the tick and the Unmark that takes the classification off.
+    opened = await ui(auth, "GET", page, params={"box": "31A"})
+    lines = opened.text.split('id="tax-return-box-table"')[1].split("</table>")[0]
+    assert f'value="{picked}"' in lines and "Adjustment" in lines, lines
+    assert 'id="bulkbar-tax-return-box"' in opened.text, opened.text
+    shown = await marked("unmark", opened)
+    assert "Next: classify or exclude every unclassified line, then Amend" in shown.text, shown.text
+    await marked("classify", shown, code_id=c["Exempt"]["id"])
+    shown = await ui(auth, "POST", f"{page}/prepare")
+    amended = await ui(auth, "POST", f"{page}/amend", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(shown), "reason": "Wrong box"})
+    assert amended.status_code == 200 and 'class="error-banner"' not in amended.text, amended.text
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert (ret["status"], _box(ret, "31A")[1], _box(ret, "32A")[1]) == ("amended", 0.0, 5.0)
+
+
+_LINE_STATES = ("unclassified", "classified", "excluded")
+_RETURN_STATES = ("prepared", "filed", "amended", "rejected")
+# What a mark action answers on a line in each state: None when it is recorded, else the refusal
+# and the step it names. The state of the return is not in the key: the answer is the same in all of them.
+_MARK_CONTRACT = {
+    ("unclassified", "classify"): None, ("unclassified", "exclude"): None,
+    ("unclassified", "unmark"): ("err_not_marked", None),
+    **{(state, action): None if action == "unmark" else ("err_marked", "unmark")
+       for state in ("classified", "excluded") for action in ("classify", "exclude", "unmark")}}
+
+
+def test_mark_column_follows_the_live_actions_and_statuses():
+    from ui.routes.tax_returns import _LINE_ACTIONS, _STATUSES
+
+    assert set(_MARK_CONTRACT) == {(state, action) for state in _LINE_STATES for action in _LINE_ACTIONS}
+    assert set(_STATUSES) | {"rejected"} == set(_RETURN_STATES)
+
+
+@pytest.mark.parametrize("state", _RETURN_STATES)
+async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(client, session, zz_modules, data_dir,
+                                                                           _authority, state):
+    """Classify, exclude and unmark on an unclassified, a classified and an excluded line of a
+    return that is prepared, filed, amended or rejected by the authority: each action is
+    recorded or names a step that then is, the answer is the same in every state of the return,
+    and the filing or the amendment then records the figures the marks give."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth, g, loc = await _setup(client, session, "zzES")
+    c = await codes(client, auth, [code("IVA 21", 21, "sales", report_tags=["es_303_03"]),
+                                   code("Other box", 21, "sales", report_tags=["es_303_28"])])
+    first, other = c["IVA 21"]["id"], c["Other box"]["id"]
+    per = "2026-3T"
+    path = f"/tax-returns/303/{per}"
+    cells = [(line_state, action) for line_state in _LINE_STATES for action in ("classify", "exclude", "unmark")]
+    amount = {cell: float(2 ** n) for n, cell in enumerate(cells)}
+    memo = {cell: f"{cell[0]} then {cell[1]}" for cell in cells}
+    where: dict[tuple, dict] = {}
+
+    async def prepared() -> dict:
+        ret = ok(await post(client, auth, f"{path}/prepare"))
+        for row in ret["unclassified"]:
+            where[next(cell for cell in cells if memo[cell] == row["ref_id"])] = {
+                "doc_id": row["doc_id"], "line_index": row["line_index"]}
+        return ret
+
+    async def posted(line_state: str) -> None:
+        for cell in cells:
+            if cell[0] == line_state:
+                ok(await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+                    "ts": "2026-08-10", "memo": memo[cell], "idempotency_token": uuid.uuid4().hex,
+                    "entries": [{"account": "1111", "debit": amount[cell], "credit": 0.0},
+                                {"account": "2120", "debit": 0.0, "credit": amount[cell]}]}))
+
+    async def marked(action: str, cell: tuple, code_id: str = other):
+        body = {"classify": {"code_id": code_id}, "exclude": {"reason": "Not VAT"}, "unmark": {}}[action]
+        return await post(client, auth, f"{path}/lines/{action}", {
+            **where[cell], "digest": (await prepared())["digest"], **body})
+
+    async def submitted(reason: str):
+        ret = await prepared()
+        if state in ("prepared", "rejected"):  # a rejected filing was never accepted: it is filed again
+            return await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]})
+        return await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": reason, "digest": ret["digest"]})
+
+    def figures(ret: dict) -> tuple[float, float, set]:
+        return _box(ret, "03")[1], _box(ret, "28")[1], {e["doc_id"] for e in ret["excluded"]}
+
+    # The lines the return's first figures use: three classified into box 03, three excluded.
+    await posted("classified")
+    await posted("excluded")
+    await prepared()
+    for cell in cells:
+        if cell[0] != "unclassified":
+            assert (await marked({"classified": "classify", "excluded": "exclude"}[cell[0]], cell, first)).status_code == 200
+    used = sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    ret = await prepared()
+    in_first = sum(amount[cell] for cell in cells if cell[0] == "classified")
+    assert figures(ret) == (in_first, 0.0, {where[cell]["doc_id"] for cell in cells if cell[0] == "excluded"})
+
+    # The return reaches its state, and three more lines arrive unclassified.
+    if state != "prepared":
+        zzes.SCRIPT["send"] = "rejected" if state == "rejected" else "accepted"
+        ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": ret["digest"]}))
+        assert await _run() == 1
+        zzes.SCRIPT.clear()
+        if state == "amended":
+            ok(await post(client, auth, f"{path}/amend", {"idempotency_key": uuid.uuid4().hex, "reason": "Sent again", "digest": ret["digest"]}))
+            assert await _run() == 1
+        view = ok(await client.get(path, headers=auth["headers"]))
+        assert (view["status"], view["authority"]["state"]) == {
+            "filed": ("filed", "accepted"), "amended": ("amended", "accepted"), "rejected": ("filed", "rejected")}[state]
+        assert (view["amendments"] or [view["filed"]])[-1]["marks"] == used
+        ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None}))
+    before = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
+    await posted("unclassified")
+    assert (await prepared())["status"] == ("prepared" if state == "prepared" else state.replace("rejected", "filed"))
+
+    # Every cell: the action is recorded, or its refusal names a step that is and the action then is.
+    for cell in cells:
+        line_state, action = cell
+        r, expected = await marked(action, cell), _MARK_CONTRACT[cell]
+        if expected is None:
+            assert r.status_code == 200, (cell, r.text)
+            continue
+        refusal, step = expected
+        assert r.status_code == 422 and f"tax_return.{refusal}" in r.text, (cell, r.text)
+        if step:
+            assert t(f"tax_return.btn_{step}").lower() in r.json()["detail"]["message"].lower(), (cell, r.text)
+            assert (await marked(step, cell)).status_code == 200, cell
+            assert (await marked(action, cell)).status_code == 200, cell
+
+    # A line left unmarked holds the submission back by name; classified, it lets it through.
+    open_cells = [cell for cell in cells if cell[1] == "unmark"]
+    r = await submitted("Corrected")
+    assert r.status_code == 409 and "tax_return.err_unclassified" in r.text, r.text
+    assert all(memo[cell] in r.text for cell in open_cells), r.text
+    for cell in open_cells:
+        assert (await marked("classify", cell)).status_code == 200, cell
+    done = ok(await submitted("Corrected"))
+    in_other = sum(amount[cell] for cell in cells if cell[1] != "exclude")
+    assert figures(await prepared()) == (0.0, in_other, {where[cell]["doc_id"] for cell in cells if cell[1] == "exclude"})
+    newest = (done["amendments"] or [done["filed"]])[-1]
+    assert _box(newest, "03")[1] == 0.0 and _box(newest, "28")[1] == in_other
+    assert newest["marks"] == sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    if state != "prepared":
+        # The earlier submissions stay as they were recorded, and the correction reaches the authority.
+        after = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
+        again = state == "rejected"  # filed again: one more filing, no amendment
+        assert after[0][:len(before[0])] == before[0] and len(after[0]) == len(before[0]) + again
+        assert after[1][:len(before[1])] == before[1] and len(after[1]) == len(before[1]) + (not again)
+        assert done["operation_id"] and await _run() == 1
+        assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "accepted"

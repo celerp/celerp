@@ -1,0 +1,406 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Reports > Tax returns: the return types and periods the company's compliance module
+defines, and one return's boxes, lines to classify or exclude, missing withholding
+certificates and the tie to the tax accounts, with Prepare, Export, Mark filed and Amend.
+Every figure and refusal comes from the API (celerp/routers/tax_returns.py)."""
+from __future__ import annotations
+
+from fasthtml.common import *
+from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
+
+import ui.api_client as api
+from celerp.compliance import RETURN_ROUTE, RETURNS_PATH as LIST
+from ui.api_client import APIError
+from ui.components.encode import inert_media_type, safe_url
+from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
+from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
+from ui.components.report_kit import href
+from ui.components.shell import base_shell, no_access_banner, page_header, page_title
+from ui.components.table import (EMPTY, breadcrumbs, bulk_toolbar, display_enum, format_value, searchable_select,
+                                 select_all_th)
+from ui.config import get_token as _token
+from ui.i18n import get_lang, t
+
+_ROUTE = LIST + RETURN_ROUTE
+_STATUSES = ("prepared", "filed", "amended")
+_LINE_ACTIONS = ("classify", "exclude", "unmark")
+
+
+def _return_path(rtype: str, period: str, action: str = "") -> str:
+    return f"{LIST}/{rtype}/{period}" + (f"/{action}" if action else "")
+
+
+async def _page(request: Request, *content, title: str) -> FT:
+    return await base_shell(*content, title=title, nav_active="reports", request=request)
+
+
+def _error(e: APIError) -> FT:
+    api.raise_if_signed_out(e)
+    return no_access_banner(e) if e.status == 403 else Div(api.error_message(e), cls="error-banner")
+
+
+def _table(head: list, rows: list, numeric: set[int] = frozenset()) -> FT:
+    """A plain data table; the columns whose index is in ``numeric`` hold amounts (right aligned)."""
+    def _cells(tag, values):
+        return [tag(v, cls="cell--number") if n in numeric else tag(v) for n, v in enumerate(values)]
+    return Div(Table(Thead(Tr(*_cells(Th, head))), Tbody(*[Tr(*_cells(Td, r), cls="data-row") for r in rows]),
+                     cls="data-table"), cls="table-scroll-wrap")
+
+
+def _status(status: str | None) -> FT | str:
+    return format_value(status, "badge", domain="tax_return_status") if status else t("tax_return.not_prepared")
+
+
+def _doc_link(row: dict) -> FT | str:
+    """The line's document, linked; tax a journal moved with no document (an entry row) by its memo."""
+    if row.get("kind") == "entry":
+        return row.get("ref_id") or row["doc_id"]
+    return A(row.get("ref_id") or row["doc_id"], href=safe_url(f"/docs/{row['doc_id']}"))
+
+
+# ── S5: the list ────────────────────────────────────────────────────────────
+
+async def _rows(token: str, listing: dict, rtype: str, status: str, period: str) -> list[dict]:
+    """The stored returns the API filtered, with (no status filter) every module period of the
+    listed types not prepared yet, newest first."""
+    rows = list(listing["returns"])
+    if not status:
+        seen = {(r["type"], r["period"]) for r in rows}
+        for kind in [k["type"] for k in listing["types"] if not rtype or k["type"] == rtype]:
+            rows += [{"type": kind, "period": p["period"], "start": p["start"], "end": p["end"], "status": None}
+                     for p in (await api.tax_return_periods(token, kind))["periods"]
+                     if (kind, p["period"]) not in seen and (not period or p["period"] == period)]
+    return sorted(rows, key=lambda r: (r.get("start") or "", r["type"]), reverse=True)
+
+
+def _filters(listing: dict, rtype: str, status: str, period: str) -> FT:
+    any_ = [("", t("tax_return.filter_any"))]
+    return filter_panel(
+        LIST,
+        select_field("type", t("tax_return.th_return"),
+                     any_ + [(k["type"], k.get("label") or k["type"]) for k in listing["types"]], rtype),
+        select_field("status", t("th.status"),
+                     any_ + [(s, display_enum(s, "tax_return_status")) for s in _STATUSES],
+                     status),
+        filter_field(t("th.period"), Input(type="text", name="period", value=period, cls="form-input form-input--sm",
+                                           onchange="this.form.submit()"), field_id="tax-return-period"),
+        reset_href=LIST,
+    )
+
+
+def _list_content(listing: dict, rows: list[dict]) -> FT:
+    labels = {k["type"]: k.get("label") or k["type"] for k in listing["types"]}
+    notes = [Div(p, cls="warning-banner") for p in listing.get("problems") or []]
+    if listing.get("message"):
+        notes.append(Div(listing["message"], " ", A(t("nav.modules"), href="/modules"), cls="empty-state-msg"))
+    if not rows:
+        return Div(*notes, P(t("tax_return.none_prepared"), cls="empty-state-msg"))
+    return Div(*notes, _table(
+        [t("tax_return.th_return"), t("th.period"), t("tax_return.th_start"), t("tax_return.th_end"), t("th.status")],
+        [[labels.get(r["type"], r["type"]), A(r["period"], href=safe_url(_return_path(r["type"], r["period"]))),
+          r.get("start") or EMPTY, r.get("end") or EMPTY, _status(r.get("status"))] for r in rows]))
+
+
+# ── S6 and S7: one return ───────────────────────────────────────────────────
+
+def _next_line(ret: dict) -> str:
+    filed = ret.get("submitted")
+    if ret.get("unclassified"):
+        return t("tax_return.next_classify_amend" if filed else "tax_return.next_classify")
+    if ret.get("unreconciled") or ret.get("unboxed"):
+        return t("tax_return.next_reconcile_amend" if filed else "tax_return.next_reconcile")
+    if filed:
+        return t("tax_return.next_amend")
+    if not ret.get("status"):
+        return t("tax_return.next_prepare")
+    return t("tax_return.next_file", end=ret["end"]) if ret.get("fileable") else t("tax_return.next_wait", end=ret["end"])
+
+
+def _actions(ret: dict) -> FT:
+    """Prepare, Export, Mark filed (confirmed: filing is a statutory submission and cannot be
+    undone) and, once filed, Amend with a reason. The filing or amending form carries its
+    submission's key, new each time the return is shown: a refusal or a lost answer leaves
+    the form on the page, so sending it again is the same submission."""
+    path = _return_path(ret["type"], ret["period"])
+    target = {"hx_target": "#tax-return", "hx_swap": "outerHTML"}
+    digest = Input(type="hidden", name="digest", value=ret.get("digest") or "")
+    key = operation_key_input()
+    parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
+             A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
+    if ret.get("submitted"):
+        parts.append(Form(digest, key, Input(type="text", name="reason", required=True, maxlength="500",
+                                        placeholder=t("label.reason"), aria_label=t("label.reason"),
+                                        cls="form-input form-input--sm"),
+                          Button(t("tax_return.btn_amend"), type="submit", cls="btn btn--primary btn--sm"),
+                          hx_post=f"{path}/amend", cls="inline-form", **target))
+    else:
+        parts.append(Form(digest, key, Button(t("tax_return.btn_file"), type="submit", cls="btn btn--primary btn--sm"),
+                          hx_post=f"{path}/file", hx_confirm=t("tax_return.file_confirm", end=ret["end"]),
+                          cls="inline-form", **target))
+    return Div(*parts, cls="flex-row gap-sm mb-md")
+
+
+def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
+    if not any(b["base"] or b["tax"] for b in ret["boxes"]):
+        return P(t("tax_return.no_documents"), cls="empty-state-msg")
+    path = _return_path(ret["type"], ret["period"])
+    parts = [_table([t("tax_return.th_box"), t("th.label"), t("tax_return.th_base"), t("tax_return.th_tax")],
+                    [[A(b["box"], href=safe_url(href(path, {"box": b["box"]}))), b["label"],
+                      format_value(b["base"], "money", cur), format_value(b["tax"], "money", cur)] for b in ret["boxes"]],
+                    {2, 3})]
+    if box:
+        parts += [H3(t("tax_return.box_lines", box=box["box"], label=box["label"])),
+                  _unmark_bar(ret, "tax-return-box"),
+                  _lines_table("tax-return-box", box["lines"],
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
+                                          format_value(r["tax"], "money", cur)],
+                               [t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")], {2, 3})]
+    return Div(*parts)
+
+
+def _line_label(row: dict) -> str:
+    """Where a return line's tax sits on its document: the line number, the shipping, the
+    document's own taxes, or a journal entry that moved it with no line to carry it."""
+    return {"shipping": t("field.shipping"), "document": t("tax_return.line_document_tax"),
+            "entry": t("acct.soa_kind_journal")}.get(
+        row.get("source"), str(row["line_index"] + 1))
+
+
+def _line_box(row: dict) -> FT:
+    return Td(Input(type="checkbox", name="selected", value=f"{row['doc_id']}|{row['line_index']}", cls="bulk-select"),
+              cls="col-checkbox")
+
+
+def _lines_table(table_id: str, rows: list[dict], cells, head: list, numeric: set[int]) -> FT:
+    """A table of return lines with row checkboxes for the bulk toolbar above it."""
+    def _cell(n, v):
+        return Td(v, cls="cell--number") if n in numeric else Td(v)
+    return Div(Table(
+        Thead(Tr(select_all_th(), *[Th(h, cls="cell--number") if n in numeric else Th(h) for n, h in enumerate(head)])),
+        Tbody(*[Tr(_line_box(r), *[_cell(n, v) for n, v in enumerate(cells(r))], cls="data-row") for r in rows]),
+        cls="data-table", id=f"{table_id}-table"), cls="table-scroll-wrap", id=table_id)
+
+
+def _digest_field(ret: dict) -> FT:
+    return Input(type="hidden", name="digest", value=ret.get("digest") or "", cls="bulk-field")
+
+
+def _unmark_bar(ret: dict, table_id: str) -> FT:
+    """The bulk toolbar that takes the classification or exclusion off the ticked lines of ``table_id``."""
+    return bulk_toolbar(table_id, [{
+        "value": "unmark", "label": t("tax_return.btn_unmark"), "method": "post",
+        "url": f"{_return_path(ret['type'], ret['period'])}/lines/unmark", "target": "#tax-return",
+        "swap": "outerHTML"}], [_digest_field(ret)])
+
+
+def _unclassified(ret: dict, cur: str, codes: list[dict]) -> FT:
+    path = _return_path(ret["type"], ret["period"])
+    head = [t("th.document"), t("th.line"), t("tax_return.th_base"), t("tax_return.th_tax")]
+    parts = [H3(t("tax_return.unclassified_title"))]
+    if ret["unclassified"]:
+        fields = [_digest_field(ret),
+                  searchable_select("code_id", [(c["id"], c.get("name") or c["id"]) for c in codes],
+                                    placeholder=t("th.code"), aria_label=t("th.code"), cls_extra="bulk-field"),
+                  Input(type="text", name="reason", maxlength="500", placeholder=t("label.reason"),
+                        aria_label=t("label.reason"), cls="form-input form-input--sm bulk-field")]
+        actions = [{"value": a, "label": label, "method": "post", "url": f"{path}/lines/{a}",
+                    "target": "#tax-return", "swap": "outerHTML", "fields": True}
+                   for a, label in (("classify", t("tax_return.btn_classify")), ("exclude", t("tax_return.btn_exclude")))]
+        parts += [P(t("tax_return.unclassified_hint"), cls="text-muted"),
+                  bulk_toolbar("tax-return-unclassified", actions, fields),
+                  _lines_table("tax-return-unclassified", ret["unclassified"],
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["base"], "money", cur),
+                                          format_value(r["tax"], "money", cur)], head, {2, 3})]
+    else:
+        parts.append(P(t("tax_return.all_classified"), cls="text-muted"))
+    if ret["excluded"]:
+        parts += [H3(t("tax_return.excluded_title")),
+                  _unmark_bar(ret, "tax-return-excluded"),
+                  _lines_table("tax-return-excluded", ret["excluded"],
+                               lambda r: [_doc_link(r), _line_label(r), r.get("reason") or EMPTY],
+                               [t("th.document"), t("th.line"), t("label.reason")], set())]
+    if ret["unboxed"]:
+        amend = "_amend" if ret.get("submitted") else ""
+        parts += [H3(t("tax_return.no_box_title")), P(t("tax_return.no_box_hint" + amend), cls="text-muted"),
+                  _unmark_bar(ret, "tax-return-no-box"),
+                  _lines_table("tax-return-no-box", ret["unboxed"],
+                               lambda r: [_doc_link(r), _line_label(r), format_value(r["tax"], "money", cur),
+                                          t(f"tax_return.no_box_step_{r['step']}{amend}", start=ret["start"], end=ret["end"],
+                                            place=t("page.period_lock"))],
+                               [t("th.document"), t("th.line"), t("tax_return.th_tax"), t("th.step")], {2})]
+    return Div(*parts)
+
+
+def _certificates(ret: dict, cur: str) -> FT:
+    if not ret["certificates_missing"]:
+        return Div()
+    return Div(H3(t("tax_return.certificates_title")), _table(
+        [t("th.document"), t("tax_return.th_payment_date"), t("th.code"), t("tax_return.th_amount"), t("th.status")],
+        [[_doc_link(r), r.get("payment_date") or EMPTY, r.get("code_id") or EMPTY,
+          format_value(r.get("amount"), "money", cur),
+          format_value("missing", "badge", domain="tax_return_certificate")] for r in ret["certificates_missing"]],
+        {3}))
+
+
+def _reconciliation(ret: dict, cur: str) -> FT:
+    rec = ret.get("reconciliation")
+    if not rec:
+        return Div()
+    return Div(H3(t("tax_return.reconciliation_title")), _table(
+        ["", t("tax_return.th_boxes"), t("tax_return.excluded_title"), t("tax_return.th_settled"),
+         t("tax_return.th_ledger")],
+        [[label, *(format_value(rec[name][k], "money", cur) for k in ("boxes", "excluded", "settled", "ledger"))]
+         for name, label in (("tax_output", t("tax_return.output_tax")), ("tax_input", t("tax_return.input_tax")))],
+        {1, 2, 3, 4}))
+
+
+def _authority(ret: dict) -> FT | str:
+    """Where the return's newest filing stands with the tax authority, when one was sent."""
+    authority = ret.get("authority")
+    if not authority:
+        return ""
+    state = authority["state"]
+    if state == "accepted":
+        return P(t("compliance.doc_accepted", ids=", ".join(authority["ids"].values())), cls="badge badge--active")
+    if state == "rejected":
+        return P(t("compliance.return_amendment_rejected" if ret.get("submitted") else "compliance.return_rejected",
+                   message=authority["message"]), cls="badge badge--amber")
+    if state == "outcome_unknown":
+        return P(t("compliance.op_no_answer"), cls="badge badge--amber")
+    return P(t("compliance.issue_sending"), cls="badge badge--amber")
+
+
+def _amendments(ret: dict, cur: str) -> FT:
+    if not ret.get("amendments"):
+        return Div()
+    return Div(H3(t("tax_return.amendments_title")), _table(
+        [t("th.date"), t("label.reason")], [[a.get("date") or EMPTY, a.get("reason") or EMPTY]
+                                             for a in reversed(ret["amendments"])]))
+
+
+def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = None, error: str = "") -> FT:
+    return Div(
+        Div(error, cls="error-banner") if error else "",
+        P(_status(ret.get("status")), " ", str(ret["start"]), " -- ", str(ret["end"]), cls="text-muted"),
+        P(_next_line(ret), cls="hint"),
+        _authority(ret),
+        _actions(ret),
+        _boxes(ret, cur, box),
+        _unclassified(ret, cur, codes),
+        _certificates(ret, cur),
+        _reconciliation(ret, cur),
+        _amendments(ret, cur),
+        id="tax-return",
+    )
+
+
+async def _context(token: str) -> tuple[str, list[dict]]:
+    """The company currency and its tax codes, for the money cells and the Classify picker."""
+    company = await api.get_company(token)
+    return company.get("currency") or "", await api.get_taxes(token)
+
+
+async def _detail(request: Request, token: str, rtype: str, period: str, box: str | None = None,
+                  error: str = "") -> FT:
+    """The return's page, with ``error`` above its figures when an action was refused."""
+    try:
+        ret = await api.tax_return(token, rtype, period)
+        lines = await api.tax_return(token, rtype, period, box) if box else None
+        content = _return_section(ret, *await _context(token), lines, error)
+    except APIError as e:
+        content = _error(e)
+    crumbs = breadcrumbs([(t("page.reports"), "/reports"), (t("page.tax_returns"), href(LIST, {"type": rtype})),
+                          (f"{rtype} {period}", None)])
+    return await _page(request, crumbs, page_header(f"{rtype} {period}"), content, title=page_title("page.tax_returns"))
+
+
+def setup_routes(app):
+
+    @app.get(LIST)
+    async def tax_returns_list(request: Request):
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        q = request.query_params
+        rtype, status, period = q.get("type", ""), q.get("status", ""), q.get("period", "")
+        params = {k: v for k, v in (("type", rtype), ("status", status), ("period", period)) if v}
+        try:
+            listing = await api.tax_returns(token, params)
+            content = Div(_filters(listing, rtype, status, period),
+                          _list_content(listing, await _rows(token, listing, rtype, status, period)))
+        except APIError as e:
+            content = _error(e)
+        crumbs = breadcrumbs([(t("page.reports"), "/reports"), (t("page.tax_returns"), None)])
+        return await _page(request, crumbs, list_page_header(t("page.tax_returns"), summary=t("tax_return.summary")),
+                           content, title=page_title("page.tax_returns"))
+
+    @app.get(_ROUTE)
+    async def tax_return_detail(request: Request, rtype: str, period: str):
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        return await _detail(request, token, rtype, period, request.query_params.get("box") or None)
+
+    async def _answer(request: Request, rtype: str, period: str, action: str, body: dict | None, form=None):
+        """The return section after ``action``, or the refusal as the page's error text. A
+        submission (``form`` given) is sent under the key its form carried."""
+        token = _token(request)
+        try:
+            if form is not None:
+                body = {**body, FIELD: required_operation_key(form)}
+            ret = await api.tax_return_action(token, rtype, period, action, body)
+            return _return_section(ret, *await _context(token))
+        except APIError as e:
+            return api.refusal_response(e)
+
+    @app.post(_ROUTE + "/prepare")
+    async def tax_return_prepare(request: Request, rtype: str, period: str):
+        return await _answer(request, rtype, period, "prepare", None)
+
+    @app.post(_ROUTE + "/file")
+    async def tax_return_file(request: Request, rtype: str, period: str):
+        form = await request.form()
+        return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or ""}, form)
+
+    @app.post(_ROUTE + "/amend")
+    async def tax_return_amend(request: Request, rtype: str, period: str):
+        form = await request.form()
+        return await _answer(request, rtype, period, "amend",
+                             {"digest": form.get("digest") or "", "reason": form.get("reason") or ""}, form)
+
+    @app.post(_ROUTE + "/lines/{action}")
+    async def tax_return_lines(request: Request, rtype: str, period: str, action: str):
+        """Classify, exclude or unmark every ticked line, one after another: each mark changes
+        the return, so the next one carries the digest the last answer gave."""
+        if action not in _LINE_ACTIONS:
+            return Response(status_code=404)
+        token, form = _token(request), await request.form()
+        digest, ret = form.get("digest") or "", None
+        extra = {"classify": {"code_id": form.get("code_id") or None},
+                 "exclude": {"reason": form.get("reason") or ""}, "unmark": {}}[action]
+        try:
+            for picked in form.getlist("selected"):
+                doc_id, _, index = str(picked).rpartition("|")
+                ret = await api.tax_return_action(token, rtype, period, f"lines/{action}", {
+                    "doc_id": doc_id, "line_index": int(index) if index.isdigit() else -1, "digest": digest, **extra})
+                digest = ret["digest"]
+        except APIError as e:
+            if ret is None:
+                return api.refusal_response(e)
+            # The lines before the refused one are marked: show them with the refusal.
+            api.raise_if_signed_out(e)
+            return _return_section(ret, *await _context(token), error=api.error_message(e))
+        return _return_section(ret or await api.tax_return(token, rtype, period), *await _context(token))
+
+    @app.get(_ROUTE + "/export")
+    async def tax_return_export(request: Request, rtype: str, period: str):
+        token = _token(request)
+        try:
+            r = await api.tax_return_export(token, rtype, period)
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return await _detail(request, token, rtype, period, error=api.error_message(e))
+        return Response(r.content, media_type=inert_media_type(r.headers.get("content-type")),
+                        headers={"Content-Disposition": r.headers.get("content-disposition", "attachment")})

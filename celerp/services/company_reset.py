@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -364,6 +364,19 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         raise ResetRefused(409, refusal(
             "company_reset.connected", f"Disconnect {', '.join(connected)} before resetting this company. "
             "Nothing was deleted.", connectors=", ".join(connected)))
+    # What the company sent to the tax authority is kept for the authority's record, and no
+    # backup carries it (company_backup.EXCLUDED_TABLES), so nothing may delete it.
+    from celerp.models.compliance import StatutoryOperationRow
+    sent = (await session.scalars(
+        select(StatutoryOperationRow.number).where(StatutoryOperationRow.company_id == company.id)
+        .group_by(StatutoryOperationRow.number).order_by(func.min(StatutoryOperationRow.id)).limit(4))).all()
+    if sent:
+        documents = ", ".join(sent[:3]) + (", ..." if len(sent) > 3 else "")
+        raise ResetRefused(409, refusal(
+            "company_reset.sent_to_authority",
+            f"This company has sent {documents} to the tax authority, and that record must be kept, so it "
+            "cannot be reset or replaced. To work from a backup, restore it as a new company instead. "
+            "Nothing was deleted.", documents=documents))
     # A connector set up before companies had their own is adopted by the only company left
     # at the next startup, so a reset must never be what leaves one company standing beside it.
     # An unfinished import's company does not count: discarding it removes it again.

@@ -322,10 +322,11 @@ def read_kept(value, lang: str | None = None) -> str:
         return text
 
 
-def t_or(key: str, fallback: str, /, **kwargs) -> str:
-    """Translate *key* when a catalog has it, else return *fallback* (text the server
-    already wrote in English). A translation missing one of *kwargs* falls back too."""
-    lang = _current_lang.get()
+def t_or(key: str, fallback: str, /, lang: str | None = None, **kwargs) -> str:
+    """Translate *key* (in *lang*, else the context language) when a catalog has it, else
+    return *fallback* (text the server already wrote in English). A translation missing one
+    of *kwargs* falls back too."""
+    lang = lang or _current_lang.get()
     text = _cached_load(lang).get(key) or _cached_load("en").get(key)
     if text is None:
         return fallback
@@ -363,11 +364,11 @@ _DOC_TYPE_LABEL_KEYS = {
 }
 
 
-def doc_type_label(dt: str) -> str:
-    """Human label for a doc_type, in the request language; unknown types fall
-    back to a title-cased form of the raw value."""
+def doc_type_label(dt: str, lang: str | None = None) -> str:
+    """Human label for a doc_type, in ``lang`` (the request language when None); unknown
+    types fall back to a title-cased form of the raw value."""
     key = _DOC_TYPE_LABEL_KEYS.get(dt)
-    return t(key) if key else dt.replace("_", " ").title()
+    return t(key, lang=lang) if key else dt.replace("_", " ").title()
 
 
 # Why a run needs reconciling, as the server records it, in the user's language.
@@ -459,7 +460,8 @@ def _refusal_param(name: str, value):
     """A refusal param as the user reads it: a nested refusal (a sidebar item's ``nav.``
     label without its icon), or a list of them (``steps`` and ``reasons`` joined by
     semicolons unless every one is a whole sentence, ``reasons`` closed by a full stop, others
-    as sentences), in the user's language; a
+    as sentences), in the user's language; ``lines`` (names, each a string or a nested refusal)
+    joined by commas; a
     ``role`` as its label and ``roles`` as their labels; ``type``/``types`` as account types;
     ``status`` as an item status, ``lot_status`` as one read mid-sentence and
     ``doc_status`` as a document status, each only when the value is an enum slug (a
@@ -474,6 +476,8 @@ def _refusal_param(name: str, value):
         text = refusal_text(value)
         # A sidebar item named in a sentence reads as its label, without its icon.
         return _ICON.sub("", text) if str(value.get("message_key") or "").startswith("nav.") else text
+    if name == "lines" and isinstance(value, list):
+        return ", ".join(refusal_text(v) if isinstance(v, dict) else str(v) for v in value)
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
         texts = [refusal_text(v) for v in value]
         if name not in ("steps", "reasons") or all(t.endswith(_SENTENCE_END) for t in texts):
@@ -601,6 +605,11 @@ def lang_label(code: str) -> str:
     """The language's name in itself, or the uppercased code for a language with no entry
     here (e.g. one contributed by a module)."""
     return _LANG_NATIVE_LABELS.get(code, code.upper())
+
+
+def language_options() -> list[tuple[str, str]]:
+    """Every available language as (code, its name in itself), for a language picker."""
+    return [(code, lang_label(code)) for code in available_langs()]
 
 
 class I18nMiddleware:

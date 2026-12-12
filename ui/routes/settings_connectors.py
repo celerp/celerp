@@ -663,8 +663,11 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
                   A(t("page.period_lock", lang), href=PERIOD_LOCK_PATH)) if entry.get("locked") else Span()
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=held["holder"]),
                          href=safe_url(doc_href(held["holder_id"])))) if held else Span()
+    label = Strong(str(entry.get("label", record_id)))
+    if entry.get("doc_id"):  # the imported document the reason is about
+        label = A(label, href=safe_url(doc_href(entry["doc_id"])))
     return Li(
-        Strong(str(entry.get("label", record_id))), ": ", refusal_text(entry.get("reason", "")),
+        label, ": ", refusal_text(entry.get("reason", "")),
         holder, locked, action, flash(error) if error else Span(), id=item_id,
     )
 
@@ -1997,21 +2000,18 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. Only WooCommerce orders carry this action."""
+        re-render it."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
         if (r := await _check_permission(request, "manage_integrations")):
             return r
-        if platform != "woocommerce":
-            return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
-
-        from ui.api_client import APIError, set_woocommerce_order_reconciled
+        from ui.api_client import APIError, set_order_reconciled
 
         lang = get_lang(request)
         signature = str((await request.form()).get("signature", "")).strip() if mark else None
         try:
-            result = await set_woocommerce_order_reconciled(token, record_id, signature)
+            result = await set_order_reconciled(token, platform, record_id, signature)
         except APIError as exc:
             entries = await _attention(_request_company_id(request), platform)
             entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})

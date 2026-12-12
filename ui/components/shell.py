@@ -14,7 +14,7 @@ from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
 from ui.config import COOKIE_NAME, get_role
-from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
+from ui.i18n import t, get_lang, language_options, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
 from ui.components.icons import icon
@@ -1657,7 +1657,13 @@ document.addEventListener('DOMContentLoaded', function() {
       function resultText(r) {
         if (r.ok) return i18n.updateResultOk.replace('{version}', r.to);
         var text = r.outcome === 'rollback_failed' ? i18n.updateResultRollbackFailed : i18n.updateResultFailed;
-        return text.replace('{version}', r.to).replace('{reason}', r.detail || i18n.updateReasons[r.reason]);
+        text = text.replace('{version}', r.to).replace('{reason}', r.detail || i18n.updateReasons[r.reason]);
+        // A release held by the fiscal check names the taxpayers, what differs and what to do.
+        if (r.reason === 'fiscal_held') {
+          text += ' ' + i18n.updateHeld.replace('{names}', (r.taxpayers || []).join(', ') || '--')
+            .replace('{differences}', (r.differences || []).join(', ')) + ' ' + i18n.updateHeldNext;
+        }
+        return text;
       }
 
       function render(s) {
@@ -2313,6 +2319,8 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "updateResultOk": t("shell.update_result_ok", lang),
         "updateResultFailed": t("shell.update_result_failed", lang),
         "updateResultRollbackFailed": t("shell.update_result_rollback_failed", lang),
+        "updateHeld": t("shell.update_held", lang),
+        "updateHeldNext": t("update.fiscal_held_next", lang),
         "updateBlocked": {code: t(f"shell.update_blocked_{code}", lang) for code in CARD_REASONS},
         "updateReasons": {code: t(reason_key(code), lang) for code in REASON_CODES},
         "starOnGithub": t("shell.star_on_github", lang),
@@ -2711,7 +2719,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             Span(icon("globe"), cls="lang-switcher__globe"),
             searchable_select(
                 "lang",
-                [(code, lang_label(code)) for code in available_langs()],
+                language_options(),
                 value=lang,
                 aria_label=t("label.language", lang),
             ),

@@ -40,6 +40,9 @@ REASONS: dict[str, str] = {
     'purge': "Dropping a module's tables is permanent, so its name and space are freed; a backup made beforehand still holds them.",
     'memory_note': 'A note is removed by clearing the memory; past 50 notes the oldest drop off by themselves.',
     'memory_clear': 'Clearing is permanent, so what the assistant remembered stops shaping later answers; notes and facts can be added again.',
+    'filed_return': 'A filed tax return or amendment is a submission to the tax authority and stays on record; a correction is filed as an amendment with its reason.',
+    'compliance_record': 'An approval trail record is the taxpayer\'s audit trail held by the tax authority; it is corrected by a later record, which supersedes it, never erased.',
+    'received_file': 'An imported e-invoice is kept as the supplier sent it and changes no business record until it is booked; the bill draft that booking makes is deleted like any draft.',
 }
 
 # The route that sets the books' currency; the assistant keeps it open while the currency is unset.
@@ -193,10 +196,16 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # A renewed grant is cut short by revoking it, which ends it now.
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
+    # Writing the key without a branch removes it, before anything is issued under it.
+    ('POST', '/compliance/branches'): 'tool:PUT /compliance/obligation',
+    ('PATCH', '/compliance/branches/{branch_id}'): 'tool:PATCH /compliance/branches/{branch_id}',
+    ('DELETE', '/compliance/credentials/{handle}'): 'screen:/settings/tax-compliance/credentials',
+    ('PUT', '/compliance/obligation'): 'tool:PUT /compliance/obligation',
+    ('POST', '/compliance/records'): 'reason:compliance_record',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
-    ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',
-    ('POST', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/woocommerce/orders/{order_id}/reconciled',
+    ('DELETE', '/connectors/{connector_name}/orders/{order_id}/reconciled'): 'tool:POST /connectors/{connector_name}/orders/{order_id}/reconciled',
+    ('POST', '/connectors/{connector_name}/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/{connector_name}/orders/{order_id}/reconciled',
     # The credentials are a secret the user re-enters on that connector's screen, which the card names; typed into the chat they would go to the AI provider.
     ('DELETE', '/connectors/{connector_name}/credentials'): 'screen:/settings/connectors/{platform}',
     ('POST', '/connectors/{connector_name}/directions'): 'tool:POST /connectors/{connector_name}/directions',
@@ -239,6 +248,7 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/docs/import-bundle'): 'reason:import',
     ('POST', '/docs/import-link'): 'reason:import',
     ('POST', '/docs/import/batch'): 'reason:import',
+    ('POST', '/docs/import-einvoice'): 'reason:received_file',
     ('POST', '/docs/received/{rid}/book'): 'reason:counter_document',
     ('POST', '/docs/received/{rid}/mark-reconciled'): 'tool:POST /docs/received/{rid}/mark-reconciled',
     ('POST', '/docs/received/{rid}/update-draft'): 'tool:POST /docs/received/{rid}/update-draft',
@@ -503,6 +513,14 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/settings/cloud-disconnect'): 'tool:POST /settings/cloud-disconnect',
     ('POST', '/settings/cloud/billing-portal'): 'tool:POST /settings/cloud/billing-portal',
     ('POST', '/settings/connectors/{platform}/authorize-url'): 'tool:POST /settings/connectors/{platform}/authorize-url',
+    ('POST', '/settings/taxes/localization/confirm'): 'tool:POST /settings/taxes/localization/undo',
+    ('POST', '/settings/taxes/localization/undo'): 'reason:is_undo',
+    ('POST', '/settings/taxes/rate-review/{operation_id}/apply'): 'tool:POST /settings/taxes/rate-review/{operation_id}/undo',
+    ('POST', '/settings/taxes/rate-review/{operation_id}/undo'): 'reason:is_undo',
+    ('POST', '/settings/taxes/cash-basis/confirm'): 'tool:POST /accounting/journal-entries/{entity_id}/void',
+    ('POST', '/settings/taxes/upgrade-notice/dismiss'): 'tool:POST /settings/taxes/upgrade-notice/dismiss',
+    ('POST', '/settings/taxes/withholding-corrections/{doc_id}'): 'tool:POST /settings/taxes/withholding-corrections/{doc_id}/undo',
+    ('POST', '/settings/taxes/withholding-corrections/{doc_id}/undo'): 'reason:is_undo',
     ('DELETE', '/stars/badge'): 'tool:POST /stars/badge',
     ('POST', '/stars/badge'): 'tool:DELETE /stars/badge',
     ('POST', '/stars/dismiss'): 'reason:seen',
@@ -529,4 +547,10 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('PATCH', '/subscriptions/{entity_id}/schedule'): 'tool:PATCH /subscriptions/{entity_id}/schedule',
     ('POST', '/system/update/check'): 'reason:no_record_change',
     ('PATCH', '/system/update/settings'): 'tool:PATCH /system/update/settings',
+    ('POST', '/tax-returns/{rtype}/{period}/prepare'): 'reason:recalculate',
+    ('POST', '/tax-returns/{rtype}/{period}/file'): 'reason:filed_return',
+    ('POST', '/tax-returns/{rtype}/{period}/amend'): 'reason:filed_return',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/classify'): 'tool:POST /tax-returns/{rtype}/{period}/lines/unmark',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/exclude'): 'tool:POST /tax-returns/{rtype}/{period}/lines/unmark',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/unmark'): 'reason:is_undo',
 }

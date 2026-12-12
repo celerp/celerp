@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import math
 import re
 import uuid
 from datetime import date
@@ -14,7 +15,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import PlainTextResponse
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,12 @@ from celerp.accounting_roles import Refused, catalog_refusal, refusal_detail, re
 from celerp.db import get_session, sqlstate
 from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
+from celerp.localization import COUNTRY_CODE
+from celerp.localization.apply import refuse_removing_used_codes
+from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
+from celerp.localization.language import require_document_language
+from celerp.localization.subdivision import check_subdivision, line_tax_component
+from celerp.localization.taxcodes import TaxCategory, TaxCode, TaxListRefused, TaxVersion, list_fingerprint
 from celerp.models.company import Company, Location, User
 from celerp.models.accounting import UserCompany
 from celerp.agent_markers import agent_excluded, agent_gate
@@ -51,8 +58,8 @@ from celerp.services.permissions import (
 )
 from celerp.schemas.numbers import FiniteFloat
 from celerp.tax_regimes import (
-    TAX_TYPES, TAXES_SEEDED_FOR, configured, get_regime, missing_pack_refusal, pack_missing, purchasing_taxes,
-    sales_taxes, tax_country, tax_name_key, with_taxes,
+    TAX_TYPES, configured, country_refusal, purchasing_taxes, sales_taxes, tax_country, tax_name_key,
+    with_taxes,
 )
 from celerp.services import company_lifecycle, nav_overrides
 from celerp.services.currencies import CURRENCY_CODES, require_phone
@@ -60,10 +67,11 @@ from celerp.services.locations import make_default_location
 from celerp.services.provisioning import provision_additional_company
 from celerp.services.terms import terms_templates
 from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment_terms
+from celerp.services.account_roles import current_settings, map_tax_roles
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
-from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account
+from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, lock_accounts, require_income_account
 from celerp.services.recognition import GIFT_CATEGORIES
 from celerp.services.tax_seed_notice import reconcile_tax_seed_notices
 from ui.i18n import t
@@ -71,62 +79,6 @@ from ui.i18n import t
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 logger = logging.getLogger(__name__)
-
-async def _default_location_country(session: AsyncSession, company_id) -> str:
-    """The country stored on the company's one default location, "" when it names none."""
-    return _address_country((await session.execute(
-        select(Location.address).where(Location.company_id == company_id, Location.is_default.is_(True))
-    )).scalar_one_or_none())
-
-
-def _address_country(address) -> str:
-    return str(address.get("country") or "").strip() if isinstance(address, dict) else ""
-
-
-async def _apply_default_location(session: AsyncSession, company_id, before: str, address: dict | None) -> str | None:
-    """Every write that leaves ``address`` on the company's default location ends here: it
-    refuses a newly chosen country whose pack is missing, then seeds the country's tax
-    regime into a company that has not set anything up yet, and returns the country whose
-    taxes it set (None when it set none).
-
-    ``before`` is the default location's country before the write. A country newly chosen
-    there whose pack this installation lacks is refused, so no default location points at
-    taxes Celerp cannot set up; a country already stored is kept as it is, with the taxes
-    stored for it.
-
-    Taxes are replaced only while they are unset or still the list Celerp itself seeded
-    (TAXES_SEEDED_FOR), and only when the country differs from the one they were seeded
-    for. Taxes someone saved or imported, even at the very same rates, and taxes stored
-    before Celerp recorded where its lists came from, are kept. The currency is set only
-    while none was ever saved. A company that has posted entries of its own keeps both:
-    changing them would silently restate its books, so it changes them explicitly in
-    settings. Safe to call repeatedly."""
-    country = _address_country(address)
-    if country.upper() != before.upper() and (refusal := missing_pack_refusal(country)):
-        raise HTTPException(status_code=422, detail=refusal)
-    if not country or pack_missing(country):
-        return None
-
-    company = await locked_company(session, company_id)
-    if company is None:
-        return None
-    seeded_for, code = company.settings.get(TAXES_SEEDED_FOR), tax_country(country)
-    if company.settings.get("taxes") is not None and (seeded_for is None or seeded_for == code):
-        return None
-    from celerp.services.demo import has_own_books
-    if await has_own_books(session, company_id):
-        return None
-
-    regime = get_regime(country)
-    settings = with_taxes(dict(company.settings), copy.deepcopy(regime["taxes"]), code)
-    seeds_currency = "currency" not in settings
-    if seeds_currency:
-        settings["currency"] = regime["currency"]
-    company.settings = settings
-    if seeds_currency:
-        await _books_currency_set(session, company_id)
-    return code or None
-
 
 async def _books_currency_set(session: AsyncSession, company_id) -> None:
     """Tell every module the books' currency was just set, so what it keeps in the
@@ -244,70 +196,20 @@ class ColumnPrefsPatch(BaseModel):
     keep_saved: bool = False
 
 
-class TaxRate(BaseModel):
-    """One tax of a company's list, as the settings API and the country packs both take it."""
-    name: str
-    rate: FiniteFloat  # percentage, e.g. 7.0
-    tax_type: Literal[TAX_TYPES] = "both"
-    is_default: bool = False
-    description: str = ""
-    is_compound: bool = False
-    default_order: int = 0
-
-    @field_validator("tax_type", mode="before")
-    @classmethod
-    def _unset_side_is_both(cls, value):
-        # Every reader of a stored list takes a missing or blank side as both.
-        return "both" if value is None or value == "" else value
+class TaxRatesPatch(BaseModel):
+    """A whole tax list and the list_fingerprint of the list it was edited from."""
+    taxes: list[TaxCode]
+    fingerprint: str
 
 
 def _unique_tax_names(taxes: list) -> list:
-    """No two taxes of one list share a name, as tax_name_key compares them."""
+    """No two taxes of one pack share a name, as tax_name_key compares them."""
     seen: set[str] = set()
     for tax in taxes:
         key = tax_name_key(tax.name)
         if key in seen:
             raise ValueError(f"duplicate tax name {tax.name.strip()!r}")
         seen.add(key)
-    return taxes
-
-
-class TaxRatesPatch(BaseModel):
-    """A whole tax list: no two of its taxes share a name, as tax_name_key compares them."""
-    taxes: list[TaxRate]
-
-    _names_unique = field_validator("taxes")(_unique_tax_names)
-
-
-def _import_taxes(held: list[dict], payload: SettingsBatchImportRequest, res: BatchImportResult) -> list[dict]:
-    """The tax list *held* with each new row of an import added as a TaxRate, the model every
-    tax list writer takes: a name already held or earlier in the batch, as tax_name_key compares
-    them, is skipped, and a row TaxRate refuses (a rate that is not a finite number, an unknown
-    side) is refused on its own."""
-    taxes = list(held)
-    names = {tax_name_key(tax.get("name")) for tax in taxes}
-    for i, r in enumerate(rec.data for rec in (payload.records or [])):
-        name = str(r.get("name", "") or "").strip()
-        if not tax_name_key(name):
-            res.errors.append(row_refusal(row_n(i), catalog_refusal("settings.name_required")))
-            continue
-        if tax_name_key(name) in names:
-            res.skipped += 1
-            continue
-        tax_type = str(r.get("tax_type", "both") or "both").strip() or "both"
-        try:
-            tax = TaxRate(name=name, rate=r.get("rate"), tax_type=tax_type,
-                          is_default=row_flag(r.get("is_default", False)),
-                          description=str(r.get("description", "") or "").strip())
-        except ValidationError as exc:
-            if any(err["loc"][:1] == ("rate",) for err in exc.errors()):
-                res.errors.append(row_refusal(name, catalog_refusal("settings.rate_must_be_a_number")))
-            else:
-                res.errors.append(record_refused(name, "invalid_tax_type", value=tax_type))
-            continue
-        taxes.append(tax.model_dump())
-        names.add(tax_name_key(name))
-        res.created += 1
     return taxes
 
 
@@ -325,6 +227,16 @@ def _known_currency(code: str) -> str:
 
 PackName = Annotated[str, AfterValidator(_named)]
 PackCurrency = Annotated[str, AfterValidator(_known_currency)]
+PACK_ID = r"^[a-z0-9][a-z0-9-]*$"
+
+
+def _iso_day(value):
+    if not (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+        raise ValueError("a day is written as text, YYYY-MM-DD")
+    return date.fromisoformat(value)
+
+
+PackDate = Annotated[date, BeforeValidator(_iso_day)]
 
 
 class _PackPart(BaseModel):
@@ -342,23 +254,36 @@ class _PackPart(BaseModel):
         return data
 
 
-class PackTaxRate(_PackPart):
-    """One tax of a country pack: the TaxRate fields, written as true, false, numbers and text."""
+class PackTaxVersion(_PackPart, TaxVersion):
+    """A dated rate of a pack's tax code, the TaxVersion fields written as numbers and ISO dates."""
+    valid_from: PackDate | None = None
+    valid_to: PackDate | None = None
+
+
+class PackTaxCode(_PackPart, TaxCode):
+    """One tax code of a country pack: a TaxCode whose ``id`` and ``category`` the pack always writes,
+    so a company seeded from it knows what each code means and keeps its id across updates."""
+    id: str = Field(pattern=PACK_ID)
     name: PackName
-    rate: FiniteFloat
-    tax_type: Literal[TAX_TYPES] = "both"
-    is_default: bool = False
-    description: str = ""
-    is_compound: bool = False
-    default_order: int = 0
+    category: TaxCategory
+    versions: list[PackTaxVersion] = Field(min_length=1)
 
 
 class RetiredTaxRow(_PackPart):
-    """A row a retired entry matches: its name, as tax_name_key compares it, and each other field given."""
+    """A row a retired entry matches: its name, as tax_name_key compares it, and each other field
+    given. ``rate`` is written as a positive rate, its direction given by ``category``."""
     name: PackName
     rate: FiniteFloat | None = None
+    category: TaxCategory | None = None
     is_default: bool | None = None
     is_compound: bool | None = None
+
+    @field_validator("rate")
+    @classmethod
+    def _not_negative(cls, rate: float | None) -> float | None:
+        if rate is not None and rate < 0:
+            raise ValueError(f"rate {rate:g} is negative (a withheld tax is written with category withholding)")
+        return rate
 
 
 class RetiredTax(_PackPart):
@@ -366,7 +291,7 @@ class RetiredTax(_PackPart):
     company still holding them is told (services/tax_seed_notice.py), never changed. ``match`` is
     "all" when a list must hold every row, "any" when one is enough; with ``currency`` given, only
     a company whose books are in that currency holds the retired rows."""
-    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    id: str = Field(pattern=PACK_ID)
     match: Literal["all", "any"]
     currency: PackCurrency | None = None
     rows: list[RetiredTaxRow] = Field(min_length=1)
@@ -376,27 +301,147 @@ class PackCompanyDefaults(_PackPart):
     currency: PackCurrency
 
 
+class ItemRate(_PackPart):
+    """Items whose HS code starts with ``hs_prefix`` take the code ``code_id`` from ``valid_from``;
+    the longest matching prefix wins."""
+    hs_prefix: str = Field(pattern=r"^[0-9]{2,8}$")
+    code_id: str
+    valid_from: PackDate
+
+
+class CashBasisCutoff(_PackPart):
+    """The last day cash-basis tax may stay unpaid: ``month`` and ``day`` of the year
+    ``years_after`` the document's year (Spain: 31 December of the following year is 12, 31, 1)."""
+    month: int = Field(ge=1, le=12)
+    day: int = Field(ge=1, le=31)
+    years_after: int = Field(ge=0)
+
+
+class IdentityScheme(_PackPart):
+    """A kind of tax number a company or contact of the country holds."""
+    scheme: str = Field(pattern=PACK_ID)
+    label: str
+    default: bool = False
+
+
+class Subdivision(_PackPart):
+    """A state, province or region of the country."""
+    code: str = Field(min_length=1)
+    name: PackName
+
+
+class SubdivisionWhen(_PackPart):
+    """What a subdivision rule tests, exactly one of: the buyer in another subdivision than the
+    seller (both known), or the buyer in one of the listed codes."""
+    buyer_subdivision_differs: bool | None = None
+    subdivision_in: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _one_condition(self) -> "SubdivisionWhen":
+        if len(self.model_fields_set) != 1:
+            raise ValueError("when takes exactly one of buyer_subdivision_differs, subdivision_in")
+        return self
+
+
+class SubdivisionRule(_PackPart):
+    """A rule a new line's default tax follows: when its condition holds, the line takes the tax
+    component it names, as the place of supply (``prefer_component``) or the territory with its
+    own tax (``territory``) sets it. Exactly one of the two."""
+    when: SubdivisionWhen
+    prefer_component: str | None = None
+    territory: str | None = None
+
+    @model_validator(mode="after")
+    def _one_action(self) -> "SubdivisionRule":
+        if len(self.model_fields_set - {"when"}) != 1:
+            raise ValueError("a rule names exactly one of prefer_component, territory")
+        return self
+
+    @property
+    def component(self) -> str:
+        return self.prefer_component or self.territory or ""
+
+
+# The keys of a pack's legal block.
+LEGAL_KEYS = ("title", "required", "strings", "hs_code")
+
+
 class CountryPack(_PackPart):
     """A country pack file (scripts/l10n_packs.py validates each one with it before locking it).
     ``version`` is a tag word, letters and digits joined by dots or hyphens, as fetch names the
-    pack's release ``v<version>``."""
+    pack's release ``v<version>``. ``fields`` and ``legal`` are pack data the compliance modules read."""
     format: Literal["celerp-localization"]
-    schema_version: Literal[1]
-    country: str = Field(pattern=r"^[A-Z]{2}$")
+    schema_version: Literal[2]
+    country: str = Field(pattern=f"^{COUNTRY_CODE}$")
     version: str = Field(pattern=r"^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$")
     company_defaults: PackCompanyDefaults
-    taxes: list[PackTaxRate]
+    taxes: list[PackTaxCode]
     retired: list[RetiredTax] = []
+    item_rate_table: list[ItemRate] = []
+    cash_basis_cutoff: CashBasisCutoff | None = None
+    identity_schemes: list[IdentityScheme] = []
+    subdivisions: list[Subdivision] = []
+    subdivision_rules: list[SubdivisionRule] = []
+    fields: dict[Literal["item", "contact", "document"], list[dict[str, JsonValue]]] = {}
+    legal: dict[str, JsonValue] = {}
 
     _names_unique = field_validator("taxes")(_unique_tax_names)
+
+    @field_validator("taxes")
+    @classmethod
+    def _tax_ids_unique(cls, taxes: list[PackTaxCode]) -> list[PackTaxCode]:
+        _refuse_duplicates("tax id", [tax.id for tax in taxes])
+        return taxes
 
     @field_validator("retired")
     @classmethod
     def _ids_unique(cls, retired: list[RetiredTax]) -> list[RetiredTax]:
-        ids = [entry.id for entry in retired]
-        if dupes := sorted({i for i in ids if ids.count(i) > 1}):
-            raise ValueError(f"duplicate retired id {', '.join(dupes)}")
+        _refuse_duplicates("retired id", [entry.id for entry in retired])
         return retired
+
+    @model_validator(mode="after")
+    def _cross_field(self) -> "CountryPack":
+        cash = sorted(tax.name for tax in self.taxes if tax.cash_basis)
+        if cash and self.cash_basis_cutoff is None:
+            raise ValueError(f"cash_basis_cutoff is required: {', '.join(cash)} is cash basis")
+        ids, seen = {tax.id for tax in self.taxes}, set()
+        for i, row in enumerate(self.item_rate_table):
+            if row.code_id not in ids:
+                raise ValueError(f"item_rate_table row {i}: code_id {row.code_id!r} is not a tax id of this pack")
+            if (row.hs_prefix, row.valid_from) in seen:
+                raise ValueError(f"item_rate_table row {i}: prefix {row.hs_prefix} from {row.valid_from} is listed twice")
+            seen.add((row.hs_prefix, row.valid_from))
+        self._compliance_blocks()
+        return self
+
+    def _compliance_blocks(self) -> None:
+        """The identity, subdivision, field and legal blocks: one default scheme when any is
+        listed, subdivision codes prefixed by the country and listed once, rules naming listed
+        codes and known components, field keys once per entity, known legal keys."""
+        if self.identity_schemes and sum(1 for s in self.identity_schemes if s.default) != 1:
+            raise ValueError("identity_schemes: exactly one scheme is the default")
+        _refuse_duplicates("identity_schemes scheme", [s.scheme for s in self.identity_schemes])
+        prefix = f"{self.country.removeprefix('zz')}-"
+        codes = [s.code for s in self.subdivisions]
+        for code in codes:
+            if not code.startswith(prefix) or code == prefix:
+                raise ValueError(f"subdivisions: {code!r} does not start with {prefix}")
+        _refuse_duplicates("subdivisions code", codes)
+        components = {tax.component for tax in self.taxes if tax.component}
+        for i, rule in enumerate(self.subdivision_rules):
+            if set(rule.when.subdivision_in or ()) - set(codes):
+                raise ValueError(f"subdivision_rules row {i}: subdivision_in names a code not in subdivisions")
+            if rule.component not in components:
+                raise ValueError(f"subdivision_rules row {i}: {rule.component!r} is not a tax component of this pack")
+        for entity, rows in self.fields.items():
+            _refuse_duplicates(f"fields {entity} key", [str(row.get("key")) for row in rows])
+        if extra := sorted(set(self.legal) - set(LEGAL_KEYS)):
+            raise ValueError(f"legal: {', '.join(extra)} is not one of {', '.join(LEGAL_KEYS)}")
+
+
+def _refuse_duplicates(noun: str, values: list[str]) -> None:
+    if dupes := sorted({v for v in values if values.count(v) > 1}):
+        raise ValueError(f"duplicate {noun} {', '.join(dupes)}")
 
 
 class PaymentTermsPatch(BaseModel):
@@ -521,22 +566,41 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
         raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
     if payload.name is not None:
         company.name = payload.name.strip()
+    out: dict = {"ok": True}
     # Merge (PATCH semantics): a partial settings payload must not wipe other keys,
     # and a name-only patch leaves the settings as they are.
     if payload.settings:
+        values = dict(payload.settings)
+        fingerprint = values.pop("tax_ids_fingerprint", None)
         # Only the general settings change here; every other key has its own route,
         # which checks its own permission and rules (celerp.services.company_settings).
-        require_general(payload.settings)
-        merged = {**(company.settings or {}), **payload.settings}
-        if "timezone" in payload.settings:
+        require_general(values)
+        merged = {**(company.settings or {}), **values}
+        if "tax_ids" in values:
+            current = (company.settings or {}).get("tax_ids") or []
+            refuse_stale(current, fingerprint, "tax_id.err_stale")
+            merged["tax_ids"] = checked_rows(values["tax_ids"], current, merged)
+            merged.pop("tax_id", None)
+            out["tax_id_messages"] = identity_messages(merged["tax_ids"], merged)
+        if "timezone" in values:
             try:
-                business_timezone(payload.settings.get("timezone"))
+                business_timezone(values.get("timezone"))
             except Refused as exc:
                 raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
-        require_phone(payload.settings.get("phone"))
+        require_phone(values.get("phone"))
+        if "document_language" in values:
+            require_document_language(values["document_language"])
+        if "country" in values:
+            # Saving the country applies nothing: Update localization applies its pack.
+            if refusal := country_refusal(values["country"]):
+                raise HTTPException(status_code=422, detail=refusal)
+            if country := tax_country(values["country"]):
+                merged["country"] = country
+            else:
+                merged.pop("country")
         company.settings = merged
     await session.commit()
-    return {"ok": True}
+    return out
 
 
 class BooksPatch(BaseModel):
@@ -864,9 +928,9 @@ async def create_location(
     _: None = require_permission("manage_company_settings"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    # Company first, then the location, as patch_location: the default regime below needs it too.
+    # Company first, then the location, as patch_location.
     await lock_company(session, company_id)
-    before = await _default_location_country(session, company_id)
+    check_subdivision(payload.address, await current_settings(session, company_id))
     loc = Location(
         id=uuid.uuid4(),
         company_id=company_id,
@@ -879,7 +943,6 @@ async def create_location(
     await _flush_location(session, payload.name)
     if payload.is_default:
         await make_default_location(session, company_id, loc)
-        await _apply_default_location(session, company_id, before, payload.address)
     await session.commit()
     return {"id": str(loc.id)}
 
@@ -962,10 +1025,9 @@ async def patch_location(
         loc_uuid = uuid.UUID(location_id)
     except ValueError:
         raise HTTPException(status_code=400, detail=t("company.err_location_invalid"))
-    # Company first, then the location: the order an import commit takes them in (and the
-    # tax re-seed below needs the company lock), so the two wait instead of deadlocking.
+    # Company first, then the location: the order an import commit takes them in, so the two
+    # wait instead of deadlocking.
     await lock_company(session, company_id)
-    before = await _default_location_country(session, company_id)
     loc = await session.get(Location, loc_uuid)
     if loc is None or loc.company_id != company_id:
         raise HTTPException(status_code=404, detail=t("company.err_location_not_found"))
@@ -973,6 +1035,7 @@ async def patch_location(
         loc.name = payload.name
         await _flush_location(session, payload.name)
     if payload.address is not None:
+        check_subdivision(payload.address, await current_settings(session, company_id))
         loc.address = payload.address
     if payload.type is not None:
         loc.type = payload.type
@@ -980,14 +1043,9 @@ async def patch_location(
         await make_default_location(session, company_id, loc)
     elif payload.is_default is not None:
         loc.is_default = False
-    # Re-seed regime if this is (or is becoming) the default location with a country
-    effective_default = payload.is_default if payload.is_default is not None else loc.is_default
-    effective_address = payload.address if payload.address is not None else loc.address
-    taxes_from = (await _apply_default_location(session, company_id, before, effective_address)
-                  if effective_default else None)
     await session.commit()
     return {"id": str(loc.id), "name": loc.name, "type": loc.type, "address": loc.address,
-            "is_default": loc.is_default, "taxes_from": taxes_from}
+            "is_default": loc.is_default}
 
 
 @router.delete("/me/locations/{location_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/inventory"}, summary="Delete a location that no longer holds any stock.")
@@ -1739,6 +1797,54 @@ async def patch_column_prefs(
 # Tax rates
 # ---------------------------------------------------------------------------
 
+_TAX_LISTS = {"sales": sales_taxes, "purchase": purchasing_taxes}
+
+
+async def _save_tax_list(session: AsyncSession, company_id, user_id, side: str, payload: TaxRatesPatch) -> None:
+    """Save the company's ``side`` tax list as one whole list, edited from the list whose
+    fingerprint the payload carries. Refused: a list changed since (409), an id this list does
+    not hold (422), an account not open for posting in the chart (422), removing a code an item
+    or a draft line still carries (409, with the filtered item list), anything with_taxes
+    refuses (422), and a code whose posting role has no account and cannot get one
+    (map_tax_roles, 422)."""
+    company = await locked_company(session, company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    current = _TAX_LISTS[side](company.settings)
+    if list_fingerprint(current) != payload.fingerprint:
+        raise HTTPException(status_code=409, detail=catalog_refusal("company.err_taxes_stale"))
+    rows = [code.model_dump(mode="json") for code in payload.taxes]
+    held = {row["id"] for row in current if row.get("id")}  # the generic list's rows carry none
+    for row in rows:
+        if row["id"] is not None and row["id"] not in held:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "company.err_tax_id_unknown", name=row["name"], id=row["id"], field="id"))
+    await _require_tax_accounts(session, company_id, rows)
+    await refuse_removing_used_codes(session, company_id, current, held - {row["id"] for row in rows})
+    try:
+        settings = with_taxes(dict(company.settings), side, rows)
+    except TaxListRefused as exc:  # rows are valid codes already; the list as a whole may not be
+        raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
+    company.settings = settings
+    await map_tax_roles(session, company_id, settings, user_id)
+    await reconcile_tax_seed_notices(session, company_id, settings)
+    await session.commit()
+
+
+async def _require_tax_accounts(session: AsyncSession, company_id, rows: list[dict]) -> None:
+    """Every output_account and input_account a row names is an active account of the chart
+    with no sub-accounts; nothing to check while the accounting module is not running."""
+    named = [(row, field) for row in rows for field in ("output_account", "input_account") if row.get(field)]
+    accounts = await lock_accounts(session, company_id, {row[field] for row, field in named})
+    if accounts is None:
+        return
+    for row, field in named:
+        account = accounts.get(row[field])
+        if account is None or not account["is_active"] or account["has_children"]:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "company.err_tax_account", name=row["name"], code=row[field], field=field))
+
+
 @router.get("/me/taxes", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True}, summary="List the company's sales tax rates.")
 async def get_taxes(company_id=Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> list[dict]:
     company = await session.get(Company, company_id)
@@ -1747,20 +1853,25 @@ async def get_taxes(company_id=Depends(get_current_company_id), session: AsyncSe
     return sales_taxes(company.settings)
 
 
+@router.get("/me/line-tax-component", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True}, summary="Show which tax component a new line on a document to this contact takes by the country's region rules.")
+async def get_line_tax_component(contact_id: str | None = None, doc_type: str | None = None,
+                                 company_id=Depends(get_current_company_id),
+                                 session: AsyncSession = Depends(get_session)) -> dict:
+    """``{"component": ...}``: what line_tax_component gives (None: the company defaults), so the
+    editor starts a new line as the server does."""
+    settings = await current_settings(session, company_id)
+    return {"component": await line_tax_component(session, company_id, settings, contact_id, doc_type)}
+
+
 @router.patch("/me/taxes", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/sales"}, summary="Change the company's sales tax rates, such as adding a rate or changing its percentage.")
 async def patch_taxes(
     payload: TaxRatesPatch,
     company_id=Depends(get_current_company_id),
+    user=Depends(get_current_user),
     _: None = require_permission("manage_company_settings"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    company = await locked_company(session, company_id)
-    if company is None:
-        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
-    settings = with_taxes(dict(company.settings), [t.model_dump() for t in payload.taxes])
-    company.settings = settings
-    await reconcile_tax_seed_notices(session, company_id, settings)
-    await session.commit()
+    await _save_tax_list(session, company_id, user.id, "sales", payload)
     return {"ok": True}
 
 
@@ -1773,19 +1884,54 @@ async def import_taxes_batch(
     __: None = require_permission("import_export_data"),
     session: AsyncSession = Depends(get_session),
 ) -> BatchImportResult:
-    """Batch import tax rates into company.settings.taxes.
+    """Batch import tax rates into the sales tax list: a name already on the list (as
+    tax_name_key compares it) is skipped, any other row is added with its rate as one version."""
+    return await _import_tax_rows(session, company_id, user.id, "sales", payload)
 
-    Each row is taken as _import_taxes takes it: a name already held is skipped, else created.
-    """
-    await locked_authority(session, company_id, user.id, ("manage_company_settings", "import_export_data"))
+
+
+async def _import_tax_rows(session: AsyncSession, company_id, user_id, side: str,
+                           payload: SettingsBatchImportRequest) -> BatchImportResult:
+    """Add the CSV rows to the company's ``side`` tax list through with_taxes: a name already
+    held or earlier in the batch, as tax_name_key compares them, is skipped; a row with no name,
+    a rate that is not a finite number or an unknown side is refused on its own; a list
+    with_taxes refuses saves nothing and names why."""
+    await locked_authority(session, company_id, user_id, ("manage_company_settings", "import_export_data"))
     company = await session.get(Company, company_id)
     res = BatchImportResult(created=0, skipped=0, errors=[])
-
-    settings = dict(company.settings)
-    taxes = _import_taxes(sales_taxes(settings), payload, res)
-
-    settings = with_taxes(settings, taxes)
+    taxes = list(_TAX_LISTS[side](company.settings))
+    names = {tax_name_key(tax["name"]) for tax in taxes}
+    for i, r in enumerate(rec.data for rec in (payload.records or [])):
+        name = str(r.get("name", "") or "").strip()
+        if not tax_name_key(name):
+            res.errors.append(row_refusal(row_n(i), catalog_refusal("settings.name_required")))
+            continue
+        if tax_name_key(name) in names:
+            res.skipped += 1
+            continue
+        try:
+            rate = float(r.get("rate"))
+        except (TypeError, ValueError):
+            rate = math.nan
+        if not math.isfinite(rate):
+            res.errors.append(row_refusal(name, catalog_refusal("settings.rate_must_be_a_number")))
+            continue
+        tax_type = str(r.get("tax_type", "both") or "both").strip() or "both"
+        if tax_type not in TAX_TYPES:
+            res.errors.append(record_refused(name, "invalid_tax_type", value=tax_type))
+            continue
+        taxes.append({"name": name, "rate": rate, "tax_type": tax_type, "is_default": row_flag(r.get("is_default", False)),
+                      "description": str(r.get("description", "") or "").strip()})
+        names.add(tax_name_key(name))
+        res.created += 1
+    try:
+        settings = with_taxes(dict(company.settings), side, taxes)
+    except ValueError as exc:
+        res.errors.append(refusal_detail(exc))
+        res.created = 0
+        return res
     company.settings = settings
+    await map_tax_roles(session, company_id, settings, user_id)
     await reconcile_tax_seed_notices(session, company_id, settings)
     await session.commit()
     return res
@@ -1994,17 +2140,11 @@ async def get_purchasing_taxes(
 async def patch_purchasing_taxes(
     payload: TaxRatesPatch,
     company_id=Depends(get_current_company_id),
+    user=Depends(get_current_user),
     _: None = require_permission("manage_company_settings"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    company = await locked_company(session, company_id)
-    if company is None:
-        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
-    settings = dict(company.settings)
-    settings["purchasing_taxes"] = [t.model_dump() for t in payload.taxes]
-    company.settings = settings
-    await reconcile_tax_seed_notices(session, company_id, settings)
-    await session.commit()
+    await _save_tax_list(session, company_id, user.id, "purchase", payload)
     return {"ok": True}
 
 
@@ -2017,16 +2157,7 @@ async def import_purchasing_taxes_batch(
     __: None = require_permission("import_export_data"),
     session: AsyncSession = Depends(get_session),
 ) -> BatchImportResult:
-    await locked_authority(session, company_id, user.id, ("manage_company_settings", "import_export_data"))
-    company = await session.get(Company, company_id)
-    res = BatchImportResult(created=0, skipped=0, errors=[])
-    taxes = _import_taxes(purchasing_taxes(company.settings), payload, res)
-    settings = dict(company.settings)
-    settings["purchasing_taxes"] = taxes
-    company.settings = settings
-    await reconcile_tax_seed_notices(session, company_id, settings)
-    await session.commit()
-    return res
+    return await _import_tax_rows(session, company_id, user.id, "purchase", payload)
 
 
 @router.get("/me/purchasing-payment-terms", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True}, summary="List the payment terms the company uses with its vendors.")
@@ -2173,6 +2304,7 @@ async def list_modules(
         loaded_modules, read_manifest_metadata,
     )
     from celerp.modules.meta import read_meta
+    from celerp.modules.pack_admission import refusal as pack_refusal
     from celerp.modules.registry import company_modules, dependents
 
     company = await session.get(Company, company_id)
@@ -2247,6 +2379,9 @@ async def list_modules(
                     # Why an enabled module is not running (import error, missing
                     # dependency, license) - the UI shows this instead of silence.
                     "load_error": load_errs.get(pkg_name),
+                    # Why a running module fills no slot: it needs pack tags or a pack
+                    # version no loaded country pack has.
+                    "pack_refusal": pack_refusal(loaded) if loaded else None,
                     # First-party bundled modules cannot be removed from the UI.
                     "is_default": is_default,
                     # A demoted default: named in the committed lock but its
@@ -2267,7 +2402,15 @@ async def list_modules(
     from celerp.services.turn_off_preflight import outstanding
     if not role_has_permission(settings_dict, role, "manage_company_settings"):
         return modules
+    # A newer version stored until every approved taxpayer authorizes it, with the names of
+    # those who have not yet.
+    from celerp.compliance import records
+    from celerp.modules import importer
+    waiting = await asyncio.to_thread(importer.candidates)
     for m in modules:
+        if version := waiting.get(m["name"]):
+            m["candidate"] = {"version": version, "waiting": await records.waiting(
+                session, m["name"], version, await asyncio.to_thread(importer.candidate_digest, m["name"]))}
         if m["enabled"]:
             try:
                 m["turn_off"] = await outstanding(session, company_id, m["name"])
@@ -2544,6 +2687,7 @@ async def import_module_upload(
     request: Request,
     file: UploadFile = File(...),
     source: str = Form("sideloaded"),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Install a module package from an uploaded .zip archive. Installation owner only.
 
@@ -2555,7 +2699,7 @@ async def import_module_upload(
     `source` records provenance in the module's sidecar (defaults to a plain
     sideload); the community-import surface passes "community".
     """
-    import asyncio
+    from celerp.compliance import gate
     from celerp.modules.importer import (
         MAX_ARCHIVE_BYTES, ModuleImportError, install_from_zip,
     )
@@ -2572,25 +2716,25 @@ async def import_module_upload(
     if len(data) > MAX_ARCHIVE_BYTES:
         raise HTTPException(status_code=413, detail=t("module_import.too_large"))
     try:
-        info = await asyncio.to_thread(install_from_zip, data, source=source)
+        info = await gate.install(session, install_from_zip, data, source=source)
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))
     return {"ok": True, **info}
 
 
 @router.post("/me/modules/import-path", dependencies=[Depends(require_install_owner)], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/modules"}, summary="Add a module from a folder on this computer; it stays off until turned on.")
-async def import_module_from_path(body: _ImportPathBody) -> dict:
+async def import_module_from_path(body: _ImportPathBody, session: AsyncSession = Depends(get_session)) -> dict:
     """Install a module from a local folder path (desktop folder picker). Installation owner only.
 
     The API runs on the user's own machine in desktop mode, so a path is the
     natural handoff from the native folder picker. Same importer core as the
     zip upload.
     """
-    import asyncio
+    from celerp.compliance import gate
     from celerp.modules.importer import ModuleImportError, install_from_folder
 
     try:
-        info = await asyncio.to_thread(install_from_folder, body.path)
+        info = await gate.install(session, install_from_folder, body.path)
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))
     return {"ok": True, **info}
@@ -2767,7 +2911,7 @@ async def marketplace_download(body: _MarketplaceDownloadBody) -> dict:
 
 
 @router.post("/me/modules/marketplace-install", dependencies=[Depends(require_install_owner)], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/modules"}, summary="Add a downloaded marketplace module; it stays off until turned on.")
-async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
+async def marketplace_install(body: _MarketplaceInstallBody, session: AsyncSession = Depends(get_session)) -> dict:
     """Install a staged marketplace module through the shared importer. Installation owner only.
 
     Takes the reference Download returned, rereads that stage and installs its
@@ -2780,6 +2924,7 @@ async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
     """
     import asyncio
 
+    from celerp.compliance import gate
     from celerp.modules import marketplace_stage
     from celerp.modules.importer import ModuleImportError, install_from_zip
 
@@ -2790,8 +2935,8 @@ async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
     except marketplace_stage.StageGone:
         raise HTTPException(status_code=410, detail=t("module_import.stage_expired"))
     try:
-        info = await asyncio.to_thread(
-            install_from_zip, stage.data, official=stage.is_official, premium=stage.is_paid,
+        info = await gate.install(
+            session, install_from_zip, stage.data, official=stage.is_official, premium=stage.is_paid,
             source="marketplace", expected=(stage.slug, stage.version))
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))

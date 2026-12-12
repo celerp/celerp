@@ -260,6 +260,16 @@ def _is_none(node) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
+def _refusals_returned(node) -> list:
+    """The values a ``return`` gives that may be a refusal: none for ``None``, the branches
+    that are not ``None`` of a choice (``refusal if refused else None``), else the value."""
+    if node is None or _is_none(node):
+        return []
+    if isinstance(node, ast.IfExp):
+        return _refusals_returned(node.body) + _refusals_returned(node.orelse)
+    return [node]
+
+
 class _Walk:
     """Every function an agent route runs, followed through every first-party name its
     body refers to (calls, callbacks, exception classes and their methods). A route's
@@ -676,8 +686,7 @@ class _Walk:
             self._handed_back[fn] = dict.fromkeys(inspect.signature(fn).parameters, False)
             tree = _tree(fn)
             scope = _scope(fn, tree) if tree is not None else {}
-            returns = [n.value for n in _own_returns(tree or ast.Module(body=[]))
-                       if n.value is not None and not _is_none(n.value)]
+            returns = [r for n in _own_returns(tree or ast.Module(body=[])) for r in _refusals_returned(n.value)]
             self._returns[fn] = bool(returns) and all(self._keyed(r, fn, scope, tree) for r in returns)
         return self._returns[fn]
 

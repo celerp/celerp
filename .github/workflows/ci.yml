@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
 
     services:
       postgres:
@@ -88,7 +88,7 @@ jobs:
         run: >
           timeout 630 pytest tests/ default_modules/*/tests/ -n auto -q --tb=short --no-cov
           -m "not browser and not embedded_pg and not process and not integration and not real_packs"
-          --splits 58 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 60 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
@@ -552,6 +552,21 @@ jobs:
       - name: Compare with main
         run: python scripts/check_stale_translations.py --base HEAD^1
 
+  # Country behaviour lives in country packs: every country with installs has a locked pack,
+  # and no country code drives a condition in core or the documents module.
+  country-packs:
+    name: Country packs cover installs, no country branch in core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Every country with installs has a locked pack
+        run: python scripts/check_install_countries_have_packs.py
+      - name: No country branch in core
+        run: python scripts/check_core_has_no_country_branch.py
+
   # One job, one function: no copy and no second implementation of a job beyond
   # tests/wet_baseline.json, and nothing the change writes or edits adds one; a baselined
   # copy is deleted or made to call the function kept, never patched (scripts/wet_guard.py).
@@ -705,7 +720,7 @@ jobs:
 
   test:
     name: Test
-    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, wet, mac-intel-deps, update-changes, update-e2e, l10n-golden]
+    needs: [shard, census, process, lock-order, integration, browser, embedded, electron, lockfile, constraints, translations, country-packs, wet, mac-intel-deps, update-changes, update-e2e, l10n-golden]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -757,6 +772,10 @@ jobs:
           fi
           if [ "${{ needs.translations.result }}" != "success" ]; then
             echo "An English string changed with its translations left as before (result: ${{ needs.translations.result }})"
+            exit 1
+          fi
+          if [ "${{ needs.country-packs.result }}" != "success" ]; then
+            echo "A country with installs has no locked pack, or core branches on a country (result: ${{ needs.country-packs.result }})"
             exit 1
           fi
           if [ "${{ needs.wet.result }}" != "success" ]; then

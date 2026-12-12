@@ -15,6 +15,8 @@ record's kind, number and where it came from.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from celerp.services.business_time import business_date_of
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
 from celerp.services.peer_lines import copied_header
@@ -26,7 +28,7 @@ from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 LINE_KEYS: frozenset[str] = frozenset(LineItem.model_fields) | frozenset(WriteoffLineBody.model_fields)
 # The contact and its snapshot, the currency and rate the line prices are given in, and the payment
 # term the copy's due date follows.
-RECORD_KEYS: frozenset[str] = frozenset({"contact_id", *contact_snapshot({}), "currency", "conversion_rate", "payment_terms"})
+RECORD_KEYS: frozenset[str] = frozenset({"contact_id", *contact_snapshot({}, {}, date.min), "currency", "conversion_rate", "payment_terms"})
 
 
 def copied_line(line: dict) -> dict:

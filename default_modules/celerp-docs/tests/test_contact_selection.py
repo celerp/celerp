@@ -45,7 +45,7 @@ async def _item(client, h: dict, sku: str = "SEL-1") -> str:
 
 async def _contact(client, h: dict, **fields) -> str:
     """Create a contact; fields the create body does not take are set by a contact update."""
-    later = {k: fields.pop(k) for k in ("price_list", "payment_terms", "tax_id") if k in fields}
+    later = {k: fields.pop(k) for k in ("price_list", "payment_terms", "tax_ids") if k in fields}
     body = {"name": "Customer", "contact_type": "customer", **fields}
     r = await client.post("/crm/contacts", headers=h, json=body)
     assert r.status_code == 200, r.text
@@ -112,7 +112,7 @@ async def test_invoice_selection_applies_every_default_in_one_event(client):
     h = await _owner(client)
     item_id = await _item(client, h)
     cid = await _contact(client, h, name="Euro Buyer", company_name="Euro Buyer SA",
-                         email="buyer@example.test", phone="+33 1 23 45 67 89", tax_id="FR1",
+                         email="buyer@example.test", phone="+33 1 23 45 67 89", tax_ids=[{"scheme": "other", "number": "FR1", "label": "", "valid_from": None}],
                          currency="EUR", price_list="Wholesale", payment_terms="Net 30")
     await _add_addresses(client, h, cid)
     doc_id = await _doc(client, h, item_id, conversion_rate=1.1)

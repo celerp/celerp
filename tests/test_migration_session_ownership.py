@@ -104,6 +104,27 @@ async def test_staged_token_reaches_only_migration_routes(real_client, real_engi
 
 
 @pytest.mark.asyncio
+async def test_staged_company_is_never_under_a_tax_authority_obligation(real_client, real_engine, migration_env):
+    """A migration books each issued document from its source status. An obligation would hold
+    those documents as drafts to be booked again once recorded, so the company a migration
+    fills starts with none and its token reaches no route that writes one."""
+    from celerp.compliance import obligation
+    from celerp.models.company import Company
+
+    _, company_id, user_id = await staged_run(real_engine, start=False)
+    token = await _token(real_engine, user_id, company_id)
+    stored = {"obligation": {"country": "zzPH", "module": "celerp-l10n-zzph", "from": "2026-01-01", "to": None},
+              "branches": []}
+    for method, path, body in (("PUT", "/compliance/obligation", {"tax_compliance": stored, "digest": ""}),
+                               ("POST", "/compliance/branches", {"location_id": str(uuid.uuid4()), "pos": "POS-1"})):
+        r = await real_client.request(method, path, headers=auth(token), json=body)
+        assert r.status_code == 403 and refusal_text(r.json()["detail"]) == STAGED, (path, r.text)
+    async with maker(real_engine)() as s:
+        company = await s.get(Company, company_id)
+        assert company.is_migration_staged and obligation.named(company.settings) is None
+
+
+@pytest.mark.asyncio
 async def test_start_from_scan_keeps_the_working_session_and_company(real_client, real_engine, migration_env):
     """The owner's Company A token starts, watches and controls the run, and keeps
     writing documents, payments and inventory in A while the other company is staged."""

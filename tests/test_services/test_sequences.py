@@ -17,6 +17,7 @@ from celerp_docs.sequences import (
     update_sequence,
     list_sequence_key,
     DEFAULT_PATTERN,
+    _Day,
     _expand_pattern,
 )
 
@@ -53,7 +54,7 @@ def test_custom_pattern_with_prefix():
 def test_monthly_reset():
     """When pattern includes {MM}, counter resets on month change."""
     c = _company(sequences={"invoice": {
-        "pattern": "{YY}{MM}-{##}", "next": 5, "year": 2026, "month": 2,
+        "pattern": "{YY}{MM}-{##}", "period_counters": {"2026/02": 5},
     }})
     now = datetime.now(timezone.utc)
     ref = next_doc_ref(c, "invoice", ())
@@ -67,7 +68,7 @@ def test_monthly_reset():
 def test_yearly_reset():
     """Pattern without {MM} resets only on year change."""
     c = _company(sequences={"invoice": {
-        "pattern": "{YYYY}-{####}", "prefix": "INV", "next": 10, "year": 2025, "month": 12,
+        "pattern": "{YYYY}-{####}", "prefix": "INV", "period_counters": {"2025": 10},
     }})
     now = datetime.now(timezone.utc)
     ref = next_doc_ref(c, "invoice", ())
@@ -199,7 +200,7 @@ def test_update_sequence_rejects_invalid_pattern():
 
 
 def test_update_sequence_resets_next():
-    c = _company(sequences={"invoice": {"next": 50}})
+    c = _company(sequences={"invoice": {"pattern": "{PREFIX}-{####}", "period_counters": {"*": 50}}})
     update_sequence(c, "invoice", next_num=1)
     assert _row(c, "invoice")["next"] == 1
 
@@ -215,12 +216,12 @@ def test_update_sequence_refuses_a_next_number_below_1(value):
 
 
 def test_expand_pattern_with_dd():
-    result = _expand_pattern("{DD}/{MM}/{YY}-{###}", "X", date(2026, 3, 23), 7)
+    result = _expand_pattern("{DD}/{MM}/{YY}-{###}", "X", _Day(date(2026, 3, 23), None), 7)
     assert result == "23/03/26-007"
 
 
 def test_expand_pattern_hash_padding():
-    day = date(2026, 1, 1)
+    day = _Day(date(2026, 1, 1), None)
     assert _expand_pattern("{#####}", "X", day, 42) == "00042"
     assert _expand_pattern("{##}", "X", day, 42) == "42"
     assert _expand_pattern("{##}", "X", day, 1) == "01"
@@ -242,34 +243,34 @@ def test_an_untyped_or_unknown_list_is_a_quotation(list_type):
 
 
 def test_existing_shared_list_counter_remains_continuous():
-    c = _company(sequences={"list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "next": 40}})
+    c = _company(sequences={"list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}}})
     assert list_sequence_key("quotation", c.settings) == "list"
     assert next_doc_ref(c, list_sequence_key("quotation", c.settings), ()) == "OLD-0040"
-    assert c.settings["sequences"]["list"]["next"] == 41
+    assert c.settings["sequences"]["list"]["period_counters"]["*"] == 41
 
 
 @pytest.mark.parametrize("list_type,prefix", [("audit", "AUD"), ("writeoff", "WO"), ("shipping_doc", "SHIP")])
 def test_types_that_never_drew_the_shared_counter_keep_their_own(list_type, prefix):
     """Audit, write-off and shipping Lists had their own counters before the shared one was split,
     so a company with an old shared counter still numbers them AUD-, WO- and SHIP-."""
-    c = _company(sequences={"list": {"prefix": "LST", "pattern": "{PREFIX}-{####}", "next": 40}})
+    c = _company(sequences={"list": {"prefix": "LST", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}}})
     assert list_sequence_key(list_type, c.settings) == list_type
     assert next_doc_ref(c, list_sequence_key(list_type, c.settings), ()).startswith(f"{prefix}-")
-    assert c.settings["sequences"]["list"]["next"] == 40
+    assert c.settings["sequences"]["list"]["period_counters"]["*"] == 40
     previews = {row["doc_type"]: row["preview"] for row in get_all_sequences(c, ())}
     assert previews[list_type].startswith(f"{prefix}-")
 
 
 @pytest.mark.parametrize("list_type", ["quotation", "transfer", None])
 def test_types_that_drew_the_shared_counter_continue_it(list_type):
-    c = _company(sequences={"list": {"prefix": "LST", "pattern": "{PREFIX}-{####}", "next": 40}})
+    c = _company(sequences={"list": {"prefix": "LST", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}}})
     assert next_doc_ref(c, list_sequence_key(list_type, c.settings), ()) == "LST-0040"
 
 
 def test_a_transfer_counter_another_writer_made_does_not_end_the_legacy_fallback():
     """A transfer document creates the transfer counter; transfer Lists stay on the shared one
     until the transfer row is saved."""
-    c = _company(sequences={"list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "next": 40}})
+    c = _company(sequences={"list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}}})
     next_doc_ref(c, "transfer", ())
     assert list_sequence_key("transfer", c.settings) == "list"
     assert next_doc_ref(c, list_sequence_key("transfer", c.settings), ()) == "OLD-0040"
@@ -294,19 +295,19 @@ def test_quotation_lists_stay_on_the_legacy_counter_after_a_quotation_document()
     """The quotation counter is the documents' counter: issuing a quotation document or
     saving the quotation row never moves quotation Lists off the shared counter."""
     c = _company(sequences={
-        "list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "next": 40},
-        "quotation": {"prefix": "QUO", "pattern": "{PREFIX}-{####}", "next": 3},
+        "list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}},
+        "quotation": {"prefix": "QUO", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 3}},
     })
     assert list_sequence_key("quotation", c.settings) == "list"
     assert list_sequence_key(None, c.settings) == "list"
     update_sequence(c, "quotation", prefix="QTE")
     assert list_sequence_key("quotation", c.settings) == "list"
-    assert c.settings["sequences"]["list"]["next"] == 40
+    assert c.settings["sequences"]["list"]["period_counters"]["*"] == 40
 
 
 def test_legacy_sequence_preview_and_type_configuration_do_not_reset_numbering():
     c = _company(sequences={
-        "list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "next": 40},
+        "list": {"prefix": "OLD", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 40}},
     })
     previews = {row["doc_type"]: row["preview"] for row in get_all_sequences(c, ())}
     assert previews["list"] == "OLD-0040"
@@ -314,12 +315,12 @@ def test_legacy_sequence_preview_and_type_configuration_do_not_reset_numbering()
     update_sequence(c, "transfer", prefix="TRF")
     assert list_sequence_key("transfer", c.settings) == "transfer"
     assert next_doc_ref(c, "transfer", ()) == "TRF-0040"
-    assert c.settings["sequences"]["list"]["next"] == 40
+    assert c.settings["sequences"]["list"]["period_counters"]["*"] == 40
 
 
 def test_legacy_split_preserves_old_count_but_uses_new_type_prefix():
     c = _company(sequences={"list": {
-        "prefix": "LEGACY", "pattern": "{PREFIX}-{####}", "next": 41,
+        "prefix": "LEGACY", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 41},
     }})
     update_sequence(c, "transfer")
     assert _row(c, "transfer")["preview"] == "TRF-0041"
@@ -330,7 +331,7 @@ def test_legacy_split_preserves_old_count_but_uses_new_type_prefix():
 
 def test_split_refuses_same_namespace_as_legacy_counter_without_mutation():
     c = _company(sequences={"list": {
-        "prefix": "TRF", "pattern": "{PREFIX}-{####}", "next": 41,
+        "prefix": "TRF", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 41},
     }})
     before = dict(c.settings["sequences"])
     for kwargs in ({}, {"prefix": "TRF"}):
@@ -344,7 +345,7 @@ def test_split_refuses_same_namespace_as_legacy_counter_without_mutation():
 
 def test_distinct_list_counters_cannot_be_configured_with_same_format():
     c = _company(sequences={"quotation": {
-        "prefix": "SHARED", "pattern": "{PREFIX}-{####}", "next": 6,
+        "prefix": "SHARED", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 6},
     }})
     with pytest.raises(Refused) as refused:
         update_sequence(c, "transfer", prefix="SHARED", pattern="{PREFIX}-{####}")

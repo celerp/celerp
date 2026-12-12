@@ -23,7 +23,8 @@ from test_tax_acceptance_matrix import _demo_company, _tax
 
 # A value of each key a source can hold, so every conversion door is handed all of CONVERSION_KEYS.
 SOURCE = {"discount": 10, "discount_type": "percentage", "shipping": 5, "doc_taxes": [_tax("VAT 7%", 7)],
-          "tax_rate": 3, "tax": 70, "currency": "USD"}
+          "shipping_taxes": [_tax("VAT 7%", 7)], "prices_include_tax": True, "tax_rate": 3, "tax": 70,
+          "currency": "USD"}
 # A quotation whose tax is an amount with no rate: the money rule keeps that amount as it is.
 UNRATED = [{"tax": 70}, {"tax": 70, "tax_rate": None}]
 

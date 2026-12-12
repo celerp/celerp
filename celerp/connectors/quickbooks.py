@@ -30,6 +30,7 @@ from celerp.connectors.base import (
     ConnectorContext,
     EntityFlow,
     FirstSync,
+    GovernedChange,
     RemoteOrder,
     RemoteProduct,
     SyncDirection,
@@ -288,8 +289,13 @@ class QuickBooksConnector(ConnectorBase):
     async def sync_orders(
         self, ctx: ConnectorContext, since: datetime | None = None,
         orders_from: datetime | None = None, first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None,
     ) -> SyncResult:
         """
+        An invoice issued under a tax authority obligation is never rewritten: a payment the
+        platform reports is recorded on it, and a credit or a changed invoice goes on the
+        result's attention list for a person; ``attention`` is the list the run before left.
+
         Pull QuickBooks Invoices -> Celerp documents, none dated before ``orders_from``.
 
         Mapping:
@@ -301,6 +307,8 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
 
         try:
             sql = f"SELECT * FROM Invoice{_where(_since(since), _from_date(orders_from))}"
@@ -310,12 +318,18 @@ class QuickBooksConnector(ConnectorBase):
             return result
 
         for inv in invoices:
+            processed.add(str(inv["Id"]))
             try:
                 result.record(await _upsert.upsert_invoice_from_quickbooks(ctx.company_id, inv, first_sync))
+            except GovernedChange as change:
+                _upsert.hold_issued_change(pending, attention, str(inv["Id"]), str(inv.get("DocNumber") or inv["Id"]), change)
             except Exception as exc:
                 errors.append(f"Invoice {inv.get('DocNumber')}: {exc}")
 
         result.errors = errors or None
+        result.attention = await _upsert.invoices_awaiting_issue(
+            ctx.company_id, self.name
+        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
         log.info(
             "quickbooks.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),

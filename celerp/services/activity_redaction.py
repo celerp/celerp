@@ -24,6 +24,7 @@ from sqlalchemy import (ColumnElement, Select, Text, and_, bindparam, case, cast
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 
+from celerp.projections.handlers.tax_return import PREFIX as TAX_RETURN_PREFIX
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.permissions import role_has_permission
 from celerp.services.pricing import COST_PRICE_LIST_NAMES, is_cost_price_type
@@ -46,6 +47,7 @@ def is_cost_key(key: str) -> bool:
 _CORE_EVENT_PERMISSIONS = {
     "sys.older_stock.": "view_inventory",
     "sys.": "manage_company_settings",
+    TAX_RETURN_PREFIX: "view_financial_reports",
     "payment_batch.": "view_payments",
     "line_action.": "view_documents",
     "sub.": "view_subscriptions",

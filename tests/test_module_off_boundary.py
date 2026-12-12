@@ -895,6 +895,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "upsert_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
         "upsert_invoice_from_xero", "upsert_order_from_woocommerce",
         "woocommerce_reconciliation_signature", "list_imported_woocommerce_order_ids",
+        "invoices_awaiting_issue", "issued_change_attention",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
         "import_store_product", "list_items_with_external_id",
@@ -908,6 +909,12 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "Documents, which needs Inventory",
     ("celerp/migrations/env.py", "<module>"):
         "registers each module's tables for schema migrations, skipping a module that is not there",
+    ("celerp/compliance/checklist.py", "_ending_ranges"):
+        "imports Documents only while it runs in this process (is_running), and lists no "
+        "ranges otherwise, since only Documents numbers from them",
+    ("celerp/services/counter_upgrade.py", "_numbering"):
+        "a schema migration step: imports the Documents copy shipped with this release, which "
+        "every install has, since migrations run before any module loads",
     ("celerp/services/auto_je.py", "doc_lot_pool"):
         "costs a document line from its lots: reached from Documents, which needs Inventory, and "
         "from the boot COGS backfill, which fails without writing and retries at a later boot",
@@ -940,6 +947,13 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/services/peer_payments.py", "validate_source_payments"): _PEER,
     ("celerp/services/peer_payments.py", "apply_source_payments"): _PEER,
     ("celerp/services/peer_refunds.py", "replay_source_refunds"): _PEER,
+    ("celerp/compliance/guard.py", "refuse_unchecked_issue"):
+        "reads which statuses Documents counts as not issued; the event engine calls it only for a "
+        "document event, which Documents' own projection applies, so it runs only while Documents runs",
+    ("celerp/compliance/gate.py", "output_digest"):
+        "computes a fiscal fixture's money by the document rule and writes nothing; where Documents "
+        "cannot be imported the fixture counts as could not compare (gate.compare), which holds the "
+        "release and refuses governed issue",
     ("ui/routes/contacts.py", "setup_routes"): _OWN_UI,
     **{(_DOCS_UI, name): _OWN_UI for name in (
         "_hold_refusal", "_physical_lots", "_drawable_lots", "_doc_line_actions",

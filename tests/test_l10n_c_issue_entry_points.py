@@ -1,0 +1,598 @@
+"""A document of a governed type is issued only through the check before issuing: every other
+entry point that could leave one issued is refused and the document stays as it was, a shop order
+is issued through that check, and an invoice an accounting system issued keeps its number and
+date and is never issued a second time."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from l10n_b_support import zz_company
+from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
+from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
+from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
+from tax_money_support import doc, get, line, post
+
+pytestmark = pytest.mark.usefixtures("zz_modules", "data_dir")
+
+
+async def _send_a_draft(client, auth, loc) -> None:
+    doc_id = await doc(client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    r = await post(client, auth, f"/docs/{doc_id}/send", {"sent_via": "manual"})
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_unchecked", r.text
+    assert (await get(client, auth, doc_id))["status"] == "draft"
+
+
+IMPORTED_INVOICE = {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
+                    "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
+
+
+async def _import_single(client, auth, doc_id: str, data: dict):
+    return await post(client, auth, "/docs/import", {
+        "entity_id": doc_id, "event_type": "doc.created", "source": "import",
+        "idempotency_key": uuid.uuid4().hex, "data": data})
+
+
+async def _import_batch(client, auth, doc_id: str, data: dict):
+    return await post(client, auth, "/docs/import/batch", {"records": [{
+        "entity_id": doc_id, "event_type": "doc.created", "source": "import",
+        "idempotency_key": uuid.uuid4().hex, "data": data}]})
+
+
+IMPORTS = {"single": _import_single, "batch": _import_batch}
+
+SHOPIFY_ORDER = {"id": 9001, "name": "#9001", "financial_status": "pending", "currency": "USD",
+                 "total_price": "100.00", "line_items": [{"title": "Service", "quantity": 1, "price": "100.00"}]}
+QUICKBOOKS_INVOICE = {
+    "Id": "qb-9001", "DocNumber": "QB-9001", "TxnDate": "2026-09-10", "TotalAmt": 100, "Balance": 100, "CurrencyRef": {"value": "USD"},
+    "Line": [{"DetailType": "SalesItemLineDetail", "Amount": 100, "Description": "Service",
+              "SalesItemLineDetail": {"Qty": 1, "UnitPrice": 100}}]}
+XERO_INVOICE = {
+    "InvoiceID": "xero-9001", "Type": "ACCREC", "InvoiceNumber": "XR-9001", "Status": "AUTHORISED",
+    "DateString": "2026-09-10T00:00:00",
+    "Total": 100, "AmountDue": 100, "CurrencyCode": "USD", "Contact": {"ContactID": "c-1"},
+    "LineItems": [{"Description": "Service", "Quantity": 1.0, "UnitAmount": 100.0, "LineAmount": 100.0}]}
+
+
+async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict], attention: list[dict] | None = None):
+    """One orders sync of ``platform`` whose store answers ``records``; ``attention`` is the list
+    the run before it left."""
+    from celerp.connectors import quickbooks, shopify, xero
+    from celerp.connectors.base import ConnectorContext
+
+    async def answer(*args, **kwargs):
+        return records
+
+    connector = {"shopify": shopify.ShopifyConnector, "quickbooks": quickbooks.QuickBooksConnector,
+                 "xero": xero.XeroConnector}[platform]()
+    if platform == "quickbooks":
+        monkeypatch.setattr(quickbooks, "_query", answer)
+    else:
+        monkeypatch.setattr(connector, "_paginate", answer)
+    return await connector.sync_orders(
+        ConnectorContext(company_id=str(auth["company_id"]), access_token="t", store_handle="store"),
+        attention=attention)
+
+
+async def _docs(engine, auth) -> list[dict]:
+    from celerp.models.projections import Projection
+    async with maker(engine)() as s:
+        rows = (await s.execute(select(Projection).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "doc"))).scalars().all()
+    return [r.state | {"entity_id": r.entity_id} for r in rows
+            if r.state.get("doc_type") in ("invoice", "credit_note")]
+
+
+async def _operations(engine, auth) -> int:
+    from sqlalchemy import func
+
+    from celerp.models.compliance import StatutoryOperationRow
+    async with maker(engine)() as s:
+        return (await s.execute(select(func.count()).select_from(StatutoryOperationRow).where(
+            StatutoryOperationRow.company_id == auth["company_id"]))).scalar_one()
+
+
+async def _governed_company(client, engine) -> dict:
+    async with maker(engine)() as s:
+        auth = await zz_company(client, s, "zzPH")
+    await governed(client, auth, "zzPH")
+    # A shop sale is issued in the owner's name, and every company has one.
+    from sqlalchemy import update
+
+    from celerp.models.accounting import UserCompany
+    async with maker(engine)() as s:
+        made = await s.execute(update(UserCompany).where(UserCompany.company_id == auth["company_id"])
+                               .values(role="owner"))
+        await s.commit()
+    assert made.rowcount == 1
+    return auth
+
+
+def _unchecked(docs: list[dict]) -> list[tuple]:
+    return [(d["entity_id"], d.get("status")) for d in docs
+            if d.get("status") not in ("draft", "void") and not d.get("legal_facts")]
+
+
+@pytest.mark.asyncio
+async def test_governed_type_is_issued_only_through_the_check_before_issuing(real_client, real_engine):
+    """Sending a draft leaves no invoice issued in a governed company: it is refused."""
+    auth = await _governed_company(real_client, real_engine)
+    await _send_a_draft(real_client, auth, await first_location(real_client, auth))
+    assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
+@pytest.mark.parametrize("door", sorted(IMPORTS))
+async def test_invoice_issued_before_it_is_imported_is_never_issued_again(real_client, real_engine, door, way):
+    """An issued invoice in an import file arrives with its own number and date and is held,
+    with nothing opened for the authority, until a person says where it stands, as one an
+    accounting system issued is. Issue, which would number and date it anew, is refused."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    doc_id = f"doc:{uuid.uuid4().hex[:8]}"
+    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | {"from_location_id": loc})
+    assert r.status_code in (200, 201) and not r.json().get("errors"), r.text
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["entity_id"], invoice["status"], invoice["ref_id"], invoice.get("issue_date"),
+            invoice.get("issued_in")) == (doc_id, "draft", "IMP-9001", "2026-09-10", "import"), invoice
+    assert not invoice.get("legal_facts") and await _operations(real_engine, auth) == 0
+
+    url = f"/docs/{doc_id}/finalize"
+    r = await post(real_client, auth, url)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued_before_import", r.text
+    assert await _docs(real_engine, auth) == [invoice] and await _operations(real_engine, auth) == 0
+
+    r = await post(real_client, auth, url, {"provenance": way, "authority_reference": "AUTH-77"})
+    assert r.status_code == 200, r.text
+    if way == "report":
+        assert await _operations(real_engine, auth) == 1 and r.json().get("issuing"), r.text
+        from celerp.compliance.scheduler import send_due
+        await send_due(dt.datetime.now(dt.timezone.utc))
+    [final] = await _docs(real_engine, auth)
+    assert (final["status"] != "draft", final["ref_id"], final["issue_date"], final["legal_facts"]["number"]) == (
+        True, "IMP-9001", "2026-09-10", "IMP-9001"), final
+    if way == "reported":
+        assert await _operations(real_engine, auth) == 0
+        assert (final["legal_facts"]["reported_in"], final["legal_facts"]["authority"]) == (
+            "import", {"reference": "AUTH-77"}), final
+    else:
+        assert "reported_in" not in final["legal_facts"], final
+    assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+async def _journal_entries(engine, auth, doc_id: str) -> list[str]:
+    """The journal entries booked for the document, by their id."""
+    from celerp.models.projections import Projection
+    async with maker(engine)() as s:
+        return sorted((await s.execute(select(Projection.entity_id).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+            Projection.entity_id.startswith(f"je:auto:{doc_id}:", autoescape=True)))).scalars())
+
+
+async def _receivables_in_opening(client, auth) -> str:
+    """What the opening balance tie-out expects the imported documents to leave receivable."""
+    r = await client.patch("/companies/me/books", headers=auth["headers"], json={"opening_balance_date": "2026-09-30"})
+    assert r.status_code == 200, r.text
+    r = await client.get("/accounting/opening-tie-out", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return next(c for c in r.json()["checks"] if c["key"] == "receivables")["expected"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
+@pytest.mark.parametrize("treatment,booked", [("opening_balances", 0), ("record_now", 1), (None, 1)])
+async def test_held_import_books_what_the_person_chose_for_it(real_client, real_engine, treatment, booked, way):
+    """How an issued invoice or credit note enters the books is chosen once, at import, and holds
+    while it waits as a draft: one the opening balances already hold books nothing when a person
+    says where it stands with the authority, and one recorded now is booked then, once."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    chosen = {"import_treatment": treatment} if treatment else {}
+    invoice_id, note_id = (f"doc:{uuid.uuid4().hex[:8]}" for _ in range(2))
+    for doc_id, data in ((invoice_id, IMPORTED_INVOICE | {"amount_outstanding": 100.0}),
+                         (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9001",
+                                                       "total": 40.0, "amount_outstanding": 40.0,
+                                                       "line_items": [line(40.0)], "original_doc_id": invoice_id})):
+        r = await _import_single(real_client, auth, doc_id, data | chosen | {"from_location_id": loc})
+        assert r.status_code in (200, 201), r.text
+        held = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
+        assert (held["status"], held.get("issued_in"), held.get("import_treatment")) == ("draft", "import", treatment), held
+        assert await _journal_entries(real_engine, auth, doc_id) == []
+        r = await post(real_client, auth, f"/docs/{doc_id}/finalize", {"provenance": way})
+        assert r.status_code == 200, r.text
+        if way == "report":
+            await _accept()
+        final = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
+        assert final["status"] != "draft" and final["legal_facts"], final
+        assert len(await _journal_entries(real_engine, auth, doc_id)) == booked, (doc_id, treatment)
+    if treatment == "opening_balances":
+        assert await _receivables_in_opening(real_client, auth) == "60.00"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("company", ["no obligation", "reported", "report"])
+@pytest.mark.parametrize("treatment", ["opening_balances", "record_now"])
+@pytest.mark.parametrize("invoice_open,note_open,credited,statuses", [
+    (60.0, 0.0, 40.0, ("partial", "paid")),   # the credit note settled 40 of the invoice and has nothing left
+    (70.0, 10.0, 30.0, ("partial", "partial")),  # it settled 30 and keeps 10 open as the customer's credit
+    (100.0, 40.0, 0.0, ("final", "final")),    # it settled nothing: both stay open in full
+])
+async def test_imported_credit_note_settles_what_the_file_records_once(
+        real_client, real_engine, company, treatment, invoice_open, note_open, credited, statuses):
+    """What an imported issued credit note settled on its invoice is recorded once, as the file
+    gives it, whether or not a tax authority obligation held the two as drafts first: nothing
+    while they are held, and what the file says once a person has said where each stands with
+    the authority, the same as in a company under no obligation."""
+    if company == "no obligation":
+        async with maker(real_engine)() as s:
+            auth = await zz_company(real_client, s, "zzPH")
+    else:
+        auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    invoice_id, note_id = (f"doc:{uuid.uuid4().hex[:8]}" for _ in range(2))
+
+    async def stands() -> tuple:
+        docs = {d["entity_id"]: d for d in await _docs(real_engine, auth)}
+        return tuple((d.get("status"), float(d.get("credited") or 0), float(d.get("amount_outstanding") or 0))
+                     for d in (docs[invoice_id], docs[note_id]))
+
+    for doc_id, data in ((invoice_id, IMPORTED_INVOICE | {"amount_outstanding": invoice_open}),
+                         (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9002",
+                                                       "total": 40.0, "amount_outstanding": note_open,
+                                                       "line_items": [line(40.0)], "original_doc_id": invoice_id})):
+        r = await _import_single(real_client, auth, doc_id, data | {"import_treatment": treatment,
+                                                                    "from_location_id": loc})
+        assert r.status_code in (200, 201), r.text
+        if company == "no obligation":
+            continue
+        held = {d["entity_id"]: d for d in await _docs(real_engine, auth)}
+        assert (held[doc_id]["status"], float(held[doc_id].get("credited") or 0)) == ("draft", 0.0), held[doc_id]
+        assert float(held[invoice_id].get("credited") or 0) == 0.0, held[invoice_id]
+        r = await post(real_client, auth, f"/docs/{doc_id}/finalize", {"provenance": company})
+        assert r.status_code == 200, r.text
+        if company == "report":
+            await _accept()
+    assert await stands() == ((statuses[0], credited, invoice_open), (statuses[1], credited, note_open))
+    booked = 1 if treatment == "record_now" else 0
+    assert [len(await _journal_entries(real_engine, auth, d)) for d in (invoice_id, note_id)] == [booked, booked]
+    r = await post(real_client, auth, f"/docs/{note_id}/void", {"reason": "entered twice"})
+    if company == "reported":
+        # The authority has it under a report Celerp did not send, so it is not voided here.
+        assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued", r.text
+        assert await stands() == ((statuses[0], credited, invoice_open), (statuses[1], credited, note_open))
+        return
+    assert r.status_code == 200, r.text
+    if company == "report":
+        await _accept()
+    # Voiding the credit note puts back what it settled, and only that.
+    invoice, note = await stands()
+    assert (note[0], invoice[1:]) == ("void", (0.0, invoice_open + credited))
+
+
+@pytest.mark.asyncio
+async def test_imported_issued_invoice_that_says_it_was_paid_is_refused_whole(real_client, real_engine):
+    """A held invoice holds no payment, so one the file says was paid is refused with the way
+    to bring it in, and nothing of it is written."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    r = await _import_single(real_client, auth, f"doc:{uuid.uuid4().hex[:8]}", IMPORTED_INVOICE | {
+        "from_location_id": loc, "status": "partial", "amount_paid": 40.0})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "doc_import.settlement_held", r.text
+    assert await _docs(real_engine, auth) == []
+
+
+@pytest.mark.asyncio
+async def test_shop_order_in_a_governed_company_is_issued_through_the_check(real_client, real_engine, monkeypatch):
+    """A Shopify order arrives as a draft and is issued the way Issue does it: the invoice carries
+    its legal facts with a number of the governed series, its operation is opened for the
+    authority, and the run reports no error and nothing waiting, also when the order comes again."""
+    auth = await _governed_company(real_client, real_engine)
+    result = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    assert result.errors is None and result.created == 1 and result.attention == [], result
+    [invoice] = await _docs(real_engine, auth)
+    assert invoice["legal_facts"]["number"] not in (None, "", SHOPIFY_ORDER["name"]), invoice
+    assert await _operations(real_engine, auth) == 1
+    assert _unchecked([invoice]) == []
+
+    again = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    assert again.errors is None and again.attention == [] and again.skipped == 1, again
+    assert [d["legal_facts"] for d in await _docs(real_engine, auth)] == [invoice["legal_facts"]]
+    assert await _operations(real_engine, auth) == 1
+
+
+async def _accept() -> None:
+    """The tax authority answers every invoice it was sent: accepted."""
+    from celerp.compliance.scheduler import send_due
+    await send_due(dt.datetime.now(dt.timezone.utc))
+
+
+async def _payments(engine, auth, entity_id: str) -> list[float]:
+    from celerp.models.ledger import LedgerEntry
+    async with maker(engine)() as s:
+        rows = (await s.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.payment.received").order_by(LedgerEntry.id))).scalars().all()
+    return [float(r.data["amount"]) for r in rows]
+
+
+async def _issued_shop_invoice(client, engine, monkeypatch, when: str) -> tuple[dict, dict]:
+    """A governed company and its invoice of SHOPIFY_ORDER, sent to the authority (``before``
+    its answer) or accepted (``after``)."""
+    auth = await _governed_company(client, engine)
+    await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    if when == "after":
+        await _accept()
+    [invoice] = await _docs(engine, auth)
+    assert bool(invoice["legal_facts"].get("issuing")) == (when == "before"), invoice
+    return auth, invoice
+
+
+def _as_issued(doc: dict) -> tuple:
+    return doc["legal_facts"]["number"], doc["total"], doc["currency"], [
+        (li["name"], li["quantity"], li["unit_price"]) for li in doc["line_items"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_payment_in_the_shop_is_recorded_on_the_issued_invoice(real_client, real_engine, monkeypatch, when):
+    """The shop reports the order paid. On an accepted invoice the payment is recorded once, as a
+    payment, and the invoice stays as issued. While the authority has yet to answer, the run
+    lists the order as waiting, and a later run records the payment once the answer is in, also
+    a run that does not read the order again."""
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, when)
+    paid = SHOPIFY_ORDER | {"financial_status": "paid"}
+    run = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    if when == "before":
+        [waiting] = run.attention
+        assert (waiting["id"], waiting["doc_id"]) == ("9001", invoice["entity_id"]), waiting
+        assert waiting["reason"]["message_key"] == "connectors.attention_payment_waits", waiting
+        assert run.errors is None and await _payments(real_engine, auth, invoice["entity_id"]) == []
+        await _accept()
+        run = await _sync_orders(monkeypatch, auth, "shopify", [], attention=run.attention)
+    assert run.errors is None and run.attention == [], run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+    [final] = await _docs(real_engine, auth)
+    assert float(final["amount_outstanding"]) == 0 and _as_issued(final) == _as_issued(invoice), final
+
+    again = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    assert again.errors is None and again.attention == [], again
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+
+
+@pytest.mark.asyncio
+async def test_part_payment_in_the_shop_then_the_rest_are_two_payments(real_client, real_engine, monkeypatch):
+    """The shop reports 40 of 100 paid, then the rest: each is recorded once, for its amount."""
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, "after")
+    part = SHOPIFY_ORDER | {"financial_status": "partially_paid", "total_outstanding": "60.00"}
+    for _ in range(2):
+        run = await _sync_orders(monkeypatch, auth, "shopify", [part])
+        assert run.errors is None and run.attention == [], run
+        assert await _payments(real_engine, auth, invoice["entity_id"]) == [40.0]
+    [owed] = await _docs(real_engine, auth)
+    assert float(owed["amount_outstanding"]) == 60.0, owed
+    run = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER | {"financial_status": "paid"}])
+    assert run.errors is None and run.attention == [], run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [40.0, 60.0]
+
+
+SHOP_CHANGES = {
+    "refund": ("connectors.attention_issued_refund",
+               SHOPIFY_ORDER | {"financial_status": "refunded", "refunds": [{"id": 1}]},
+               SHOPIFY_ORDER | {"financial_status": "refunded", "refunds": [{"id": 1}, {"id": 2}]}),
+    "change": ("connectors.attention_issued_changed",
+               SHOPIFY_ORDER | {"total_price": "120.00",
+                                "line_items": [{"title": "Service", "quantity": 1, "price": "120.00"}]},
+               SHOPIFY_ORDER | {"total_price": "130.00",
+                                "line_items": [{"title": "Service", "quantity": 1, "price": "130.00"}]}),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("kind", sorted(SHOP_CHANGES))
+async def test_refund_or_change_in_the_shop_waits_for_a_person_on_the_issued_invoice(
+        real_client, real_engine, monkeypatch, kind, when):
+    """A refund or a changed order never rewrites the issued invoice and is never dropped: the
+    run lists the order with what to do, every later run keeps it, also one that does not read
+    the order, a person's Mark reconciled holds while the order stays as they saw it, and the
+    order's next change lists it again."""
+    key, changed, later = SHOP_CHANGES[kind]
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, when)
+    run = await _sync_orders(monkeypatch, auth, "shopify", [changed])
+    [held] = run.attention
+    assert run.errors is None and held["reason"]["message_key"] == key, run
+    assert (held["id"], held["doc_id"], bool(held["signature"])) == ("9001", invoice["entity_id"], True), held
+    [same] = await _docs(real_engine, auth)
+    assert same == invoice and await _payments(real_engine, auth, invoice["entity_id"]) == []
+
+    unread = await _sync_orders(monkeypatch, auth, "shopify", [], attention=run.attention)
+    assert unread.attention == [held], unread
+    marked = held | {"reconciled": True}
+    kept = await _sync_orders(monkeypatch, auth, "shopify", [changed], attention=[marked])
+    assert kept.errors is None and kept.attention == [marked], kept
+    moved = await _sync_orders(monkeypatch, auth, "shopify", [later], attention=[marked])
+    [anew] = moved.attention
+    assert not anew.get("reconciled") and anew["signature"] != held["signature"], anew
+    assert await _docs(real_engine, auth) == [invoice]
+
+
+@pytest.mark.asyncio
+async def test_shop_order_whose_issue_is_refused_waits_as_a_draft_with_the_reason(
+        real_client, real_engine, monkeypatch):
+    """The check before issuing refuses (the credential cannot be read): the order stays a draft,
+    the run lists it with that refusal and no error, and the next run issues it once the cause is gone."""
+    from celerp.compliance import credentials
+    auth = await _governed_company(real_client, real_engine)
+    readable = credentials.readable_handle
+
+    async def unreadable(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(credentials, "readable_handle", unreadable)
+    result = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    [invoice] = await _docs(real_engine, auth)
+    assert invoice["status"] == "draft" and not invoice.get("legal_facts"), invoice
+    assert result.errors is None, result
+    [waiting] = result.attention
+    assert (waiting["id"], waiting["doc_id"]) == ("9001", invoice["entity_id"])
+    assert waiting["reason"]["message_key"] == "compliance.issue_credential", waiting
+    assert await _operations(real_engine, auth) == 0
+
+    monkeypatch.setattr(credentials, "readable_handle", readable)
+    result = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    [invoice] = await _docs(real_engine, auth)
+    assert result.errors is None and result.attention == [] and invoice["legal_facts"]["number"], (result, invoice)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["reported", "report"])
+@pytest.mark.parametrize("platform, record, ref", [
+    ("quickbooks", QUICKBOOKS_INVOICE, "QB-9001"), ("xero", XERO_INVOICE, "XR-9001")])
+async def test_invoice_issued_in_an_accounting_system_is_never_issued_again(
+        real_client, real_engine, monkeypatch, platform, record, ref, way):
+    """An invoice QuickBooks or Xero already issued arrives with its own number and date and is
+    held, with nothing opened for the authority, until a person says where it stands: recorded
+    as already reported (nothing is sent) or reported now. Either way it keeps its number and
+    date; Issue, which would number and date it anew, is refused."""
+    auth = await _governed_company(real_client, real_engine)
+    result = await _sync_orders(monkeypatch, auth, platform, [record])
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["status"], invoice["ref_id"], invoice.get("issue_date"), invoice.get("issued_in")) == (
+        "draft", ref, "2026-09-10", platform) and not invoice.get("legal_facts"), invoice
+    assert result.errors is None and result.created == 1, result
+    assert await _operations(real_engine, auth) == 0
+    [waiting] = result.attention
+    assert (waiting["label"], waiting["doc_id"]) == (ref, invoice["entity_id"])
+    assert waiting["reason"]["message_key"] == "connectors.attention_issued_elsewhere", waiting
+    again = await _sync_orders(monkeypatch, auth, platform, [])
+    assert again.errors is None and again.attention == [waiting], again
+
+    url = f"/docs/{invoice['entity_id']}/finalize"
+    r = await post(real_client, auth, url)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued_elsewhere", r.text
+    assert await _docs(real_engine, auth) == [invoice] and await _operations(real_engine, auth) == 0
+
+    r = await post(real_client, auth, url, {"provenance": way, "authority_reference": "AUTH-77"})
+    assert r.status_code == 200, r.text
+    if way == "report":
+        # Sent to the authority as the invoice it is, then posted once the authority accepts.
+        assert await _operations(real_engine, auth) == 1 and r.json().get("issuing"), r.text
+        from celerp.compliance.scheduler import send_due
+        await send_due(dt.datetime.now(dt.timezone.utc))
+    [final] = await _docs(real_engine, auth)
+    assert (final["status"] != "draft", final["ref_id"], final["issue_date"], final["legal_facts"]["number"]) == (
+        True, ref, "2026-09-10", ref), final
+    if way == "reported":
+        assert await _operations(real_engine, auth) == 0
+        assert (final["legal_facts"]["reported_in"], final["legal_facts"]["authority"]) == (
+            platform, {"reference": "AUTH-77"}), final
+    else:
+        assert "reported_in" not in final["legal_facts"], final
+    issued = await _sync_orders(monkeypatch, auth, platform, [record])
+    assert issued.errors is None and issued.attention == [], issued
+    assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform, record", [
+    ("shopify", SHOPIFY_ORDER), ("quickbooks", QUICKBOOKS_INVOICE), ("xero", XERO_INVOICE)])
+async def test_sync_outside_an_obligation_imports_the_invoice_as_issued(
+        real_client, real_engine, monkeypatch, platform, record):
+    """With no obligation the synchronized invoice arrives open, as before, and nothing waits."""
+    async with maker(real_engine)() as s:
+        auth = await zz_company(real_client, s, "zzPH")
+    result = await _sync_orders(monkeypatch, auth, platform, [record])
+    [invoice] = await _docs(real_engine, auth)
+    assert invoice["status"] == "open" and result.errors is None and not result.attention, (invoice, result)
+
+
+STATUTORY_FIELDS = {"legal_facts": {"operation": "op_forged", "posting_refused": True},
+                    "statutory_issue": {"ref_id": "FORGED-1"}, "void_numbers": ["FORGED-1"],
+                    "statutory_message": "forged"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", sorted(STATUTORY_FIELDS))
+async def test_statutory_facts_are_written_by_the_app_only(real_client, real_engine, field):
+    """What the tax authority's record of a document holds is written at issue and by the
+    authority's answers, never taken from a request: an import, a batch import, a create and an
+    edit that send one of those fields are refused by name and store nothing."""
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    sent = {field: STATUTORY_FIELDS[field]}
+
+    def record() -> dict:
+        return {"entity_id": f"doc:{uuid.uuid4().hex[:8]}", "event_type": "doc.created", "source": "import",
+                "idempotency_key": uuid.uuid4().hex,
+                "data": {"doc_type": "invoice", "status": "draft", "currency": "USD", "line_items": [line(100.0)],
+                         **sent}}
+
+    def refused(r) -> bool:
+        return r.status_code == 422 and "documents.err_server_only_fields" in r.text and field in r.text
+
+    assert refused(await post(real_client, auth, "/docs/import", record())), field
+    assert refused(await post(real_client, auth, "/docs/import/batch", {"records": [record()]})), field
+    assert refused(await post(real_client, auth, "/docs", {
+        "doc_type": "invoice", "issue_date": "2026-09-10", "line_items": [line(100.0)], **sent})), field
+    assert await _docs(real_engine, auth) == []
+    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    r = await real_client.patch(f"/docs/{doc_id}", headers=auth["headers"],
+                                json={"fields_changed": {field: {"old": None, "new": sent[field]}}})
+    assert refused(r), r.text
+    assert field not in await get(real_client, auth, doc_id)
+
+
+def _assistant_tool(monkeypatch, app, method: str, path: str) -> dict:
+    """The assistant's tool for one documents route, compiled as for a company that uses the
+    documents module."""
+    from celerp.ai import tools
+
+    loaded = tools.loaded_modules()
+    monkeypatch.setattr(tools, "loaded_modules", lambda: [
+        m | {"api_routes": "celerp_docs.routes", "first_party": True} if m.get("name") == "celerp-docs" else m
+        for m in loaded])
+    [tool] = [c for c in tools.compile_agent_capabilities(app, {}, "owner").values()
+              if (c["method"], c["path"]) == (method, path)]
+    return tool
+
+
+@pytest.mark.asyncio
+async def test_the_assistant_issues_through_the_same_door_as_the_screen(real_client, real_engine, monkeypatch):
+    """The assistant's Issue tool takes what the document screen takes: nothing for a draft
+    written in Celerp, and for an invoice issued before it was imported the same two answers,
+    without which it is refused as the screen's Issue is."""
+    from celerp.ai import tools
+
+    app = real_client._transport.app
+    tool = _assistant_tool(monkeypatch, app, "POST", "/docs/{entity_id}/finalize")
+    assert tool["required_permissions"] == ("finalize_documents",) and tool["requires_confirmation"]
+    answers = tool["tool"]["function"]["parameters"]["properties"]["body"]["properties"]
+    assert '"reported", "report"' in json.dumps(answers["provenance"]) and "authority_reference" in answers, answers
+
+    auth = await _governed_company(real_client, real_engine)
+    loc = await first_location(real_client, auth)
+    bearer = auth["headers"]["Authorization"]
+
+    held = f"doc:{uuid.uuid4().hex[:8]}"
+    r = await _import_single(real_client, auth, held, IMPORTED_INVOICE | {"from_location_id": loc})
+    assert r.status_code in (200, 201), r.text
+    refused = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": held}}, "call-1")
+    assert not refused["ok"] and "compliance.issue_issued_before_import" in str(refused), refused
+    assert await _operations(real_engine, auth) == 0
+    done = await tools.execute_agent_capability(app, bearer, tool, {
+        "path": {"entity_id": held}, "body": {"provenance": "reported", "authority_reference": "AUTH-77"}}, "call-2")
+    assert done["ok"], done
+    final = await get(real_client, auth, held)
+    assert (final["status"] != "draft", final["ref_id"], final["legal_facts"]["reported_in"],
+            final["legal_facts"]["authority"]) == (True, "IMP-9001", "import", {"reference": "AUTH-77"}), final
+    assert await _operations(real_engine, auth) == 0
+
+    plain = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    issued = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": plain}}, "call-3")
+    assert issued["ok"] and await _operations(real_engine, auth) == 1, issued

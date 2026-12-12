@@ -572,7 +572,7 @@ def reconcile_ui():
     with patch("ui.api_client.get_company", AsyncMock(return_value={
                 "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner",
             })), \
-         patch("ui.api_client.set_woocommerce_order_reconciled", setter):
+         patch("ui.api_client.set_order_reconciled", setter):
         yield AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui"), \
             {"celerp_token": make_test_token(role="owner")}, setter
 
@@ -585,7 +585,7 @@ async def test_mark_reconciled_route_sends_the_reviewed_signature(reconcile_ui):
         r = await client.post("/settings/connectors/woocommerce/attention/7/reconciled",
                               data={"signature": "sig-7"})
     assert r.status_code == 200
-    setter.assert_awaited_once_with(cookies["celerp_token"], "7", "sig-7")
+    setter.assert_awaited_once_with(cookies["celerp_token"], "woocommerce", "7", "sig-7")
     assert 'id="connector-attention-woocommerce-7"' in r.text
     assert 'hx-delete="/settings/connectors/woocommerce/attention/7/reconciled"' in r.text
 
@@ -601,7 +601,7 @@ async def test_undo_reconciled_route_withdraws_the_mark(reconcile_ui):
         client.cookies.update(cookies)
         r = await client.delete("/settings/connectors/woocommerce/attention/7/reconciled")
     assert r.status_code == 200
-    setter.assert_awaited_once_with(cookies["celerp_token"], "7", None)
+    setter.assert_awaited_once_with(cookies["celerp_token"], "woocommerce", "7", None)
     assert 'hx-post="/settings/connectors/woocommerce/attention/7/reconciled"' in r.text
 
 
@@ -698,15 +698,15 @@ async def test_attention_read_failure_shows_no_list():
 
 
 @pytest.mark.asyncio
-async def test_mark_reconciled_route_is_woocommerce_only(reconcile_ui):
+async def test_mark_reconciled_route_serves_every_platform(reconcile_ui):
     client, cookies, setter = reconcile_ui
     async with client:
         client.cookies.update(cookies)
         r = await client.post("/settings/connectors/shopify/attention/7/reconciled",
                               data={"signature": "sig-7"})
     assert r.status_code == 200
-    assert "flash--warning" in r.text
-    setter.assert_not_awaited()
+    assert 'hx-delete="/settings/connectors/shopify/attention/7/reconciled"' in r.text, r.text
+    setter.assert_awaited_once_with(cookies["celerp_token"], "shopify", "7", "sig-7")
 
 
 @pytest.mark.asyncio
