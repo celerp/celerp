@@ -10,8 +10,8 @@ import uuid
 
 import pytest
 
-from tax_money_support import (code, codes, company, doc, finalized, get, line, ok, pay, post, role_funds, roles,
-                               unbalanced_entries)
+from tax_money_support import (account_balances, code, codes, company, doc, finalized, get, line, ok, pay, post,
+                               role_funds, roles, unbalanced_entries)
 
 pytestmark = pytest.mark.asyncio
 
@@ -270,6 +270,34 @@ async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, ses
     assert await split(auth, "purchase") == (210.0, 0.0)
     auth, _ = await credited("purchase", [True])
     assert await split(auth, "purchase") == (0.0, 0.0)
+
+
+async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session):
+    """With two cash-basis rates on one invoice, each posting to its own account, a credit note on
+    the line of one rate moves that rate's tax only: crediting the 10% line of 1000 at 21% and 1000
+    at 10% (2310, unpaid) recognizes nothing on either account, and paying the 1210 still owed
+    recognizes the 210 on the 21% account alone. The tax return of the month places each rate's tax
+    in its own box the same way."""
+    auth, caja = await _cash_company(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output tax reduced",
+                                                          "account_type": "liability", "parent_code": "2100"}))
+    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True,
+                                                   output_account="2121")], "sales"))["IVA reducido caja"]["id"]
+    inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(1000.0, caja), line(1000.0, red)]))
+    assert inv["total"] == 2310.0
+    note = await finalized(client, auth, await doc(client, auth, "credit_note", [line(1000.0, red)]))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex}))
+
+    async def accounts(*codes_: str):
+        books = await account_balances(session, auth)
+        assert await unbalanced_entries(session, auth) == []
+        return pytest.approx(tuple(books.get(c, 0) for c in codes_), abs=0.005)
+
+    assert await accounts("2125", "2120", "2121") == (-210.0, 0.0, 0.0)
+    ok(await pay(client, auth, inv["id"], 1210.0))
+    assert await accounts("2125", "2120", "2121") == (0.0, -210.0, 0.0)
 
 
 async def test_cash_basis_supplier_return_settles_the_tax_of_the_goods_sent_back(client, session):

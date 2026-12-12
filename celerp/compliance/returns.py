@@ -284,7 +284,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
             in_flight.append(str(doc["legal_facts"].get("number") or doc.get("ref_id") or doc_id))
         if not issued and record is None:
             continue
-        accrual, share = Decimal(0), Decimal(0)
+        accrual, share = Decimal(0), {}
         if issued:
             # Placed on its tax day; a document voided out of a locked period also comes off on the
             # day its reversal posts (reversed_on), as its entries do.
@@ -298,7 +298,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for group, mine in zip(out, rows):
             group.extend(mine)
         if any(left.values()):
-            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), Decimal(1)), left, record,
+            whole = {tax.get("account"): Decimal(1) for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for tax in taxes}
+            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), whole), left, record,
                          marks, out)
         if doc_side(doc.get("doc_type")) == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
@@ -421,10 +422,10 @@ def _doc_currency(doc: dict, cur: str) -> str:
 
 
 def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
-          share: Decimal) -> tuple[list[dict], list[dict], list[dict]]:
+          share: dict[str | None, Decimal]) -> tuple[list[dict], list[dict], list[dict]]:
     """One document's return rows in its own currency, as (placed, unclassified, excluded): each
     tax at ``accrual`` (the weight of its tax day in the period, a credit or debit note signed
-    negative), a cash-basis tax at ``share`` (the share of it due in the period); a tax with no
+    negative), a cash-basis tax at its account's ``share`` (the share of it due in the period); a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), Decimal(-1) if doc.get("doc_type") in _NEGATIVE else Decimal(1)
@@ -447,7 +448,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 if not (mark and mark["kind"] == "classify"):
                     continue
                 tags, marked = mark["report_tags"], {"classified": True}
-            factor = share if tax.get("cash_basis") else accrual
+            factor = share.get(tax.get("account"), Decimal(0)) if tax.get("cash_basis") else accrual
             if not factor:
                 continue
             base = source_base if tax.get("base") is None else to_decimal(tax["base"])

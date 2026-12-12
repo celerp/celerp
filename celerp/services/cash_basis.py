@@ -45,30 +45,41 @@ def _roles(state: dict) -> tuple[R, R]:
     return _ROLES[doc_side(state.get("doc_type"))]
 
 
-Funds = dict[str | None, Decimal]
+# By fund (None: no fund), then by the account the tax is due on.
+Cells = dict[str | None, dict[str, Decimal]]
 
 
-async def _pending(session, company_id, doc_id: str, pending: R) -> tuple[Funds, Funds, bool]:
-    """From the document's posted entries: what its pending tax role holds now and what its
-    issue put there (moves left out), each as a debit balance by fund (None: no fund), and
-    whether a cut-off entry posted."""
+async def _pending(session, company_id, doc_id: str, state: dict, currency: str) -> tuple[Cells, Cells, bool]:
+    """From the document's posted entries, by fund and by the account its tax is due on: what its
+    pending tax role holds now and what its issue put there (moves left out), each as a debit
+    balance, and whether a cut-off entry posted. What the issue put there is shared over the
+    accounts by the tax its codes charge on each (_accounts); every move names the accounts it
+    took the tax to, so an account holds what the issue put there less what moves took to it."""
     from celerp.services.auto_je import _doc_auto_jes, _doc_je_prefix
     settings = await current_settings(session, company_id)
+    pending = _roles(state)[0].value
     prefix = _doc_je_prefix(doc_id)
-    now: Funds = {}
-    issued: Funds = {}
+    issued: dict[str | None, Decimal] = {}
+    moved: Cells = {}
     cut = False
     for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
         family = row.entity_id[len(prefix):].split(":")[0]
         cut = cut or family == CUTOFF
         for e in row.state.get("entries") or []:
-            if pending.value in line_roles(settings, e):
-                net = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
-                fund = e.get("fund_id") or None
-                now[fund] = money_total((now.get(fund, Decimal(0)), net))
+            net = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+            fund = e.get("fund_id") or None
+            if pending in line_roles(settings, e):
                 if family not in (MOVE, CUTOFF):
                     issued[fund] = money_total((issued.get(fund, Decimal(0)), net))
-    return now, issued, cut
+            elif family in (MOVE, CUTOFF):
+                cells = moved.setdefault(fund, {})
+                cells[e["account"]] = money_total((cells.get(e["account"], Decimal(0)), net))
+    weights = (await _accounts(session, company_id, state))[2]
+    put = {fund: _spread(amount, weights, currency) for fund, amount in issued.items()}
+    now = {fund: {account: money_net(put.get(fund, {}).get(account, 0), moved.get(fund, {}).get(account, 0))
+                  for account in {*put.get(fund, {}), *moved.get(fund, {})}}
+           for fund in {*put, *moved}}
+    return now, put, cut
 
 
 def _targets(state: dict) -> dict[str | None, Decimal]:
@@ -82,29 +93,55 @@ def _targets(state: dict) -> dict[str | None, Decimal]:
     return out
 
 
-async def _move_lines(session, company_id, state: dict, amounts: Funds, currency: str) -> list[dict]:
-    """Lines taking each fund's amount in ``amounts`` (a debit balance) off the document's
-    pending tax role onto where the tax is due (_targets), in proportion, every line in that fund."""
+async def _accounts(session, company_id, state: dict) -> tuple[str, str, dict[str, Decimal]]:
+    """A document's pending tax account, its side's tax account, and the tax its cash-basis codes
+    charge by the account it is due on (_targets; a code naming no account is due on the side's)."""
+    pending, due = _roles(state)
+    acc = await resolve_many(session, company_id, [pending, due])
+    out: dict[str, Decimal] = {}
+    for key, amount in _targets(state).items():
+        out[_account_of(key, acc[due])] = money_total((out.get(_account_of(key, acc[due]), Decimal(0)), amount))
+    return acc[pending], acc[due], out
+
+
+def _account_of(key: str | None, due: str) -> str:
+    return due if key is None else key
+
+
+def _spread(amount: Decimal, weights: dict[str, Decimal], currency: str) -> dict[str, Decimal]:
+    """``amount`` shared over the accounts of ``weights`` in proportion, each part signed like it."""
+    return {account: _signed(part, amount)
+            for account, part in zip(weights, allocate_pro_rata(abs(amount), list(weights.values()), currency))}
+
+
+def _nonzero(cells: Cells, currency: str) -> Cells:
+    kept = {fund: {a: v for a, v in by.items() if round_money(v, currency)} for fund, by in cells.items()}
+    return {fund: by for fund, by in kept.items() if by}
+
+
+async def _move_lines(session, company_id, state: dict, amounts: Cells, currency: str) -> list[dict]:
+    """Lines taking each amount in ``amounts`` (a debit balance, by fund and account) off the
+    document's pending tax role onto the account it is due on, every line in its fund."""
     from celerp.services.auto_je import _line
     pending, due = _roles(state)
     acc = await resolve_many(session, company_id, [pending, due])
-    targets = _targets(state)
 
     def side(value: Decimal, is_debit: bool) -> dict:
-        return {"debit": to_stored_float(value), "credit": 0.0} if is_debit else \
-            {"debit": 0.0, "credit": to_stored_float(value)}
+        return {"debit": to_stored_float(abs(value)), "credit": 0.0} if is_debit else \
+            {"debit": 0.0, "credit": to_stored_float(abs(value))}
     lines = []
-    for fund, amount in amounts.items():
-        debit = amount < 0
+    for fund, cells in amounts.items():
         tag = {"fund_id": fund} if fund else {}
-        lines.append({**_line(acc[pending], pending, **side(abs(amount), debit)), **tag})
-        for account, share in zip(targets, allocate_pro_rata(abs(amount), list(targets.values()), currency)):
-            lines.append({**(_line(acc[due], due, **side(share, not debit)) if account in (None, acc[due])
-                             else {"account": account, **side(share, not debit)}), **tag})
+        total = money_total(cells.values())
+        if total:
+            lines.append({**_line(acc[pending], pending, **side(total, total < 0)), **tag})
+        for account, amount in cells.items():
+            lines.append({**(_line(acc[due], due, **side(amount, amount > 0)) if account == acc[due]
+                             else {"account": account, **side(amount, amount > 0)}), **tag})
     return lines
 
 
-async def _post(session, company_id, user_id, doc_id: str, state: dict, family: str, amounts: Funds,
+async def _post(session, company_id, user_id, doc_id: str, state: dict, family: str, amounts: Cells,
                 day: str | None, idem: str = "", binding: str | None = None) -> str:
     from celerp.services.auto_je import (_doc_auto_jes, _doc_je_prefix, _emit_auto_posted_je, _recognition_root,
                                         company_currency)
@@ -127,27 +164,32 @@ def _signed(amount: Decimal, like: Decimal) -> Decimal:
     return -amount if like < 0 else amount
 
 
-async def _left(session, company_id, doc_id: str, state: dict, issued: Funds, currency: str) -> tuple[Funds, Decimal]:
+async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, currency: str) -> tuple[Cells, Decimal]:
     """What of a document's issue pending tax and of what it is due the credit notes crediting
-    it (credit_applications) left: each note takes off its own issue pending tax, fund by fund,
-    in the share of the note that credits the document, and what it credits off the due. A note
-    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax. Goods sent
+    it (credit_applications) left: each note takes off its own issue pending tax, fund by fund and
+    on the account its own codes make it due on, in the share of the note that credits the
+    document, and what it credits off the due. A note carrying no cash-basis tax takes none, so
+    crediting an untaxed line moves no tax, and one on a single rate takes that rate's. Goods sent
     back to the supplier already took their own tax off ``issued`` (their return's entry is the
     document's), so what their return took off what it owes (``returned_credit``) comes off the due."""
     from celerp_docs.routes import credit_applications
-    left, due = dict(issued), money_net(amount_due(state), state.get("returned_credit") or 0)
+    left = {fund: dict(cells) for fund, cells in issued.items()}
+    due = money_net(amount_due(state), state.get("returned_credit") or 0)
     for note_id, note, credits in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
-        _, theirs, _ = await _pending(session, company_id, note_id, _roles(note)[0])
+        _, theirs, _ = await _pending(session, company_id, note_id, note, currency)
         whole = amount_due(note)
-        for fund, tax in theirs.items():
-            share = booked_shares([Booked(abs(tax), whole)], [min(credits, whole)], currency)[0] if whole > 0 else abs(tax)
-            left[fund] = money_total((left.get(fund, Decimal(0)), _signed(share, tax)))
+        for fund, cells in theirs.items():
+            for account, tax in cells.items():
+                share = (booked_shares([Booked(abs(tax), whole)], [min(credits, whole)], currency)[0]
+                         if whole > 0 else abs(tax))
+                mine = left.setdefault(fund, {})
+                mine[account] = money_total((mine.get(account, Decimal(0)), _signed(share, tax)))
         due -= credits
     return left, due
 
 
 def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
-    """The part of a fund's pending tax ``left`` (a debit balance: negative on a sale) after the
+    """The part of an account's pending tax ``left`` (a debit balance: negative on a sale) after the
     credits that stays pending while ``owed`` of the ``due`` they left is outstanding."""
     if due <= 0:
         return Decimal(0)
@@ -156,7 +198,7 @@ def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
 
 async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
-    each fund is what the credit notes crediting it left of that fund's issue pending tax (_left)
+    each fund, for each account, is what the credit notes crediting it left of the issue pending tax (_left)
     times the share still outstanding of what they left due (none once its cut-off posted), dated
     ``day``. Reads the document after the allocation; a no-op when nothing moves."""
     from celerp.services.auto_je import company_currency, has_cash_basis_tax
@@ -166,37 +208,42 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
         state = row.state if row is not None and row.entity_type == "doc" else {}
         if state.get("status") in _SKIP or not has_cash_basis_tax(state):
             continue
-        now, issued, cut = await _pending(session, company_id, doc_id, _roles(state)[0])
+        now, issued, cut = await _pending(session, company_id, doc_id, state, currency)
         owed = outstanding_balance(state)
         left, due = await _left(session, company_id, doc_id, state, issued, currency)
-        moves = {fund: held - (Decimal(0) if cut or owed is None
-                               else _still_pending(left.get(fund, Decimal(0)), owed, due, currency))
-                 for fund, held in now.items()}
-        moves = {fund: amount for fund, amount in moves.items() if round_money(amount, currency)}
+        moves = _nonzero({fund: {account: held - (Decimal(0) if cut or owed is None else _still_pending(
+            left.get(fund, {}).get(account, Decimal(0)), owed, due, currency)) for account, held in cells.items()}
+            for fund, cells in now.items()}, currency)
         if moves:
             await _post(session, company_id, user_id, doc_id, state, MOVE, moves, day)
 
 
-async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict, days: tuple[str, str]) -> Decimal:
+async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict,
+                       days: tuple[str, str]) -> dict[str | None, Decimal]:
     """The share of a document's cash-basis tax that fell due from the first to the last ISO day
-    of ``days``: what its settle and cut-off entries dated then moved off the pending role, over
-    what its issue put there (a move undone by a later settle counts against its own day). Goods
-    sent back took their own tax off the pending role too, which is no part of the issue."""
-    from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
+    of ``days``, by the account its code names (a tax's ``account``; None: the side's tax account):
+    what its settle and cut-off entries dated then moved to that account, over what its issue put
+    on the pending role for it (_accounts; a move undone by a later settle counts against its own
+    day). Goods sent back took their own tax off the pending role too, which is no part of the issue."""
+    from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix, company_currency
     from celerp.services.ledger_rows import entry_rows
     pending = _roles(state)[0].value
     prefix = _doc_je_prefix(doc_id)
-    issued = moved = Decimal(0)
+    issued, moved = Decimal(0), {}
     for row in await _doc_auto_jes(session, company_id, doc_id):
         family = row.entity_id[len(prefix):].split(":")[0]
         for _, entry, day in entry_rows(row.entity_id, row.state):
-            net = money_total(money_net(e.get("debit") or 0, e.get("credit") or 0)
-                              for e in entry.get("entries") or [] if pending in line_roles(settings, e))
-            if family not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS):
-                issued = money_total((issued, net))
-            elif family in (MOVE, CUTOFF) and days[0] <= day <= days[1]:
-                moved = money_total((moved, net))
-    return moved / -issued if issued else Decimal(0)
+            for e in entry.get("entries") or []:
+                net = money_net(e.get("debit") or 0, e.get("credit") or 0)
+                if pending in line_roles(settings, e):
+                    if family not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS):
+                        issued = money_total((issued, net))
+                elif family in (MOVE, CUTOFF) and days[0] <= day <= days[1]:
+                    moved[e["account"]] = money_total((moved.get(e["account"], Decimal(0)), net))
+    _, due, weights = await _accounts(session, company_id, state)
+    put = _spread(issued, weights, await company_currency(session, company_id))
+    return {key: (moved.get(_account_of(key, due), Decimal(0)) / put[_account_of(key, due)]
+                  if put.get(_account_of(key, due)) else Decimal(0)) for key in _targets(state)}
 
 
 def _cutoff(settings: dict, issue_day: str) -> dt.date | None:
@@ -208,9 +255,10 @@ def _cutoff(settings: dict, issue_day: str) -> dt.date | None:
 
 
 async def _due(session, company_id) -> list[dict]:
-    from celerp.services.auto_je import has_cash_basis_tax
+    from celerp.services.auto_je import company_currency, has_cash_basis_tax
     settings = await current_settings(session, company_id)
     today = await company_today(session, company_id)
+    currency = await company_currency(session, company_id)
     out = []
     for row in (await session.execute(select(Projection).where(
             Projection.company_id == company_id, Projection.entity_type == "doc"))).scalars().all():
@@ -221,11 +269,11 @@ async def _due(session, company_id) -> list[dict]:
         if cutoff is None or cutoff > today:
             continue
         pending = _roles(state)[0]
-        now, _, cut = await _pending(session, company_id, row.entity_id, pending)
-        now = {fund: held for fund, held in now.items() if held}
+        now, _, cut = await _pending(session, company_id, row.entity_id, state, currency)
+        now = _nonzero(now, currency)
         if cut or not now:
             continue
-        total = money_total(now.values())
+        total = money_total(held for cells in now.values() for held in cells.values())
         shown = -total if pending == R.TAX_OUTPUT_PENDING else total
         out.append({"doc_id": row.entity_id, "doc_type": state.get("doc_type"),
                     "number": state.get("doc_number") or row.entity_id.removeprefix("doc:"),

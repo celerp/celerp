@@ -149,6 +149,20 @@ async def roles(session, auth) -> dict:
     return (await _books(session, auth))[0]
 
 
+async def account_balances(session, auth) -> dict:
+    """Debit minus credit of the company's posted journal entries, by account code."""
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalars().all()
+    out: dict = {}
+    for row in rows:
+        if row.state.get("status") == "posted":
+            for e in row.state.get("entries") or []:
+                out[e.get("account")] = round(out.get(e.get("account"), 0) + float(e.get("debit") or 0)
+                                              - float(e.get("credit") or 0), 6)
+    return out
+
+
 async def role_funds(session, auth, *names: str) -> dict:
     """Debit minus credit of the company's posted journal entries on the roles ``names``, by
     (role, fund); a line with no fund under None."""
