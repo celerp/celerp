@@ -2736,6 +2736,17 @@ class TestInventoryCategoryTabs:
             r = await ui_client.get("/settings/terms/0/name/edit")
         assert r.status_code == 200
         assert b"<input" in r.content
+        # Terms that cannot be read: the cell says why instead of opening an editor.
+        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=APIError(503, "Terms are unavailable."))):
+            r = await ui_client.get("/settings/terms/0/name/edit")
+        assert r.status_code == 200 and "cell-error" in r.text and "Terms are unavailable." in r.text
+        assert b"<input" not in r.content
+        # A saved term shows its display cell again, with the value read back.
+        saved = [{**_TERMS[0], "days": 45}]
+        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=[_TERMS, saved])), \
+                patch("ui.api_client.patch_payment_terms", new=AsyncMock(return_value=None)):
+            r = await ui_client.patch("/settings/terms/0/days", data={"value": "45"})
+        assert r.status_code == 200 and ">45</span>" in r.text and 'hx-get="/settings/terms/0/days/edit"' in r.text, r.text
 
     @pytest.mark.asyncio
     async def test_schema_field_edit(self, ui_client):

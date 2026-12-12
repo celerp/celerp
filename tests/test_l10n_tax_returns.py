@@ -406,7 +406,8 @@ async def test_return_filing_refused_while_a_zero_rated_sale_reaches_no_box(clie
     the tax accounts reconcile without it. When its code's report tag has no box of this return
     the sale is listed in no box with its way out and the filing is refused, while an exempt sale
     stands in its own box beside the taxed one, each base under its own classification. A sale
-    credited in full holds nothing, and a code that carries no report tag reports nothing."""
+    credited in part holds the rest of its base, one credited in full holds nothing, and a code
+    that carries no report tag reports nothing."""
     auth = await zz_company(client, session, "zzPH", "USD")
     listed = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
                                         code("Exempt", 0, "sales", "exempt", report_tags=["ph_exempt"]),
@@ -436,7 +437,11 @@ async def test_return_filing_refused_while_a_zero_rated_sale_reaches_no_box(clie
     assert r.json()["detail"]["params"]["refs"] == export["ref_id"]
     assert await _lock(client, auth) is None
 
-    await _issued(client, auth, "credit_note", [line(500.0, zero)], day(days=12), original_doc_id=export["id"])
+    # Credited in part, the sale is listed with the base it still holds; credited in full, with none.
+    await _issued(client, auth, "credit_note", [line(200.0, zero)], day(days=12), original_doc_id=export["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert [(row["ref_id"], row["base"], row["tax"]) for row in ret["unboxed"]] == [(export["ref_id"], 300.0, 0.0)]
+    await _issued(client, auth, "credit_note", [line(300.0, zero)], day(days=12), original_doc_id=export["id"])
     ret = await _prepare(client, auth, "2550Q", per)
     assert ret["unboxed"] == [] and ret["fileable"] is True
     assert (await _file(client, auth, "2550Q", per, ret["digest"])).status_code == 200
