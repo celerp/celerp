@@ -651,6 +651,49 @@ async def test_woocommerce_processing_order_reserves_across_lots(use_test_sessio
 
 
 @pytest.mark.asyncio
+async def test_a_woocommerce_line_over_several_lots_splits_its_total_by_quantity_to_the_cent(use_test_session):
+    """Each lot a WooCommerce line draws from takes its quantity's share of the line total, in
+    cents, and the shares add up to the line total exactly (10.00 over 1 + 2 pieces)."""
+    from datetime import datetime, timezone
+
+    from celerp.models.projections import Projection
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "WooLotSplit")
+    now = datetime.now(timezone.utc)
+    _, root_id = await upsert_external_product(
+        str(cid), platform="woocommerce", product_id="502", variation_id=None, sku="SPLIT-SKU",
+        name="Split Product", seed_quantity=False, link_fields={"manage_stock": True},
+    )
+    for suffix, qty in (("a", 1), ("b", 2)):
+        session.add(Projection(
+            company_id=cid, entity_id=f"item:split-lot-{suffix}", entity_type="item",
+            version=1, created_at=now, updated_at=now,
+            state={
+                "sku": "SPLIT-SKU", "name": "Split Product", "quantity": qty,
+                "status": "available", "sell_by": "piece", "lot": True,
+                "parent_item_id": root_id, "allow_splitting": True,
+            },
+        ))
+    await session.commit()
+
+    order = {
+        "id": 992, "number": "992", "status": "processing", "currency": "USD",
+        "total": "10.00", "total_tax": "0",
+        "line_items": [{
+            "product_id": 502, "variation_id": 0, "sku": "SPLIT-SKU", "name": "Split Product",
+            "quantity": 3, "total": "10.00", "total_tax": "0",
+        }],
+        "shipping_lines": [], "fee_lines": [],
+    }
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    doc = await session.get(Projection, {"company_id": cid, "entity_id": "doc:woocommerce:order:992"})
+    lines = sorted((li["quantity"], li["line_total"]) for li in doc.state["line_items"] if li.get("sku") == "SPLIT-SKU")
+    assert lines == [(1.0, 3.33), (2.0, 6.67)]
+
+
+@pytest.mark.asyncio
 async def test_woocommerce_same_sku_keeps_the_live_external_link(use_test_session):
     cid = await _seed_company(use_test_session, "WooIdentity")
     from celerp_inventory.services import upsert_external_product

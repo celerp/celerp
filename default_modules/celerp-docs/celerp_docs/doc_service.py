@@ -5,7 +5,9 @@ from datetime import date
 
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
-from celerp.services.money import CURRENCY, money_text, money_total, to_decimal, to_float
+from celerp.services.money import (
+    CURRENCY, allocate_pro_rata, money_text, money_total, to_decimal, to_float, to_stored_float,
+)
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 
@@ -980,25 +982,16 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             f"{available_qty:g} is sellable"
                         )
 
-                    remaining_total = line_total
-                    for index, (lot, take_qty, _is_full) in enumerate(draws):
-                        is_last = index == len(draws) - 1
-                        draw_total = (
-                            remaining_total
-                            if is_last
-                            else _amt(unit_price * float(take_qty), currency)
-                        )
-                        remaining_total = _amt(
-                            to_decimal(remaining_total) - to_decimal(draw_total),
-                            currency,
-                        )
+                    draw_totals = allocate_pro_rata(
+                        line_total, [take_qty for _, take_qty, _ in draws], currency)
+                    for (lot, take_qty, _is_full), draw_total in zip(draws, draw_totals, strict=True):
                         line_items.append({
                             "item_id": lot.get("entity_id") or lot.get("id"),
                             "sku": sku,
                             "name": line_name,
                             "quantity": float(take_qty),
                             "unit_price": unit_price,
-                            "line_total": draw_total,
+                            "line_total": to_stored_float(draw_total),
                             "sell_by": lot.get("sell_by") or anchor_state.get("sell_by"),
                         })
 

@@ -484,7 +484,6 @@
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_bill_lines": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py::_lot_costs": "initial inventory",
     "default_modules/celerp-docs/celerp_docs/doc_money.py::drawn_line_money": "initial inventory",
-    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce": "initial inventory",
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/calc/engine.py::_restated": "initial inventory",
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::value_waste": "initial inventory"
    }
