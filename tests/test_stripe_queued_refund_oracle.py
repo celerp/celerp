@@ -101,3 +101,43 @@ async def test_a_dispute_and_release_delivered_again_after_the_payment_moved_are
     assert [len(await _journal(co, f"doc:stripe:invoice:{i}", "dispute")) for i in ("in_a", "in_b")] == [1, 0]
     assert await ledger_count(co, "doc.payment.stripe_released") == 1
     await invariants(co, 600.0)
+
+
+@pytest.mark.parametrize("again", ["applied-none", "applied-in_a", "applied-in_b", "reversed-in_b"])
+@pytest.mark.parametrize("door", ["stripe", "person", "waiting"])
+async def test_a_refund_change_is_booked_once_whichever_door_booked_it_first(stripe_company, door, again):
+    """re_1 ($200 of pi_split, now $300 on in_a and $300 on in_b) is booked on in_a by Stripe's
+    delivery naming in_a, or by a person applying the kept refund to in_a, or is kept and still
+    waits. The relay then delivers the same change again, or its reversal, naming no invoice or
+    an invoice. A booked change is a quiet repeat and a reversal takes it back where it was booked,
+    never off or onto in_b; a kept refund nobody booked is booked on the invoice the delivery names.
+    A refund a person applied stays listed, applied, so the person can still undo it."""
+    from celerp.services.payments import receive_payment, receive_refund
+    from test_split_payment_import import _apply
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, refund) = _DELIVERIES["None"]
+    for p in (first, moved):
+        assert await receive_payment({**p["payload"], "company_id": co.cid}) is True
+    base = {**refund["payload"], "company_id": co.cid}
+    assert await receive_refund({**base, "stripe_invoice": "in_a" if door == "stripe" else None}) is True
+    if door == "person":
+        r = await _apply(co, "re_1", "doc:stripe:invoice:in_a")
+        assert r.status_code < 300, r.text
+    booked = (0.0, 0.0) if door == "waiting" else (200.0, 0.0)
+    assert (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))) == booked
+    transition, names = again.split("-")
+    assert await receive_refund({**base, "transition": transition,
+                                 "stripe_invoice": None if names == "none" else names}) is True
+    got = (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b")))
+    kept = [r["refund_id"] for r in (await _unmatched(co))["refunds"]]
+    if door == "waiting" and transition == "applied":
+        expected = {"none": (0.0, 0.0), "in_a": (200.0, 0.0), "in_b": (0.0, 200.0)}[names]
+        assert (got, kept) == (expected, ["re_1"] if names == "none" else []), f"{door}/{again}: {got} {kept}"
+    elif door == "waiting":
+        assert got == (0.0, 0.0), f"{door}/{again}: a reversal of a refund nobody booked booked something: {got}"
+    elif transition == "applied":
+        assert (got, kept) == ((200.0, 0.0), ["re_1"] if door == "person" else []), f"{door}/{again}: {got} {kept}"
+    else:
+        assert got == (0.0, 0.0), f"{door}/{again}: the reversal is not taken back where it was booked: {got}"
+    await invariants(co, 600.0)
