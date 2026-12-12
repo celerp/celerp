@@ -236,13 +236,14 @@ async def record_stripe_detach(session, company_id, row: Projection, allocation:
     """Take the share *allocation* of a split online payment off the document *row* (locked
     by the caller): Stripe detached it from this invoice, so the invoice owes it again and
     the books no longer hold it there (remove_doc_payment). Only payments._receive_split
-    calls it. False, with nothing changed, when the document holds no active payment of
-    that share or something has followed on it (payments.unfollowed_payments): the books
-    hold what followed, so the share stays."""
+    calls it, after taking the refunds and dispute steps on the share off it. False, with
+    nothing changed, when the document holds no active payment of that share or a refund
+    or dispute step still stands on it. An online fee of the payment does not hold it:
+    Stripe still holds the payment, so the fee stays posted where ``payments.receive_fees``
+    put it (a person deleting a payment is another rule, payments.unfollowed_payments)."""
     from celerp_docs.routes import remove_doc_payment
     payment = _online_payment(row.state, pay.receipt_of(allocation), allocation)
-    if payment is None or payment.get("index") not in await pay.unfollowed_payments(
-            session, company_id, row.entity_id, [payment]):
+    if payment is None or payment.get("refunded") or payment.get("disputes"):
         return False
     await remove_doc_payment(session, company_id, row.entity_id, row, payment,
                              actor_id=await _company_owner_id(session, company_id),
@@ -316,14 +317,17 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
                                occurred_at: datetime.datetime | None, context, allocation: str | None = None):
     """Apply a change Stripe reported to a refund of the online payment *reference* on
     the locked document *row*, to the payment entry holding its *allocation* (a share
-    of a split payment; the whole payment when None). Only ``payments.receive_refund``
-    and the drain of parked refunds call it; the caller commits.
+    of a split payment; the whole payment when None). Only ``payments.receive_refund``,
+    the drain of parked refunds and a Stripe move's take-back call it; the caller commits.
 
     "applied" gives the money back from the payment (``apply_payment_refund``) on
     *context*, the books the payment was recorded on, dated their business day at
     *occurred_at*. "reversed" undoes the refund applied in the same *cycle* with one
     entry on the same books; a refund Stripe puts through again is applied again in
-    its next cycle. The same change recorded again is a quiet None. A change that
+    its next cycle. "moved" takes the refund back the same way when Stripe moves the
+    share under it off the invoice (``payments._take_back_refunds``); booked again
+    after that, it lands under a ledger name of its own (``pay.stripe_refund_landing``).
+    The same change recorded again is a quiet None. A change that
     cannot be applied raises a 4xx and is kept for later: the payment is not on the
     invoice or is no longer linked to Stripe, the refund was never applied in that
     cycle, it gives back more than is left of the payment (never cut down to fit),
@@ -334,7 +338,8 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
     from celerp.events.engine import find_event_by_idempotency, stripe_receipt_references
     from celerp_docs.routes import PaymentBooks, apply_payment_refund, books_currency_still, reverse_payment_refund
     entity_id = row.entity_id
-    key = stripe_refund_key(refund_id, cycle, transition)
+    landed = await pay.stripe_refund_landing(session, company_id, refund_id, cycle)
+    key = stripe_refund_key(landed, cycle, transition)
     if await find_event_by_idempotency(session, company_id, key) is not None:
         return None
     account, timezone, base, rate = await _checked_books(session, company_id, context)
@@ -372,7 +377,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
             session, company_id, entity_id, row, payment, amount=amount, refund_date=day, books=books,
             data={"method": STRIPE, "reference": reference, "refund_id": refund_id},
             actor_id=actor, source=STRIPE, idempotency_key=key)
-    applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(refund_id, cycle, "applied"))
+    applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(landed, cycle, "applied"))
     if applied is None:
         raise HTTPException(status_code=409, detail=refusal(
             "pay.err_reversal_not_applied", "The refund being reversed was never applied."))

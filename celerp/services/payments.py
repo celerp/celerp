@@ -301,7 +301,8 @@ async def receive_payment(payload: dict) -> bool:
     or the invoice no longer exists, the invoice is already paid, it owes less than
     the charge, or it refuses it, as it does a delivery without usable books). True once recorded
     either way (Cloud is then told it arrived), False for a delivery that names no
-    payment, or no whole positive amount in a named currency (``_counted``). Raises when nothing could be recorded, so Cloud delivers it again.
+    payment, or no whole positive amount in a named currency (``_counted``), or for a split
+    payment whose invoice refuses to let a share Stripe moved go (_receive_split). Raises when nothing could be recorded, so Cloud delivers it again.
     Recording the same payment twice changes nothing.
 
     Every delivery tries the invoice again, even for a payment already among the
@@ -332,8 +333,7 @@ async def receive_payment(payload: dict) -> bool:
         parts = _split_parts(payload.get("shares"), amount_minor)
         if parts is None:
             return False
-        await _receive_split(payload, cid, reference, parts, amount_minor, currency, paid_at, managed)
-        return True
+        return await _receive_split(payload, cid, reference, parts, amount_minor, currency, paid_at, managed)
     async with _own_session() as session:
         home = await recorded_on(session, reference)
         if home is not None:
@@ -452,6 +452,25 @@ def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:
     the refund through: the key of the document's refund event and the source key of
     the journal entry it posts (``refund_postings`` reads them back)."""
     return f"stripe-refund:{refund_id}:{cycle}:{transition}"
+
+
+def _landed_refund_id(refund_id: str, landing: int) -> str:
+    """The refund id Stripe's refund *refund_id* is booked under on the *landing*-th payment
+    entry its delivery books it on: a Stripe move that takes the refund back off the share
+    under it (record_stripe_refund "moved") ends a landing, so each booking, take-back and
+    booking again of one refund cycle has a ledger name of its own."""
+    return f"{refund_id}:moved:{landing}" if landing else refund_id
+
+
+async def stripe_refund_landing(session, company_id, refund_id: str, cycle: int) -> str:
+    """The refund id (_landed_refund_id) a change Stripe's delivery makes to the refund
+    *refund_id* in *cycle* is booked under in *company_id* now: the first landing no Stripe
+    move has taken back."""
+    from celerp.events.engine import find_event_by_idempotency
+    for landing in itertools.count():
+        landed = _landed_refund_id(refund_id, landing)
+        if await find_event_by_idempotency(session, company_id, stripe_refund_key(landed, cycle, "moved")) is None:
+            return landed
 
 
 def allocation_of(payment: dict) -> str | None:
@@ -597,8 +616,7 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
     Every delivery of a payment allocates here, so what is posted plus what is unmatched
     equals the amount received at every step: a share already posted is never posted
     again; a share Stripe detached from its invoice or changed is taken off it and
-    allocated anew (_receive_split), and one something followed on (unfollowed_payments)
-    stays at what it posted with the difference unmatched for a person to record; a part
+    allocated anew (_receive_split), with what followed on it; a part
     whose invoice does not exist is kept, never only acknowledged; a part the allocation
     no longer names is taken off. More already held than received raises
     ReceiptUnconserved."""
@@ -646,7 +664,7 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
 
 
 async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, parts: list[tuple[str, int]],
-                         amount_minor: int, currency: str, paid_at: datetime | None, managed: bool) -> None:
+                         amount_minor: int, currency: str, paid_at: datetime | None, managed: bool) -> bool:
     """Record a payment Stripe split over several invoices (and the customer's balance):
     each share on the imported invoice it pays, under the payment's reference, once per
     share (``record_stripe_payment`` with the share's key as its allocation), with the
@@ -660,8 +678,13 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     once that invoice is adopted. A share a person recorded on an invoice stays there. A
     share posted on an invoice that Stripe's allocation no longer gives that amount (Stripe
     detached it, or attached it again for another amount) is taken off the invoice, which
-    owes it again (record_stripe_detach), and allocated anew; one something followed on
-    stays posted and the difference is kept unmatched.
+    owes it again (record_stripe_detach), and allocated anew, whatever followed on it: the
+    refunds on it go back to the kept refunds first (_take_back_refunds), each applied
+    again where the new allocation still takes it (_follow_taken_back), so the books end
+    where they end had the move arrived first. An invoice that refuses to let the share go
+    for a reason a person can clear (a period lock over the day) keeps the allocation as it
+    was, the company is told (_notify_share_not_moved), and False sends the delivery round
+    again; True otherwise.
 
     Locks follow every payment writer's order (company, unmatched payments, kept refunds,
     documents), so the unmatched rows are written before any document is locked: a share
@@ -670,10 +693,9 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_projections
     from celerp_docs.doc_service import stripe_invoice_doc
-    from celerp_docs.routes_payments import record_stripe_detach, record_stripe_payment
+    from celerp_docs.routes_payments import _doc_ref, record_stripe_detach, record_stripe_payment
     former = str(payload["company_id"])
     refused: set[str] = set()
-    stuck: set[str] = set()
     while True:
         async with _own_session() as session:
             live = bool(cid) and await _lock_company_of(session, cid)
@@ -683,7 +705,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                                 home=None, posting=[], kept=[], rest=(reference, None))
                 await conserve_receipt(session, None, reference, amount_minor)
                 await session.commit()
-                return
+                return True
             moved = {k for k, r in rows.items() if r.recorded_company is not None}
             docs = {i: stripe_invoice_doc(i) for i, _ in parts}
             imported = {i for i, d in docs.items()
@@ -691,7 +713,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             open_parts = [(i, a) for i, a in parts if _share_key(reference, i) not in moved]
             todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
             kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
-            leaving = await _detached_shares(session, cid, reference, dict(parts), moved | stuck)
+            leaving = await _detached_shares(session, cid, reference, dict(parts), moved)
             allowed, written = await _allocate(
                 session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
                 posting=[(_share_key(reference, i), a, docs[i]) for i, a in todo], kept=kept,
@@ -700,23 +722,25 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             for key, amount, document in written:
                 await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
+            taken = {key: await _refunds_on_share(session, cid, await session.get(Projection, (cid, doc_id)), key)
+                     for key, doc_id in sorted(leaving.items())}
             docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
+            names = {d: _doc_ref(docrows[d].state) or d for d in set(leaving.values())}
             for key, doc_id in sorted(leaving.items()):
-                # Taken off whole or not at all: a share something followed on stays posted,
-                # and the next attempt allocates around it.
+                # What followed on the share goes first, as it would had the move arrived first.
                 try:
+                    await _take_back_refunds(session, cid, docrows[doc_id], key, taken[key])
                     detached = await record_stripe_detach(session, cid, docrows[doc_id], key)
-                except HTTPException as exc:
-                    if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+                except (HTTPException, UnmatchedRefused) as exc:
+                    if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):
                         raise
-                    log.error("Invoice %s refused taking off share %s Stripe detached: %s", doc_id, key, exc.detail)
-                    detached = False
+                    log.error("Invoice %s refused taking off share %s Stripe moved: %s", doc_id, key, exc)
+                    await session.rollback()
+                    await _notify_share_not_moved(session, cid, doc_id, names[doc_id], reference, exc)
+                    await session.commit()
+                    return False
                 if not detached:
-                    stuck.add(key)
-                    break
-            if stuck & leaving.keys():
-                await session.rollback()
-                continue
+                    raise RuntimeError(f"Invoice {doc_id} still holds what followed on share {key}")
             for invoice_id, share in todo:
                 doc_id = docs[invoice_id]
                 try:
@@ -740,10 +764,36 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 else:
                     await _apply_parked_refunds(session, cid, doc_id, key)
             else:
+                for key, refunds in sorted(taken.items()):
+                    await _follow_taken_back(session, cid, leaving[key], reference, refunds, names[leaving[key]])
                 await conserve_receipt(session, cid, reference, amount_minor)
                 await session.commit()
-                return
+                return True
             await session.rollback()
+
+
+async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document: str, reference: str,
+                                  exc: Exception) -> None:
+    """Tell the company once that Stripe moved part of the online payment *reference* off
+    the invoice *document*, which refused to let it go (*exc*, the invoice's own refusal: a
+    period lock over the day), so the payment is held as it was until the move is
+    delivered again once that is cleared."""
+    from fastapi import HTTPException
+    from celerp.notifications import service as notification_service
+    detail = exc.detail if isinstance(exc, HTTPException) else (
+        exc.detail or {"message_key": f"pay.unmatched_refused_{exc.reason}", "params": {}})
+    if isinstance(detail, dict) and detail.get("message_key"):
+        key, reason_params = detail["message_key"], detail.get("params") or {}
+        message = detail.get("message") or t(key, "en", **reason_params)
+        keyed = {"message": message, "message_key": key, "params": reason_params}
+    else:
+        message = keyed = str(detail)
+    params = {"reference": reference, "document": document, "reason": message}
+    await notification_service.notify_once(
+        session, cid, "accounting", t("notice.payment_share_not_moved.title", "en", **params),
+        t("notice.payment_share_not_moved.body", "en", **params), action_url=f"/docs/{doc_id}",
+        i18n={"title": "notice.payment_share_not_moved.title", "body": "notice.payment_share_not_moved.body",
+              "params": {**params, "reason": keyed}})
 
 
 async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: str, amount: str) -> None:
@@ -1241,7 +1291,7 @@ async def _lock_kept_refunds(session, key: str) -> None:
     (receipt_of), after its unmatched payment and before any document
     (_lock_company_of): an apply deletes the refunds it applies while it holds their
     document."""
-    await session.execute(select(UnmatchedRefund.refund_id).where(
+    await session.execute(select(UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).where(
         UnmatchedRefund.reference == receipt_of(key)).order_by(
         UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
 
@@ -1364,6 +1414,108 @@ async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
             "refund_id": p.refund_id, "cycle": p.cycle, "transition": p.transition, "reference": p.reference,
             "amount_minor": p.amount_minor, "currency": p.currency, "occurred_at": p.occurred_at,
             "context": p.context}, key, recorded=recorded)
+
+
+@dataclass(frozen=True)
+class _TakenBack:
+    """A refund standing on a share Stripe's move takes off its invoice (_refunds_on_share):
+    applied by a person (*person*), or booked by Stripe's delivery, with what it gave back."""
+    refund_id: str
+    cycle: int
+    person: bool
+    amount_minor: int = 0
+
+
+async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_TakenBack]:
+    """The refunds standing on the share *key* of a split payment on the invoice *row*, which
+    Stripe's move is about to take off it (_receive_split), read under the payment's kept
+    refunds lock and before its documents are locked, every payment writer's order. Each one
+    Stripe's delivery booked is kept here and now under the invoice it was booked on, as one
+    that arrived after the move is kept (receive_refund), on the business day it was booked
+    (at noon there): a share Stripe puts back on that invoice takes it again
+    (_apply_parked_refunds), and a later delivery of it is followed there. _take_back_refunds
+    then takes each off the invoice."""
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.models.ledger import LedgerEntry
+    from sqlalchemy.dialects.postgresql import insert
+    from celerp.services.business_time import business_timezone
+    from celerp_docs.routes_payments import recorded_payment_books
+    reference = receipt_of(key)
+    payment = next((p for p in (row.state or {}).get("payments", [])
+                    if allocation_of(p) == key and p.get("method") == STRIPE and p.get("status") == "active"), None)
+    if payment is None or not payment.get("refunded"):
+        return []
+    out = [_TakenBack(k.refund_id, k.cycle, True) for k in (await session.scalars(select(UnmatchedRefund).where(
+        UnmatchedRefund.reference == reference, UnmatchedRefund.applied_company == str(cid),
+        UnmatchedRefund.applied_document == row.entity_id, UnmatchedRefund.transition == "applied",
+        REFUND_OPEN).order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle))).all()]
+    currency = str(row.state.get("currency") or "USD").upper()
+    refund_ids = (await session.scalars(select(LedgerEntry.data["refund_id"].as_string()).distinct().where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id == row.entity_id,
+        LedgerEntry.event_type == "doc.payment.refunded",
+        LedgerEntry.idempotency_key.startswith("stripe-refund:", autoescape=True)))).all()
+    for refund_id in sorted(r for r in refund_ids if r):
+        failed = {(p.cycle, p.landing) for p in await refund_postings(session, cid, refund_id, "reversed")}
+        for posting in await refund_postings(session, cid, refund_id, "applied"):
+            if posting.application is not None or (posting.cycle, posting.landing) in failed:
+                continue
+            event = await find_event_by_idempotency(session, cid, posting.key)
+            data = (event.data or {}) if event is not None else {}
+            if event is None or event.entity_id != row.entity_id or data.get("payment_index") != payment["index"]:
+                continue
+            books = await recorded_payment_books(session, cid, row, reference, key)
+            amount_minor = to_stripe_amount(data["amount"], currency)
+            await session.execute(insert(UnmatchedRefund).values(
+                refund_id=refund_id, cycle=posting.cycle, transition="applied", reference=reference,
+                amount_minor=amount_minor, currency=currency, context=books,
+                occurred_at=datetime.combine(date.fromisoformat(data["refund_date"]), time(12),
+                                             tzinfo=business_timezone(books["timezone"])),
+                former_company=str(cid), document=row.entity_id).on_conflict_do_nothing())
+            out.append(_TakenBack(refund_id, posting.cycle, False, amount_minor))
+    return out
+
+
+async def _take_back_refunds(session, cid: uuid.UUID, row, key: str, refunds: list[_TakenBack]) -> None:
+    """Take the *refunds* standing on the share *key* (_refunds_on_share) off the locked
+    invoice *row* before Stripe's move takes the share off it, so no refund sits on more than
+    the share under it: one a person applied is undone (unapply_unmatched_refund) and waits
+    again; one Stripe's delivery booked is taken back under its own ledger name
+    (record_stripe_refund "moved") and waits kept."""
+    from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
+    reference = receipt_of(key)
+    currency = str(row.state.get("currency") or "USD").upper()
+    for refund in refunds:
+        if refund.person:
+            await unapply_unmatched_refund(session, cid, refund.refund_id, refund.cycle)
+            continue
+        await record_stripe_refund(
+            session, cid, row, refund_id=refund.refund_id, cycle=refund.cycle, transition="moved",
+            reference=reference, amount_minor=refund.amount_minor, currency=currency,
+            occurred_at=datetime.now(timezone.utc), context=await recorded_payment_books(session, cid, row, reference, key),
+            allocation=key)
+
+
+async def _follow_taken_back(session, cid: uuid.UUID, doc_id: str, reference: str, taken: list[_TakenBack],
+                             document: str) -> None:
+    """After Stripe's new allocation is posted (_receive_split): each refund a move took off the
+    invoice *doc_id* (_take_back_refunds) that a person had applied is applied there again
+    when the invoice still holds a share that takes it, as they chose that invoice; the rest
+    wait with the kept refunds, and the company is told of each (_notify_unmatched_refund)."""
+    for refund_id, cycle in sorted({(r.refund_id, r.cycle) for r in taken}):
+        kept = await session.scalar(select(UnmatchedRefund).where(
+            UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
+            UnmatchedRefund.transition == "applied", REFUND_OPEN))
+        if kept is None or kept.applied_document is not None:
+            continue
+        if kept.applications:
+            try:
+                async with session.begin_nested():
+                    await apply_unmatched_refund(session, cid, refund_id, cycle, doc_id)
+                continue
+            except UnmatchedRefused:
+                pass
+        await _notify_unmatched_refund(session, cid, {
+            "reference": reference, "amount_minor": kept.amount_minor, CURRENCY: kept.currency}, moved_off=document)
 
 
 @_on_invoices
@@ -1584,17 +1736,21 @@ async def _notify_kept_reversal(session, kept: UnmatchedRefund, refund: dict) ->
         i18n={"title": "notice.refund_reversal_kept.title", "body": "notice.refund_reversal_kept.body", "params": params})
 
 
-async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict) -> None:
+async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict, *, moved_off: str | None = None) -> None:
     """Tell the company once that a refund of a payment split over invoices names none of
-    them, so a person applies it to the invoice it gives money back on."""
+    them, or, *moved_off*, that Stripe moved the payment off the invoice it was booked on
+    (_follow_taken_back), so a person applies it to the invoice it gives money back on."""
     from celerp.services.posting_readiness import NOTICE_CATEGORY
     from celerp.notifications import service as notification_service
     params = {"reference": refund["reference"],
               "amount": dispute_amount(refund["amount_minor"], refund[CURRENCY])}
+    body = "notice.refund_unmatched.body"
+    if moved_off is not None:
+        params["document"], body = moved_off, "notice.refund_moved.body"
     await notification_service.notify_once(
         session, cid, NOTICE_CATEGORY, t("notice.refund_unmatched.title", "en", **params),
-        t("notice.refund_unmatched.body", "en", **params), action_url="/settings/payments",
-        i18n={"title": "notice.refund_unmatched.title", "body": "notice.refund_unmatched.body", "params": params})
+        t(body, "en", **params), action_url="/settings/payments",
+        i18n={"title": "notice.refund_unmatched.title", "body": body, "params": params})
 
 
 def _counted(value, most: int = BIGINTEGER_MAX) -> bool:
@@ -1865,13 +2021,15 @@ class RefundPosting:
     """One journal entry a change to a Stripe refund posted: its ledger name (*key*,
     stripe_refund_key), the entry, the cycle and its own transition, and for a person's
     application of a kept refund (_person_refund_id) the application and the part of the
-    payment it gave back from; None for both when Stripe's delivery posted it."""
+    payment it gave back from; None for both when Stripe's delivery posted it, with the
+    *landing* it posted on (_landed_refund_id)."""
     key: str
     entry_id: str
     cycle: int
     transition: str
     application: int | None
     allocation: str | None
+    landing: int = 0
 
 
 REFUND_EVENTS = ("doc.payment.refunded", "doc.payment.refund_reversed")
@@ -1896,7 +2054,8 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     """The journal entries of *company_id* that hold Stripe's refund *refund_id* now, for
     one of its provider transitions in any cycle: "applied", the money it gives back (what
     Stripe's delivery applied and each piece of a person's application still standing; an
-    application a person undid is gone with its undo); "reversed", what its failure took
+    application a person undid is gone with its undo, and a booking a Stripe move took back
+    with its take-back, which is in neither list); "reversed", what its failure took
     back (Stripe's reversal, and the undo of the person's application standing when the
     failure arrived, which the reversal's kept row names, _follow_kept_refund). Every
     reader of a refund's postings reads them here.
@@ -1919,16 +2078,21 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     for _id, source_key, entry_id in sorted(rows):
         *head, cycle, own = source_key[len(prefix):].rsplit(":", 2)
         application = allocation = None
-        if head:  # person:{application}:{allocation}
+        landing = 0
+        if head and head[0].startswith("moved:"):  # moved:{landing}
+            landing = int(head[0].removeprefix("moved:"))
+        elif head:  # person:{application}:{allocation}
             number, allocation = head[0].removeprefix("person:").split(":", 1)
             application = int(number)
-        postings.append(RefundPosting(source_key, entry_id, int(cycle), own, application, allocation))
+        postings.append(RefundPosting(source_key, entry_id, int(cycle), own, application, allocation, landing))
     failed = dict((await session.execute(select(UnmatchedRefund.cycle, UnmatchedRefund.applications).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.transition == "reversed"))).all())
     undone = {(p.cycle, p.application) for p in postings
               if p.application is not None and p.transition == "reversed" and failed.get(p.cycle) != p.application}
     if transition == "applied":
-        return [p for p in postings if p.transition == "applied" and (p.cycle, p.application) not in undone]
+        moved = {(p.cycle, p.landing) for p in postings if p.transition == "moved"}
+        return [p for p in postings if p.transition == "applied" and (p.cycle, p.application) not in undone
+                and (p.application is not None or (p.cycle, p.landing) not in moved)]
     return [p for p in postings if p.transition == "reversed" and (p.cycle, p.application) not in undone]
 
 
@@ -1937,23 +2101,33 @@ async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
     """Where the refund *refund_id* of the payment *reference* in *cycle* is booked, anywhere
     in the installation, by either door, for a delivery naming *document* ("" for none).
     Applied by Stripe's delivery: (company, document, allocation of the payment entry it gave
-    back from), read from the refund event under its ledger name (stripe_refund_key); its
+    back from), read from the refund event under the ledger name (stripe_refund_key) of the
+    landing no Stripe move took back (_landed_refund_id); its
     failure is taken back there, whatever a later delivery names. True when the unmatched
     refunds hold the cycle, so every delivery of it is followed against them
     (_follow_kept_refund): a person applied it, its cycle is closed, or Stripe's reversal of it
     is kept under another document than the one named. False when nothing booked it: not yet
     arrived, or kept and waiting."""
+    from celerp.events.engine import find_event_by_idempotency
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
-    entry = (await session.execute(select(LedgerEntry).where(
-        LedgerEntry.idempotency_key == stripe_refund_key(refund_id, cycle, "applied"),
-        LedgerEntry.event_type == "doc.payment.refunded").order_by(LedgerEntry.id))).scalars().first()
-    if entry is not None and (entry.data or {}).get("reference") == reference:
+    for landing in itertools.count():
+        # The landing a Stripe move has not taken back (_landed_refund_id); one taken back
+        # waits with the kept refunds under the invoice it was booked on.
+        landed = _landed_refund_id(refund_id, landing)
+        entry = (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.idempotency_key == stripe_refund_key(landed, cycle, "applied"),
+            LedgerEntry.event_type == "doc.payment.refunded").order_by(LedgerEntry.id))).scalars().first()
+        if entry is None or (entry.data or {}).get("reference") != reference:
+            break
+        if await find_event_by_idempotency(session, entry.company_id, stripe_refund_key(landed, cycle, "moved")):
+            continue
         row = await session.get(Projection, {"company_id": entry.company_id, "entity_id": entry.entity_id})
         index = (entry.data or {}).get("payment_index")
         payment = next((p for p in ((row.state or {}).get("payments") or []) if p.get("index") == index), None) if row else None
         if payment is not None:
             return entry.company_id, entry.entity_id, allocation_of(payment) or reference
+        break
     kept = (await session.scalars(select(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
         UnmatchedRefund.reference == reference))).all()
@@ -2136,7 +2310,7 @@ async def unfollowed_payments(session, company_id, entity_id: str, payments: lis
     Once anything has, the books hold what followed on the payment, so taking it off the
     document would leave that behind with no payment under it: Stripe gives the money
     back, never a deletion. The one reading of this, for a person deleting a payment they
-    recorded (returnable_payments) and for Stripe detaching a share (_receive_split)."""
+    recorded (returnable_payments)."""
     from celerp.models.ledger import LedgerEntry
     open_ = [p for p in payments if not p.get("refunded") and not p.get("disputes")]
     if not open_:
