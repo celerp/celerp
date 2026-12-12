@@ -507,7 +507,7 @@ async def _lock_receipt(session, receipt: str) -> dict:
     _allocate makes match the payment's current allocation."""
     return {r.reference: r for r in (await session.execute(select(
         UnmatchedPayment.reference, UnmatchedPayment.amount_minor, UnmatchedPayment.released_at,
-        UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document).where(
+        UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document, UnmatchedPayment.disputes).where(
             _parts_of(receipt))
         .order_by(UnmatchedPayment.reference).with_for_update())).all()}
 
@@ -707,6 +707,14 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 await session.commit()
                 return True
             moved = {k for k, r in rows.items() if r.recorded_company is not None}
+            # The disputes kept with a part held unmatched go on again where the allocation puts
+            # them now (_put_disputes), as each step would be recorded had it arrived now.
+            disputes: dict[str, tuple[str | None, str, list[tuple[str, dict]]]] = {
+                k: (None, k, sorted(r.disputes.items())) for k, r in rows.items()
+                if r.recorded_company is None and r.disputes}
+            if disputes:
+                await session.execute(update(UnmatchedPayment).where(
+                    UnmatchedPayment.reference.in_(disputes)).values(disputes=None))
             docs = {i: stripe_invoice_doc(i) for i, _ in parts}
             imported = {i for i, d in docs.items()
                         if (row := await session.get(Projection, (cid, d))) is not None and row.entity_type == "doc"}
@@ -730,12 +738,11 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             released = min(filter(None, [*(r.released_at for r in rows.values()), *(
                 _instant((_online_payment(docrows[d].state, reference, key) or {}).get("stripe_released_at"))
                 for key, d in leaving.items())]), default=None)
-            disputes: dict[str, list[tuple[str, dict]]] = {}
             for key, doc_id in sorted(leaving.items()):
                 # What followed on the share goes first, as it would had the move arrived first.
                 try:
                     await _take_back_refunds(session, cid, docrows[doc_id], key, taken[key])
-                    disputes[key] = await _take_off_disputes(session, cid, docrows[doc_id], key)
+                    disputes[key] = (doc_id, doc_id, await _take_off_disputes(session, cid, docrows[doc_id], key))
                     detached = await record_stripe_detach(session, cid, docrows[doc_id], key)
                 except (HTTPException, UnmatchedRefused) as exc:
                     if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):
@@ -770,13 +777,9 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 else:
                     await _apply_parked_refunds(session, cid, doc_id, key)
             else:
-                for key, moving in sorted(disputes.items()):
-                    if moving and not await _put_disputes(session, cid, leaving[key], key, parts, moving):
-                        await session.rollback()
-                        await _notify_share_not_moved(session, cid, leaving[key], names[leaving[key]], reference,
-                                                      UnmatchedRefused("dispute_unheld"))
-                        await session.commit()
-                        return False
+                for _key, (prefer, came_from, moving) in sorted(disputes.items()):
+                    if moving:
+                        await _put_disputes(session, cid, reference, prefer, came_from, parts, moving)
                 for key, refunds in sorted(taken.items()):
                     await _follow_taken_back(session, cid, leaving[key], reference, refunds, names[leaving[key]])
                 await conserve_receipt(session, cid, reference, amount_minor)
@@ -790,8 +793,9 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
 async def _move_dispute(session, cid: uuid.UUID, row, payment: dict, dispute_id: str, dispute: dict | None,
                         came_from: str | None) -> None:
     """Record that the card dispute *dispute_id* leaves (*dispute* None) or arrives on (*dispute*,
-    as recorded, from the invoice *came_from*) the payment entry *payment* of the locked
-    invoice *row*, going with the share Stripe moved."""
+    as recorded, from the invoice or the unmatched payment *came_from*) the payment entry
+    *payment* of the locked invoice *row*, going with the share Stripe moved or with the
+    unmatched payment a person recorded."""
     from celerp.events.engine import emit_event
     from celerp_docs.routes_payments import _company_owner_id
     await emit_event(
@@ -817,23 +821,34 @@ async def _take_off_disputes(session, cid: uuid.UUID, row, key: str) -> list[tup
     return moving
 
 
-async def _put_disputes(session, cid: uuid.UUID, doc_id: str, key: str,
-                        parts: list[tuple[str, int]], moving: list[tuple[str, dict]]) -> bool:
-    """Put the card disputes *moving* Stripe's move took off the share *key* of invoice
-    *doc_id* (_take_off_disputes) on the invoice that holds the payment for a dispute now
-    (_dispute_places: *doc_id* first while it still holds a share, then Stripe's allocation
-    order), so its later steps go on where the move-first order records them. False when no
-    invoice holds a share of it."""
+async def _put_disputes(session, cid: uuid.UUID, reference: str, prefer: str | None, came_from: str,
+                        parts: list[tuple[str, int]], moving: list[tuple[str, dict]]) -> None:
+    """Put the card disputes *moving* of the split payment *reference*, taken off the share
+    Stripe moved from the invoice *came_from* (_take_off_disputes) or off the unmatched
+    payment *came_from* that kept them, on the invoice that holds the payment for a dispute
+    now (_dispute_places: *prefer* first while it still holds a share, then Stripe's
+    allocation order), so its later steps go on where the move-first order records them.
+    When no invoice holds a share, the part of the payment kept unmatched keeps them, first
+    in Stripe's allocation order, then what Stripe left on the customer's balance: they go on
+    the invoice a person records it on (record_unmatched_payment), and each later step waits
+    until then, as a step that arrives while the payment is unmatched does (receive_dispute).
+    Their postings stay where they were made."""
     from celerp.services.company_lock import lock_projections
-    reference = receipt_of(key)
-    places = await _dispute_places(session, cid, doc_id, reference, parts)
+    places = await _dispute_places(session, cid, prefer, reference, parts)
     held = _first_holding(places, await lock_projections(session, cid, {d for d, _ in places}))
-    if held is None:
-        return False
-    _holder, row, payment = held
-    for dispute_id, dispute in moving:
-        await _move_dispute(session, cid, row, payment, dispute_id, dispute, doc_id)
-    return True
+    if held is not None:
+        _holder, row, payment = held
+        for dispute_id, dispute in moving:
+            await _move_dispute(session, cid, row, payment, dispute_id, dispute, came_from)
+        return
+    order = {_share_key(reference, i): n for n, (i, _) in enumerate(parts)}
+    kept = (await session.scalars(select(UnmatchedPayment).where(
+        _parts_of(reference), UnmatchedPayment.recorded_company.is_(None)).execution_options(
+        populate_existing=True))).all()
+    if not kept:
+        raise RuntimeError(f"No invoice or unmatched payment holds payment {reference} for its disputes")
+    home = min(kept, key=lambda r: (order.get(r.reference, len(order)), r.reference))
+    home.disputes = {**(home.disputes or {}), **{i: dict(d) for i, d in moving}}
 
 
 async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document: str, reference: str,
@@ -2006,7 +2021,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     (``return_unmatched``)."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
-    from celerp_docs.routes_payments import _awaited, payment_books, record_stripe_payment, unmatched_refusal
+    from celerp_docs.routes_payments import (_awaited, _online_payment, payment_books, record_stripe_payment,
+                                             unmatched_refusal)
     if not await _lock_company_of(session, company_id):
         raise UnmatchedRefused("gone")
     kept = await session.scalar(select(UnmatchedPayment).where(
@@ -2043,6 +2059,13 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         raise UnmatchedRefused(detail.get("reason") or _REFUSED_REASON if isinstance(detail, dict)
                                else _REFUSED_REASON, named_refusal(exc)) from None
     kept.recorded_company, kept.recorded_document = str(company_id), entity_id
+    if kept.disputes:
+        # The disputes it kept (_put_disputes) go on with it; their later steps go on here.
+        await session.refresh(row)
+        payment = _online_payment(row.state, receipt_of(reference), reference)
+        for dispute_id, dispute in sorted(kept.disputes.items()):
+            await _move_dispute(session, company_id, row, payment, dispute_id, dispute, reference)
+        kept.disputes = None
     await session.flush()
     origin = (kept.former_company, kept.document)
     if kept.released_at is None:

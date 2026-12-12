@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe đã chuyển khoản thanh toán thẻ {reference} khỏi hóa đơn {document}, nên khoản hoàn tiền {amount} ghi trên đó đã được thu hồi. Để áp dụng lại, mở Cài đặt > Thanh toán và chọn hóa đơn ở mục Áp dụng cho.",
   "notice.payment_share_not_moved.title": "Thanh toán thẻ {reference} vẫn nằm trên hóa đơn {document}",
   "notice.payment_share_not_moved.body": "Stripe đã chuyển một phần thanh toán thẻ {reference} khỏi hóa đơn {document}, nhưng hóa đơn không thể nhả phần đó: {reason} Thanh toán giữ nguyên chỗ cũ cho đến khi vấn đề được xử lý, và thay đổi của Stripe sẽ được áp dụng khi được gửi lại.",
-  "pay.unmatched_refused_dispute_unheld": "Thanh toán này có một tranh chấp thẻ, và sau thay đổi của Stripe không còn hóa đơn nào giữ thanh toán.",
   "notice.payment_dispute.title": "Tranh chấp thanh toán thẻ trên {document}",
   "notice.payment_dispute.body": "Khách hàng đã tranh chấp khoản thanh toán bằng thẻ {amount} trên {document} với ngân hàng. {status}",
   "notice.stripe_sync_parked.title": "Đồng bộ Stripe trong {company} đang tạm dừng",

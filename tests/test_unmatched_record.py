@@ -495,6 +495,16 @@ def test_the_list_hint_says_how_to_record_one_here():
         set_lang("en")
     assert "double-click its Document cell" in to_xml(_unmatched_payments(row))
 
+
+def test_the_list_shows_a_dispute_the_payment_keeps_before_a_person_records_it():
+    from fasthtml.common import to_xml
+    from ui.routes.settings_payments import _unmatched_payments
+    row = [{"reference": "pi_split:balance", "received_on": "2026-10-01", "amount": 600, "currency": "USD",
+            "disputes": {"dp_1": {"state": "funds_withdrawn", "outcome": None}}}]
+    html = to_xml(_unmatched_payments(row))
+    assert "Dispute: Stripe took the disputed amount from your balance." in html
+    assert "Dispute:" not in to_xml(_unmatched_payments([{**row[0], "disputes": {}}]))
+
 # ── Settings > Payments: the invoice cell ────────────────────────────────────
 
 INVOICES = {"items": [{"id": "doc:inv-1", "ref": "INV-0001", "contact_name": "Buyer",

@@ -579,7 +579,8 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
     else this one, which recording it from here books it on; none when that
     timezone is not usable. A payment Stripe never dated says so ("action":
     "set_paid_date"): a person sets the day it was paid before recording it, and a day
-    a person set is marked as theirs."""
+    a person set is marked as theirs. A payment keeps the card disputes recorded on a share
+    Stripe moved to it ("disputes", as a payment entry holds them) until a person records it."""
     payments, refunds = await pay.unmatched_payments(session), await pay.unmatched_refunds(session)
     names, applied, books_company = await _names_still_here(session, [*payments, *refunds])
     here = await session.get(Company, company_id)
@@ -595,7 +596,7 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
     return {"items": [{
         "reference": p.reference, "amount": figure_text(pay.stripe_amount(p.amount_minor, p.currency)),
         "currency": p.currency, **names(p), "received_on": day(p, p.received_at), "paid_on": day(p, p.paid_at),
-        "paid_on_set_by_person": p.paid_at_set_by is not None,
+        "paid_on_set_by_person": p.paid_at_set_by is not None, "disputes": p.disputes or {},
         "action": "set_paid_date" if p.paid_at is None else None,
     } for p in payments], "refunds": [{
         "refund_id": r.refund_id, "cycle": r.cycle, "transition": r.transition, "reference": r.reference,

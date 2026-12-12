@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe memindahkan pembayaran kartu {reference} dari faktur {document}, sehingga pengembalian dana {amount} yang dicatat di sana ditarik kembali. Untuk menerapkannya lagi, buka Pengaturan > Pembayaran dan pilih faktur di Diterapkan ke.",
   "notice.payment_share_not_moved.title": "Pembayaran kartu {reference} masih di faktur {document}",
   "notice.payment_share_not_moved.body": "Stripe memindahkan sebagian pembayaran kartu {reference} dari faktur {document}, tetapi faktur tidak dapat melepaskannya: {reason} Pembayaran tetap di tempatnya sampai hal ini diselesaikan, dan perubahan Stripe diterapkan saat dikirim lagi.",
-  "pay.unmatched_refused_dispute_unheld": "Ada sengketa kartu yang tercatat pada pembayaran ini, dan tidak ada faktur yang memegang pembayaran setelah perubahan Stripe.",
   "notice.payment_dispute.title": "Sengketa pembayaran kartu pada {document}",
   "notice.payment_dispute.body": "Pelanggan menyengketakan pembayaran kartu sebesar {amount} untuk {document} kepada banknya. {status}",
   "notice.stripe_sync_parked.title": "Sinkronisasi Stripe di {company} dijeda",

@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe ย้ายการชำระเงินด้วยบัตร {reference} ออกจากใบแจ้งหนี้ {document} จึงนำการคืนเงิน {amount} ที่บันทึกไว้ที่นั่นกลับคืน หากต้องการนำไปใช้อีกครั้ง ให้เปิด การตั้งค่า > การชำระเงิน แล้วเลือกใบแจ้งหนี้ใต้ ใช้กับ",
   "notice.payment_share_not_moved.title": "การชำระเงินด้วยบัตร {reference} ยังอยู่ในใบแจ้งหนี้ {document}",
   "notice.payment_share_not_moved.body": "Stripe ย้ายส่วนหนึ่งของการชำระเงินด้วยบัตร {reference} ออกจากใบแจ้งหนี้ {document} แต่ใบแจ้งหนี้ปล่อยส่วนนั้นไม่ได้: {reason} การชำระเงินจะอยู่ที่เดิมจนกว่าจะแก้ไขเรื่องนี้ และการเปลี่ยนแปลงของ Stripe จะมีผลเมื่อส่งมาอีกครั้ง",
-  "pay.unmatched_refused_dispute_unheld": "มีข้อโต้แย้งบัตรบันทึกไว้ในการชำระเงินนี้ และหลังการเปลี่ยนแปลงของ Stripe ไม่มีใบแจ้งหนี้ใดถือการชำระเงินนี้",
   "notice.payment_dispute.title": "ข้อพิพาทการชำระผ่านบัตรสำหรับ {document}",
   "notice.payment_dispute.body": "ลูกค้าโต้แย้งการชำระผ่านบัตรจำนวน {amount} สำหรับ {document} กับธนาคาร สถานะ: {status}",
   "notice.stripe_sync_parked.title": "การซิงค์ Stripe ใน {company} หยุดชั่วคราว",

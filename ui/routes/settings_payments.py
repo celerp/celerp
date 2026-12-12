@@ -27,6 +27,7 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError, error_message
 from ui.components.cloud_gate import upgrade_banner
+from ui.components.disputes import dispute_notes
 from ui.components.module_off import module_off_page
 from ui.components.shell import base_shell, page_header, page_title, flash, error_flash
 from ui.components.table import (
@@ -208,7 +209,8 @@ def _unmatched_payments(payments: list[dict]) -> FT | str:
         Div(Table(
             Thead(Tr(Th(t("pay.unmatched_received")), Th(t("pay.unmatched_paid_on")), Th(t("label.reference")),
                      Th(t("label.amount"), cls="cell--number"), Th(t("th.company")), Th(t("th.document")))),
-            Tbody(*[Tr(Td(p.get("received_on") or EMPTY), _paid_on_cell(p), Td(p["reference"]),
+            Tbody(*[Tr(Td(p.get("received_on") or EMPTY), _paid_on_cell(p),
+                       Td(p["reference"], *dispute_notes(p.get("disputes"))),
                        Td(fmt_money(p["amount"], p["currency"]), cls="cell--money"),
                        _where(p)[0], _invoice_cell(p["reference"], p.get("document_ref"), p.get("document_id") is not None))
                     for p in payments]),

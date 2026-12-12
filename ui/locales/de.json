@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe hat die Kartenzahlung {reference} von Rechnung {document} genommen, daher wurde die dort gebuchte Erstattung über {amount} zurückgenommen. Um sie erneut zuzuordnen, öffnen Sie Einstellungen > Zahlungen und wählen Sie die Rechnung unter Zugeordnet zu.",
   "notice.payment_share_not_moved.title": "Kartenzahlung {reference} weiterhin auf Rechnung {document}",
   "notice.payment_share_not_moved.body": "Stripe hat einen Teil der Kartenzahlung {reference} von Rechnung {document} genommen, aber die Rechnung konnte ihn nicht freigeben: {reason} Die Zahlung bleibt, wo sie war, bis dies behoben ist, und die Änderung von Stripe wird übernommen, wenn sie erneut zugestellt wird.",
-  "pay.unmatched_refused_dispute_unheld": "Auf dieser Zahlung ist eine Kartenanfechtung erfasst, und nach der Änderung von Stripe hält keine Rechnung die Zahlung.",
   "notice.payment_dispute.title": "Kartenstreitfall für {document}",
   "notice.payment_dispute.body": "Ein Kunde hat die Kartenzahlung über {amount} für {document} bei seiner Bank angefochten. {status}",
   "notice.stripe_sync_parked.title": "Stripe-Synchronisierung in {company} ist pausiert",

@@ -87,6 +87,11 @@ class UnmatchedPayment(Base):
     # and its release goes there. None while it is unmatched.
     recorded_company: Mapped[str | None] = mapped_column(sa.String(64), nullable=True, index=True)
     recorded_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    # The card disputes recorded on a share Stripe then moved here, keyed by dispute, in the
+    # shape a payment entry holds them (``disputes``): they go on the invoice a person records
+    # the payment on, or the invoice Stripe gives it to (``payments._put_disputes``). None when
+    # it holds none.
+    disputes: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
 
 class UnmatchedRefund(Base):

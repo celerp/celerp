@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe ha tolto il pagamento con carta {reference} dalla fattura {document}, quindi il rimborso di {amount} registrato lì è stato ripreso. Per applicarlo di nuovo, apri Impostazioni > Pagamenti e scegli la fattura in Applicato a.",
   "notice.payment_share_not_moved.title": "Pagamento con carta {reference} ancora sulla fattura {document}",
   "notice.payment_share_not_moved.body": "Stripe ha tolto parte del pagamento con carta {reference} dalla fattura {document}, ma la fattura non ha potuto rilasciarla: {reason} Il pagamento resta dov'era finché non viene risolto, e la modifica di Stripe viene applicata quando viene consegnata di nuovo.",
-  "pay.unmatched_refused_dispute_unheld": "Su questo pagamento è registrata una contestazione della carta e, dopo la modifica di Stripe, nessuna fattura detiene il pagamento.",
   "notice.payment_dispute.title": "Contestazione del pagamento con carta su {document}",
   "notice.payment_dispute.body": "Un cliente ha contestato presso la banca il pagamento con carta di {amount} su {document}. {status}",
   "notice.stripe_sync_parked.title": "La sincronizzazione Stripe in {company} è in pausa",

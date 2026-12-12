@@ -138,6 +138,61 @@ async def test_a_disputed_share_follows_stripe_when_the_dispute_arrived_first(st
         k: TOTAL[k] - held.get(k, 0.0) for k in TOTAL}
     recorded = sorted(k for k, d in docs.items() if _dispute_of(d))
     assert recorded == {"off-in_a": ["in_b"], "in_a-100": ["in_a"], "detached": []}[move]
+    kept = {p["reference"]: sorted(p["disputes"]) for p in (await _unmatched(co))["items"] if p["disputes"]}
+    assert kept == ({"pi_split:balance": ["dp_split"]} if move == "detached" else {})
+
+
+@pytest.mark.parametrize("settled", ["recorded by a person", "given back by Stripe"])
+@pytest.mark.parametrize("order", ["dispute-first", "move-first"])
+async def test_a_dispute_on_a_payment_stripe_detached_is_recorded_once_wherever_it_lands(stripe_company, order,
+                                                                                           settled):
+    """pi_split pays 600.00 on in_a; the customer disputes it (funds withdrawn) and Stripe detaches it from
+    every invoice, in either order. While it is unmatched no invoice holds the dispute and each later step
+    waits; then a person records it on in_a, or Stripe gives it back to in_a, and the dispute closes
+    lost. Whichever order, the dispute is on in_a's payment once, each step is posted once, and the
+    accounts are the same."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    on_a, off = [("in_a", 60000)], []
+
+    def step(state, shares, outcome=None):
+        return _dispute(co, state, outcome=outcome, amount_minor=60000, received=60000, shares=shares)
+
+    assert await receive_payment(_split(co, 60000, shares=on_a)) is True
+    if order == "dispute-first":
+        assert await receive_dispute(step("funds_withdrawn", on_a)) is True
+        assert await receive_payment(_split(co, 60000, shares=off)) is True
+        waiting = []
+    else:
+        assert await receive_payment(_split(co, 60000, shares=off)) is True
+        assert await receive_dispute(step("funds_withdrawn", off)) is False  # waits at the relay
+        waiting = [step("funds_withdrawn", off)]
+    assert await receive_dispute(step("closed", off, "lost")) is False
+    waiting.append(step("closed", off, "lost"))
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    assert [k for k, d in docs.items() if _dispute_of(d)] == []
+    assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == TOTAL
+    kept = {p["reference"]: sorted(p["disputes"]) for p in (await _unmatched(co))["items"]}
+    assert kept == {"pi_split:balance": ["dp_split"] if order == "dispute-first" else []}
+    if settled == "recorded by a person":
+        r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                              json={"reference": "pi_split:balance", "entity_id": "doc:stripe:invoice:in_a"})
+        assert r.status_code == 200, r.text
+    else:
+        assert await receive_payment(_split(co, 60000, shares=on_a)) is True
+    for _ in range(2):  # the relay delivers what waited, then again: nothing new
+        for payload in waiting:
+            assert await receive_dispute(payload) is True
+    assert (await _unmatched(co))["items"] == []
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    assert {k: _dispute_of(d)["steps"] for k, d in docs.items() if _dispute_of(d)} == {
+        "in_a": ["funds_withdrawn", "closed"]}
+    assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == {"in_a": 0.0, "in_b": 300.0}
+    assert await ledger_count(co, "doc.payment.disputed") == 2
+    assert len(await _journal(co, "doc:stripe:invoice:in_a", "dispute")) == 2
+    # The bank got 600.00 and gave it up to the dispute, which was lost (Payment dispute losses).
+    assert await _nets(co) == {"1120": 300.0, "4100": -900.0, "6945": 600.0}
 
 
 @pytest.mark.parametrize("outcome", ["won", "lost"])

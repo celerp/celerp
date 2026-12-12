@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe የካርድ ክፍያ {reference}ን ከደረሰኝ {document} አንስቷል፣ ስለዚህ እዚያ የተመዘገበው የ{amount} ተመላሽ ተመልሷል። እንደገና ለመተግበር ቅንብሮች > ክፍያዎች ይክፈቱ እና በ ተተግብሯል ለ ስር ደረሰኙን ይምረጡ።",
   "notice.payment_share_not_moved.title": "የካርድ ክፍያ {reference} አሁንም በደረሰኝ {document} ላይ ነው",
   "notice.payment_share_not_moved.body": "Stripe የካርድ ክፍያ {reference}ን ከፊል ከደረሰኝ {document} አንስቷል፣ ግን ደረሰኙ ሊለቀው አልቻለም፦ {reason} ይህ እስኪፈታ ድረስ ክፍያው ባለበት ይቆያል፣ የStripe ለውጥም እንደገና ሲላክ ይተገበራል።",
-  "pay.unmatched_refused_dispute_unheld": "በዚህ ክፍያ ላይ የካርድ ክርክር ተመዝግቧል፣ እና ከStripe ለውጥ በኋላ ክፍያውን የያዘ ደረሰኝ የለም።",
   "notice.payment_dispute.title": "በ{document} ላይ የካርድ ክፍያ ክርክር",
   "notice.payment_dispute.body": "ደንበኛው በ{document} ላይ ያለውን የ{amount} የካርድ ክፍያ በባንኩ በኩል ተከራክሯል። {status}",
   "notice.stripe_sync_parked.title": "በ{company} ያለው የStripe ማመሳሰል ለጊዜው ቆሟል",

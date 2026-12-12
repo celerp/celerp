@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripeがカード支払 {reference} を請求書 {document} から外したため、そこに記帳された {amount} の返金を取り消しました。再度適用するには、設定 > 支払 を開き、適用先 で請求書を選んでください。",
   "notice.payment_share_not_moved.title": "カード支払 {reference} は請求書 {document} に残っています",
   "notice.payment_share_not_moved.body": "Stripeがカード支払 {reference} の一部を請求書 {document} から外しましたが、請求書はそれを手放せませんでした: {reason} これが解消されるまで支払は元の場所に残り、Stripeの変更は再送されたときに反映されます。",
-  "pay.unmatched_refused_dispute_unheld": "この支払にはカード異議申立てが記録されており、Stripeの変更後はどの請求書もこの支払を保持していません。",
   "notice.payment_dispute.title": "{document} のカード決済に対する異議申立て",
   "notice.payment_dispute.body": "顧客が {document} のカード決済 {amount} について銀行に異議を申し立てました。{status}",
   "notice.stripe_sync_parked.title": "{company} の Stripe 同期は一時停止中です",

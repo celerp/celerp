@@ -878,8 +878,8 @@ class DocPaymentDisputed(BaseModel):
 class DocPaymentDisputeMoved(BaseModel):
     """A card dispute went with the share of a split payment Stripe moved
     (celerp.services.payments._move_dispute): *dispute* is the dispute as recorded, set on
-    the payment entry taking it with the invoice it came from (*document*), and None on the
-    entry it leaves. No payment or balance changes, and its postings stay where they were made."""
+    the payment entry taking it with the invoice or the unmatched payment it came from
+    (*document*), and None on the entry it leaves. No payment or balance changes, and its postings stay where they were made."""
     model_config = ConfigDict(extra="forbid")
     payment_index: int
     reference: str

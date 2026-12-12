@@ -8075,7 +8075,6 @@
   "notice.refund_moved.body": "Stripe moved card payment {reference} off invoice {document}, so the {amount} refund booked there was taken back. To apply it again, open Settings > Payments and choose the invoice under Applied to.",
   "notice.payment_share_not_moved.title": "Card payment {reference} still on invoice {document}",
   "notice.payment_share_not_moved.body": "Stripe moved part of card payment {reference} off invoice {document}, but the invoice could not let it go: {reason} The payment stays where it was until this is cleared, and Stripe's change is applied when it is delivered again.",
-  "pay.unmatched_refused_dispute_unheld": "A card dispute is recorded on this payment, and no invoice holds the payment after Stripe's change.",
   "notice.payment_dispute.title": "Card payment dispute on {document}",
   "notice.payment_dispute.body": "A customer disputed the {amount} card payment on {document} with their bank. {status}",
   "notice.stripe_sync_parked.title": "Stripe sync in {company} is paused",
