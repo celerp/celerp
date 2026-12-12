@@ -132,7 +132,9 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "core.imports#3": {"src": "the wizard's step heading, above the form the picture shows whole"},
     "core.web-access#3": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#1": {"access": _SETTINGS_MENU},
+    "backup.cloud-backup#3": {"recovery": "the installation owner's recovery page, where the step sends the reader to restore"},
     "connectors.connect-store#1": {"access": _SETTINGS_MENU},
+    "connectors.accountant-access#2": {"grants": "the list under the pictured form, below the first screen"},
     "accounting.funds#9": {"reports": _SIDE_MENU},
     "accounting.reconcile#1": {"rec": _SIDE_MENU},
     "accounting.reconcile#3": {"another": "the bank's own page, which the preview replaces, holds it"},
@@ -144,8 +146,10 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "subscriptions.overview#1": {"purch": _SIDE_MENU},
     "subscriptions.members#2": {"days": "a field of the agreement, not of the members list"},
     "manufacturing.production#4": {"tab": "the item's tab that opens the pictured block, a screen above it"},
+    "manufacturing.make-from-recipe#3": {"make": _BULK_OPTION, "finish": _BULK_OPTION},
     "manufacturing.make-from-recipe#4": {"issue": _BULK_OPTION},
     "manufacturing.make-from-recipe#5": {"complete": _BULK_OPTION},
+    "manufacturing.demand-planning#2": {"make": _BULK_OPTION, "finish": _BULK_OPTION},
     "manufacturing.demand-planning#4": {"req": "the bulk action that opens the pictured page"},
 }
 # Pages whose steps add records (a sample import, a dropped bank statement, an AI conversation and
