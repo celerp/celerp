@@ -17,7 +17,7 @@ _PAYMENTS = REPO_ROOT / "celerp" / "services" / "payments.py"
 _FOLLOWERS = {"_apply_release": 3, "_apply_parked_refunds": 3, "_apply_refund": 4}
 # Later deliveries of a split payment that find its parts; receipt_holdings is the one
 # reader of where they are.
-_SPLIT_FOLLOW_ONS = {"_release_split", "_split_dispute_holder"}
+_SPLIT_FOLLOW_ONS = {"_release_split", "_split_dispute_holder", "_put_disputes"}
 _OTHER_READERS = {"recorded_homes", "recorded_on"}
 
 
@@ -50,8 +50,9 @@ def test_a_split_payment_part_is_followed_under_its_own_key():
 
 
 def test_split_follow_ons_find_the_parts_where_they_are_now():
-    """Releasing a split payment and finding the invoice a dispute of it is recorded on read
-    the parts from receipt_holdings only."""
+    """Releasing a split payment, finding the invoice a dispute of it is recorded on and putting
+    the disputes a move carries where the payment is now read the parts from receipt_holdings
+    only, each itself."""
     functions = _functions()
     for name in sorted(_SPLIT_FOLLOW_ONS):
         called = _called(functions[name])
