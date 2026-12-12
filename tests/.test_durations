@@ -37271,5 +37271,6 @@
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit[conflicting_weight_unit]": 0.12973873503506184,
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit[matching_weight]": 0.1824549469165504,
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit[no_weight]": 0.1567531251348555,
-    "tests/test_browser/test_default_sell_qty_browser.py::test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it[chromium]": 9.959996789228171
+    "tests/test_browser/test_default_sell_qty_browser.py::test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it[chromium]": 9.959996789228171,
+    "tests/test_weight_unit_follows_sell_by.py::test_a_csv_switch_divides_a_price_total_by_the_quantity_it_lands": 0.4964975221082568
 }
