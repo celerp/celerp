@@ -71,6 +71,8 @@ def _screen(monkeypatch, client, auth) -> _Routes:
                                                                        "upsert": upsert})).json()
 
     monkeypatch.setattr(docs_import, "_token", lambda request: "tok")
+
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(api_client, "get_company", AsyncMock(return_value={"id": str(auth["company_id"])}))
     monkeypatch.setattr(docs_import.api, "batch_import", _batch)
     monkeypatch.setattr(docs_import.api, "numbered_ids", _numbered_via(client, auth["headers"]))
@@ -126,7 +128,7 @@ async def _confirm(routes, csv_text: str, **form) -> str:
 async def test_reimporting_the_documents_template_keeps_its_status(client, session, auth, monkeypatch):
     """RED before the change: the mapper skipped every ``status`` column, so the template's
     invoice came back as a draft."""
-    from ui.routes import docs_import
+    from ui.routes.csv_import import stash_import_csv
 
     routes = _screen(monkeypatch, client, auth)
     template = (await routes.get_routes["/docs/import/template"](None)).body.decode()
@@ -134,9 +136,9 @@ async def test_reimporting_the_documents_template_keeps_its_status(client, sessi
 
     async def _staged(token, form, known=()):
         return [dict(r) for r in csv.DictReader(io.StringIO(template))], \
-            await docs_import.stash_import_csv(token, template), None
+            await stash_import_csv(token, template), None
 
-    monkeypatch.setattr(docs_import, "stage_tabular_upload", _staged)
+    monkeypatch.setattr("ui.routes.csv_import.stage_tabular_upload", _staged)
     mapping_page = to_xml(await routes.post_routes["/docs/import/preview"](await _page_form("")))
     mapping = _hidden(mapping_page, "map__")
     assert mapping["map__status"] == "status", mapping
@@ -402,6 +404,8 @@ async def test_a_list_keeps_a_list_status_and_refuses_any_other(client, auth, mo
                                                                        "upsert": upsert})).json()
 
     monkeypatch.setattr(lists_import, "_token", lambda request: "tok")
+
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(api_client, "get_company", AsyncMock(return_value={"id": str(auth["company_id"])}))
     monkeypatch.setattr(api_client, "batch_import", _batch)
     monkeypatch.setattr(api_client, "numbered_ids", _numbered_via(client, auth["headers"]))

@@ -912,6 +912,7 @@ async def test_set_all_outside_lines_then_edit_one(client, auth, monkeypatch):
             "records": records, "upsert": upsert, "fund_choices": fund_choices})).json()
 
     monkeypatch.setattr(docs_import, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(docs_import.api, "get_company", lambda tok: _get(tok, "/companies/me"))
     monkeypatch.setattr(docs_import.api, "list_funds", lambda tok: _get(tok, "/accounting/funds"))
     monkeypatch.setattr(docs_import.api, "batch_import", _batch)

@@ -92,9 +92,9 @@ async def _fake_base_shell(*content, title="", **kwargs):
 
 @pytest.mark.asyncio
 async def test_import_page_header_and_title_translate(monkeypatch):
-    monkeypatch.setattr(li, "base_shell", _fake_base_shell)
     monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(li, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
 
     handler = _routes()[("GET", "/lists/import")]
     html = to_xml(await handler(_FormReq({})))
@@ -107,9 +107,9 @@ async def test_import_page_header_and_title_translate(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_expired_csv_error_translates(monkeypatch):
-    monkeypatch.setattr(li, "base_shell", _fake_base_shell)
     monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(li, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
 
     # No csv_ref in the form -> the "expired" branch renders
     # upload_form(error=t("import.csv_expired")).
@@ -122,6 +122,7 @@ async def test_expired_csv_error_translates(monkeypatch):
 @pytest.mark.asyncio
 async def test_upsert_label_translates(monkeypatch, tmp_path):
     monkeypatch.setattr(li, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr("ui.api_client.get_company", _company)
     monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
 
@@ -144,6 +145,8 @@ async def test_result_panel_entity_label_translates(monkeypatch, tmp_path):
         return {"created": 1, "skipped": 0, "updated": 0, "errors": []}
 
     monkeypatch.setattr(li, "_token", lambda request: "tok")
+
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(api_client, "batch_import", _fake_batch)
     monkeypatch.setattr(api_client, "numbered_ids", _no_rows)
     monkeypatch.setattr(api_client, "get_company", _company)

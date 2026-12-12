@@ -88,9 +88,9 @@ async def _fake_base_shell(*content, title="", **kwargs):
 
 @pytest.mark.asyncio
 async def test_import_page_header_and_title_translate(monkeypatch):
-    monkeypatch.setattr(si, "base_shell", _fake_base_shell)
     monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(si, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
 
     handler = _routes()[("GET", "/subscriptions/import")]
     html = to_xml(await handler(_FormReq({})))
@@ -112,6 +112,8 @@ async def test_result_panel_entity_label_translates(monkeypatch, tmp_path):
         return {"id": 1}
 
     monkeypatch.setattr(si, "_token", lambda request: "tok")
+
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(si.api, "create_doc", _fake_create)
     monkeypatch.setattr("ui.api_client.get_company", _company)
     monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
@@ -128,6 +130,7 @@ async def test_result_panel_entity_label_translates(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_revalidate_upsert_label_translates(monkeypatch, tmp_path):
     monkeypatch.setattr(si, "_token", lambda request: "tok")
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr("ui.api_client.get_company", _company)
     monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
 

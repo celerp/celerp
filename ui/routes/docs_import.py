@@ -28,21 +28,13 @@ from ui.routes.csv_import import (
     cell_number,
     discard_import_csv,
     resolve_import_csv,
-    _rows_to_csv,
-    stash_import_csv,
-    apply_column_mapping,
-    apply_fixes_to_rows,
-    column_mapping_form,
     error_report_response,
     import_result_panel,
     import_numbered,
-    import_upload_form,
     import_upload_page,
+    serve_mapped_import_steps,
     translated_labels,
-    stage_tabular_upload,
     validate_cell,
-    validate_column_mapping,
-    validation_result,
 )
 from ui.i18n import get_lang, refusal_text, t
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
@@ -539,10 +531,9 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
 
 def setup_routes(app):
 
-    async def _import_page(request: Request, *, shared_error: str | None = None, link: str = "",
-                           upload_error: str | None = None):
+    async def _import_page(request: Request, *, shared_error: str | None = None, link: str = ""):
         return await import_upload_page(request, "docs_import.import_documents", "/docs", _DOC_IMPORT_SPEC, "docs",
-                                        shared_import_panel(error=shared_error, link=link), error=upload_error)
+                                        shared_import_panel(error=shared_error, link=link))
 
     @app.get("/docs/import")
     async def docs_import_page(request: Request, link: str = ""):
@@ -700,121 +691,10 @@ def setup_routes(app):
             headers={"Content-Disposition": "attachment; filename=documents_template.csv"},
         )
 
-    @app.post("/docs/import/preview")
-    async def docs_import_preview(request: Request):
-        """Step 1: Upload CSV -> show column mapping form."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows, csv_ref, err = await stage_tabular_upload(token, form)
-        if err:
-            return await _import_page(request, upload_error=err)
-        cols = list(rows[0].keys()) if rows else []
-        return await base_shell(
-            page_header(t("docs_import.import_documents")),
-            column_mapping_form(
-                csv_cols=cols,
-                target_cols=_DOC_IMPORT_SPEC.cols,
-                csv_ref=csv_ref,
-                sample_rows=rows,
-                confirm_action="/docs/import/mapped",
-                back_href="/docs/import",
-                required_targets=_DOC_IMPORT_SPEC.required,
-                col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-            ),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
-
-    @app.post("/docs/import/mapped")
-    async def docs_import_mapped(request: Request):
-        """Step 2: Apply column mapping -> validate -> show preview."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_text = await resolve_import_csv(token, form)
-        if not csv_text:
-            return await _import_page(request, upload_error=t("import.csv_expired"))
-
-        original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_DOC_IMPORT_SPEC.cols), required_targets=_DOC_IMPORT_SPEC.required)
-        if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
-            rows = list(csv.DictReader(io.StringIO(csv_text)))
-            return await base_shell(
-                page_header(t("docs_import.import_documents")),
-                column_mapping_form(
-                    csv_cols=original_cols,
-                    target_cols=_DOC_IMPORT_SPEC.cols,
-                    csv_ref=csv_ref,
-                    sample_rows=rows,
-                    confirm_action="/docs/import/mapped",
-                    back_href="/docs/import",
-                    required_targets=_DOC_IMPORT_SPEC.required,
-                    col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-                    errors=mapping_errors,
-                    form_values=dict(form),
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
-
-        remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
-        rows = list(csv.DictReader(io.StringIO(remapped_csv)))
-        cols = remapped_cols or (list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols)
-
-        return await base_shell(
-            page_header(t("docs_import.import_documents")),
-            validation_result(
-                col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-                csv_ref=csv_ref,
-                rows=rows,
-                cols=cols,
-                validate=lambda c, v, r: validate_cell(_DOC_IMPORT_SPEC, c, v),
-                confirm_action="/docs/import/confirm",
-                error_report_action="/docs/import/errors",
-                back_href="/docs/import",
-                revalidate_action="/docs/import/revalidate",
-                has_mapping=True,
-                upsert_label=t("docs_import.upsert_label"),
-                form_fields=await _review_fields(token, rows),
-            ),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
-
-    @app.post("/docs/import/revalidate")
-    async def docs_import_revalidate(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return import_upload_form("/docs", _DOC_IMPORT_SPEC, error=t("import.csv_expired"))
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols
-        rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
-        return validation_result(
-            col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-            csv_ref=csv_ref,
-            rows=rows, cols=cols,
-            validate=lambda c, v, r: validate_cell(_DOC_IMPORT_SPEC, c, v),
-            confirm_action="/docs/import/confirm",
-            error_report_action="/docs/import/errors",
-            back_href="/docs/import",
-            revalidate_action="/docs/import/revalidate",
-            has_mapping=True,
-            upsert_label=t("docs_import.upsert_label"),
-            form_fields=await _review_fields(token, rows, form),
-        )
+    serve_mapped_import_steps(app, home="/docs", title_key="docs_import.import_documents", spec=_DOC_IMPORT_SPEC,
+                              nav_active="docs", upsert_key="docs_import.upsert_label",
+                              upload_extra=lambda: (shared_import_panel(),),
+                              col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS), review_fields=_review_fields)
 
     @app.post("/docs/import/errors")
     async def docs_import_errors(request: Request):

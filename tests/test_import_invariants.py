@@ -446,7 +446,7 @@ class TestMappingInvariant:
                     seen += 1
                     kws = {k.arg for k in node.keywords}
                     assert {"core_fields", "required_targets"} <= kws, f"{path.name}:{node.lineno}"
-        assert seen >= 9
+        assert seen >= 7
 
 
 async def _seed_company(session) -> uuid.UUID:

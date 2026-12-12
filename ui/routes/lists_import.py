@@ -14,7 +14,6 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
     finite_float,
@@ -22,20 +21,12 @@ from ui.routes.csv_import import (
     CsvImportSpec,
     discard_import_csv,
     resolve_import_csv,
-    _rows_to_csv,
-    stash_import_csv,
-    apply_column_mapping,
-    apply_fixes_to_rows,
-    column_mapping_form,
     error_report_response,
-    import_upload_form,
     import_upload_page,
+    serve_mapped_import_steps,
     import_result_panel,
     import_numbered,
-    stage_tabular_upload,
     validate_cell,
-    validate_column_mapping,
-    validation_result,
 )
 from ui.i18n import t, get_lang
 from celerp.services.list_behavior import LIST_STATUSES
@@ -72,115 +63,8 @@ def setup_routes(app):
             headers={"Content-Disposition": "attachment; filename=lists_template.csv"},
         )
 
-    @app.post("/lists/import/preview")
-    async def lists_import_preview(request: Request):
-        """Step 1: Upload CSV -> show column mapping form."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows, csv_ref, err = await stage_tabular_upload(token, form)
-        if err:
-            return await import_upload_page(request, "lists_import.import_lists", "/lists", _LIST_IMPORT_SPEC, "lists", error=err)
-        cols = list(rows[0].keys()) if rows else []
-        return await base_shell(
-            page_header(t("lists_import.import_lists")),
-            column_mapping_form(
-                csv_cols=cols,
-                target_cols=_LIST_IMPORT_SPEC.cols,
-                csv_ref=csv_ref,
-                sample_rows=rows,
-                confirm_action="/lists/import/mapped",
-                back_href="/lists/import",
-                required_targets=_LIST_IMPORT_SPEC.required,
-            ),
-            title=page_title("lists_import.import_lists"),
-            nav_active="lists",
-            request=request,
-        )
-
-    @app.post("/lists/import/mapped")
-    async def lists_import_mapped(request: Request):
-        """Step 2: Apply column mapping -> validate -> show preview."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_text = await resolve_import_csv(token, form)
-        if not csv_text:
-            return await import_upload_page(request, "lists_import.import_lists", "/lists", _LIST_IMPORT_SPEC, "lists", error=t("import.csv_expired"))
-
-        original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_LIST_IMPORT_SPEC.cols), required_targets=_LIST_IMPORT_SPEC.required)
-        if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
-            rows = list(csv.DictReader(io.StringIO(csv_text)))
-            return await base_shell(
-                page_header(t("lists_import.import_lists")),
-                column_mapping_form(
-                    csv_cols=original_cols,
-                    target_cols=_LIST_IMPORT_SPEC.cols,
-                    csv_ref=csv_ref,
-                    sample_rows=rows,
-                    confirm_action="/lists/import/mapped",
-                    back_href="/lists/import",
-                    required_targets=_LIST_IMPORT_SPEC.required,
-                    errors=mapping_errors,
-                    form_values=dict(form),
-                ),
-                title=page_title("lists_import.import_lists"),
-                nav_active="lists",
-                request=request,
-            )
-
-        remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
-        rows = list(csv.DictReader(io.StringIO(remapped_csv)))
-        cols = remapped_cols or (list(rows[0].keys()) if rows else _LIST_IMPORT_SPEC.cols)
-
-        return await base_shell(
-            page_header(t("lists_import.import_lists")),
-            validation_result(
-                csv_ref=csv_ref,
-                rows=rows,
-                cols=cols,
-                validate=lambda c, v, r: validate_cell(_LIST_IMPORT_SPEC, c, v),
-                confirm_action="/lists/import/confirm",
-                error_report_action="/lists/import/errors",
-                back_href="/lists/import",
-                revalidate_action="/lists/import/revalidate",
-                has_mapping=True,
-                upsert_label=t("lists_import.upsert_label"),
-            ),
-            title=page_title("lists_import.import_lists"),
-            nav_active="lists",
-            request=request,
-        )
-
-    @app.post("/lists/import/revalidate")
-    async def lists_import_revalidate(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return import_upload_form("/lists", _LIST_IMPORT_SPEC, error=t("import.csv_expired"))
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _LIST_IMPORT_SPEC.cols
-        rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
-        return validation_result(
-            csv_ref=csv_ref,
-            rows=rows, cols=cols,
-            validate=lambda c, v, r: validate_cell(_LIST_IMPORT_SPEC, c, v),
-            confirm_action="/lists/import/confirm",
-            error_report_action="/lists/import/errors",
-            back_href="/lists/import",
-            revalidate_action="/lists/import/revalidate",
-            has_mapping=True,
-            upsert_label=t("lists_import.upsert_label"),
-        )
+    serve_mapped_import_steps(app, home="/lists", title_key="lists_import.import_lists", spec=_LIST_IMPORT_SPEC,
+                              nav_active="lists", upsert_key="lists_import.upsert_label")
 
     @app.post("/lists/import/errors")
     async def lists_import_errors(request: Request):
