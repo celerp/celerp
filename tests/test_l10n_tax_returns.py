@@ -278,14 +278,22 @@ async def test_return_file_keeps_later_lock(client, session, zz_modules):
 
 async def test_return_period_attribution_credit_note_cash_basis(client, session, zz_modules):
     auth, c = await _es(client, session)
-    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
-    ok(await pay(client, auth, inv["id"], 363.0, date=day(-1, 20)))
-    ok(await pay(client, auth, inv["id"], 847.0, date=day(0, 0)))
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, c["iva"])], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], 726.0, date=day(-1, 20)))
+    ok(await pay(client, auth, inv["id"], 1694.0, date=day(0, 0)))
     await _issued(client, auth, "credit_note", [line(100.0, c["iva"])], day(0, 0))
 
-    # Unequal payments, so each period's share is told apart from the other period's.
-    assert _box(await _prepare(client, auth, "303", period("zzES", -1)), "03") == (300.0, 63.0)
-    assert _box(await _prepare(client, auth, "303", period("zzES", 0)), "03") == (600.0, 126.0)
+    async def lines(n: int) -> list[tuple[int, float, float]]:
+        box = await _return(client, auth, "303", period("zzES", n), box="03")
+        return sorted((row["line_index"], row["base"], row["tax"]) for row in box["lines"] if row["doc_id"] == inv["id"])
+
+    # Unequal payments, so each period's share is told apart from the other period's, and a line taxed on issue
+    # beside the cash-basis line, so the share is told apart from tax spread over every line of the invoice.
+    first, second = [await _prepare(client, auth, "303", period("zzES", n)) for n in (-1, 0)]
+    assert await lines(-1) == [(0, 300.0, 63.0), (1, 1000.0, 210.0)]
+    assert await lines(0) == [(0, 700.0, 147.0)]
+    assert _box(first, "03") == (1300.0, 273.0)
+    assert _box(second, "03") == (600.0, 126.0)
 
 
 async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
