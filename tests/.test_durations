@@ -37915,5 +37915,22 @@
     "tests/test_stripe_queued_refund_oracle.py::test_a_dispute_and_release_delivered_again_after_the_payment_moved_are_recorded_once": 1.04149652691558,
     "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names in_b not yet imported]": 2.128067087382078,
     "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names in_b]": 0.9732474177144468,
-    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names no invoice]": 0.8738094205036759
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names no invoice]": 0.8738094205036759,
+    "tests/test_split_payment_import.py::test_a_refund_applied_in_another_company_is_not_booked_again_by_a_delivery_naming_an_invoice[in_a]": 3.0017144670709968,
+    "tests/test_split_payment_import.py::test_a_refund_applied_in_another_company_is_not_booked_again_by_a_delivery_naming_an_invoice[in_c]": 1.4384589176625013,
+    "tests/test_split_payment_import.py::test_a_refund_cycle_stripe_reversed_is_not_booked_by_its_refund_delivered_again_naming_an_invoice[False]": 1.0879253298044205,
+    "tests/test_split_payment_import.py::test_a_refund_cycle_stripe_reversed_is_not_booked_by_its_refund_delivered_again_naming_an_invoice[True]": 1.152611407916993,
+    "tests/test_split_payment_import.py::test_a_reversal_kept_before_its_refund_cancels_the_refund_delivered_naming_an_invoice": 1.0489045451395214,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[person-applied-in_a]": 1.3226201180368662,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[person-applied-in_b]": 1.2418161681853235,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[person-applied-none]": 1.1958132875151932,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[person-reversed-in_b]": 1.608935706783086,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[stripe-applied-in_a]": 1.3841622970066965,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[stripe-applied-in_b]": 1.511750471778214,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[stripe-applied-none]": 1.3879202608950436,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[stripe-reversed-in_b]": 1.519876399077475,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[waiting-applied-in_a]": 1.3799532279372215,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[waiting-applied-in_b]": 1.3408236065879464,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[waiting-applied-none]": 1.3994727656245232,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_change_is_booked_once_whichever_door_booked_it_first[waiting-reversed-in_b]": 1.3612558883614838
 }
