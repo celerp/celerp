@@ -205,7 +205,7 @@ async def build_preview(
     tables = set()
     if flow_direction(connector, "products", directions) != SyncDirection.OFF:
         await _preview_products(connector, ctx, directions, preview)
-        tables |= {"matches", "new", "no_sku", "problems"}
+        tables |= set(_SYNC_LISTS["products"])
         preview.new_created = "products" in syncs
     tables |= {name for sync in syncs for name in _SYNC_LISTS.get(sync, ())}
     preview.tables = tuple(name for name in _LISTS if name in tables)

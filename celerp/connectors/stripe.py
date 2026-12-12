@@ -37,7 +37,7 @@ from celerp.connectors.base import (
 from celerp.connectors.execution import stored_line
 from celerp.connectors.http import RateLimitedClient
 from celerp.modules.boundary import ModuleOff, needs_modules
-from celerp.services.payments import CheckoutPaused, checkout_generation
+from celerp.services.payments import CHECKOUT_PAUSED_CODES, CheckoutPaused, checkout_generation
 
 log = logging.getLogger(__name__)
 
@@ -278,9 +278,6 @@ async def _paid_from(company_id: str, orders_from: datetime | None) -> datetime 
 
 
 # The relay refusals (adopt, the subscription write) that mean the installation's payments are paused for a restore.
-_PAUSED_CODES = frozenset({"recovery_pending", "generation_stale"})
-
-
 def _failed(result: SyncResult, exc: httpx.HTTPError | CheckoutPaused) -> SyncResult:
     """A relay or Stripe failure, or payments paused for a System Recovery restore, fails
     the run. It produced no attention list (None), so the last run's list stands and is
@@ -611,7 +608,7 @@ class StripeConnector(ConnectorBase):
         if resp.status_code == 409:
             detail = _detail(resp)
             code = detail.get("code")
-            if code in _PAUSED_CODES:
+            if code in CHECKOUT_PAUSED_CODES:
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
                 reason = (catalog_refusal(_ADOPT_REFUSED[code]) if code in _ADOPT_REFUSED

@@ -155,6 +155,10 @@ def stripe_day(epoch: int, tz) -> date:
 
 # ── Payment (customer-facing, via the hosted invoice view) ───────────────────
 
+# The relay codes of a checkout refused while a System Recovery restore is unconfirmed.
+CHECKOUT_PAUSED_CODES = frozenset({"recovery_pending", "generation_stale"})
+
+
 class CheckoutPaused(Exception):
     """New online payments wait for a System Recovery restore Celerp Connect has not
     confirmed: until it has, a payment the restore lost may not be recorded again yet,
@@ -197,7 +201,7 @@ async def create_checkout(*, amount_minor: int, currency: str, description: str,
         "company_id": company_id, "entity_id": entity_id,
         "share_token": share_token, "generation": generation, "context": context,
     })
-    if answer is not None and answer[0] == 409 and answer[1].get("detail") in ("generation_stale", "recovery_pending"):
+    if answer is not None and answer[0] == 409 and answer[1].get("detail") in CHECKOUT_PAUSED_CODES:
         raise CheckoutPaused
     return answer[1] if answer is not None and answer[0] == 200 else None
 

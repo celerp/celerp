@@ -33,6 +33,7 @@ from celerp.accounting_roles import (
     refused,
 )
 from celerp.events.engine import emit_event
+from celerp.events.schemas import FEE_ASKERS
 from celerp.json_text import dump_json
 from celerp.models.projections import Projection
 from celerp.services.account_roles import (
@@ -1991,12 +1992,6 @@ def online_fee_notice_key(transaction_id: str) -> str:
     (sys.online_fee.noticed, written only by ask_about_fee, and sys.online_fee.withdrawn,
     only by withdraw_fee_ask), and the idempotency key of its first ask."""
     return f"online-fee-notice:{online_fees_token(transaction_id)}"
-
-
-# Who asks a person to record a provider transaction's fee by hand: Celerp Connect's fee
-# report with a notice (payments.receive_fees), or the Stripe balance sync with a line of its
-# own in the transaction's listing (record_stripe_balance_move).
-FEE_ASKERS = ("notice", "listing")
 
 
 async def _fee_ask(session, company_id, transaction_id: str) -> dict:

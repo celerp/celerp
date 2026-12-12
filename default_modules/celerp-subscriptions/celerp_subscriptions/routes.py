@@ -66,7 +66,7 @@ async def refused_period(session, company_id, entity_id: str, k: int | None) -> 
 
 
 class BillingOwnerBody(BaseModel):
-    owner: Literal["celerp", "stripe"]
+    owner: Literal[billing.OWNERS]
     mode: str | None = None
     request_key: str = Field(..., min_length=1, max_length=200)
     dry_run: bool = False
@@ -74,7 +74,7 @@ class BillingOwnerBody(BaseModel):
 
 
 class SettleOwnerBody(BaseModel):
-    decided: Literal["celerp", "stripe"] | None = None  # who bills it, said by a person; None asks Stripe
+    decided: Literal[billing.OWNERS] | None = None  # who bills it, said by a person; None asks Stripe
     shown: str | None = Field(None, max_length=600)  # the change and refusal the person decided after
 
 

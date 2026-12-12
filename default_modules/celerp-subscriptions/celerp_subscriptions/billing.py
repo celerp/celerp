@@ -104,6 +104,7 @@ def periods_of(state: dict) -> dict[str, dict]:
 
 
 STRIPE, CELERP, MOVING = "stripe", "celerp", "moving"
+OWNERS = (STRIPE, CELERP)  # who can bill a subscription
 
 
 @dataclass(frozen=True)

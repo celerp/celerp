@@ -29,7 +29,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.record_quantities import template_label
 from celerp.accounting_roles import RECOGNIZE_FIELD
 from celerp.services.business_time import business_today
-from celerp_subscriptions.billing import (CELERP, ENDED, MOVING, amendments_of, bills, decision_shown, doc_kind,
+from celerp_subscriptions.billing import (CELERP, ENDED, MOVING, OWNERS, amendments_of, bills, decision_shown, doc_kind,
                                          lines_on, ownership, send_written)
 from celerp_subscriptions.periods import BILLED, COLLECT_MODE, UNRESOLVED, shown
 from celerp_subscriptions.summary import NEEDS_YOU, SUMMARY_WINDOW
@@ -1057,7 +1057,7 @@ def _moving_section(entity_id: str, move: dict) -> FT:
         buttons += [Button(t(f"subscriptions.btn_{owner}_bills_it"), type="button", cls="btn btn--secondary btn--sm",
                            hx_get=f"{base}/decide?{urlencode({'owner': owner, 'date': move['until'], 'shown': decision_shown(move)})}",
                            hx_target="#sub-billing-owner", hx_swap="innerHTML")
-                    for owner in ("stripe", "celerp")]
+                    for owner in OWNERS]
     return Div(Div(P(said), *buttons, style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap"),
                Div(id="sub-billing-owner"))
 
@@ -2137,7 +2137,7 @@ def setup_routes(app) -> None:
         if not _token(request):
             return Response(status_code=401, headers={"HX-Redirect": "/login"})
         owner = request.query_params.get("owner")
-        if owner not in ("stripe", "celerp"):
+        if owner not in OWNERS:
             return Response(status_code=404)
         return _decide_panel(entity_id, owner, request.query_params.get("date") or EMPTY,
                              request.query_params.get("shown") or "")

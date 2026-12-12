@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from celerp.services.reconciled_marks import ENTITY_TYPE as RECONCILED_MARK
+
 
 def apply_system_event(state: dict, event_type: str, data: dict) -> dict:
     current = deepcopy(state)
@@ -35,7 +37,7 @@ def apply_system_event(state: dict, event_type: str, data: dict) -> dict:
         current.update({"by": None})
     elif event_type == "sys.reconciled_mark.marked":
         mark = {k: data[k] for k in ("je_id", "missing", "entry")}
-        current.update({"entity_type": "reconciled_mark", "platform": data["platform"], "record_id": data["record_id"],
+        current.update({"entity_type": RECONCILED_MARK, "platform": data["platform"], "record_id": data["record_id"],
                         "marks": [*current.get("marks", []), mark], "seq": current.get("seq", 0) + 1})
     elif event_type == "sys.reconciled_mark.unmarked":
         marks = current.get("marks", [])

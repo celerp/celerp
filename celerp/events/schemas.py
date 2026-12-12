@@ -1487,12 +1487,18 @@ class SysMigrationApplied(BaseModel):
     revision: str
 
 
+# Who asks a person to record a provider transaction's fee by hand: Celerp Connect's fee
+# report with a notice (payments.receive_fees), or the Stripe balance sync with a line of its
+# own in the transaction's listing (record_stripe_balance_move).
+FEE_ASKERS = ("notice", "listing")
+
+
 class SysOnlineFeeNoticed(BaseModel):
     # A person was asked to record a provider transaction's fee by hand, by a notice
     # (payments.receive_fees) or by the Stripe balance sync's listing; written only by
     # auto_je.ask_about_fee, so no one asks about the same fee a second time.
     transaction_id: str
-    by: Literal["notice", "listing"]
+    by: Literal[FEE_ASKERS]
 
 
 class SysOnlineFeeWithdrawn(BaseModel):

@@ -91,8 +91,9 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     installation (signed out of Celerp Connect, no Stripe account connected or access to it
     lost) refuses as Stripe does (StripeRefused)."""
     from celerp.connectors.stripe import (
-        _PAUSED_CODES, RELAY_REFUSED, _body, _detail, _object_missing, set_cancel_at_period_end,
+        RELAY_REFUSED, _body, _detail, _object_missing, set_cancel_at_period_end,
     )
+    from celerp.services.payments import CHECKOUT_PAUSED_CODES
 
     try:
         resp = await set_cancel_at_period_end(sub_id, company_id=str(company_id), cancel=cancel,
@@ -113,7 +114,7 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
                             if _object_missing(resp) else t("connectors.fail_not_connected", service="Stripe"))
     if resp.status_code == 402:
         raise StripeRefused(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
-    if resp.status_code == 409 and detail.get("code") in _PAUSED_CODES:
+    if resp.status_code == 409 and detail.get("code") in CHECKOUT_PAUSED_CODES:
         raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_paused"))
     if resp.status_code == 409 and detail.get("code") == "subscription_ended":
         raise SubscriptionEnded(detail.get("ended_at"), status_code=409,
