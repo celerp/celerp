@@ -255,6 +255,24 @@ async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_t
     assert not any(amount for role, amount in moved.items() if role.startswith("fx_")), moved
     assert await unbalanced_entries(session, auth) == []
 
+    # Two cash-basis lines (2 and 4 EUR at 21%) book pending tax of 0.52 and 1.04, a cent off the
+    # two converted together (1.55). Sent back in three returns, the last takes off what the bill
+    # pended less what the earlier returns took, so nothing stays on input tax or pending.
+    before = await roles(session, auth)
+    skus = [f"CB-{uuid.uuid4().hex[:6]}" for _ in range(2)]
+    bill = await finalized(client, auth, await doc(
+        client, auth, "bill", [{**line(1.0, caja, quantity=q), "sku": s, "name": "Beads"} for s, q in zip(skus, (2, 4))],
+        currency="EUR", conversion_rate=1.234))
+    for i, (s, q) in enumerate(zip(skus, (2, 4))):
+        ok(await _receive(client, auth, bill["id"], {"po_line_index": i, "sku": s, "name": "Beads", "quantity_received": q}))
+    lots = (await get(client, auth, bill["id"]))["received_item_ids"]
+    for lot, quantity in ((lots[0], 2), (lots[1], 1), (lots[1], 3)):
+        ok(await _return(client, auth, bill["id"], lot, quantity))
+    after = await roles(session, auth)
+    moved = {role: round(after.get(role, 0) - before.get(role, 0), 2) for role in {*before, *after}}
+    assert (moved.get("tax_input_pending", 0), moved.get("tax_input", 0), moved["payable"]) == (0.0, 0.0, 0.0), moved
+    assert await unbalanced_entries(session, auth) == []
+
 
 async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, session):
     """A credit note settles the tax it carries itself, never a share of the invoice's: on an

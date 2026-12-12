@@ -185,9 +185,8 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, cu
 
 def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
     """The part of a code's pending tax ``left`` (a debit balance: negative on a sale) after the
-    credits that stays pending while ``owed`` of the ``due`` they left is outstanding."""
-    if due <= 0:
-        return Decimal(0)
+    credits that stays pending while ``owed`` of the ``due`` they left is outstanding: nothing once
+    the credits leave nothing due (booked_shares takes nothing for no units)."""
     return _signed(booked_shares([Booked(abs(left), due)], [min(owed, due)], currency)[0], left)
 
 
