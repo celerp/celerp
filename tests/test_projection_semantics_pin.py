@@ -379,7 +379,7 @@ PINNED = {
     "default_modules/celerp-inventory/celerp_inventory/routes.py": "914cbe81e2a8345a",
     "default_modules/celerp-inventory/celerp_inventory/routes_attachments.py": "73d8245ee18503cf",
     "default_modules/celerp-inventory/celerp_inventory/search.py": "7a4c4f7f0c6151d8",
-    "default_modules/celerp-inventory/celerp_inventory/services.py": "6fe45de6d7d57259",
+    "default_modules/celerp-inventory/celerp_inventory/services.py": "863729d6e644ce96",
     "default_modules/celerp-manufacturing/celerp_manufacturing/__init__.py": "3543b4693a36a109",
     "default_modules/celerp-manufacturing/celerp_manufacturing/costing.py": "358baad8ebe62bba",
     "default_modules/celerp-manufacturing/celerp_manufacturing/expansion.py": "9fc534472833d035",
