@@ -37911,5 +37911,9 @@
     "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_line_over_several_lots_splits_its_total_by_quantity_to_the_cent": 0.271344184409827,
     "tests/test_stripe_queued_refund_oracle.py::test_a_refund_queued_while_stripe_moved_its_payment_comes_off_the_invoice_it_names[credit note on in_b]": 1.2,
     "tests/test_stripe_queued_refund_oracle.py::test_a_refund_queued_while_stripe_moved_its_payment_comes_off_the_invoice_it_names[no credit note]": 1.2,
-    "tests/test_split_payment_import.py::test_a_kept_refund_made_after_its_payment_was_released_is_refused_as_released": 0.9
+    "tests/test_split_payment_import.py::test_a_kept_refund_made_after_its_payment_was_released_is_refused_as_released": 0.9,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_dispute_and_release_delivered_again_after_the_payment_moved_are_recorded_once": 1.04149652691558,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names in_b not yet imported]": 2.128067087382078,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names in_b]": 0.9732474177144468,
+    "tests/test_stripe_queued_refund_oracle.py::test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once[names no invoice]": 0.8738094205036759
 }
