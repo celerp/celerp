@@ -1,17 +1,17 @@
 {
-  "celerp-accounting": "7fe8963a95c39afd356486a2631eb0d227a8c0612cc104c8d6cbdb82aa08fb06",
+  "celerp-accounting": "70ae3e7c2d7241f4c7cf828f0a72840d41fe50904ef60174d81b86cd7655db12",
   "celerp-admin": "42dd1624fd3dc98311e2d909dd0033e02d770353f359aeecb334587fccfb7b29",
   "celerp-ai": "a01916cdd3ad464bd138e0857d79630ca7cf7e377e0939c3c4f1a54ebe51c93c",
   "celerp-backup": "4fe4fe3a2d628aa42152a379e577e700dae7eea88acbcccca420c3fe44c5b623",
   "celerp-connectors": "0093c908be7288fa44f5b545bdce83129f49c4ea1ae3d5925a388ed4c79b209b",
-  "celerp-contacts": "79154a6d3fd1db5b11b79bbc267b108ae475fe58e461c2b9e3c9c9fdbdd452cb",
+  "celerp-contacts": "a268c8fcac72d34ee82b5ca484a5e77813ed7b434778a940727273a6bdfdc95f",
   "celerp-dashboard": "ac65f02d7c9ccd14ce4f77c4bd2bc7336d7e8ed3ca0877f7da87e2bf1796a10c",
-  "celerp-docs": "cf220668a16950f7256ce2413a66f7c7c3ee4002635d5b00d7546bf78229eb5f",
-  "celerp-fixed-assets": "728a480c241bcc3c98bccc5fc4db35ff0a8fb4d9b156ff43ee22fbdd474b4577",
-  "celerp-inventory": "a9547e23fa778227f72f897ca95cd858e7145d9099c5623a0186bea9ec4c37c6",
+  "celerp-docs": "96a453020343819e340ea94691f8508c8ee0c9a2c3a9b044e80e4d7ea66e8711",
+  "celerp-fixed-assets": "344151f8f62ff04c702fb4b71a9c3a68830b8a1d94deb75dc69f531f8c33bc2e",
+  "celerp-inventory": "09c8536bab8f62365317a6c4a49484e91716d75097aaca7616ab46bd6e2b1622",
   "celerp-labels": "a713fa0eb5bd7d8175cdf0c6c2cb7a350b2afc1b49902ab28ea3f6ff89e0820f",
   "celerp-manufacturing": "e17690c1889505b357601173f3dfebc04ed057c98859168f92df4a4d93020df3",
   "celerp-reports": "441b1c4fd10160839c9cd7fe07a44124937c69d21eb783c3748c28b77bfc6fde",
-  "celerp-subscriptions": "97333634ac04e09c6fc1ca04f5630462f749afd4d9c6b09b1a3923a228af15e2",
+  "celerp-subscriptions": "48686871ee119cac9485e6750effccbef979a7db2e2564cb6398edf9731dc04e",
   "celerp-verticals": "86a948dca453d76d000ef1e021bd16f48bf6d24d0a4166d7c6473861e000cdb0"
 }
