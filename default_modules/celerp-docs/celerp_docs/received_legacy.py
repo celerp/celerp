@@ -130,7 +130,7 @@ async def move_legacy_imports(session: AsyncSession) -> dict:
 
     # Each company's lock before its first record (company_lock.lock_company).
     await lock_company(session, *by_company)
-    moved: dict = {}
+    moved_count: dict = {}
     for entry in imported:
         if (entry.company_id, entry.entity_id) in kept:
             continue
@@ -147,12 +147,12 @@ async def move_legacy_imports(session: AsyncSession) -> dict:
             await session.delete(old)
         await session.flush()
         await ProjectionEngine.apply_event(session, entry)
-        moved[entry.company_id] = moved.get(entry.company_id, 0) + 1
+        moved_count[entry.company_id] = moved_count.get(entry.company_id, 0) + 1
 
-    for company_id, count in moved.items():
+    for company_id, count in moved_count.items():
         await _notify(session, company_id, count)
     await conn.run_sync(lambda c: set_meta(c, LEGACY_RECEIVED_KEY, "done"))
-    total = sum(moved.values())
+    total = sum(moved_count.values())
     if total:
         log.info("Moved %d earlier import(s) into Received", total)
     return {"changed": True, "moved": total}

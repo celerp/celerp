@@ -6065,8 +6065,8 @@ async def _legacy_cogs_truth(
         for alloc in cogs.allocations.values():
             for lot in alloc["lots"]:
                 if source.get(lot["lot_entity_id"]) in placed:
-                    on_placed[lot[ACCOUNT]] = on_placed.get(lot[ACCOUNT], _Dec(0)) + round_money(
-                        alloc["amount"], currency)
+                    on_placed[lot[ACCOUNT]] = money_total(
+                        (on_placed.get(lot[ACCOUNT], _Dec(0)), round_money(alloc["amount"], currency)))
         kept = {code: round_money(v, currency) - on_placed.get(code, _Dec(0)) for code, v in cogs.by_account.items()}
         moved = _placed_relief(basis, kept, on_placed, currency)
         if not standing:
@@ -6097,17 +6097,17 @@ async def _legacy_cogs_truth(
                 for lot in covered}
         movers = [lot.entity_id for lot in covered if lot.entity_id in placed]
         raw = [to_decimal(lot_cost_of_sale(booked.get(i, {}))) for i in movers]
-        rest = sum((round_money(v, currency) for v in basis.values()), _Dec(0)) \
-            - sum((v for i, v in cost.items() if i not in placed), _Dec(0))
+        rest = money_net(money_total(round_money(v, currency) for v in basis.values()),
+                         money_total(v for i, v in cost.items() if i not in placed))
         rounding = _Dec(10) ** -currency_dp(currency) / 2 * (len(basis) + len(covered))
         share = {**cost, **dict(zip(movers, allocate_pro_rata(rest, raw, currency)))} \
-            if any(raw) and abs(rest - sum(raw, _Dec(0))) <= rounding else cost
+            if any(raw) and abs(money_net(rest, money_total(raw))) <= rounding else cost
         for lot in covered:
             code = lot_account(booked.get(lot.entity_id, {}))
             into = on_placed if lot.entity_id in placed else kept
-            into[code] = into.get(code, _Dec(0)) + share[lot.entity_id]
+            into[code] = money_total((into.get(code, _Dec(0)), share[lot.entity_id]))
             if lot.entity_id in out_ids:
-                truth[code] = truth.get(code, _Dec(0)) + cost[lot.entity_id]
+                truth[code] = money_total((truth.get(code, _Dec(0)), cost[lot.entity_id]))
         moved = _placed_relief(basis, kept, on_placed, currency)
     for code, amount in moved.items():
         truth[code] = money_total((truth.get(code, _Dec(0)), amount))
@@ -6129,11 +6129,11 @@ def _placed_relief(relief: dict[str, _Dec], kept: dict[str, _Dec], placed: dict[
     relief, one back in stock returns its cost to the account its value now sits on."""
     booked = {code: round_money(v, currency) for code, v in relief.items()}
     beyond = {code: booked.get(code, _Dec(0)) - kept.get(code, _Dec(0)) for code in booked.keys() | kept.keys()}
-    if any(v < 0 for v in beyond.values()) or sum(beyond.values(), _Dec(0)) != sum(placed.values(), _Dec(0)):
+    if any(v < 0 for v in beyond.values()) or money_total(beyond.values()) != money_total(placed.values()):
         raise CogsShareUnknown()
     moved = {code: v for code, v in beyond.items() if v}
     for code, amount in placed.items():
-        moved[code] = moved.get(code, _Dec(0)) - amount
+        moved[code] = money_net(moved.get(code, _Dec(0)), amount)
     return moved
 
 

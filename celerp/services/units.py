@@ -214,9 +214,11 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
         if key == "weight_unit":
             agrees = str(value).strip() == expected
         else:
+            given_weight, stored_weight = (to_decimal(v, tolerant=True) for v in (value, expected))
             try:
-                agrees = round(float(value), 10) == round(float(expected), 10)
-            except (TypeError, ValueError, OverflowError):
+                agrees = None not in (given_weight, stored_weight) and (
+                    sum_quantities([given_weight], 10) == sum_quantities([stored_weight], 10))
+            except InvalidOperation:  # too many digits to round to 10 places: no weight agrees
                 agrees = False
         if not agrees:
             return key
@@ -235,7 +237,7 @@ def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label
         return catalog_refusal("inventory.err_sell_unit_needs_quantity",
                                item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))
     expected = net_weight_fields(item, unit_map, before)[key]
-    shown = expected if key == "weight_unit" else plain_number(float(expected))
+    shown = expected if key == "weight_unit" else plain_number(sum_quantities([expected], 10))
     return catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
                            unit=item.get("sell_by"), expected=shown)
 

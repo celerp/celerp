@@ -341,6 +341,30 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
     await assert_settled(client, session, auth)
 
 
+async def test_a_stock_gain_fills_the_room_an_undone_receipt_reopens(client, session, auth):
+    """Two lots sold, three units back on notes with no invoice: the third is a stock gain.
+    Undoing the receipt that took the older lot back leaves two units back from the customer
+    who had two, so neither sale can be taken back as well: stock stays at the two bought."""
+    sku = f"GFR-{uuid.uuid4().hex[:4]}"
+    x, y = await _lot(client, auth, sku, 1, 10.0), await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(x, sku, 1), (y, sku, 1)])
+    await _ship(client, auth, inv, x, y)
+    notes = [await _unlinked_cn(client, auth, sku, 1) for _ in range(3)]
+    for cn in notes[:2]:
+        r = await _return(client, auth, cn, sku, 1)
+        assert r.status_code == 200, r.text
+    await _no_sale(session, auth, await _return(client, auth, notes[2], sku, 1), {10.0, 30.0}, sku)
+    assert (await client.delete(f"/docs/{notes[1]}/receive-return", headers=auth["headers"])).status_code == 200
+    await session.rollback()
+    for lot in (x, y):
+        r = await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json={"line_entity_ids": [lot]})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["message_key"] == "lines.unship_goods_came_back"
+    await session.rollback()
+    assert [float((await _state(session, auth, lot))["status"] == "sold") for lot in (x, y)] == [1.0, 1.0]
+    await assert_settled(client, session, auth)
+
+
 async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str | None = None, unit_cost=None) -> None:
     """Rewrite returned ``lots`` as v2.10.0 created them: valued from ``valued_from`` (else as
     recorded), a unit ``cost_price`` (``unit_cost``, one for every lot or {lot: unit cost}, else
@@ -799,7 +823,7 @@ async def test_a_sale_part_of_which_came_back_cannot_be_unshipped_until_the_retu
     await assert_settled(client, session, auth)
 
 
-async def test_an_undone_costed_receipt_leaves_a_later_receipt_with_no_sale_as_it_was(client, session, auth):
+async def test_a_later_receipt_with_no_sale_stands_in_for_an_undone_costed_receipt(client, session, auth):
     sku = f"RES-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 10.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
@@ -817,16 +841,23 @@ async def test_an_undone_costed_receipt_leaves_a_later_receipt_with_no_sale_as_i
     assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
     await session.rollback()
     # Undoing the costed receipt books its cost of sales again; the later receipt stays the
-    # stock gain it was, never taking the sale's cost back, so nothing of the sale is back
-    # and it can be un-shipped.
+    # stock gain it was, never taking the sale's cost back, but it is the unit the customer
+    # gave back: it stands in for the one undone, so the sale still cannot be un-shipped
+    # (one unit bought, never two in stock) until that receipt is undone too.
     u = await client.delete(f"/docs/{first}/receive-return", headers=auth["headers"])
     assert u.status_code == 200, u.text
     await session.rollback()
     assert await _net(session, auth, "5100") == 10.0
+    assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 409, r.text
+    assert r.json()["detail"]["message_key"] == "lines.unship_goods_came_back"
+    await session.rollback()
+    u = await client.delete(f"/docs/{second}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await session.rollback()
     assert (r := await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json=body)).status_code == 200, r.text
     session.expire_all()
     assert await _net(session, auth, "5100") == 0.0
-    assert (await _state(session, auth, later))["status"] == "available"
+    assert (await _state(session, auth, later))["status"] != "available"
     await assert_settled(client, session, auth)
 
 

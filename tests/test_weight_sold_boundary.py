@@ -84,7 +84,8 @@ async def test_an_edit_that_changes_the_sell_unit_stores_it_as_the_weight_unit(c
     assert await _shown(session, auth, item) == ("carat", 1000, 1000, "carat")
 
 
-@pytest.mark.parametrize("field,value", [("weight_unit", "gram"), ("weight", 3)])
+# 1e300 has more digits than a weight can be rounded to: it contradicts the stored weight too.
+@pytest.mark.parametrize("field,value", [("weight_unit", "gram"), ("weight", 3), ("weight", 1e300)])
 async def test_patch_refuses_a_weight_that_contradicts_the_sell_unit(client, auth, session, field, value):
     item = await _create(client, auth, f"WB-PATCH-{field}", 10)
     r = await client.patch(f"/items/{item}", headers=auth["headers"],

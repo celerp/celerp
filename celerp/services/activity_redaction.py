@@ -53,7 +53,7 @@ _CORE_EVENT_PERMISSIONS = {
 }
 # An event that neither an installed module nor core names (a removed module's) is read by
 # those who manage the company.
-UNOWNED_EVENT_PERMISSION = "manage_company_settings"
+_UNOWNED_EVENT_PERMISSION = "manage_company_settings"
 
 
 def _event_permissions() -> list[tuple[str, str]]:
@@ -67,7 +67,7 @@ def _event_permissions() -> list[tuple[str, str]]:
 def can_read_event(event_type: str, settings: dict | None, role: str | None) -> bool:
     """Whether this role may read an event of ``event_type``."""
     permission = next((perm for prefix, perm in _event_permissions() if event_type.startswith(prefix)),
-                      UNOWNED_EVENT_PERMISSION)
+                      _UNOWNED_EVENT_PERMISSION)
     return role_has_permission(settings, role or "", permission)
 
 
@@ -78,7 +78,7 @@ def readable_events(stmt: Select, settings: dict | None, role: str | None) -> Se
     held = lambda perm: role_has_permission(settings, role or "", perm)  # noqa: E731
     rules = [(LedgerEntry.event_type.startswith(prefix, autoescape=True), true() if held(perm) else false())
              for prefix, perm in _event_permissions()]
-    return stmt.where(case(*rules, else_=true() if held(UNOWNED_EVENT_PERMISSION) else false()))
+    return stmt.where(case(*rules, else_=true() if held(_UNOWNED_EVENT_PERMISSION) else false()))
 
 
 # The events that are a cost as a whole, each with the only fields of its data a reader who
