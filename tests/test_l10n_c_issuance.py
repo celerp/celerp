@@ -859,7 +859,8 @@ async def test_two_country_modules_each_send_their_own_companys_invoice(client, 
 
 async def test_a_declared_transport_that_cannot_load_refuses_the_issue(client, session, monkeypatch, data_dir):
     """A module that declares an invoice transport whose handler cannot be loaded never issues
-    locally: the issue is refused naming the module, with no operation and no number."""
+    locally: the issue is refused naming the module, with no operation and no number. A return
+    whose module's return transport cannot be loaded is refused the same way and stays unfiled."""
     for _ in admit(monkeypatch, "celerp_l10n_zzph", handlers={
             ("authority_transport", "invoice"): "test_l10n_c_issuance:NoSuchTransport"}):
         auth, g, loc = await _setup(client, session)
@@ -867,6 +868,16 @@ async def test_a_declared_transport_that_cannot_load_refuses_the_issue(client, s
         detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "transport")
         assert detail["message_key"] == "compliance.issue_transport" and "celerp_l10n_zzph" in detail["message"]
         assert await _ops(session, doc_id) == [] and (await get(client, auth, doc_id))["status"] == "draft"
+    for _ in admit(monkeypatch, "celerp_l10n_zzes", handlers={
+            ("authority_transport", "return"): "test_l10n_c_issuance:NoSuchTransport"}):
+        auth, g, loc = await _setup(client, session, "zzES")
+        prepared = ok(await post(client, auth, "/tax-returns/303/2026-3T/prepare"))
+        r = await post(client, auth, "/tax-returns/303/2026-3T/file",
+                       {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]})
+        assert r.status_code == 409, r.text
+        detail = r.json()["detail"]
+        assert detail["message_key"] == "compliance.issue_transport" and "celerp_l10n_zzes" in detail["message"]
+        assert ok(await client.get("/tax-returns/303/2026-3T", headers=auth["headers"]))["status"] != "filed"
 
 
 # -- Record chain and checks a module answers ---------------------------------------------------------

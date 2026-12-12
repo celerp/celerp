@@ -52,9 +52,8 @@ def transport_refusal(module: str, kind: str | None = None) -> dict | None:
     """The refusal while ``module`` declares a transport (of ``kind``; with None, any) that is
     not running: what it would send could reach no authority, and settling it here instead
     would issue without the authority. None otherwise."""
-    if entries.unavailable(module, "authority_transport", kind):
-        return catalog_refusal("compliance.issue_transport", module=module)
-    return None
+    return (catalog_refusal("compliance.issue_transport", module=module)
+            if entries.unavailable(module, "authority_transport", kind) else None)
 
 
 def awaits_transport(module: str, kind: str) -> bool:

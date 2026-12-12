@@ -56,6 +56,14 @@ async def test_partial_unlinked_credit_lists_the_residual(client, session, zz_mo
     assert not ret["fileable"] and _gap(ret) == 6.0
     assert [(r["ref_id"], r["tax"], r["step"]) for r in ret["unboxed"]] == [(invoice["ref_id"], 6.0, "credit")]
 
+    # A credit of part of a two-line invoice comes off its first line only: the second is listed whole.
+    two = await _issued(client, auth, "invoice", [line(100.0, stray), line(100.0, stray)], day())
+    await _issued(client, auth, "credit_note", [line(50.0, stray)], day(), original_doc_id=two["id"])
+    ret = await _prepare(client, auth, "2550Q", per)
+    assert _gap(ret) == 24.0
+    assert sorted((r["ref_id"], r["tax"]) for r in ret["unboxed"]) == sorted(
+        [(invoice["ref_id"], 6.0), (two["ref_id"], 6.0), (two["ref_id"], 12.0)])
+
 
 async def test_credit_of_one_of_two_lists_only_the_open_one(client, session, zz_modules):
     auth, vat, stray, per = await _setup(client, session)
