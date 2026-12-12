@@ -4862,6 +4862,8 @@
   "inventory.err_amount_negative": "{field} は 0 未満にできません。0 以上を入力してください。",
   "inventory.err_sell_by_required": "この品目の販売単位を選んでください。",
   "inventory.err_unit_unknown": "{unit} は登録済みの単位ではありません。一覧から単位を選ぶか、先に グローバル設定、在庫、単位 で追加してください。",
+  "inventory.err_switch_needs_pieces": "この品目には{unit}単位で販売するための個数がありません。先に個数を入力するか、新しい単位と一緒に{unit}で数量を入力してください。",
+  "inventory.err_switch_needs_weight": "この品目には{unit}単位で販売するための重量がありません。先に重量を入力するか、新しい単位と一緒に{unit}で数量を入力してください。",
   "inventory.err_weight_is_quantity": "{unit}単位で販売する品目では、重量がそのまま数量になります。{unit}で値を1つ入力するか、先に品目の販売単位を変更してください。",
   "inventory.err_fields_restricted": "あなたのロールでは次の項目を変更できません: {fields}。編集できるロールの人に依頼するか、会社のオーナーに グローバル設定 の「ユーザー」であなたのロールにその権限を付与するよう依頼してください。",
   "inventory.err_price_derived": "{lists} は {base} の価格から算出されます。代わりに {base} の価格を編集するか、グローバル設定、連絡先、価格表 で価格表の係数を変更してください。",

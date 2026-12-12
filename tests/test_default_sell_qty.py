@@ -1475,7 +1475,7 @@ async def test_raw_batch_import_refuses_a_unit_change_under_a_finer_stored_quant
     r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [
         _batch_record(item, "item.patched", sell_by="piece")]})
     assert r.status_code == 200, r.text
-    assert len(r.json()["errors"]) == 1 and "decimal places" in r.text, r.json()
+    assert len(r.json()["errors"]) == 1 and "inventory.err_switch_needs_pieces" in r.text, r.json()
     assert (await _state(session, auth, item))["sell_by"] == "carat"
 
 

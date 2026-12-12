@@ -4862,6 +4862,8 @@
   "inventory.err_amount_negative": "{field} ne peut pas être inférieur à zéro. Saisissez zéro ou plus.",
   "inventory.err_sell_by_required": "Choisissez l'unité dans laquelle cet article est vendu.",
   "inventory.err_unit_unknown": "{unit} ne fait pas partie de vos unités. Choisissez une unité dans la liste, ou ajoutez-la d'abord dans Configuration globale, Inventaire, Unités.",
+  "inventory.err_switch_needs_pieces": "Cet article n'a pas de nombre de pièces pour être vendu au {unit}. Saisissez d'abord son nombre de pièces, ou saisissez sa quantité en {unit} avec la nouvelle unité.",
+  "inventory.err_switch_needs_weight": "Cet article n'a pas de poids pour être vendu au {unit}. Saisissez d'abord son poids, ou saisissez sa quantité en {unit} avec la nouvelle unité.",
   "inventory.err_weight_is_quantity": "Pour un article vendu au {unit}, le poids est sa quantité. Saisissez une seule valeur en {unit}, ou changez d'abord l'unité de vente de l'article.",
   "inventory.err_fields_restricted": "Votre rôle ne peut pas modifier ces champs : {fields}. Demandez à une personne dont le rôle le permet, ou demandez au propriétaire de l'entreprise d'accorder cette autorisation à votre rôle dans Configuration globale, Utilisateurs.",
   "inventory.err_price_derived": "{lists} est calculé à partir du prix {base}. Modifiez plutôt le prix {base}, ou changez le coefficient de la liste de prix dans Configuration globale, Contacts, Listes de prix.",

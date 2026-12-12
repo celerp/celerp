@@ -3654,6 +3654,16 @@ async def build_import_records(
             errors.extend(price_errors)
             continue
 
+        if (target is not None and _has_value(row, "sell_by")
+                and sell_by != str((target.state or {}).get("sell_by") or "") and not amount_source):
+            errors.append({
+                "row": i + 1,
+                "field": "sell_by",
+                "code": "sell_by_change_needs_quantity",
+                "message": "Changing sell_by during upsert requires quantity, pieces, or weight",
+            })
+            continue
+
         # The sell unit and quantity the row leaves the item with, resolved as an item edit
         # resolves them; an item sold by weight takes its weight and weight unit from them.
         sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
@@ -3683,14 +3693,6 @@ async def build_import_records(
             continue
 
         current = target.state or {}
-        if _has_value(row, "sell_by") and sell_by != str(current.get("sell_by") or "") and not amount_source:
-            errors.append({
-                "row": i + 1,
-                "field": "sell_by",
-                "code": "sell_by_change_needs_quantity",
-                "message": "Changing sell_by during upsert requires quantity, pieces, or weight",
-            })
-            continue
 
         # Blank cells are non-destructive during upsert. This keeps a narrow CSV
         # from clearing fields it never intended to manage. Explicit clearing stays
@@ -4405,8 +4407,9 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     ``stored`` is the item's state (empty for a new item), ``changes`` the new values the
     caller sent. The unit is the sent sell_by, else the stored one. The quantity is the sent
     quantity; else, sold by weight, the sent weight; else, on a switch between kinds of unit,
-    the stored measure of the new kind (the weight, or the pieces, a sent pieces first), unknown
-    (None) when the item has none until the user sets it; else the stored quantity, so a change
+    the stored measure of the new kind (the weight, or the pieces, a sent pieces first), and a
+    switch with neither leaves the quantity unknown, so it is refused naming the amount to send;
+    else the stored quantity, so a change
     between weight units corrects the unit and converts nothing. A new item switches from no unit
     and holds nothing (0) until it is given a quantity. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
     weight or weight unit that disagrees, or a cleared weight, is refused, as is a quantity
@@ -4423,9 +4426,13 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
         qty = to_float(changes["weight"], tolerant=True)
     elif switched and by_weight:
         qty = stored.get("weight")
+        if qty is None:
+            raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_weight", unit=unit))
     elif switched and by_pieces:
         pieces = changes["pieces"] if "pieces" in changes else (stored.get("attributes") or {}).get("pieces")
-        qty = int(pieces) if pieces is not None else None
+        if pieces is None:
+            raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_pieces", unit=unit))
+        qty = int(pieces)
     else:
         qty = stored.get("quantity") if stored else 0
     if by_weight and (
@@ -4730,7 +4737,7 @@ async def write_import_batch(
         # Sell Qty held to that unit: a value the record sets, a stored one when the unit changes.
         stored_state = (stored_proj.state or {}) if stored_proj is not None else {}
         unit_changed = bool(sell_by) and sell_by != str(stored_state.get("sell_by") or "")
-        sent = {k: data[k] for k in _AMOUNT_RESOLVE_KEYS if k in data}
+        sent = {k: data[k] for k in (*_AMOUNT_RESOLVE_KEYS, "pieces") if k in data}
         if "quantity" in sent:
             sent["quantity"] = to_float(sent["quantity"], tolerant=True)
         try:

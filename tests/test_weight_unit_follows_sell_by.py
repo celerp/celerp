@@ -389,12 +389,72 @@ async def test_a_migrated_item_sold_by_weight_weighs_its_opening_stock(client, s
     assert _amounts(state) == (3, "gram", 3, "gram")
 
 
+async def _switch_lot(client, auth, direction: str, stored: bool) -> str:
+    """A lot to switch kind of unit: carat 10 ct to piece (stored = it holds a piece count of 3),
+    or piece 10 to carat (stored = it holds a weight of 2.5 ct)."""
+    body = ({"sell_by": "carat", "quantity": 10.0} | ({"attributes": {"pieces": 3}} if stored else {})
+            if direction == "w2p" else
+            {"sell_by": "piece", "quantity": 10, "attributes": {"pieces": 10}}
+            | ({"weight": 2.5, "weight_unit": "carat"} if stored else {}))
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Rubies", "status": "available", **body})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+_NEEDS_PIECES, _NEEDS_WEIGHT = "inventory.err_switch_needs_pieces", "inventory.err_switch_needs_weight"
+
+
 @pytest.mark.asyncio
-async def test_a_switch_to_pieces_with_no_piece_count_leaves_the_quantity_unknown(client, session, auth):
-    # The item holds no piece count, so its quantity is unknown until the user sets it.
-    item = await _gram_item(client, auth, qty=3.0)
-    await _patch(client, auth, item, sell_by="piece")
-    assert (await _state(session, auth, item)).get("quantity") is None
+@pytest.mark.parametrize("door", ["edit", "import"])
+@pytest.mark.parametrize("direction, stored, sent, expected", [
+    # carat 10 ct -> piece: (quantity, weight, weight_unit, pieces) after, or the refusal's key.
+    ("w2p", False, {}, _NEEDS_PIECES),
+    ("w2p", False, {"weight": 0.5}, _NEEDS_PIECES),
+    ("w2p", False, {"pieces": 4}, (4, 10.0, "carat", 4)),
+    ("w2p", False, {"quantity": 5}, (5, 10.0, "carat", None)),
+    ("w2p", True, {}, (3, 10.0, "carat", 3)),
+    ("w2p", True, {"pieces": 4}, (4, 10.0, "carat", 4)),
+    ("w2p", True, {"quantity": 5}, (5, 10.0, "carat", 3)),
+    # piece 10 -> carat.
+    ("p2w", False, {}, _NEEDS_WEIGHT),
+    ("p2w", False, {"pieces": 12}, _NEEDS_WEIGHT),
+    ("p2w", False, {"weight": 2.5}, (2.5, 2.5, "carat", 10)),
+    ("p2w", False, {"quantity": 3}, (3, 3, "carat", 10)),
+    ("p2w", True, {}, (2.5, 2.5, "carat", 10)),
+    ("p2w", True, {"quantity": 3}, (3, 3, "carat", 10)),
+    ("p2w", True, {"quantity": 3, "weight": 2.5}, "inventory.err_weight_is_quantity"),
+])
+async def test_a_switch_between_kinds_of_unit_takes_the_amount_sent_or_stored_else_is_refused(
+        client, session, auth, door, direction, stored, sent, expected):
+    # A switch between weight and pieces lands the same through an item edit and an import
+    # record: an amount of the new kind that is sent wins, else the stored one; with neither the
+    # quantity is unknown, so the switch is refused naming what to send and the lot is untouched.
+    item = await _switch_lot(client, auth, direction, stored)
+    changes = {"sell_by": "piece" if direction == "w2p" else "carat", **sent}
+    session.expire_all()
+    before = await _state(session, auth, item)
+    if door == "edit":
+        r = await client.patch(f"/items/{item}", headers=auth["headers"], json={
+            "fields_changed": {k: {"old": None, "new": v} for k, v in changes.items()}})
+        refused = r.json()["detail"]["message_key"] if r.status_code == 422 else None
+        assert r.status_code in (200, 422), r.text
+    else:
+        r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [{
+            "entity_id": item, "event_type": "item.patched", "source": "csv_import", "data": changes,
+            "idempotency_key": f"csv:item:{item}:patch:{uuid.uuid4().hex}"}]})
+        assert r.status_code == 200, r.text
+        errors = r.json()["errors"]
+        refused = errors[0]["params"]["refusal"]["message_key"] if errors else None
+    session.expire_all()
+    s = await _state(session, auth, item)
+    if isinstance(expected, str):
+        assert refused == expected, r.text
+        assert s == before, s
+    else:
+        assert refused is None, r.text
+        assert (s["quantity"], s.get("weight"), s.get("weight_unit"),
+                (s.get("attributes") or {}).get("pieces")) == expected, s
 
 
 async def _carat_lot_of_three_stones(client, auth) -> str:
@@ -557,3 +617,4 @@ async def test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_w
     session.expire_all()
     rebuilt = await _state(session, auth, item)
     assert (*_amounts(rebuilt), rebuilt.get("cost_total")) == (*_amounts(live), live.get("cost_total")), rebuilt
+
