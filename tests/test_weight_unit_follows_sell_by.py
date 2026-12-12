@@ -38,15 +38,29 @@ async def test_changing_sell_by_then_quantity_keeps_the_weight_unit_in_step(clie
 
 
 @pytest.mark.asyncio
-async def test_transform_into_a_weight_unit_takes_that_unit(client, session, auth):
+@pytest.mark.parametrize("sent, refused", [
+    ({}, False),
+    ({"child_weight": 1000, "child_weight_unit": "carat"}, False),
+    ({"child_weight": 3}, True),
+    ({"child_weight_unit": "gram"}, True),
+], ids=["no_weight", "matching_weight", "conflicting_weight", "conflicting_weight_unit"])
+async def test_transform_into_a_weight_unit_takes_that_unit(client, session, auth, sent, refused):
+    """The child sold by carat weighs its quantity in carats; a typed weight or weight unit
+    that disagrees is refused, as every other item write refuses it, and nothing is written."""
     parent = await _gram_item(client, auth)
     r = await client.post(f"/items/{parent}/transform", headers=auth["headers"], json={
         "child_sku": f"WC-{uuid.uuid4().hex[:6]}", "child_category": "Gold", "child_sell_by": "carat",
-        "child_quantity": 1000})
+        "child_quantity": 1000, **sent})
+    session.expire_all()
+    if refused:
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["message_key"] == "inventory.err_weight_is_quantity"
+        assert (await _state(session, auth, parent))["status"] == "available"
+        return
     assert r.status_code == 200, r.text
     child = r.json().get("child_id") or r.json().get("id")
     s = await _state(session, auth, child)
-    assert (s["sell_by"], s["weight"], s["weight_unit"]) == ("carat", 1000, "carat")
+    assert (s["quantity"], s["sell_by"], s["weight"], s["weight_unit"]) == (1000, "carat", 1000, "carat")
 
 
 @pytest.mark.asyncio

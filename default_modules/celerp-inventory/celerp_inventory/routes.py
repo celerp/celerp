@@ -4013,7 +4013,13 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     _transform_unit_map = {u["name"]: u for u in _transform_units}
     if payload.child_sell_by not in _transform_unit_map:
         raise HTTPException(status_code=422, detail=t("inventory.err_unit_unknown", unit=payload.child_sell_by))
-    validate_quantity(payload.child_quantity, _transform_unit_map[payload.child_sell_by]["decimals"])
+    # The child's weight as sent; its quantity, and sold by weight its weight, resolved from it.
+    child_sent = {"sell_by": payload.child_sell_by, "quantity": payload.child_quantity}
+    if payload.child_weight is not None:
+        child_sent["weight"] = payload.child_weight
+    if payload.child_weight_unit:
+        child_sent["weight_unit"] = payload.child_weight_unit
+    child_amounts = resolve_item_amounts({}, child_sent, _transform_unit_map)
 
     # Child SKU uniqueness against existing items is no longer enforced - SKUs may
     # repeat across physical lots; lot identity is carried by barcode / entity_id.
@@ -4059,7 +4065,6 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     child_data.update({
         "sku": payload.child_sku,
         "name": (payload.child_name or "").strip() or parent.state.get("name", payload.child_sku),
-        "quantity": payload.child_quantity,
         "sell_by": payload.child_sell_by,
         "category": payload.child_category,
         "status": "available",
@@ -4071,17 +4076,10 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # A transform yields a DIFFERENT product, so no product-family identity carries.
     child_data.pop("gtin", None)
     child_data.pop("catalog_item_id", None)
-    if payload.child_weight is not None:
-        child_data["weight"] = payload.child_weight
-    if payload.child_weight_unit:
-        child_data["weight_unit"] = payload.child_weight_unit
+    child_data.update({k: v for k, v in child_sent.items() if k in ("weight", "weight_unit")})
+    child_data.update(child_amounts)
     if payload.child_pieces is not None:
         child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}
-    if is_weight_unit(payload.child_sell_by, _transform_unit_map):
-        # Sold by weight, the child's net weight is its quantity in its sell unit, never the
-        # parent's unit carried over.
-        child_data["weight"] = payload.child_quantity
-        child_data["weight_unit"] = payload.child_sell_by
     # A Default Sell Qty the child's unit cannot hold is not carried over (never rounded):
     # the child scans its unit's default, and the result says which setting was left behind.
     notices = []
