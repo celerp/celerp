@@ -215,8 +215,11 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
             agrees = str(value).strip() == expected
         else:
             given_weight, stored_weight = (to_decimal(v, tolerant=True) for v in (value, expected))
-            agrees = None not in (given_weight, stored_weight) and (
-                sum_quantities([given_weight], 10) == sum_quantities([stored_weight], 10))
+            try:
+                agrees = None not in (given_weight, stored_weight) and (
+                    sum_quantities([given_weight], 10) == sum_quantities([stored_weight], 10))
+            except InvalidOperation:  # too many digits to round to 10 places: no weight agrees
+                agrees = False
         if not agrees:
             return key
     return None
