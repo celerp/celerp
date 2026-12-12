@@ -10,7 +10,8 @@ import uuid
 
 import pytest
 
-from tax_money_support import code, codes, company, doc, finalized, get, line, ok, pay, post, role_funds, roles
+from tax_money_support import (code, codes, company, doc, finalized, get, line, ok, pay, post, role_funds, roles,
+                               unbalanced_entries)
 
 pytestmark = pytest.mark.asyncio
 
@@ -196,3 +197,29 @@ async def test_cash_basis_moves_keep_each_fund(client, session):
     assert await role_funds(session, seller, "tax_output_pending") == {}
     assert await role_funds(session, seller, "tax_output") == {("tax_output", g["R"]): -210.0,
                                                                ("tax_output", g["U1"]): -105.0}
+
+
+async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_the_conversion_cent(client, session):
+    """A bill in another currency with a tax due on issue beside a cash-basis tax books each at its
+    own converted figure (1.23 and 2.59), a cent off the two converted together (3.83). Once all
+    its goods have gone back, accounts payable holds nothing for the bill and that cent is a
+    stock shrinkage loss, never an exchange difference."""
+    from test_receipt_accounting import _receive, _return
+
+    auth, caja = await _cash_company(client, session, "purchase")
+    listed = ok(await client.get("/companies/me/purchasing-taxes", headers=auth["headers"]))
+    vat = (await codes(client, auth, [*listed, code("IVA 10", 10, "purchase")], "purchase"))["IVA 10"]["id"]
+    before = await roles(session, auth)
+    sku = f"CB-{uuid.uuid4().hex[:6]}"
+    bill = await finalized(client, auth, await doc(
+        client, auth, "bill", [{**line(1.0, vat, caja, quantity=10), "sku": sku, "name": "Beads"}],
+        currency="EUR", conversion_rate=1.234))
+    ok(await _receive(client, auth, bill["id"], {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 10}))
+    lot = (await get(client, auth, bill["id"]))["received_item_ids"][0]
+    for quantity in (4, 6):
+        ok(await _return(client, auth, bill["id"], lot, quantity))
+    after = await roles(session, auth)
+    moved = {role: round(after.get(role, 0) - before.get(role, 0), 2) for role in {*before, *after}}
+    assert (moved["payable"], moved["stock_shrinkage"]) == (0.0, 0.01), moved
+    assert not any(amount for role, amount in moved.items() if role.startswith("fx_")), moved
+    assert await unbalanced_entries(session, auth) == []
