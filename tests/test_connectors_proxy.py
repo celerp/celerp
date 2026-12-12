@@ -446,6 +446,30 @@ async def test_failed_reset_changes_nothing_and_offers_to_reset_anyway():
 
 
 @pytest.mark.asyncio
+async def test_a_reset_the_api_refuses_says_why_and_changes_nothing():
+    """A reset the API refuses (an error answer, not a failed result) is shown with the API's
+    reason in the card, nothing disconnected, never a server error."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+    from ui.api_client import APIError
+    from ui.app import app as ui_app
+
+    reason = "Only the installation owner can reset this connector."
+    with patch(
+        "ui.api_client.get_company",
+        AsyncMock(return_value={"id": "00000000-0000-0000-0000-000000000002", "settings": {},
+                                "current_role": "owner"}),
+    ), patch("ui.api_client.reset_unassigned_connector", AsyncMock(side_effect=APIError(403, reason))):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
+            client.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await client.delete("/settings/connectors/woocommerce/reset")
+
+    html = r.content.decode()
+    assert r.status_code == 200 and reason in html, html
+    assert "Nothing was disconnected or changed." in html
+
+
+@pytest.mark.asyncio
 async def test_connector_linked_twice_shows_banner_and_disconnect():
     """A connector linked to more than one company is shown, never resolved on
     its own: a linked company can disconnect it; any other sees the explanation

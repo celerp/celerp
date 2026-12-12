@@ -697,8 +697,14 @@ async def test_while_stripe_refuses_a_person_says_who_bills_it_recorded_as_their
     await takeover.settle_moving(uuid.UUID(co.cid))
     asked = len(co.relay.cancels)
 
-    r = await _settle(co, eid, decided=decided)
-    assert r.status_code == 200 and r.json()["owner"] == decided, r.text
+    # Confirmed on the agreement page: the confirm says who bills it from now on.
+    from ui.i18n import sentence, t
+    r = await co.ui.post(f"/subscriptions/{eid}/billing-owner/settle",
+                         data={"decided": decided, "shown": await _shown(co)})
+    done = sentence("subscriptions.takeover_done", date="2026-04-01") if decided == "celerp" \
+        else t("subscriptions.hand_back_done")
+    assert r.status_code == 204 and r.headers["HX-Redirect"] == f"/subscriptions/{eid}", r.text
+    assert json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"] == done
     assert len(co.relay.cancels) == asked
     ag = await agreement_of(co, "sub_1")
     assert _owner_of(ag) == decided and (_until(ag) == "2026-04-01") == (decided == "celerp")
