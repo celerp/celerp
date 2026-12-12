@@ -186,3 +186,45 @@ async def test_a_share_with_an_online_fee_follows_stripe(stripe_company):
     assert out == {"in_a": 600.0, "in_b": 0.0}
     assert await count(co.engine, "projections", "company_id = :c AND entity_id LIKE :e",
                        c=co.cid, e="je:auto:%:online-fees:%") == 1
+
+
+
+async def _nets(co) -> dict:
+    r = await co.api.get("/accounting/trial-balance", headers=co.headers)
+    assert r.status_code == 200, r.text
+    return {line["code"]: float(line["net"]) for line in r.json()["lines"] if float(line["net"])}
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["moved", "moved back"])
+@pytest.mark.parametrize("order", ["refund-first", "move-first"])
+@pytest.mark.parametrize("move", list(MOVES))
+async def test_the_books_are_the_same_whichever_order_the_refund_and_the_move_arrive_in(
+        stripe_company, move, order, back):
+    """Stripe's delivery books re_1 (200.00) on in_a, and Stripe moves in_a's share; the relay sends the
+    new allocation twice, and in some histories Stripe then moves the payment back to all 600.00 on in_a.
+    Whichever arrives first, the books are the same: each invoice owes its total less its share plus
+    what is refunded on it, the bank holds the shares less the refunds booked, the refund is booked on
+    in_a while in_a's share covers it and otherwise waits under in_a for a person."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, refund) = _DELIVERIES["None"]
+    shares, stays_on = MOVES[move]
+    new = [{"invoice": i, "amount_minor": a} for i, a in shares]
+    move_it = [(receive_payment, {**moved["payload"], "company_id": co.cid, "shares": new})] * 2
+    if back:
+        move_it.append((receive_payment, {**first["payload"], "company_id": co.cid}))
+        shares, stays_on = [("in_a", 60000)], "in_a"
+    book = (receive_refund, {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"],
+                             "stripe_invoice": "in_a"})
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+    for receive, payload in [book, *move_it] if order == "refund-first" else [*move_it, book]:
+        assert await receive(payload) is True
+    held = {k: a / 100 for k, a in shares}
+    refunded = {"in_a": 200.0 if stays_on else 0.0, "in_b": 0.0}
+    owed = {k: TOTAL[k] - held.get(k, 0.0) + refunded[k] for k in TOTAL}
+    assert await _books(co) == (owed, refunded)
+    assert [(r["transition"], r["document_id"]) for r in await _waiting(co, "re_1")] == (
+        [] if stays_on else [("applied", "doc:stripe:invoice:in_a")])
+    bank = sum(held.values()) - sum(refunded.values())
+    assert await _nets(co) == {k: v for k, v in {"1111": bank, "1120": sum(owed.values()), "4100": -900.0}.items() if v}
