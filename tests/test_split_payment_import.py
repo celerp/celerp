@@ -543,6 +543,42 @@ async def test_a_reversal_that_arrives_before_its_refund_cancels_it_when_it_come
     assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
 
 
+async def test_a_reversal_kept_before_its_refund_cancels_the_refund_delivered_naming_an_invoice(stripe_company):
+    """Stripe's reversal arrives naming no invoice before its refund, which then arrives naming
+    in_a: the two meet, so nothing is given back on in_a and nothing waits."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+
+    assert await receive_refund(_reversal(co)) is True
+    assert await receive_refund(_refund(co, "re_open", "in_a")) is True
+
+    assert (await _unmatched(co))["refunds"] == []
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+    assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+@pytest.mark.parametrize("person", [True, False])
+async def test_a_refund_cycle_stripe_reversed_is_not_booked_by_its_refund_delivered_again_naming_an_invoice(
+        stripe_company, person):
+    """The kept refund (applied by a person to in_a, or still waiting) and Stripe's reversal of it
+    met, which settles the cycle. Its refund delivered again naming in_a books nothing."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    if person:
+        assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    assert await receive_refund(_reversal(co)) is True
+
+    assert await receive_refund(_refund(co, "re_open", "in_a")) is True
+
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+    assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
 async def test_applying_a_kept_refund_again_after_an_undo_is_a_new_entry_every_time(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company
@@ -1046,6 +1082,27 @@ async def test_a_refund_applied_in_another_company_is_taken_back_there_once(stri
     assert await receive_refund(reversal) is True
     assert await _outstanding(co, other) == 770.0
     assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+@pytest.mark.parametrize("names", ["in_a", "in_c"])
+async def test_a_refund_applied_in_another_company_is_not_booked_again_by_a_delivery_naming_an_invoice(
+        stripe_company, monkeypatch, names):
+    """A person of another company applied the kept refund there after the company the payment
+    was made to was deleted. Stripe's refund delivered again naming an invoice of that former
+    company (in_c, whose share the person recorded, or in_a) books nothing anywhere."""
+    from celerp.services.payments import receive_refund
+    co = stripe_company
+    delivery, other = await _share_recorded_elsewhere_after_reset(co, monkeypatch)
+    assert await receive_refund({**_refund(co, "re_open", None), "shares": delivery["shares"]}) is True
+    r = await co.api.post("/payments/unmatched/refunds/apply", headers=other.headers,
+                          json={"refund_id": "re_open", "cycle": 1, "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    rows = await _kept_refund_rows(co)
+
+    assert await receive_refund({**_refund(co, "re_open", names), "shares": delivery["shares"]}) is True
+
+    assert await _outstanding(co, other) == 870.0
+    assert await _kept_refund_rows(co) == rows
 
 
 async def _share_recorded_elsewhere_after_reset(co, monkeypatch):
