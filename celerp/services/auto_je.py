@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from datetime import date, datetime
@@ -32,6 +33,7 @@ from celerp.accounting_roles import (
     refused,
 )
 from celerp.events.engine import emit_event
+from celerp.events.schemas import FEE_ASKERS
 from celerp.json_text import dump_json
 from celerp.models.projections import Projection
 from celerp.services.account_roles import (
@@ -79,6 +81,8 @@ from celerp.tax_regimes import doc_side, misplaced_tax, tax_entries
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
+from celerp.services.company_settings import SYSTEM
+from celerp.services.payments import STRIPE
 
 if TYPE_CHECKING:
     from celerp.models.ledger import LedgerEntry
@@ -1967,6 +1971,94 @@ async def _split_as_posted(session, company_id, entries: list[dict], follows: st
     return copy_fund_split(entries, posted_fund_shares(posted, codes), base, sources or follows)
 
 
+def online_fees_token(transaction_id: str) -> str:
+    """The name create_for_online_fees gives the entry of one provider transaction's fees."""
+    import hashlib
+    return hashlib.sha256(transaction_id.encode("utf-8")).hexdigest()[:24]
+
+
+def online_fees_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry create_for_online_fees posts for one provider
+    transaction's fees, at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("online-fees", f"online-fees:{online_fees_token(transaction_id)}", stage)
+
+
+def stripe_balance_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry the Stripe balance sync posts for one balance
+    transaction (record_stripe_balance_move), at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("stripe-balance", transaction_id, stage)
+
+
+def online_fee_notice_key(transaction_id: str) -> str:
+    """The entity of the record that a person was asked about one provider transaction's fee
+    (sys.online_fee.noticed, written only by ask_about_fee, and sys.online_fee.withdrawn,
+    only by withdraw_fee_ask), and the idempotency key of its first ask."""
+    return f"online-fee-notice:{online_fees_token(transaction_id)}"
+
+
+async def _fee_ask(session, company_id, transaction_id: str) -> dict:
+    """The record of the asks about one provider transaction's fee: who asks now (``by``, None
+    once withdrawn) and how many asks were made (``asks``); empty when none was."""
+    from celerp.models.projections import Projection
+
+    row = (await session.execute(_select(Projection.state).where(
+        Projection.company_id == uuid.UUID(str(company_id)),
+        Projection.entity_id == online_fee_notice_key(transaction_id)))).scalar_one_or_none()
+    return row or {}
+
+
+async def fee_asked(session, company_id, transaction_id: str) -> str | None:
+    """Who asks a person about one provider transaction's fee (FEE_ASKERS), None if no one
+    does (never asked, or the ask was withdrawn: withdraw_fee_ask)."""
+    return (await _fee_ask(session, company_id, transaction_id)).get("by")
+
+
+async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> str | None:
+    """The one place a person is asked about a provider transaction's fee. A fee already in
+    the books (its fee report's entry, create_for_online_fees, or the Stripe balance sync's,
+    key stripe-balance) is never asked: None. Otherwise the first asker (*by*, one of
+    FEE_ASKERS) is recorded, once, and returned on every later call, so a fee is asked by one
+    asker only: a notice is sent only while this returns "notice", and a listing names a fee
+    a notice asked for as the notice's. The caller commits."""
+    from celerp.events.engine import emit_event, find_event_by_idempotency
+
+    if by not in FEE_ASKERS:
+        raise ValueError(by)
+    for booked in (online_fees_key(transaction_id), stripe_balance_key(transaction_id)):
+        if await find_event_by_idempotency(session, company_id, booked) is not None:
+            return None
+    record = await _fee_ask(session, company_id, transaction_id)
+    asked, asks = record.get("by"), record.get("asks", 0)
+    if asked is None:
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
+                         source=SYSTEM, idempotency_key=f"{key}:{asks}" if asks else key, metadata_={},
+                         data={"transaction_id": transaction_id, "by": by})
+    return asked or by
+
+
+async def withdraw_fee_ask(session, company_id, transaction_id: str) -> None:
+    """Take back the ask the Stripe balance sync's listing made about one transaction's fee,
+    once a person has undone every mark that recorded the move by hand: the fee is no longer
+    theirs, so a later fee report books it and the listing asks again when it shows the fee as
+    a line of its own (ask_about_fee). While a mark on the move still counts
+    (reconciled_marks.marks) its hand entry may hold the fee, so the ask stays. A notice's
+    ask stays: it was sent. The caller commits."""
+    from celerp.events.engine import emit_event
+    from celerp.services import reconciled_marks
+
+    if (await reconciled_marks.marks(session, company_id, STRIPE)).get(transaction_id, {}).get("live"):
+        return
+    record = await _fee_ask(session, company_id, transaction_id)
+    if record.get("by") == "listing":
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.withdrawn", actor_id=None, location_id=None,
+                         source=SYSTEM, idempotency_key=f"{key}:withdrawn:{record['asks']}", metadata_={},
+                         data={"transaction_id": transaction_id})
+
+
 async def create_for_online_fees(
     session, *, company_id, user_id, doc_id: str, reference: str,
     payment: dict, fees: dict, occurred_at: datetime,
@@ -1989,9 +2081,8 @@ async def create_for_online_fees(
     # The provider identifies each settled fee adjustment independently. The same
     # transaction may be redelivered, but cannot revise its accounting facts.
     tx = fees["transaction_id"]
-    token = hashlib.sha256(tx.encode("utf-8")).hexdigest()[:24]
-    suffix = f"online-fees:{token}"
-    create_key = je_idempotency_key("online-fees", suffix, "c")
+    token = online_fees_token(tx)
+    create_key = online_fees_key(tx)
     digest = hashlib.sha256(json.dumps(
         {"reference": reference, "fees": fees, "paid_bank": payment["bank_account"],
          "rate": payment["conversion_rate"]},
@@ -2002,6 +2093,12 @@ async def create_for_online_fees(
         if (previous.event_type != "acc.journal_entry.created"
                 or (previous.metadata_ or {}).get("fee_hash") != digest):
             raise ValueError("Online fee transaction was previously posted with other details")
+        return None
+    # The Stripe balance sync posted what this transaction moves beyond its source
+    # (record_stripe_balance_move): the bank already moved by its net. Or a person was
+    # asked to record the fee by hand (ask_about_fee): it is theirs to record, never booked.
+    if (await find_event_by_idempotency(session, company_id, stripe_balance_key(tx)) is not None
+            or await fee_asked(session, company_id, tx) is not None):
         return None
 
     from celerp.services.payments import stripe_amount
@@ -2063,7 +2160,7 @@ async def create_for_online_fees(
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id,
         je_id=f"je:auto:{doc_id}:online-fees:{token}", record_id=doc_id,
-        idem_create=create_key, idem_posted=je_idempotency_key("online-fees", suffix, "p"),
+        idem_create=create_key, idem_posted=online_fees_key(tx, "p"),
         memo=f"Online payment processing fees for {doc_id}",
         ts=day, currency=base,
         entries=await _split_as_posted(session, company_id, entries, f"je:auto:{doc_id}:pay:{payment.get('index')}",
@@ -2222,7 +2319,7 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
                            base_currency, paid_id)
 
 
-async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0) -> None:
+async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, source_key: str | None = None) -> None:
     """Reverse a payment JE, or the refunded share of it, by creating a counter-entry.
 
     The counter-entry posts to the accounts the payment's own entry posted to - its
@@ -2243,6 +2340,8 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     already_given_back: how much of the payment earlier refunds reversed. Each piece
         reverses what the payment's total so far converts to, less what the earlier pieces
         did, so the pieces add up to exactly what the payment posted.
+    source_key: the idempotency key of the refund's event, kept on the entry so a reader
+        finds the entry that event posted.
     """
     if refund_number is None:
         kind, key, trigger = "payvoid", f"void_{payment_index}", "doc.payment.voided"
@@ -2268,7 +2367,8 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         ts=refund_date,
         currency=base_currency.upper(),
         entries=entries,
-        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index},
+        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index,
+                   **({"source_key": source_key} if source_key else {})},
     )
 
 

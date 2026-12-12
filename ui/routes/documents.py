@@ -37,7 +37,7 @@ from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
 from celerp.services.background import spawn_background
-from celerp.services.payments import dispute_status_key
+from celerp.services.payments import dispute_status_key, STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
@@ -6698,7 +6698,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
                 ),
                 cls="void-inline",
             ))
-        elif p.get("held_by") == "stripe":
+        elif p.get("held_by") == STRIPE:
             void_cell = Td(Span(t("documents.refund_in_stripe"), cls="text-muted small"))
         elif not voided and is_operator:
             refund_form = ""

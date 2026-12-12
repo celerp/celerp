@@ -274,7 +274,7 @@ async def test_an_import_cannot_blank_an_existing_contact_name(client, session):
     assert [c["name"] for c in await _contacts(session, client, h)] == ["Named"]
 
 
-async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any_write(monkeypatch):
+async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any_write(session, monkeypatch):
     from celerp.events import engine
     from celerp_contacts import services
 

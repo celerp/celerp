@@ -35,9 +35,9 @@ predicate = "places_rounding"
 places = ["currency_dp", "cdp", "money_dp"]
 cents_with = ["Decimal", "to_decimal"]
 
-# No shared function yet: every page loop is one to collapse into the first one written.
 [[jobs]]
 name = "page following"
+owner = "celerp/connectors/base.py::follow_pages"
 predicate = "page_follow"
 
 [[jobs]]

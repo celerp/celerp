@@ -69,11 +69,16 @@ class UnmatchedPayment(Base):
     amount_minor: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(sa.String(8), nullable=False)
     former_company: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    document: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    # None for a payment that pays no invoice (one taken in Stripe outside an invoice).
+    document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
     # When the customer paid, as the payment provider reported it; None when not reported.
+    # A person sets it for a payment the provider never dated (``payments.set_unmatched_paid_date``).
     paid_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # The user who set paid_at, None while it is the provider's: a time the provider
+    # reports later replaces it.
+    paid_at_set_by: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     # When the payment stopped being linked to Stripe (Stripe was disconnected); applied
     # with the payment once it is recorded on its invoice. None while it is linked.
     released_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
@@ -112,3 +117,20 @@ class UnmatchedRefund(Base):
     context: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
+    # The invoice and its company a person applied the refund to from the unmatched
+    # payments (``payments.apply_unmatched_refund``), both None while it waits: Stripe's
+    # reversal and a person's undo go there, and the company's deletion puts it back to
+    # waiting. ``applications`` counts the times it was applied, so applying it again after
+    # an undo is a new entry.
+    applied_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    applied_company: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
+    applications: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0", default=0)
+    # When Stripe's reversal and the refund it reverses (same refund and cycle) had both
+    # arrived for a refund that names no invoice: the cycle is over, both rows are kept
+    # closed so a delivery of either again changes nothing. None while it waits.
+    closed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+
+
+# The kept refunds still in their cycle: every reader that applies, lists or counts a kept
+# refund reads only these.
+REFUND_OPEN = UnmatchedRefund.closed_at.is_(None)

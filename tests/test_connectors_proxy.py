@@ -111,15 +111,15 @@ async def test_connectors_tab_empty_category_degrades_honestly():
     and not another category's cards."""
     from ui.routes.settings_connectors import connectors_tab_content
 
-    catalog = [{"id": "shopify", "name": "Shopify", "category": "website"}]
+    catalog = [{"id": "quickbooks", "name": "QuickBooks", "category": "accounting"}]
     with patch("ui.routes.settings_connectors._fetch_catalog",
                AsyncMock(return_value=(catalog, None, False))):
-        panel = await connectors_tab_content("en", token="tok", category="accounting", company_id="co-test")
+        panel = await connectors_tab_content("en", token="tok", category="website", company_id="co-test")
 
     from fasthtml.common import to_xml
     html = to_xml(panel)
     assert "No connectors available here yet." in html
-    assert "Shopify" not in html
+    assert "QuickBooks" not in html
 
 
 @pytest.mark.asyncio
@@ -355,14 +355,19 @@ async def test_accountant_pairing_refused_without_connect_offers_connect():
 
 
 def _card_html(catalog: list[dict], config=None, awaiting=None, category="accounting"):
-    from fasthtml.common import to_xml
+    from fasthtml.common import Span, to_xml
     from ui.routes.settings_connectors import connectors_tab_content
+
+    async def config_of(_company_id, platform):
+        # A company's config is its own connector's (config.connector), never every platform's.
+        return config if config is not None and getattr(config, "connector", platform) == platform else None
 
     async def _render():
         with patch("ui.routes.settings_connectors._fetch_catalog",
                    AsyncMock(return_value=(catalog, None, False))), \
              patch("ui.routes.settings_connectors._get_last_runs", AsyncMock(return_value={})), \
-             patch("ui.routes.settings_connectors._get_connector_config", AsyncMock(return_value=config)), \
+             patch("ui.routes.settings_connectors._get_connector_config", config_of), \
+             patch("ui.routes.settings_connectors._stripe_views", AsyncMock(return_value={"stripe_account": (Span(), False)})), \
              patch("ui.routes.settings_connectors._awaiting_reconnect", AsyncMock(return_value=awaiting or [])):
             return to_xml(await connectors_tab_content("en", token="tok", category=category, company_id="co-test"))
     return _render()
@@ -575,6 +580,35 @@ def reconcile_ui():
          patch("ui.api_client.set_woocommerce_order_reconciled", setter):
         yield AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui"), \
             {"celerp_token": make_test_token(role="owner")}, setter
+
+
+@pytest.mark.asyncio
+async def test_a_stripe_mark_that_leaves_the_open_moves_at_net_zero_answers_with_the_totals():
+    """Marking one Stripe balance move reconciled while the moves still open cancel each other
+    answers with the marked row and a totals line of 0."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+    from ui.app import app as ui_app
+    from ui.routes import settings_connectors as routes
+
+    def move(tid: str, net: int, **more) -> dict:
+        return {"id": tid, "label": f"topup {tid}", "reason": "Record it", "signature": tid,
+                "move": {"id": tid, "currency": "usd", "net": net, "type": "topup"}, **more}
+
+    marked = move("txn_a", 900, reconciled=True)
+    token = make_test_token(role="owner")
+    with patch("ui.api_client.get_company", AsyncMock(return_value={
+                "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"})), \
+         patch("ui.api_client.set_stripe_balance_move_reconciled", AsyncMock(return_value={"entry": marked})), \
+         patch.object(routes, "_attention", AsyncMock(return_value=[
+             marked, move("txn_hold", -5000), move("txn_release", 5000)])):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
+            client.cookies.update({"celerp_token": token})
+            r = await client.post("/settings/connectors/stripe/attention/txn_a/reconciled",
+                                  data={"signature": "txn_a"})
+    assert r.status_code == 200
+    assert 'hx-delete="/settings/connectors/stripe/attention/txn_a/reconciled"' in r.text
+    assert "not in the books yet: 2, totalling 0.00 USD" in r.text
 
 
 @pytest.mark.asyncio

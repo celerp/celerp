@@ -56,4 +56,11 @@ READ_ROUTE_WRITES: dict[tuple[str, str], ReadNote] = {
         "Celerp Connect's confirmation of an earlier System Recovery restore, stored as it answers before "
         "a payment opens; a customer opens the payment from an emailed link, a GET",
         route="GET /pay/{token}"),
+    ("notifications", "INSERT"): ReadNote(
+        ("action_url", "body", "category", "company_id", "created_at", "i18n", "id", "priority", "title", "user_id"),
+        ("celerp/services/payments.py tell_stripe_sync_parked",),
+        "the notice, told once under the company's lock, that a card payment page a customer just opened "
+        "parks Stripe sync in another company syncing the same account; the customer opens the page from "
+        "an emailed link, a GET",
+        route="GET /pay/{token}"),
 }

@@ -10,14 +10,17 @@ from celerp.connectors.base import ConnectorBase
 from celerp.connectors.celerp import CelerpConnector
 from celerp.connectors.quickbooks import QuickBooksConnector
 from celerp.connectors.shopify import ShopifyConnector
+from celerp.connectors.stripe import StripeConnector
 from celerp.connectors.woocommerce import WooCommerceConnector
 from celerp.connectors.xero import XeroConnector
+from celerp.services.payments import STRIPE
 
 _registry: dict[str, ConnectorBase] = {
     "quickbooks": QuickBooksConnector(),
     "shopify": ShopifyConnector(),
     "woocommerce": WooCommerceConnector(),
     "xero": XeroConnector(),
+    STRIPE: StripeConnector(),
     "celerp": CelerpConnector(),
 }
 

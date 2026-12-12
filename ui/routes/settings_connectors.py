@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+
 import logging
 import os
 import re
@@ -21,17 +23,20 @@ from ui.components.shell import secret_input
 from ui.components.activity import relative_time
 from ui.components.table import doc_href
 from ui.i18n import get_lang, refusal_text, t
-from ui.routes.settings import _check_permission, _token, authorize_in_process
+from ui.routes.settings import _check_permission, _refusal_message, _token, authorize_in_process
 from ui.security import is_safe_authorize_url
 
-from celerp.accounting_roles import PERIOD_LOCK_PATH
+from celerp.accounting_roles import PERIOD_LOCK_PATH, catalog_refusal
 from celerp.connectors.base import (
-    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
+    ACCOUNT, INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
 )
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.connectors.sync_runner import CONNECTOR_RESET_ENTITY
 from ui.components.encode import call, html_response, safe_url
 from ui.components.funds import DefaultsView, connection_default, connection_defaults_card, connection_defaults_of
+from celerp.connectors.celerp import CELERP
+from celerp.services.money import CURRENCY
+from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +69,7 @@ _CONNECTOR_ICONS: dict[str, str] = {
     "woocommerce": "🛒",
     "quickbooks": "📊",
     "xero": "📗",
-    "celerp": "📚",
+    CELERP: "📚",
 }
 
 _DEFAULT_FREQUENCY: dict[str, SyncFrequency] = {
@@ -127,19 +132,6 @@ _FAILURE_REASONS: tuple[tuple[re.Pattern, str], ...] = tuple(
         (r"invalid stock quantity", "connectors.fail_stock"),
     )
 )
-# The words for each reason an execution is refused with (celerp.connectors.execution.REFUSALS,
-# the authority; a test holds every reason there to one here), stored as its bare code.
-_REFUSAL_REASONS = {
-    "direction_off": "connectors.fail_direction",
-    "first_sync_missing": "connectors.fail_first_sync_not_started",
-    "first_sync_not_started": "connectors.fail_first_sync_not_started",
-    "first_sync_not_finished": "connectors.fail_first_sync_not_finished",
-    "not_connected": "connectors.fail_not_connected",
-    "products_need_attention": "connectors.fail_products_need_attention",
-    "relay_unavailable": "connectors.fail_relay_unavailable",
-    "store_changed": "connectors.fail_store_changed",
-    "store_unchecked": "connectors.fail_store_unchecked",
-}
 # A record-level error starts with what it was about ("SKU ABC-1: ...", "WooCommerce
 # product 12: ..."); the record stays in front of the reason.
 _RECORD_PREFIX = re.compile(r"^((?:[A-Za-z]+ )?(?:SKU|Invoice|Customer|Contact|Item|Product)\b[^:]*): (.*)$", re.DOTALL)
@@ -147,29 +139,59 @@ _SYNC_REASONS_ID = "connector-sync-reasons"
 _ATTENTION_ID = "connector-attention"
 
 
-def sync_failure_reason(raw: str, service: str, lang: str | None = None) -> str:
-    """The plain reason, with what to do, for one error a *service* sync stored. Never
-    echoes the raw text, which is an exception message, not something to act on."""
-    text = str(raw or "")
-    record = _RECORD_PREFIX.match(text)
-    cause = record.group(2) if record else text
-    key = _REFUSAL_REASONS.get(cause.strip()) or next(
-        (k for pattern, k in _FAILURE_REASONS if pattern.search(cause)), "connectors.fail_generic")
-    reason = t(key, lang, service=service)
+def _stored_refusal(raw) -> dict | None:
+    """The keyed refusal a sync stored (execution.stored_refusal): as JSON in a sync run or
+    a first sync, as its JSON text in a queued change; a bare reason code as its words."""
+    from celerp.connectors.execution import REFUSAL_KEYS
+
+    if isinstance(raw, str) and raw.startswith("{"):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    if isinstance(raw, dict):
+        return raw if raw.get("message_key") else None
+    key = REFUSAL_KEYS.get(str(raw or "").strip())
+    return {"message_key": key, "message": "", "params": {}} if key else None
+
+
+def sync_failure_reason(raw, service: str, lang: str | None = None) -> str:
+    """The plain reason, with what to do, for one error a *service* sync stored: a stored
+    refusal in its own words, else the reason its exception text matches, each after the
+    record it was about. Never echoes the raw text, which is an exception message, not
+    something to act on."""
+    from ui.i18n import language
+
+    record = _RECORD_PREFIX.match(raw) if isinstance(raw, str) else None
+    cause = record.group(2) if record else raw
+    # A refusal is kept as its JSON after what it was about (execution.stored_line).
+    stored = _stored_refusal(cause)
+    if stored is None and isinstance(cause, str):
+        stored = _stored_refusal(cause.partition(": ")[2])
+    if stored is not None:
+        params = {"service": service, "companies": catalog_refusal("connectors.another_company"),
+                  **(stored.get("params") or {})}
+        with language(lang):
+            reason = refusal_text({**stored, "params": params})
+    else:
+        key = next((k for pattern, k in _FAILURE_REASONS if pattern.search(str(cause or ""))), "connectors.fail_generic")
+        reason = t(key, lang, service=service)
     return f"{record.group(1)}: {reason}" if record else reason
 
 
-def _sync_reasons(runs: dict, service: str, lang: str = "en") -> FT:
+def _sync_reasons(runs: dict, platform: str, lang: str = "en") -> FT:
     """Why the latest sync of each record type had problems, in plain words, shown under
     the status table; the Failed and Issues badges link here. Identical reasons are
     listed once."""
+    from celerp.connectors.registry import service_name
+    service = service_name(platform)
     items = []
     for e in _ENTITY_ORDER:
         r = runs.get(e)
         if r is None or getattr(r, "finished_at", None) is None:
             continue
         reasons = dict.fromkeys(sync_failure_reason(x, service, lang) for x in (getattr(r, "errors", None) or []))
-        items += [Li(Strong(_entity_label(e, lang)), ": ", reason) for reason in reasons]
+        items += [Li(Strong(_entity_label(platform, e, lang)), ": ", reason) for reason in reasons]
     if not items:
         return Span()
     return Div(
@@ -228,7 +250,7 @@ def _entity_direction_rows(cid: str, directions: dict, lang: str = "en", detail:
     directions this connector can sync it in. On the detail page (`detail`) the rows
     swap themselves; on the connectors list, the connector's card. ``error`` says why
     the last change was refused, under the rows."""
-    from celerp.connectors.base import SyncDirection, direction_label, entity_flow_label
+    from celerp.connectors.base import SyncDirection, direction_label, entity_allowed, entity_flow_label
 
     connector = get_connector(cid)
     rows = []
@@ -247,7 +269,7 @@ def _entity_direction_rows(cid: str, directions: dict, lang: str = "en", detail:
             id=f"connector-flow-{cid}-{key}",
             cls="connector-direction-toggle",
         ))
-    products_out = directions.get("products") in (SyncDirection.OUTBOUND.value, SyncDirection.BOTH.value)
+    products_out = entity_allowed(connector, "products_out", directions)
     return Div(
         P(t("connectors.direction", lang), cls="settings-section-title"),
         *rows,
@@ -285,9 +307,11 @@ async def _fetch_catalog(relay_url: str, instance_id: str, token: str = "") -> t
     """Fetch connector catalog via API process proxy (which holds the gateway token).
     Returns (connectors, error_detail, needs_plan) - error_detail is "" on
     success; needs_plan means the relay refused with 402 (no entitled plan)."""
-    from ui.api_client import get_connectors_catalog
+    from ui.api_client import APIError, get_connectors_catalog
     try:
         return await get_connectors_catalog(token)
+    except APIError as exc:
+        return [], _refusal_message(exc), False
     except Exception as exc:
         return [], str(exc), False
 
@@ -403,6 +427,11 @@ async def _get_connector_config(company_id: str, connector: str):
         return None
 
 
+# How each connector is connected when not by OAuth: an API key, or (Stripe) the account
+# already connected for card payments.
+_AUTH_TYPES = {"woocommerce": "api_key", CELERP: "api_key", STRIPE: "payments_account"}
+
+
 def _local_connector_entry(platform: str) -> dict:
     """Build display metadata for a locally known connector."""
     connector = get_connector(platform)
@@ -411,7 +440,7 @@ def _local_connector_entry(platform: str) -> dict:
         "id": platform,
         "name": connector.display_name,
         "category": category,
-        "auth_type": "api_key" if platform in ("woocommerce", "celerp") else "oauth",
+        "auth_type": _AUTH_TYPES.get(platform, "oauth"),
         "connected": False,
         "entities": [
             key for key, flow in connector.entity_flows.items() if flow.inbound or flow.outbound
@@ -472,6 +501,8 @@ _HOW_IT_WORKS: dict[str, list[str]] = {
 # products get connector-scoped keys. The raw entity value stays canonical elsewhere.
 _ENTITY_LABELS: dict[str, str] = {
     "products": "connectors.entity_products",
+    "subscriptions": "connectors.flow_subscriptions",
+    "payouts": "connectors.flow_payouts",
     "orders": "dashboard.orders",
     "contacts": "dashboard.contacts",
     "inventory": "nav.inventory",
@@ -493,9 +524,18 @@ _ENTITY_LABELS: dict[str, str] = {
 }
 
 
-def _entity_label(entity: str, lang: str = "en") -> str:
-    """Translated display label for a sync entity type, resolved at render time.
-    Unknown entities degrade honestly to their raw value."""
+def _entity_label(platform: str, entity: str, lang: str = "en") -> str:
+    """Translated display label for a sync entity type, resolved at render time. A sync
+    that comes in reads as the kind of record the connector sets its direction on (Stripe's
+    journals sync is its Payouts), so the card names it as the direction picker does;
+    a push keeps its own label. Unknown entities degrade honestly to their raw value."""
+    from celerp.connectors.base import entity_flow_label, flow_of
+    try:
+        flow = flow_of(get_connector(platform), entity) if entity in INBOUND_ENTITIES else None
+    except KeyError:
+        flow = None
+    if flow is not None:
+        return entity_flow_label(flow, lang)
     key = _ENTITY_LABELS.get(entity)
     return t(key, lang) if key else entity
 
@@ -573,7 +613,7 @@ def _status_badge_for(status: str, lang: str = "en", has_reasons: bool = False,
     return Span(label, cls=f"badge {cls}")
 
 
-def _entity_status_table(runs: dict, lang: str = "en", attention: dict[str, int] | None = None) -> FT:
+def _entity_status_table(platform: str, runs: dict, lang: str = "en", attention: dict[str, int] | None = None) -> FT:
     """Per-entity sync status table. Shared by the detail view and the polling fragment.
     ``attention`` counts each entity's records still waiting on a person."""
     attention = attention or {}
@@ -588,7 +628,7 @@ def _entity_status_table(runs: dict, lang: str = "en", attention: dict[str, int]
         counts = "…" if running else _changes(r, lang)
         errs = list(getattr(r, "errors", None) or [])
         rows.append(Tr(
-            Td(_entity_label(e, lang)),
+            Td(_entity_label(platform, e, lang)),
             Td(when),
             Td(_status_badge_for("running" if running else r.status, lang, has_reasons=bool(errs),
                                  attention=attention.get(e, 0))),
@@ -613,7 +653,8 @@ def _cell(value) -> str:
 
 def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | None = None) -> FT:
     """One record waiting on a person. A change only a person can reconcile
-    (it carries a signature) offers Mark reconciled, and Undo once marked; an order whose
+    (it carries a signature) offers Mark reconciled, and Undo once marked or while an earlier
+    mark on it still counts (marked: a Stripe balance move listed again); an order whose
     number another record holds links to that record and also offers Import as the next
     free number; one the lock date holds links to Period lock. ``error`` explains why the
     last action did not apply."""
@@ -624,11 +665,13 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     if entry.get("signature"):
         url = f"/settings/connectors/{platform}/attention/{record_id}/reconciled"
         common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
+        undo = Button(t("btn.undo", lang) if entry.get("reconciled") else t("connectors.attention_undo_mark", lang),
+                      cls="btn btn--xs btn--outline", hx_delete=url, **common)
         if entry.get("reconciled"):
             action = Span(
-                " ", Em(t("connectors.attention_reconciled", lang)), " ",
-                Button(t("btn.undo", lang), cls="btn btn--xs btn--outline",
-                       hx_delete=url, **common),
+                # A Stripe balance move never changes, so its mark has no "until it changes".
+                " ", Em(t("connectors.stripe_balance_reconciled" if platform == STRIPE
+                          else "connectors.attention_reconciled", lang)), " ", undo,
             )
         else:
             action = Span(" ", Button(
@@ -640,7 +683,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
                 cls="btn btn--xs btn--outline",
                 hx_post=f"/settings/connectors/{platform}/attention/{record_id}/import-next",
                 hx_vals=hx_vals({"signature": entry["signature"]}), **common,
-            )) if held else ()))
+            )) if held else ()), *((" ", undo) if entry.get("marked") else ()))
     if entry.get("kind") == "conflict":
         url = f"/settings/connectors/{platform}/attention/{record_id}/resolve"
         common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
@@ -680,11 +723,21 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
         return Span()
     open_entries = [e for e in entries if not e.get("reconciled")]
     reconciled = [e for e in entries if e.get("reconciled")]
+    # Stripe's balance moves sit under their own heading, with what they add up to.
+    moves = [e for e in open_entries if platform == STRIPE and str(e.get("id") or "").startswith("txn_")]
+    records = [e for e in open_entries if e not in moves]
+
+    def section(key: str, rows: list[dict], *above: FT) -> FT:
+        return Div(P(t(key, lang), cls="settings-section-title"), *above,
+                   Ul(*[_attention_item(platform, e, lang) for e in rows])) if rows else Span()
+
     return Div(
-        # A store connector holds orders; the Celerp connector holds any record it sends.
-        P(t("connectors.attention_header_records" if platform == "celerp"
-            else "connectors.attention_header", lang), cls="settings-section-title"),
-        Ul(*[_attention_item(platform, e, lang) for e in open_entries]) if open_entries else Span(),
+        # A store connector holds orders; Stripe and the Celerp connector hold other records too.
+        section("connectors.attention_header" if platform not in ("celerp", STRIPE)
+                else "connectors.attention_header_records", records),
+        section("connectors.attention_header_balance_moves", moves, _stripe_unrecorded_totals(moves, lang)),
+        # Undoing a mark under Reconciled redraws the totals in place, so they always have a place.
+        _stripe_unrecorded_totals([], lang) if platform == STRIPE and not moves else Span(),
         Details(
             Summary(t("connectors.attention_reconciled_header", lang, n=len(reconciled)),
                     cls="text-muted mt-md"),
@@ -693,6 +746,27 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
         id=_ATTENTION_ID,
         cls="connector-attention",
     )
+
+
+_STRIPE_TOTALS_ID = "stripe-unrecorded-totals"
+
+
+def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> FT:
+    """One line per currency for the Stripe balance moves listed for a person to record and
+    not yet marked reconciled: how many, and what they add to or take from the Stripe balance
+    that the books do not show yet."""
+    from celerp.services.money import money_total
+    from celerp.services.payments import signed_stripe_amount
+
+    nets: dict[str, list[int]] = {}
+    for e in open_entries:
+        move = e.get("move")
+        if move and e.get("signature"):
+            nets.setdefault(str(move[CURRENCY]).upper(), []).append(int(move["net"]))
+    return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=len(moves), currency=currency,
+                     total=signed_stripe_amount(int(money_total(moves)), currency)),
+                   cls="text-muted")
+                 for currency, moves in sorted(nets.items())], id=_STRIPE_TOTALS_ID, **attrs)
 
 
 def _connector_status_view(
@@ -706,15 +780,14 @@ def _connector_status_view(
     is needed only where a request can fail mid-poll, as in the modules restart panel);
     when all entities are terminal it renders WITHOUT the trigger, stopping the poll.
     aria-live announces it."""
-    from celerp.connectors.registry import service_name
     polling = force_poll or _any_in_progress(runs)
     attrs: dict = {}
     if polling:
         attrs = {"hx_get": f"/settings/connectors/{platform}/status?polling=1",
                  "hx_trigger": "load delay:2s", "hx_swap": "outerHTML"}
     return Div(
-        _entity_status_table(runs, lang, _open_attention_by_entity(attention)),
-        _sync_reasons(runs, service_name(platform), lang),
+        _entity_status_table(platform, runs, lang, _open_attention_by_entity(attention)),
+        _sync_reasons(runs, platform, lang),
         _attention_list(platform, list(attention), lang),
         id=f"connector-status-{platform}",
         cls="connector-status-view",
@@ -787,6 +860,9 @@ def _connector_detail_body(
         sync_btn = _first_sync_link(cid, lang)
     return Div(
         _connect_lapsed_notice(cid, config, lang),
+        (c.get("stripe_account") or (Span(),))[0],
+        c.get("stripe_books") or Span(),
+        c.get("stripe_opening") or Span(),
         Div(sync_btn, disconnect_btn, cls="connector-action-area"),
         Div(id=f"connector-disconnect-result-{cid}"),
         Div(*config_rows, cls="connector-connected-details"),
@@ -796,6 +872,147 @@ def _connector_detail_body(
             cls="btn btn--sm btn--outline"), cls="connector-synced-link"),
         cls="settings-card",
     )
+
+
+async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
+    """The Stripe account Stripe sync uses, read from the relay at each render, and whether
+    sync can be turned on for it. While card payments for another company go to the account,
+    why sync cannot run here (Turn on still answers with that reason). With none connected,
+    how to connect one on the Payments page; when the relay cannot say, its reason."""
+    from ui.api_client import APIError, raise_if_signed_out, stripe_account
+
+    try:
+        account = await stripe_account(token)
+    except APIError as e:
+        raise_if_signed_out(e)
+        return P(refusal_text(e.detail), cls="flash flash--warning"), False
+    if account is None:
+        return Div(
+            P(t("connectors.stripe_connect_intro", lang)),
+            A(t("connectors.stripe_connect", lang), href="/settings/payments", cls="btn btn--sm btn--primary"),
+            cls="connector-stripe-account",
+        ), False
+    name = account.get("name") or t("connectors.stripe_name_unavailable", lang)
+    shared = account.get("shared")
+    return Div(
+        P(t("connectors.stripe_uses_account", lang, name=name, account=account.get(ACCOUNT) or "")),
+        P(refusal_text(shared), cls="flash flash--warning") if shared else Span(),
+        P(t("connectors.stripe_switch_hint", lang), cls="settings-hint"),
+        cls="connector-stripe-account",
+    ), True
+
+
+async def _stripe_views(token: str, lang: str) -> dict:
+    """What the Stripe card shows beside its status, each read at render: the account sync
+    uses, the accounts its money books to and the opening balance check."""
+    return {"stripe_account": await _stripe_account(token, lang),
+            "stripe_books": await _stripe_books(token, lang),
+            "stripe_opening": await _stripe_opening(token, lang)}
+
+
+async def _stripe_books(token: str, lang: str) -> FT:
+    """The three accounts Stripe money books to, read at each render, each linked to where
+    it is chosen: the Stripe balance (the deposit account, blank meaning the default
+    deposit account) and the payout bank on the Payments page, the fees on the posting
+    accounts. "--" when one is unset or cannot be read."""
+    from celerp.accounting_roles import ROLE_LABELS, AccountRole, account_label
+    from ui.api_client import APIError, get_bank_accounts, get_company, get_posting_accounts
+    from ui.components.table import bank_account_labels
+    from ui.i18n import role_label
+    from ui.routes.settings_payments import BOOKS_CELLS
+
+    try:
+        company = await get_company(token)
+        banks = bank_account_labels((await get_bank_accounts(token, include_inactive=True)).get("items"))
+    except APIError:
+        company, banks = None, {}
+    try:
+        roles = (await get_posting_accounts(token)).get("roles", [])
+    except APIError:
+        roles = []
+    fee_role = AccountRole.ONLINE_PAYMENT_FEES
+    fees = next((r for r in roles if r.get("role") == fee_role.value), {})
+
+    def line(label: str, link: FT) -> FT:
+        return P(Span(f"{label}: "), link, cls="settings-hint")
+
+    deposit = (company or {}).get(ONLINE_DEPOSIT_ACCOUNT_KEY) or ""
+    payout = (company or {}).get("stripe_payout_bank") or ""
+    blank_deposit = t("pay.deposit_default_option", lang) if company is not None else ""
+    return Div(
+        line(t(BOOKS_CELLS[ONLINE_DEPOSIT_ACCOUNT_KEY], lang),
+             A((banks.get(deposit, deposit) if deposit else blank_deposit) or "--", href="/settings/payments")),
+        line(t(BOOKS_CELLS["stripe_payout_bank"], lang), A(banks.get(payout, payout) or "--", href="/settings/payments")),
+        line(role_label(fee_role.value, ROLE_LABELS[fee_role]),
+             A(account_label(fees) if fees.get("code") else "--", href="/settings/accounting?tab=posting-accounts")),
+        cls="connector-stripe-books",
+    )
+
+
+async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT:
+    """The Stripe balance on the day before the connection's first import day (the opening
+    balance date, or the day before a later import-from date) beside the Stripe bank's books, read at
+    each render, with a button that sets the opening figure that makes them agree. The
+    figure and date the button carries are checked against a fresh read when it is pressed.
+    Setting it or undoing it redraws this block with ``result``, the answer, under the
+    figures, so the books figure shown is the one after the change."""
+    from ui.api_client import APIError, stripe_opening_balance
+
+    try:
+        answer = await stripe_opening_balance(token)
+    except APIError:
+        return Div(result, id="stripe-opening") if result is not None else Span()
+    day, balances = answer.get("date"), answer.get("balances")
+    if balances is None:
+        rows = [P(_opening_unavailable(answer, lang))]
+    else:
+        rows = []
+        for row in balances:
+            books = row.get("books")
+            parts = [Span(t("connectors.stripe_balance_on", lang, date=day, figure=row["figure"],
+                            currency=row[CURRENCY], books=books if books is not None else "--"))]
+            if row.get("amount") is not None and books != row["figure"]:
+                parts.append(Button(
+                    t("connectors.stripe_set_opening", lang), cls="btn btn--sm btn--outline",
+                    hx_post="/settings/connectors/stripe/opening-balance", **_OPENING_TARGET,
+                    hx_vals=hx_vals({"bank_id": row["bank_id"], "amount": row["amount"], "date": day,
+                                     "key": uuid.uuid4().hex})))
+            rows.append(P(*parts))
+    if not rows and result is None:
+        return Span()
+    return Div(*rows, Div(result, id="stripe-opening-result"), id="stripe-opening", cls="connector-stripe-opening")
+
+
+_OPENING_TARGET = {"hx_target": "#stripe-opening", "hx_swap": "outerHTML"}
+
+
+def _opening_unavailable(answer: dict, lang: str | None = None) -> str:
+    """Why the Stripe balance on the opening balance date cannot be shown: the reason the
+    answer gives, else that Stripe cannot say right now."""
+    return (refusal_text(answer.get("reason"))
+            or t("connectors.stripe_balance_unavailable", lang, date=answer.get("date")))
+
+
+def _opening_form(form) -> tuple[str, "Decimal", str] | None:
+    """The bank id, amount and key of a Set as opening balance (or Undo) press, each
+    checked; None when one is missing or not what the button sends. A date, when sent,
+    must be a date; the date used is always the company's own."""
+    from datetime import date
+
+    from celerp.services.money import money_number
+
+    try:
+        bank_id = str(uuid.UUID(str(form.get("bank_id", ""))))
+        if "date" in form:
+            date.fromisoformat(str(form.get("date")))
+    except ValueError:
+        return None
+    if (amount := money_number(str(form.get("amount", "")))) is None:
+        return None
+    key = str(form.get("key", "")).strip()
+    if not amount.is_finite() or not key:
+        return None
+    return bank_id, amount, key
 
 
 def _connect_lapsed_notice(cid: str, config, lang: str) -> FT:
@@ -908,7 +1125,7 @@ def _connector_card(
 
     # ── Synced entities pills ─────────────────────────────────────────────────
     entity_pills = Div(
-        *[Span(_entity_label(e, lang), cls="connector-entity-pill") for e in entities],
+        *[Span(_entity_label(cid, e, lang), cls="connector-entity-pill") for e in entities],
         cls="connector-entity-row",
     )
 
@@ -990,6 +1207,21 @@ def _connector_card(
                 hx_swap="outerHTML",
                 hx_confirm=_disconnect_confirm(cid, lang, kept=_links_holding_store_values(config)),
             )] if c.get("local_claim") else []),
+            cls="connector-action-area",
+        )
+    elif c.get("auth_type") == "payments_account":
+        account_view, can_turn_on = c.get("stripe_account") or (Span(), False)
+        action_area = Div(
+            account_view,
+            *([Button(
+                t("connectors.stripe_turn_on", lang),
+                cls="btn btn--sm btn--primary",
+                hx_post=f"/settings/connectors/{cid}/connect",
+                hx_target=f"#connector-card-{cid}",
+                hx_swap="outerHTML",
+                hx_disabled_elt="this",
+            )] if can_turn_on else []),
+            Div(id=f"connector-connect-result-{cid}"),
             cls="connector-action-area",
         )
     elif c.get("auth_type") == "oauth":
@@ -1230,6 +1462,12 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
         )
 
     catalog = [c for c in catalog if c.get("category", "website") == category]
+    # Stripe sync runs on the account connected for card payments, never through the
+    # relay's catalog, so the tab of its category lists its card itself.
+    stripe = _local_connector_entry(STRIPE)
+    if stripe["category"] == category and all(c["id"] != STRIPE for c in catalog):
+        catalog.append({**stripe, "connected": await _get_connector_config(company_id, STRIPE) is not None,
+                        **await _stripe_views(token, lang)})
     if not catalog:
         return Div(
             P(t("connectors.none_in_category", lang), cls="settings-hint"),
@@ -1541,11 +1779,11 @@ async def _grant_action(request: Request, grant_id: str, action):
     try:
         await action(token, grant_id)
     except api.APIError as exc:
-        errors.append(str(exc))
+        errors.append(_refusal_message(exc))
     try:
         grants = (await api.accountant_peer_grants(token)).get("items", [])
     except api.APIError as exc:
-        errors.append(str(exc))
+        errors.append(_refusal_message(exc))
     table = _grants_table(grants, lang)
     table.children = (*(P(e, cls="flash flash--warning") for e in errors), *table.children)
     return html_response(table)
@@ -1586,7 +1824,7 @@ def setup_routes(app):
             grants = (await accountant_peer_grants(token)).get("items", [])
         except APIError as exc:
             grants = []
-            notice = P(str(exc), cls="flash flash--warning")
+            notice = P(_refusal_message(exc), cls="flash flash--warning")
         else:
             notice = ""
         # The firm name starts as the one this installation last sent a company copy with.
@@ -1642,7 +1880,7 @@ def setup_routes(app):
                 "scopes": scopes,
             })
         except api.APIError as exc:
-            return Span(str(exc), cls="flash flash--warning")
+            return Span(_refusal_message(exc), cls="flash flash--warning")
         try:
             link = pairing_link(address, issued.get("credential"))
         except (ValueError, TypeError, AttributeError):
@@ -1694,7 +1932,7 @@ def setup_routes(app):
         except APIError as exc:
             if exc.status == 402:  # no active/trialing subscription
                 return _entitlement_cta(lang)
-            return Span(exc.detail, cls="flash flash--warning")
+            return Span(_refusal_message(exc), cls="flash flash--warning")
         except Exception as exc:
             return Span(str(exc), cls="flash flash--warning")
 
@@ -1869,7 +2107,7 @@ def setup_routes(app):
         if (err := _validate_platform(platform)):
             return err
 
-        from ui.api_client import reset_unassigned_connector
+        from ui.api_client import APIError, reset_unassigned_connector
         from ui.config import RELAY_URL
         from ui.i18n import get_lang
 
@@ -1878,6 +2116,8 @@ def setup_routes(app):
         force = request.query_params.get("force") == "1"
         try:
             result = await reset_unassigned_connector(token, platform, force=force)
+        except APIError as exc:
+            result = {"ok": False, "detail": exc.detail}
         except Exception as exc:
             result = {"ok": False, "detail": str(exc)}
         if not result.get("ok"):
@@ -1997,26 +2237,36 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. Only WooCommerce orders carry this action."""
+        re-render it. WooCommerce orders, the Stripe balance moves Celerp does not post and the
+        Stripe payments no Celerp action can record carry this action."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
         if (r := await _check_permission(request, "manage_integrations")):
             return r
-        if platform != "woocommerce":
+        from ui import api_client
+        setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
+                  STRIPE: api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
+                  else api_client.set_stripe_payment_reconciled}.get(platform)
+        if setter is None:
             return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
-
-        from ui.api_client import APIError, set_woocommerce_order_reconciled
 
         lang = get_lang(request)
         signature = str((await request.form()).get("signature", "")).strip() if mark else None
         try:
-            result = await set_woocommerce_order_reconciled(token, record_id, signature)
-        except APIError as exc:
+            result = await setter(token, record_id, signature)
+        except api_client.APIError as exc:
+            api_client.raise_if_signed_out(exc)
             entries = await _attention(_request_company_id(request), platform)
             entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
-            return _attention_item(platform, entry, lang, error=str(exc.detail))
-        return _attention_item(platform, result["entry"], lang)
+            return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
+        item = _attention_item(platform, result["entry"], lang)
+        if platform != STRIPE:
+            return item
+        # The mark changes what the Stripe balance holds beyond the books, so redraw its totals.
+        entries = await _attention(_request_company_id(request), platform)
+        return item, _stripe_unrecorded_totals(
+            [e for e in entries if not e.get("reconciled")], lang, hx_swap_oob="true")
 
     @app.post("/settings/connectors/{platform}/attention/{record_id}/import-next")
     async def connector_import_next(request: Request, platform: str, record_id: str):
@@ -2122,6 +2372,8 @@ def setup_routes(app):
         lang = get_lang(request)
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
         c = next((x for x in catalog if x["id"] == platform), _local_connector_entry(platform))
+        if platform == STRIPE:
+            c = {**c, **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, platform)
         runs = await _entity_runs(company_id, platform)
         deposit = await _deposit_context(token) if platform == "woocommerce" else None
@@ -2200,6 +2452,107 @@ def setup_routes(app):
         _, saved = await _fund_default_of(request, platform, item["origin"], item["source_key"])
         message = t("fund.default_saved" if value else "fund.default_cleared", source=item.get("label") or "")
         return html_response(connection_default(view, saved or item), headers=toast_header(message, "success"))
+
+    async def _opening_press(request: Request):
+        """The checked press and the fresh Stripe read for its bank, or the answer to give."""
+        from ui.api_client import APIError, raise_if_signed_out, stripe_opening_balance
+
+        token = _token(request)
+        if not token:
+            return None, Span(t("error.session_expired"), cls="flash flash--warning")
+        press = _opening_form(await request.form())
+        if press is None:
+            return None, html_response(P(t("error.invalid_value"), cls="flash flash--warning"), status_code=422)
+        try:
+            answer = await stripe_opening_balance(token)
+        except APIError as e:
+            raise_if_signed_out(e)
+            return None, await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
+        if answer.get("balances") is None:
+            return None, await _opening_answer(
+                request, P(_opening_unavailable(answer, get_lang(request)), cls="flash flash--warning"))
+        row = next((b for b in answer["balances"] if b.get("bank_id") == press[0]), None)
+        if row is None:
+            return None, await _opening_answer(
+                request, P(t("acct.err_bank_account_not_found"), cls="flash flash--warning"))
+        return (token, press, row, answer["date"]), None
+
+    async def _opening_answer(request: Request, message: FT) -> FT:
+        """The card's opening balance block redrawn from a fresh read, with ``message``."""
+        return await _stripe_opening(_token(request), get_lang(request), message)
+
+    @app.post("/settings/connectors/stripe/opening-balance")
+    async def connector_stripe_set_opening(request: Request):
+        """HTMX: set the Stripe bank's opening balance to the figure the card showed. The
+        figure and date come from a fresh Stripe read; a shown figure that no longer matches
+        it is refused as stale. The answer names the figure before, with Undo."""
+        from celerp.services.money import to_decimal
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening, typed_amount
+
+        pressed, refused = await _opening_press(request)
+        if refused is not None:
+            return refused
+        token, (bank_id, amount, key), row, day = pressed
+        if row.get("amount") is None or amount != to_decimal(row["amount"]):
+            return await _opening_answer(request, P(t("connectors.stripe_balance_moved"), cls="flash flash--warning"))
+        try:
+            result = await set_bank_opening(token, bank_id, typed_amount(row["amount"]), day, key)
+        except APIError as e:
+            raise_if_signed_out(e)
+            return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
+        previous = result.get("previous_opening")
+        return await _opening_answer(request, P(
+            Span(t("connectors.stripe_opening_set", bank=row["bank_name"], amount=row["amount"], previous=previous)),
+            Button(t("btn.undo"), cls="btn btn--sm btn--outline",
+                   hx_post="/settings/connectors/stripe/opening-balance/undo", **_OPENING_TARGET,
+                   hx_vals=hx_vals({"bank_id": bank_id, "amount": previous, "key": uuid.uuid4().hex})),
+            cls="flash flash--success",
+        ))
+
+    @app.post("/settings/connectors/stripe/opening-balance/undo")
+    async def connector_stripe_undo_opening(request: Request):
+        """HTMX: put the Stripe bank's opening balance back to the figure the answer to
+        setting it named. The figure is the one that answer showed; setting a bank's opening
+        balance needs the same permission either way."""
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening, typed_amount
+
+        pressed, refused = await _opening_press(request)
+        if refused is not None:
+            return refused
+        token, (bank_id, amount, key), row, day = pressed
+        try:
+            await set_bank_opening(token, bank_id, typed_amount(amount), day, key)
+        except APIError as e:
+            raise_if_signed_out(e)
+            return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
+        return await _opening_answer(request, P(
+            t("connectors.stripe_opening_undone", bank=row["bank_name"], amount=str(amount)),
+            cls="flash flash--success"))
+
+    @app.post("/settings/connectors/stripe/connect")
+    async def connector_connect_stripe(request: Request):
+        """HTMX: turn on Stripe sync for the Stripe account connected for card payments. The
+        answer is the connection's detail, whose next step is reviewing the first sync."""
+        from ui.api_client import APIError, connect_stripe, raise_if_signed_out
+
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        company_id = _request_company_id(request)
+        lang = get_lang(request)
+        try:
+            await connect_stripe(token)
+        except APIError as e:
+            raise_if_signed_out(e)
+            return _connect_refused(STRIPE, refusal_text(e.detail))
+        c = {**_local_connector_entry(STRIPE), **await _stripe_views(token, lang)}
+        config = await _get_connector_config(company_id, STRIPE)
+        return Div(
+            _connector_detail_body(c, await _entity_runs(company_id, STRIPE), config, lang),
+            id="connector-card-stripe",
+        )
 
     @app.post("/settings/connectors/{platform}/connect-apikey")
     async def connector_connect_apikey(request: Request, platform: str):

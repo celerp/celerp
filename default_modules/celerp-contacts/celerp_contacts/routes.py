@@ -31,7 +31,7 @@ from celerp.services.currencies import require_email, require_phone
 from celerp.services.permissions import assert_role_permission, locked_authority, read_authority, require_permission
 from ui.i18n import refusal_text, t
 
-from celerp.importers.results import BatchImportResult
+from celerp.importers.results import REFUSED_STATUSES, BatchImportResult
 from celerp.importers.sinks import register_sink
 from celerp_contacts import services
 from celerp_contacts.migration_sink import SINK
@@ -757,7 +757,7 @@ async def import_contact(
         if replay.event_type != "crm.contact.created" or replay.entity_id != body.entity_id:
             raise HTTPException(status_code=409, detail=t("contacts.err_resubmitted"))
     record = (await services.import_contact_records(session, company_id, user.id, [body], match_identity=True)).records[0]
-    if record.status in ("rejected", "failed"):
+    if record.status in REFUSED_STATUSES:
         raise HTTPException(status_code=409 if record.status == "rejected" else 422, detail=t("contacts.err_import_refused", reason=refusal_text(record.message)))
     await session.commit()
     event_id = await session.scalar(

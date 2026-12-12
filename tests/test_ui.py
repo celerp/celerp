@@ -12255,17 +12255,20 @@ class TestPaymentsSettingsPage:
         assert "/settings/payments/connect" not in r.text
 
     @pytest.mark.asyncio
-    async def test_connected_state_deposit_dropdown_with_add_new(self, ui_client):
+    async def test_connected_state_deposit_cells_with_add_bank_link(self, ui_client):
         banks = [{"chart_account_code": "1120", "bank_name": "Kasikorn"}]
         ui_client.cookies.update(_authed(role="admin"))
         with self._mocks(relay=True, enabled=True, banks=banks, deposit="1120"):
             r = await ui_client.get("/settings/payments")
         assert r.status_code == 200
-        # Dropdown, not a free-text field: bank option selected, Cash default, add-new.
+        # Click-to-edit cells, not a form: the chosen bank shown, each cell opens its editor,
+        # and adding a bank account is a link.
         assert "1120 - Kasikorn" in r.text
-        assert 'value="__new__"' in r.text and "/settings/accounting/bank-accounts/new" in r.text
+        assert "/settings/payments/books/stripe_deposit_account/edit" in r.text
+        assert "/settings/payments/books/stripe_payout_bank/edit" in r.text
+        assert 'href="/settings/accounting/bank-accounts/new"' in r.text
+        assert 'action="/settings/payments"' not in r.text and 'value="__new__"' not in r.text
         assert "/settings/payments/disconnect" in r.text
-        assert 'type="text" name="stripe_deposit_account"' not in r.text
 
     @pytest.mark.asyncio
     async def test_disconnecting_asks_first_and_says_where_later_refunds_are_recorded(self, ui_client):
@@ -12352,13 +12355,14 @@ class TestPaymentsSettingsPage:
     @pytest.mark.asyncio
     async def test_refunds_not_applied_yet_are_listed(self, ui_client):
         refunds = [
-            {"refund_id": "re_2", "transition": "reversed", "reference": "pi_new", "amount": 50.0,
+            {"refund_id": "re_2", "cycle": 1, "transition": "reversed", "reference": "pi_new", "amount": 50.0,
              "currency": "USD", "company_id": "c-new", "company_name": None, "document_id": "doc:2",
-             "document_ref": None, "received_on": "2026-09-29", "refunded_on": None},
-            {"refund_id": "re_1", "transition": "applied", "reference": "pi_old", "amount": 200.0,
+             "document_ref": None, "received_on": "2026-09-29", "refunded_on": None,
+             "applied_document_id": None, "applied_document_ref": None},
+            {"refund_id": "re_1", "cycle": 1, "transition": "applied", "reference": "pi_old", "amount": 200.0,
              "currency": "USD", "company_id": "c-old", "company_name": "Old Co", "document_id": "doc:1",
              "document_ref": "INV-0001", "received_on": "2026-09-28",
-             "refunded_on": "2026-09-27"}]
+             "refunded_on": "2026-09-27", "applied_document_id": None, "applied_document_ref": None}]
         ui_client.cookies.update(_authed(role="admin"))
         with self._mocks(relay=True, enabled=True, refunds=refunds):
             r = await ui_client.get("/settings/payments")
@@ -12370,6 +12374,118 @@ class TestPaymentsSettingsPage:
         assert "2026-09-27" in r.text and "Old Co" in r.text and "INV-0001" in r.text
         assert "c-old" not in r.text and "doc:1" not in r.text and "(deleted)" in r.text
         assert '<td>--</td>' in r.text  # not known for re_2
+        assert "Double-click Applied to" in r.text
+
+    @pytest.mark.asyncio
+    async def test_a_refund_that_names_no_invoice_says_so_instead_of_deleted(self, ui_client):
+        refunds = [{"refund_id": "re_s", "cycle": 1, "transition": "applied", "reference": "pi_split",
+                    "amount": 100.0, "currency": "USD", "company_id": "c-1", "company_name": "Co",
+                    "document_id": None, "document_ref": None, "received_on": "2026-09-28",
+                    "refunded_on": "2026-09-27", "applied_document_id": None, "applied_document_ref": None}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with self._mocks(relay=True, enabled=True, refunds=refunds):
+            r = await ui_client.get("/settings/payments")
+        assert "No invoice in Celerp" in r.text and "(deleted)" not in r.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("invoices", [[], [{"id": "doc:1", "ref": "INV-0001", "contact_name": "Buyer"}]])
+    async def test_the_applied_to_editor_says_why_it_offers_no_invoice(self, ui_client, invoices):
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.get_unmatched_refund_invoices", new=AsyncMock(return_value={"items": invoices})):
+            r = await ui_client.get("/settings/payments/unmatched-refunds/re_1/1/invoice/edit")
+        assert r.status_code == 200
+        why = "No invoice in this company holds the payment this refund belongs to"
+        assert (why in r.text) is (not invoices)
+        assert ("INV-0001" in r.text) is bool(invoices)
+
+    @pytest.mark.asyncio
+    async def test_applying_a_refund_that_is_no_longer_waiting_says_so_in_its_cell(self, ui_client):
+        """The refund left the list between the page and the press (Stripe reversed it), so both
+        the apply and the read of its invoices are refused: the cell shows the first reason as the
+        list now reads, never an empty invoice picker standing in for the refused read."""
+        from ui.api_client import APIError
+        gone = APIError(409, "This refund is no longer waiting.")
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.apply_unmatched_refund", new=AsyncMock(side_effect=gone)), \
+                patch("ui.api_client.get_unmatched_refund_invoices",
+                      new=AsyncMock(side_effect=APIError(409, "The read was refused too."))), \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(return_value={"refunds": []})) as listed:
+            r = await ui_client.patch("/settings/payments/unmatched-refunds/re_1/1/invoice",
+                                      data={"value": "doc:INV-1"})
+        assert r.status_code == 200
+        assert "This refund is no longer waiting." in r.text and "refused too" not in r.text
+        assert listed.await_count == 1
+        assert "<select" not in r.text and "No invoice" not in r.text
+
+    @pytest.mark.asyncio
+    async def test_a_refused_apply_keeps_the_invoice_picker_open_on_the_chosen_invoice_with_the_reason(
+            self, ui_client):
+        """The invoice refuses the refund, its invoices still read: the picker stays open on the
+        invoice the person chose, the reason beside it, so they can pick another or press Esc."""
+        from ui.api_client import APIError
+        invoices = [{"id": "doc:INV-1", "ref": "INV-0001", "contact_name": "Buyer"},
+                    {"id": "doc:INV-2", "ref": "INV-0002", "contact_name": "Other"}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.apply_unmatched_refund",
+                   new=AsyncMock(side_effect=APIError(409, "This invoice owes less than the refund."))), \
+                patch("ui.api_client.get_unmatched_refund_invoices", new=AsyncMock(return_value={"items": invoices})), \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(return_value={"refunds": []})) as listed:
+            r = await ui_client.patch("/settings/payments/unmatched-refunds/re_1/1/invoice",
+                                      data={"value": "doc:INV-2"})
+        assert r.status_code == 200 and "HX-Reswap" not in r.headers
+        assert "This invoice owes less than the refund." in r.text and "cell-error" in r.text
+        assert 'role="combobox"' in r.text and 'data-value="doc:INV-1"' in r.text  # the other invoice to pick
+        assert 'value="INV-0002 - Other"' in r.text and 'name="value" data-name="value" value="doc:INV-2"' in r.text
+        listed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_applying_a_refund_whose_list_read_is_refused_reaches_the_app_handler(self, ui_client):
+        """With the apply, its invoices and the list all refused, nothing is made up for the cell:
+        the list's refusal reaches the app's handler."""
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.apply_unmatched_refund", new=AsyncMock(side_effect=APIError(409, "gone"))), \
+                patch("ui.api_client.get_unmatched_refund_invoices", new=AsyncMock(side_effect=APIError(409, "no"))), \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(side_effect=APIError(404, "Not found"))):
+            r = await ui_client.patch("/settings/payments/unmatched-refunds/re_1/1/invoice",
+                                      data={"value": "doc:INV-1"})
+        assert r.status_code == 404, r.text[:300]
+        assert "gone" not in r.text
+
+    @pytest.mark.asyncio
+    async def test_a_payment_stripe_never_dated_opens_its_paid_on_cell_and_marks_a_persons_day(self, ui_client):
+        base = {"amount": 10.0, "currency": "USD", "company_id": "c", "company_name": "Co", "document_id": None,
+                "document_ref": None, "received_on": "2026-09-28"}
+        rows = [{**base, "reference": "pi_undated", "paid_on": None, "action": "set_paid_date",
+                 "paid_on_set_by_person": False},
+                {**base, "reference": "pi_by_hand", "paid_on": "2026-09-20", "action": None,
+                 "paid_on_set_by_person": True},
+                {**base, "reference": "pi_stripe", "paid_on": "2026-09-21", "action": None,
+                 "paid_on_set_by_person": False}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with self._mocks(relay=True, enabled=True, unmatched=rows):
+            r = await ui_client.get("/settings/payments")
+        assert "/settings/payments/unmatched/pi_undated/paid-on/edit" in r.text
+        assert "Enter the day it was paid" in r.text
+        assert "/settings/payments/unmatched/pi_by_hand/paid-on/edit" in r.text and "entered by hand" in r.text
+        assert "/settings/payments/unmatched/pi_stripe/paid-on/edit" not in r.text and "2026-09-21" in r.text
+
+    @pytest.mark.asyncio
+    async def test_saving_a_paid_on_day_sends_it_and_a_refusal_keeps_the_editor_with_the_reason(self, ui_client):
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed(role="admin"))
+        row = {"reference": "pi_u", "amount": 10.0, "currency": "USD", "paid_on": "2026-09-20", "action": None,
+               "paid_on_set_by_person": True}
+        with patch("ui.api_client.set_unmatched_paid_date", new=AsyncMock(return_value={})) as sent, \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(return_value={"items": [row]})):
+            r = await ui_client.patch("/settings/payments/unmatched/pi_u/paid-on", data={"value": "2026-09-20"})
+        sent.assert_awaited_once()
+        assert sent.await_args.args[1:] == ("pi_u", "2026-09-20")
+        assert "2026-09-20" in r.text and "entered by hand" in r.text
+        refused = APIError(409, "The day it was paid cannot be after today.")
+        with patch("ui.api_client.set_unmatched_paid_date", new=AsyncMock(side_effect=refused)):
+            r = await ui_client.patch("/settings/payments/unmatched/pi_u/paid-on", data={"value": "2099-01-01"})
+        assert "cannot be after today" in r.text and 'type="date"' in r.text
 
     @pytest.mark.asyncio
     async def test_unmatched_payments_hidden_from_a_login_that_may_not_see_them(self, ui_client):

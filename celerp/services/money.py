@@ -409,6 +409,8 @@ def stored_parts(v: _MoneyInput, what: str | tuple[str, dict] = "label.amount") 
 # A journal line's sides, and its amount keys: the books' own (``debit``) and its own
 # currency's (``fx_debit``), as one (debit, credit) pair per prefix and all four together.
 SIDES = ("debit", "credit")
+# The field naming the currency code of a figure, in Celerp records and Stripe objects alike.
+CURRENCY = "currency"
 AMOUNT_PREFIXES = ("", "fx_")
 SIDE_PAIRS = tuple(tuple(prefix + side for side in SIDES) for prefix in AMOUNT_PREFIXES)
 LINE_AMOUNT_KEYS = tuple(key for pair in SIDE_PAIRS for key in pair)

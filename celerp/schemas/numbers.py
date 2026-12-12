@@ -79,3 +79,13 @@ PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False), Be
 # ("12_50" is refused, never read as 1250) and a figure that is not whole (2.5) is refused as an
 # int refuses it, never rounded or cut to another count.
 WholeCount = Annotated[int, Field(ge=0, lt=_BOUND), BeforeValidator(_as_typed)]
+
+# The largest whole numbers a 4-byte (Integer) and an 8-byte (BigInteger) column store.
+# A larger number can name nothing stored, so it is refused as invalid input rather than
+# reaching the database.
+INTEGER_MAX = 2**31 - 1
+BIGINTEGER_MAX = 2**63 - 1
+
+# A count of at least one stored in an Integer column, such as the times Stripe put a
+# refund through.
+Count = Annotated[int, Field(ge=1, le=INTEGER_MAX)]

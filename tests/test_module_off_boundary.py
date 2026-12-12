@@ -36,6 +36,14 @@ from shipped_sources import CORE_ROOT, MODULE_ROOT, UI_ROOT
 _OFF = "The {} module is turned off for your company."
 _STARTS = "The {} module starts after Celerp restarts."
 
+
+def _run_refusal(key: str, **params) -> str:
+    """The line a sync run keeps of a refusal: its keyed refusal's JSON (execution.stored_line),
+    so the card reads it in the reader's language."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.json_text import dump_json
+    return dump_json(catalog_refusal(key, **params))
+
 # ── Not started: a fresh process with the real loader ────────────────────────
 
 _FRESH = textwrap.dedent("""
@@ -478,9 +486,9 @@ async def test_a_sync_run_before_its_module_starts_fails_with_the_refusal_alone(
     the watermark stays where it was."""
     result = await _orders_run(woo_store, monkeypatch, _not_fetched())
 
-    assert result.errors == [_STARTS.format("Documents")]
+    assert result.errors == [_run_refusal("modules.starts_after_restart", module="Documents")]
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_STARTS.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.starts_after_restart", module="Documents")]}]
 
 
 @pytest.mark.asyncio
@@ -493,7 +501,7 @@ async def test_a_company_that_turned_documents_off_has_its_order_sync_refused(wo
 
     await _orders_run(woo_store, monkeypatch, _not_fetched())
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_OFF.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Documents")]}]
 
     await _turn_off(woo_store[0], None)
     store = AsyncMock(return_value=[])
@@ -516,7 +524,7 @@ async def test_a_deleted_store_product_before_inventory_starts_is_recorded(woo_s
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "product.deleted", {"id": 88})
     assert await _history(woo_store[0]) == [
-        {"entity": "products", "status": "failed", "errors": [_STARTS.format("Inventory")]}]
+        {"entity": "products", "status": "failed", "errors": [_run_refusal("modules.starts_after_restart", module="Inventory")]}]
     assert await _reruns(woo_store[0]) == []
 
 
@@ -527,7 +535,7 @@ async def test_a_deleted_store_product_with_inventory_off_is_recorded(woo_store,
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "product.deleted", {"id": 88})
     assert await _history(woo_store[0]) == [
-        {"entity": "products", "status": "failed", "errors": [_OFF.format("Inventory")]}]
+        {"entity": "products", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Inventory")]}]
     assert await _reruns(woo_store[0]) == []
 
 
@@ -563,7 +571,7 @@ async def test_an_order_webhook_refused_while_modules_change_is_handled_again(wo
     monkeypatch.setattr(woo_store[1], "_paginate", store)
     await _webhook(woo_store, "order.updated")
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [str(ModuleBusy("celerp-docs"))]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.use_busy", module="Documents")]}]
     assert await _reruns(woo_store[0]) == ["orders"]
 
     await retry_due(woo_store[0])
@@ -599,7 +607,7 @@ async def test_an_order_webhook_for_a_company_that_turned_documents_off_is_not_h
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "order.updated")
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_OFF.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Documents")]}]
     assert await _reruns(woo_store[0]) == []
 
 
@@ -899,7 +907,15 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
         "import_store_product", "list_items_with_external_id",
         "list_item_for_external_identity", "list_items_modified_since_last_sync",
-        "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed")},
+        "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed",
+        "upsert_invoice_from_stripe", "upsert_credit_note_from_stripe", "stripe_invoice_adoption",
+        "stripe_invoices_settled", "stripe_payment_books", "update_contact_from_stripe", "place_stripe_invoice",
+        "upsert_agreement_from_stripe", "settle_moving_agreements", "record_stripe_payout",
+        "record_stripe_balance_move", "stripe_balance_marks", "settle_stripe_customer_credit")},
+    (_UPSERT_PY, "stripe_opening_balance"):
+        "called only from the Stripe opening balance route, which checks Accounting first (require_on)",
+    (_UPSERT_PY, "mark_stripe_balance_move"):
+        "called only from the Stripe balance move mark route, which checks Accounting first (require_on)",
     ("celerp/connectors/product_links.py", "detach_product_links"):
         "imports Inventory only while it runs in this process, after "
         "refuse_while_links_cannot_detach has judged the company",
@@ -920,9 +936,9 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/services/document_lines.py", "_memo_takes_by_line"):
         "reads what invoices took from a memo, and imports Documents only for a memo, which only "
         "Documents writes",
-    ("celerp/services/payments.py", "_apply_refund"): _PAYMENT_STEP,
-    ("celerp/services/payments.py", "_apply_release"): _PAYMENT_STEP,
-    ("celerp/services/payments.py", "record_unmatched_payment"): _PAYMENT_STEP,
+    **{("celerp/services/payments.py", name): _PAYMENT_STEP for name in (
+        "_apply_refund", "_apply_release", "record_unmatched_payment", "_receive_split",
+        "_person_refund", "apply_unmatched_refund")},
     ("celerp/services/peer_documents.py", "receive_document"): _PEER,
     ("celerp/services/peer_documents.py", "_choose_funds"): _PEER,
     ("celerp/services/peer_lines.py", "outside_waiting"):

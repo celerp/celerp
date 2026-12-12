@@ -7,12 +7,13 @@ import logging
 from typing import TYPE_CHECKING
 
 from celerp.accounting_roles import KeyedRefusal
+from celerp.services.payments import STRIPE
 
 log = logging.getLogger(__name__)
 
 # Connectors whose API calls go through the relay. Their context carries the
 # connected account but no credential.
-_RELAY_CALL_CONNECTORS = frozenset({"xero"})
+_RELAY_CALL_CONNECTORS = frozenset({"xero", STRIPE})
 
 
 
@@ -24,9 +25,53 @@ class ConnectRequired(KeyedRefusal):
     """Celerp Connect has ended, so the relay no longer serves this connector's credentials."""
 
 
+class AccountShared(KeyedRefusal):
+    """Card payments for another company of the installation go to the account this
+    connection syncs, so syncing it here would book that company's money in this one."""
+
+
+async def account_shared(company_id: str, connector_name: str, account: dict) -> dict | None:
+    """The refusal for syncing ``account`` (the relay's context) in ``company_id`` while the
+    relay names another company of the installation that takes card payments on it
+    (``payment_companies``), naming each one this installation knows; None when there is none."""
+    import uuid
+
+    import sqlalchemy as sa
+
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.registry import service_name
+    from celerp.db import get_session_ctx
+    from celerp.models.company import Company
+
+    others = [c for c in account.get("payment_companies") or () if c != str(company_id)]
+    if not others:
+        return None
+    ids = []
+    for other in others:
+        try:
+            ids.append(uuid.UUID(other))
+        except ValueError:
+            pass
+    async with get_session_ctx() as session:
+        names = (await session.scalars(sa.select(Company.name).where(Company.id.in_(ids))
+                                       .order_by(Company.name))).all() if ids else []
+    return catalog_refusal("connectors.account_shared", service=service_name(connector_name),
+                           companies=", ".join(names) or catalog_refusal("connectors.another_company"))
+
+
+def import_not_before(account: dict | None):
+    """The moment before which nothing is imported from ``account`` (the relay's context):
+    a company that took card payments on it was retired then, and what it left there reaches
+    another company only inside the balance carried. None when the relay names none."""
+    from datetime import datetime
+
+    at = (account or {}).get("import_not_before")
+    return datetime.fromisoformat(at) if at else None
+
+
 # Connectors a person connects with their own store key held on the relay; their
 # syncing pauses while Connect has ended.
-_CONNECT_PAUSES = frozenset({"woocommerce"})
+_CONNECT_PAUSES = frozenset({"woocommerce", STRIPE})
 
 
 async def _note_connect(company_id: str, connector_name: str, *, lapsed: bool) -> None:
@@ -102,6 +147,48 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
         raise RelayStoreError(r.status_code)
 
 
+async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
+    """The relay's answer at /tokens/<connector>/<endpoint>. None when the relay answers that
+    the connection is missing or must be authorized again; ConnectorUpgradeRequired when it
+    serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
+    connector that pauses then; RelayUnavailable when it could not be reached or erred."""
+    import httpx
+
+    from celerp.connectors.registry import service_name
+    from celerp.gateway.state import relay_http_url, relay_session_headers
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            r = await c.get(f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
+                            headers=relay_session_headers())
+    except Exception as exc:
+        log.warning("relay token fetch for %s failed: %s", connector_name, exc)
+        raise RelayUnavailable(str(exc)) from exc
+    if r.status_code == 426:
+        raise ConnectorUpgradeRequired("error.connector_update_needed", service=service_name(connector_name))
+    if r.status_code == 402 and connector_name in _CONNECT_PAUSES:
+        raise ConnectRequired("connectors.connect_lapsed", service=service_name(connector_name))
+    if r.status_code in _NOT_CONNECTED:
+        log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
+        return None
+    if r.status_code != 200:
+        log.warning("relay token fetch for %s returned %d", connector_name, r.status_code)
+        raise RelayUnavailable(f"relay returned {r.status_code}")
+    try:
+        return r.json()
+    except ValueError as exc:
+        log.warning("relay token fetch for %s failed: %s", connector_name, exc)
+        raise RelayUnavailable(str(exc)) from exc
+
+
+async def account_context(connector_name: str) -> dict | None:
+    """The account the relay holds for a connector whose calls go through it, read whether
+    or not this company owns the connection yet (turning it on reads it first): its
+    ``store_handle`` and ``display_name``, the name None when the platform could not say it
+    now. None when the relay holds no such account; the refusals of _relay_read."""
+    return await _relay_read(connector_name, "context")
+
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -118,12 +205,10 @@ async def fetch_context(
     relay session, a connection the company does not own, or a relay answer that the
     connection is missing or must be authorized again. RelayUnavailable when the relay could
     not be reached or answered with an error, so the work is retried rather than dropped."""
-    import httpx
-
     from celerp.connectors.base import ConnectorContext
     from celerp.connectors.ownership import connector_owned_by_company
     from celerp.db import get_session_ctx
-    from celerp.gateway.state import get_session_token, relay_http_url, relay_session_headers
+    from celerp.gateway.state import get_session_token
 
     if not get_session_token():
         return None
@@ -144,42 +229,22 @@ async def fetch_context(
         )
         return None
     relay_calls = connector_name in _RELAY_CALL_CONNECTORS
-    endpoint = "context" if relay_calls else "access-token"
     try:
-        async with httpx.AsyncClient(timeout=15.0) as c:
-            r = await c.get(
-                f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
-                headers=relay_session_headers(),
-            )
-    except Exception as exc:
-        log.warning("relay token fetch for %s failed: %s", connector_name, exc)
-        raise RelayUnavailable(str(exc)) from exc
-    if r.status_code == 426:
-        from celerp.connectors.registry import get as get_connector
-
-        raise ConnectorUpgradeRequired("error.connector_update_needed", service=get_connector(connector_name).display_name)
-    if r.status_code == 402 and connector_name in _CONNECT_PAUSES:
-        from celerp.connectors.registry import service_name
-
+        data = await _relay_read(connector_name, "context" if relay_calls else "access-token")
+    except ConnectRequired:
         await _note_connect(company_id, connector_name, lapsed=True)
-        raise ConnectRequired("connectors.connect_lapsed", service=service_name(connector_name))
-    if r.status_code in _NOT_CONNECTED:
-        log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
+        raise
+    if data is None:
         return None
-    if r.status_code != 200:
-        log.warning("relay token fetch for %s returned %d", connector_name, r.status_code)
-        raise RelayUnavailable(f"relay returned {r.status_code}")
     if connector_name in _CONNECT_PAUSES:
         await _note_connect(company_id, connector_name, lapsed=False)
-    try:
-        data = r.json()
-    except ValueError as exc:
-        log.warning("relay token fetch for %s failed: %s", connector_name, exc)
-        raise RelayUnavailable(str(exc)) from exc
+    if (shared := await account_shared(company_id, connector_name, data)) is not None:
+        raise AccountShared.of(shared)
 
     return ConnectorContext(
         company_id=company_id,
         access_token="" if relay_calls else data["access_token"],
         store_handle=data.get("store_handle"),
         extra=data.get("extra"),
+        not_before=import_not_before(data),
     )

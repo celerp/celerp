@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, refusal, refusal_detail
-from celerp.connectors.base import SyncEntity
+from celerp.connectors.base import SyncEntity, ACCOUNT
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
@@ -30,6 +30,8 @@ from celerp.services.permissions import get_current_company_settings, require_pe
 from ui.i18n import refusal_text, t
 from ui.components.encode import inert_media_type
 from celerp.agent_markers import agent_excluded
+from celerp.services.journal_accounts import CHART_MODULE
+from celerp.services.payments import STRIPE
 
 log = logging.getLogger(__name__)
 
@@ -108,11 +110,12 @@ class SyncResponse(BaseModel):
     ok: bool
 
 
-async def _connector_context(company_id: str, connector_name: str, **kwargs):
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable, fetch_context
+async def _relay_answer(call):
+    """What a relay read answers, its refusals as the answer a person sees."""
+    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable
 
     try:
-        return await fetch_context(company_id, connector_name, **kwargs)
+        return await call
     except RelayUnavailable as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
     except ConnectorUpgradeRequired as exc:
@@ -121,15 +124,16 @@ async def _connector_context(company_id: str, connector_name: str, **kwargs):
         raise HTTPException(status_code=402, detail=exc.detail) from exc
 
 
-# The message key for each reason an execution refuses that carries no message of its own.
-_EXECUTION_REFUSAL_KEYS = {"direction_off": "connectors.fail_direction", "relay_unavailable": "error.relay_unreachable",
-                           "not_connected": "error.connector_not_connected"}
+async def _connector_context(company_id: str, connector_name: str, **kwargs):
+    from celerp.connectors.relay_token import fetch_context
+
+    return await _relay_answer(fetch_context(company_id, connector_name, **kwargs))
 
 
 @contextlib.contextmanager
 def _execution_refusals(connector):
     """A person's connector work refused by its execution, as the answer they see."""
-    from celerp.connectors.execution import ExecutionBusy, ExecutionRefused
+    from celerp.connectors.execution import ExecutionBusy, ExecutionRefused, execution_refusal
     from celerp.connectors.ownership import ConnectorOwnershipError
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 
@@ -140,11 +144,7 @@ def _execution_refusals(connector):
     except ExecutionBusy as exc:
         raise HTTPException(status_code=409, detail=t("connectors.fail_busy")) from exc
     except ExecutionRefused as exc:
-        if exc.detail:
-            raise HTTPException(status_code=409, detail=exc.detail) from exc
-        raise HTTPException(status_code=409, detail=t(
-            _EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"),
-            service=connector.display_name)) from exc
+        raise HTTPException(status_code=409, detail=execution_refusal(exc, connector.name)) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
@@ -211,7 +211,10 @@ async def _manual_sync(session: AsyncSession, company_id, connector, entity: str
     await session.commit()
     try:
         with _execution_refusals(connector):
-            return await run_sync(connector, company_id, entity, purpose="manual_sync")
+            result = await run_sync(connector, company_id, entity, purpose="manual_sync")
+            if result.refusal is not None:
+                raise result.refusal  # answered as the refusal, never as an error line
+            return result
     except HTTPException:
         raise
     except Refused as exc:
@@ -430,6 +433,7 @@ async def store_credentials(
     subscription_required, relay_not_https, relay_error.
     """
     from celerp import connectors
+    from celerp.connectors.execution import stored_refusal
 
     try:
         connector = connectors.get(connector_name)
@@ -460,7 +464,7 @@ async def store_credentials(
                 reject_fragment=True,
             )
         except ValueError as exc:
-            return {"ok": False, "error": "store_unreachable", "detail": str(exc)}
+            return {"ok": False, "error": "store_unreachable", "detail": stored_refusal(exc, connector_name)}
         try:
             from celerp.services.outbound_url import fetch_public_bytes
             probe = await fetch_public_bytes(
@@ -481,7 +485,7 @@ async def store_credentials(
                     "detail": f"store returned {probe.status_code}",
                 }
         except Exception as exc:
-            return {"ok": False, "error": "store_unreachable", "detail": str(exc)}
+            return {"ok": False, "error": "store_unreachable", "detail": stored_refusal(exc, connector_name)}
 
     elif connector_name == "celerp":
         import json
@@ -542,7 +546,7 @@ async def store_credentials(
         proven = await prove_store(session, company_id, connector, store_ctx)
     except ConnectorStoreChangedError as exc:
         await session.rollback()
-        return {"ok": False, "error": "store_changed", "detail": str(exc)}
+        return {"ok": False, "error": "store_changed", "detail": stored_refusal(exc, connector_name)}
 
     try:
         config, ownership_created = await claim_connector_ownership(
@@ -570,7 +574,7 @@ async def store_credentials(
         await bind_connector_store(session, company_id, connector, store_ctx, proven=proven)
     except ConnectorStoreChangedError as exc:
         await session.rollback()
-        return {"ok": False, "error": "store_changed", "detail": str(exc)}
+        return {"ok": False, "error": "store_changed", "detail": stored_refusal(exc, connector_name)}
 
     try:
         if connector_name in PRODUCT_CHANNEL_PLATFORMS:
@@ -650,6 +654,67 @@ async def store_credentials(
     except Exception as exc:
         return await _failure("local_cleanup_failed", str(exc))
     return {"ok": True}
+
+
+@router.get("/stripe/account", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe account connected for card payments, which Stripe sync uses.")
+async def stripe_account(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+) -> dict:
+    """The Stripe account the relay holds for card payments: its id and, when Stripe could
+    say it now, its name; ``shared`` is why Stripe sync cannot run in this company while
+    card payments for another company go to the account (relay_token.account_shared), else
+    None. 404 when no Stripe account is connected."""
+    from celerp.connectors.relay_token import account_context, account_shared
+
+    account = await _relay_answer(account_context(STRIPE))
+    if account is None:
+        raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
+    return {ACCOUNT: account.get("store_handle"), "name": account.get("display_name"),
+            "shared": await account_shared(company_id, STRIPE, account)}
+
+
+@router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance at the start of the first import day beside the books, with the opening figure that makes them agree.")
+async def stripe_opening_balance(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+) -> dict:
+    """Per currency Stripe holds, its balance on the day before the connection's first import
+    day (the company's opening balance date, or the day before a later import-from date) and,
+    for the Stripe balance bank account's currency, that bank's books on the date and the
+    opening figure that makes them equal Stripe from then on. ``balances`` is None when
+    Stripe cannot say now, and empty with no opening balance date."""
+    from celerp.connectors import upsert
+
+    require_on(await company_settings(company_id), CHART_MODULE)
+    return await upsert.stripe_opening_balance(company_id)
+
+
+@router.post("/stripe/connect", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Turn on Stripe sync for the Stripe account already connected for card payments.")
+async def connect_stripe(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Claim Stripe sync for this company. The relay holds the Stripe account connected for
+    card payments; with none, with Connect ended, or while card payments for another company
+    go to it (relay_token.account_shared), nothing is claimed. Turning it on
+    imports nothing: the first sync waits for the person to start it."""
+    from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
+    from celerp.connectors.relay_token import account_context, account_shared
+
+    account = await _relay_answer(account_context(STRIPE))
+    if account is None:
+        raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
+    if (shared := await account_shared(company_id, STRIPE, account)) is not None:
+        raise HTTPException(status_code=409, detail=shared)
+    try:
+        await claim_connector_ownership(session, company_id, STRIPE, default_sync_frequency="manual")
+    except ConnectorOwnershipError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
+    await session.commit()
+    return {"ok": True, ACCOUNT: account.get("store_handle"), "name": account.get("display_name")}
 
 
 @open_router.delete("/{connector_name}/credentials", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a connected store or app from this company.")
@@ -821,12 +886,43 @@ def _set_held_order_decision(entry: dict, *, reconciled: bool = False, import_ne
         entry["import_next"] = import_next
 
 
+async def _mark_attention_entry(
+    session: AsyncSession, company_id, platform: str, entity: str, record_id: str,
+    signature: str | None, *, unsigned, changed, missing, marked: bool | None = None,
+) -> tuple[dict, bool]:
+    """Mark (signature) or unmark (None) one entry of a connector's attention list as
+    reconciled by hand, in the caller's transaction, under the company lock the sync takes,
+    as (the entry, whether this turned its mark on or off). ``marked`` (when given) is whether
+    a mark on the record counts afterwards (reconciled_marks), which the entry keeps so the page
+    offers the mark's Undo. Refused with ``unsigned`` for an entry that clears by itself,
+    ``changed`` when the record changed since the person saw it, and ``missing`` when it is no
+    longer on the list."""
+    from celerp.connectors.sync_runner import update_attention_entry
+    from celerp.services.company_lock import lock_company
+    await lock_company(session, uuid.UUID(str(company_id)))
+
+    def _apply(entry: dict) -> None:
+        if not entry.get("signature"):
+            raise HTTPException(status_code=409, detail=unsigned)
+        if signature is not None and entry["signature"] != signature:
+            raise HTTPException(status_code=409, detail=changed)
+        flipped.append(bool(entry.get("reconciled")) != (signature is not None))
+        _set_held_order_decision(entry, reconciled=signature is not None)
+        if marked is not None:
+            entry["marked"] = marked
+
+    flipped: list[bool] = []
+    entry = await update_attention_entry(session, str(company_id), platform, entity, record_id, _apply)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=missing)
+    return entry, flipped[0]
+
+
 async def _set_order_reconciled(
     session: AsyncSession, company_id, order_id: str, signature: str | None, actor_id,
 ) -> dict:
     """Mark (signature) or unmark (None) one WooCommerce order on the attention
     list as reconciled by hand, on the list and on the order together."""
-    from celerp.connectors.sync_runner import update_attention_entry
     require_on(await company_settings(company_id), "celerp-docs")
     from celerp_docs.doc_service import (
         WooCommerceReconciliationChanged,
@@ -835,24 +931,11 @@ async def _set_order_reconciled(
 
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    from celerp.services.company_lock import lock_company
-    await lock_company(session, uuid.UUID(str(company_id)))
-
-    def _apply(entry: dict) -> None:
-        if not entry.get("signature"):
-            raise HTTPException(
-                status_code=409,
-                detail=t("error.order_clears_itself"),
-            )
-        if signature is not None and entry["signature"] != signature:
-            raise HTTPException(status_code=409, detail=_order_changed())
-        _set_held_order_decision(entry, reconciled=signature is not None)
-
-    entry = await update_attention_entry(
-        session, str(company_id), "woocommerce", SyncEntity.ORDERS.value, order_id, _apply
+    entry, _ = await _mark_attention_entry(
+        session, company_id, "woocommerce", SyncEntity.ORDERS.value, order_id, signature,
+        unsigned=t("error.order_clears_itself"), changed=_order_changed(),
+        missing=t("error.order_no_attention"),
     )
-    if entry is None:
-        raise HTTPException(status_code=404, detail=t("error.order_no_attention"))
     try:
         # An order whose number another record holds was never imported: the list holds its mark.
         if not entry.get("number_held"):
@@ -903,10 +986,11 @@ async def import_order_under_next_number(
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_company
 
-    require_on(await company_settings(company_id), "celerp-docs")
+    connector = connectors.get("woocommerce")
+    # Refused before the choice is saved, by the modules the import it runs declares.
+    require_on(await company_settings(company_id), *connector.sync_orders.needs_modules)
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    connector = connectors.get("woocommerce")
     await _ready_config(session, company_id, connector)
     await lock_company(session, uuid.UUID(str(company_id)))
 
@@ -944,6 +1028,125 @@ async def unmark_order_reconciled(
     return await _set_order_reconciled(session, company_id, order_id, None, user.id)
 
 
+async def _set_stripe_balance_move_reconciled(
+    session: AsyncSession, company_id, txn_id: str, signature: str | None,
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe balance move the sync listed for a person
+    to record. Nothing is posted for the move: the mark lives in the books
+    (reconciled_marks, through mark_stripe_balance_move), naming the hand entry the person recorded it with, so
+    it moves with the books wherever they go and a void of that entry lists the move again;
+    the list shows it at once. A mark with no such entry is refused with its way out, and
+    nothing is stored. A mark says the person recorded what the listing showed, which held the
+    move's fee either as a line of its own or inside the whole amount, so the fee counts as
+    asked of them (auto_je.ask_about_fee, nothing when it is in the books) in the same
+    transaction: no notice asks for it again and its fee report does not book it a second
+    time. An unmark takes back the newest mark that counts, whether the list showed the move
+    reconciled or listed it again with an older mark still counting (reconciled_marks.unmark),
+    and, once no mark on the move counts, that ask (auto_je.withdraw_fee_ask), so the fee is
+    booked or asked again."""
+    from celerp.connectors.upsert import mark_stripe_balance_move
+    from celerp.services import reconciled_marks
+    from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask
+    from celerp.services.company_lock import lock_company
+
+    require_on(await company_settings(company_id), CHART_MODULE)
+    not_listed = refusal("connectors.stripe_balance_not_listed",
+                         "This Stripe balance move is not waiting to be marked reconciled. "
+                         "Select Try again to see where it stands.")
+    cid = uuid.UUID(str(company_id))
+    marked = True
+    if signature is None:
+        await lock_company(session, cid)
+        marked = await reconciled_marks.unmark(session, cid, STRIPE, txn_id)
+    entry, flipped = await _mark_attention_entry(
+        session, company_id, STRIPE, SyncEntity.JOURNALS.value, txn_id, signature,
+        unsigned=not_listed, changed=not_listed, missing=not_listed, marked=marked,
+    )
+    if signature is None:
+        await withdraw_fee_ask(session, cid, txn_id)
+    else:
+        if flipped:
+            await mark_stripe_balance_move(session, cid, entry)
+        if int((entry.get("move") or {}).get("fee") or 0):
+            await ask_about_fee(session, cid, txn_id, "listing")
+    await session.commit()
+    return {"entry": entry}
+
+
+@router.post("/stripe/balance-moves/{txn_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Mark a Stripe balance move Celerp does not post as recorded by hand, after recording it in the books.")
+async def mark_stripe_balance_move_reconciled(
+    txn_id: str,
+    payload: ReconciledRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A person recorded this Stripe balance move in the books; the list keeps it under
+    Reconciled."""
+    return await _set_stripe_balance_move_reconciled(session, company_id, txn_id, payload.signature)
+
+
+@router.delete("/stripe/balance-moves/{txn_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Clear the reconciled mark of a Stripe balance move so it needs recording again.")
+async def unmark_stripe_balance_move_reconciled(
+    txn_id: str,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Undo a mark: the balance move needs recording again."""
+    return await _set_stripe_balance_move_reconciled(session, company_id, txn_id, None)
+
+
+async def _set_stripe_payment_reconciled(
+    session: AsyncSession, company_id, payment_id: str, signature: str | None,
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe payment the relay refused for good (no
+    Celerp action clears it). A marked payment is not asked of the relay again until it is
+    unmarked. The mark lives in the books (reconciled_marks), so it moves with the books
+    wherever they go; the list shows it at once."""
+    from celerp.services import reconciled_marks
+
+    not_listed = refusal("connectors.stripe_payment_not_listed",
+                         "This Stripe payment is not waiting to be marked reconciled. "
+                         "Select Try again to see where it stands.")
+    entry, flipped = await _mark_attention_entry(
+        session, company_id, STRIPE, SyncEntity.ORDERS.value, payment_id, signature,
+        unsigned=not_listed, changed=not_listed, missing=not_listed,
+    )
+    cid = uuid.UUID(str(company_id))
+    if flipped and signature is None:
+        await reconciled_marks.unmark(session, cid, STRIPE, payment_id)
+    elif flipped:
+        await reconciled_marks.mark(session, cid, STRIPE, payment_id, je_id=None, missing=0,
+                                    entry=entry)
+    await session.commit()
+    return {"entry": entry}
+
+
+@router.post("/stripe/payments/{payment_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Mark a Stripe payment Celerp can never record here as reconciled, after checking it in the books.")
+async def mark_stripe_payment_reconciled(
+    payment_id: str,
+    payload: ReconciledRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A person checked this Stripe payment in the books; the list keeps it under Reconciled
+    and the sync stops asking the relay for it."""
+    return await _set_stripe_payment_reconciled(session, company_id, payment_id, payload.signature)
+
+
+@router.delete("/stripe/payments/{payment_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Clear the reconciled mark of a Stripe payment so the sync asks for it again.")
+async def unmark_stripe_payment_reconciled(
+    payment_id: str,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Undo a mark: the next sync asks the relay for the payment again."""
+    return await _set_stripe_payment_reconciled(session, company_id, payment_id, None)
+
+
 @router.get("/{connector_name}/first-sync/preview", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connected store or app would bring in and send out, before it starts.")
 async def preview_first_sync(
     connector_name: str,
@@ -976,23 +1179,38 @@ async def preview_first_sync(
 async def _read_preview(session: AsyncSession, connector, company_id, config_id: int, directions: dict,
                         orders_from: date | None):
     """The first sync's preview read from the store, outside any lock: what the preview
-    page shows and what Start compares the person's receipt with. Orders start on the day
-    ``orders_from``, the company's today when not given, where the import starts them
-    (first_sync.orders_start). Ends the session's transaction before the store is read."""
-    from celerp.connectors.first_sync import build_preview, orders_start
+    page shows and what Start compares the person's receipt with. Orders start where the
+    import starts them (first_sync.orders_start_day) from the day ``orders_from``, the
+    company's today when not given; a day the opening balance date or a retired company's
+    payments on the account (floor_day) moved later is the day shown and saved, with a line
+    saying why. Ends the session's transaction before the
+    store is read."""
+    from datetime import timedelta
+
+    from celerp.connectors.first_sync import build_preview, day_start, floor_day, orders_start_day
     from celerp.services.business_time import company_today
 
-    day = orders_from or await company_today(session, company_id)
-    start = await orders_start(session, company_id, day)
     await session.commit()
     ctx = await _connector_context(str(company_id), connector.name)
     if ctx is None:
         raise HTTPException(status_code=409, detail=t("error.connector_not_connected", service=connector.display_name))
+    picked = orders_from or await company_today(session, company_id)
+    day = await orders_start_day(session, company_id, picked, not_before=ctx.not_before)
+    start = await day_start(session, company_id, day)
+    floor = await floor_day(session, company_id, ctx.not_before)
+    await session.commit()
     try:
-        return await build_preview(connector, ctx, directions, day, start, config_id)
+        preview = await build_preview(connector, ctx, directions, day, start, config_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail=t(
             "connectors.err_preview", service=connector.display_name, detail=exc)) from exc
+    if day == floor and day != picked:
+        preview.start_notice = t("connectors.preview_orders_from_retired", service=connector.display_name,
+                                 start=day)
+    elif day != picked:
+        preview.start_notice = t("connectors.preview_orders_from_opening",
+                                 opening=day - timedelta(days=1), start=day)
+    return preview
 
 
 @router.get("/{connector_name}/first-sync/summary", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connection did and how to undo it.")

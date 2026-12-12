@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from company_backup_support import confirm, download, owner, token
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_copy_round_trip import _books
 from test_company_handoff_identity_restore import _link, _link_verified  # noqa: F401
 

@@ -15,7 +15,7 @@ import uuid
 import pytest
 
 from migration_support import auth, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_fund_holds import (BANK, EXPENSE, _fund_bank, _funds_client, _held, _journal, _post_held)
 from test_peer_sync_end_to_end import _route_to_app

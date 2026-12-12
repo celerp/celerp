@@ -145,17 +145,27 @@ async def test_every_connector_store_client_requires_an_execution():
     import ast
     from pathlib import Path
 
-    exempt = {"celerp_key.py": "verifies a peer key with a GET at connect"}
+    exempt = {
+        "celerp_key.py": "verifies a peer key with a GET at connect",
+        "stripe.py:set_cancel_at_period_end": (
+            "the one Stripe write, who bills one agreement: a person's confirm, or the sync settling "
+            "a change left moving, each in that agreement's turn; Stripe applies its request key "
+            "once, and a change Stripe does not hold is undone in Stripe (celerp_subscriptions.takeover)"),
+    }
     root = Path(__file__).resolve().parents[1] / "celerp" / "connectors"
     missing = []
     for path in sorted(root.glob("*.py")):
         if path.name in exempt or path.name == "http.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text())):
+        tree = ast.parse(path.read_text())
+        within = {child: fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  for child in ast.walk(fn)}
+        for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "RateLimitedClient":
                 kw = {k.arg: k.value for k in node.keywords}
                 if not (isinstance(kw.get("require_execution"), ast.Constant)
-                        and kw["require_execution"].value is True):
+                        and kw["require_execution"].value is True) \
+                        and f"{path.name}:{within.get(node)}" not in exempt:
                     missing.append(f"{path.name}:{node.lineno}")
     assert missing == []
 
@@ -217,7 +227,8 @@ async def test_every_execution_proves_the_store_first(unbound_shop, monkeypatch,
         async with connector_execution(cid, "woocommerce", purpose, [resource]):
             ran.append(purpose)
     assert (refused.value.reason, ran) == ("store_changed", [])
-    assert "does not have them" in refused.value.detail
+    assert refused.value.detail["message_key"] == "error.store_changed"
+    assert "does not have them" in refused.value.detail["message"]
     assert await _bound_store(cid) is None
 
     same_store.return_value = True
@@ -257,7 +268,7 @@ async def test_a_first_sync_on_another_store_registers_no_webhook_and_says_why(u
     reconcile.assert_not_awaited()
     async with get_session_ctx() as session:
         row = await session.get(ConnectorFirstSync, (cid, "woocommerce"))
-        assert row.state == "failed" and "does not have them" in row.error["detail"]
+        assert row.state == "failed" and row.error["detail"]["message_key"] == "error.store_changed"
 
 
 async def test_a_sync_refused_for_another_store_is_on_the_sync_history(unbound_shop, monkeypatch):

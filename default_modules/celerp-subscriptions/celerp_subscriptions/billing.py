@@ -17,7 +17,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -37,6 +37,7 @@ from celerp.services.business_time import business_today
 from celerp.services.company_lock import lock_projections, locked_company
 from celerp.services.document_lines import strip_line_ids
 from celerp.services.money import document_line_amount, document_line_unit, round_money, to_stored_float
+from celerp.services.payments import STRIPE
 from celerp.services.peer_lines import granted_from_stored
 from celerp.services.permissions import missing_permission, role_has_permission
 from celerp.services.record_quantities import template_label
@@ -103,9 +104,84 @@ def periods_of(state: dict) -> dict[str, dict]:
     return copy.deepcopy(dict(state.get("periods") or {}))
 
 
-def review_floor(state: dict) -> int | None:
-    """While earlier documents wait for review, the periods before the anchor are not billed."""
-    return 0 if state.get("history_review") else None
+CELERP = "celerp"
+MOVING = "moving"
+# The field of a billing-owner move holding what Stripe refused.
+REFUSED = "refused"
+OWNERS = (STRIPE, CELERP)  # who can bill a subscription
+
+
+@dataclass(frozen=True)
+class Ownership:
+    """Who bills an agreement, the one reading of its ``billing_owner`` record: None for one not
+    imported from Stripe (Celerp bills it), STRIPE, CELERP from ``until`` (the first day Celerp
+    bills; the periods starting before it are Stripe's), or MOVING while a change of who bills
+    is asked of Stripe and not settled yet (``move``: its direction ``to``, the boundary day
+    ``until``, the preview it was approved on and who approved it, its request key and when it
+    started). Nothing
+    bills a period while it is moving."""
+    owner: str | None
+    until: date | None = None
+    move: dict | None = None
+
+    @property
+    def celerp_bills(self) -> bool:
+        return self.owner in (None, CELERP)
+
+
+def ownership(state: dict) -> Ownership:
+    """The agreement's Ownership: every reader of who bills it asks here."""
+    if not state.get("stripe_subscription_id"):
+        return Ownership(None)
+    record = state.get("billing_owner") or {"owner": STRIPE}
+    until = date.fromisoformat(str(record["until"])) if record.get("until") else None
+    return Ownership(record["owner"], until, record if record["owner"] == MOVING else None)
+
+
+def decision_shown(move: dict) -> str:
+    """What a person saying who bills a moving change was shown: the change (its key) and the
+    refusal they decide after. Their confirm carries it, so it settles only that change, never
+    one started or refused differently since."""
+    refused = move.get(REFUSED) or {}
+    return f"{move['key']}|{refused.get('key', '')}"
+
+
+def origin(move: dict) -> dict:
+    """The ``billing_owner`` record a change of who bills moves from: who billed before it."""
+    return {"owner": STRIPE} if move["to"] == CELERP else {"owner": CELERP, "until": move["until"]}
+
+
+def first_celerp_period(schedule: Schedule, day: date) -> int:
+    """The first period starting on or after ``day``: the first one Celerp bills when it takes
+    billing over from Stripe on that day."""
+    k = schedule.current(day)
+    return k + 1 if schedule.start(k) < day else k
+
+
+def _stripe_floor(state: dict) -> int | None:
+    """Once Celerp took billing over from Stripe, the first period it bills; else None."""
+    owned = ownership(state)
+    return first_celerp_period(Schedule.from_state(state), owned.until) \
+        if owned.owner == CELERP and on_schedule(state) else None
+
+
+def billing_floor(state: dict) -> int | None:
+    """The lowest period Celerp bills, or None for no floor. While earlier documents wait for
+    review, the periods before the anchor are not billed; once Celerp took billing over from
+    Stripe, the periods starting before its day (ownership) are Stripe's."""
+    floors = [f for f in (0 if state.get("history_review") else None, _stripe_floor(state)) if f is not None]
+    return max(floors, default=None)
+
+
+def refuse_stripe_owned(state: dict, k: int | None = None) -> None:
+    """409 unless Celerp bills the agreement (ownership): while Stripe bills it, while a change of
+    who bills it is being settled with Stripe, or when period ``k`` starts before Celerp takes
+    its billing over: no period is billed or changed by both."""
+    owned = ownership(state)
+    if owned.owner == MOVING:
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_billing_owner_moving"))
+    if not owned.celerp_bills or (k is not None and (floor := _stripe_floor(state)) is not None and k < floor):
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_billed_by_stripe"))
 
 
 def compute_due_date(issue_date: date, payment_terms: str | None, company: Company) -> str | None:
@@ -269,13 +345,8 @@ async def write_agreement(session: AsyncSession, company_id, entity_id: str, cha
     if not changes and all(shown(k, before[k]) == shown(k, None) for k in drop):
         drop = ()
     merged = {**{k: v for k, v in before.items() if k not in drop}, **changes}
-    chosen, choosing = configured_modes(before), configured_modes(merged)
-    needed = [m for m in choosing if m not in chosen or any(f in changes for f in CONSENT_TERMS[m])]
-    await require_mode_permissions(session, company_id, actor_id,
-                                   [*needed, *(m for m in entering_modes(before, merged) if m not in needed)])
-    if "collection" in needed:
-        from celerp_subscriptions.collect import require_collectable
-        await require_collectable(session, company_id, merged)
+    needed = await require_mode_consent(session, company_id, actor_id, before, merged, changes)
+    choosing = configured_modes(merged)
     kept = before.get("consents") or {}
     consents = {**{m: kept[m] for m in choosing if m in kept},
                 **{m: {"by": str(actor_id), "at": now_stamp()} for m in needed}}
@@ -323,6 +394,21 @@ async def write_agreement(session: AsyncSession, company_id, entity_id: str, cha
     finally:
         _WRITING.reset(writing)
 
+
+
+async def require_mode_consent(session, company_id, actor_id, before: dict, merged: dict, changes: dict) -> list[str]:
+    """The checks a change from ``before`` to ``merged`` (``changes`` the fields it sets) makes
+    before it is written: the actor's role holds the permissions of every mode it chooses, changes
+    a consent term of, or brings into force (403 naming the first missing), and a collecting mode
+    has a payer with a card on file (409). Returns the modes whose consent the change gives."""
+    chosen = configured_modes(before)
+    needed = [m for m in configured_modes(merged) if m not in chosen or any(f in changes for f in CONSENT_TERMS[m])]
+    await require_mode_permissions(session, company_id, actor_id,
+                                   [*needed, *(m for m in entering_modes(before, merged) if m not in needed)])
+    if "collection" in needed:
+        from celerp_subscriptions.collect import require_collectable
+        await require_collectable(session, company_id, merged)
+    return needed
 
 # The statuses an agreement holds. Only write_agreement (its own page) moves it between draft,
 # active, paused and cancelled; Documents may also void it, unvoid it (the only way out of void) or
@@ -403,9 +489,9 @@ async def guard_agreement_status(*, session, entry, transition) -> None:
 
 def billable(state: dict) -> bool:
     """The one rule for whether an agreement's periods can bill: it is active and on a
-    schedule its stored terms build (on_schedule). Every other status, named or not, bills
-    nothing."""
-    return state.get("status") == "active" and on_schedule(state)
+    schedule its stored terms build (on_schedule), and Celerp bills it (ownership: not Stripe, and
+    no change of who bills it unsettled). Every other status, named or not, bills nothing."""
+    return state.get("status") == "active" and on_schedule(state) and ownership(state).celerp_bills
 
 
 # Why a status does not bill, for the ones an agreement holds; any other reads the last.
@@ -484,7 +570,8 @@ def ended_refusal(before: dict, after: dict) -> str | None:
 
 def refuse_unbillable(state: dict) -> None:
     """A 409 naming why, unless the agreement is billable: its status, or why its stored
-    terms build no schedule."""
+    terms build no schedule, or that Stripe bills it."""
+    refuse_stripe_owned(state)
     if state.get("status") == "active" and (exc := unscheduled(state)) is not None:
         raise schedule_refusal(409, exc) from exc
     if not billable(state):
@@ -580,7 +667,7 @@ async def _result(session, company_id, doc_id: str, k: int, schedule: Schedule, 
                   already_billed: bool) -> dict:
     """A billing answer. ``already_billed``: the document was billed before this request, so
     the answer bills nothing and a count of what was billed leaves it out."""
-    nxt = schedule.next_bill_date(floor=review_floor(state))
+    nxt = schedule.next_bill_date(floor=billing_floor(state))
     return {"doc_id": doc_id, "ref_id": await doc_ref(session, company_id, doc_id), **period_row(schedule, k),
             "next_bill_date": nxt.isoformat() if nxt else None, "already_billed": already_billed}
 
@@ -738,7 +825,7 @@ async def bill_refusal(session, company: Company, tid: str, held: dict, changes:
     (Activate, Resume, Bill automatically) ask it, holding the company lock first. Objects the
     path changed are read again afterwards, so the caller reads what it held before asking."""
     state = {**held, **changes}
-    k = Schedule.from_state(state).oldest_open(floor=review_floor(state))
+    k = Schedule.from_state(state).oldest_open(floor=billing_floor(state))
     if k is None:
         return None
     refused = None
@@ -806,7 +893,7 @@ async def claim_period(session: AsyncSession, company_id, template_id: str, *, a
     refuse_unbillable(state)
     schedule = Schedule.from_state(state)
     today = business_today((company.settings or {}).get("timezone"))
-    k = schedule.oldest_open(floor=review_floor(state))
+    k = schedule.oldest_open(floor=billing_floor(state))
     if period_index is not None and period_index != k:
         # A stale preview or repeated batch must never advance to a different period.
         if schedule.state(period_index) == BILLED and not early:
@@ -825,7 +912,7 @@ async def claim_period(session: AsyncSession, company_id, template_id: str, *, a
         latest = schedule.latest_due(today)
         if latest is not None and schedule.state(latest) == BILLED:
             return await _billed_answer(session, company_id, latest, schedule, state)
-        nxt = schedule.next_bill_date(floor=review_floor(state))
+        nxt = schedule.next_bill_date(floor=billing_floor(state))
         raise HTTPException(status_code=409, detail=(
             t("subscriptions.err_nothing_due", date=nxt.isoformat()) if nxt
             else t("subscriptions.err_no_period_left")))
@@ -876,6 +963,7 @@ async def amend(session: AsyncSession, company_id, tid: str, *, effective: date,
         return prior.metadata_["result"]
     proj = await locked_agreement(session, company_id, tid)
     state = proj.state
+    refuse_stripe_owned(state)
     refuse_ended(state, tid)
     if state.get("status") == "draft":
         raise amend_refusal(409, "err_amend_draft")
@@ -1070,7 +1158,7 @@ async def period_list(session: AsyncSession, company_id, state: dict, today: dat
     schedule = Schedule.from_state(state)
     if ended is None and schedule.ended(today):
         ended = t("subscriptions.err_bill_ended")
-    nxt = None if ended else schedule.next_bill_date(floor=review_floor(state))
+    nxt = None if ended else schedule.next_bill_date(floor=billing_floor(state))
     first = schedule.first()
     began = await attempt_times(session, company_id)
     rows = []
@@ -1087,7 +1175,7 @@ async def period_list(session: AsyncSession, company_id, state: dict, today: dat
                 rows.append(await _listed_row(session, company_id, state, schedule, k, today, began))
             k -= 1
     older_before = rows[-1]["period_index"] if rows and first is not None and k >= first else None
-    oldest_open = schedule.oldest_open(floor=review_floor(state))
+    oldest_open = schedule.oldest_open(floor=billing_floor(state))
     oldest_due_row = None
     if (before is None and not ended and oldest_open is not None and oldest_open not in
             {r["period_index"] for r in rows} and schedule.bill_date(oldest_open) <= today):
@@ -1110,7 +1198,7 @@ def due_periods(state: dict, today: date) -> tuple[Schedule, list[int]] | None:
     if not billable(state):
         return None
     schedule = Schedule.from_state(state)
-    return schedule, schedule.due(today, floor=review_floor(state))
+    return schedule, schedule.due(today, floor=billing_floor(state))
 
 
 async def due_preview(session: AsyncSession, company_id, today: date) -> dict:
@@ -1123,7 +1211,7 @@ async def due_preview(session: AsyncSession, company_id, today: date) -> dict:
         schedule, due = found
         if due:
             items.append({"entity_id": row.entity_id, "periods": [period_row(schedule, k) for k in due]})
-        elif (nxt := schedule.next_bill_date(floor=review_floor(row.state))) is not None:
+        elif (nxt := schedule.next_bill_date(floor=billing_floor(row.state))) is not None:
             upcoming.append(nxt)
     return {"items": items, "total": len(items),
             "next_bill_date": min(upcoming).isoformat() if upcoming else None}
@@ -1292,8 +1380,10 @@ def modes_in_force(state: dict) -> list[str]:
 
 def entering_modes(before: dict, after: dict) -> list[str]:
     """The modes a change brings into force: in force after it and not before, whatever moved
-    them (the status, the start of the schedule, a term)."""
-    running = modes_in_force(before)
+    them (the status, the start of the schedule, a term). A change of who bills left moving only
+    holds the modes that ran before it (origin), so settling it back brings none."""
+    move = ownership(before).move
+    running = modes_in_force({**before, "billing_owner": origin(move)} if move else before)
     return [m for m in modes_in_force(after) if m not in running]
 
 

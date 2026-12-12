@@ -63,7 +63,7 @@ from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
-from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account
+from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account, CHART_MODULE
 from celerp.services.recognition import GIFT_CATEGORIES
 from celerp.services.tax_seed_notice import reconcile_tax_seed_notices
 from ui.i18n import t
@@ -544,6 +544,7 @@ class BooksPatch(BaseModel):
     fiscal_year_start: str | None = None
     import_vat_recoverable_default: object = None
     stripe_deposit_account: object = None
+    stripe_payout_bank: object = None
     woocommerce_deposit_account: object = None
     opening_balance_date: object = None
 
@@ -596,10 +597,19 @@ async def _check_books_change(session: AsyncSession, company_id, current: dict, 
                 "company.import_vat_default_invalid",
                 "Import VAT recovery must be on or off. Send true or false."))
         return value
-    # A deposit account: empty is the default account.
+    # A deposit account: empty is the default account; the payout bank: empty is none chosen.
     if value is None or (isinstance(value, str) and value == ""):
         return value
     from celerp.modules.boundary import require_on
+    if key == "stripe_payout_bank":
+        require_on(current, CHART_MODULE)
+        from celerp_accounting.models import BankAccount
+        if not isinstance(value, str) or (await session.execute(select(BankAccount.id).where(
+                BankAccount.company_id == company_id, BankAccount.chart_account_code == value,
+                BankAccount.is_active.is_(True)))).first() is None:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "connectors.deposit_unknown_account", code=str(value)))
+        return value
     require_on(current, "celerp-docs")
     if not isinstance(value, str):
         raise HTTPException(status_code=422, detail=refusal(
@@ -2341,10 +2351,10 @@ async def disable_module(
         "modules.change_busy",
         f"Another change to modules is in progress, so the {label} module was not turned off. "
         "Try again in a minute.", module=label))
-    with refused_past_lock_timeout(changing):
+    with refused_past_lock_timeout(lambda: changing):
         await hold_module_gate(session, company_id, module_name)
     await settle_module_use(company_id, module_name)
-    with refused_past_lock_timeout(changing):
+    with refused_past_lock_timeout(lambda: changing):
         await hold_module_state(session, bounded=True)
     _, company = await take_company_locks(
         session, lambda: hold_company_modules(session, company_id), lambda: locked_company(session, company_id))

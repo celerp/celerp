@@ -172,10 +172,12 @@ async def test_every_bank_writer_posts_in_the_bank_currency_and_the_account_reco
 # line carries the amount in the account's own currency.
 _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "post_opening"): "_bank_entries",
-    ("default_modules/celerp-accounting/celerp_accounting/routes.py", "create_transfer"): "_bank_entries",
+    ("default_modules/celerp-accounting/celerp_accounting/routes.py", "post_transfer"): "_bank_entries",
     ("default_modules/celerp-accounting/celerp_accounting/projections.py", "apply_accounting_event"):
         "applies stored events to projections; posts nothing",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "write_off_difference"): "_bank_entries",
+    ("default_modules/celerp-accounting/celerp_accounting/stripe_payouts.py", "record_stripe_balance_move"):
+        "_bank_entries",
     ("celerp/services/auto_je.py", "create_for_doc_payment"): "payment_bank_fx",
     ("celerp/services/auto_je.py", "void_for_doc_payment"): "payment_return_entries -> payment_bank_fx",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "reverse_payment_refund"):

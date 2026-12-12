@@ -176,6 +176,167 @@ async def test_an_invoice_that_cannot_take_it_is_refused_with_the_reason_and_the
 
 
 @pytest.mark.asyncio
+async def test_one_kept_without_the_time_it_was_paid_is_refused_not_dated_when_it_arrived(
+        client, session, payments_on):
+    """The day a payment counts from is when Stripe reported it paid; when that was never
+    reported, recording it is refused with the reason, never dated the day it arrived."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    assert await receive_payment({"company_id": _company_id(tok), "entity_id": "doc:deleted",
+                                  "reference": "pi_lost", "amount_minor": 107000, "currency": "usd",
+                                  "context": BOOKS, "managed": True}) is True
+    before = await _doc_state(client, tok, eid)
+
+    r = await _record(client, tok, eid)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == _refused("no_paid_time")
+    assert await _listed(client, tok) == ["pi_lost"]
+    assert (await _doc_state(client, tok, eid)).get("payments") == before.get("payments")
+
+
+@pytest.mark.asyncio
+async def test_one_kept_before_its_settlement_is_dated_when_a_later_delivery_names_it(
+        client, session, payments_on):
+    """A payment kept with no settlement time stays listed as pending; a later delivery that
+    names when Stripe settled it dates it, and only then can a person record it, on that day."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    delivery = {"company_id": _company_id(tok), "entity_id": "doc:deleted", "reference": "pi_lost",
+                "amount_minor": 107000, "currency": "usd", "context": BOOKS, "managed": True}
+    assert await receive_payment(delivery) is True
+    assert (await _record(client, tok, eid)).status_code == 409
+    assert await receive_payment({**delivery, "paid_at": PAID.isoformat()}) is True
+    assert await receive_payment(delivery) is True  # a copy without the time keeps the date
+    assert await _listed(client, tok) == ["pi_lost"]
+
+    r = await _record(client, tok, eid)
+
+    assert r.status_code == 200, r.text
+    (payment,) = (await _doc_state(client, tok, eid))["payments"]
+    assert (payment["reference"], payment["payment_date"]) == ("pi_lost", PAID.date().isoformat())
+
+
+def _set_paid_on(client, tok, paid_on, reference="pi_lost"):
+    return client.post("/payments/unmatched/paid-date", headers=_h(tok),
+                       json={"reference": reference, "paid_on": paid_on})
+
+
+async def _undated(client, tok) -> tuple[str, dict]:
+    """A payable invoice and the delivery of a payment kept with no time it was paid
+    (an earlier release kept one when Stripe had not settled it yet), listed with the
+    next step: set the day it was paid."""
+    from celerp.services.payments import receive_payment
+    eid, _ = await _payable_invoice(client, tok)
+    delivery = {"company_id": _company_id(tok), "entity_id": "doc:deleted", "reference": "pi_lost",
+                "amount_minor": 107000, "currency": "usd", "paid_at": None, "context": BOOKS, "managed": True}
+    assert await receive_payment(delivery) is True
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (None, "set_paid_date", False)
+    return eid, delivery
+
+
+@pytest.mark.asyncio
+async def test_a_person_dates_one_stripe_never_dated_and_then_records_it_on_that_day(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+
+    r = await _set_paid_on(client, tok, "2026-07-10")
+    assert r.status_code == 200, r.text
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == ("2026-07-10", None, True)
+
+    assert (await _record(client, tok, eid)).status_code == 200
+    (payment,) = (await _doc_state(client, tok, eid))["payments"]
+    assert (payment["reference"], payment["payment_date"]) == ("pi_lost", "2026-07-10")
+
+
+@pytest.mark.asyncio
+async def test_a_day_a_person_set_is_undone_by_clearing_it_and_never_set_after_today(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    future = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+
+    r = await _set_paid_on(client, tok, future)
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_future")
+    assert (await _set_paid_on(client, tok, "2026-07-10")).status_code == 200
+    assert (await _set_paid_on(client, tok, None)).status_code == 200
+
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (None, "set_paid_date", False)
+    assert (await _record(client, tok, eid)).json()["detail"] == _refused("no_paid_time")
+
+
+@pytest.mark.asyncio
+async def test_a_day_inside_the_opening_balances_is_refused_as_already_held_by_them(client, session, payments_on):
+    # The opening balances already hold what was paid on or before their date, as the Stripe
+    # balance and payouts count it: recording the payment on such a day would count it twice.
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-10"})).status_code == 200
+
+    r = await _set_paid_on(client, tok, "2026-07-10")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+    assert (await _set_paid_on(client, tok, "2026-07-11")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_delivered_payment_paid_inside_the_opening_balances_is_kept_off_the_books(client, session, payments_on):
+    # The boundary lives in the one primitive posting a Stripe payment, so a delivery for an
+    # invoice is held to it exactly as a person recording the payment is: it is kept among
+    # the unmatched payments, and recording it from there is refused for the same reason.
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-20"})).status_code == 200
+    assert PAID.date() < datetime.date(2026, 7, 20)
+
+    assert await receive_payment({"company_id": _company_id(tok), "entity_id": eid, "reference": "pi_old",
+                                  "amount_minor": 107000, "currency": "usd", "paid_at": PAID.isoformat(),
+                                  "context": BOOKS, "managed": True}) is True
+
+    assert not (await _doc_state(client, tok, eid)).get("payments")
+    assert await _listed(client, tok) == ["pi_old"]
+    r = await _record(client, tok, eid, reference="pi_old")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+
+
+@pytest.mark.asyncio
+async def test_a_day_the_opening_balances_came_to_hold_later_is_refused_when_recording(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    assert (await _set_paid_on(client, tok, "2026-07-10")).status_code == 200
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-10"})).status_code == 200
+
+    r = await _record(client, tok, eid)
+
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+    assert not (await _doc_state(client, tok, eid)).get("payments")
+
+
+@pytest.mark.asyncio
+async def test_a_time_stripe_reports_replaces_a_persons_day_and_cannot_be_changed(client, session, payments_on):
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, delivery = await _undated(client, tok)
+    assert (await _set_paid_on(client, tok, "2026-07-01")).status_code == 200
+
+    assert await receive_payment({**delivery, "paid_at": PAID.isoformat()}) is True
+    assert await receive_payment(delivery) is True  # a copy without the time keeps Stripe's
+
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (
+        PAID.date().isoformat(), None, False)
+    r = await _set_paid_on(client, tok, "2026-07-01")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_time_reported")
+
+
+@pytest.mark.asyncio
 async def test_a_role_without_record_payments_is_refused(client, session, payments_on):
     from sqlalchemy import update
     from celerp.models.accounting import UserCompany
@@ -235,6 +396,62 @@ async def test_deleting_it_from_the_invoice_puts_it_back_on_the_list(client, ses
     # Back on the list, it can be recorded again.
     assert (await _record(client, tok, eid)).status_code == 200
     assert await _listed(client, tok) == []
+
+
+async def _followed_on(cid: str, follow: str) -> None:
+    """What follows on the recorded payment pi_lost: a step of Stripe's dispute of it that
+    moved money, or its online fee."""
+    from celerp.services.payments import receive_dispute, receive_fees
+    if follow == "dispute":
+        for state in ("created", "funds_withdrawn"):
+            assert await receive_dispute({
+                "company_id": cid, "entity_id": "doc:deleted", "reference": "pi_lost", "dispute_id": "dp_lost",
+                "state": state, "outcome": None, "amount_minor": 107000, "currency": "usd",
+                "occurred_at": (PAID + datetime.timedelta(days=2)).isoformat()}) is True
+    else:
+        assert await receive_fees({
+            "company_id": cid, "entity_id": "doc:deleted", "reference": "pi_lost",
+            "occurred_at": PAID.isoformat(),
+            "fees": {"version": 1, "currency": "usd", "transaction_id": "txn_lost", "total_minor": 520,
+                     "processor_minor": 520, "platform_minor": 0, "other_minor": 0}}) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("follow", ["dispute", "fee"])
+async def test_a_recorded_payment_something_followed_on_stays_on_the_invoice(client, session, payments_on, follow):
+    # The dispute's money or the fee is on this invoice's books; deleting the payment back to
+    # the unmatched list would leave it there with no payment under it.
+    from test_payments_stripe import STRIPE_HELD_DOCUMENT
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    await _park(_company_id(tok))
+    assert (await _record(client, tok, eid)).status_code == 200
+    await _followed_on(_company_id(tok), follow)
+    payment = (await _doc_state(client, tok, eid))["payments"][0]
+    assert "unmatched" not in payment
+
+    r = await client.delete(f"/docs/{eid}/payments/{payment['index']}", headers=_h(tok))
+
+    assert r.status_code == 422, r.text
+    assert await _listed(client, tok) == []
+    assert (await _doc_state(client, tok, eid))["payments"][0]["status"] == "active"
+    r = await client.post(f"/docs/{eid}/void", headers=_h(tok), json={})
+    assert r.status_code == 409 and r.json()["detail"]["message"] == STRIPE_HELD_DOCUMENT
+
+
+@pytest.mark.asyncio
+async def test_voiding_an_invoice_whose_recorded_payment_can_go_back_names_its_payments(client, session, payments_on):
+    # Deleting that payment puts it back with the unmatched payments, so it is one of the
+    # payments to void first, not one only a refund in Stripe takes off.
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    await _park(_company_id(tok))
+    assert (await _record(client, tok, eid)).status_code == 200
+
+    r = await client.post(f"/docs/{eid}/void", headers=_h(tok), json={})
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["message_key"] == "documents.err_cannot_void_document_with_payments_void"
 
 
 @pytest.mark.asyncio

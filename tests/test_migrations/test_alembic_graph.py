@@ -22,6 +22,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
@@ -61,7 +63,9 @@ RELEASE_CHAIN = ["p3e4f5a6b7c8", "q4f5a6b7c8d9", "r5g6b7c8d9e0", "s6h7c8d9e0f1",
 # the canonical number indexes, then the index the GL Impact cost-scope lookup reads, then json
 # stored as UTF-8 text on every encoding, then what each issued invoice sold, then one usage
 # row per AI service operation, then the index a conversation's messages are read in order by,
-# then one default location per company, then column setup per user.
+# then one default location per company, then column setup per user, then unmatched payments that
+# name no invoice, then the indexes a Stripe balance move's source entries are looked up by, then
+# refunds a person applied, then the day a person set for an unmatched payment Stripe never dated.
 SHIPPED_HEAD = "y3p4q5r6s7t8"
 AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0", "b6u7v8w9x0y1",
                  "c7v8w9x0y1z2", "d8w9x0y1z2a3", "e9x0y1z2a3b4", "f0y1z2a3b4c5", "g1z2a3b4c5d6",
@@ -69,7 +73,8 @@ AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0",
                  "k6e7f8a9b0c1", "l7f8a9b0c1d2", "m8a9b0c1d2e3", "n9b0c1d2e3f4", "s2t3u4v5w6x7",
                  "p9q0r1s2t3u4", "q0r1s2t3u4v5", "o0c1d2e3f4a5", "r1s2t3u4v5w6",
                  "t3u4v5w6x7y8", "u4v5w6x7y8z9", "v5w6x7y8z9a0", "w6x7b8s9l0n1",
-                 "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "e5c2b8d1f4a7"]
+                 "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "e5c2b8d1f4a7", "d5e2f8a3b0c4",
+                 "e6f3a9b4c1d5", "f7a4b0c5d2e6", "g9b1c6d3e8f7"]
 
 # The newest revision a database can already carry from the module and payment work
 # that reaches main before this release.
@@ -207,6 +212,56 @@ def test_peer_downgrade_preserves_persisted_records(table):
             eng.dispose()
 
 
+def _company(conn) -> str:
+    company = str(uuid.uuid4())
+    conn.execute(text("INSERT INTO companies (id, name, slug, settings, is_active, created_at) "
+                      "VALUES (:id, 'Kept', :slug, '{}', true, now())"), {"id": company, "slug": company[:8]})
+    return company
+
+
+def _a_kept_payment_naming_no_invoice(conn) -> None:
+    conn.execute(text("INSERT INTO unmatched_payments (reference, amount_minor, currency, former_company) "
+                      "VALUES ('pi_kept', 1000, 'USD', '')"))
+
+
+def _a_user_in_no_company(conn) -> None:
+    conn.execute(text("INSERT INTO users (id, email, name, is_active, created_at) "
+                      "VALUES (:u, 'nobody@example.test', 'Nobody', true, now())"), {"u": str(uuid.uuid4())})
+
+
+def _a_ledger_key_two_companies_hold(conn) -> None:
+    for _ in range(2):
+        conn.execute(text(
+            "INSERT INTO ledger (company_id, entity_id, entity_type, event_type, data, source, idempotency_key) "
+            "VALUES (:c, 'item:1', 'item', 'item.created', '{}', 'test', 'restored-key')"), {"c": _company(conn)})
+
+
+@pytest.mark.parametrize(("revision", "arrives", "refusal"), [
+    ("d5e2f8a3b0c4", _a_kept_payment_naming_no_invoice, "kept payments that name no invoice: payment pi_kept"),
+    ("s4t5u6v7w8x9", _a_user_in_no_company, "users who belong to no company: user "),
+    ("y8z9a0b1c2d3", _a_ledger_key_two_companies_hold, "ledger keys held by more than one company: restored-key"),
+])
+def test_a_revision_asks_again_when_its_own_downgrade_runs(revision, arrives, refusal):
+    """A row the old schema cannot hold can arrive after the run asked every revision and
+    before this revision's turn. The revision's own downgrade asks again under its locks and
+    stops with the same reason, the schema and the row as they were, not with the
+    database's error from the first statement the row breaks."""
+    module = ScriptDirectory.from_config(build_alembic_config()).get_revision(revision).module
+    with throwaway_db("asks_again") as (_, sync_url):
+        upgrade_to(sync_url, revision)
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                arrives(conn)
+            before = schema_of(sync_url)
+            with pytest.raises(RuntimeError, match="Cannot downgrade " + refusal), eng.begin() as conn:
+                with Operations.context(MigrationContext.configure(conn)):
+                    module.downgrade()
+        finally:
+            eng.dispose()
+        assert schema_of(sync_url) == before
+
+
 def test_a_downgrade_refused_below_the_top_revision_changes_nothing():
     """Each revision commits on its own, so a refusal met part-way down the chain would
     leave the revisions above it undone. Every refusal is asked before the first runs: a
@@ -239,33 +294,113 @@ def test_a_downgrade_refused_below_the_top_revision_changes_nothing():
     assert after == before
 
 
+def test_a_downgrade_with_a_kept_payment_naming_no_invoice_is_refused_before_anything_changes():
+    """The old unmatched_payments.document needs an invoice: a kept Stripe payment that names
+    none stops a downgrade to main's schema before any revision above it is undone."""
+    target = next(_declared(p)["down_revision"] for p in _revision_files() if p.name.startswith("d5e2f8a3b0c4_"))
+    with throwaway_db("kept_no_invoice") as (_, sync_url):
+        upgrade_to(sync_url, head_rev())
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                _insert_required(conn, "unmatched_payments", reference="'pi_kept'")
+        finally:
+            eng.dispose()
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="name no invoice: payment pi_kept"):
+            _downgrade_to(sync_url, target)
+        assert schema_of(sync_url) == before
+
+
+def test_a_downgrade_with_one_idempotency_key_in_two_companies_is_refused_before_anything_changes():
+    """The old ledger holds each idempotency key once across all companies: a key two companies
+    hold (a restored copy beside its original, a provider object's key) stops a downgrade below
+    the per-company constraint before any revision above it is undone."""
+    target = next(_declared(p)["down_revision"] for p in _revision_files() if p.name.startswith("y8z9a0b1c2d3_"))
+    with throwaway_db("shared_ledger_key") as (_, sync_url):
+        upgrade_to(sync_url, head_rev())
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                for slug in ("original", "copy"):
+                    company = f"'{uuid.uuid4()}'"
+                    _insert_required(conn, "companies", id=company, slug=f"'{slug}'")
+                    _insert_required(conn, "ledger", company_id=company, idempotency_key="'transfer:po_1'")
+        finally:
+            eng.dispose()
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="held by more than one company: transfer:po_1"):
+            _downgrade_to(sync_url, target)
+        assert schema_of(sync_url) == before
+
+
+def _insert_required(conn, table: str, **values: str) -> None:
+    """One row of *table* with every required column filled: *values* (SQL literals) by name,
+    the rest with a value of the column's type."""
+    required = conn.execute(text(
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = :t "
+        "AND is_nullable = 'NO' AND column_default IS NULL"), {"t": table}).all()
+    fill = {"uuid": "gen_random_uuid()", "integer": "1", "bigint": "1", "numeric": "1",
+            "boolean": "false", "json": "'{}'", "jsonb": "'{}'"}
+    columns = {name: fill.get(kind, "now()" if kind.startswith("timestamp") else "'x'") for name, kind in required}
+    columns.update(values)
+    conn.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(columns.values())})"))
+
+
 def _module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
     return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def _reaches_a_raise(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]) -> bool:
+def _tightens(node: ast.AST) -> bool:
+    """An ``alter_column(..., nullable=False)`` or raw ``SET NOT NULL``, which fails on a row
+    holding NULL, or a unique constraint or index created (``create_unique_constraint``,
+    ``create_index(..., unique=True)``, raw ``UNIQUE``), which fails on rows sharing its key:
+    either can refuse like a raise."""
+    if isinstance(node, ast.Call):
+        attr = getattr(node.func, "attr", None)
+        flag = {"alter_column": ("nullable", False), "create_index": ("unique", True)}.get(attr)
+        return attr == "create_unique_constraint" or flag is not None and any(
+            k.arg == flag[0] and isinstance(k.value, ast.Constant) and k.value.value is flag[1]
+            for k in node.keywords)
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and any(
+        word in node.value.upper() for word in ("SET NOT NULL", "UNIQUE"))
+
+
+# Downgrades whose unique constraint cannot fail on any data the upgraded schema can hold.
+_UNIQUE_CANNOT_FAIL = {
+    "x7c8d9e0f1a2": "(company, user, operation) is wider than the upgrade's (company, operation)",
+    "y3q4r5s6t7u8": "the unique column is added empty in the same downgrade",
+}
+
+
+def _can_refuse(functions: dict[str, ast.FunctionDef], name: str, seen: set[str]) -> bool:
     seen.add(name)
     for node in ast.walk(functions[name]):
-        if isinstance(node, ast.Raise):
+        if isinstance(node, ast.Raise) or _tightens(node):
             return True
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                 and node.func.id in functions and node.func.id not in seen \
-                and _reaches_a_raise(functions, node.func.id, seen):
+                and _can_refuse(functions, node.func.id, seen):
             return True
     return False
 
 
 def test_every_downgrade_that_can_refuse_declares_its_refusal():
-    """A downgrade that can raise, itself or through its module's helpers, says why in
-    ``downgrade_refusal(bind)``, which the migration env asks before any revision of the
-    run changes the schema (celerp/migrations/env.py _refusals_first)."""
-    undeclared = []
+    """A downgrade that can raise, tighten a column to NOT NULL or create a unique constraint,
+    itself or through its module's helpers, says why in ``downgrade_refusal(bind)``, which the
+    migration env asks before any revision of the run changes the schema
+    (celerp/migrations/env.py _refusals_first). A unique constraint no data can break is named in
+    _UNIQUE_CANNOT_FAIL with the reason; an entry that no longer names such a downgrade fails."""
+    undeclared, cannot_fail = [], set()
     for path in _revision_files():
         functions = _module_functions(ast.parse(path.read_text(encoding="utf-8")))
-        if "downgrade" in functions and _reaches_a_raise(functions, "downgrade", set()) \
-                and "downgrade_refusal" not in functions:
-            undeclared.append(path.name)
+        if "downgrade" not in functions or "downgrade_refusal" in functions \
+                or not _can_refuse(functions, "downgrade", set()):
+            continue
+        revision = _declared(path)["revision"]
+        (cannot_fail.add(revision) if revision in _UNIQUE_CANNOT_FAIL else undeclared.append(path.name))
     assert undeclared == []
+    assert cannot_fail == set(_UNIQUE_CANNOT_FAIL)
 
 
 def test_ai_charges_from_before_the_usage_record_are_carried_over():

@@ -38,6 +38,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.business_time import business_date_of
 from celerp.services.money import to_float
+from celerp.services.payments import STRIPE
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -47,6 +48,10 @@ def apply_event(state: dict, event: LedgerEntry) -> dict:
 STRIPE_OWNED_PAYMENT = refusal(
     "error.payment_stripe_owned",
     "This payment was received through Stripe, so it can only be refunded or reversed in Stripe.")
+STRIPE_HELD_DOCUMENT = refusal(
+    "error.document_paid_through_stripe",
+    "This document holds a payment received through Stripe, and only a refund in Stripe takes it off. "
+    "Refund it in Stripe and void any other payments first.")
 PAYMENT_NOT_NAMED = refusal(
     "error.payment_not_named",
     "A payment can be taken off a document only by naming it, and a deletion keeps its place.")
@@ -68,7 +73,7 @@ async def _stripe_receipts(session, company_id, entity_id) -> list[dict]:
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_id == entity_id,
             LedgerEntry.event_type == "doc.payment.received",
-            LedgerEntry.source == "stripe",
+            LedgerEntry.source == STRIPE,
         )
     )).scalars().all())
 
@@ -90,7 +95,7 @@ async def stripe_receipt_references(session, company_id, entity_id, *, managed: 
 
 def is_stripe_receipt(payment: dict, references: set[str]) -> bool:
     """Whether *payment* is one of the Stripe receipts *references* names."""
-    return payment.get("method") == "stripe" and payment.get("reference") in references
+    return payment.get("method") == STRIPE and payment.get("reference") in references
 
 
 async def stripe_payment_indexes(session, company_id, entity_id, payments: list[dict]) -> set[int]:
@@ -101,7 +106,7 @@ async def stripe_payment_indexes(session, company_id, entity_id, payments: list[
     disconnected a payment is no longer linked to it (``stripe_released_at``) and is
     refunded or voided here like any other.
     """
-    if not any(p.get("method") == "stripe" for p in payments):
+    if not any(p.get("method") == STRIPE for p in payments):
         return set()
     managed = await stripe_receipt_references(session, company_id, entity_id, managed=True)
     return {p.get("index") for p in payments if is_stripe_receipt(p, managed) and not p.get("stripe_released_at")}
@@ -112,12 +117,13 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
     """422 when *event_type* would take the payment at *index* off the document while
     Stripe holds its money (``stripe_payment_indexes``), or would delete a payment
     received through Stripe (``stripe_receipt_references``). A payment a person
-    recorded on the document from the unmatched payments, and that was never
-    refunded, may be deleted: that puts it back with them (``payments.return_unmatched``)."""
+    recorded on the document from the unmatched payments, and that nothing followed on
+    since (``payments.returnable_payments``), may be deleted: that puts it back with them
+    (``payments.return_unmatched``)."""
     payment = next((p for p in payments if p.get("index") == index), None)
-    if event_type == "doc.payment.deleted" and payment is not None and not payment.get("refunded"):
-        from celerp.services.payments import recorded_unmatched
-        if payment.get("reference") in await recorded_unmatched(session, company_id, entity_id):
+    if event_type == "doc.payment.deleted" and payment is not None:
+        from celerp.services.payments import returnable_payments
+        if index in await returnable_payments(session, company_id, entity_id, payments):
             return
     if index in await stripe_payment_indexes(session, company_id, entity_id, payments):
         raise HTTPException(status_code=422, detail=STRIPE_OWNED_PAYMENT)
@@ -126,10 +132,31 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
         raise HTTPException(status_code=422, detail=catalog_refusal("error.stripe_receipt_kept"))
 
 
+async def stripe_held_refusal(session, company_id, entity_id, payments: list[dict]) -> dict | None:
+    """``STRIPE_HELD_DOCUMENT`` when a payment on the document still holds money that
+    only a refund in Stripe takes off (``refuse_stripe_payment_removal`` refuses it here),
+    else None. A change refused for the document's payments names this instead of
+    "void the payments", which would be refused. A payment deleting puts back with the
+    unmatched payments (``payments.returnable_payments``) is left out."""
+    held = await stripe_payment_indexes(session, company_id, entity_id, payments)
+    if not held:
+        return None
+    from celerp.services.money import to_decimal
+    from celerp.services.payments import returnable_payments
+    returnable = await returnable_payments(session, company_id, entity_id, payments)
+    if any(p.get("index") in held and p.get("status") == "active"
+           and to_decimal(p.get("amount") or 0) > to_decimal(p.get("refunded") or 0)
+           and p.get("index") not in returnable for p in payments):
+        return STRIPE_HELD_DOCUMENT
+    return None
+
+
 async def _refuse_stripe_payment_removal(session, kwargs: dict) -> None:
-    """``refuse_stripe_payment_removal`` for every writer, except a refund Stripe
-    itself reports (``payments.receive_refund``)."""
-    if kwargs.get("event_type") == "doc.payment.refunded" and kwargs.get("source") == "stripe":
+    """``refuse_stripe_payment_removal`` for every writer, except a change Stripe itself
+    reports: a refund (``payments.receive_refund``) or a share it detached from the
+    invoice (``routes_payments.record_stripe_detach``)."""
+    if (kwargs.get("event_type") in ("doc.payment.refunded", "doc.payment.deleted")
+            and kwargs.get("source") == STRIPE):
         return
     row = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
     if row is None or row.entity_type != "doc":
