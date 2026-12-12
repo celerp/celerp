@@ -6829,6 +6829,39 @@ class TestCompanyFilesAggregation:
             r = await ui_client.post("/finance/company-files", data={})
         assert r.status_code == 400 and "files-section-" not in r.text
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("caller", ["expired session", "manager"])
+    async def test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body(self, ui_client, caller):
+        """The upload route judges its caller by the check named for it before the body is read
+        (ui.security.attachment_sender), so the route itself, reached without the middleware,
+        answers a refused caller exactly as that check does."""
+        from starlette.requests import Request
+        from ui.api_client import APIError
+        from ui.app import app as ui_app
+        from ui.security import upload_sender_of
+        company = {"settings": {"self_contact_id": "c-self"}, "current_role": "manager"}
+        over = ({"get_company": AsyncMock(side_effect=APIError(401, "Not authenticated"))}
+                if caller == "expired session" else {"get_company": AsyncMock(return_value=company)})
+        # (no cookie at all never reaches the route: the app's sign-in guard answers it first)
+        cookie = f"celerp_token={_authed(role='manager')['celerp_token']}".encode()
+
+        def request() -> Request:
+            return Request({"type": "http", "method": "POST", "path": "/finance/company-files", "query_string": b"",
+                            "headers": [(b"cookie", cookie)]}, receive)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        route = next(r for r in ui_app.routes
+                     if getattr(r, "path", None) == "/finance/company-files" and "POST" in (r.methods or ()))
+        upload = AsyncMock()
+        with self._patches(upload_contact_file=upload, **over):
+            expected = await upload_sender_of("/finance/company-files")(request())
+            answer = await route.endpoint(request())
+        assert expected is not None
+        assert (answer.status_code, answer.headers.get("location"), answer.body) == (
+            expected.status_code, expected.headers.get("location"), expected.body)
+        upload.assert_not_awaited()
+
 
     @pytest.mark.asyncio
     async def test_a_failed_contact_documents_tab_read_is_an_error_not_an_empty_tab(self, ui_client):

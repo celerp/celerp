@@ -4818,6 +4818,14 @@ async def write_import_batch(
         except HTTPException as exc:
             outcome.add(entity_id, "rejected", _row_refused(named, exc.detail))
             continue
+        # A weight the record gives is a measurement: one the item sold by a weight unit could
+        # not store as given (2 gram on an item sold by the carat, born or patched) is refused
+        # naming the field, as the CSV preview and the item page refuse it, never left to the
+        # event writer to relabel or replace (units.net_weight_refusal).
+        if weight_refusal := net_weight_refusal(data, {**stored_state, **data}, unit_map,
+                                                before=stored_state if stored_proj is not None else None):
+            outcome.add(entity_id, "rejected", _row_refused(named, weight_refusal))
+            continue
 
         if event_type == "item.patched" and stored_proj is not None:
             if not role_has_permission(settings, role, "edit_inventory_amounts"):
