@@ -505,6 +505,13 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             dispute["posted"] = [*dispute.get("posted", []), *data.get("posted", [])]
             if "funds_withdrawn" in data.get("posted", []):
                 dispute["withdrawn_minor"] = data["amount_minor"]
+    elif event_type == "doc.payment.dispute_moved":
+        target = next((p for p in current.get("payments", []) if p.get("index") == data["payment_index"]), None)
+        if target is not None:
+            if data.get("dispute") is None:
+                target.get("disputes", {}).pop(data["dispute_id"], None)
+            else:
+                target.setdefault("disputes", {})[data["dispute_id"]] = dict(data["dispute"])
     elif event_type == "doc.converted":
         current["status"] = "converted"
         current["converted_to"] = data["target_doc_id"]

@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "Paiements contestés",
   "posting.role.payment_dispute_losses": "Pertes sur litiges de paiement",
   "event.doc.payment.disputed": "Paiement contesté",
+  "event.doc.payment.dispute_moved": "Contestation de carte déplacée avec le paiement",
   "notice.payment_dispute.title": "Litige sur un paiement par carte pour {document}",
   "notice.payment_dispute.body": "Un client a contesté auprès de sa banque le paiement par carte de {amount} sur {document}. {status}",
   "notice.stripe_sync_parked.title": "La synchronisation Stripe dans {company} est en pause",

@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "支払異議申立て",
   "posting.role.payment_dispute_losses": "支払異議申立てによる損失",
   "event.doc.payment.disputed": "支払に異議申立て",
+  "event.doc.payment.dispute_moved": "カード異議申立てを支払とともに移動",
   "notice.payment_dispute.title": "{document} のカード決済に対する異議申立て",
   "notice.payment_dispute.body": "顧客が {document} のカード決済 {amount} について銀行に異議を申し立てました。{status}",
   "notice.stripe_sync_parked.title": "{company} の Stripe 同期は一時停止中です",

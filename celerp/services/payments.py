@@ -726,10 +726,12 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                      for key, doc_id in sorted(leaving.items())}
             docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
             names = {d: _doc_ref(docrows[d].state) or d for d in set(leaving.values())}
+            disputes: dict[str, list[tuple[str, dict]]] = {}
             for key, doc_id in sorted(leaving.items()):
                 # What followed on the share goes first, as it would had the move arrived first.
                 try:
                     await _take_back_refunds(session, cid, docrows[doc_id], key, taken[key])
+                    disputes[key] = await _take_off_disputes(session, cid, docrows[doc_id], key)
                     detached = await record_stripe_detach(session, cid, docrows[doc_id], key)
                 except (HTTPException, UnmatchedRefused) as exc:
                     if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):
@@ -764,12 +766,68 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 else:
                     await _apply_parked_refunds(session, cid, doc_id, key)
             else:
+                for key, moving in sorted(disputes.items()):
+                    if moving and not await _put_disputes(session, cid, leaving[key], key, parts, moving):
+                        await session.rollback()
+                        await _notify_share_not_moved(session, cid, leaving[key], names[leaving[key]], reference,
+                                                      UnmatchedRefused("dispute_unheld"))
+                        await session.commit()
+                        return False
                 for key, refunds in sorted(taken.items()):
                     await _follow_taken_back(session, cid, leaving[key], reference, refunds, names[leaving[key]])
                 await conserve_receipt(session, cid, reference, amount_minor)
                 await session.commit()
                 return True
             await session.rollback()
+
+
+async def _move_dispute(session, cid: uuid.UUID, row, payment: dict, dispute_id: str, dispute: dict | None,
+                        came_from: str | None) -> None:
+    """Record that the card dispute *dispute_id* leaves (*dispute* None) or arrives on (*dispute*,
+    as recorded, from the invoice *came_from*) the payment entry *payment* of the locked
+    invoice *row*, going with the share Stripe moved."""
+    from celerp.events.engine import emit_event
+    from celerp_docs.routes_payments import _company_owner_id
+    await emit_event(
+        session, company_id=cid, entity_id=row.entity_id, entity_type="doc", event_type="doc.payment.dispute_moved",
+        data={"payment_index": payment["index"], "reference": payment["reference"], "dispute_id": dispute_id,
+              "dispute": dispute, "document": came_from},
+        actor_id=await _company_owner_id(session, cid), location_id=None, source=STRIPE,
+        idempotency_key=f"{dispute_step_key(dispute_id, 'moved')}:{row.entity_id}:{payment['index']}:"
+                        f"{'in' if dispute is not None else 'out'}")
+
+
+async def _take_off_disputes(session, cid: uuid.UUID, row, key: str) -> list[tuple[str, dict]]:
+    """Take the card disputes recorded on the share *key* off the locked invoice *row* before
+    Stripe's move takes the share off it (_receive_split), as recorded; _put_disputes then
+    puts each on the invoice the new allocation gives it to. Their postings stay."""
+    payment = next((p for p in (row.state or {}).get("payments", [])
+                    if allocation_of(p) == key and p.get("method") == STRIPE and p.get("status") == "active"), None)
+    moving = sorted(((payment or {}).get("disputes") or {}).items())
+    for dispute_id, _dispute in moving:
+        await _move_dispute(session, cid, row, payment, dispute_id, None, None)
+    if moving:
+        await session.refresh(row)
+    return moving
+
+
+async def _put_disputes(session, cid: uuid.UUID, doc_id: str, key: str,
+                        parts: list[tuple[str, int]], moving: list[tuple[str, dict]]) -> bool:
+    """Put the card disputes *moving* Stripe's move took off the share *key* of invoice
+    *doc_id* (_take_off_disputes) on the invoice that holds the payment for a dispute now
+    (_dispute_places: *doc_id* first while it still holds a share, then Stripe's allocation
+    order), so its later steps go on where the move-first order records them. False when no
+    invoice holds a share of it."""
+    from celerp.services.company_lock import lock_projections
+    reference = receipt_of(key)
+    places = await _dispute_places(session, cid, doc_id, reference, parts)
+    held = _first_holding(places, await lock_projections(session, cid, {d for d, _ in places}))
+    if held is None:
+        return False
+    _holder, row, payment = held
+    for dispute_id, dispute in moving:
+        await _move_dispute(session, cid, row, payment, dispute_id, dispute, doc_id)
+    return True
 
 
 async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document: str, reference: str,
@@ -1180,11 +1238,22 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
     the documents, in every payment writer's order."""
     from celerp.services.company_lock import lock_projections
     await _lock_receipt(session, reference)
+    places = await _dispute_places(session, cid, doc_id, reference, parts)
+    return _first_holding(places, await lock_projections(session, cid, sorted({d for d, _ in places})))
+
+
+async def _dispute_places(session, cid: uuid.UUID, doc_id: str, reference: str,
+                          parts: list[tuple[str, int]]) -> list[tuple[str, str]]:
+    """The (invoice, allocation) places of the split payment *reference* in *cid* in the order
+    a dispute of it looks for its holder (_split_dispute_holder)."""
     order = {_share_key(reference, i): n for n, (i, _) in enumerate(parts)}
-    places = sorted(((h.document, key) for key, h in (await receipt_holdings(session, reference, cid)).items()
-                     if h.company == cid and h.document),
-                    key=lambda p: (p[0] != doc_id, order.get(p[1], len(order)), p[1]))
-    rows = await lock_projections(session, cid, sorted({d for d, _ in places}))
+    return sorted(((h.document, key) for key, h in (await receipt_holdings(session, reference, cid)).items()
+                   if h.company == cid and h.document),
+                  key=lambda p: (p[0] != doc_id, order.get(p[1], len(order)), p[1]))
+
+
+def _first_holding(places: list[tuple[str, str]], rows: dict) -> tuple[str, "Projection", dict] | None:
+    """The first of *places* whose locked invoice in *rows* holds an active share there."""
     for document, ref in places:
         row = rows.get(document)
         if row is None or row.entity_type != "doc":

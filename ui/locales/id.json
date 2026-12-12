@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "Pembayaran disengketakan",
   "posting.role.payment_dispute_losses": "Kerugian sengketa pembayaran",
   "event.doc.payment.disputed": "Pembayaran disengketakan",
+  "event.doc.payment.dispute_moved": "Sengketa kartu dipindahkan bersama pembayaran",
   "notice.payment_dispute.title": "Sengketa pembayaran kartu pada {document}",
   "notice.payment_dispute.body": "Pelanggan menyengketakan pembayaran kartu sebesar {amount} untuk {document} kepada banknya. {status}",
   "notice.stripe_sync_parked.title": "Sinkronisasi Stripe di {company} dijeda",

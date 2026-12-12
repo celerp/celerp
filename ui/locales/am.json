@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "በክርክር ላይ ያሉ ክፍያዎች",
   "posting.role.payment_dispute_losses": "ከክፍያ ክርክር የሚመጡ ኪሳራዎች",
   "event.doc.payment.disputed": "በክፍያ ላይ ክርክር ተነስቷል",
+  "event.doc.payment.dispute_moved": "የካርድ ክርክሩ ከክፍያው ጋር ተዛውሯል",
   "notice.payment_dispute.title": "በ{document} ላይ የካርድ ክፍያ ክርክር",
   "notice.payment_dispute.body": "ደንበኛው በ{document} ላይ ያለውን የ{amount} የካርድ ክፍያ በባንኩ በኩል ተከራክሯል። {status}",
   "notice.stripe_sync_parked.title": "በ{company} ያለው የStripe ማመሳሰል ለጊዜው ቆሟል",

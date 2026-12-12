@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "Strittige Zahlungen",
   "posting.role.payment_dispute_losses": "Verluste aus Zahlungsstreitfällen",
   "event.doc.payment.disputed": "Zahlung angefochten",
+  "event.doc.payment.dispute_moved": "Kartenanfechtung mit der Zahlung verschoben",
   "notice.payment_dispute.title": "Kartenstreitfall für {document}",
   "notice.payment_dispute.body": "Ein Kunde hat die Kartenzahlung über {amount} für {document} bei seiner Bank angefochten. {status}",
   "notice.stripe_sync_parked.title": "Stripe-Synchronisierung in {company} ist pausiert",

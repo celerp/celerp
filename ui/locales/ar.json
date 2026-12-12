@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "مدفوعات متنازع عليها",
   "posting.role.payment_dispute_losses": "خسائر نزاعات الدفع",
   "event.doc.payment.disputed": "الدفع محل نزاع",
+  "event.doc.payment.dispute_moved": "نُقل نزاع البطاقة مع الدفعة",
   "notice.payment_dispute.title": "نزاع حول دفع بالبطاقة على {document}",
   "notice.payment_dispute.body": "اعترض عميل لدى مصرفه على دفع بالبطاقة بقيمة {amount} على {document}. {status}",
   "notice.stripe_sync_parked.title": "مزامنة Stripe في {company} متوقفة مؤقتًا",

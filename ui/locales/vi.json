@@ -8071,6 +8071,7 @@
   "posting.role.disputed_payments": "Các khoản thanh toán bị tranh chấp",
   "posting.role.payment_dispute_losses": "Lỗ do tranh chấp thanh toán",
   "event.doc.payment.disputed": "Thanh toán bị tranh chấp",
+  "event.doc.payment.dispute_moved": "Tranh chấp thẻ đã chuyển theo khoản thanh toán",
   "notice.payment_dispute.title": "Tranh chấp thanh toán thẻ trên {document}",
   "notice.payment_dispute.body": "Khách hàng đã tranh chấp khoản thanh toán bằng thẻ {amount} trên {document} với ngân hàng. {status}",
   "notice.stripe_sync_parked.title": "Đồng bộ Stripe trong {company} đang tạm dừng",

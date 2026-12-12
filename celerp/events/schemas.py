@@ -875,6 +875,19 @@ class DocPaymentDisputed(BaseModel):
     posted: list[str] = []  # the DISPUTE_STEPS postings this step made
 
 
+class DocPaymentDisputeMoved(BaseModel):
+    """A card dispute went with the share of a split payment Stripe moved
+    (celerp.services.payments._move_dispute): *dispute* is the dispute as recorded, set on
+    the payment entry taking it with the invoice it came from (*document*), and None on the
+    entry it leaves. No payment or balance changes, and its postings stay where they were made."""
+    model_config = ConfigDict(extra="forbid")
+    payment_index: int
+    reference: str
+    dispute_id: str
+    dispute: dict | None = None
+    document: str | None = None
+
+
 class DocPaymentVoided(BaseModel):
     payment_index: int
     void_reason: str | None = None
@@ -1813,6 +1826,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "doc.payment.refund_reversed": DocPaymentRefundReversed,
     "doc.payment.stripe_released": DocPaymentStripeReleased,
     "doc.payment.disputed": DocPaymentDisputed,
+    "doc.payment.dispute_moved": DocPaymentDisputeMoved,
     "payment_batch.recorded": PaymentBatchRecorded,
     "line_action.recorded": LineActionRecorded,
     "doc.payment.voided": DocPaymentVoided,

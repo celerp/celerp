@@ -19,8 +19,8 @@ import pytest
 from sqlalchemy import text
 
 from migration_support import maker, real_client, real_engine  # noqa: F401
-from stripe_connector_support import doc_of, invoice, stripe_company, stripe_relay, sync  # noqa: F401  (fixtures)
-from test_split_payment_import import _apply, _dispute, _dispute_of, _split, _two_open_invoices, _unmatched
+from stripe_connector_support import doc_of, invoice, ledger_count, stripe_company, stripe_relay, sync  # noqa: F401  (fixtures)
+from test_split_payment_import import _apply, _dispute, _dispute_of, _journal, _split, _two_open_invoices, _unmatched
 
 pytestmark = pytest.mark.asyncio
 TOTAL = {"in_a": 600.0, "in_b": 300.0}
@@ -138,6 +138,33 @@ async def test_a_disputed_share_follows_stripe_when_the_dispute_arrived_first(st
         k: TOTAL[k] - held.get(k, 0.0) for k in TOTAL}
     recorded = sorted(k for k, d in docs.items() if _dispute_of(d))
     assert recorded == {"off-in_a": ["in_b"], "in_a-100": ["in_a"], "detached": []}[move]
+
+
+@pytest.mark.parametrize("outcome", ["won", "lost"])
+async def test_a_dispute_step_after_the_move_goes_on_where_the_dispute_went(stripe_company, outcome):
+    """Funds withdrawn while in_a holds its share, then Stripe moves in_a's share to in_b, then the
+    dispute closes: every step is on one payment entry (in_b's, where the move-first order records
+    it), each once, and no invoice's balance moves for it."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    moved = [("in_b", 30000)]
+    assert await receive_payment(_split(co)) is True
+    assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
+    assert await receive_payment(_split(co, shares=moved)) is True
+    steps = [("funds_reinstated", None)] if outcome == "won" else []
+    for _ in range(2):  # delivered again: nothing new
+        for state, decided in [*steps, ("closed", outcome)]:
+            assert await receive_dispute(_dispute(co, state, outcome=decided, shares=moved)) is True
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    recorded = {k: _dispute_of(d) for k, d in docs.items() if _dispute_of(d)}
+    assert list(recorded) == ["in_b"]
+    assert recorded["in_b"]["steps"] == ["funds_withdrawn", *[s for s, _ in steps], "closed"]
+    assert (recorded["in_b"]["state"], recorded["in_b"]["outcome"]) == ("closed", outcome)
+    assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == {"in_a": 600.0, "in_b": 0.0}
+    assert await ledger_count(co, "doc.payment.disputed") == 2 + len(steps)
+    posted = [je for k in TOTAL for je in await _journal(co, f"doc:stripe:invoice:{k}", "dispute")]
+    assert len(posted) == 2  # withdrawn, then reinstated or lost, each once
 
 
 async def test_a_share_with_an_online_fee_follows_stripe(stripe_company):
