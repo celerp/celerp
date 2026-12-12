@@ -1988,9 +1988,7 @@ def star_supporter_card() -> FT:
         Div(
             # Dismiss = X in the top-right corner.
             Button("×", id="star-card-dismiss", type="button", title=t("settings.dismiss"),
-                   aria_label=t("settings.dismiss"),
-                   style="position:absolute;top:10px;right:14px;background:none;border:none;"
-                         "font-size:24px;line-height:1;cursor:pointer;color:#999;padding:0"),
+                   aria_label=t("settings.dismiss")),
             # Header IS the link to the repo (gold star + the relay-hydrated ask).
             H3(
                 A(Span("★ ", style=gold), Span("", id="star-card-headline"),
@@ -2017,8 +2015,7 @@ def star_supporter_card() -> FT:
             id="star-supporter-card",
             data_fallback_headline=fallback_headline,
             data_fallback_thanks_headline=fallback_thanks_headline,
-            style="display:none;position:relative;margin:16px 0;padding:28px 32px;"
-                  "border:1px solid #d4af37;border-radius:10px;text-align:center",
+            style="display:none",
         ),
         Script(js),
     )
@@ -3338,15 +3335,17 @@ def load_error(message: str, lang: str = "en", *, href: str | None = None,
 
 def page_header(title: str, *actions: FT, summary: str | FT = "") -> FT:
     """Title and actions; a summary (str or FT) adds a muted line under the title. Without one
-    the markup is exactly what it always was (the report goldens hold it)."""
+    the markup is exactly what it always was (the report goldens hold it). Actions are positional:
+    published modules (the module template among them) call page_header(title, *actions)."""
+    action_slot = Div(*actions, cls="page-actions")
     if not summary:
         return Div(
             H1(title, cls="page-title"),
-            Div(*actions, cls="page-actions"),
+            action_slot,
             cls="page-header",
         )
     return Div(
         Div(H1(title, cls="page-title"), Div(summary, cls="page-subtitle"), cls="page-heading"),
-        Div(*actions, cls="page-actions"),
+        action_slot,
         cls="page-header",
     )

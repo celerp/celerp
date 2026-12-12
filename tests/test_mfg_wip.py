@@ -245,14 +245,18 @@ async def test_receiving_three_then_two_moves_what_receiving_five_would(client, 
 async def test_receiving_a_third_shares_the_value_and_the_last_receipt_takes_the_rest(client, session, auth):
     raw, item, order = await _job(client, session, auth, cost=100.0, stock=3, per=1, qty=3)
     assert (await issue(client, auth, order, key="i")).status_code == 200
-    costs = []
+    lots = []
     for k in ("a", "b", "c"):
         r = await receive(client, auth, order, 1, key=k)
         assert r.status_code == 200, r.text
-        costs.append((await _state(session, auth, r.json()["lot_item_id"]))["cost_total"])
+        lots.append(r.json()["lot_item_id"])
         await assert_settled(client, session, auth)
-    # A third of what is left each time: 33.33, then half of 66.67, then the rest.
-    assert costs == [33.33, 33.34, 33.33]
+    # A third of what is left each time: 33.33, then half of 66.67 split as a lot's cost splits
+    # (carve_cost: the part leaving takes 33.33), then the rest.
+    receipts = (await _state(session, auth, order))["receipts"]
+    assert [(r["lot_item_id"], r["value"]) for r in receipts] == list(zip(lots, ["33.33", "33.33", "33.34"]))
+    # The last receipt completes the run, whose closing shares its value over the lots by quantity.
+    assert [(await _state(session, auth, lot))["cost_total"] for lot in lots] == [33.34, 33.33, 33.33]
 
 
 @pytest.mark.asyncio

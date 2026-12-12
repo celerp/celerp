@@ -1645,12 +1645,14 @@ async def test_sell_by_change_denied_without_amount_permission(client, session):
 
 
 async def test_sell_by_change_allowed_with_amount_permission(client, session):
-    """A role holding edit_inventory_amounts can change sell_by."""
+    """A role holding edit_inventory_amounts can change sell_by (with the amount in the new
+    unit, which a switch from pieces to a weight needs)."""
     ctx = await perm_setup(client, session)
     await grant_permission(client, ctx["admin_h"], "edit_inventory_amounts", "operator")
     r = await client.patch(
         f"/items/{ctx['item_id']}",
-        json={"fields_changed": {"sell_by": {"old": "piece", "new": "gram"}}},
+        json={"fields_changed": {"sell_by": {"old": "piece", "new": "gram"},
+                                 "quantity": {"old": None, "new": 12}}},
         headers=ctx["operator_h"],
     )
     assert r.status_code == 200, r.text

@@ -47,7 +47,7 @@ from celerp_docs.periodic import OperationReport
 from celerp_subscriptions.periods import (AUTO_MODES, BILLED, COLLECT_MODE, CLAIMED_STATES, RELEASED, SCHEDULE_FIELDS, SKIPPED,
                                           UNRESOLVED, TERMS, Schedule, ScheduleError, check_terms, shown, term_error)
 from celerp_subscriptions.search import SUBSCRIPTION_DOC_TYPES
-from ui.i18n import t
+from ui.i18n import doc_ref_label, t
 
 log = logging.getLogger(__name__)
 
@@ -498,7 +498,7 @@ async def doc_state(session, company_id, doc_id: str) -> dict | None:
 
 
 async def doc_ref(session, company_id, doc_id: str) -> str:
-    return ((await doc_state(session, company_id, doc_id)) or {}).get("ref_id") or doc_id
+    return doc_ref_label(await doc_state(session, company_id, doc_id), doc_id) if doc_id else doc_id
 
 
 # The one rule for "is this period billed": its claimed document bills it only while the
@@ -1438,7 +1438,7 @@ async def deliver(factory, company_id, template_id: str, k: int, *, retry_by=Non
     nothing. A document already emailed (emailed) settles the period's email instead of
     sending it twice."""
     from celerp.modules.registry import uses_module
-    from celerp_docs.doc_constants import NO_SEND_DOC_TYPES
+    from celerp_docs.doc_constants import NO_AUTO_SEND_DOC_TYPES
     from celerp_docs.routes import DocSendBody, doc_email, mark_doc_sent
 
     relay = email.relay_identity()
@@ -1502,7 +1502,7 @@ async def deliver(factory, company_id, template_id: str, k: int, *, retry_by=Non
                        if contact_id else None)
             to = ((contact.state or {}).get("email") if contact is not None else None) or ""
             if (doc is None or (doc.state or {}).get("status") == "void" or
-                    (doc.state or {}).get("doc_type") in NO_SEND_DOC_TYPES or not to):
+                    (doc.state or {}).get("doc_type") in NO_AUTO_SEND_DOC_TYPES or not to):
                 send = record_send(periods, k, retry_by, state="failed", n=n,
                                    error_key="subscriptions.err_send_no_email" if doc is not None and not to
                                    else "subscriptions.err_send_void")

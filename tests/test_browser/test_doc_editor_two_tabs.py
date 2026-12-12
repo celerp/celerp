@@ -45,7 +45,7 @@ def test_a_stale_tab_cannot_overwrite_the_other_tabs_save(page, browser_context,
         assert refused.json()["code"] == "stale_version"
         status = tab_b.locator("#save-status")
         status.locator(".try-again").wait_for(timeout=5000)
-        assert "✓" not in status.inner_text()
+        assert status.locator('svg[data-status-icon="check"]').count() == 0
         assert tab_b.locator('table.doc-lines tbody tr input[data-name="unit_price"]').first.input_value() in ("120", "120.00")
 
         line = api.get(f"/docs/{doc_id}").json()["line_items"][0]

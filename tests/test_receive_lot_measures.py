@@ -111,3 +111,32 @@ async def test_undoing_a_receipt_onto_a_lot_makes_its_weight_unknown(client, ses
     s = await _state(session, auth, lot)
     assert float(s["quantity"]) == 5.0 and s.get("weight") is None and _pieces(s) == 5
 
+
+
+async def test_a_new_parcel_of_a_weight_sold_product_weighs_its_quantity(client, session, auth):
+    # The receipt states no weight: a parcel of a product sold by carat weighs what it holds.
+    sku = f"RW-{uuid.uuid4().hex[:6]}"
+    r = await client.post("/items", headers=auth["headers"], json={
+        "status": "available", "sku": sku, "name": "Rough", "quantity": 2, "sell_by": "carat", "cost_price": 10})
+    assert r.status_code == 200, r.text
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "Rough", "quantity": 3.5, "unit_price": 10.0}])
+    await _finalize(client, auth, bill)
+    r = await client.post(f"/docs/{bill}/receive", headers=auth["headers"], json={
+        "location_id": "", "received_items": [{"po_line_index": 0, "quantity_received": 3.5, "receive_as": "stock"}]})
+    assert r.status_code == 200, r.text
+    (parcel,) = (await _state(session, auth, bill))["received_item_ids"]
+    s = await _state(session, auth, parcel)
+    assert (s["sell_by"], float(s["quantity"]), float(s["weight"]), s["weight_unit"]) == ("carat", 3.5, 3.5, "carat")
+
+
+async def test_a_new_parcel_with_no_catalog_item_is_sold_by_its_line_unit(client, session, auth):
+    # No item carries this SKU: the parcel is counted in the unit its bill line was bought in.
+    bill = await _doc(client, auth, "bill", [{"sku": f"RX-{uuid.uuid4().hex[:6]}", "name": "Rough", "quantity": 3.5,
+                                              "unit_price": 10.0, "sell_by": "carat"}])
+    await _finalize(client, auth, bill)
+    r = await client.post(f"/docs/{bill}/receive", headers=auth["headers"], json={
+        "location_id": "", "received_items": [{"po_line_index": 0, "quantity_received": 3.5, "receive_as": "stock"}]})
+    assert r.status_code == 200, r.text
+    (parcel,) = (await _state(session, auth, bill))["received_item_ids"]
+    s = await _state(session, auth, parcel)
+    assert (s.get("sell_by"), float(s["quantity"]), float(s["weight"]), s["weight_unit"]) == ("carat", 3.5, 3.5, "carat")

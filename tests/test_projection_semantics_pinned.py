@@ -43,12 +43,26 @@ _LEGACY = [
                       "landed_contributions": {"b3::freight": 0.1}}),
     ("item.consumed", {"quantity_consumed": 0.1}),
 ]
+# A lot sold by the carat and weighed in carats, counted down: its weight follows its quantity.
+_BY_WEIGHT = [
+    ("item.created", {"sku": "M3", "quantity": 10, "sell_by": "carat", "weight": 10, "weight_unit": "carat",
+                      "cost_price": 5}),
+    ("item.quantity.adjusted", {"new_qty": 7}),
+]
+# A lot sold by the carat switched to pieces with no piece count, as a release before the switch
+# was refused at command time recorded it: replaying it must never apply that refusal.
+_SWITCHED = [
+    ("item.created", {"sku": "M4", "quantity": 10, "sell_by": "carat", "weight": 10, "weight_unit": "carat"}),
+    ("item.updated", {"fields_changed": {"sell_by": {"old": "carat", "new": "piece"}}}),
+]
 
 
 def _ledgers() -> dict[str, list[tuple]]:
     """Every corpus ledger as (entity_id, entity_type, event_type, data, metadata), by source."""
     out: dict[str, list[tuple]] = {"money": [("item:m1", "item", e, d, {}) for e, d in _MONEY]
-                                   + [("item:m2", "item", e, d, {}) for e, d in _LEGACY]}
+                                   + [("item:m2", "item", e, d, {}) for e, d in _LEGACY]
+                                   + [("item:m3", "item", e, d, {}) for e, d in _BY_WEIGHT]
+                                   + [("item:m4", "item", e, d, {}) for e, d in _SWITCHED]}
     for path in LEDGERS:
         for name, company in json.loads(path.read_text())["companies"].items():
             out[f"{path.stem}/{name}"] = [(e["entity_id"], e["entity_type"], e["event_type"], e["data"],
@@ -96,6 +110,13 @@ def test_records_built_differently_need_a_projection_semantics_bump():
         "The projection handlers build these records differently from the same ledger events: bump "
         f"PROJECTION_SEMANTICS (celerp/services/dev_release_guard.py), then regenerate: {changed[:10]}")
     assert now.keys() == pinned["records"].keys(), "the corpus changed: regenerate the pinned records"
+
+
+def test_a_recorded_switch_with_no_amount_of_the_new_kind_replays_as_recorded():
+    """The refusal of a switch between kinds of unit with no amount of the new kind is a
+    command-time rule: a ledger that recorded one replays it, the lot keeping its quantity."""
+    (*_, (_, state)) = _replay([("item:m4", "item", e, d, {}) for e, d in _SWITCHED])
+    assert (state["sell_by"], state["quantity"], state["weight"], state["weight_unit"]) == ("piece", 10, 10, "carat")
 
 
 

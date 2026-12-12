@@ -6,7 +6,7 @@
   "routes": ["/subscriptions/import"],
   "permission": "import_export_data",
   "order": 2,
-  "checked": "35eca1ea22bb1cbd30472e6a914fe20183e5f10bde19a344195811118c86d9ea",
+  "checked": "dc632db7c00fd18170b01b9c5b73da5a66db713b3c27d3daa2bb43968698cc04",
   "steps": [
     {
       "text": "On the {hdr} screen, choose {dl} for the column layout, or upload your own file directly.",

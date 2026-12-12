@@ -277,6 +277,136 @@ def import_back_link(home: str) -> Any:
     return A(t("btn.back"), href=safe_url(home), cls="btn btn--secondary")
 
 
+def import_page_header(title: str, home: str) -> FT:
+    """An upload page's header: Back to ``home`` and the template download at ``home/import/template``.
+    The same before and after a failed upload."""
+    from ui.components.shell import page_header
+
+    return page_header(title,
+                       import_back_link(home),
+                       A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"))
+
+
+def import_upload_form(home: str, spec: CsvImportSpec, error: str | None = None) -> FT:
+    """The upload form of a mapped CSV import under ``home``, with ``error`` after a failed upload."""
+    return upload_form(
+        cols=spec.cols,
+        template_href=f"{home}/import/template",
+        preview_action=f"{home}/import/preview",
+        has_mapping=True,
+        error=error,
+    )
+
+
+async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
+                             *extra: Any, error: str | None = None) -> Any:
+    """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels,
+    the same after a failed upload, which shows ``error``."""
+    from ui.components.shell import base_shell, page_title
+
+    return await base_shell(
+        import_page_header(t(title_key), home),
+        import_upload_form(home, spec, error),
+        *extra,
+        title=page_title(title_key),
+        nav_active=nav_active,
+        request=request,
+    )
+
+
+def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
+                              upsert_key: str, upload_extra: Any = None, col_labels: dict[str, str] | None = None,
+                              review_fields: Any = None) -> None:
+    """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
+    columns), ``/import/mapped`` (apply the mapping, then validate) and ``/import/revalidate`` (on-screen
+    fixes). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
+    form)`` returns the fields asked for on the review step."""
+    from starlette.requests import Request
+    from starlette.responses import RedirectResponse
+
+    import ui.config as config
+    from ui.components import shell
+
+    base = f"{home}/import"
+
+    def validate(c, v, r):
+        return validate_cell(spec, c, v)
+
+    async def upload_page(request, error: str) -> Any:
+        extra = upload_extra() if upload_extra else ()
+        return await import_upload_page(request, title_key, home, spec, nav_active, *extra, error=error)
+
+    async def step_page(request, body: Any) -> Any:
+        return await shell.base_shell(shell.page_header(t(title_key)), body, title=shell.page_title(title_key),
+                                      nav_active=nav_active, request=request)
+
+    def mapping_form(csv_cols: list[str], csv_ref: str, rows: list[dict], **kw: Any) -> FT:
+        return column_mapping_form(
+            csv_cols=csv_cols, target_cols=spec.cols, csv_ref=csv_ref, sample_rows=rows,
+            confirm_action=f"{base}/mapped", back_href=base, required_targets=spec.required,
+            col_labels=col_labels, **kw,
+        )
+
+    async def review(token: str, csv_ref: str, rows: list[dict], cols: list[str], form: Any) -> FT:
+        return validation_result(
+            col_labels=col_labels, csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
+            confirm_action=f"{base}/confirm", error_report_action=f"{base}/errors", back_href=base,
+            revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key),
+            form_fields=await review_fields(token, rows, form) if review_fields else "",
+        )
+
+    @app.post(f"{base}/preview")
+    async def import_preview(request: Request):
+        """Step 1: upload a file, then map its columns."""
+        token = config.get_token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        rows, csv_ref, err = await stage_tabular_upload(token, await request.form())
+        if err:
+            return await upload_page(request, err)
+        return await step_page(request, mapping_form(list(rows[0].keys()) if rows else [], csv_ref, rows))
+
+    @app.post(f"{base}/mapped")
+    async def import_mapped(request: Request):
+        """Step 2: apply the column mapping, then validate."""
+        token = config.get_token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        form = await request.form()
+        csv_text = await resolve_import_csv(token, form)
+        if not csv_text:
+            return await upload_page(request, t("import.csv_expired"))
+        original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
+        mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(spec.cols),
+                                                 required_targets=spec.required)
+        if mapping_errors:
+            csv_ref = await stash_import_csv(token, csv_text)
+            rows = list(csv.DictReader(io.StringIO(csv_text)))
+            return await step_page(request, mapping_form(original_cols, csv_ref, rows, errors=mapping_errors,
+                                                         form_values=dict(form)))
+        remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
+        csv_ref = await stash_import_csv(token, remapped_csv)
+        rows = list(csv.DictReader(io.StringIO(remapped_csv)))
+        cols = remapped_cols or (list(rows[0].keys()) if rows else spec.cols)
+        return await step_page(request, await review(token, csv_ref, rows, cols, None))
+
+    @app.post(f"{base}/revalidate")
+    async def import_revalidate(request: Request):
+        """Step 3: apply the on-screen fixes, then validate again."""
+        token = config.get_token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        form = await request.form()
+        csv_data = await resolve_import_csv(token, form)
+        if not csv_data:
+            return import_upload_form(home, spec, error=t("import.csv_expired"))
+        rows = list(csv.DictReader(io.StringIO(csv_data)))
+        cols = list(rows[0].keys()) if rows else spec.cols
+        rows = apply_fixes_to_rows(form, rows, cols)
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        return await review(token, csv_ref, rows, cols, form)
+
+
 def _mapping_js_labels() -> dict[str, str]:
     """Translated labels the mapping dropdown JS reads at render time.
 
@@ -475,6 +605,7 @@ def column_mapping_form(
             method="post",
             action=safe_url(confirm_action),
         ),
+        Template(icon("check"), id="mapping-matched-icon"),
         Script(_MAPPING_JS, data_cfg=js_value({"options": option_defs, "mutex": _mutex_groups,
                                                "labels": _mapping_js_labels()})),
         id="import-preview",
@@ -508,12 +639,18 @@ var _MAP_I18N = _MAP_CFG.labels;
     if (!badge) return;
     var v = dd.hiddenInput.value;
     badge.className = 'mapping-badge';
+    badge.removeAttribute('role');
+    badge.removeAttribute('aria-label');
     if (v === SKIP) {
       badge.textContent = _MAP_I18N.skip_badge; badge.classList.add('mapping-badge--skip'); badge.title = _MAP_I18N.skip_title;
     } else if (v === ATTR) {
       badge.textContent = _MAP_I18N.custom_badge; badge.classList.add('mapping-badge--attr'); badge.title = _MAP_I18N.custom_title;
     } else {
-      badge.textContent = '\\u2713'; badge.classList.add('mapping-badge--matched'); badge.title = _MAP_I18N.matched_title;
+      badge.replaceChildren(document.getElementById('mapping-matched-icon').content.cloneNode(true));
+      badge.classList.add('mapping-badge--matched');
+      badge.title = _MAP_I18N.matched_title;
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', _MAP_I18N.matched_title);
     }
   }
 
@@ -792,9 +929,9 @@ def _step_indicator(current: int, has_mapping: bool = False, *, all_done: bool =
             cls = "import-step import-step--active"
         else:
             cls = "import-step"
-        check = "✓" if (all_done or i < current) else str(i)
+        number = icon("check") if (all_done or i < current) else str(i)
         parts.append(Span(
-            Span(check, cls="import-step-num"),
+            Span(number, cls="import-step-num"),
             label,
             cls=cls,
         ))

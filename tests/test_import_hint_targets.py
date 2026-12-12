@@ -90,6 +90,20 @@ async def test_contacts_import_back_button_label(owner_ui, path, home):
     assert "Back to settings" not in r.text
 
 
+
+@pytest.mark.parametrize("home", ["/lists", "/subscriptions", "/docs"])
+async def test_a_failed_upload_keeps_the_import_page_header(owner_ui, home):
+    """An empty upload comes back on the same upload page, with its error: Back to its own list
+    and the template download stay in the header, as before the upload."""
+    import html as _html
+    r = await owner_ui.post(f"{home}/import/preview", files={"csv_file": ("empty.csv", b"", "text/csv")})
+    assert r.status_code == 200, r.text
+    actions = _header_actions(r.text)
+    back = re.search(rf'<a[^>]*href="{re.escape(home)}"[^>]*>([^<]*)</a>', actions)
+    assert back and _html.unescape(back.group(1)).strip() == _EN["btn.back"], actions
+    assert f'href="{home}/import/template"' in actions and _EN["btn.download_template"] in actions, actions
+    assert 'accept=".csv,.xlsx"' in r.text and "error" in r.text.lower()
+
 # Each list page's search label is one complete keyed sentence per page and per
 # filter, never a lower-cased label dropped into a template ("available-Bestand
 # durchsuchen", "verkaufsabonnements suchen"). English reads as it always has.

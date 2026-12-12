@@ -153,6 +153,9 @@ def test_quantity_messages_name_the_rule():
     assert (ei.value.detail["message_key"], ei.value.detail["params"]) == (
         "quantity.precision", {"label": "Ring", "qty": "1.234", "decimals": 2})
     with pytest.raises(HTTPException) as ei:
+        validate_quantity(12.34567, 2)  # quoted as typed, every digit, never cut to 12.3457
+    assert ei.value.detail["params"] == {"qty": "12.34567", "decimals": 2}
+    with pytest.raises(HTTPException) as ei:
         validate_positive(-1, label="Ring")
     assert refusal_text(ei.value.detail) == t("error.qty_positive", "en", label="Ring")
 

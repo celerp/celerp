@@ -6,7 +6,7 @@
   "routes": ["/subscriptions/catch-up"],
   "permission": "view_subscriptions",
   "order": 8,
-  "checked": "fdc693e44bd090fac2393d55bc964fbe398fc5475b735d84e4e9141a19006002",
+  "checked": "28e91dbe951d43ab5a6d42fafe65b3db9e0c06dd5baa901d1cbd8714a1925c36",
   "steps": [
     {
       "text": "{title} lists the periods automatic billing held back because each is further behind than its agreement's catch-up window. Bill the ticked periods, or skip them with a reason; each agreement bills its oldest period first.",

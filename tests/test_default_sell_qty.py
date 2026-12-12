@@ -1271,8 +1271,8 @@ async def test_a_unit_items_are_weighed_in_cannot_be_removed(client, session, au
 @pytest.mark.parametrize("change", list(_CARAT_CHANGES))
 async def test_the_way_out_named_gives_the_items_another_unit_then_the_change_goes_through(
         client, session, auth, change):
-    """Selling by gram takes the quantity from the lot's weight in grams."""
-    lot = await _lot(client, auth, qty=3.5, weight=0.7, weight_unit="gram")
+    """Selling by gram is a correction of the unit: the lot keeps its quantity."""
+    lot = await _lot(client, auth, qty=0.7)
     edit, _key = _CARAT_CHANGES[change]
     assert (await _put_units(client, auth, edit(await _units(client, auth)))).status_code == 422
     assert (await _patch(client, auth, lot, sell_by="gram")).status_code == 200
@@ -1475,7 +1475,7 @@ async def test_raw_batch_import_refuses_a_unit_change_under_a_finer_stored_quant
     r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [
         _batch_record(item, "item.patched", sell_by="piece")]})
     assert r.status_code == 200, r.text
-    assert len(r.json()["errors"]) == 1 and "decimal places" in r.text, r.json()
+    assert len(r.json()["errors"]) == 1 and "inventory.err_switch_needs_pieces" in r.text, r.json()
     assert (await _state(session, auth, item))["sell_by"] == "carat"
 
 

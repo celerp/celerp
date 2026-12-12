@@ -269,8 +269,10 @@ async def test_outputs_count_extras(client, session, auth):
     """An open run's extras still to come are supply for planning, and lowering the decimal
     places of a unit an open run will still receive an extra in is refused."""
     seed, oil, cake = await press(client, auth, cake_qty=0.25)
+    # The cake holds nothing yet; the switch says so in carats.
     r = await client.patch(f"/items/{cake}", headers=auth["headers"],
-                           json={"fields_changed": {"sell_by": {"old": "piece", "new": "carat"}}})
+                           json={"fields_changed": {"sell_by": {"old": "piece", "new": "carat"},
+                                                    "quantity": {"old": 0, "new": 0}}})
     assert r.status_code == 200, r.text
     await start(client, auth, oil, 10)
     from celerp.services.record_quantities import outputs_to_receive  # new helper

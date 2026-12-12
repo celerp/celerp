@@ -146,7 +146,7 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
 _SEARCHABLE_THRESHOLD = 10
 
 # Colors supported by status_cards (maps to CSS modifier class)
-_STATUS_CARD_COLORS = {"green", "yellow", "red", "blue", "gray"}
+_STATUS_CARD_COLORS = {"green", "green-dark", "yellow", "red", "blue", "gray"}
 
 def status_cards(cards: list[dict], base_url: str, active_status: str | None = None, total_override: int | None = None, currency: str | None = None, show_all_card: bool = True, all_label: str | None = None) -> FT:
     """Clickable status filter cards at top of list pages.
@@ -381,7 +381,13 @@ def date_range_filter(table_id: str, col: int, label: str) -> FT:
 # there while it is open (followAnchor in the shell's client bundle).
 _FILTER_POP_JS = """
   function placeFilterPop(pop,btn){var br=btn.getBoundingClientRect();
-    pop.style.top=(br.bottom+2)+'px';pop.style.left=Math.max(8,Math.min(br.left,window.innerWidth-8-pop.offsetWidth))+'px';}
+    var below=Math.max(0,window.innerHeight-br.bottom-10),above=Math.max(0,br.top-10);
+    pop.style.maxHeight='';
+    var flip=pop.offsetHeight>below && above>below;
+    pop.style.maxHeight=(flip?above:below)+'px';
+    pop.style.overflowY='auto';
+    pop.style.top=Math.max(8,flip?br.top-2-pop.offsetHeight:br.bottom+2)+'px';
+    pop.style.left=Math.max(8,Math.min(br.left,window.innerWidth-8-pop.offsetWidth))+'px';}
   function openFilterPop(pop,btn){pop.style.position='fixed';document.body.appendChild(pop);
     placeFilterPop(pop,btn);followAnchor(pop,btn,function(){placeFilterPop(pop,btn);});}
 """
@@ -774,6 +780,7 @@ def searchable_select(
     aria_label: str = "",
     autofocus: bool = False,
     record_type: str = "",
+    *, input_id: str | None = None,
     **htmx_attrs,
 ) -> FT:
     """
@@ -872,7 +879,7 @@ def searchable_select(
         wrap_attrs["hx_swap"] = "innerHTML"
         wrap_attrs["hx_include"] = "find .combobox-input"
 
-    text_input_extra: dict = {}
+    text_input_extra: dict = {"id": input_id} if input_id else {}
     if search_url:
         text_input_extra["name"] = "q"
     # The visible input is the control a screen reader lands on, so the accessible
@@ -2446,7 +2453,7 @@ function sendToTypeChanged(docType, docLabel){
   updateBulkToolbar();
 })();
 """
-    # Phantom top-scrollbar: a zero-height scrollable div that mirrors .table-scroll-wrap.
+    # The top scrollbar mirrors .table-scroll-wrap. A 1px shim provides its scrollable width.
     # Only injected when the table has more than 10 rows, otherwise not needed.
     _top_scroll_js = Script("""
 (function(){
@@ -2479,7 +2486,7 @@ function sendToTypeChanged(docType, docLabel){
     .observe(wrap, {childList: true, subtree: true, attributes: true});
 })();
 """)
-    top_scroll = Div(Div(style="height:1px"), cls="table-top-scroll") if len(rows) > 10 else None
+    top_scroll = Div(Div(cls="table-scroll-shim"), cls="table-top-scroll") if len(rows) > 10 else None
     scripts = [Script(_js, data_cfg=js_value({
         "layout": layout or {}, "entityType": entity_type, "schemaDefaults": _schema_defaults,
         "virtualFollowers": _virtual_followers, "autoHide": bool(auto_hide_empty)}))]

@@ -56,7 +56,7 @@ from celerp.output.document_context import prepare_document_output
 from ui.components.activity import EVENT_TYPE_LABELS
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.cards import section_header
-from ui.components.files import files_error, files_section as _shared_doc_files_section, files_session_expired
+from ui.components.files import file_upload_zone, files_error, files_section as _shared_doc_files_section, files_session_expired
 from ui.components.encode import as_js, call, EVENT, html_response, js_value, raw_html, safe_url, THIS, to_markup
 from ui.components.doc_money import ATTRS as DOC_MONEY_ATTRS, redraw_trigger as doc_money_redraw
 from ui.components.preview_confirm import FORM_ATTRS as CONFIRMS_PREVIEW, PREVIEW_ATTRS, binding_input, confirmed_binding
@@ -519,6 +519,7 @@ from ui.components.files import _safe_id
 from ui.config import get_token as _token, get_role as _get_role
 from ui.i18n import category_label, doc_type_label, get_lang, refusal_text, sentence, t
 from ui.routes.csv_import import cell_number
+from ui.routes.docs_import import _GOODS_STATUSES
 from ui.routes.reports import _company_today, _date_presets, _get_company, _parse_dates, _resolve_preset
 
 logger = logging.getLogger(__name__)
@@ -653,7 +654,8 @@ def _doc_api_params(state: dict[str, str], date_from: str, date_to: str, *, limi
     elif state.get("all_issued"):
         params["all_issued"] = "1"
     elif state.get("status"):
-        params["status"] = state["status"]
+        if (state.get("type"), state["status"]) != ("purchase_order", "all"):
+            params["status"] = state["status"]
     elif state.get("fund_choice"):
         pass  # the documents waiting for a fund choice are drafts and open documents alike
     elif not has_status_filter and state.get("type") in _ALL_ISSUED_DEFAULT_TYPES:
@@ -858,14 +860,25 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
     caption = t(_DOC_TYPE_SEARCH_LABELS.get(doc_type, "documents.search_all"), lang)
     # A phone shows only a short placeholder; the box's name carries the caption and what it searches.
     search.attrs["aria-label"] = f"{caption}: {placeholder.rstrip('. …')}"
+    po_status_filter = []
+    hidden_keys = _DOC_PANEL_KEYS
+    if doc_type == "purchase_order":
+        choices = [("", t("status.all_issued", lang)), ("all", t("doc.all", lang))]
+        for kind in _DOC_CARDS[doc_type][0]:
+            card = _DOC_CARD_KINDS[kind]
+            choices.append((dict(card.link)["status"], t(card.label, lang)))
+        po_status_filter.append(select_field("status", t("label.status", lang), choices,
+                                            state.get("status", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
+        hidden_keys += ("status", "status_in", "all_issued", "view")
     return filter_panel(
         "/docs",
         filter_field(caption, search, field_id="search-input", wide=True),
         select_field("accounting_sync", t("filter.records", lang),
                      [(choice, t(title, lang)) for choice, title in _ACCOUNTING_SYNC_CHOICES],
                      state.get("accounting_sync", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE),
+        *po_status_filter,
         *period,
-        hidden={k: v for k, v in state.items() if k not in _DOC_PANEL_KEYS},
+        hidden={k: v for k, v in state.items() if k not in hidden_keys},
         reset_href="/docs" + (f"?{urlencode({'type': doc_type})}" if doc_type else ""),
         show_apply=preset == "custom", lang=lang, panel_id="doc-filters",
     )
@@ -1220,7 +1233,6 @@ def _doc_type_new_label(doc_type: str, lang: str = "en") -> str:
     if key:
         return t(key, lang)
     return t("btn.new_document", lang)
-_DOC_STATUSES = ["draft", "sent", "paid", "overdue", "void", "open", "awaiting_payment", "converted", "expired", "bill", "final"]
 
 # Singular labels for doc detail pages / breadcrumbs
 # Singular labels for doc detail pages / breadcrumbs. Values are i18n keys resolved at
@@ -1457,16 +1469,18 @@ def _list_line_pager(entity_id: str, offset: int, limit: int, total: int, save_f
 
 
 def _render_undo_receipt_section(doc: dict, can_undo: bool):
-    """Undo receipt on a bill that has received anything. The API decides whether the
-    receipt can still be undone and explains when it cannot."""
-    if not can_undo or doc.get("doc_type") != "bill" or not doc.get("received_items"):
+    """Undo receipt where the API says the receipt undoes (``undo_receipt_refused`` is False:
+    a bill or purchase order that has received goods not sold, split, returned to the supplier
+    or otherwise moved on since)."""
+    if not can_undo or doc.get("undo_receipt_refused") is not False:
         return ""
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     return Form(
         Button(t("documents.undo_receipt"), type="submit", cls="btn btn--secondary btn--sm"),
         id="undo-receipt-form",
         hx_delete=f"/docs/{entity_id}/receive",
-        hx_confirm=t("documents.undo_receipt_confirm"),
+        hx_confirm=t("documents.undo_receipt_confirm_po" if doc.get("doc_type") == "purchase_order"
+                     else "documents.undo_receipt_confirm"),
         hx_swap="none",
     )
 
@@ -2264,14 +2278,15 @@ def setup_routes(app):
             return h
         return _CSV_ALIASES.get(h)
 
-    async def _export_line_items_csv(request: Request, entity_id: str):
-        """Shared: export a doc/list's line items as CSV."""
+    async def _export_line_items_csv(request: Request, entity_id: str, get_record):
+        """Shared: export a doc/list's line items as CSV, the record read by ``get_record``
+        (api.get_doc or api.get_list), so each route reads only its own kind of record."""
         from starlette.responses import Response as _Resp
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await get_record(token, entity_id)
         except APIError as e:
             return api.refusal_response(e)
         line_items = doc.get("line_items") or []
@@ -2303,7 +2318,7 @@ def setup_routes(app):
     @app.get("/docs/{entity_id}/items/csv")
     async def doc_items_export_csv(request: Request, entity_id: str):
         """Export a document's line items as CSV."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_doc)
 
     @app.post("/docs/{entity_id}/items/csv")
     async def doc_items_import_csv(request: Request, entity_id: str):
@@ -2444,7 +2459,6 @@ def setup_routes(app):
         _invoice_layout = doc.get("doc_type") in _INVOICE_LAYOUT_DOC_TYPES
         if not _invoice_layout and not _needs_ident:
             return
-        import asyncio as _aio
         from celerp.services.line_measures import resolve_line_measures
         from celerp.services.shipping import (
             SHIPPING_LIST_TYPE, backfill_item_customs, issued_item, line_gross_weight)
@@ -2454,15 +2468,24 @@ def setup_routes(app):
         except Exception:
             _umap = {}
 
-        async def _enrich(li: dict) -> None:
+        lines = doc.get("line_items", [])
+        # One bulk read for every item no issued snapshot covers, each id once, so a long
+        # list never sends a request per line (#436). A failed read keeps the stored lines.
+        wanted = list(dict.fromkeys(eid for li in lines if (eid := li.get("entity_id") or li.get("item_id"))
+                                    and issued_item(li, doc) is None))
+        try:
+            fetched = await api.get_items_metadata(token, wanted) if wanted else {}
+        except Exception:
+            fetched = {}
+
+        def _enrich(li: dict) -> None:
             eid = li.get("entity_id") or li.get("item_id")
             if not eid:
                 return
             item = issued_item(li, doc)
             if item is None:
-                try:
-                    item = await api.get_item(token, eid)
-                except Exception:
+                item = fetched.get(eid)
+                if item is None:
                     return
             if _needs_ident:
                 identifier_backfill(li, item)
@@ -2475,7 +2498,8 @@ def setup_routes(app):
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
                 li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
                     li, item, bool(meta.get("qty_is_weight")))
-        await _aio.gather(*(_enrich(li) for li in doc.get("line_items", [])))
+        for li in lines:
+            _enrich(li)
 
     async def _print_import_url(token: str, entity_id: str) -> str | None:
         """Import link for the printout footer. The API gives one only while the
@@ -2526,7 +2550,7 @@ def setup_routes(app):
     @app.get("/lists/{entity_id}/items/csv")
     async def list_items_export_csv(request: Request, entity_id: str):
         """Export a list's line items as CSV - delegates to shared handler."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_list)
 
     @app.post("/lists/{entity_id}/items/csv")
     async def list_items_import_csv(request: Request, entity_id: str):
@@ -4426,7 +4450,7 @@ def setup_routes(app):
                     "date": p.get("payment_date") or (p.get("recorded_at") or "")[:10],
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
-                    "reference": p.get("reference", ""),
+                    "reference": p.get("reference") or "",
                     "amount": to_float(p.get("amount", 0)),
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
@@ -4483,32 +4507,46 @@ def setup_routes(app):
         )
 
         # Filters
-        _methods_opts = [Option(t("doc.all_methods"), value=""), Option(t("doc.cash"), value="cash"),
-                         Option(t("btn.transfer"), value="transfer"), Option(t("doc.card"), value="card"),
-                         Option(t("doc.check"), value="check"), Option(t("doc.credit_note"), value="credit_note"),
-                         Option(t("doc.other"), value="other")]
+        methods = [("", t("doc.all_methods")), ("cash", t("doc.cash")),
+                   ("transfer", t("btn.transfer")), ("card", t("doc.card")),
+                   ("check", t("doc.check")), ("credit_note", t("doc.credit_note")),
+                   ("other", t("doc.other"))]
+        lang = get_lang(request)
         _tab_enc, _q_enc = quote_plus(tab), quote_plus(q)
         _method_enc, _contact_enc = quote_plus(method_filter), quote_plus(contact_filter)
-        # The search, contact and method boxes navigate by URL; the chosen dates travel with them.
+        # Keep the chosen date arguments when a text or method filter changes.
         _dates_qs = urlencode({k: v for k in _DATE_KEYS if (v := request.query_params.get(k, ""))})
         _dates_enc = f"&{_dates_qs}" if _dates_qs else ""
-        filter_bar = Div(
-            Input(type="search", name="q", value=q, placeholder=t("documents.search_doc_ref"),
-                  cls="form-input form-input--sm", style="max-width:200px;",
-                  onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q=",
-                                f"&method={_method_enc}&contact={_contact_enc}{_dates_enc}")),
-            Input(type="text", name="contact", value=contact_filter, placeholder=t("documents.contact_placeholder"),
-                  cls="form-input form-input--sm", style="max-width:200px;",
-                  onchange=call("celerpGoWith", THIS,
-                                f"/payments?tab={_tab_enc}&q={_q_enc}&method={_method_enc}{_dates_enc}&contact=")),
-            Select(*_methods_opts, name="method",
-                   cls="form-input form-input--sm", style="max-width:150px;",
-                   onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q={_q_enc}&method=",
-                                 f"&contact={_contact_enc}{_dates_enc}")),
-            _date_range_select("/payments", date_from, date_to, preset,
-                               extra_params=f"&tab={_tab_enc}{extra_params}", lang=get_lang(request)),
-            cls="filter-bar",
-            style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;",
+        filters = filter_panel(
+            "/payments",
+            filter_field(
+                t("documents.search_doc_ref"),
+                Input(type="search", name="q", value=q, placeholder=t("documents.search_doc_ref"),
+                      cls="form-input",
+                      onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q=",
+                                    f"&method={_method_enc}&contact={_contact_enc}{_dates_enc}")),
+                field_id="payments-search", wide=True,
+            ),
+            filter_field(
+                t("label.contact"),
+                Input(type="text", name="contact", value=contact_filter,
+                      placeholder=t("documents.contact_placeholder"), cls="form-input",
+                      onchange=call("celerpGoWith", THIS,
+                                    f"/payments?tab={_tab_enc}&q={_q_enc}&method={_method_enc}{_dates_enc}&contact=")),
+                field_id="payments-contact",
+            ),
+            select_field(
+                "method", t("label.method"), methods, method_filter,
+                on_change=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q={_q_enc}&method=",
+                               f"&contact={_contact_enc}{_dates_enc}"),
+            ),
+            *period_fields(date_from, date_to, preset, lang=lang),
+            hidden={"tab": tab}, reset_href=f"/payments?tab={_tab_enc}",
+            show_apply=preset == "custom", lang=lang, panel_id="payments-filters",
+        )
+        # An implicit Enter submission must skip the hidden custom dates.
+        filters.attrs["onsubmit"] = (
+            "this.querySelectorAll('.period-custom[hidden] input').forEach(e=>e.disabled=true)"
         )
 
         # Table
@@ -4535,14 +4573,16 @@ def setup_routes(app):
             cls="data-table sticky-head", id="payments-table",
         ), cls="table-scroll-wrap")
 
-        lang = get_lang(request)
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("documents.payments"), None)]),
-            page_header(t("documents.payments")),
-            tabs,
-            summary_bar,
-            filter_bar,
-            payment_table,
+            Div(
+                list_page_header(t("documents.payments")),
+                tabs,
+                summary_bar,
+                filters,
+                payment_table,
+                cls="list-page",
+            ),
             title=page_title("documents.payments"),
             nav_active="payments",
             lang=lang,
@@ -7212,14 +7252,23 @@ def _line_action_rows(line_items: list, available, unit, none_left: str, unit_ma
     return rows
 
 
+def _receive_remaining(line: dict) -> float:
+    return max(0.0, float(line.get("quantity") or 0) - float(line.get("quantity_received") or 0))
+
+
 def _receive_rows(line_items: list, unit_map: dict) -> list:
     """Receive Goods rows: a line still awaiting goods offers what it awaits, in its purchase unit."""
     return _line_action_rows(
         line_items,
-        lambda li: max(0.0, float(li.get("quantity") or 0) - float(li.get("quantity_received") or 0)),
+        _receive_remaining,
         lambda li: li.get("purchase_unit") or li.get("unit") or "",
         t("documents.already_received"),
         unit_map,
+        note=lambda li, has_some: " · ".join((
+            f'{t("doc.ordered")}: {float(li.get("quantity") or 0):g}',
+            t("documents.received_total", amount=f'{float(li.get("quantity_received") or 0):g}'),
+            t("documents.remaining_amount", amount=f'{_receive_remaining(li):g}'),
+        )) if has_some else "",
     )
 
 
@@ -8076,7 +8125,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("btn.close_memo"), cls="btn btn--secondary",
                         title=t("documents.tip_close_memo")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input(),
                     Button(t("btn.confirm_close_memo"), type="submit", cls="btn btn--secondary", style="margin-top:0.5rem;"),
@@ -8192,7 +8241,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         and not doc.get("finalized")
         and not (_inv_ref and not _inv_ref.upper().startswith("PF"))
     )
-    if not is_list and (status == "draft" or _sent_but_unissued):
+    _received_po = (doc_type == "purchase_order" and not doc.get("finalized")
+                    and status in _GOODS_STATUSES)
+    if not is_list and (status == "draft" or _sent_but_unissued or _received_po):
         _finalize_labels = {
             "invoice": t("documents.finalize_label_invoice"),
             "purchase_order": t("documents.finalize_label_purchase_order"),
@@ -8218,7 +8269,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         if _can_finalize and not suppress_doc_actions:
             action_btns_left.append(
                 Button(finalize_label,
-                       onclick=as_js(persist_then_post(f"/docs/{entity_id}/action/finalize")),
+                       **_on_lines(f"/docs/{entity_id}/action/finalize"),
                        title=finalize_tip, cls="btn btn--primary")
             )
     if status not in ("void", "draft", "closed") and _can_finalize and not suppress_doc_actions:
@@ -8227,7 +8278,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("btn.void"), cls="btn btn--danger",
                         title=t("documents.tip_void")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.void_reason_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.void_reason_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input() if not is_list else "",
                     Button(t("btn.confirm_void"), type="submit", cls="btn btn--danger", style="margin-top:0.5rem;"),
@@ -8250,7 +8301,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("doc.revert_to_draft"), cls="btn btn--secondary",
                         title=t("documents.tip_revert")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input() if not is_list else "",
                     Button(t("btn.confirm_revert"), type="submit", cls="btn btn--secondary", style="margin-top:0.5rem;"),
@@ -8295,6 +8346,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     _list_sent = bool(list_fact(doc, "sent_at"))
     _can_send = (
         not suppress_doc_actions
+        and _can_edit
         and ((not is_list and doc_type not in NO_SEND_DOC_TYPES) or _list_sendable)
     )
     # Share is independent of Send's status gates (a paid invoice is a receipt): it is
@@ -8580,14 +8632,12 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             Span(t("doc.price_list"), cls="meta-label"),
             _pl_select,
             cls="price-list-bar",
-            style="display:flex;align-items:center;gap:0.5rem;justify-content:flex-end;max-width:250px;margin-left:auto;margin-bottom:0.5rem;padding-right:8px;",
         )
     else:
         _pl_bar = Div(
             Span(t("doc.price_list"), cls="meta-label"),
             Span(_current_pl or EMPTY, cls="meta-value"),
             cls="price-list-bar",
-            style="display:flex;align-items:center;gap:0.5rem;justify-content:flex-end;max-width:250px;margin-left:auto;margin-bottom:0.5rem;padding-right:8px;",
         ) if _current_pl else ""
 
     # --- Line items section ---
@@ -9134,41 +9184,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         # AI dropzone — only on draft bills/expenses when celerp-ai is loaded
         from celerp.modules.slots import get as _get_slots_ai
         _ai_loaded = any(c.get("key") == "ai" for c in _get_slots_ai("nav"))
-        _ai_dropzone: list = []
-        if doc_type in ("bill", "expense") and _ai_loaded:
-            _ai_dropzone = [
-                Div(
-                    Div(icon("sparkles"), cls="ai-dropzone__icon"),
-                    Div(t("documents.ai_dropzone_text"), cls="ai-dropzone__text"),
-                    Div(t("doc.powered_by_celerp_ai_operator"), cls="ai-dropzone__sub"),
-                    cls="ai-dropzone",
-                    id=f"ai-dropzone-{entity_id}",
-                    title=t("documents.ai_dropzone_tip"),
-                ),
-                Script("""
-(function() {
-  var CFG = JSON.parse(document.currentScript.dataset.cfg);
-  var EID = CFG.eid;
-  var dz = document.getElementById('ai-dropzone-' + EID);
-  if (!dz) return;
-  function handleFile(file) {
-    var fd = new FormData(); fd.append('file', file);
-    dz.classList.add('ai-dropzone--over');
-    celerpFetch('/docs/' + EID + '/files', {method:'POST',body:fd})
-      .then(function(r) { dz.classList.remove('ai-dropzone--over'); })
-      .catch(function() { dz.classList.remove('ai-dropzone--over'); });
-  }
-  dz.addEventListener('click', function() {
-    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.pdf,image/*';
-    inp.onchange = function() { if (inp.files.length) handleFile(inp.files[0]); };
-    inp.click();
-  });
-  dz.addEventListener('dragover', function(e) { e.preventDefault(); dz.classList.add('ai-dropzone--over'); });
-  dz.addEventListener('dragleave', function() { dz.classList.remove('ai-dropzone--over'); });
-  dz.addEventListener('drop', function(e) { e.preventDefault(); if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); });
-})();
-""", data_cfg=js_value({'eid': entity_id})),
-            ]
+        _ai_dropzone = ([file_upload_zone(entity_id, f"/docs/{entity_id}/files", ai=True)]
+                        if doc_type in ("bill", "expense") and _ai_loaded else [])
 
         # Scan-bar wording follows what a scan actually does for this (type, state): a finalized
         # audit's manifest is locked, so scanning checks items OFF the list (it never adds); a draft
@@ -9194,6 +9211,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             # tax as a whole, celerpAddLine gives the line the other lines' taxes instead
             # (_celerpApplyDefaultTaxes), which a removal on the page can change live.
             Template(_li_empty_row(None), id="line-row-tpl"),
+            Template(icon("check"), id="doc-status-check"),
+            Template(icon("x"), id="doc-status-x"),
             Div(
                 Span(icon("camera"), cls="scan-bar-icon"),
                 Input(type="text", id="scan-bar-input", placeholder=_scan_placeholder,
@@ -9201,7 +9220,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # Scans accumulate as a comma list (Enter appends a comma, never a request) and the
                 # whole run submits with this one button, on lists and documents alike.
                 Button(_scan_btn, type="button", id="scan-bar-add", cls="btn btn--primary btn--sm"),
-                Span("", id="scan-bar-status", cls="scan-bar-status"),
+                Span("", id="scan-bar-status", cls="scan-bar-status", role="status"),
                 cls="scan-bar",
             ),
             Div(
@@ -9250,7 +9269,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # other building list, so it keeps the "Add item" affordance alongside scan-to-add.
                 Button(t("btn._add_item"), type="button", cls="btn btn--secondary",
                        onclick="celerpAddLine()") if not pol["counting"] else None,
-                Span("", id="save-status", cls="save-status"),
+                Span("", id="save-status", cls="save-status", role="status"),
                 cls="line-actions gap-sm",
             ),
             Script("""
@@ -9377,12 +9396,29 @@ async function _celerpPickerError(resp) {
     try { const body = await resp.json(); if (body && body.error) return body.error; } catch (e) {}
     return _L.lookup_error;
 }
+/* Clone only the server-rendered SVG. A scan result is always plain text. */
+function _celerpShowStatus(target, name, text, label) {
+    const template = document.getElementById('doc-status-' + name);
+    const svg = template.content.firstElementChild.cloneNode(true);
+    svg.setAttribute('data-status-icon', name);
+    if (label) {
+        svg.removeAttribute('aria-hidden');
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', label);
+    }
+    target.replaceChildren(svg);
+    if (text) {
+        const message = document.createElement('span');
+        message.textContent = text;
+        target.append(' ', message);
+    }
+}
 /* The one way the page shows that a save or lookup stored nothing (stale, failed, refused, lines
    unsaved): on its save status and in a toast, so it reaches the user wherever it started, a dialog
    over the page included. */
 function _celerpSaveRefused(text) {
     const statusEl = document.getElementById('save-status');
-    if (statusEl) { statusEl.textContent = '\u2717 ' + text; statusEl.style.color = 'red'; celerpTryAgain(statusEl); }
+    if (statusEl) { _celerpShowStatus(statusEl, 'x', text); statusEl.style.color = 'red'; celerpTryAgain(statusEl); }
     if (window.celerpToast) celerpToast(text, 'error');
 }
 /* ── Barcode scan bar ── */
@@ -9464,21 +9500,21 @@ function _celerpSaveRefused(text) {
                         if (refreshed) {
                             // Rows are current again and Add re-enables in finally: the operator can
                             // carry on, so let the notice clear on its own.
-                            scanStatus.textContent = '✗ ' + _L.scan_run_committed;
+                            _celerpShowStatus(scanStatus, 'x', _L.scan_run_committed);
                             _clearStatusSoon();
                         } else {
                             // Refresh failed: Add stays locked (keepAddLocked) so no submission runs
                             // against stale rows. Leave the reload instruction on screen - clearing it
                             // would hide the only guidance while the field is unusable.
                             keepAddLocked = true;
-                            scanStatus.textContent = '✗ ' + _L.scan_reload_needed;
+                            _celerpShowStatus(scanStatus, 'x', _L.scan_reload_needed);
                             celerpTryAgain(scanStatus);
                         }
                         return;
                     }
                     // Any other rejection (a closed, void, or locked record) committed nothing, so keep the field AND the
                     // key for a plain retry.
-                    scanStatus.textContent = '✗ ' + (typeof detail === 'string' ? detail : _L.scan_error);
+                    _celerpShowStatus(scanStatus, 'x', (typeof detail === 'string' ? detail : _L.scan_error));
                     celerpTryAgain(scanStatus);
                     scanStatus.className = 'scan-bar-status scan-bar-status--err';
                     _clearStatusSoon();
@@ -9488,7 +9524,7 @@ function _celerpSaveRefused(text) {
             } catch (err) {
                 // The request never completed: the run may or may not have committed. Keep the field and
                 // the run_key so a retry reuses it and the backend refuses to add the same lines twice.
-                scanStatus.textContent = '✗ ' + _L.scan_error;
+                _celerpShowStatus(scanStatus, 'x', _L.scan_error);
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
                 _clearStatusSoon();
                 return;
@@ -9500,11 +9536,11 @@ function _celerpSaveRefused(text) {
             const failed = data.failed || [];
             if (failed.length) {
                 scanInput.value = failed.map(f => f.code).join(', ');
-                scanStatus.textContent = '✗ ' + failed.map(f => f.label).join('; ');
+                _celerpShowStatus(scanStatus, 'x', failed.map(f => f.label).join('; '));
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
             } else {
                 scanInput.value = '';
-                scanStatus.textContent = '✓ ' + ((data.added || []).join('; ') || _L.scan_added);
+                _celerpShowStatus(scanStatus, 'check', ((data.added || []).join('; ') || _L.scan_added));
                 scanStatus.className = 'scan-bar-status scan-bar-status--ok';
             }
             // Best-effort: refresh the visible lines. A failure here never resurrects the pruned codes -
@@ -9532,7 +9568,7 @@ function _celerpSaveRefused(text) {
                     }
                     return await performScan();
                 }).catch(() => {
-                    scanStatus.textContent = '✗ ' + _L.save_failed;
+                    _celerpShowStatus(scanStatus, 'x', _L.save_failed);
                     celerpTryAgain(scanStatus);
                     scanStatus.className = 'scan-bar-status scan-bar-status--err';
                     return false;
@@ -10684,7 +10720,7 @@ async function _celerpRefreshHeldBadges() {
             statusEl.style.color = 'var(--c-amber-dark)';
             return true;
         }
-        statusEl.textContent = '✓';
+        _celerpShowStatus(statusEl, 'check', '', _L.saved);
         statusEl.style.color = '';
         setTimeout(() => { statusEl.textContent = ''; }, 1500);
         return true;
@@ -11264,7 +11300,7 @@ async function celerpCsvImport(input, entityId) {
                 "docId": entity_id or '',
                 "isDraft": str('true' if is_draft else 'false'),
                 "canEditLines": bool(can_edit_lines),
-                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
+                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'saved': t('msg.saved'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
                 "statusBadge": {k: {'label': t(v[0]), 'cls': v[1]} for k, v in _STATUS_BADGE.items()},
             })),
             cls="lines-section",
@@ -11288,9 +11324,12 @@ async function celerpCsvImport(input, entityId) {
         # They do NOT use fulfill-lines; the toolbar posts to /receive instead.
         _inbound_receivable = (
             _is_vendor_doc
-            and doc_type in ("bill", "consignment_in")
             and status in RECEIVABLE_STATUSES[doc_type]
             and bool(line_items)
+            and (doc_type != "purchase_order" or (
+                role_has_permission(settings or {}, role, "fulfill_documents")
+                and any(_receive_remaining(line) > 1e-9 for line in line_items)
+            ))
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
         # Reservable surface (manual reservation): an invoice/memo in a reservable status, OR a
@@ -11761,7 +11800,8 @@ async function celerpCsvImport(input, entityId) {
     # Lists show the friendly, type-aware lifecycle label (Sent / In transit / Counting / Converted /
     # Adjusted / ...), matching the page title, not the raw spine enum. Status is lifecycle-driven,
     # so it is read-only here for lists.
-    _status_field = P(_list_status_label(doc), cls="meta-value") if is_list else _cell("status", status)
+    _status_field = P(_list_status_label(doc), cls="meta-value") if is_list else (
+        doc_status_badge(doc_type, status) if doc_type == "purchase_order" else _cell("status", status))
     _contact_rows.append(Div(Div(t("doc.status"), cls="form-label"), _status_field, *_slot_badges, cls="form-group"))
     # A converted quotation points at the document it became.
     _converted_to = list_fact(doc, "converted_to") if is_list else None
@@ -11781,6 +11821,10 @@ async function celerpCsvImport(input, entityId) {
         if not is_list and doc_type not in TEMPLATE_DOC_TYPES and outstanding_value is not None:
             _outstanding_hint = P(t("doc.memo_outstanding_hint"), cls="form-hint") if doc_type == "memo" else ""
             _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(outstanding_value or 0, currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
+
+    source_ref = doc.get("source_po_ref") or doc.get("source_proforma_ref")
+    if source_ref == ref or (is_draft and doc.get("revert_count")):
+        source_ref = None
 
     _is_sub_template = doc_type in ("subscription_invoice", "subscription_po")
 
@@ -11821,6 +11865,8 @@ async function celerpCsvImport(input, entityId) {
                 Div(format_value(ref, "text"), title=t("doc.ref_draft_tooltip"),
                     cls="editable-cell editable-cell--locked") if is_draft
                 else _cell("ref_id", ref),
+                Div(t("documents.converted_from", ref=source_ref), cls="meta-value meta-value--muted")
+                if source_ref else None,
                 cls="meta-cell"),
             # Sales documents carry the customer's reference; purchasing ones the vendor's own.
             Div(Div(t("label.reference") + ":" if doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
@@ -11983,12 +12029,13 @@ async function celerpCsvImport(input, entityId) {
             _doc_files_section("list" if is_list else "doc", entity_id, _enrich_doc_files(doc)),
             cls="doc-internal",
         ),
-        # --- GL Impact section (accounting permission only) ---
+        # --- GL Impact section (accounting permission only; a subscription template never posts,
+        # what it bills is on the documents it issues) ---
         (Div(id=_gl_impact_dom_id(entity_id),
              hx_get=f"{_base}/gl-impact",
              hx_trigger="load",
              hx_swap="outerHTML")
-         if role_has_permission(settings or {}, role, "view_financial_reports") else ""),
+         if role_has_permission(settings or {}, role, "view_financial_reports") and doc_type not in TEMPLATE_DOC_TYPES else ""),
         # --- History / Activity section ---
         Div(id=f"doc-history-{entity_id.replace(':', '-').replace('/', '-')}",
             hx_get=f"{_base}/history?page=1",
@@ -12123,6 +12170,10 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
     "not_restocked": _DocCard("documents.not_restocked", "orange", (("not_restocked", "1"),), "not_restocked_count"),
     "not_stocked": _DocCard("documents.not_stocked_goods", "orange", (("not_stocked", "1"),), "not_stocked_count"),
     "sent": _DocCard("doc.sent", "blue", (("status", "sent"),)),
+    "partially_received": _DocCard("enum.doc_status.partially_received", "yellow", (("status", "partially_received"),)),
+    "received": _DocCard("enum.doc_status.received", "green-dark", (("status", "received"),)),
+    "partial_returned": _DocCard("enum.doc_status.partial_returned", "yellow", (("status", "partial_returned"),)),
+    "returned": _DocCard("enum.doc_status.returned", "gray", (("status", "returned"),)),
     "open": _DocCard("connectors.open", "blue", (("status_in", "awaiting_payment,final,partial,sent"),)),
     "converted": _DocCard("status.converted", "green", (("status", "converted"),)),
     "void": _DocCard("enum.doc_status.void", "gray", (("status", "void"),)),
@@ -12140,7 +12191,7 @@ _DOC_CARDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "debit_note": (("draft", "all_issued", "void"), None),
     "memo": (("draft", "all_issued", "overdue", "converted", "void"), None),
     "consignment_in": (("draft", "all_issued", "overdue", "converted", "void"), None),
-    "purchase_order": (("draft", "sent", "void"), None),
+    "purchase_order": (("draft", "sent", "partially_received", "received", "partial_returned", "returned", "void"), None),
     "production_order": (("all", "draft", "open", "void"), None),
     "typed": (("all", "draft", "awaiting_payment", "paid", "overdue", "void"), "status"),
 }

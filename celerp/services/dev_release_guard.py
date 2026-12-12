@@ -41,7 +41,7 @@ log = logging.getLogger(__name__)
 # change rebuilds its projections once. Independent of the app version: a release
 # that changes no handler leaves it alone and its upgrade skips the rebuild.
 # tests/test_projection_semantics_pinned.py fails when handlers change without a bump.
-PROJECTION_SEMANTICS = 4
+PROJECTION_SEMANTICS = 5
 PROJECTION_SEMANTICS_KEY = "projection_semantics"
 
 

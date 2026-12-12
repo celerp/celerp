@@ -410,6 +410,14 @@ def _kept_share(share) -> float:
     return to_float(share)
 
 
+def _weight_follows_quantity(before: dict, current: dict) -> None:
+    """A lot sold by weight (its weight unit is its sell unit) holds its weight as its quantity:
+    when an event moves the quantity of a lot that existed before it, the weight moves with it."""
+    if (before and "quantity" in current and current["quantity"] != before.get("quantity")
+            and current.get("sell_by") and current.get("weight_unit") == current.get("sell_by")):
+        current["weight"] = current["quantity"]
+
+
 def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> None:
     """Move a lot to new_qty with its cost following the units (perpetual costing).
 
@@ -812,4 +820,5 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         current["preview_image_id"] = hero["id"] if hero else None
     else:
         raise ValueError(f"Unsupported item event: {event_type}")
+    _weight_follows_quantity(state, current)
     return current

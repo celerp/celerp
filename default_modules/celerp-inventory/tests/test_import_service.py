@@ -555,8 +555,8 @@ async def test_weight_unit_canonicalized(session):
     build = await build_import_records(
         session, company_id,
         [
-            {"name": "A", "sell_by": "carat", "quantity": "1", "weight": "100", "weight_unit": "Gram"},
-            {"name": "B", "sell_by": "carat", "quantity": "1", "weight": "100"},
+            {"name": "A", "sell_by": "piece", "quantity": "1", "weight": "100", "weight_unit": "Gram"},
+            {"name": "B", "sell_by": "piece", "quantity": "1", "weight": "100"},
         ],
         upsert=False,
     )

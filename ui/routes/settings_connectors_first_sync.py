@@ -394,7 +394,7 @@ def setup_first_sync_routes(app) -> None:
                          (t("connectors.review_first_sync", lang), None)]),
             page_header(t("connectors.preview_title", lang, service=service),
                         A(t("connectors.back_to_connectors", lang), href=f"/settings/connectors/{platform}",
-                          cls="btn btn--secondary btn--sm")),
+                              cls="btn btn--secondary btn--sm")),
             P(t("connectors.preview_intro", lang, service=service), cls="settings-hint"),
             Div(sc._entity_direction_rows(platform, config.entity_directions, lang, detail=True),
                 cls="settings-card"),

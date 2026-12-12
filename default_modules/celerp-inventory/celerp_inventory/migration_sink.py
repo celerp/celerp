@@ -39,6 +39,7 @@ from celerp.services.migration_core_sink import (
 )
 from celerp.services.money import money_total, to_float, to_stored_float, to_decimal
 from celerp.services.provisioning import ensure_default_location
+from celerp.services.units import build_unit_map, get_company_units, is_weight_unit
 from celerp_inventory import services
 from celerp_inventory.services import BatchImportRequest, ImportRecord
 
@@ -100,7 +101,8 @@ async def _import_items(context: SinkContext, items: Sequence[CIFItem]) -> list[
     products = {i.source_external_id: _entity_id(context, i) for i in items if not i.product_external_id}
     products.update(await mapped_targets(context, ITEM, [i.product_external_id for i in items
                                                          if i.product_external_id not in products]))
-    prepared = [_item_record(context, item, by_name, default, products) for item in items]
+    unit_map = build_unit_map(await get_company_units(context.session, context.company_id))
+    prepared = [_item_record(context, item, by_name, default, products, unit_map) for item in items]
 
     async def write(ready: list[ImportRecord]):
         outcome, _batch_id = await services.write_import_batch(
@@ -113,7 +115,8 @@ async def _import_items(context: SinkContext, items: Sequence[CIFItem]) -> list[
 
 
 def _item_record(
-    context: SinkContext, item: CIFItem, by_name: dict[str, str], default: str | None, products: dict[str, str]
+    context: SinkContext, item: CIFItem, by_name: dict[str, str], default: str | None, products: dict[str, str],
+    unit_map: dict[str, dict],
 ) -> ImportRecord | dict:
     label = catalog_refusal("migration.label.item", ref=item.name)
     if item.product_external_id and item.product_external_id not in products:
@@ -125,6 +128,9 @@ def _item_record(
     else:
         location_id = default
     sell_by = item.weight_unit if item.sell_by == "weight" else (item.sell_by or item.unit or "piece")
+    # Sold by weight, the weight is the quantity: the item arrives empty and its stock
+    # positions bring both, so the source's weight is not recorded beside them.
+    by_weight = is_weight_unit(sell_by, unit_map)
     data = {
         "sku": item.sku,
         "name": item.name,
@@ -132,8 +138,8 @@ def _item_record(
         "quantity": 0,
         "status": item.status,
         "sell_by": sell_by,
-        "weight": float(item.weight) if item.weight is not None else None,
-        "weight_unit": item.weight_unit,
+        "weight": float(item.weight) if item.weight is not None and not by_weight else None,
+        "weight_unit": None if by_weight else item.weight_unit,
         "category": item.category,
         "barcode": item.barcode,
         "batch_no": item.batch_no,

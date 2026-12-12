@@ -115,7 +115,7 @@ def test_a_save_answered_after_a_line_is_added_keeps_the_new_line_in_the_totals(
     last_price.fill("100")
     with page.expect_response(lambda r: r.url.endswith("/lines") and r.request.method == "POST"):
         held[0].continue_()
-    page.wait_for_function("() => document.getElementById('save-status').textContent === '\u2713'", timeout=5000)
+    page.wait_for_function("() => document.querySelector('#save-status svg[data-status-icon=\"check\"]') !== null", timeout=5000)
     disc = page.locator("#doc-header-discount").text_content().replace(",", "")
     assert "20" in disc, f"the late save's stored discount replaced the new line's: {disc}"
 

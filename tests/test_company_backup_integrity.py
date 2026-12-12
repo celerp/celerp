@@ -179,6 +179,37 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
     assert state["attributes"] == {"country_of_origin": "Sri Lanka"}
 
 
+async def test_a_backup_built_before_weight_followed_quantity_restores(real_engine, real_client, tmp_path,
+                                                                       monkeypatch):
+    """A lot sold by the carat and weighed in carats, counted down from 10 to 7 by a Celerp whose
+    rules (projection semantics 4) left its weight at 10, restores with its weight rebuilt to
+    its quantity, as an upgrade rebuilds it."""
+    from celerp_inventory import projections
+
+    _r_env(tmp_path, monkeypatch)
+    _, cid, tok = await _r_source(real_engine)
+    with monkeypatch.context() as old_rules:
+        old_rules.setattr(projections, "_weight_follows_quantity", lambda before, current: None)
+        async with real_engine.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO ledger (company_id, entity_id, entity_type, event_type, data, actor_id, location_id, "
+                "source, idempotency_key) SELECT company_id, entity_id, entity_type, 'item.quantity.adjusted', "
+                "CAST(:d AS json), actor_id, location_id, source, 'k-counted' FROM ledger WHERE company_id = :c"),
+                {"d": json.dumps({"new_qty": 7}), "c": cid})
+            await conn.execute(text("UPDATE ledger SET data = CAST(:d AS json) WHERE company_id = :c "
+                                    "AND event_type = 'item.created'"),
+                               {"d": json.dumps({"name": "Ruby", "quantity": 10, "sell_by": "carat", "weight": 10,
+                                                 "weight_unit": "carat"}), "c": cid})
+        await settle(real_engine, cid)
+        data = await download(real_client, tok)
+    (built,) = await _r_rows(real_engine, "projections", cid)
+    assert (built["state"]["quantity"], built["state"]["weight"]) == (7, 10)
+    body = _r_created(await restore(real_client, tok, _rules_of(data, 4), mode="new_company"))
+    (restored,) = await _r_rows(real_engine, "projections", uuid.UUID(body["company_id"]))
+    state = restored["state"]
+    assert (state["quantity"], state["weight"], state["weight_unit"], state["sell_by"]) == (7, 7, "carat", "carat")
+
+
 RELEASED = sorted((Path(__file__).parent / "fixtures" / "released_backups").glob("*/*.zip"))
 
 
