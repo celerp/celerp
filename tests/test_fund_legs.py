@@ -54,7 +54,8 @@ async def test_receivable_split_by_gross_line_contribution(client, session, auth
 
 
 async def test_mixed_invoice_tax_follows_taxable_line_fund(client, session, auth):
-    """An exempt restricted donation and a taxable ticket: all the tax is the ticket's fund's."""
+    """An exempt restricted donation and a taxable ticket: all the tax is the ticket's fund's, and
+    a credit note of both lines takes the tax back off that fund."""
     f = await _setup(client, auth)
     gift, ticket = await _item(client, auth, "Donation"), await _item(client, auth, "Gala ticket")
     doc = await _issued(client, auth, "invoice", [
@@ -63,6 +64,17 @@ async def test_mixed_invoice_tax_follows_taxable_line_fund(client, session, auth
     entries = (await _finalize_entry(session, auth, doc))["entries"]
     assert _by_fund(entries, "tax_output") == {f["U1"]: -8.0}
     assert _by_fund(entries, "receivable") == {f["R"]: 200.0, f["U1"]: 88.0}
+
+    from test_income_accounts import _line_ids
+
+    line_ids = await _line_ids(client, auth, doc)
+    note = await _issued(client, auth, "credit_note", [
+        _line(gift, "Donation", 100, source_line_id=line_ids[0]),
+        _line(ticket, "Gala ticket", 40, source_line_id=line_ids[1], taxes=_vat(10, 4))],
+        subtotal=140, tax=4, total=144, original_doc_id=doc)
+    entries = (await _finalize_entry(session, auth, note))["entries"]
+    assert _by_fund(entries, "tax_output") == {f["U1"]: 4.0}
+    assert _by_fund(entries, "receivable") == {f["R"]: -100.0, f["U1"]: -44.0}
 
 
 async def test_expense_bill_fund_from_lines_unfunded_unrestricted(client, session, auth):
