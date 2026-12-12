@@ -309,25 +309,36 @@ async def test_stock_added_to_a_lot_keeps_its_weight_held_in_another_unit(client
     assert _measures(await _state(session, auth, lot)) == (10, 2, "gram")
 
 
-async def test_the_event_writer_refuses_a_sell_unit_change_without_its_quantity(client, auth, session):
-    """Any writer, not only the item routes: an event that moves an item onto another weight
-    sell unit without its quantity in that unit is refused by the event writer itself, and
-    the item keeps its measures. A weight a writer passes that contradicts the quantity is
-    not refused there: it is replaced by the sealed one."""
+async def test_the_event_writer_judges_a_sell_unit_change_without_its_quantity(client, auth, session):
+    """Any writer, not only the item routes: an event that moves an item onto another sell
+    unit without its quantity in that unit, where keeping the numbers would misstate them (10
+    carat storing 2 gram moved to gram), is refused by the event writer itself, and the item
+    keeps its measures. A move between two weight units alone otherwise is a unit correction
+    that keeps them. A weight a writer passes that contradicts the quantity is not refused
+    there: it is replaced by the sealed one."""
     from fastapi import HTTPException
 
     from celerp.events.engine import emit_event
 
-    item = await _create(client, auth, "SEAL-UNIT", 10)
-    before = _measures(await _state(session, auth, item))
+    def to_gram(entity_id):
+        return emit_event(session, company_id=auth["company_id"], entity_id=entity_id, entity_type="item",
+                          event_type="item.updated", data={"fields_changed": {"sell_by": {"old": "carat", "new": "gram"}}},
+                          actor_id=None, location_id=None, source="test", idempotency_key=f"t:{uuid.uuid4()}")
+
+    legacy = await _legacy(client, auth, session, "SEAL-UNIT-G")
     with pytest.raises(HTTPException) as refused:
-        await emit_event(session, company_id=auth["company_id"], entity_id=item, entity_type="item",
-                         event_type="item.updated", data={"fields_changed": {"sell_by": {"old": "carat", "new": "gram"}}},
-                         actor_id=None, location_id=None, source="test", idempotency_key=f"t:{uuid.uuid4()}")
+        await to_gram(legacy)
     await session.rollback()
     assert refused.value.status_code == 422
     assert refused.value.detail["message_key"] == "inventory.err_sell_unit_needs_quantity", refused.value.detail
-    assert _measures(await _state(session, auth, item)) == before
+    assert _measures(await _state(session, auth, legacy)) == (10, 2, "gram")
+
+    corrected = await _create(client, auth, "SEAL-UNIT-C", 10)
+    await to_gram(corrected)
+    await session.commit()
+    assert _measures(await _state(session, auth, corrected)) == (10, 10, "gram")
+
+    item = await _create(client, auth, "SEAL-UNIT", 10)
 
     assert await _emit(session, auth, item, "item.updated", {"fields_changed": {"weight": {"old": 10, "new": 3}}})
     assert _measures(await _state(session, auth, item)) == (10, 10, "carat")

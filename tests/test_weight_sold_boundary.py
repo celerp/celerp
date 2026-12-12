@@ -69,16 +69,16 @@ async def test_a_created_item_takes_its_sell_unit_whatever_it_inherits(client, a
 async def test_an_edit_that_changes_the_sell_unit_stores_it_as_the_weight_unit(client, auth, session):
     from fastapi import HTTPException
 
-    item = await _create(client, auth, "WB-SB", 200, sell_by="gram")
+    item = await _create(client, auth, "WB-SB", 200, sell_by="piece")
     with pytest.raises(HTTPException) as refused:
         await _emit(session, auth, item, "item.updated",
-                    {"fields_changed": {"sell_by": {"old": "gram", "new": "carat"}}})
+                    {"fields_changed": {"sell_by": {"old": "piece", "new": "carat"}}})
     await session.rollback()
     assert refused.value.status_code == 422
     assert refused.value.detail["message_key"] == "inventory.err_sell_unit_needs_quantity"
-    assert await _shown(session, auth, item) == ("gram", 200, 200, "gram")
+    assert (await _shown(session, auth, item))[:2] == ("piece", 200)
     await _emit(session, auth, item, "item.updated", {"fields_changed": {
-        "sell_by": {"old": "gram", "new": "carat"}, "quantity": {"old": 200, "new": 1000}}})
+        "sell_by": {"old": "piece", "new": "carat"}, "quantity": {"old": 200, "new": 1000}}})
     assert await _shown(session, auth, item) == ("carat", 1000, 1000, "carat")
     await _emit(session, auth, item, "item.patched", {"weight_unit": "gram", "weight": 3})
     assert await _shown(session, auth, item) == ("carat", 1000, 1000, "carat")
@@ -146,13 +146,38 @@ async def test_a_piece_item_weighed_in_the_new_unit_sells_its_weight(client, aut
     assert await _shown(session, auth, item) == ("carat", 2.5, 2.5, "carat")
 
 
-async def test_a_weight_item_moved_to_another_weight_unit_needs_its_quantity(client, auth, session):
-    """10 carat is 2 gram: never stored as 10 gram."""
-    item = await _create(client, auth, "WB-CG", 10, sell_by="carat")
+async def test_a_weight_item_moved_to_another_weight_unit_alone_keeps_its_numbers(client, auth, session):
+    """Changing between weight sell units alone is a unit correction, not a conversion: the
+    quantity, weight, cost and prices stay as they are. A quantity given with it stands."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": "WB-CG", "name": "WB-CG", "quantity": 10, "sell_by": "carat", "category": "colored_stone",
+        "status": "available", "cost_total": 75, "retail_price": 40, "wholesale_price": 30})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    money = {k: (await _state(session, auth, item)).get(k) for k in ("cost_total", "cost_price", "retail_price", "wholesale_price")}
+    r = await _patch_sell_by(client, auth, item, "gram")
+    assert r.status_code == 200, r.text
+    assert await _shown(session, auth, item) == ("gram", 10, 10, "gram")
+    assert {k: (await _state(session, auth, item)).get(k) for k in money} == money
+    assert (money["cost_total"], money["retail_price"], money["wholesale_price"]) == (75, 40, 30)
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "sell_by": {"new": "carat"}, "quantity": {"new": 50}}})
+    assert r.status_code == 200, r.text
+    assert await _shown(session, auth, item) == ("carat", 50, 50, "carat")
+
+
+async def test_a_weight_unit_correction_on_an_item_holding_another_weight_needs_its_quantity(client, auth, session):
+    """10 carat storing 2 gram moved to gram alone would lose one of the two figures (10 gram
+    or 2 gram): the quantity in gram comes with the change."""
+    item = await _create(client, auth, "WB-CGW", 10, sell_by="carat")
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], item))
+    row.state = {**row.state, "weight": 2, "weight_unit": "gram"}
+    await session.commit()
     r = await _patch_sell_by(client, auth, item, "gram")
     assert r.status_code == 422, r.text
-    assert "WB-CG" in r.json()["detail"]["message"]
-    assert await _shown(session, auth, item) == ("carat", 10, 10, "carat")
+    assert r.json()["detail"]["message_key"] == "inventory.err_sell_unit_needs_quantity"
+    assert await _shown(session, auth, item) == ("carat", 10, 2, "gram")
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
         "sell_by": {"new": "gram"}, "quantity": {"new": 2}}})
     assert r.status_code == 200, r.text
@@ -160,11 +185,11 @@ async def test_a_weight_item_moved_to_another_weight_unit_needs_its_quantity(cli
 
 
 async def test_patch_refuses_a_sell_unit_change_with_no_quantity(client, auth, session):
-    item = await _create(client, auth, "WB-SBQ", 200, sell_by="gram")
+    item = await _create(client, auth, "WB-SBQ", 200, sell_by="piece")
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
         "sell_by": {"new": "carat"}, "quantity": {"new": None}}})
     assert r.status_code == 422, r.text
-    assert await _shown(session, auth, item) == ("gram", 200, 200, "gram")
+    assert (await _shown(session, auth, item))[:2] == ("piece", 200)
 
 
 async def _preview(client, auth, rows, upsert):
@@ -198,9 +223,11 @@ _ORACLE_UNITS = ("piece", "carat", "gram", "liter")
 
 
 def _needs_quantity(old: str, new: str, given: bool) -> bool:
-    """Reference: a sell unit change that involves a weight unit carries a weight across
-    units unless the quantity in the new unit comes with it."""
-    return not given and bool({old, new} & {"carat", "gram"})
+    """Reference: a sell unit change between a weight unit and any other unit carries a
+    measure across kinds unless the quantity in the new unit comes with it; one between two
+    weight units is a unit correction that keeps the numbers."""
+    weights = {"carat", "gram"}
+    return not given and (old in weights) != (new in weights)
 
 
 @pytest.mark.parametrize("door", ["api", "engine"])
@@ -260,11 +287,40 @@ async def test_a_weight_item_moved_to_pieces_needs_its_count(client, auth, sessi
     assert await _shown(session, auth, item) == ("piece", 1, 10, "carat")
 
 
-async def test_import_refuses_a_row_moving_the_sell_unit_without_its_quantity(client, auth, session):
+async def test_import_judges_a_row_moving_the_sell_unit_without_its_quantity(client, auth, session):
+    """The CSV door decides as every door (units.sell_unit_needs_quantity): a row moving a
+    piece item onto a weight unit alone is refused asking for its quantity; one moving a
+    carat item to gram alone is a unit correction and previews clean."""
+    piece = await _create(client, auth, "WB-IMP", 3, sell_by="piece")
+    errors = await _preview(client, auth, [{"sku": "WB-IMP", "name": "WB-IMP", "sell_by": "carat"}], upsert=True)
+    assert [(e["row"], e["field"], e.get("message_key")) for e in errors] == [
+        (1, "quantity", "inventory.err_sell_unit_needs_quantity")], errors
+    assert (await _shown(session, auth, piece))[:2] == ("piece", 3)
     item = await _create(client, auth, "WB-IMQ", 10)
-    errors = await _preview(client, auth, [{"sku": "WB-IMQ", "name": "WB-IMQ", "sell_by": "gram"}], upsert=True)
-    assert [(e["row"], e["field"], e["code"]) for e in errors] == [(1, "sell_by", "sell_by_change_needs_quantity")], errors
+    assert await _preview(client, auth, [{"sku": "WB-IMQ", "name": "WB-IMQ", "sell_by": "gram"}], upsert=True) == []
     errors = await _preview(client, auth, [{"sku": "WB-IMQ", "name": "WB-IMQ", "sell_by": "gram",
                                             "weight": "10", "weight_unit": "carat"}], upsert=True)
     assert errors and all(e["row"] == 1 for e in errors), errors
     assert await _shown(session, auth, item) == ("carat", 10, 10, "carat")
+
+
+async def test_a_batch_import_judges_a_sell_unit_change_as_every_door(client, auth, session):
+    """The import batch door (units.sell_unit_needs_quantity): a record moving a carat item to
+    gram alone keeps its numbers; one moving a piece item onto carat alone is refused and the
+    item is left as it was."""
+    def record(entity_id, data, key):
+        return {"entity_id": entity_id, "event_type": "item.created", "data": data, "source": "csv",
+                "idempotency_key": key}
+
+    carat, piece = f"item:wb-bc-{uuid.uuid4().hex[:8]}", f"item:wb-bp-{uuid.uuid4().hex[:8]}"
+    r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [
+        record(carat, {"sku": carat, "name": "WB-BC", "sell_by": "carat", "quantity": 10}, carat),
+        record(piece, {"sku": piece, "name": "WB-BP", "sell_by": "piece", "quantity": 3}, piece)]})
+    assert r.status_code == 200 and r.json()["created"] == 2, r.text
+    r = await client.post("/items/import/batch", headers=auth["headers"], json={"upsert": True, "records": [
+        record(carat, {"sku": carat, "sell_by": "gram"}, carat),
+        record(piece, {"sku": piece, "sell_by": "carat"}, piece)]})
+    assert r.status_code == 200, r.text
+    assert r.json()["updated"] == 1 and len(r.json()["errors"]) == 1, r.text
+    assert await _shown(session, auth, carat) == ("gram", 10, 10, "gram")
+    assert (await _shown(session, auth, piece))[:2] == ("piece", 3)
