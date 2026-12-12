@@ -134,7 +134,11 @@ async def _move_lines(session, company_id, state: dict, amounts: Cells, currency
 
 
 async def _post(session, company_id, user_id, doc_id: str, state: dict, family: str, amounts: Cells,
-                day: str | None, idem: str = "", binding: str | None = None) -> str:
+                day: str, idem: str = "", binding: str | None = None) -> str:
+    """Post a move of cash-basis tax dated ``day``, the day of the event that moved it, so the tax
+    lands in that day's return period. A move with no day would fall in none: refused."""
+    if not day:
+        raise ValueError(f"a cash-basis move of {doc_id} needs the day of the event that moves it")
     from celerp.services.auto_je import (_doc_auto_jes, _doc_je_prefix, _emit_auto_posted_je, _recognition_root,
                                         company_currency)
     currency = await company_currency(session, company_id)
@@ -190,7 +194,7 @@ def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
     return _signed(booked_shares([Booked(abs(left), due)], [min(owed, due)], currency)[0], left)
 
 
-async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None:
+async def settle(session, company_id, user_id, doc_ids, day: str) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
     each fund, for each code, is what the credit notes crediting it left of the issue pending tax (_left)
     times the share still outstanding of what they left due (none once its cut-off posted), dated

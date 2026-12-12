@@ -2103,7 +2103,7 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
     await settle_cash_basis(session, company_id, user_id, [doc_id], payment_date)
 
 
-async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], day: str | None) -> None:
+async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], day: str) -> None:
     """Move the cash-basis tax of documents an allocation changed to where it is due
     (cash_basis.settle), on the allocation's day."""
     from celerp.services import cash_basis
@@ -2418,8 +2418,9 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     automatic entries existed) reverses on its document's origin account and
     ``bank_account_code``.
 
-    refund_date: ISO date for the reversal JE (defaults to today if None). Used when
-        void is actually a refund - the date affects bank ledger position.
+    refund_date: ISO date for the reversal JE and the cash-basis tax it moves (today in the
+        company's timezone if None, entry_day). Used when void is actually a refund - the date
+        affects bank ledger position.
     base_currency: company base currency for JE conversion.
     doc_rate, settlement_rate: the same two rates the payment posted at, so the counter
         entry is the mirror of it line for line, exchange difference included. Reversing
@@ -2441,6 +2442,7 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         memo = f"Auto JE for {doc_id} payment refund (index {payment_index})"
     op = trigger.removeprefix("doc.")
     key = await unminted_payment_key(session, company_id, doc_id, op, key)
+    day = await entry_day(session, company_id, refund_date)
     entries = await payment_return_entries(
         session, company_id, doc_id=doc_id, payment_index=payment_index, doc_type=doc_type,
         bank_account_code=bank_account_code, amount=amount, already_given_back=already_given_back,
@@ -2454,15 +2456,15 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         idem_create=je_idempotency_key(doc_id, f"{op}:{key}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"{op}:{key}", "p"),
         memo=memo,
-        ts=refund_date,
+        ts=day,
         currency=base_currency.upper(),
         entries=entries,
         metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index},
     )
-    await settle_cash_basis(session, company_id, user_id, [doc_id], refund_date)
+    await settle_cash_basis(session, company_id, user_id, [doc_id], day)
 
 
-async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for credit note application: AR-to-AR transfer.
 
     The invoice's receivable is credited on the account the invoice recognized it on,
@@ -2483,7 +2485,7 @@ async def create_for_cn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for a supplier credit note applied to a bill: AP-to-AP transfer, the
     bill's payable debited and the note's credited, each on the account it sits on."""
     await _create_for_note_application(
@@ -2493,7 +2495,7 @@ async def create_for_dn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str | None, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
+async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
     """One credit note applied to one document: the document's control balance cleared
     against the note's, on the accounts each recognized it on. A receivable is credited
     on the document's side, a payable debited. With funds in use it settles only what both

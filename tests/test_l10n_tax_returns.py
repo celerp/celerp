@@ -380,6 +380,94 @@ async def test_return_places_cash_basis_input_tax_by_the_rate_goods_sent_back_ca
     assert sorted((row["line_index"], row["tax"]) for row in box["lines"] if row["doc_id"] == bill["id"]) == [(0, 210.0)]
 
 
+async def _declared(client, session, auth, box: str, role: str) -> tuple[list[float], float]:
+    """The tax the returns of last quarter and this one list in ``box``, and the tax the books
+    hold due on ``role`` (output tax as a credit, input tax as a debit), so a move of cash-basis
+    tax the returns miss shows as a gap between the two."""
+    from tax_money_support import roles
+
+    listed = [_box(await _prepare(client, auth, "303", period("zzES", n)), box)[1] for n in (-1, 0)]
+    held = (await roles(session, auth)).get(role, 0)
+    return listed, round(-held if role == "tax_output" else held, 2)
+
+
+async def test_return_takes_back_cash_basis_tax_of_a_payment_voided_later(client, session, zz_modules):
+    """A cash-basis invoice of 1000 at 21%, half paid last quarter: that quarter's return lists 105.
+    The payment voided this quarter puts the 105 back pending on the void's day, so this quarter's
+    return takes it back and the two together list nothing, as the books hold nothing due."""
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], 605.0, date=day(-1, 20)))
+    assert await _declared(client, session, auth, "03", "tax_output") == ([105.0, 0.0], 105.0)
+    ok(await post(client, auth, f"/docs/{inv['id']}/void-payment", {"payment_index": 0}))
+    assert await _declared(client, session, auth, "03", "tax_output") == ([105.0, -105.0], 0.0)
+
+
+async def test_return_follows_cash_basis_input_tax_of_goods_sent_back_after_payment_and_the_return_undone(
+        client, session, zz_modules):
+    """A cash-basis bill of 1000 at 21% paid in full last quarter lists 210 there. Half the goods
+    sent back this quarter take 105 off the input tax due on the day they go back, so this quarter
+    lists -105; the supplier credit the return raised voided puts the goods back, and the 105 with
+    them on that day, so this quarter lists nothing. Each step, the returns list what the books hold."""
+    from test_receipt_accounting import _receive, _return as _send_back
+
+    auth, _ = await _es(client, session)
+    buy = (await _reduced(client, auth, "purchase", False))["IVA soportado caja"]["id"]
+    sku = f"CB-{uuid.uuid4().hex[:6]}"
+    bill = await _issued(client, auth, "bill", [{**line(100.0, buy, quantity=10), "sku": sku, "name": sku}], day(-1, 0))
+    ok(await _receive(client, auth, bill["id"], {"po_line_index": 0, "sku": sku, "name": sku, "quantity_received": 10}))
+    ok(await pay(client, auth, bill["id"], 1210.0, date=day(-1, 5)))
+    back = ok(await _send_back(client, auth, bill["id"], (await get(client, auth, bill["id"]))["received_item_ids"][0], 5))
+    assert await _declared(client, session, auth, "28", "tax_input") == ([210.0, -105.0], 105.0)
+    ok(await post(client, auth, f"/docs/{back['supplier_credit_doc_id']}/void", {}))
+    assert await _declared(client, session, auth, "28", "tax_input") == ([210.0, 0.0], 210.0)
+
+
+async def test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due(client, session, zz_modules):
+    """A cash-basis invoice of 1000 at 21% credited by half and the rest paid, both last quarter.
+    The credit note voided this quarter leaves the invoice half owed, so half its tax stays due and
+    the rest goes back pending on the void's day: the returns together list the 105 the books hold."""
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
+    note = await _issued(client, auth, "credit_note", [line(500.0, c["caja"])], day(-1, 6), original_doc_id=inv["id"])
+    ok(await pay(client, auth, inv["id"], 605.0, date=day(-1, 20)))
+    before = await _declared(client, session, auth, "03", "tax_output")
+    assert sum(before[0]) == before[1]
+    ok(await post(client, auth, f"/docs/{note['id']}/void", {}))
+    listed, held = await _declared(client, session, auth, "03", "tax_output")
+    assert (round(sum(listed), 2), held) == (105.0, 105.0)
+
+
+async def test_return_takes_back_cash_basis_tax_of_a_credit_application_voided_later(client, session, zz_modules):
+    """A cash-basis invoice of 1000 at 21% and 1000 at 10%, half paid and its 10% line credited last
+    quarter, the credit's application voided this quarter with no date given: the 10% tax the credit
+    had settled goes back to half due and the 21% back to half, on the void's day, so the returns
+    together list what the books hold due, before the void and after it."""
+    auth, c = await _es(client, session)
+    red = (await _reduced(client, auth, "sales", False))["IVA reducido caja"]["id"]
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], 1155.0, date=day(-1, 10)))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 11))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": 1100.0, "idempotency_key": uuid.uuid4().hex, "date": day(-1, 12)}))
+    listed, held = await _declared(client, session, auth, "03", "tax_output")
+    assert (round(sum(listed), 2), listed[1]) == (held, 0.0)
+    ok(await post(client, auth, f"/docs/{inv['id']}/void-payment", {"payment_index": 1}))
+    after, now_held = await _declared(client, session, auth, "03", "tax_output")
+    assert round(sum(after), 2) == now_held != held and after[1] != 0.0
+
+
+async def test_a_cash_basis_move_with_no_day_is_refused(client, session, zz_modules):
+    """Every move of cash-basis tax is dated, so the tax it moves lands in a return period: the
+    posting primitive refuses one with no day before anything is written."""
+    from celerp.services import cash_basis
+
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(0, 1))
+    with pytest.raises(ValueError, match="day"):
+        await cash_basis._post(session, auth["company_id"], None, inv["id"], {}, cash_basis.MOVE, {}, None)
+
+
 async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     auth, c = await _ph(client, session)
     await _issued(client, auth, "invoice", [line(100.0, c["vat"]), line(30.0, c["exempt"])], day())
