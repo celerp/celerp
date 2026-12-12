@@ -32204,7 +32204,6 @@
     "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[refund_failure]": 0.941,
     "tests/test_stripe_balance_carried.py::test_a_carried_move_without_a_fee_neither_posts_nor_lists": 1.044,
     "tests/test_stripe_balance_carried.py::test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount": 0.954,
-    "tests/test_browser/test_first_run.py::test_a_new_test_waits_for_a_restart_the_api_has_not_reached_yet": 14.560640367912129,
     "tests/test_stripe_balance_carried.py::test_a_fee_report_after_the_balance_sync_posted_the_fee_posts_nothing": 0.871,
     "tests/test_stripe_balance_carried.py::test_a_charge_fee_the_books_cannot_take_is_told_and_then_listed_never_posted[None]": 0.738,
     "tests/test_stripe_balance_carried.py::test_a_charge_fee_the_books_cannot_take_is_told_and_then_listed_never_posted[inbound]": 0.754,
