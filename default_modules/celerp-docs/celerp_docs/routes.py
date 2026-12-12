@@ -3441,7 +3441,8 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
             # An imported credit note settled what its file says, never what its invoice
             # happens to owe today.
             await _settle_moved_cost(session, company_id, _user_id, entity_id, _initial_doc_state,
-                                     f"cn-{entry.id}", "doc.finalized")
+                                     f"cn-{entry.id}", "doc.finalized", await auto_je.entry_day(
+                                         session, company_id, _initial_doc_state.get("issue_date")))
     elif doc_type == "debit_note":
         await auto_je.create_for_debit_note_finalized(session, company_id=company_id, user_id=_user_id,
                                                       doc_id=entity_id, doc=_initial_doc_state,
@@ -3583,6 +3584,7 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
     # posts on is where its tax returns carry the decrease.
     if reversed_on := await correction_day(session, company_id, row.state.get("issue_date")):
         event_data["reversed_on"] = reversed_on
+    voided_on = reversed_on or await auto_je.entry_day(session, company_id, row.state.get("issue_date"))
     reopened, _ = await _return_to_source_memo(session, company_id=company_id, uid=user.id, owner=row)
     await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     entry = await emit_event(
@@ -3590,7 +3592,8 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
         data=event_data, actor_id=user.id, location_id=None, source="api",
         idempotency_key=key, metadata_={"request": digest, "result": {"reopened_memos": reopened}},
     )
-    await _settle_moved_cost(session, company_id, user.id, entity_id, row.state, f"void-{entry.id}", "doc.voided")
+    await _settle_moved_cost(session, company_id, user.id, entity_id, row.state, f"void-{entry.id}", "doc.voided",
+                             voided_on)
     if commit:
         await session.commit()
     return {"event_id": entry.id, "reopened_memos": reopened}
@@ -3612,7 +3615,8 @@ async def _refuse_synced(session: AsyncSession, company_id, entity_id: str) -> N
     if sender is not None:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_peer_synced", company=sender))
 
-async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: dict, tag: str, trigger: str) -> None:
+async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: dict, tag: str, trigger: str,
+                             day: str) -> None:
     """Once an invoice stops standing (void, back to draft), settle any cost it still
     carries through cost moves (auto_je.reconcile_doc_cogs): goods another invoice
     shipped from its set-aside stay costed to that invoice, and goods it took the cost
@@ -3622,7 +3626,8 @@ async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: d
     its invoice holds (auto_je.credited_quantities), so the invoice is settled instead.
     A credit note can stop standing only while the invoice still holds the goods it gave
     up: goods that left stock since cannot be set aside again. What the invoice is owed
-    follows the credit note too (_credit_note_owed)."""
+    follows the credit note too (_credit_note_owed), on ``day``: the day the operation's own
+    entries carry, which its door decides."""
     from celerp.services import auto_je
 
     state = state or {}
@@ -3639,7 +3644,7 @@ async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: d
             number = state.get("doc_number") or state.get("ref_id") or doc_id
             raise HTTPException(status_code=409, detail=(
                 t("documents.err_credit_note_cannot_undone_goods_released", number=number)))
-        await _credit_note_owed(session, company_id, user_id, cn_id, cn_state, invoice, tag, trigger)
+        await _credit_note_owed(session, company_id, user_id, cn_id, cn_state, invoice, tag, trigger, day)
     if state.get("doc_type") != "invoice":
         return
     try:
@@ -3650,7 +3655,7 @@ async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: d
 
 
 async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: dict, invoice: Projection,
-                            tag: str, trigger: str) -> None:
+                            tag: str, trigger: str, day: str) -> None:
     """Only an issued credit note reduces what its invoice is owed: issued (or restored
     from void to an issued status) it settles what the invoice still owes, up to what the
     credit note is worth, and that amount is ``credited`` on both: owed by neither, so a
@@ -3660,7 +3665,8 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
     Each effect is a doc.updated on the invoice naming the credit note, and the last one
     says whether the reduction stands, so a retried or repeated step changes nothing more.
     An older credit note reduced the balance when it was made; that reduction stands
-    until it is undone."""
+    until it is undone. The cash-basis tax it moves is dated ``day``, the day the credit
+    note's own entries carry for this step, so both land in the same return period."""
     from celerp.models.ledger import LedgerEntry
 
     if trigger == "doc.unvoided" and cn_state.get("pre_void_status") in (None, "draft"):
@@ -3700,8 +3706,7 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
                       "credit_amount": to_stored_float(amount)})
     await session.refresh(invoice)
     from celerp.services import auto_je
-    await auto_je.settle_cash_basis(session, company_id, user_id, [invoice.entity_id, cn_id], await auto_je.entry_day(
-        session, company_id, cn_now.get("issue_date") if taking else None))
+    await auto_je.settle_cash_basis(session, company_id, user_id, [invoice.entity_id, cn_id], day)
 
 
 def credit_note_currency(invoice_state: dict, base_currency: str, currency, rate) -> dict:
@@ -4468,7 +4473,7 @@ async def revert_doc_to_draft(entity_id: str, payload: DocRevertBody, company_id
         idempotency_key=key, metadata_={"request": digest},
     )
     await _settle_moved_cost(session, company_id, user.id, entity_id, state, f"revert-{entry.id}",
-                             "doc.reverted_to_draft")
+                             "doc.reverted_to_draft", await auto_je.entry_day(session, company_id, event_data.get("ts")))
     await session.commit()
     return {"event_id": entry.id}
 
@@ -4610,7 +4615,8 @@ async def unvoid_doc(entity_id: str, payload: DocUnvoidBody, company_id: str = D
     await restore.commit()
     if state.get("doc_type") == "credit_note":
         await _settle_moved_cost(session, company_id, user.id, entity_id, state, f"unvoid-{entry.id}",
-                                 "doc.unvoided")
+                                 "doc.unvoided", await correction_day(session, company_id, state.get("issue_date"))
+                                 or await auto_je.entry_day(session, company_id, state.get("issue_date")))
     if state.get("doc_type") == "invoice":
         # Cost corrections made while the invoice was void apply once it stands again.
         try:
@@ -5433,6 +5439,8 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
         from celerp.services.je_keys import je_void_data as _je_void  # noqa: PLC0415
         _cnapply_row = None
         _cnapply_id = None
+        # Without an entry of its own the application moves its tax on the void's day.
+        _moved_on = await auto_je.entry_day(session, company_id, payload.refund_date)
         if _app_idx is not None:
             _cand = f"je:auto:{_inv_id}:{_note_kind}apply:{_cn_id}:{_app_idx}"
             _row_c = await session.get(Projection, {"company_id": company_id, "entity_id": _cand})
@@ -5453,11 +5461,15 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
                 metadata_={"trigger": f"{_note_kind}.application.voided", "doc_id": _inv_id,
                            f"{_note_kind}_id": _cn_id},
             )
+            # Its entry comes off in place, or on the day a locked period sends it to
+            # (posting_dates.void_reversal): the tax it moved goes back on that same day.
+            _applied_on = _cnapply_row.state.get("ts")
+            _moved_on = (await correction_day(session, company_id, _applied_on)
+                         or await auto_je.entry_day(session, company_id, _applied_on))
         if _app_idx is not None:
             await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=user.id,
                                                         doc_id=_cn_id, payment_index=_app_idx)
-        await auto_je.settle_cash_basis(session, company_id, user.id, [_inv_id, _cn_id],
-                                       await auto_je.entry_day(session, company_id, payload.refund_date))
+        await auto_je.settle_cash_basis(session, company_id, user.id, [_inv_id, _cn_id], _moved_on)
 
     await session.commit()
     return {"event_id": entry.id}
@@ -8766,6 +8778,13 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
             "The return this vendor credit memo was raised for cannot be found, so voiding it cannot "
             "put the goods back. Void the goods with a stock adjustment instead."))
     data = returned.data or {}
+    # The return's entries come off in place, or on the day a locked period sends them to
+    # (posting_dates.void_reversal): the tax the return moved goes back on that same day.
+    goods = await session.get(Projection, {"company_id": company_id, "entity_id": await auto_je.current_entry(
+        session, company_id, f"je:auto:{doc_id}:rtn:{key}")})
+    sent_back_on = (goods.state or {}).get("ts") if goods is not None else None
+    undone_on = (await correction_day(session, company_id, sent_back_on)
+                 or await auto_je.entry_day(session, company_id, sent_back_on))
     await auto_je.void_supplier_return(session, company_id=company_id, user_id=user_id, doc_id=doc_id,
                                        return_key=key, note_id=note_id)
     items = [x for x in data.get("items") or [] if x.get("return_key") == key]
@@ -8792,7 +8811,7 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
         actor_id=user_id, location_id=None, source="api",
         idempotency_key=_step_key(key, "undo", note_id), metadata_={"source_doc": note_id},
     )
-    await auto_je.settle_cash_basis(session, company_id, user_id, [doc_id], await auto_je.entry_day(session, company_id))
+    await auto_je.settle_cash_basis(session, company_id, user_id, [doc_id], undone_on)
 
 
 class ShipmentFromDocsBody(BaseModel):
