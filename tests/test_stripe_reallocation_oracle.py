@@ -6,7 +6,9 @@ the $1,000 pi_split goes $600 to in_a and $300 to in_b (A), then $300 to in_b al
 then all of it to the customer's balance (none), then A again. The same holds for a payment
 Stripe applies whole to in_a (one share) and moves wholly onto the balance and back, and for a
 change the relay learns from an event for an invoice it never adopted (in_b, after A was
-delivered through in_a alone). The deliveries replayed are the relay's own, written by its serializer
+delivered through in_a alone), and for a payment imported on its own, while it paid no invoice
+(a delivery naming no invoice and carrying no allocation), that Stripe then applies to in_a, to
+both invoices, and takes off both. The deliveries replayed are the relay's own, written by its serializer
 (tests/fixtures/stripe_reallocated_payment.json, checked byte for byte against the relay by
 its tests/test_stripe_app_contract.py). After every step:
 
@@ -20,6 +22,9 @@ O5  any order the relay can hand the deliveries over in, with duplicates, a stal
 O6  rebuilding the ledger gives back exactly the stored records and trial balance;
 O7  a dispute Stripe opens while the payment holds no invoice reads that allocation: it is
     held with the payment kept unmatched, never recorded on an invoice the payment left.
+O8  a payment imported on its own and applied to invoices afterwards is refunded, disputed
+    and released on the invoices holding it, and its first delivery sent again changes nothing
+    it received.
 The relay sends a payment's deliveries one at a time, the next only once the last is
 acknowledged (its tests/test_instance_events.py), so a delivery written under an earlier
 allocation never lands after a later one; a delivery still waiting carries the newest.
@@ -54,7 +59,7 @@ def _delivery(co, stage: str) -> dict:
 
 def _shares(stage: str) -> dict[str, float]:
     payload = next(s["delivery"] for s in _STAGES if s["stage"] == stage)
-    return {s["invoice"]: s["amount_minor"] / 100 for s in payload["shares"]}
+    return {s["invoice"]: s["amount_minor"] / 100 for s in payload.get("shares", ())}
 
 
 async def _deliver(co, stage: str) -> None:
@@ -186,7 +191,9 @@ async def test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored(stripe_c
     """O1 to O4 and O6 after every stage of each scenario: the split payment moved between the
     invoices and the balance, the whole payment moved onto the balance and back (in_a open for
     its $600 while the $600 is kept unmatched), and the change learnt through in_b, never
-    adopted (in_a alone keeps $600 and in_b returns to open)."""
+    adopted (in_a alone keeps $600 and in_b returns to open), and the payment imported on its
+    own (kept unmatched whole, then on in_a, on both, and unmatched whole again: one payment of
+    $1,000 throughout)."""
     co = stripe_company
     await _two_open_invoices(co)
     for stage in SCENARIOS[scenario]:
@@ -214,6 +221,36 @@ async def test_a_dispute_while_the_payment_holds_no_invoice_waits_with_the_kept_
     assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
     recorded = [i for i in TOTALS if _dispute_of(await doc_of(co, i))]
     assert len(recorded) == 1, recorded
+    await invariants(co, 1000.0)
+    await _rebuilds_as_stored(co)
+
+
+async def test_a_payment_imported_on_its_own_is_refunded_disputed_and_released_where_it_is_held(stripe_company):
+    """O8: pi_split is imported while it pays no invoice and kept unmatched whole; Stripe then
+    applies it to in_a and in_b. A refund Stripe's credit note puts on in_a is given back from
+    in_a's share, the dispute is recorded once on an invoice holding a share, the release marks
+    both shares, and the first delivery (no invoice, no allocation) sent again leaves the
+    payment the $1,000 received, on the same invoices."""
+    from celerp.services.payments import receive_dispute, receive_refund, receive_release
+    from test_split_payment_import import _dispute, _dispute_of, _refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ("on its own", "then on both"):
+        await _deliver(co, stage)
+        await _reconciled(co, stage)
+    on_its_own = {"entity_id": None}                # the relay names no invoice for this payment
+    assert await receive_refund({**_refund(co, "re_a", "in_a"), **on_its_own}) is True
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
+    assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 0
+    assert await receive_dispute({**_dispute(co, "funds_withdrawn"), **on_its_own}) is True
+    assert len([i for i in TOTALS if _dispute_of(await doc_of(co, i))]) == 1
+    released = {**_delivery(co, "then on both"), "released_at": "2026-03-07T10:00:00+00:00"}
+    assert await receive_release(released) is True
+    marks = {p.get("allocation"): p.get("stripe_released_at")
+             for i in TOTALS for p in (await doc_of(co, i))["payments"] if p.get("reference") == "pi_split"}
+    assert set(marks) == {"pi_split:in_a", "pi_split:in_b"} and all(marks.values()), marks
+    await _deliver(co, "on its own")
+    assert await _held(co) == {"in_a": 600.0, "in_b": 300.0}
     await invariants(co, 1000.0)
     await _rebuilds_as_stored(co)
 

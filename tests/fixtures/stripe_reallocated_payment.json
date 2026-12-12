@@ -234,5 +234,102 @@
         }
       ]
     }
+  },
+  {
+    "scenario": "adopted on its own",
+    "stage": "on its own",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": null,
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true
+    }
+  },
+  {
+    "scenario": "adopted on its own",
+    "stage": "then on in_a",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": null,
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "adopted on its own",
+    "stage": "then on both",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": null,
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": [
+        {
+          "invoice": "in_a",
+          "amount_minor": 60000
+        },
+        {
+          "invoice": "in_b",
+          "amount_minor": 30000
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "adopted on its own",
+    "stage": "then off both",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": null,
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": []
+    }
   }
 ]
