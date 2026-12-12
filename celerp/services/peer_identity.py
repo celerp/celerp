@@ -13,6 +13,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.models.company import Company
+from celerp.importers.results import kept_refusal
 from celerp.models.company_peer import CompanyPeerIdentity
 from celerp.models.projections import Projection
 from celerp.services.company_lock import locked_company
@@ -360,7 +361,9 @@ async def receive_product(session: AsyncSession, *, grant, source_entity_id: str
             dict(company.settings or {}), BatchImportRequest(records=[record]))
         result = outcome.records[0]
         if result.status not in ("created", "updated", "skipped"):
-            raise HTTPException(409, t("peer.err_product_update_was_not_accepted"))
+            # The item's own reason, such as a sell unit switched without its quantity.
+            raise HTTPException(409, kept_refusal(result.message, target_id) if result.message
+                                else t("peer.err_product_update_was_not_accepted"))
     await commit_peer_revision(
         session, grant=grant, claim=claim, entity_type="item",
         source_entity_id=source_entity_id, source_revision=source_revision)
