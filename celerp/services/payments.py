@@ -411,7 +411,7 @@ def _split_parts(shares, amount_minor: int) -> list[tuple[str, int]] | None:
     if (len(parts) != len(shares) or len({i for i, _ in parts}) != len(parts)
             or not all(isinstance(i, str) and i.startswith("in_") and len(i) <= 128 and _counted(a)
                        for i, a in parts)
-            or sum(a for _, a in parts) > amount_minor):
+            or money_total(a for _, a in parts) > amount_minor):
         return None
     return parts
 
@@ -548,8 +548,8 @@ async def _held_by_receipt(session, home: uuid.UUID | None, receipt: str, rows: 
     """What the provider payment *receipt* holds now: its postings on the documents of
     *home* and every unmatched payment of it, kept or recorded by a person (*rows*)."""
     recorded = {k for k, r in rows.items() if r.recorded_company is not None}
-    return (sum((await _posted_parts(session, home, receipt, recorded)).values())
-            + sum(r.amount_minor for r in rows.values()))
+    posted = await _posted_parts(session, home, receipt, recorded)
+    return int(money_total([*posted.values(), *(r.amount_minor for r in rows.values())]))
 
 
 async def conserve_receipt(session, home: uuid.UUID | None, receipt: str, amount_minor: int) -> None:
@@ -590,7 +590,7 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
     from sqlalchemy.dialects.postgresql import insert
     recorded = {k for k, r in rows.items() if r.recorded_company is not None}
     posted = {k: a for k, a in (await _posted_parts(session, home, receipt, recorded)).items() if k not in leaving}
-    left = amount_minor - sum(posted.values()) - sum(rows[k].amount_minor for k in recorded)
+    left = int(money_total([amount_minor, *(-a for a in posted.values()), *(-rows[k].amount_minor for k in recorded)]))
     if left < 0:
         raise ReceiptUnconserved(f"Online payment {receipt} holds {-left} more than the {amount_minor} received")
     allowed: set[str] = set()
@@ -1946,7 +1946,7 @@ async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
                 pieces.append((allocation, to_stripe_amount(room, kept.currency)))
             except ValueError:
                 return None
-            left -= room
+            left = money_total([left, -room])
     return pieces if left == 0 and pieces else None
 
 

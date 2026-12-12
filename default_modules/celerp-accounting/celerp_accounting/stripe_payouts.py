@@ -48,6 +48,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
+    from celerp.services.money import to_stored_float
     from celerp.services.payments import signed_stripe_amount, stripe_day
     from celerp.services.posting_dates import correction_day
     from celerp_accounting.models import BankAccount
@@ -102,7 +103,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                 out, to = (target, source) if key == reversed_key else (source, target)
                 when = await correction_day(session, cid, day.isoformat())
                 await post_transfer(session, cid, None, TransferCreate(
-                    from_bank_id=out.id, to_bank_id=to.id, amount=float(amount),
+                    from_bank_id=out.id, to_bank_id=to.id, amount=to_stored_float(amount),
                     date=date.fromisoformat(when) if when else day,
                     description=f"Stripe payout {po}", reference=po, idempotency_key=key), provider=True)
             await session.commit()
@@ -180,15 +181,14 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
 async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: str) -> int | None:
     """What the entries *entry_ids* put on the Stripe balance bank, in Stripe's minor units of
     *currency* (the bank's), or None when an entry's amount in it is unknown."""
-    from decimal import Decimal
-
+    from celerp.services.money import money_total
     from celerp.services.payments import to_stripe_amount
     from celerp_accounting.routes import _je_entries_for_account
 
     rows = await _je_entries_for_account(session, cid, bank, entry_ids=entry_ids) if entry_ids else []
     if any(r["amount"] is None for r in rows):
         return None
-    total = sum((Decimal(str(r["amount"])) for r in rows), Decimal(0))
+    total = money_total(r["amount"] for r in rows)
     if not total:
         return 0
     return to_stripe_amount(abs(total), currency) * (-1 if total < 0 else 1)
@@ -368,7 +368,6 @@ async def stripe_opening_balance(company_id: str) -> dict:
     the ``reason`` (relay_token.account_shared) while card payments for another company go
     to the account; with no opening balance date there is nothing to compare, so none."""
     from datetime import timedelta
-    from decimal import Decimal
 
     import httpx
 
@@ -380,7 +379,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
 
     from celerp.connectors.first_sync import import_start, settled_from
     from celerp.models.connector_config import ConnectorConfig
-    from celerp.services.money import round_money, to_decimal
+    from celerp.services.money import money_total, round_money, to_decimal
     from celerp.services.payments import stripe_amount
     from celerp_accounting.routes import _je_entries_for_account, _opening_je_id
 
@@ -423,9 +422,9 @@ async def stripe_opening_balance(company_id: str) -> dict:
                 opening_ids = (_opening_je_id(bank.id), f"je:opening-adj:{bank.id}:")
                 entries = [e for e in await _je_entries_for_account(session, cid, bank) if str(e["ts"])[:10] <= day]
                 known = all(e["amount"] is not None for e in entries)
-                books = sum((to_decimal(e["amount"]) for e in entries if known), Decimal(0))
-                carried = sum((to_decimal(e["amount"]) for e in entries
-                               if known and not str(e["je_id"]).startswith(opening_ids)), Decimal(0))
+                books = money_total(e["amount"] for e in entries if known)
+                carried = money_total(e["amount"] for e in entries
+                                      if known and not str(e["je_id"]).startswith(opening_ids))
                 row.update(bank_id=str(bank.id), bank_name=bank.bank_name,
                            opening=str(round_money(to_decimal(bank.opening_balance or 0), currency)),
                            books=str(round_money(books, currency)) if known else None,

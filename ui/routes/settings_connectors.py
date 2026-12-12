@@ -752,19 +752,18 @@ def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> F
     """One line per currency for the Stripe balance moves listed for a person to record and
     not yet marked reconciled: how many, and what they add to or take from the Stripe balance
     that the books do not show yet."""
+    from celerp.services.money import money_total
     from celerp.services.payments import signed_stripe_amount
 
-    totals: dict[str, list[int]] = {}
+    nets: dict[str, list[int]] = {}
     for e in open_entries:
         move = e.get("move")
         if move and e.get("signature"):
-            n_net = totals.setdefault(str(move["currency"]).upper(), [0, 0])
-            n_net[0] += 1
-            n_net[1] += int(move["net"])
-    return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=n, currency=currency,
-                     total=signed_stripe_amount(net, currency)),
+            nets.setdefault(str(move["currency"]).upper(), []).append(int(move["net"]))
+    return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=len(moves), currency=currency,
+                     total=signed_stripe_amount(int(money_total(moves)), currency)),
                    cls="text-muted")
-                 for currency, (n, net) in sorted(totals.items())], id=_STRIPE_TOTALS_ID, **attrs)
+                 for currency, moves in sorted(nets.items())], id=_STRIPE_TOTALS_ID, **attrs)
 
 
 def _connector_status_view(
@@ -996,14 +995,16 @@ def _opening_form(form) -> tuple[str, "Decimal", str] | None:
     checked; None when one is missing or not what the button sends. A date, when sent,
     must be a date; the date used is always the company's own."""
     from datetime import date
-    from decimal import Decimal, InvalidOperation
+
+    from celerp.services.money import money_number
 
     try:
         bank_id = str(uuid.UUID(str(form.get("bank_id", ""))))
-        amount = Decimal(str(form.get("amount", "")))
         if "date" in form:
             date.fromisoformat(str(form.get("date")))
-    except (ValueError, InvalidOperation):
+    except ValueError:
+        return None
+    if (amount := money_number(str(form.get("amount", "")))) is None:
         return None
     key = str(form.get("key", "")).strip()
     if not amount.is_finite() or not key:
@@ -2482,18 +2483,17 @@ def setup_routes(app):
         """HTMX: set the Stripe bank's opening balance to the figure the card showed. The
         figure and date come from a fresh Stripe read; a shown figure that no longer matches
         it is refused as stale. The answer names the figure before, with Undo."""
-        from decimal import Decimal
-
-        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening
+        from celerp.services.money import to_decimal
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening, typed_amount
 
         pressed, refused = await _opening_press(request)
         if refused is not None:
             return refused
         token, (bank_id, amount, key), row, day = pressed
-        if row.get("amount") is None or amount != Decimal(row["amount"]):
+        if row.get("amount") is None or amount != to_decimal(row["amount"]):
             return await _opening_answer(request, P(t("connectors.stripe_balance_moved"), cls="flash flash--warning"))
         try:
-            result = await set_bank_opening(token, bank_id, float(row["amount"]), day, key)
+            result = await set_bank_opening(token, bank_id, typed_amount(row["amount"]), day, key)
         except APIError as e:
             raise_if_signed_out(e)
             return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
@@ -2511,14 +2511,14 @@ def setup_routes(app):
         """HTMX: put the Stripe bank's opening balance back to the figure the answer to
         setting it named. The figure is the one that answer showed; setting a bank's opening
         balance needs the same permission either way."""
-        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening
+        from ui.api_client import APIError, raise_if_signed_out, set_bank_opening, typed_amount
 
         pressed, refused = await _opening_press(request)
         if refused is not None:
             return refused
         token, (bank_id, amount, key), row, day = pressed
         try:
-            await set_bank_opening(token, bank_id, float(amount), day, key)
+            await set_bank_opening(token, bank_id, typed_amount(amount), day, key)
         except APIError as e:
             raise_if_signed_out(e)
             return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))

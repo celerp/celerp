@@ -1420,12 +1420,13 @@ def _stripe_note_parts(note: dict, currency: str) -> tuple:
 
     if note.get("pre_payment_amount") is None:
         return None, Decimal(0), {}
-    refunds: dict = {}
+    parts: dict = {}
     for part in note.get("refunds") or []:
         refund = part.get("refund")
         refund_id = str((refund.get("id") if isinstance(refund, dict) else refund) or "")
-        refunds[refund_id] = refunds.get(refund_id, Decimal(0)) + _stripe_money(part.get("amount_refunded"), currency)
-    refunded = sum(refunds.values(), Decimal(0))
+        parts.setdefault(refund_id, []).append(_stripe_money(part.get("amount_refunded"), currency))
+    refunds = {refund_id: money_total(amounts) for refund_id, amounts in parts.items()}
+    refunded = money_total(refunds.values())
     balance = (_stripe_money(note.get("post_payment_amount") or 0, currency)
                - _stripe_money(note.get("out_of_band_amount") or 0, currency) - refunded)
     return _stripe_money(note["pre_payment_amount"], currency) + refunded, max(balance, Decimal(0)), refunds
@@ -1483,14 +1484,13 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
     charged. A line's service period is kept when it spans days. Listed when the lines do
     not come to the Stripe total."""
     from datetime import timedelta
-    from decimal import Decimal
 
     from celerp.services.money import round_money, to_stored_float
 
     page = invoice.get("lines") or {}
     if page.get("has_more") or not page.get("data"):
         raise StripeListed("connectors.stripe_lines_in_part")
-    lines, subtotal, tax = [], Decimal(0), Decimal(0)
+    lines, nets, taxed = [], [], []
     for li in page["data"]:
         qty = li.get("quantity") if li.get("quantity") is not None else 1
         if type(qty) is not int or qty <= 0:
@@ -1498,11 +1498,10 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
         taxes = [(sign * _stripe_money(x.get("amount"), currency), x.get("tax_behavior"))
                  for x in li.get("taxes") or []]
         net = (sign * _stripe_money(li.get("amount"), currency)
-               - sign * sum((_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or []),
-                            Decimal(0))
-               - sum((a for a, behavior in taxes if behavior == "inclusive"), Decimal(0)))
-        subtotal += net
-        tax += sum((a for a, _ in taxes), Decimal(0))
+               - sign * money_total(_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or [])
+               - money_total(a for a, behavior in taxes if behavior == "inclusive"))
+        nets.append(net)
+        taxed += [a for a, _ in taxes]
         line = {"name": li.get("description") or "", "description": li.get("description") or "",
                 "quantity": qty, "unit_price": to_stored_float(net / qty),
                 "line_total": to_stored_float(round_money(net, currency))}
@@ -1514,6 +1513,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
             line["service_start"] = start
             line["service_end"] = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
         lines.append(line)
+    subtotal, tax = money_total(nets), money_total(taxed)
     if subtotal + tax != sign * _stripe_money(invoice.get("total"), currency):
         raise StripeListed("connectors.stripe_total_mismatch")
     return lines, subtotal, tax
@@ -1883,13 +1883,12 @@ async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
 
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
-    from celerp.services.money import round_money, to_decimal
+    from celerp.services.money import round_money, to_decimal, to_stored_float
     from celerp_docs.routes import _payable_balance, apply_credit_note
 
     def stripe_applied(state: dict, side: str) -> Decimal:
-        return sum((to_decimal(p.get("amount") or 0) for p in state.get("payments") or []
-                    if p.get("status") != "voided" and str(p.get(side) or "").startswith("doc:stripe:")),
-                   Decimal(0))
+        return money_total(p.get("amount") or 0 for p in state.get("payments") or []
+                           if p.get("status") != "voided" and str(p.get(side) or "").startswith("doc:stripe:"))
 
     cid = uuid.UUID(str(company_id))
     entity_id = stripe_invoice_doc(invoice_id)
@@ -1921,10 +1920,10 @@ async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
                 if take <= 0:
                     continue
                 await apply_credit_note(
-                    session, cid, note.entity_id, entity_id, float(take), payment_date=inv.get("issue_date"),
+                    session, cid, note.entity_id, entity_id, to_stored_float(take), payment_date=inv.get("issue_date"),
                     actor_id=actor.id, source="stripe",
                     idempotency_key=f"stripe-balance:{note.entity_id}:{entity_id}:{applied - need}")
-                need -= take
+                need = money_total([need, -take])
                 if need <= 0:
                     break
             await session.commit()

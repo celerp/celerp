@@ -1088,7 +1088,7 @@ def _owner_preview(preview: dict) -> list:
         first, currency = preview["first_period"], preview["currency"]
 
         def money(value) -> str:
-            return fmt_money(float(value), currency) if value is not None else EMPTY
+            return fmt_money(value, currency) if value is not None else EMPTY
 
         shown = [P(sentence("subscriptions.takeover_preview", date=preview["stop_date"])),
                  P(sentence("subscriptions.takeover_first_period", start=first["start"], end=first["end"])),

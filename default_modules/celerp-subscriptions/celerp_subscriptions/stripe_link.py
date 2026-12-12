@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.money import to_float
 from celerp_subscriptions.billing import CELERP, MOVING, doc_state, ownership, periods_of, write_agreement
 from celerp_subscriptions.periods import BILLED, Schedule
 
@@ -110,7 +111,7 @@ def stripe_terms(sub: dict) -> dict:
 
 def priced(lines) -> list[list[float]]:
     """What each line charges (quantity, unit price), in one order: the lines' commercial terms."""
-    return sorted([float(li.get("quantity") or 0), float(li.get("unit_price") or 0)]
+    return sorted([float(li.get("quantity") or 0), to_float(li.get("unit_price") or 0)]
                   for li in lines or [] if isinstance(li, dict))
 
 

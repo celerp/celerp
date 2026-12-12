@@ -900,12 +900,15 @@ class StripeConnector(ConnectorBase):
 
     @needs_modules("celerp-docs")
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
+        from fastapi import HTTPException
+
+        from celerp.services.money import to_stored_float
         from celerp.services.payments import signed_stripe_amount
 
         def total(inv: dict) -> float | None:
             try:
-                return float(signed_stripe_amount(inv.get("total"), str(inv.get("currency") or "")))
-            except (TypeError, ValueError):
+                return to_stored_float(signed_stripe_amount(inv.get("total"), str(inv.get("currency") or "")))
+            except (TypeError, ValueError, HTTPException):
                 return None
 
         def created(inv: dict) -> datetime | None:

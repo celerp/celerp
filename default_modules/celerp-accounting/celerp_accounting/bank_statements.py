@@ -1894,7 +1894,7 @@ async def _stripe_opening(db: AsyncSession, company_id: uuid.UUID, bank_id: uuid
     if row is None or row.get("amount") is None:
         raise HTTPException(status_code=409, detail=answer.get("reason")
                             or catalog_refusal("acct.err_stripe_opening_unknown"))
-    return Decimal(row["amount"]), answer["date"]
+    return to_decimal(row["amount"]), answer["date"]
 
 
 async def _replaced_opening(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount) -> Decimal | None:

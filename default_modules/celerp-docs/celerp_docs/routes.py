@@ -3575,14 +3575,14 @@ async def refund_credit_awaited(session, company_id, invoice_id: str, state: dic
     awaits once more."""
     from celerp.models.ledger import LedgerEntry
 
-    awaited: dict[str, Decimal] = {}
+    awaited: dict[str, list[Decimal]] = {}
     for note in await _issued_credit_note_rows(session, company_id, invoice_id):
         left = to_decimal((note.state or {}).get("credited") or 0)
         for refund_id, amount in ((note.state or {}).get("settled_refunds") or {}).items():
             part = min(left, to_decimal(amount))
-            awaited[refund_id] = awaited.get(refund_id, Decimal(0)) + part
-            left -= part
-    if not any(awaited.values()):
+            awaited.setdefault(refund_id, []).append(part)
+            left = money_total([left, -part])
+    if not any(money_total(parts) for parts in awaited.values()):
         return Decimal(0)
     for event_type, data in (await session.execute(select(LedgerEntry.event_type, LedgerEntry.data).where(
             LedgerEntry.company_id == company_id, LedgerEntry.entity_id == invoice_id,
@@ -3590,9 +3590,10 @@ async def refund_credit_awaited(session, company_id, invoice_id: str, state: dic
         reached = str((data or {}).get("refund_id") or "")
         for refund_id in awaited:
             if reached == refund_id or reached.startswith(f"{refund_id}:"):
-                awaited[refund_id] += to_decimal(data["amount"]) * (-1 if event_type == "doc.payment.refunded" else 1)
+                awaited[refund_id].append(to_decimal(data["amount"]) * (-1 if event_type == "doc.payment.refunded" else 1))
     _paid, unsettled = _unsettled(state, state.get("amount_paid") or 0)
-    return max(Decimal(0), sum((max(Decimal(0), a) for a in awaited.values()), Decimal(0)) + min(Decimal(0), unsettled))
+    return max(Decimal(0), money_total([*(max(Decimal(0), money_total(parts)) for parts in awaited.values()),
+                                        min(Decimal(0), unsettled)]))
 
 
 async def credit_applications(session, company_id, invoices: dict[str, dict]) -> dict[str, list[tuple[dict, float]]]:
@@ -4609,7 +4610,8 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
     body["currency"] = doc_currency
     owed_d = outstanding_d = _payable_balance(doc_state)
     if body.get("method") == ONLINE_METHOD:
-        outstanding_d += round_money(await refund_credit_awaited(session, company_id, entity_id, doc_state), doc_currency)
+        outstanding_d = money_total([outstanding_d, round_money(
+            await refund_credit_awaited(session, company_id, entity_id, doc_state), doc_currency)])
     if outstanding_d <= 0:
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_invoice_paid"))
     amount_d = money_value(body["amount"], doc_currency, zero_ok=True)
