@@ -83,7 +83,8 @@ async def test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_b
 async def test_a_dispute_and_release_delivered_again_after_the_payment_moved_are_recorded_once(stripe_company):
     """The relay rewrites a dispute step and a release it still holds to the payment's new
     allocation, as it does a refund: each, recorded under the first allocation and delivered again
-    under the moved one (naming in_b), is recorded once, where it was first recorded."""
+    under the moved one (naming in_b), is recorded once, where it was first recorded; the release
+    also reaches the share the move put on in_b, once."""
     from celerp.services.payments import receive_dispute, receive_payment, receive_release
     from stripe_connector_support import ledger_count
     from test_split_payment_import import _journal
@@ -101,7 +102,9 @@ async def test_a_dispute_and_release_delivered_again_after_the_payment_moved_are
         assert await receive_release({**named, **release}) is True
     assert await ledger_count(co, "doc.payment.disputed") == 1
     assert [len(await _journal(co, f"doc:stripe:invoice:{i}", "dispute")) for i in ("in_a", "in_b")] == [1, 0]
-    assert await ledger_count(co, "doc.payment.stripe_released") == 1
+    # The release reaches each share of the moved allocation once, as when the move came before it.
+    assert [[bool(p.get("stripe_released_at")) for p in (await doc_of(co, i))["payments"] if p["status"] == "active"]
+            for i in ("in_a", "in_b")] == [[True], [True]]
     await invariants(co, 600.0)
 
 

@@ -396,7 +396,7 @@ async def record_stripe_release(session, company_id, row: Projection, *, referen
     of the online payment *reference* (a share of a split payment; the whole payment
     when None) is no longer linked to Stripe: Stripe was disconnected, so it is
     refunded or voided here from now on, for good. Each share is released on its own
-    entry, once. Only ``payments.receive_release`` and the payment intake call it;
+    entry, once (a share Stripe moves is a new entry, released again). Only ``payments.receive_release`` and the payment intake call it;
     the caller commits. The owner is told, once. False when the payment is not on the
     document; recording it again is a quiet True."""
     from celerp.events.engine import emit_event
@@ -412,7 +412,7 @@ async def record_stripe_release(session, company_id, row: Projection, *, referen
         event_type="doc.payment.stripe_released",
         data={"payment_index": payment["index"], "reference": reference, "released_at": released_at.isoformat()},
         actor_id=await _company_owner_id(session, company_id), location_id=None, source=STRIPE,
-        idempotency_key=f"stripe-release:{allocation}")
+        idempotency_key=f"stripe-release:{allocation}:{payment['index']}")
     if not getattr(entry, "was_deduped", False):
         ref = _doc_ref(row.state) or row.entity_id
         await notif_service.create(

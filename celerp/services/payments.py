@@ -693,7 +693,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_projections
     from celerp_docs.doc_service import stripe_invoice_doc
-    from celerp_docs.routes_payments import _doc_ref, record_stripe_detach, record_stripe_payment
+    from celerp_docs.routes_payments import _doc_ref, _online_payment, record_stripe_detach, record_stripe_payment
     former = str(payload["company_id"])
     refused: set[str] = set()
     while True:
@@ -726,6 +726,10 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                      for key, doc_id in sorted(leaving.items())}
             docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
             names = {d: _doc_ref(docrows[d].state) or d for d in set(leaving.values())}
+            # Stripe's release is the payment's, not a share's: it reaches the new allocation too.
+            released = min(filter(None, [*(r.released_at for r in rows.values()), *(
+                _instant((_online_payment(docrows[d].state, reference, key) or {}).get("stripe_released_at"))
+                for key, d in leaving.items())]), default=None)
             disputes: dict[str, list[tuple[str, dict]]] = {}
             for key, doc_id in sorted(leaving.items()):
                 # What followed on the share goes first, as it would had the move arrived first.
@@ -777,6 +781,8 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                     await _follow_taken_back(session, cid, leaving[key], reference, refunds, names[leaving[key]])
                 await conserve_receipt(session, cid, reference, amount_minor)
                 await session.commit()
+                if released is not None:
+                    await _release_split(cid, reference, released)
                 return True
             await session.rollback()
 
