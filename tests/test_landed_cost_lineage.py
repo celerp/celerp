@@ -200,6 +200,7 @@ _BOOKED_READERS = {
     (_JA, "fund_open_shares"): "a settlement of a document over what it posted to each fund, less what earlier settlements took",
     (_AJE, "kept"): "a bill's withheld tax over the part of its total a supplier return takes off",
     ("celerp/services/cash_basis.py", "_still_pending"): "a fund's pending cash-basis tax over the part of the document still outstanding",
+    ("celerp/services/cash_basis.py", "_left"): "a credit note's own pending cash-basis tax over the part of it that credits the document",
     (_AJE, "_identified"): "a sale's cost of sales over the lots it was booked on",
     (_AJE, "release_credit_note_open"): "a credit note's tax over the part of its total left open when its invoice is void",
     (_AJE, "unshipped_claims"): "an allocated lot's claim over the parts its goods were split into, by the value each carries",

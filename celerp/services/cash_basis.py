@@ -131,9 +131,11 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Funds, cu
     """What of a document's issue pending tax and of what it is due the credit notes crediting
     it (credit_applications) left: each note takes off its own issue pending tax, fund by fund,
     in the share of the note that credits the document, and what it credits off the due. A note
-    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax."""
+    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax. Goods sent
+    back to the supplier already took their own tax off ``issued`` (their return's entry is the
+    document's), so what their return took off what it owes (``returned_credit``) comes off the due."""
     from celerp_docs.routes import credit_applications
-    left, due = dict(issued), amount_due(state)
+    left, due = dict(issued), money_net(amount_due(state), state.get("returned_credit") or 0)
     for note_id, note, credits in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
         _, theirs, _ = await _pending(session, company_id, note_id, _roles(note)[0])
         whole = amount_due(note)
@@ -178,8 +180,9 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
 async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict, days: tuple[str, str]) -> Decimal:
     """The share of a document's cash-basis tax that fell due from the first to the last ISO day
     of ``days``: what its settle and cut-off entries dated then moved off the pending role, over
-    what its issue put there (a move undone by a later settle counts against its own day)."""
-    from celerp.services.auto_je import _doc_auto_jes, _doc_je_prefix
+    what its issue put there (a move undone by a later settle counts against its own day). Goods
+    sent back took their own tax off the pending role too, which is no part of the issue."""
+    from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
     from celerp.services.ledger_rows import entry_rows
     pending = _roles(state)[0].value
     prefix = _doc_je_prefix(doc_id)
@@ -189,9 +192,9 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
         for _, entry, day in entry_rows(row.entity_id, row.state):
             net = money_total(money_net(e.get("debit") or 0, e.get("credit") or 0)
                               for e in entry.get("entries") or [] if pending in line_roles(settings, e))
-            if family not in (MOVE, CUTOFF):
+            if family not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS):
                 issued = money_total((issued, net))
-            elif days[0] <= day <= days[1]:
+            elif family in (MOVE, CUTOFF) and days[0] <= day <= days[1]:
                 moved = money_total((moved, net))
     return moved / -issued if issued else Decimal(0)
 

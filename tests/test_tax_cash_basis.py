@@ -270,3 +270,49 @@ async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, ses
     assert await split(auth, "purchase") == (210.0, 0.0)
     auth, _ = await credited("purchase", [True])
     assert await split(auth, "purchase") == (0.0, 0.0)
+
+
+async def test_cash_basis_supplier_return_settles_the_tax_of_the_goods_sent_back(client, session):
+    """Goods sent back take their own cash-basis tax off the bill's pending input tax, and what stays
+    pending is the tax share of what the bill still owes of what the returns left. On a bill of 10 at
+    100 under a cash-basis 21% (1210): sending 5 back unpaid leaves 105 pending and nothing recognized,
+    and the other 5 leave nothing at all; paid 300 first, the 5 leave 52.93 pending and the 52.07
+    recognized for the payment; paid in full, they take 105 back off the input tax recognized, and
+    voiding the vendor credit memo the return raised puts it back. Untaxed goods sent back move no
+    tax: on a bill with an untaxed line beside the taxed one, a payment after they go back moves the
+    tax share of what is still owed (855 of 1710 recognizes 105)."""
+    from test_receipt_accounting import _receive, _return
+
+    async def returned(lines, paid: float | None = None, back=((0, 5),)):
+        auth, caja = await _cash_company(client, session, "purchase")
+        skus = [f"CB-{uuid.uuid4().hex[:6]}" for _ in lines]
+        bill = await finalized(client, auth, await doc(client, auth, "bill", [
+            {**line(100.0, *([caja] if taxed else []), quantity=10), "sku": sku, "name": sku}
+            for taxed, sku in zip(lines, skus)]))
+        ok(await _receive(client, auth, bill["id"], *({"po_line_index": i, "sku": sku, "name": sku, "quantity_received": 10}
+                                                      for i, sku in enumerate(skus))))
+        if paid:
+            ok(await pay(client, auth, bill["id"], paid))
+        lots = (await get(client, auth, bill["id"]))["received_item_ids"]
+        results = [ok(await _return(client, auth, bill["id"], lots[i], quantity)) for i, quantity in back]
+        return auth, bill["id"], results
+
+    async def split(auth):
+        books = await roles(session, auth)
+        assert await unbalanced_entries(session, auth) == []
+        return pytest.approx((books.get("tax_input_pending", 0), books.get("tax_input", 0)), abs=0.005)
+
+    auth, _, _ = await returned([True])
+    assert await split(auth) == (105.0, 0.0)
+    auth, _, _ = await returned([True], back=((0, 5), (0, 5)))
+    assert await split(auth) == (0.0, 0.0)
+    auth, _, _ = await returned([True], paid=300.0)
+    assert await split(auth) == (52.93, 52.07)
+    auth, _, [result] = await returned([True], paid=1210.0)
+    assert await split(auth) == (0.0, 105.0)
+    ok(await post(client, auth, f"/docs/{result['supplier_credit_doc_id']}/void", {}))
+    assert await split(auth) == (0.0, 210.0)
+    auth, bill, _ = await returned([False, True])
+    assert await split(auth) == (210.0, 0.0)
+    ok(await pay(client, auth, bill, 855.0))
+    assert await split(auth) == (105.0, 105.0)

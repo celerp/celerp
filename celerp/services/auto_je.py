@@ -3135,13 +3135,14 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
     return {part: d for (part, _), d in zip(parts, debits) if isinstance(part, int)}
 
 
-def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
+def bill_line_charges(doc: dict, cash_basis: bool = False) -> list[tuple[_Dec, _Dec, _Dec]]:
     """Per document line, what a bill charged for it in the document's currency: the line's
     amount, its share of the bill's discount and the tax on it. The discount is shared over
     the lines in proportion to their amounts, as the bill's entry books it
     (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
     computed on its total is shared over the lines in proportion to what they cost after
-    the discount."""
+    the discount. With ``cash_basis`` the tax is only what its cash-basis codes charge, the
+    part the bill booked as pending (_tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
     gross = [max(require_line_amount(li, currency), _Dec(0)) for li in items]
@@ -3151,7 +3152,13 @@ def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
                 - round_money(doc.get("total", 0) or 0, currency))
     discounts = (allocate_pro_rata(discount, gross, currency) if 0 < discount <= goods
                  else [_Dec(0)] * len(items))
-    taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes")) if charged(t)), currency)
+
+    def kept(t: dict) -> bool:
+        return charged(t) and (not cash_basis or bool(t.get("cash_basis")))
+    if cash_basis and items:
+        tax = round_money(money_total(t.get("amount") or 0 for taxes in doc_tax_lists(doc)
+                                      for t in tax_entries(taxes) if kept(t)), currency)
+    taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes")) if kept(t)), currency)
              for li in items]
     net = [g - d for g, d in zip(gross, discounts)]
     rest = tax - money_total(taxes)
@@ -3234,13 +3241,15 @@ class ReturnCharges:
     """What a supplier return takes off a bill beyond the goods' own cost, in the company's
     currency. ``rate`` and ``currency`` are the document's exchange rate and currency. ``tax`` is
     the tax the bill booked on the goods, per document line (0-based index; None for goods no
-    one line stands behind). ``settles`` is set on the return that sends back the
+    one line stands behind); ``pending`` the part of it on cash-basis codes, which the bill booked
+    as pending input tax, per line the same way. ``settles`` is set on the return that sends back the
     last of the bill's goods: what all its returns together take off accounts payable, input
-    tax and withheld tax payable. ``owed`` is set for a bill (BillOwed)."""
+    tax (``tax``, of it ``pending`` pending) and withheld tax payable. ``owed`` is set for a bill (BillOwed)."""
 
     rate: _Dec
     currency: str
     tax: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
     settles: dict | None = None
     owed: BillOwed | None = None
 
@@ -3354,6 +3363,7 @@ async def create_for_supplier_return(
         )
     credits = dict(rounded)
     tax_d = round_money(money_total(charges.tax.values()), currency)
+    pending_d = round_money(money_total(charges.pending.values()), currency)
     settled: dict = {}
     if charges.settles is not None:
         # The last goods back take what the earlier returns left, so the bill's goods and
@@ -3362,10 +3372,12 @@ async def create_for_supplier_return(
         # that is classified, never spread over the stock.
         earlier = await _sum_lines(session, company_id, f"je:auto:{doc_id}:rtn:", settings,
                                    {R.PAYABLE.value: "debit", R.TAX_INPUT.value: "credit",
-                                    R.TAX_WITHHELD_PAYABLE.value: "debit",
+                                    R.TAX_INPUT_PENDING.value: "credit", R.TAX_WITHHELD_PAYABLE.value: "debit",
                                     R.FX_GAIN.value: "credit", R.FX_LOSS.value: "debit"})
         payable = round_money(charges.settles["payable"], currency) - earlier[R.PAYABLE.value]
-        tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+        pending_d = round_money(charges.settles["pending"], currency) - earlier[R.TAX_INPUT_PENDING.value]
+        tax_d = (round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+                 - earlier[R.TAX_INPUT_PENDING.value])
         kept_d = round_money(charges.settles["withheld"], currency) - earlier[R.TAX_WITHHELD_PAYABLE.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
         taken_off = payable + kept_d - tax_d + exchanged
@@ -3394,9 +3406,14 @@ async def create_for_supplier_return(
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
         difference_lines = _return_difference_lines(settings, acc, settled)
-        tax_lines = [_origin_line(settings, code, R.TAX_INPUT, credit=part) for code, part in split_on_weights(
-            await booked_role_weights(session, company_id, await held_legs(session, company_id, doc_id, "debit_note"),
-                                      R.TAX_INPUT), tax_d, currency)]
+        # The tax of the goods on a cash-basis code comes off where the bill left it pending; the
+        # settle after the return then keeps pending the share of what the bill still owes.
+        legs = await held_legs(session, company_id, doc_id, "debit_note")
+        tax_parts = [(role, [_origin_line(settings, code, role, credit=part) for code, part in split_on_weights(
+            await booked_role_weights(session, company_id, legs, role), amount, currency)])
+            for role, amount in ((R.TAX_INPUT, tax_d - pending_d), (R.TAX_INPUT_PENDING, pending_d))
+            if round_money(amount, currency)]
+        tax_lines = [line for _, lines in tax_parts for line in lines]
         entries = await _with_fx_difference(session, company_id, [ap_line, *kept_lines, *goods_lines, *difference_lines, *tax_lines])
         if funds_enabled(settings):
             def _basis(by_line: dict) -> dict:  # fund_legs numbers lines from 1; 0 names no line
@@ -3405,7 +3422,10 @@ async def create_for_supplier_return(
             every = _basis({n: money_total(by[n] for by in billed.values() if n in by)
                             for n in {n for by in billed.values() for n in by}})
             bases = [CONTROL, *([every] * len(kept_lines)), *(_basis(billed[k]) for k, amt in credits.items() if amt),
-                     *([every] * len(difference_lines)), *([_basis(charges.tax)] * len(tax_lines))]
+                     *([every] * len(difference_lines)),
+                     *(_basis(charges.pending if role == R.TAX_INPUT_PENDING else
+                              {n: money_net(t, charges.pending.get(n, 0)) for n, t in charges.tax.items()})
+                       for role, lines in tax_parts for _ in lines)]
             entries = fund_legs(entries, [*bases, *([every] * (len(entries) - len(bases)))],
                                 await _posted_line_funds(session, company_id, doc_id), None, currency)
         await _emit_auto_posted_je(
@@ -3513,11 +3533,13 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     (void_for_doc_finalized, goods_movements=False): the goods they took off stock stay off,
     against the payable the order's receipts booked. The input tax and withheld tax they took
     off and the exchange difference they booked belong to the bill, so they reverse with it, against
-    accounts payable, in one entry per revert. Finalizing the bill again voids that entry
+    accounts payable, in one entry per revert (their cash-basis tax back onto pending input tax,
+    where they took it from). Finalizing the bill again voids that entry
     (restore_return_charges), so the returns take off what they did before. Each leg copies the
     fund of the legs it reverses (rule V), and accounts payable balances each fund."""
     settings = await current_settings(session, company_id)
-    charged = {R.TAX_INPUT.value, R.TAX_WITHHELD_PAYABLE.value, R.FX_GAIN.value, R.FX_LOSS.value}
+    charged = {R.TAX_INPUT.value, R.TAX_INPUT_PENDING.value, R.TAX_WITHHELD_PAYABLE.value, R.FX_GAIN.value,
+               R.FX_LOSS.value}
     back: dict[tuple[str, str, str | None], _Dec] = {}  # (account, role, fund) -> what reverses, debit positive
     for row in (await session.execute(_select(Projection).where(
             Projection.company_id == company_id,

@@ -7686,6 +7686,7 @@ class _BillCharges:
     lot_line: dict[str, int]  # lot -> the one stock line its goods came in on
     booked: dict[int, Decimal]  # stock line -> what the bill's entry debits for it, in the books' currency
     rate: Decimal  # the bill's exchange rate to the books' currency
+    pending: dict[int, Decimal]  # stock line -> the part of its tax on cash-basis codes (bill_line_charges)
 
     def tax_line(self, lot: str, line: int | None = None) -> int | None:
         """The stock line whose tax goods from ``lot`` carry: the line named, else the lot's
@@ -7693,17 +7694,18 @@ class _BillCharges:
         line = line if line is not None else self.lot_line.get(lot)
         return line if line in self.lines else None
 
-    def tax_share(self, line: int | None, before, billed, currency: str) -> Decimal:
+    def tax_share(self, line: int | None, before, billed, currency: str, pending: bool = False) -> Decimal:
         """The tax the bill charged on goods of ``line`` (tax_line) it charged ``billed`` for,
         after goods of that line it charged ``before`` for came back, all in the books' currency
         (``currency``): its share of the line's tax, converted, per what the bill's entry booked
         for the line (received_share), so the returns of a line in parts take exactly the tax of
-        the whole. Goods charged beyond what the line booked carry none of its tax."""
+        the whole. Goods charged beyond what the line booked carry none of its tax. With
+        ``pending``, the same share of the line's cash-basis tax alone."""
         picked = [line] if line is not None else list(self.lines)
         net = money_total(self.booked.get(i, Decimal(0)) for i in picked)
         if net <= 0:
             return Decimal(0)
-        tax = to_base(money_total(self.lines[i][2] for i in picked), self.rate, currency)
+        tax = to_base(money_total(self.pending[i] if pending else self.lines[i][2] for i in picked), self.rate, currency)
         return received_share(tax, min(before, net), min(money_total((before, billed)), net), net, currency)
 
     def settles(self, state: dict, rate, currency: str) -> tuple[Decimal, dict] | None:
@@ -7724,7 +7726,8 @@ class _BillCharges:
         return goods - kept, {
             "payable": owed.base - (to_decimal(to_base(owed.total - goods, rate, currency)) - left),
             "withheld": owed.withheld_base - left,
-            "tax": to_base(money_total(t for _, _, t in self.lines.values()), rate, currency)}
+            "tax": to_base(money_total(t for _, _, t in self.lines.values()), rate, currency),
+            "pending": to_base(money_total(self.pending.values()), rate, currency)}
 
 
 async def _bill_charge_rates(session: AsyncSession, company_id, doc_id: str, state: dict) -> _BillCharges | None:
@@ -7746,8 +7749,9 @@ async def _bill_charge_rates(session: AsyncSession, company_id, doc_id: str, sta
                          (await bought_receipt_lots(session, company_id, state)).items() if receipt in lot_line})
     base_currency = await auto_je.company_currency(session, company_id)
     booked = auto_je.bill_line_base(state, base_currency)
+    pending = auto_je.bill_line_charges(state, cash_basis=True)
     return _BillCharges(lines=stock, lot_line=lot_line, booked={i: booked.get(i, Decimal(0)) for i in stock},
-                        rate=to_decimal(require_doc_rate(state, base_currency)))
+                        rate=to_decimal(require_doc_rate(state, base_currency)), pending={i: pending[i][2] for i in stock})
 
 
 def _receipt_lots_by_line(state: dict, lots: list[tuple[str, bool] | None]
@@ -8389,6 +8393,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     # The tax a finalized bill charged on each line's goods, per unit of what they cost.
     charging = await _bill_charge_rates(session, company_id, entity_id, row.state) if owned else None
     tax: dict[int | None, Decimal] = {}  # the tax on those goods, per line (_BillCharges.tax_line)
+    pending: dict[int | None, Decimal] = {}  # the part of it on cash-basis codes, per line the same way
     # A lot whose cost was corrected while on hand goes back through the accounts the
     # corrections were booked to, in step with how much of the correction has gone back.
     restated_back: dict[str, tuple[Decimal, Decimal]] = {}
@@ -8532,8 +8537,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             if charging:
                 line = charging.tax_line(root, line_index)
                 charged = round_money(billed_lot, currency)
-                tax[line] = money_total((tax.get(line, Decimal(0)),
-                                         charging.tax_share(line, tax_before.get(line, Decimal(0)), charged, currency)))
+                for into, cash in ((tax, False), (pending, True)):
+                    into[line] = money_total((into.get(line, Decimal(0)), charging.tax_share(
+                        line, tax_before.get(line, Decimal(0)), charged, currency, pending=cash)))
                 tax_before[line] = money_total((tax_before.get(line, Decimal(0)), charged))
                 returned[-1]["billed_returned"] = to_stored_float(charged)
             if root in added:
@@ -8647,7 +8653,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 for code in sorted({code for by in lot_moved.values() for code in by})},
             landed_lines=landed_lines, landed_counted=landed_counted,
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
-                                          tax=tax, settles=settles and settles[1],
+                                          tax=tax, pending=pending, settles=settles and settles[1],
                                           owed=auto_je.BillOwed.of(row.state, rate, currency) if charging else None),
         )
         # What the document owes falls by what the return took off it, in the document's
@@ -8676,6 +8682,9 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
         metadata_={"request": digest, **({"result": {"supplier_credit_doc_id": credit[0],
                                                      "supplier_credit_doc_number": credit[2]}} if credit else {})},
     )
+    # The goods took their cash-basis tax off what the bill left pending: what stays pending is the
+    # share of what it still owes of what its returns left.
+    await auto_je.settle_cash_basis(session, company_id, user.id, [entity_id], None)
     await session.commit()
     return {"event_id": entry.id, **({"supplier_credit_doc_id": credit[0],
                                       "supplier_credit_doc_number": credit[2]} if credit else {})}
@@ -8781,6 +8790,7 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
         actor_id=user_id, location_id=None, source="api",
         idempotency_key=_step_key(key, "undo", note_id), metadata_={"source_doc": note_id},
     )
+    await auto_je.settle_cash_basis(session, company_id, user_id, [doc_id], None)
 
 
 class ShipmentFromDocsBody(BaseModel):
