@@ -15,7 +15,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
-from ui.security import attachment_sender
+from ui.security import attachment_sender, upload_sender_of
 from ui.components.icons import icon, import_icon
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
@@ -1414,13 +1414,11 @@ def setup_routes(app):
     @app.post("/finance/company-files")
     async def company_files_upload(request: Request):
         """Dropzone upload from the Company Files page: store the file on the self-contact so it appears
-        both here and in the company's customer/vendor entries. Returns the refreshed aggregated section."""
-        from ui.routes.settings import _check_permission
-        token = _token(request)
-        if not token:
-            return files_session_expired()
-        if (r := await _check_permission(request, "manage_company_settings")):
+        both here and in the company's customer/vendor entries. Returns the refreshed aggregated section.
+        The caller is judged by the check named for this page above, the one run before the body."""
+        if (r := await upload_sender_of(request.url.path)(request)):
             return r
+        token = _token(request)
         form = await request.form()
         file = form.get("file")
         if file is None or not hasattr(file, "read"):

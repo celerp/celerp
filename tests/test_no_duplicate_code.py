@@ -159,7 +159,6 @@ ALLOWED_DUPLICATES = {
            'ui/routes/contacts.py::_identity_read_only',
            'ui/routes/contacts.py::setup_routes',
            'ui/routes/contacts.py::setup_routes.company_details',
-           'ui/routes/contacts.py::setup_routes.company_files_upload',
            'ui/routes/dashboard.py::_getting_started_card',
            'ui/routes/dashboard.py::setup_routes.dashboard',
            'ui/routes/dashboard.py::setup_routes.dismiss_getting_started',
