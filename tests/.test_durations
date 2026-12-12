@@ -37977,5 +37977,9 @@
     "tests/test_stripe_allocation_order.py::test_the_books_are_the_same_whichever_order_the_refund_and_the_move_arrive_in[split-refund-first-moved]": 1.218356595840305,
     "tests/test_stripe_reallocation_oracle.py::test_a_failure_taking_a_share_off_is_raised": 1.0885416120290756,
     "tests/test_stripe_reallocation_oracle.py::test_a_share_refunded_before_stripe_detached_it_is_taken_off": 1.3509633583016694,
-    "tests/test_unmatched_record.py::test_the_list_shows_a_dispute_the_payment_keeps_before_a_person_records_it": 0.00675823912024498
+    "tests/test_unmatched_record.py::test_the_list_shows_a_dispute_the_payment_keeps_before_a_person_records_it": 0.00675823912024498,
+    "tests/test_connectors_proxy.py::test_a_reset_the_api_refuses_says_why_and_changes_nothing": 0.061733060516417027,
+    "tests/test_contact_import_identity.py::test_a_shop_customer_merged_into_another_contact_updates_the_contact_kept": 1.3456108095124364,
+    "tests/test_posting_roles_finalize.py::test_an_invoice_paid_online_makes_the_online_payment_accounts_needed": 0.10685284808278084,
+    "tests/test_split_payment_import.py::test_a_kept_refund_a_person_applies_while_stripe_delivers_it_again_is_booked_once": 2.36024056840688
 }
