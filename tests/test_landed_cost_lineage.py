@@ -161,7 +161,7 @@ _SPREADERS = {
     ("celerp/services/money.py", "_amount_shares"): "booked_shares: an amount over parts by what each booked, the rest by size",
     ("celerp/services/money.py", "_units_share"): "booked_shares in units: one part's running share of what it booked",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
-    ("celerp/services/cash_basis.py", "_move_lines"): "a document's cash-basis tax as it falls due over the accounts it is due to",
+    ("celerp/services/cash_basis.py", "_spread"): "a document's cash-basis pending tax over the accounts its own codes make it due on",
     ("celerp/compliance/returns.py", "_to_books"): "a document's booked tax on each tax account over the return rows that post to it",
     ("celerp/compliance/returns.py", "_adjustments"): "a document's later tax movement on a tax account over its own tax lines that post to it",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",

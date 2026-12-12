@@ -184,7 +184,7 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, cu
                          if whole > 0 else abs(tax))
                 mine = left.setdefault(fund, {})
                 mine[account] = money_total((mine.get(account, Decimal(0)), _signed(share, tax)))
-        due -= credits
+        due = money_net(due, credits)
     return left, due
 
 
