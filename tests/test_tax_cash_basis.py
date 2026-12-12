@@ -303,32 +303,50 @@ async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, ses
     assert await split(auth, "purchase") == (0.0, 0.0)
 
 
-async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session):
-    """With two cash-basis rates on one invoice, each posting to its own account, a credit note on
-    the line of one rate moves that rate's tax only: crediting the 10% line of 1000 at 21% and 1000
-    at 10% (2310, unpaid) recognizes nothing on either account, and paying the 1210 still owed
-    recognizes the 210 on the 21% account alone. The tax return of the month places each rate's tax
-    in its own box the same way."""
+@pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
+async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session, own):
+    """With two cash-basis rates on one invoice, the 10% one posting to its own account or to the
+    output tax account with the 21% one, a credit note on the line of one rate moves that rate's
+    tax only: crediting the 10% line of 1000 at 21% and 1000 at 10% (2310, unpaid) recognizes
+    nothing, and paying the 1210 still owed recognizes the 210 of the 21% rate alone. What fell due
+    is read rate by rate (share_due_in), so the 10% rate is wholly due and the 21% one not at all
+    until the payment, also when both rates are due on one account."""
+    from celerp.models.projections import Projection
+    from celerp.services.account_roles import current_settings
+    from celerp.services.cash_basis import share_due_in
+
     auth, caja = await _cash_company(client, session)
-    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output tax reduced",
-                                                          "account_type": "liability", "parent_code": "2100"}))
+    if own:
+        ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output tax reduced",
+                                                              "account_type": "liability", "parent_code": "2100"}))
     listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
     red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True,
-                                                   output_account="2121")], "sales"))["IVA reducido caja"]["id"]
+                                                   **({"output_account": "2121"} if own else {}))],
+                       "sales"))["IVA reducido caja"]["id"]
     inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(1000.0, caja), line(1000.0, red)]))
     assert inv["total"] == 2310.0
     note = await finalized(client, auth, await doc(client, auth, "credit_note", [line(1000.0, red)]))
     ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
         "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex}))
+    reduced = ("2121",) if own else ()
 
-    async def accounts(*codes_: str):
+    async def accounts():
         books = await account_balances(session, auth)
         assert await unbalanced_entries(session, auth) == []
-        return pytest.approx(tuple(books.get(c, 0) for c in codes_), abs=0.005)
+        return pytest.approx(tuple(books.get(c, 0) for c in ("2125", "2120", *reduced)), abs=0.005)
 
-    assert await accounts("2125", "2120", "2121") == (-210.0, 0.0, 0.0)
+    async def due() -> list[tuple[str, float]]:
+        session.expire_all()
+        state = (await session.get(Projection, {"company_id": auth["company_id"], "entity_id": inv["id"]})).state
+        settings = await current_settings(session, auth["company_id"])
+        shares = await share_due_in(session, auth["company_id"], settings, inv["id"], state, ("0001-01-01", "9999-12-31"))
+        return sorted((key[0], round(float(v), 4)) for key, v in shares.items())
+
+    assert await accounts() == (-210.0, 0.0, *(0.0 for _ in reduced))
+    assert await due() == sorted([(caja, 0.0), (red, 1.0)])
     ok(await pay(client, auth, inv["id"], 1210.0))
-    assert await accounts("2125", "2120", "2121") == (0.0, -210.0, 0.0)
+    assert await accounts() == (0.0, -210.0, *(0.0 for _ in reduced))
+    assert await due() == sorted([(caja, 1.0), (red, 1.0)])
 
 
 async def test_cash_basis_supplier_return_settles_the_tax_of_the_goods_sent_back(client, session):

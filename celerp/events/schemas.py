@@ -1304,8 +1304,9 @@ class JELine(BaseModel):
     # Which line of its entry this is (money.line_no), on every line of an entry where some line
     # stands elsewhere than its number: a line written as parts, or one not written.
     line_no: int | None = None
-    # On a line of a pending tax role, the account the cash-basis tax it holds is due on
-    # (cash_basis): its code's own account, or the side's tax account.
+    # On a line of a pending tax role, the cash-basis code it holds tax for (tax_regimes.cash_basis_key)
+    # and the account that tax is due on (cash_basis): its code's own account, or the side's tax account.
+    tax_code: str | None = None
     tax_account: str | None = None
 
 

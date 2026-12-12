@@ -121,6 +121,13 @@ def charged(tax) -> bool:
     return _field(tax, "category") not in (*SELF_ASSESSED, "withholding")
 
 
+def cash_basis_key(tax: dict) -> tuple[str | None, str | None]:
+    """What a cash-basis tax is held pending for, the grain its tax falls due and is reported at:
+    its code (the snapshot's code id, else its name) and the account the code names (None: the
+    side's tax account)."""
+    return tax.get("code_id") or tax.get("code") or None, tax.get("account") or None
+
+
 def self_assessed(tax) -> bool:
     """Whether a tax snapshot is self-assessed (SELF_ASSESSED): computed and booked by the buyer,
     never charged."""

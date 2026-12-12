@@ -6,11 +6,13 @@ At issue its tax posts to the pending tax role of the document's side (auto_je._
 After every allocation that changes what the document still owes (a payment, a credit note
 applied, a refund, a void of any of them), ``settle`` moves the pending tax to the side's tax
 role so that what stays pending is the tax share of what is still outstanding. Every pending
-line names the account its tax is due on (``tax_account``: the code's own account, else the
-side's tax account), so each rate is held, moved and read on its own account, never shared over
-the document's other rates. Each move is its own entry of the document (``cashbasis:{n}``), sized
-from the ledger fund by fund and account by account (each one's pending tax against what its
-issue put there, so every fund and account clears on its own), so it never
+line names the code it holds tax for and the account that tax is due on (``tax_code`` and
+``tax_account``, auto_je.due_tags: the code's own account, else the side's tax account), so each
+code is held, moved and read on its own, never shared over the document's other codes, also when
+they are due on one account (the account's balance is the sum of its codes'). Each move is its
+own entry of the document (``cashbasis:{n}``), sized from the ledger fund by fund and code by
+code (each one's pending tax against what its issue put there, so every fund and code clears on
+its own), so it never
 drifts and a void needs no reversal of its own: the next settle puts it right. Voiding the document reverses
 the moves with its other entries (a recognition family).
 
@@ -48,16 +50,20 @@ def _roles(state: dict) -> tuple[R, R]:
     return _ROLES[doc_side(state.get("doc_type"))]
 
 
-# By fund (None: no fund), then by the account the tax is due on.
-Cells = dict[str | None, dict[str, Decimal]]
+# What a pending line holds tax for: its code and the account that tax is due on (auto_je.held_for).
+Held = tuple[str | None, str]
+# By fund (None: no fund), then by what the tax is held for.
+Cells = dict[str | None, dict[Held, Decimal]]
 
 
-def _due_on(settings: dict, state: dict, e: dict, due: str) -> str | None:
-    """The account a line of a document's pending tax role holds tax for (its ``tax_account``;
-    an untagged one: ``due``, the side's tax account); None for any other line."""
+def _held_on(settings: dict, state: dict, e: dict, due: str) -> Held | None:
+    """What a line of a document's pending tax role holds tax for (auto_je.held_for; with no
+    ``tax_account``: ``due``, the side's tax account); None for any other line."""
+    from celerp.services.auto_je import held_for
     if _roles(state)[0].value not in line_roles(settings, e):
         return None
-    return e.get("tax_account") or due
+    code, account = held_for(e)
+    return code, account or due
 
 
 async def _side_due(session, company_id, state: dict) -> str:
@@ -67,8 +73,8 @@ async def _side_due(session, company_id, state: dict) -> str:
 
 
 async def _pending(session, company_id, doc_id: str, state: dict) -> tuple[Cells, Cells, bool]:
-    """From the document's posted entries, by fund and by the account its tax is due on (each
-    pending line's tax_account, _due_on): what its pending tax role holds now and what its issue
+    """From the document's posted entries, by fund and by what each pending line holds tax for
+    (_held_on): what its pending tax role holds now and what its issue
     and returns put there (moves left out), each as a debit balance, and whether a cut-off entry
     posted."""
     from celerp.services.auto_je import _doc_auto_jes, _doc_je_prefix
@@ -82,23 +88,23 @@ async def _pending(session, company_id, doc_id: str, state: dict) -> tuple[Cells
         family = row.entity_id[len(prefix):].split(":")[0]
         cut = cut or family == CUTOFF
         for e in row.state.get("entries") or []:
-            account = _due_on(settings, state, e, due)
-            if account is None:
+            held = _held_on(settings, state, e, due)
+            if held is None:
                 continue
             net = money_net(e.get("debit") or 0, e.get("credit") or 0)
             for cells in (now, *([put] if family not in (MOVE, CUTOFF) else [])):
                 by = cells.setdefault(e.get("fund_id") or None, {})
-                by[account] = money_total((by.get(account, Decimal(0)), net))
+                by[held] = money_total((by.get(held, Decimal(0)), net))
     return now, put, cut
 
 
-async def issued(session, company_id, doc_id: str, state: dict) -> dict[str, Decimal]:
+async def issued(session, company_id, doc_id: str, state: dict) -> dict[Held, Decimal]:
     """What a document's issue and returns put on its pending tax role and still hold there before
-    any move, by the account it is due on, over every fund (_pending), each as a debit balance."""
-    out: dict[str, Decimal] = {}
+    any move, by what it is held for (_held_on), over every fund (_pending), each as a debit balance."""
+    out: dict[Held, Decimal] = {}
     for cells in (await _pending(session, company_id, doc_id, state))[1].values():
-        for account, v in cells.items():
-            out[account] = money_total((out.get(account, Decimal(0)), v))
+        for held, v in cells.items():
+            out[held] = money_total((out.get(held, Decimal(0)), v))
     return out
 
 
@@ -108,9 +114,9 @@ def _nonzero(cells: Cells, currency: str) -> Cells:
 
 
 async def _move_lines(session, company_id, state: dict, amounts: Cells, currency: str) -> list[dict]:
-    """Lines taking each amount in ``amounts`` (a debit balance, by fund and account) off the
-    document's pending tax role onto the account it is due on, every line in its fund."""
-    from celerp.services.auto_je import _line
+    """Lines taking each amount in ``amounts`` (a debit balance, by fund and by what it is held
+    for) off the document's pending tax role onto the account it is due on, every line in its fund."""
+    from celerp.services.auto_je import _line, due_tags
     pending, due = _roles(state)
     acc = await resolve_many(session, company_id, [pending, due])
 
@@ -120,8 +126,8 @@ async def _move_lines(session, company_id, state: dict, amounts: Cells, currency
     lines = []
     for fund, cells in amounts.items():
         tag = {"fund_id": fund} if fund else {}
-        for account, amount in cells.items():
-            lines.append({**_line(acc[pending], pending, **side(amount, amount < 0)), "tax_account": account, **tag})
+        for (code, account), amount in cells.items():
+            lines.append({**_line(acc[pending], pending, **side(amount, amount < 0)), **due_tags((code, account)), **tag})
             lines.append({**(_line(acc[due], due, **side(amount, amount > 0)) if account == acc[due]
                              else {"account": account, **side(amount, amount > 0)}), **tag})
     return lines
@@ -153,9 +159,9 @@ def _signed(amount: Decimal, like: Decimal) -> Decimal:
 async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, currency: str) -> tuple[Cells, Decimal]:
     """What of a document's issue pending tax and of what it is due the credit notes crediting
     it (credit_applications) left: each note takes off its own issue pending tax, fund by fund and
-    on the account its own codes make it due on, in the share of the note that credits the
-    document, and what it credits off the due. A note carrying no cash-basis tax takes none, so
-    crediting an untaxed line moves no tax, and one on a single rate takes that rate's. Goods sent
+    code by code (_held_on), in the share of the note that credits the document, and what it
+    credits off the due. A note carrying no cash-basis tax takes none, so crediting an untaxed
+    line moves no tax, and one on a single code takes that code's. Goods sent
     back to the supplier already took their own tax off ``issued`` (their return's entry is the
     document's), so what their return took off what it owes (``returned_credit``) comes off the due.
     The notes are Documents' own: refused (ModuleOff) while the company cannot use that module."""
@@ -168,17 +174,17 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, cu
         _, theirs, _ = await _pending(session, company_id, note_id, note)
         whole = amount_due(note)
         for fund, cells in theirs.items():
-            for account, tax in cells.items():
+            for held, tax in cells.items():
                 share = (booked_shares([Booked(abs(tax), whole)], [min(credits, whole)], currency)[0]
                          if whole > 0 else abs(tax))
                 mine = left.setdefault(fund, {})
-                mine[account] = money_total((mine.get(account, Decimal(0)), _signed(share, tax)))
+                mine[held] = money_total((mine.get(held, Decimal(0)), _signed(share, tax)))
         due = money_net(due, credits)
     return left, due
 
 
 def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
-    """The part of an account's pending tax ``left`` (a debit balance: negative on a sale) after the
+    """The part of a code's pending tax ``left`` (a debit balance: negative on a sale) after the
     credits that stays pending while ``owed`` of the ``due`` they left is outstanding."""
     if due <= 0:
         return Decimal(0)
@@ -187,7 +193,7 @@ def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
 
 async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
-    each fund, for each account, is what the credit notes crediting it left of the issue pending tax (_left)
+    each fund, for each code, is what the credit notes crediting it left of the issue pending tax (_left)
     times the share still outstanding of what they left due (none once its cut-off posted), dated
     ``day``. Reads the document after the allocation; a no-op when nothing moves."""
     from celerp.services.auto_je import company_currency, has_cash_basis_tax
@@ -200,48 +206,51 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
         now, put, cut = await _pending(session, company_id, doc_id, state)
         owed = outstanding_balance(state)
         left, due = await _left(session, company_id, doc_id, state, put, currency)
-        moves = _nonzero({fund: {account: held - (Decimal(0) if cut or owed is None else _still_pending(
-            left.get(fund, {}).get(account, Decimal(0)), owed, due, currency)) for account, held in cells.items()}
+        moves = _nonzero({fund: {held: amount - (Decimal(0) if cut or owed is None else _still_pending(
+            left.get(fund, {}).get(held, Decimal(0)), owed, due, currency)) for held, amount in cells.items()}
             for fund, cells in now.items()}, currency)
         if moves:
             await _post(session, company_id, user_id, doc_id, state, MOVE, moves, day)
 
 
 async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict,
-                       days: tuple[str, str]) -> dict[str | None, Decimal]:
+                       days: tuple[str, str]) -> dict[tuple[str | None, str | None], Decimal]:
     """The share of a document's cash-basis tax that fell due from the first to the last ISO day
-    of ``days``, by the account its code names (a tax's ``account``; None: the side's tax account):
-    what its settle and cut-off entries dated then took off the pending role for that account,
-    over what its issue put there for it (_due_on; a move undone by a later settle counts against
-    its own day). Goods sent back took their own tax off the pending role too, which is no part of
-    the issue."""
+    of ``days``, by what its codes hold it pending for (auto_je.cash_basis_key: the code and the
+    account it names, None for the side's tax account): what its settle and cut-off entries dated
+    then took off the pending role for that code, over what its issue put there for it (_held_on;
+    a move undone by a later settle counts against its own day). Goods sent back took their own
+    tax off the pending role too, which is no part of the issue."""
     from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
     from celerp.services.ledger_rows import entry_rows
     prefix = _doc_je_prefix(doc_id)
     due = await _side_due(session, company_id, state)
-    put: dict[str, Decimal] = {}
-    moved: dict[str, Decimal] = {}
+    put: dict[Held, Decimal] = {}
+    moved: dict[Held, Decimal] = {}
     for row in await _doc_auto_jes(session, company_id, doc_id):
         family = row.entity_id[len(prefix):].split(":")[0]
         for _, entry, day in entry_rows(row.entity_id, row.state):
             for e in entry.get("entries") or []:
-                account = _due_on(settings, state, e, due)
-                if account is None:
+                held = _held_on(settings, state, e, due)
+                if held is None:
                     continue
                 net = money_net(e.get("debit") or 0, e.get("credit") or 0)
                 if family not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS):
-                    put[account] = money_total((put.get(account, Decimal(0)), net))
+                    put[held] = money_total((put.get(held, Decimal(0)), net))
                 elif family in (MOVE, CUTOFF) and days[0] <= day <= days[1]:
-                    moved[account] = money_total((moved.get(account, Decimal(0)), net))
-    return {key: (-moved.get(key or due, Decimal(0)) / put[key or due] if put.get(key or due) else Decimal(0))
-            for key in _targets(state)}
+                    moved[held] = money_total((moved.get(held, Decimal(0)), net))
+    out = {}
+    for key in _targets(state):
+        held = (key[0], key[1] or due)
+        out[key] = -moved.get(held, Decimal(0)) / put[held] if put.get(held) else Decimal(0)
+    return out
 
 
-def _targets(state: dict) -> list[str | None]:
-    """The accounts a document's cash-basis codes name (None: the side's tax role), as its issue
-    holds their tax pending (auto_je._tax_by_target)."""
+def _targets(state: dict) -> list[tuple[str | None, str | None]]:
+    """What a document's cash-basis codes hold their tax pending for (auto_je.cash_basis_key), as
+    its issue holds it (auto_je._tax_by_target)."""
     from celerp.services.auto_je import Pending, _tax_by_target
-    return [t.due for t in _tax_by_target(state, _roles(state)[0]) if isinstance(t, Pending)]
+    return [(t.code, t.due) for t in _tax_by_target(state, _roles(state)[0]) if isinstance(t, Pending)]
 
 
 def _cutoff(settings: dict, issue_day: str) -> dt.date | None:

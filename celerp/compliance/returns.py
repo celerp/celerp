@@ -45,7 +45,7 @@ from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
 from celerp.services.money import (money_net, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
-from celerp.tax_regimes import charged, doc_side, line_tax, self_assessed, side_taxes, tax_day, tax_entries
+from celerp.tax_regimes import cash_basis_key, charged, doc_side, line_tax, self_assessed, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
 STATUSES = ("prepared", "filed", "amended")
@@ -422,10 +422,10 @@ def _doc_currency(doc: dict, cur: str) -> str:
 
 
 def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
-          share: dict[str | None, Decimal]) -> tuple[list[dict], list[dict], list[dict]]:
+          share: dict[tuple[str | None, str | None], Decimal]) -> tuple[list[dict], list[dict], list[dict]]:
     """One document's return rows in its own currency, as (placed, unclassified, excluded): each
     tax at ``accrual`` (the weight of its tax day in the period, a credit or debit note signed
-    negative), a cash-basis tax at its account's ``share`` (the share of it due in the period); a tax with no
+    negative), a cash-basis tax at its code's ``share`` (the share of it due in the period); a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), Decimal(-1) if doc.get("doc_type") in _NEGATIVE else Decimal(1)
@@ -448,7 +448,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 if not (mark and mark["kind"] == "classify"):
                     continue
                 tags, marked = mark["report_tags"], {"classified": True}
-            factor = share.get(tax.get("account"), Decimal(0)) if tax.get("cash_basis") else accrual
+            factor = share.get(cash_basis_key(tax), Decimal(0)) if tax.get("cash_basis") else accrual
             if not factor:
                 continue
             base = source_base if tax.get("base") is None else to_decimal(tax["base"])

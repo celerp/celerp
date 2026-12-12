@@ -296,16 +296,30 @@ async def test_return_period_attribution_credit_note_cash_basis(client, session,
     assert _box(second, "03") == (600.0, 126.0)
 
 
-async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(client, session, zz_modules):
-    """Two cash-basis rates on one invoice, each due on its own account: a credit note on the line
-    of one rate makes that rate's tax due and leaves the other rate pending, so the return lists
-    the credited line's tax against the note and nothing on the other line."""
+async def _reduced(client, auth, side: str, own: bool) -> dict:
+    """The company's codes of a side with a cash-basis 10% beside them, due on an account of its
+    own when ``own``, else on the side's tax account like the 21% one."""
+    if own:
+        ok(await post(client, auth, "/accounting/accounts", {
+            "code": "2121", "name": "Output VAT reduced", "account_type": "liability", "parent_code": "2100"}
+            if side == "sales" else {"code": "1159", "name": "Input tax reduced", "account_type": "asset"}))
+    path = "/companies/me/taxes" if side == "sales" else "/companies/me/purchasing-taxes"
+    listed = ok(await client.get(path, headers=auth["headers"]))
+    tag, account = ("es_303_03", "output_account") if side == "sales" else ("es_303_28", "input_account")
+    return await codes(client, auth, [*listed, *([code("IVA soportado caja", 21, side, cash_basis=True,
+                                                       report_tags=[tag])] if side == "purchase" else []),
+                                      code("IVA reducido caja", 10, side, cash_basis=True, report_tags=[tag],
+                                           **({account: "2121" if side == "sales" else "1159"} if own else {}))], side)
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
+async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(client, session, zz_modules, own):
+    """Two cash-basis rates on one invoice, the 10% one due on its own account or on the output tax
+    account with the 21% one: a credit note on the line of one rate makes that rate's tax due and
+    leaves the other rate pending, so the return lists the credited line's tax against the note and
+    nothing on the other line."""
     auth, c = await _es(client, session)
-    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output VAT reduced",
-                                                          "account_type": "liability", "parent_code": "2100"}))
-    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
-    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True, output_account="2121",
-                                                    report_tags=["es_303_03"])]))["IVA reducido caja"]["id"]
+    red = (await _reduced(client, auth, "sales", own))["IVA reducido caja"]["id"]
     inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
     note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 6))
     ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
@@ -316,20 +330,43 @@ async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(cl
                   if row["doc_id"] in (inv["id"], note["id"])) == [(False, 0, -100.0), (True, 1, 100.0)]
 
 
-async def test_return_places_cash_basis_input_tax_by_the_rate_goods_sent_back_carried(client, session, zz_modules):
-    """Two cash-basis input rates on one bill, the 10% one due on its own account: all of the 10%
-    goods sent back and the rest paid makes the 21% line's tax wholly due and nothing of the 10%
-    line, so the return lists 210 on the first line and no tax on the second."""
+async def test_return_places_cash_basis_tax_by_rate_on_a_part_paid_invoice_through_a_replay(client, session, zz_modules):
+    """Two cash-basis rates due on the output tax account, the invoice (2310) half paid in one
+    quarter and its 10% line wholly credited in the next: the first quarter takes half of each
+    rate's tax, the second the 10% rate's other half against the note and of the 21% rate what the
+    55 still owed leaves (210 x 55 / 1210 = 9.55 pending). A replay of the ledger keeps it."""
+    from tax_money_support import rebuild_divergence
+
+    auth, c = await _es(client, session)
+    red = (await _reduced(client, auth, "sales", False))["IVA reducido caja"]["id"]
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], 1155.0, date=day(-1, 20)))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(0, 0))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex, "date": day(0, 0)}))
+
+    async def placed(n: int) -> list[tuple[bool, int, float]]:
+        await _prepare(client, auth, "303", period("zzES", n))
+        box = await _return(client, auth, "303", period("zzES", n), box="03")
+        return sorted((row["doc_id"] == inv["id"], row["line_index"], row["tax"]) for row in box["lines"]
+                      if row["doc_id"] in (inv["id"], note["id"]))
+
+    assert await placed(-1) == [(True, 0, 105.0), (True, 1, 50.0)]
+    assert await placed(0) == [(False, 0, -100.0), (True, 0, 95.45), (True, 1, 50.0)]
+    assert await rebuild_divergence(session, auth["company_id"]) == []
+    assert await placed(0) == [(False, 0, -100.0), (True, 0, 95.45), (True, 1, 50.0)]
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
+async def test_return_places_cash_basis_input_tax_by_the_rate_goods_sent_back_carried(client, session, zz_modules, own):
+    """Two cash-basis input rates on one bill, the 10% one due on its own account or on the input
+    tax account with the 21% one: all of the 10% goods sent back and the rest paid makes the 21%
+    line's tax wholly due and nothing of the 10% line, so the return lists 210 on the first line and
+    no tax on the second."""
     from test_receipt_accounting import _receive, _return as _send_back
 
     auth, _ = await _es(client, session)
-    ok(await post(client, auth, "/accounting/accounts", {"code": "1159", "name": "Input tax reduced",
-                                                          "account_type": "asset"}))
-    listed = ok(await client.get("/companies/me/purchasing-taxes", headers=auth["headers"]))
-    buy = await codes(client, auth, [*listed, code("IVA soportado caja", 21, "purchase", cash_basis=True,
-                                                   report_tags=["es_303_28"]),
-                                     code("IVA reducido caja", 10, "purchase", cash_basis=True, input_account="1159",
-                                          report_tags=["es_303_28"])], "purchase")
+    buy = await _reduced(client, auth, "purchase", own)
     skus = [f"CB-{uuid.uuid4().hex[:6]}" for _ in range(2)]
     bill = await _issued(client, auth, "bill", [
         {**line(100.0, buy[name]["id"], quantity=10), "sku": sku, "name": sku}
