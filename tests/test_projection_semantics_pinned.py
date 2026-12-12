@@ -43,12 +43,19 @@ _LEGACY = [
                       "landed_contributions": {"b3::freight": 0.1}}),
     ("item.consumed", {"quantity_consumed": 0.1}),
 ]
+# A lot sold by the carat and weighed in carats, counted down: its weight follows its quantity.
+_BY_WEIGHT = [
+    ("item.created", {"sku": "M3", "quantity": 10, "sell_by": "carat", "weight": 10, "weight_unit": "carat",
+                      "cost_price": 5}),
+    ("item.quantity.adjusted", {"new_qty": 7}),
+]
 
 
 def _ledgers() -> dict[str, list[tuple]]:
     """Every corpus ledger as (entity_id, entity_type, event_type, data, metadata), by source."""
     out: dict[str, list[tuple]] = {"money": [("item:m1", "item", e, d, {}) for e, d in _MONEY]
-                                   + [("item:m2", "item", e, d, {}) for e, d in _LEGACY]}
+                                   + [("item:m2", "item", e, d, {}) for e, d in _LEGACY]
+                                   + [("item:m3", "item", e, d, {}) for e, d in _BY_WEIGHT]}
     for path in LEDGERS:
         for name, company in json.loads(path.read_text())["companies"].items():
             out[f"{path.stem}/{name}"] = [(e["entity_id"], e["entity_type"], e["event_type"], e["data"],

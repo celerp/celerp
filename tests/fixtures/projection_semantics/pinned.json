@@ -1,5 +1,5 @@
 {
- "projection_semantics": 4,
+ "projection_semantics": 5,
  "records": {
   "mfg_runs/generic/item:cb799b92-70ee-4483-9fb9-aae0b8003839": "c3b5fc60e58f5eaf0ebaf09add48401b8d4f1decd0df2fe794e2db1bfd6534db",
   "mfg_runs/generic/je:auto:opening-inventory:b0ac88de-2509-439f-ba1e-153901294829": "c51eae0d408a996c5869eef2b914b289052929cb32c7523a7b98011c67a4dde2",
@@ -60,6 +60,7 @@
   "mfg_runs/shortage/mfg:c1d167fb-0d6a-413a-9c86-20bc8c9d5b36": "2441d7ae9fb55a6d1b34b5a83cbcd0d251d1ad946e6a3bf6cc4cdbd8dd64c83a",
   "money/item:m1": "e69d311e539b554aaada84b78b317a11a8787cb82284faab2ed023128dd9d5be",
   "money/item:m2": "47fafc99c03ed88517ef169731b1d11aea77a5cf44780e0867de934ad432a723",
+  "money/item:m3": "bab56a79b5156fce9d8250a31ae5df8a8daf09f3777e51d248c12b9b4c776895",
   "v2.10.0/assets/contact:dfbf6bf5-a58b-4427-890d-bf3049d6cfba": "84f28d6edf12a8d0505ff6578fef34b3581f1d60b90912fd140632cfbf4b1b6d",
   "v2.10.0/assets/doc:BILL-2612-0001": "05a78d0dc6aca61682bbfd5ad813498c9dba4a6625e39e2d67b098d20aca67d9",
   "v2.10.0/assets/doc:BILL-2612-0002": "93131eb41fb1a1ec9dcf0c05c4adda562784c8266a5bf8b75c2fa219ba362f09",
