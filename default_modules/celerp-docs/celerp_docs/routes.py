@@ -7749,7 +7749,7 @@ async def _bill_charge_rates(session: AsyncSession, company_id, doc_id: str, sta
                          (await bought_receipt_lots(session, company_id, state)).items() if receipt in lot_line})
     base_currency = await auto_je.company_currency(session, company_id)
     booked = auto_je.bill_line_base(state, base_currency)
-    pending = auto_je.bill_line_charges(state, cash_basis=True)
+    pending = auto_je.bill_line_charges(state, auto_je.cash_basis_charged)
     return _BillCharges(lines=stock, lot_line=lot_line, booked={i: booked.get(i, Decimal(0)) for i in stock},
                         rate=to_decimal(require_doc_rate(state, base_currency)), pending={i: pending[i][2] for i in stock})
 

@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 
-from tax_money_support import (account_balances, code, codes, company, doc, finalized, get, line, ok, pay, post,
+from tax_money_support import (account_balances, account_funds, code, codes, company, doc, finalized, get, line, ok, pay, post,
                                role_funds, roles, unbalanced_entries)
 
 pytestmark = pytest.mark.asyncio
@@ -199,6 +199,37 @@ async def test_cash_basis_moves_keep_each_fund(client, session):
                                                                ("tax_output", g["U1"]): -105.0}
 
 
+async def test_cash_basis_keeps_each_rate_in_its_fund_on_its_own_account(client, session):
+    """Cash-basis tax is held and recognized in the fund of the line that charged it, on the account
+    its own code makes it due on: line 1 of 1000 in fund R at 21% (the side's output tax account),
+    line 2 of 1000 in fund U1 at 10% due on 2121, and line 3 of 1000 in fund U2 taxed on issue at
+    21%. Pending holds 210 in R and 100 in U1 and nothing in U2, and once paid R has 210 on 2120 and
+    U1 100 on 2121, nothing crossed: fund totals and account totals alone cannot tell this apart."""
+    from test_fund_movements import _setup
+
+    auth, caja = await _cash_company(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output tax reduced",
+                                                          "account_type": "liability", "parent_code": "2100"}))
+    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    saved = await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True,
+                                                     output_account="2121"), code("IVA 21", 21, "sales")], "sales")
+    f = await _setup(client, auth)
+    inv = await finalized(client, auth, await doc(client, auth, "invoice", [
+        {**line(1000.0, caja), "fund_id": f["R"]}, {**line(1000.0, saved["IVA reducido caja"]["id"]), "fund_id": f["U1"]},
+        {**line(1000.0, saved["IVA 21"]["id"]), "fund_id": f["U2"]}]))
+    assert inv["total"] == 3520.0
+    named = {f["R"]: "R", f["U1"]: "U1", f["U2"]: "U2"}
+
+    async def cells():
+        held = await account_funds(session, auth, "2120", "2121", "2125")
+        assert await unbalanced_entries(session, auth) == []
+        return {(account, named.get(fund, fund)): v for (account, fund), v in held.items()}
+
+    assert await cells() == {("2125", "R"): -210.0, ("2125", "U1"): -100.0, ("2120", "U2"): -210.0}
+    ok(await pay(client, auth, inv["id"], 3520.0))
+    assert await cells() == {("2120", "R"): -210.0, ("2121", "U1"): -100.0, ("2120", "U2"): -210.0}
+
+
 async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_the_conversion_cent(client, session):
     """A bill in another currency with a tax due on issue beside a cash-basis tax books each at its
     own converted figure (1.23 and 2.59), a cent off the two converted together (3.83). Once all
@@ -344,3 +375,37 @@ async def test_cash_basis_supplier_return_settles_the_tax_of_the_goods_sent_back
     assert await split(auth) == (210.0, 0.0)
     ok(await pay(client, auth, bill, 855.0))
     assert await split(auth) == (105.0, 105.0)
+
+
+
+async def test_cash_basis_supplier_return_of_one_rate_leaves_the_other_rate_alone(client, session):
+    """Goods of one cash-basis rate sent back take that rate's tax off its own account only: a bill
+    of 10 at 100 under the 21% code (the side's input tax account) and 10 at 100 under a 10% code due
+    on 1159 (2310), all of the 10% goods sent back, then the 1210 still owed paid: 1159 holds nothing
+    and the input tax account the whole 210, with nothing left pending."""
+    from test_receipt_accounting import _receive, _return
+
+    auth, caja = await _cash_company(client, session, "purchase")
+    ok(await post(client, auth, "/accounting/accounts", {"code": "1159", "name": "Input tax reduced",
+                                                          "account_type": "asset"}))
+    listed = ok(await client.get("/companies/me/purchasing-taxes", headers=auth["headers"]))
+    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "purchase", cash_basis=True,
+                                                   input_account="1159")], "purchase"))["IVA reducido caja"]["id"]
+    skus = [f"CB-{uuid.uuid4().hex[:6]}" for _ in range(2)]
+    bill = await finalized(client, auth, await doc(client, auth, "bill", [
+        {**line(100.0, c, quantity=10), "sku": sku, "name": sku} for c, sku in zip((caja, red), skus)]))
+    assert bill["total"] == 2310.0
+    ok(await _receive(client, auth, bill["id"], *({"po_line_index": i, "sku": sku, "name": sku, "quantity_received": 10}
+                                                  for i, sku in enumerate(skus))))
+    ok(await _return(client, auth, bill["id"], (await get(client, auth, bill["id"]))["received_item_ids"][1], 10))
+    assert (await get(client, auth, bill["id"]))["amount_outstanding"] == 1210.0
+
+    async def accounts():
+        books, held = await account_balances(session, auth), await roles(session, auth)
+        assert await unbalanced_entries(session, auth) == []
+        return pytest.approx((held.get("tax_input_pending", 0), held.get("tax_input", 0), books.get("1159", 0)),
+                             abs=0.005)
+
+    assert await accounts() == (210.0, 0.0, 0.0)
+    ok(await pay(client, auth, bill["id"], 1210.0))
+    assert await accounts() == (0.0, 210.0, 0.0)

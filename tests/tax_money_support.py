@@ -149,33 +149,40 @@ async def roles(session, auth) -> dict:
     return (await _books(session, auth))[0]
 
 
-async def account_balances(session, auth) -> dict:
-    """Debit minus credit of the company's posted journal entries, by account code."""
+async def _posted_lines(session, auth) -> list[dict]:
+    """Every line of the company's posted journal entries."""
     session.expire_all()
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalars().all()
+    return [e for row in rows if row.state.get("status") == "posted" for e in row.state.get("entries") or []]
+
+
+def _summed(keyed) -> dict:
+    """Debit minus credit of each (key, line) pair, by key."""
     out: dict = {}
-    for row in rows:
-        if row.state.get("status") == "posted":
-            for e in row.state.get("entries") or []:
-                out[e.get("account")] = round(out.get(e.get("account"), 0) + float(e.get("debit") or 0)
-                                              - float(e.get("credit") or 0), 6)
+    for key, e in keyed:
+        out[key] = round(out.get(key, 0) + float(e.get("debit") or 0) - float(e.get("credit") or 0), 6)
     return out
+
+
+async def account_balances(session, auth) -> dict:
+    """Debit minus credit of the company's posted journal entries, by account code."""
+    return _summed((e.get("account"), e) for e in await _posted_lines(session, auth))
+
+
+async def account_funds(session, auth, *accounts: str) -> dict:
+    """Debit minus credit of the company's posted journal entries on the account codes
+    ``accounts``, by (account, fund); a line with no fund under None."""
+    out = _summed(((e["account"], e.get("fund_id")), e) for e in await _posted_lines(session, auth)
+                  if e.get("account") in accounts)
+    return {k: v for k, v in out.items() if round(v, 2)}
 
 
 async def role_funds(session, auth, *names: str) -> dict:
     """Debit minus credit of the company's posted journal entries on the roles ``names``, by
     (role, fund); a line with no fund under None."""
-    session.expire_all()
-    rows = (await session.execute(select(Projection).where(
-        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalars().all()
-    out: dict = {}
-    for row in rows:
-        if row.state.get("status") == "posted":
-            for e in row.state.get("entries") or []:
-                for role in set(e.get("account_roles") or []) & set(names):
-                    key = (role, e.get("fund_id"))
-                    out[key] = round(out.get(key, 0) + float(e.get("debit") or 0) - float(e.get("credit") or 0), 6)
+    out = _summed(((role, e.get("fund_id")), e) for e in await _posted_lines(session, auth)
+                  for role in set(e.get("account_roles") or []) & set(names))
     return {k: v for k, v in out.items() if round(v, 2)}
 
 

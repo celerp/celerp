@@ -1304,6 +1304,9 @@ class JELine(BaseModel):
     # Which line of its entry this is (money.line_no), on every line of an entry where some line
     # stands elsewhere than its number: a line written as parts, or one not written.
     line_no: int | None = None
+    # On a line of a pending tax role, the account the cash-basis tax it holds is due on
+    # (cash_basis): its code's own account, or the side's tax account.
+    tax_account: str | None = None
 
 
 class AccJournalEntryFx(BaseModel):
