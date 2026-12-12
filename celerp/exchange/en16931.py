@@ -345,7 +345,6 @@ def amount(text: str | None, term: str) -> Decimal:
     naming its term, and so does one past the money limit (within_money_limit)."""
     from celerp.schemas.numbers import within_money_limit
 
-    text = (text or "").strip()
     try:
         value = to_decimal(text) if text else None
     except InvalidOperation:

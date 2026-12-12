@@ -821,10 +821,14 @@ async def test_a_code_that_taxes_part_of_the_amount_exports_its_taxed_share_and_
     rows = await codes(client, auth, [code("Half10", 10, versions=[{"rate": 10, "base_fraction": 0.5}]),
                                       code("R10", 10)])
     issued = await finalized(client, auth, await doc(
-        client, auth, "invoice", [line(100, rows["Half10"]["id"]), line(100, rows["R10"]["id"])], contact_id=cid,
+        client, auth, "invoice", [line(100, rows["Half10"]["id"]), line(100, rows["R10"]["id"]),
+                                  line(0, rows["R10"]["id"])], contact_id=cid,
         discount=10, discount_type="percentage"))
     assert (issued["tax"], issued["total"]) == (13.5, 193.5)
     model = await _exported_matches_document(client, auth, issued)
+    # Each part of the split line carries its share of the unit price; a whole line, also a free one, its own.
+    assert [(li.id, li.price, li.allowance) for li in model.lines] == [
+        ("1", Decimal("50"), None), ("1.1", Decimal("50"), None), ("2", Decimal("100"), None), ("3", Decimal("0"), None)]
     assert {(t.category, t.rate, t.taxable, t.tax) for t in model.tax_subtotals} == {
         ("S", Decimal(10), Decimal("135.00"), Decimal("13.50")), ("Z", Decimal(0), Decimal("45.00"), Decimal("0.00"))}
     assert model.line_total == Decimal("200.00") and model.allowance_total == Decimal("20.00")

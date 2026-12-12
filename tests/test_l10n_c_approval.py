@@ -566,6 +566,9 @@ async def test_a_changed_core_tax_calculation_is_held_by_the_fiscal_check(client
     # A record with no document gives the release nothing to compute, so it compares with nothing.
     written_out = {"name": "invoice", "record": {"total": "1121.11"}, "expected_digest": "0" * 64}
     assert gate.compare([written_out]) == [gate.COULD_NOT_COMPARE]
+    # Nor does a document the document rule cannot compute (it has no lines).
+    no_lines = {"name": "invoice", "record": {"document": {"currency": "PHP"}}, "expected_digest": "0" * 64}
+    assert gate.compare([no_lines]) == [gate.COULD_NOT_COMPARE]
 
 
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
