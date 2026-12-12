@@ -38066,5 +38066,9 @@
     "tests/test_typed_rate_doors.py::test_a_typed_rate_is_read_as_written[7.5-figure0-tax version rate cell]": 0.007925093173980713,
     "tests/test_l10n_c_issued_fulfilment.py::test_an_issued_invoice_takes_its_card_collection": 0.029706340050324798,
     "tests/test_browser/test_help_capture.py::test_a_month_inside_another_date_is_not_the_day_the_capture_ran": 0.022147137904539704,
-    "tests/test_tax_cash_basis.py::test_cash_basis_bill_in_another_currency_returned_in_full_classifies_the_conversion_cent": 1.07643947401084
+    "tests/test_tax_cash_basis.py::test_cash_basis_bill_in_another_currency_returned_in_full_classifies_the_conversion_cent": 1.07643947401084,
+    "tests/test_l10n_tax_returns.py::test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries": 2.068982969969511,
+    "tests/test_tax_cash_basis.py::test_cash_basis_credit_moves_only_the_tax_the_note_carries": 3.1888195257633924,
+    "tests/test_tax_cash_basis.py::test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate": 0.7603492168709636,
+    "tests/test_tax_cash_basis.py::test_cash_basis_supplier_return_settles_the_tax_of_the_goods_sent_back": 3.1943823038600385
 }
