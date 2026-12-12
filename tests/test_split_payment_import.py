@@ -1353,7 +1353,7 @@ async def test_a_released_build_refund_entry_is_found_under_the_key_variant_it_w
     from sqlalchemy import select, text
     from celerp.models.ledger import LedgerEntry
     from celerp.services.je_keys import je_idempotency_key
-    from celerp.services.payments import _REFUND_EVENTS, receive_payment, receive_refund
+    from celerp.services.payments import REFUND_EVENTS, receive_payment, receive_refund
     co = stripe_company
     await _two_open_invoices(co)
     assert await receive_payment(_split(co)) is True
@@ -1372,7 +1372,7 @@ async def test_a_released_build_refund_entry_is_found_under_the_key_variant_it_w
     assert refund != "je:auto:older"
     async with maker(co.engine)() as s:
         event = (await s.execute(select(LedgerEntry).where(
-            LedgerEntry.company_id == co.cid, LedgerEntry.event_type.in_(_REFUND_EVENTS)))).scalar_one()
+            LedgerEntry.company_id == co.cid, LedgerEntry.event_type.in_(REFUND_EVENTS)))).scalar_one()
         assert (event.data["payment_index"], event.data["refund_number"]) == (0, 0)
         [variant] = (await s.execute(select(LedgerEntry.idempotency_key).where(
             LedgerEntry.company_id == co.cid, LedgerEntry.entity_id == refund,

@@ -1584,6 +1584,8 @@ def data_row(
 
 
 # Cell types that hold figures: their cells and headers sit right, so a header stays over its numbers.
+# The class of a cell holding a number, right-aligned.
+NUM = "cell--number"
 NUMERIC_CELL_TYPES = frozenset({"number", "money", "rate", "weight"})
 
 

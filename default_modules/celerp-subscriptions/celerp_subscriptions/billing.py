@@ -37,6 +37,7 @@ from celerp.services.business_time import business_today
 from celerp.services.company_lock import lock_projections, locked_company
 from celerp.services.document_lines import strip_line_ids
 from celerp.services.money import document_line_amount, document_line_unit, round_money, to_stored_float
+from celerp.services.payments import STRIPE
 from celerp.services.peer_lines import granted_from_stored
 from celerp.services.permissions import missing_permission, role_has_permission
 from celerp.services.record_quantities import template_label
@@ -103,7 +104,10 @@ def periods_of(state: dict) -> dict[str, dict]:
     return copy.deepcopy(dict(state.get("periods") or {}))
 
 
-STRIPE, CELERP, MOVING = "stripe", "celerp", "moving"
+CELERP = "celerp"
+MOVING = "moving"
+# The field of a billing-owner move holding what Stripe refused.
+REFUSED = "refused"
 OWNERS = (STRIPE, CELERP)  # who can bill a subscription
 
 
@@ -138,7 +142,7 @@ def decision_shown(move: dict) -> str:
     """What a person saying who bills a moving change was shown: the change (its key) and the
     refusal they decide after. Their confirm carries it, so it settles only that change, never
     one started or refused differently since."""
-    refused = move.get("refused") or {}
+    refused = move.get(REFUSED) or {}
     return f"{move['key']}|{refused.get('key', '')}"
 
 

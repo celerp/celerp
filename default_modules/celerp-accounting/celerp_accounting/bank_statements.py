@@ -34,7 +34,7 @@ from celerp.events.engine import emit_event, keyed_event, refuse_other_request, 
 from celerp.importers.results import keyed_reason
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
-from celerp.services.payments import lock_recorded_unmatched
+from celerp.services.payments import lock_recorded_unmatched, ONLINE_DEPOSIT_ACCOUNT_KEY
 from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
@@ -1886,7 +1886,7 @@ async def _stripe_opening(db: AsyncSession, company_id: uuid.UUID, bank_id: uuid
 
     company = await db.get(Company, company_id)
     settings = (company.settings if company is not None else None) or {}
-    held = await stripe_bank(db, company_id, settings.get("stripe_deposit_account"))
+    held = await stripe_bank(db, company_id, settings.get(ONLINE_DEPOSIT_ACCOUNT_KEY))
     if held is None or held.id != bank_id or not settings.get("opening_balance_date"):
         return None
     answer = await stripe_opening_balance(str(company_id))

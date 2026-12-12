@@ -19,7 +19,7 @@ from celerp.notifications import service as notification_service
 from celerp.tax_regimes import country_names
 from ui.i18n import t
 
-_CATEGORY = "settings"
+CATEGORY = "settings"
 _TITLE = "l10n.pack_missing.title"
 
 
@@ -32,14 +32,14 @@ async def sync_pack_notice(session: AsyncSession, company_id: uuid.UUID | None =
     elif codes := missing():
         body, params = "l10n.pack_missing.body", {"countries": list(codes)}
     elif company_id is None:
-        await notification_service.clear_every_company(session, _CATEGORY, title)
+        await notification_service.clear_every_company(session, CATEGORY, title)
         return
     else:
-        await notification_service.clear_standing(session, company_id, _CATEGORY, title)
+        await notification_service.clear_standing(session, company_id, CATEGORY, title)
         return
     english = {"countries": country_names(codes, "en")} if params else {}
     text, i18n = t(body, "en", **english), {"title": _TITLE, "body": body, "params": params}
     if company_id is None:
-        await notification_service.notify_every_company(session, _CATEGORY, title, text, i18n=i18n)
+        await notification_service.notify_every_company(session, CATEGORY, title, text, i18n=i18n)
     else:
-        await notification_service.notify_standing(session, company_id, _CATEGORY, title, text, i18n=i18n)
+        await notification_service.notify_standing(session, company_id, CATEGORY, title, text, i18n=i18n)

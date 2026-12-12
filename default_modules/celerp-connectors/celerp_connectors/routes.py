@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, refusal, refusal_detail
-from celerp.connectors.base import SyncEntity
+from celerp.connectors.base import SyncEntity, ACCOUNT
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
@@ -30,6 +30,8 @@ from celerp.services.permissions import get_current_company_settings, require_pe
 from ui.i18n import refusal_text, t
 from ui.components.encode import inert_media_type
 from celerp.agent_markers import agent_excluded
+from celerp.services.journal_accounts import CHART_MODULE
+from celerp.services.payments import STRIPE
 
 log = logging.getLogger(__name__)
 
@@ -665,11 +667,11 @@ async def stripe_account(
     None. 404 when no Stripe account is connected."""
     from celerp.connectors.relay_token import account_context, account_shared
 
-    account = await _relay_answer(account_context("stripe"))
+    account = await _relay_answer(account_context(STRIPE))
     if account is None:
         raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
-    return {"account": account.get("store_handle"), "name": account.get("display_name"),
-            "shared": await account_shared(company_id, "stripe", account)}
+    return {ACCOUNT: account.get("store_handle"), "name": account.get("display_name"),
+            "shared": await account_shared(company_id, STRIPE, account)}
 
 
 @router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance at the start of the first import day beside the books, with the opening figure that makes them agree.")
@@ -684,7 +686,7 @@ async def stripe_opening_balance(
     Stripe cannot say now, and empty with no opening balance date."""
     from celerp.connectors import upsert
 
-    require_on(await company_settings(company_id), "celerp-accounting")
+    require_on(await company_settings(company_id), CHART_MODULE)
     return await upsert.stripe_opening_balance(company_id)
 
 
@@ -701,18 +703,18 @@ async def connect_stripe(
     from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
     from celerp.connectors.relay_token import account_context, account_shared
 
-    account = await _relay_answer(account_context("stripe"))
+    account = await _relay_answer(account_context(STRIPE))
     if account is None:
         raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
-    if (shared := await account_shared(company_id, "stripe", account)) is not None:
+    if (shared := await account_shared(company_id, STRIPE, account)) is not None:
         raise HTTPException(status_code=409, detail=shared)
     try:
-        await claim_connector_ownership(session, company_id, "stripe", default_sync_frequency="manual")
+        await claim_connector_ownership(session, company_id, STRIPE, default_sync_frequency="manual")
     except ConnectorOwnershipError as exc:
         await session.rollback()
         raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
     await session.commit()
-    return {"ok": True, "account": account.get("store_handle"), "name": account.get("display_name")}
+    return {"ok": True, ACCOUNT: account.get("store_handle"), "name": account.get("display_name")}
 
 
 @open_router.delete("/{connector_name}/credentials", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a connected store or app from this company.")
@@ -1047,7 +1049,7 @@ async def _set_stripe_balance_move_reconciled(
     from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask
     from celerp.services.company_lock import lock_company
 
-    require_on(await company_settings(company_id), "celerp-accounting")
+    require_on(await company_settings(company_id), CHART_MODULE)
     not_listed = refusal("connectors.stripe_balance_not_listed",
                          "This Stripe balance move is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
@@ -1055,9 +1057,9 @@ async def _set_stripe_balance_move_reconciled(
     marked = True
     if signature is None:
         await lock_company(session, cid)
-        marked = await reconciled_marks.unmark(session, cid, "stripe", txn_id)
+        marked = await reconciled_marks.unmark(session, cid, STRIPE, txn_id)
     entry, flipped = await _mark_attention_entry(
-        session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
+        session, company_id, STRIPE, SyncEntity.JOURNALS.value, txn_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed, marked=marked,
     )
     if signature is None:
@@ -1108,14 +1110,14 @@ async def _set_stripe_payment_reconciled(
                          "This Stripe payment is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
     entry, flipped = await _mark_attention_entry(
-        session, company_id, "stripe", SyncEntity.ORDERS.value, payment_id, signature,
+        session, company_id, STRIPE, SyncEntity.ORDERS.value, payment_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed,
     )
     cid = uuid.UUID(str(company_id))
     if flipped and signature is None:
-        await reconciled_marks.unmark(session, cid, "stripe", payment_id)
+        await reconciled_marks.unmark(session, cid, STRIPE, payment_id)
     elif flipped:
-        await reconciled_marks.mark(session, cid, "stripe", payment_id, je_id=None, missing=0,
+        await reconciled_marks.mark(session, cid, STRIPE, payment_id, je_id=None, missing=0,
                                     entry=entry)
     await session.commit()
     return {"entry": entry}

@@ -63,7 +63,7 @@ from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
-from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account
+from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account, CHART_MODULE
 from celerp.services.recognition import GIFT_CATEGORIES
 from celerp.services.tax_seed_notice import reconcile_tax_seed_notices
 from ui.i18n import t
@@ -602,7 +602,7 @@ async def _check_books_change(session: AsyncSession, company_id, current: dict, 
         return value
     from celerp.modules.boundary import require_on
     if key == "stripe_payout_bank":
-        require_on(current, "celerp-accounting")
+        require_on(current, CHART_MODULE)
         from celerp_accounting.models import BankAccount
         if not isinstance(value, str) or (await session.execute(select(BankAccount.id).where(
                 BankAccount.company_id == company_id, BankAccount.chart_account_code == value,

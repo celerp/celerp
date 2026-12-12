@@ -387,6 +387,10 @@ class FirstSync:
 
 
 FIRST_SYNC_METADATA_KEY = "first_sync"
+# A sync step's outcome when it wrote a new record (SyncResult.count).
+CREATED = "created"
+# The connected account's handle in a connector's account answer.
+ACCOUNT = "account"
 
 
 def first_sync_metadata(operation: str | None) -> dict:

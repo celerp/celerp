@@ -15,9 +15,12 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
-from celerp.services.money import to_float
+from celerp.services.money import to_float, CURRENCY
 from celerp_subscriptions.billing import CELERP, MOVING, doc_state, ownership, periods_of, write_agreement
 from celerp_subscriptions.periods import BILLED, Schedule
+from celerp.connectors.base import CREATED
+from celerp.events.types import EventType
+from celerp_subscriptions.metrics import SALES
 
 UNMAPPABLE = "connectors.stripe_unmappable"
 
@@ -105,7 +108,7 @@ def stripe_terms(sub: dict) -> dict:
 
     with _stripe_refusals_listed():
         code = _stripe_currency(sub, "subscription")
-        return {"schedule": _schedule_terms(sub), "currency": code, "line_items": _lines(sub, code),
+        return {"schedule": _schedule_terms(sub), CURRENCY: code, "line_items": _lines(sub, code),
                 "modifiers": _modifiers(sub)}
 
 
@@ -119,7 +122,7 @@ def terms_differ(state: dict, terms: dict) -> str | None:
     """Where the agreement's terms are not Stripe's ``terms`` (stripe_terms): "schedule" (its
     frequency fields or currency), "lines" (what a line charges), the first commercial modifier
     Stripe applies (MODIFIERS: an agreement holds none), or None when they are the same."""
-    if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get("currency") != terms["currency"]:
+    if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get(CURRENCY) != terms[CURRENCY]:
         return "schedule"
     if priced(state.get("line_items")) != priced(terms["line_items"]):
         return "lines"
@@ -179,19 +182,19 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             today = await company_today(session, cid)
             ends = _ends(sub, tz, today)
             if existing is None:
-                code, lines = terms["currency"], terms["line_items"]
+                code, lines = terms[CURRENCY], terms["line_items"]
                 anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing_date").isoformat()
                 money = document_money({}, lines, code, keep_unrated_tax=True)
-                ref = await claim_number(session, company, draft_counter("subscription_invoice"))
+                ref = await claim_number(session, company, draft_counter(SALES))
                 contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None
-                data = {"doc_type": "subscription_invoice", "ref_id": ref, "contact_id": contact_id,
+                data = {"doc_type": SALES, "ref_id": ref, "contact_id": contact_id,
                         "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
-                        "line_items": lines, "currency": code, **money, "amount_paid": 0.0,
+                        "line_items": lines, CURRENCY: code, **money, "amount_paid": 0.0,
                         "amount_outstanding": to_stored_float(money["total"]), "issue_date": anchor,
                         "start_date": anchor, "anchor_date": anchor, **terms["schedule"], "billing_timing": "advance",
                         "generation_mode": "manual_due", "status": _status(sub), "stripe_subscription_id": sub_id}
                 actor = await _owner_actor(session, cid, "the Stripe subscription")
-                await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type="doc.created",
+                await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type=EventType.DOC_CREATED,
                                  data=data, actor_id=actor.id, location_id=None, source="subscription",
                                  idempotency_key=idem_key)
                 await session.flush()
@@ -199,7 +202,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                 _, notice = await _follow(session, cid, row, sub, terms, ends, today)
                 await place_stripe_invoices(session, cid, entity_id)
                 await session.commit()
-                return "created", notice
+                return CREATED, notice
             outcome, notice = await _follow(session, cid, existing, sub, terms, ends, today)
             await session.commit()
     return outcome, notice
@@ -294,7 +297,7 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
         from celerp.services.money import to_stored_float
         from celerp_docs.doc_money import document_money
 
-        money = document_money({}, terms["line_items"], terms["currency"], keep_unrated_tax=True)
+        money = document_money({}, terms["line_items"], terms[CURRENCY], keep_unrated_tax=True)
         changes |= {"line_items": terms["line_items"], **money, "amount_outstanding": to_stored_float(money["total"])}
     before = row.version
     await write_agreement(session, cid, row.entity_id, changes, None)

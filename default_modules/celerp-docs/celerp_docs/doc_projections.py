@@ -7,7 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from celerp.services.document_lines import received_line_index
-from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float, CURRENCY
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
 from celerp_docs.doc_money import LIST_TOTAL_FIELDS, list_money, list_totals
 
@@ -148,7 +148,7 @@ def _unsettled(state: dict, paid) -> tuple[Decimal, Decimal]:
     """(paid, what the document owes less what is paid and credited on it) in document
     currency: below zero by what payments and credit notes settled beyond the total, as a
     credit note that came for a refund does until the refund takes its part back off the payment."""
-    currency = str(state.get("currency") or "USD")
+    currency = str(state.get(CURRENCY) or "USD")
     owed = round_money(money_net(state.get("total", 0), state.get("returned_credit", 0))
                        + to_decimal(state.get("supplier_credit", 0) or 0), currency)
     paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)

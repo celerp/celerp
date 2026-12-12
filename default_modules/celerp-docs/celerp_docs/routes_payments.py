@@ -29,13 +29,13 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.schemas.numbers import Count
 from celerp.services import payments as pay
-from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, stripe_refund_key
+from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, stripe_refund_key, DELETED, STRIPE
 from celerp.services.account_roles import resolve
 from celerp.services.auth import get_current_company_id, get_current_user, require_install_owner
 from celerp.services.business_time import business_date_at, business_timezone
 from celerp.services.doc_balance import is_awaiting_payment, outstanding_balance
 from celerp.services.journal_accounts import require_settlement_account
-from celerp.services.money import books_currency, checked_exchange_rate, figure_text, money_text, require_doc_rate, round_money, to_decimal, to_stored_float
+from celerp.services.money import books_currency, checked_exchange_rate, figure_text, money_text, require_doc_rate, round_money, to_decimal, to_stored_float, CURRENCY
 from celerp.services.permissions import require_permission
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -180,7 +180,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     Stripe reported before the payment could be recorded apply with it."""
     if not reference:
         return None
-    from celerp.services.payments import ONLINE_METHOD, holds_allocation
+    from celerp.services.payments import STRIPE, holds_allocation
     allocation = allocation or reference
     if holds_allocation(doc_state, allocation):
         return None  # already recorded - a repeated delivery
@@ -204,7 +204,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     from celerp_docs.routes import _get_doc, apply_doc_payment
     body = {"amount": to_stored_float(amount), "payment_date": business_date_at(paid_at, timezone),
             "currency": currency.upper(), "bank_account": account, "conversion_rate": float(rate),
-            "method": ONLINE_METHOD, "reference": reference}
+            "method": STRIPE, "reference": reference}
     if managed:
         body["stripe_managed"] = True
     if allocation != reference:
@@ -212,11 +212,11 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     # Stripe can attach a share again after detaching it (record_stripe_detach): each
     # attachment is a recording of its own, keyed by how many were taken off before it.
     detached = sum(1 for p in doc_state.get("payments", [])
-                   if p.get("method") == ONLINE_METHOD and pay.allocation_of(p) == allocation and p.get("status") == "deleted")
+                   if p.get("method") == STRIPE and pay.allocation_of(p) == allocation and p.get("status") == "deleted")
     try:
         entry, _amount = await apply_doc_payment(
             session, company_id, entity_id, body,
-            source="stripe", actor_id=await _company_owner_id(session, company_id),
+            source=STRIPE, actor_id=await _company_owner_id(session, company_id),
             idempotency_key=idempotency_key or (f"{allocation}:attached:{detached}" if detached else allocation),
             books=(base, rate), commit=False,
         )
@@ -247,7 +247,7 @@ async def record_stripe_detach(session, company_id, row: Projection, allocation:
     await remove_doc_payment(session, company_id, row.entity_id, row, payment,
                              actor_id=await _company_owner_id(session, company_id),
                              reason="Stripe detached the payment from this invoice.",
-                             key=f"{allocation}:detached:{payment['index']}", digest=None, source="stripe")
+                             key=f"{allocation}:detached:{payment['index']}", digest=None, source=STRIPE)
     return True
 
 
@@ -259,7 +259,7 @@ def _online_payment(state: dict, reference: str, allocation: str | None, *, live
     from celerp.services.payments import allocation_of
     return next((p for p in state.get("payments", [])
                  if p.get("reference") == reference and allocation in (None, allocation_of(p))
-                 and (p.get("status") == "active" if live else p.get("status") != "deleted")), None)
+                 and (p.get("status") == "active" if live else p.get("status") != DELETED)), None)
 
 
 async def recorded_payment_books(session, company_id, row: Projection, reference: str,
@@ -348,7 +348,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
             f"Refund currency {currency.upper()} does not match document currency {doc_currency}.",
             refund_currency=currency.upper(), doc_currency=doc_currency))
     payment = _online_payment(row.state, reference, allocation)
-    if payment is None or payment.get("method") != "stripe":
+    if payment is None or payment.get("method") != STRIPE:
         raise HTTPException(status_code=409, detail=refusal(
             "pay.err_refund_not_on_document", "The refunded payment is not on this document."))
     released_at = payment.get("stripe_released_at")
@@ -370,8 +370,8 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
     if transition == "applied":
         return await apply_payment_refund(
             session, company_id, entity_id, row, payment, amount=amount, refund_date=day, books=books,
-            data={"method": "stripe", "reference": reference, "refund_id": refund_id},
-            actor_id=actor, source="stripe", idempotency_key=key)
+            data={"method": STRIPE, "reference": reference, "refund_id": refund_id},
+            actor_id=actor, source=STRIPE, idempotency_key=key)
     applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(refund_id, cycle, "applied"))
     if applied is None:
         raise HTTPException(status_code=409, detail=refusal(
@@ -381,7 +381,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
         raise HTTPException(status_code=422, detail=refusal(
             "pay.err_reversal_mismatch", "The reversal does not match the refund it reverses."))
     return await reverse_payment_refund(session, company_id, entity_id, row, payment, refund,
-                                        reversal_date=day, books=books, actor_id=actor, source="stripe",
+                                        reversal_date=day, books=books, actor_id=actor, source=STRIPE,
                                         idempotency_key=key)
 
 
@@ -398,7 +398,7 @@ async def record_stripe_release(session, company_id, row: Projection, *, referen
     from celerp.notifications import service as notif_service
     allocation = allocation or reference
     payment = _online_payment(row.state, reference, allocation, live=False)
-    if payment is None or payment.get("method") != "stripe":
+    if payment is None or payment.get("method") != STRIPE:
         return False
     if payment.get("stripe_released_at"):
         return True
@@ -406,7 +406,7 @@ async def record_stripe_release(session, company_id, row: Projection, *, referen
         session, company_id=company_id, entity_id=row.entity_id, entity_type="doc",
         event_type="doc.payment.stripe_released",
         data={"payment_index": payment["index"], "reference": reference, "released_at": released_at.isoformat()},
-        actor_id=await _company_owner_id(session, company_id), location_id=None, source="stripe",
+        actor_id=await _company_owner_id(session, company_id), location_id=None, source=STRIPE,
         idempotency_key=f"stripe-release:{allocation}")
     if not getattr(entry, "was_deduped", False):
         ref = _doc_ref(row.state) or row.entity_id
@@ -455,7 +455,7 @@ async def record_stripe_dispute(session, company_id, row: Projection, payment: d
         data={"payment_index": payment["index"], "reference": payment["reference"], "dispute_id": dispute_id,
               "state": state, "outcome": outcome, "amount_minor": amount_minor, "currency": currency.lower(),
               "occurred_at": occurred_at.isoformat() if occurred_at else None, "posted": postings},
-        actor_id=await _company_owner_id(session, company_id), location_id=None, source="stripe",
+        actor_id=await _company_owner_id(session, company_id), location_id=None, source=STRIPE,
         idempotency_key=pay.dispute_step_key(dispute_id, state))
     if getattr(entry, "was_deduped", False):
         return False
@@ -722,7 +722,7 @@ async def payments_unmatched_refund_invoices(refund_id: str, cycle: Count, compa
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_PAYABLE_TYPES)))).all()
     items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
-              "contact_name": r.state.get("contact_name"), "currency": kept.currency}
+              "contact_name": r.state.get("contact_name"), CURRENCY: kept.currency}
              for r in rows if holds_online_payment(r.state or {}, kept.reference)]
     return {"items": sorted(items, key=lambda i: i["ref"])}
 

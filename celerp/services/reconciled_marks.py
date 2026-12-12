@@ -11,6 +11,7 @@ again."""
 from __future__ import annotations
 
 import uuid
+from celerp.services.company_settings import SYSTEM
 
 ENTITY_TYPE = "reconciled_mark"
 
@@ -56,7 +57,7 @@ async def _emit(session, cid: uuid.UUID, platform: str, record_id: str, event_ty
     key = mark_key(platform, record_id)
     seq = (await _states(session, cid, platform)).get(record_id, {}).get("seq", 0)
     await emit_event(session, company_id=cid, entity_id=key, entity_type=ENTITY_TYPE, event_type=event_type,
-                     actor_id=None, location_id=None, source="system", idempotency_key=f"{key}:{seq}",
+                     actor_id=None, location_id=None, source=SYSTEM, idempotency_key=f"{key}:{seq}",
                      metadata_={}, data={"platform": platform, "record_id": record_id, **data})
 
 

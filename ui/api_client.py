@@ -18,6 +18,7 @@ from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side
 from ui.i18n import current_lang, refusal_text, t
 from celerp.services.money import to_float
+from ui.components.operation_key import FIELD
 
 logger = logging.getLogger(__name__)
 
@@ -4537,7 +4538,7 @@ async def set_bank_opening(token: str, bank_id: str, amount: float, date: str, k
     names the figure before (previous_opening)."""
     async with _api_client(token) as c:
         return _raise(await c.put(f"/accounting/bank-accounts/{bank_id}/opening",
-                                  json={"amount": amount, "date": date, "idempotency_key": key})).json()
+                                  json={"amount": amount, "date": date, FIELD: key})).json()
 
 
 async def connect_stripe(token: str) -> dict:

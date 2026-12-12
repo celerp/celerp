@@ -77,6 +77,7 @@ from celerp.services.permissions import locked_authority, require_permission
 from celerp.schemas.numbers import ExactAmount, FiniteFloat, PositiveFloat
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
+from celerp.events.types import EventType
 
 logger = logging.getLogger(__name__)
 
@@ -3222,6 +3223,7 @@ async def post_transfer(session: AsyncSession, company_id: uuid.UUID, actor_id, 
     committing: the one posting a person's transfer and a Stripe payout (``provider``: the key
     is the payout's own id, transfer_journal_id) make. The same key with the same request
     answers what the first did; with another it is refused."""
+    from celerp_accounting.migration_sink import JOURNAL
     from celerp_accounting.statement_lines import scoped
 
     await lock_company(session, company_id)
@@ -3244,8 +3246,8 @@ async def post_transfer(session: AsyncSession, company_id: uuid.UUID, actor_id, 
         session,
         company_id=company_id,
         entity_id=je_id,
-        entity_type="journal_entry",
-        event_type="acc.journal_entry.created",
+        entity_type=JOURNAL,
+        event_type=EventType.ACC_JOURNAL_ENTRY_CREATED,
         data={
             "memo": memo,
             "ts": when,
@@ -3265,7 +3267,7 @@ async def post_transfer(session: AsyncSession, company_id: uuid.UUID, actor_id, 
         session,
         company_id=company_id,
         entity_id=je_id,
-        entity_type="journal_entry",
+        entity_type=JOURNAL,
         event_type="acc.journal_entry.posted",
         data={"ts": when},
         actor_id=actor_id,

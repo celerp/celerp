@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
+from celerp.services.money import CURRENCY
+from celerp.services.payments import CREATED_FIELD, ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
+from celerp.services.recognition import MANUAL_PREFIX, PREFIX
 
 _TAKEN = ("pending", "in_transit", "paid")
-_REVERSED = ("failed", "canceled")
+_FAILED = "failed"
+_REVERSED = (_FAILED, "canceled")
 
 
 async def _bank(session, company_id: uuid.UUID, code: str | None):
@@ -70,11 +74,11 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             if paid is None:
                 # The banks chosen in the books when the payout is posted.
                 settings = (await session.get(Company, cid)).settings or {}
-                day = stripe_day(int(payout["created"]), tz)
+                day = stripe_day(int(payout[CREATED_FIELD]), tz)
                 opening = settings.get("opening_balance_date")
                 if opening and day.isoformat() <= opening:
                     return "noop"
-                source = await _bank(session, cid, settings.get("stripe_deposit_account"))
+                source = await _bank(session, cid, settings.get(ONLINE_DEPOSIT_ACCOUNT_KEY))
                 target = await _bank(session, cid, settings.get("stripe_payout_bank"))
                 moves.append((paid_key, day))
             else:
@@ -82,14 +86,14 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                 target = await session.get(BankAccount, uuid.UUID(paid.data["to_bank_account_id"]))
             if status in _REVERSED:
                 returned = payout.get("failure_balance_transaction")
-                if not isinstance(returned, dict) or returned.get("created") is None:
+                if not isinstance(returned, dict) or returned.get(CREATED_FIELD) is None:
                     raise Refused("connectors.stripe_payout_return_unread")
-                moves.append((reversed_key, stripe_day(int(returned["created"]), tz)))
+                moves.append((reversed_key, stripe_day(int(returned[CREATED_FIELD]), tz)))
             if not moves:
                 return "noop"
             if source is None or target is None:
                 raise Refused("connectors.stripe_payout_banks")
-            currency = str(payout.get("currency") or "").upper()
+            currency = str(payout.get(CURRENCY) or "").upper()
             for bank in (source, target):
                 if bank.currency != currency:
                     raise Refused("connectors.stripe_payout_currency", currency=currency, bank_currency=bank.currency)
@@ -107,7 +111,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                     date=date.fromisoformat(when) if when else day,
                     description=f"Stripe payout {po}", reference=po, idempotency_key=key), provider=True)
             await session.commit()
-            return "created"
+            return CREATED_FIELD
 
 
 
@@ -157,7 +161,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
                 LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
                 ledger_field(PAYMENT_REFERENCE) == reference).order_by(LedgerEntry.entity_id))).scalars():
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
-            entries += [f"je:auto:{doc_id}:pay:{p['index']}"
+            entries += [f"{PREFIX}{doc_id}:pay:{p['index']}"
                         for p in ((row.state or {}) if row else {}).get("payments", [])
                         if p.get("reference") == reference and p.get("status") == "active"]
         return entries or None
@@ -202,7 +206,7 @@ async def balance_marks(session, cid: uuid.UUID) -> dict[str, dict]:
     from celerp.services import reconciled_marks
 
     return {tid: {"recorded": sum(int(m["missing"]) for m in m_["live"]), "latest": m_["latest"]}
-            for tid, m_ in (await reconciled_marks.marks(session, cid, "stripe")).items()}
+            for tid, m_ in (await reconciled_marks.marks(session, cid, STRIPE)).items()}
 
 
 async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
@@ -218,21 +222,21 @@ async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
     from celerp_accounting.routes import _je_entries_for_account
 
     tid, move = str(entry["id"]), entry.get("move") or {}
-    to_record, currency = int(entry["to_record"]), str(move.get("currency") or "").upper()
+    to_record, currency = int(entry["to_record"]), str(move.get(CURRENCY) or "").upper()
     je_id = None
     if to_record:
-        bank = await _bank(session, cid, ((await session.get(Company, cid)).settings or {}).get("stripe_deposit_account"))
-        named = {m["je_id"] for m_ in (await reconciled_marks.marks(session, cid, "stripe")).values()
+        bank = await _bank(session, cid, ((await session.get(Company, cid)).settings or {}).get(ONLINE_DEPOSIT_ACCOUNT_KEY))
+        named = {m["je_id"] for m_ in (await reconciled_marks.marks(session, cid, STRIPE)).values()
                  for m in m_["live"] if m.get("je_id")}
         rows = [r for r in (await _je_entries_for_account(session, cid, bank) if bank else [])
-                if r["je_id"].startswith("je:manual:") and r["je_id"] not in named
+                if r["je_id"].startswith(MANUAL_PREFIX) and r["je_id"] not in named
                 and await _held(session, cid, bank, [r["je_id"]], currency) == to_record]
         if not rows:
             raise Refused("connectors.stripe_balance_no_hand_entry", kind=str(move.get("type") or ""),
                           amount=str(signed_stripe_amount(to_record, currency)),
                           currency=currency)
         je_id = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
-    await reconciled_marks.mark(session, cid, "stripe", tid, je_id=je_id, missing=int(entry["missing"]),
+    await reconciled_marks.mark(session, cid, STRIPE, tid, je_id=je_id, missing=int(entry["missing"]),
                                 entry=entry)
 
 
@@ -286,14 +290,14 @@ async def record_stripe_balance_move(company_id: str, move: dict,
             if not await lock_company(session, cid):
                 return "noop", "", None, 0
             settings = (await session.get(Company, cid)).settings or {}
-            day = stripe_day(int(move["created"]), await company_timezone(session, cid)).isoformat()
+            day = stripe_day(int(move[CREATED_FIELD]), await company_timezone(session, cid)).isoformat()
             opening = settings.get("opening_balance_date")
             if opening and day <= opening:
                 return "noop", day, None, 0
-            bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
+            bank = await _bank(session, cid, settings.get(ONLINE_DEPOSIT_ACCOUNT_KEY))
             if bank is None:
                 raise Refused("connectors.stripe_payout_banks")
-            currency = str(move.get("currency") or "").upper()
+            currency = str(move.get(CURRENCY) or "").upper()
             if bank.currency != currency:
                 raise Refused("connectors.stripe_balance_currency", currency=currency, bank_currency=bank.currency)
             create_key = stripe_balance_key(tid)
@@ -328,8 +332,8 @@ async def record_stripe_balance_move(company_id: str, move: dict,
                     or source != (int(move["amount"]) if sources else 0)):
                 return await listed(missing)
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
-            fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
-            await require_destinations(session, cid, {bank.chart_account_code, fields["account"]})
+            fields = dict(account=expense, account_roles=[str(R.ONLINE_PAYMENT_FEES)])
+            await require_destinations(session, cid, {bank.chart_account_code, expense})
             base = await _base_currency(session, cid)
             rate = _bank_rate(bank, base, None)
             when = await correction_day(session, cid, day) or day
@@ -342,7 +346,7 @@ async def record_stripe_balance_move(company_id: str, move: dict,
                 metadata_={"trigger": "connectors.stripe_balance_move", "transaction_id": tid,
                            "type": move["type"]})
             await session.commit()
-            return "created", day, None, 0
+            return CREATED_FIELD, day, None, 0
 
 
 def balance_reading(day: str, read: int) -> dict:
@@ -389,23 +393,23 @@ async def stripe_opening_balance(company_id: str) -> dict:
         if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
         try:
-            account = await account_context("stripe") or {}
+            account = await account_context(STRIPE) or {}
         except (httpx.HTTPError, RelayUnavailable):
             account = None
         # The figure holds what Stripe settled before settled_from, so each settled amount is
         # counted once: in the figure, or as a record. On an opening balance date set after the
         # connection imported, the records already in the books up to it are taken off below.
         config = await session.scalar(sa.select(ConnectorConfig).where(
-            ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == "stripe"))
+            ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == STRIPE))
         start = await settled_from(session, cid, await import_start(
             session, cid, config, not_before=import_not_before(account)))
         day = (start.date() - timedelta(days=1)).isoformat()
-        bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
+        bank = await _bank(session, cid, settings.get(ONLINE_DEPOSIT_ACCOUNT_KEY))
         if account is None:
             return {"date": day, "balances": None}
         # The account's balance holds every company's card payments, so it is no
         # company's opening figure while another company takes them there.
-        if (shared := await account_shared(str(cid), "stripe", account)) is not None:
+        if (shared := await account_shared(str(cid), STRIPE, account)) is not None:
             return {"date": day, "balances": None, "reason": shared}
         try:
             held = await balance_at(start)
@@ -416,7 +420,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
         balances = []
         for currency, minor in sorted(held.items()):
             figure = stripe_amount(minor, currency)
-            row: dict = {"currency": currency, "figure": str(figure)}
+            row: dict = {CURRENCY: currency, "figure": str(figure)}
             if bank is not None and bank.currency == currency:
                 # The opening entry and its adjustments are what the opening figure sets.
                 opening_ids = (_opening_je_id(bank.id), f"je:opening-adj:{bank.id}:")

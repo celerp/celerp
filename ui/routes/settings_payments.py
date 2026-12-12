@@ -37,6 +37,8 @@ from ui.routes.settings import _check_permission, _token
 from ui.routes.settings_cloud import (
     _cloud_tabs, _commercial_state, _has_team_features, _partner_tab_shown, _relay_has_paid_access,
 )
+from celerp.services.money import CURRENCY
+from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY
 
 
 def _pitch() -> FT:
@@ -65,7 +67,7 @@ def _pitch() -> FT:
     )
 
 
-BOOKS_CELLS = {"stripe_deposit_account": "pay.deposit_label", "stripe_payout_bank": "pay.payout_bank_label"}
+BOOKS_CELLS = {ONLINE_DEPOSIT_ACCOUNT_KEY: "pay.deposit_label", "stripe_payout_bank": "pay.payout_bank_label"}
 
 
 def _books_url(key: str) -> str:
@@ -76,7 +78,7 @@ def _bank_labels(key: str, bank_accounts: list[dict]) -> dict[str, str]:
     """The choices of a books cell: the active bank accounts; a blank deposit account is
     the default deposit account, so it is the deposit cell's first choice."""
     labels = bank_account_labels([b for b in bank_accounts if b.get("is_active", True)])
-    return {"": t("pay.deposit_default_option"), **labels} if key == "stripe_deposit_account" else labels
+    return {"": t("pay.deposit_default_option"), **labels} if key == ONLINE_DEPOSIT_ACCOUNT_KEY else labels
 
 
 def _books_cell(key: str, value: str, bank_accounts: list[dict]) -> FT:
@@ -85,7 +87,7 @@ def _books_cell(key: str, value: str, bank_accounts: list[dict]) -> FT:
     labels = _bank_labels(key, bank_accounts)
     return display_cell(key, key, value or "", cell_type="select", label_map=labels,
                         edit_url=f"{_books_url(key)}/edit",
-                        placeholder=labels.get("") if key == "stripe_deposit_account" else None)
+                        placeholder=labels.get("") if key == ONLINE_DEPOSIT_ACCOUNT_KEY else None)
 
 
 def _books_editor(key: str, value: str, bank_accounts: list[dict]) -> FT:
@@ -251,7 +253,7 @@ def _refund_editor(refund: dict, invoices: list[dict], value: str = "") -> FT:
 def _refund_row(r: dict, error: APIError | None = None) -> FT:
     applied = _applied_cell(r)
     return Tr(Td(r.get("received_on") or EMPTY), Td(r.get("refunded_on") or EMPTY), Td(r["reference"]),
-              Td(fmt_money(r["amount"], r["currency"]), cls="cell--money"),
+              Td(fmt_money(r["amount"], r[CURRENCY]), cls="cell--money"),
               Td(t(f"pay.refund_{r['transition']}")), *_where(r),
               applied(P(_refusal(error), cls="cell-error")) if error else applied)
 

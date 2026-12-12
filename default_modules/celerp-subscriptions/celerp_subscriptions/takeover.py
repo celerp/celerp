@@ -30,13 +30,14 @@ from celerp.events.engine import (
 from celerp.models.projections import Projection
 from celerp.services.business_time import company_timezone, company_today
 from celerp.services.company_lock import locked_company
-from celerp.services.money import document_line_amount, to_stored_float
+from celerp.services.money import document_line_amount, to_stored_float, CURRENCY
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_docs.doc_service import _stripe_day
 from celerp_subscriptions import billing
-from celerp_subscriptions.billing import CELERP, MOVING, STRIPE
+from celerp_subscriptions.billing import CELERP, MOVING, STRIPE, REFUSED
 from celerp_subscriptions.periods import BILLED, Schedule, term_error
 from ui.i18n import t
+from ui.components.preview_confirm import BINDING
 
 log = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ def _stripe_terms(state: dict, held: dict, tz) -> dict:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_anchor_differs",
                                                       stripe_end=end.isoformat(),
                                                       celerp_start=celerp_start.isoformat()))
-    return {**terms["schedule"], "currency": terms["currency"], "lines": priced(terms["line_items"]),
+    return {**terms["schedule"], CURRENCY: terms[CURRENCY], "lines": priced(terms["line_items"]),
             "period": {"start": start.isoformat(), "end": end.isoformat()}}
 
 
@@ -235,7 +236,7 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
     from celerp_docs import routes as docs_routes
 
     shown = {"owner": owner, "mode": mode, "stop_date": stop_date.isoformat() if stop_date else None,
-             "first_period": None, "lines": [], "tax": None, "total": None, "currency": None, "terms": terms}
+             "first_period": None, "lines": [], "tax": None, "total": None, CURRENCY: None, "terms": terms}
     if stop_date is not None:
         state = proj.state
         schedule = Schedule.from_state(state)
@@ -244,12 +245,12 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
         currency = billing.agreement_currency(state, company)
         lines = billing.period_lines(state, schedule, k, currency)
         money_inputs = {f: state[f] for f in HEADER_MONEY_FIELDS if f in state}
-        money = document_money({**money_inputs, "currency": currency}, lines, currency, keep_unrated_tax=True)
+        money = document_money({**money_inputs, CURRENCY: currency}, lines, currency, keep_unrated_tax=True)
         shown |= {"first_period": {"period_index": k, "start": schedule.start(k).isoformat(),
                                    "end": schedule.service_end(k).isoformat()},
                   "lines": [{**li, "amount": to_stored_float(document_line_amount(li, currency) or 0)} for li in lines],
-                  "tax": money["tax"], "total": money["total"], "currency": currency}
-    shown["binding"] = docs_routes.preview_binding([proj], Bound(owner=owner, mode=mode, stop_date=shown["stop_date"],
+                  "tax": money["tax"], "total": money["total"], CURRENCY: currency}
+    shown[BINDING] = docs_routes.preview_binding([proj], Bound(owner=owner, mode=mode, stop_date=shown["stop_date"],
                                                                               terms=terms))
     return shown
 
@@ -357,7 +358,7 @@ def _unchanged_key(key: str) -> str:
 def _approved(shown: dict) -> dict:
     """The preview as the move keeps it: what the confirm showed, without its binding (the
     agreement's version moves with the move's own write), as stored."""
-    return json.loads(json.dumps({k: v for k, v in shown.items() if k != "binding"}, default=str))
+    return json.loads(json.dumps({k: v for k, v in shown.items() if k != BINDING}, default=str))
 
 
 async def _differs(session, company_id, proj: Projection, move: dict, held: dict) -> HTTPException | None:
@@ -421,8 +422,8 @@ async def _record_refusal(session, company_id, entity_id: str, move: dict, refus
     await locked_company(session, company_id)
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
     held = billing.ownership(proj.state).move
-    if held is not None and held["key"] == move["key"] and held.get("refused") != said:
-        await billing.write_agreement(session, company_id, entity_id, {"billing_owner": {**held, "refused": said}},
+    if held is not None and held["key"] == move["key"] and held.get(REFUSED) != said:
+        await billing.write_agreement(session, company_id, entity_id, {"billing_owner": {**held, REFUSED: said}},
                                       None)
     await session.commit()
 
@@ -434,7 +435,7 @@ async def _write_decided(session, company_id, entity_id: str, move: dict, owner:
     and the refusal they decided after; a takeover or hand-back changes it as any other. Celerp bills it
     makes the agreement bill, so the person deciding is asked what any door that chooses how an
     agreement bills asks: the mode's permissions and consent, and the refusals of its next bill."""
-    if not move.get("refused"):
+    if not move.get(REFUSED):
         raise HTTPException(status_code=409, detail=t("subscriptions.err_billing_owner_stripe_answers"))
     if owner == CELERP:
         company = await locked_company(session, company_id)
@@ -443,7 +444,7 @@ async def _write_decided(session, company_id, entity_id: str, move: dict, owner:
         await billing.require_mode_consent(session, company_id, actor.id, state, {**state, **changes}, changes)
         if (refused := await billing.bill_refusal(session, company, entity_id, state, changes, actor)) is not None:
             raise refused
-    said = {"decided": {"owner": owner, "by": str(actor.id), "refused": move["refused"]}}
+    said = {"decided": {"owner": owner, "by": str(actor.id), REFUSED: move[REFUSED]}}
     if owner == move["to"]:
         return await _write_made(session, company_id, entity_id, move, actor.id, said)
     return await _write_unchanged(session, company_id, entity_id, move, actor.id, said)
@@ -646,7 +647,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             return shown
         if not binding:
             raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
-        if binding != shown["binding"]:
+        if binding != shown[BINDING]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
         move = {"owner": MOVING, "to": owner, "until": stop.isoformat(), "approved": _approved(shown),
                 "mode": mode, "key": key, "request_key": request_key,

@@ -38,6 +38,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.business_time import business_date_of
 from celerp.services.money import to_float
+from celerp.services.payments import STRIPE
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -72,7 +73,7 @@ async def _stripe_receipts(session, company_id, entity_id) -> list[dict]:
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_id == entity_id,
             LedgerEntry.event_type == "doc.payment.received",
-            LedgerEntry.source == "stripe",
+            LedgerEntry.source == STRIPE,
         )
     )).scalars().all())
 
@@ -94,7 +95,7 @@ async def stripe_receipt_references(session, company_id, entity_id, *, managed: 
 
 def is_stripe_receipt(payment: dict, references: set[str]) -> bool:
     """Whether *payment* is one of the Stripe receipts *references* names."""
-    return payment.get("method") == "stripe" and payment.get("reference") in references
+    return payment.get("method") == STRIPE and payment.get("reference") in references
 
 
 async def stripe_payment_indexes(session, company_id, entity_id, payments: list[dict]) -> set[int]:
@@ -105,7 +106,7 @@ async def stripe_payment_indexes(session, company_id, entity_id, payments: list[
     disconnected a payment is no longer linked to it (``stripe_released_at``) and is
     refunded or voided here like any other.
     """
-    if not any(p.get("method") == "stripe" for p in payments):
+    if not any(p.get("method") == STRIPE for p in payments):
         return set()
     managed = await stripe_receipt_references(session, company_id, entity_id, managed=True)
     return {p.get("index") for p in payments if is_stripe_receipt(p, managed) and not p.get("stripe_released_at")}
@@ -155,7 +156,7 @@ async def _refuse_stripe_payment_removal(session, kwargs: dict) -> None:
     reports: a refund (``payments.receive_refund``) or a share it detached from the
     invoice (``routes_payments.record_stripe_detach``)."""
     if (kwargs.get("event_type") in ("doc.payment.refunded", "doc.payment.deleted")
-            and kwargs.get("source") == "stripe"):
+            and kwargs.get("source") == STRIPE):
         return
     row = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
     if row is None or row.entity_type != "doc":

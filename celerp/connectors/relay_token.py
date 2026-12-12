@@ -7,12 +7,13 @@ import logging
 from typing import TYPE_CHECKING
 
 from celerp.accounting_roles import KeyedRefusal
+from celerp.services.payments import STRIPE
 
 log = logging.getLogger(__name__)
 
 # Connectors whose API calls go through the relay. Their context carries the
 # connected account but no credential.
-_RELAY_CALL_CONNECTORS = frozenset({"xero", "stripe"})
+_RELAY_CALL_CONNECTORS = frozenset({"xero", STRIPE})
 
 
 
@@ -70,7 +71,7 @@ def import_not_before(account: dict | None):
 
 # Connectors a person connects with their own store key held on the relay; their
 # syncing pauses while Connect has ended.
-_CONNECT_PAUSES = frozenset({"woocommerce", "stripe"})
+_CONNECT_PAUSES = frozenset({"woocommerce", STRIPE})
 
 
 async def _note_connect(company_id: str, connector_name: str, *, lapsed: bool) -> None:

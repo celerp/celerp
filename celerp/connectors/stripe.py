@@ -37,7 +37,9 @@ from celerp.connectors.base import (
 from celerp.connectors.execution import stored_line
 from celerp.connectors.http import RateLimitedClient
 from celerp.modules.boundary import ModuleOff, needs_modules
-from celerp.services.payments import CHECKOUT_PAUSED_CODES, CheckoutPaused, checkout_generation
+from celerp.services.payments import CHECKOUT_PAUSED_CODES, CheckoutPaused, checkout_generation, CREATED_FIELD, STRIPE
+from celerp.services.journal_accounts import CHART_MODULE
+from celerp.services.money import CURRENCY
 
 log = logging.getLogger(__name__)
 
@@ -72,9 +74,15 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
 # (catalog_refusal) so the card reads each in its reader's language.
 _GONE = "connectors.stripe_gone"
 LIST_IN_PART = "connectors.stripe_list_in_part"
+# The subscriptions module's name (billing.MODULE): core names it, never importing the module.
+_SUBSCRIPTIONS = "celerp-subscriptions"
+# The part of a Stripe balance that is already available.
+_AVAILABLE = "available"
+# The Stripe objects whose lines are paged.
+_PAGED_KINDS = ("invoice", "credit_note")
 # What a step lists with while the module it needs is off, by that module.
-_MODULE_OFF = {"celerp-subscriptions": "connectors.stripe_subscriptions_off",
-               "celerp-accounting": "connectors.stripe_accounting_off"}
+_MODULE_OFF = {_SUBSCRIPTIONS: "connectors.stripe_subscriptions_off",
+               CHART_MODULE: "connectors.stripe_accounting_off"}
 # The resource a listed Stripe object is read again from, by its id's prefix.
 _RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "cus_": "customers", "sub_": "subscriptions",
                        "po_": "payouts"}
@@ -95,7 +103,7 @@ _BALANCE_THEN_MARK = "connectors.stripe_balance_then_mark"
 _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
 # What a listed or refused balance move keeps of Stripe's record, so a retry needs no Stripe
 # read (a balance transaction never changes once created).
-_MOVE_FIELDS = ("id", "type", "amount", "net", "fee", "currency", "created", "source", "payment_intent")
+_MOVE_FIELDS = ("id", "type", "amount", "net", "fee", CURRENCY, CREATED_FIELD, "source", "payment_intent")
 
 
 def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None = None,
@@ -125,7 +133,7 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
     mark = mark or {}
     if listed is not None:
         missing, day, fee = listed
-        recorded, currency = int(mark.get("recorded") or 0), str(move["currency"]).upper()
+        recorded, currency = int(mark.get("recorded") or 0), str(move[CURRENCY]).upper()
 
         was = {**was, "signature": tid, "reconciled": False, "marked": mark.get("latest") is not None,
                "missing": missing, "recorded": recorded,
@@ -262,7 +270,7 @@ def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
     A customer change follows the contact imported for it, so it is never bounded by date."""
     if obj.get("object") == "customer" or orders_from is None:
         return True
-    at = obj.get("settled") if obj.get("object") in _PAYMENTS else obj.get("created")
+    at = obj.get("settled") if obj.get("object") in _PAYMENTS else obj.get(CREATED_FIELD)
     return at is not None and int(at) >= orders_from.timestamp()
 
 
@@ -282,7 +290,7 @@ def _failed(result: SyncResult, exc: httpx.HTTPError | CheckoutPaused) -> SyncRe
     """A relay or Stripe failure, or payments paused for a System Recovery restore, fails
     the run. It produced no attention list (None), so the last run's list stands and is
     retried by the next run."""
-    result.errors = [stored_line(KeyedRefusal("connectors.stripe_paused"), "stripe")
+    result.errors = [stored_line(KeyedRefusal("connectors.stripe_paused"), STRIPE)
                      if isinstance(exc, CheckoutPaused) else f"Stripe API error: {exc}"]
     result.attention = None
     return result
@@ -366,7 +374,7 @@ _BALANCE_LOCK = asyncio.Lock()
 
 
 def _move_mark(move: dict[str, Any]) -> tuple[str, str, int]:
-    return str(move["id"]), str(move["currency"]).upper(), int(move["net"])
+    return str(move["id"]), str(move[CURRENCY]).upper(), int(move["net"])
 
 
 def _total(marks: list[tuple[str, str, int]], start: dict[str, int] | None = None) -> dict[str, int]:
@@ -431,8 +439,8 @@ async def _balance_with_page(client, first: dict[str, Any]) -> tuple[dict[str, i
         balance = resp.json()
         after = await page()
         if newest(after) == newest(before):
-            return _total([("", str(p["currency"]).upper(), int(p["amount"]))
-                           for p in (*(balance.get("available") or ()), *(balance.get("pending") or ()))]), after
+            return _total([("", str(p[CURRENCY]).upper(), int(p["amount"]))
+                           for p in (*(balance.get(_AVAILABLE) or ()), *(balance.get("pending") or ()))]), after
         before = after
 
 
@@ -494,7 +502,7 @@ def _stripe_object(record: dict) -> tuple[str, str] | None:
 
 
 class StripeConnector(ConnectorBase):
-    name = "stripe"
+    name = STRIPE
     display_name = "Stripe"
     imported_doc_marker = "stripe_invoice_id"
     reviewed_first_sync = True
@@ -718,7 +726,7 @@ class StripeConnector(ConnectorBase):
         moving (books locked over its write) fails the run with that refusal listed on its
         subscription, so the person sees why and its way out; the next run asks again."""
         result = await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
-                                       attention, lambda sub: self._agreement(ctx, sub), "celerp-subscriptions")
+                                       attention, lambda sub: self._agreement(ctx, sub), _SUBSCRIPTIONS)
         if result.ok:
             try:
                 refused = await self._settle_moving(ctx)
@@ -729,15 +737,15 @@ class StripeConnector(ConnectorBase):
             result.errors = [stored_line(exc, self.name, sub_id) for sub_id, exc in refused.items()] or None
         return result
 
-    @needs_modules("celerp-docs", "celerp-subscriptions")
+    @needs_modules("celerp-docs", _SUBSCRIPTIONS)
     async def _settle_moving(self, ctx: ConnectorContext) -> dict[str, Exception]:
         return await _upsert.settle_moving_agreements(ctx.company_id)
 
-    @needs_modules("celerp-docs", "celerp-subscriptions")
+    @needs_modules("celerp-docs", _SUBSCRIPTIONS)
     async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:
         return await _upsert.upsert_agreement_from_stripe(ctx.company_id, sub)
 
-    @needs_modules("celerp-docs", "celerp-subscriptions")
+    @needs_modules("celerp-docs", _SUBSCRIPTIONS)
     async def _placed_invoice(self, ctx: ConnectorContext, obj: dict[str, Any], first_sync: FirstSync | None) -> str:
         return await _upsert.upsert_invoice_from_stripe(ctx.company_id, obj, first_sync,
                                                         place=_upsert.place_stripe_invoice)
@@ -814,7 +822,7 @@ class StripeConnector(ConnectorBase):
         marked (the entry the last run carried when it shows the mark, else the entry the person
         marked), and *attention* with a carried mark the books no longer hold shown unmarked, as
         its Undo would (a restore of a backup from before the mark)."""
-        marks = {rid: m for rid, m in (await _upsert.latest_reconciled_marks(ctx.company_id, "stripe")).items()
+        marks = {rid: m for rid, m in (await _upsert.latest_reconciled_marks(ctx.company_id, STRIPE)).items()
                  if rid.startswith(_PAYMENT_IDS)}
         was = {e.get("id"): e for e in attention or [] if e.get("object") in _PAYMENTS and e.get("reconciled")}
         for rid, mark in marks.items():
@@ -849,8 +857,8 @@ class StripeConnector(ConnectorBase):
         Stripe lists it once, in the run its watermark covers."""
         company_id = ctx.company_id
         payment_id = str(payment["id"])
-        currency = str(payment.get("currency") or "")
-        kept = {"currency": currency, "object": payment.get("object"), "settled": payment.get("settled")}
+        currency = str(payment.get(CURRENCY) or "")
+        kept = {CURRENCY: currency, "object": payment.get("object"), "settled": payment.get("settled")}
         if not _imports_from(payment, paid_from):
             log.warning("stripe.sync_orders payment %s settled inside the opening figure: not recorded", payment_id)
             return
@@ -870,7 +878,7 @@ class StripeConnector(ConnectorBase):
         company_id = ctx.company_id
         kind, object_id = obj.get("object"), str(obj["id"])
         label = str(obj.get("number") or object_id)
-        if kind in ("invoice", "credit_note") and (obj.get("lines") or {}).get("has_more"):
+        if kind in _PAGED_KINDS and (obj.get("lines") or {}).get("has_more"):
             # Stripe embeds only the first lines; the rest are read page by page.
             obj = {**obj, "lines": {"object": "list", "has_more": False,
                                     "data": await self._list(f"{_RESOURCE_OF[kind]}/{object_id}/lines")}}
@@ -904,17 +912,17 @@ class StripeConnector(ConnectorBase):
 
         def total(inv: dict) -> float | None:
             try:
-                return to_stored_float(signed_stripe_amount(inv.get("total"), str(inv.get("currency") or "")))
+                return to_stored_float(signed_stripe_amount(inv.get("total"), str(inv.get(CURRENCY) or "")))
             except (TypeError, ValueError, HTTPException):
                 return None
 
         def created(inv: dict) -> datetime | None:
-            at = inv.get("created")
+            at = inv.get(CREATED_FIELD)
             return datetime.fromtimestamp(at, timezone.utc) if isinstance(at, int) else None
 
         return [RemoteOrder(
             id=str(inv["id"]), number=str(inv.get("number") or inv["id"]), status=str(inv.get("status")),
-            created=created(inv), total=total(inv), currency=str(inv.get("currency") or "").upper() or None,
+            created=created(inv), total=total(inv), currency=str(inv.get(CURRENCY) or "").upper() or None,
             posts=True,
         ) for inv in await self._list("invoices", orders_from) if inv.get("status") in ISSUED_INVOICE_STATES]
 
@@ -926,20 +934,20 @@ class StripeConnector(ConnectorBase):
         move since the same watermark (_balance_moves): a fee posts, one the connector does
         not post is listed."""
         result = await self._sync_each(SyncEntity.JOURNALS, "payouts", "po_", since, orders_from,
-                                       attention, lambda po: self._payout(ctx, po), "celerp-accounting")
+                                       attention, lambda po: self._payout(ctx, po), CHART_MODULE)
         if not result.ok:
             return result
         return await self._balance_moves(ctx, since, orders_from, result)
 
-    @needs_modules("celerp-accounting")
+    @needs_modules(CHART_MODULE)
     async def _payout(self, ctx: ConnectorContext, payout: dict[str, Any]) -> tuple[str, None]:
         return await _upsert.record_stripe_payout(ctx.company_id, payout), None
 
-    @needs_modules("celerp-accounting")
+    @needs_modules(CHART_MODULE)
     async def _balance_marks(self, ctx: ConnectorContext) -> dict[str, dict]:
         return await _upsert.stripe_balance_marks(ctx.company_id)
 
-    @needs_modules("celerp-accounting")
+    @needs_modules(CHART_MODULE)
     async def _balance_move(self, ctx: ConnectorContext, move: dict[str, Any], result: SyncResult,
                             was: dict[str, Any], mark: dict | None) -> tuple[str, None]:
         outcome, day, missing, fee = await _upsert.record_stripe_balance_move(
@@ -979,6 +987,6 @@ class StripeConnector(ConnectorBase):
             marks = {}
         await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {}),
                                                                       marks.get(m["id"])),
-                          "celerp-accounting", "balance_transactions",
+                          CHART_MODULE, "balance_transactions",
                           entry=lambda m, reason: _move_entry(was.get(m["id"], {}), m, failed=reason))
         return result

@@ -15,6 +15,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 OutcomeStatus = Literal["created", "updated", "skipped", "rejected", "failed"]
+FAILED = "failed"
+# The outcomes of a record the import refused, whose message is an error.
+REFUSED_STATUSES = frozenset({"rejected", FAILED})
 
 # The number of error messages a batch route returns, as every batch route always has.
 ROUTE_ERROR_LIMIT = 10
@@ -68,7 +71,7 @@ class ImportOutcome:
         """
         errors: list[str | dict] = []
         for r in self.records:
-            if r.status not in ("rejected", "failed") or r.message is None:
+            if r.status not in REFUSED_STATUSES or r.message is None:
                 continue
             if len(errors) < ROUTE_ERROR_LIMIT or (r.status == "rejected" and not cap_rejections):
                 errors.append(r.message)

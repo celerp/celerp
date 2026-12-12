@@ -24,7 +24,7 @@ from ui.config import get_token as _token
 from ui.i18n import get_lang, t
 from ui.components.encode import html_response, safe_url
 
-_LOGIN = "/login"
+LOGIN = "/login"
 
 
 def _page_link(page: dict) -> FT:
@@ -136,7 +136,7 @@ def setup_routes(app):
     async def help_index(request: Request):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         q = request.query_params.get("q", "").strip()
         module = request.query_params.get("module", "").strip()
@@ -163,7 +163,7 @@ def setup_routes(app):
     async def help_for_page(request: Request):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         address = request.query_params.get("path", "/")
         if len(address) > MAX_ADDRESS_LEN:  # a list's filters past the bound: its path still has pages
@@ -195,7 +195,7 @@ def setup_routes(app):
     async def help_image(request: Request, page_id: str, step: str):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         try:
             data = await api.help_image(token, page_id, step)
         except APIError as e:
@@ -206,7 +206,7 @@ def setup_routes(app):
     async def help_page(request: Request, page_id: str):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         status = 200
         settings = await _company_settings(token)

@@ -28,12 +28,15 @@ from ui.security import is_safe_authorize_url
 
 from celerp.accounting_roles import PERIOD_LOCK_PATH, catalog_refusal
 from celerp.connectors.base import (
-    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
+    ACCOUNT, INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
 )
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.connectors.sync_runner import CONNECTOR_RESET_ENTITY
 from ui.components.encode import call, html_response, safe_url
 from ui.components.funds import DefaultsView, connection_default, connection_defaults_card, connection_defaults_of
+from celerp.connectors.celerp import CELERP
+from celerp.services.money import CURRENCY
+from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +69,7 @@ _CONNECTOR_ICONS: dict[str, str] = {
     "woocommerce": "🛒",
     "quickbooks": "📊",
     "xero": "📗",
-    "celerp": "📚",
+    CELERP: "📚",
 }
 
 _DEFAULT_FREQUENCY: dict[str, SyncFrequency] = {
@@ -426,7 +429,7 @@ async def _get_connector_config(company_id: str, connector: str):
 
 # How each connector is connected when not by OAuth: an API key, or (Stripe) the account
 # already connected for card payments.
-_AUTH_TYPES = {"woocommerce": "api_key", "celerp": "api_key", "stripe": "payments_account"}
+_AUTH_TYPES = {"woocommerce": "api_key", CELERP: "api_key", STRIPE: "payments_account"}
 
 
 def _local_connector_entry(platform: str) -> dict:
@@ -667,7 +670,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
         if entry.get("reconciled"):
             action = Span(
                 # A Stripe balance move never changes, so its mark has no "until it changes".
-                " ", Em(t("connectors.stripe_balance_reconciled" if platform == "stripe"
+                " ", Em(t("connectors.stripe_balance_reconciled" if platform == STRIPE
                           else "connectors.attention_reconciled", lang)), " ", undo,
             )
         else:
@@ -721,7 +724,7 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
     open_entries = [e for e in entries if not e.get("reconciled")]
     reconciled = [e for e in entries if e.get("reconciled")]
     # Stripe's balance moves sit under their own heading, with what they add up to.
-    moves = [e for e in open_entries if platform == "stripe" and str(e.get("id") or "").startswith("txn_")]
+    moves = [e for e in open_entries if platform == STRIPE and str(e.get("id") or "").startswith("txn_")]
     records = [e for e in open_entries if e not in moves]
 
     def section(key: str, rows: list[dict], *above: FT) -> FT:
@@ -730,11 +733,11 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
 
     return Div(
         # A store connector holds orders; Stripe and the Celerp connector hold other records too.
-        section("connectors.attention_header" if platform not in ("celerp", "stripe")
+        section("connectors.attention_header" if platform not in ("celerp", STRIPE)
                 else "connectors.attention_header_records", records),
         section("connectors.attention_header_balance_moves", moves, _stripe_unrecorded_totals(moves, lang)),
         # Undoing a mark under Reconciled redraws the totals in place, so they always have a place.
-        _stripe_unrecorded_totals([], lang) if platform == "stripe" and not moves else Span(),
+        _stripe_unrecorded_totals([], lang) if platform == STRIPE and not moves else Span(),
         Details(
             Summary(t("connectors.attention_reconciled_header", lang, n=len(reconciled)),
                     cls="text-muted mt-md"),
@@ -759,7 +762,7 @@ def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> F
     for e in open_entries:
         move = e.get("move")
         if move and e.get("signature"):
-            nets.setdefault(str(move["currency"]).upper(), []).append(int(move["net"]))
+            nets.setdefault(str(move[CURRENCY]).upper(), []).append(int(move["net"]))
     return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=len(moves), currency=currency,
                      total=signed_stripe_amount(int(money_total(moves)), currency)),
                    cls="text-muted")
@@ -892,7 +895,7 @@ async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
     name = account.get("name") or t("connectors.stripe_name_unavailable", lang)
     shared = account.get("shared")
     return Div(
-        P(t("connectors.stripe_uses_account", lang, name=name, account=account.get("account") or "")),
+        P(t("connectors.stripe_uses_account", lang, name=name, account=account.get(ACCOUNT) or "")),
         P(refusal_text(shared), cls="flash flash--warning") if shared else Span(),
         P(t("connectors.stripe_switch_hint", lang), cls="settings-hint"),
         cls="connector-stripe-account",
@@ -933,11 +936,11 @@ async def _stripe_books(token: str, lang: str) -> FT:
     def line(label: str, link: FT) -> FT:
         return P(Span(f"{label}: "), link, cls="settings-hint")
 
-    deposit = (company or {}).get("stripe_deposit_account") or ""
+    deposit = (company or {}).get(ONLINE_DEPOSIT_ACCOUNT_KEY) or ""
     payout = (company or {}).get("stripe_payout_bank") or ""
     blank_deposit = t("pay.deposit_default_option", lang) if company is not None else ""
     return Div(
-        line(t(BOOKS_CELLS["stripe_deposit_account"], lang),
+        line(t(BOOKS_CELLS[ONLINE_DEPOSIT_ACCOUNT_KEY], lang),
              A((banks.get(deposit, deposit) if deposit else blank_deposit) or "--", href="/settings/payments")),
         line(t(BOOKS_CELLS["stripe_payout_bank"], lang), A(banks.get(payout, payout) or "--", href="/settings/payments")),
         line(role_label(fee_role.value, ROLE_LABELS[fee_role]),
@@ -967,7 +970,7 @@ async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT
         for row in balances:
             books = row.get("books")
             parts = [Span(t("connectors.stripe_balance_on", lang, date=day, figure=row["figure"],
-                            currency=row["currency"], books=books if books is not None else "--"))]
+                            currency=row[CURRENCY], books=books if books is not None else "--"))]
             if row.get("amount") is not None and books != row["figure"]:
                 parts.append(Button(
                     t("connectors.stripe_set_opening", lang), cls="btn btn--sm btn--outline",
@@ -1461,9 +1464,9 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
     catalog = [c for c in catalog if c.get("category", "website") == category]
     # Stripe sync runs on the account connected for card payments, never through the
     # relay's catalog, so the tab of its category lists its card itself.
-    stripe = _local_connector_entry("stripe")
-    if stripe["category"] == category and all(c["id"] != "stripe" for c in catalog):
-        catalog.append({**stripe, "connected": await _get_connector_config(company_id, "stripe") is not None,
+    stripe = _local_connector_entry(STRIPE)
+    if stripe["category"] == category and all(c["id"] != STRIPE for c in catalog):
+        catalog.append({**stripe, "connected": await _get_connector_config(company_id, STRIPE) is not None,
                         **await _stripe_views(token, lang)})
     if not catalog:
         return Div(
@@ -2243,7 +2246,7 @@ def setup_routes(app):
             return r
         from ui import api_client
         setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
-                  "stripe": api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
+                  STRIPE: api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
                   else api_client.set_stripe_payment_reconciled}.get(platform)
         if setter is None:
             return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
@@ -2258,7 +2261,7 @@ def setup_routes(app):
             entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
             return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
         item = _attention_item(platform, result["entry"], lang)
-        if platform != "stripe":
+        if platform != STRIPE:
             return item
         # The mark changes what the Stripe balance holds beyond the books, so redraw its totals.
         entries = await _attention(_request_company_id(request), platform)
@@ -2369,7 +2372,7 @@ def setup_routes(app):
         lang = get_lang(request)
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
         c = next((x for x in catalog if x["id"] == platform), _local_connector_entry(platform))
-        if platform == "stripe":
+        if platform == STRIPE:
             c = {**c, **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, platform)
         runs = await _entity_runs(company_id, platform)
@@ -2543,11 +2546,11 @@ def setup_routes(app):
             await connect_stripe(token)
         except APIError as e:
             raise_if_signed_out(e)
-            return _connect_refused("stripe", refusal_text(e.detail))
-        c = {**_local_connector_entry("stripe"), **await _stripe_views(token, lang)}
-        config = await _get_connector_config(company_id, "stripe")
+            return _connect_refused(STRIPE, refusal_text(e.detail))
+        c = {**_local_connector_entry(STRIPE), **await _stripe_views(token, lang)}
+        config = await _get_connector_config(company_id, STRIPE)
         return Div(
-            _connector_detail_body(c, await _entity_runs(company_id, "stripe"), config, lang),
+            _connector_detail_body(c, await _entity_runs(company_id, STRIPE), config, lang),
             id="connector-card-stripe",
         )
 

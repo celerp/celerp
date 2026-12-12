@@ -26,9 +26,11 @@ from sqlalchemy import case, delete, func, select, update
 from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
 from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
-from celerp.services.money import figure_text, money_total, round_money, to_decimal
+from celerp.services.money import CURRENCY, figure_text, money_total, round_money, to_decimal
+from celerp.services.recognition import PREFIX
 from ui.i18n import t
 from celerp.accounting_roles import Refused, named_refusal
+from celerp.events.types import EventType
 
 log = logging.getLogger(__name__)
 
@@ -397,9 +399,9 @@ async def _detached_shares(session, home: uuid.UUID, reference: str, shares: dic
     for doc_id, p in await _receipt_entries(session, home, reference):
         key = allocation_of(p)
         invoice = key.removeprefix(reference + ":")
-        if (p.get("method") == ONLINE_METHOD and p.get("status") == "active" and key not in keep
+        if (p.get("method") == STRIPE and p.get("status") == "active" and key not in keep
                 and invoice != key and invoice != "balance"
-                and to_stripe_amount(p["amount"], p.get("currency") or "USD") != shares.get(invoice)):
+                and to_stripe_amount(p["amount"], p.get(CURRENCY) or "USD") != shares.get(invoice)):
             out[key] = doc_id
     return out
 
@@ -459,7 +461,16 @@ def allocation_of(payment: dict) -> str | None:
     return payment.get("allocation") or payment.get("reference")
 
 
-ONLINE_METHOD = "stripe"
+# Stripe's name in Celerp: the connector, the payment method, the ledger source and the
+# platform of a reconciled mark.
+STRIPE = "stripe"
+# The field of a Stripe object giving when Stripe made it (epoch seconds).
+CREATED_FIELD = "created"
+# Statuses of a payment entry on a document that no longer counts.
+DELETED = "deleted"
+VOIDED = "voided"
+# The reason an unmatched payment refusal gives when the refusal names none.
+_REFUSED_REASON = "refused"
 
 
 def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
@@ -467,7 +478,7 @@ def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
     (``allocation_of``): the same part is recorded once, while one payment's other
     shares may sit on the same document. A deleted payment does not hold it."""
     return bool(allocation) and any(
-        p.get("method") == ONLINE_METHOD and allocation_of(p) == allocation and p.get("status") != "deleted"
+        p.get("method") == STRIPE and allocation_of(p) == allocation and p.get("status") != DELETED
         for p in doc_state.get("payments", []))
 
 
@@ -512,8 +523,8 @@ async def _posted_parts(session, home: uuid.UUID | None, receipt: str, recorded:
     parts: dict[str, int] = {}
     for _, p in await _receipt_entries(session, home, receipt):
         key = allocation_of(p)
-        if p.get("status") != "deleted" and key not in recorded:
-            parts[key] = parts.get(key, 0) + to_stripe_amount(p["amount"], p.get("currency") or "USD")
+        if p.get("status") != DELETED and key not in recorded:
+            parts[key] = parts.get(key, 0) + to_stripe_amount(p["amount"], p.get(CURRENCY) or "USD")
     return parts
 
 
@@ -543,7 +554,7 @@ async def receipt_holdings(session, receipt: str, home: uuid.UUID | None) -> dic
                             if r.recorded_company is not None else Holding(r.reference, None, None, None))
     for doc_id, p in await _receipt_entries(session, home, receipt):
         key = allocation_of(p)
-        if key not in out and p.get("method") == ONLINE_METHOD and p.get("status") == "active":
+        if key not in out and p.get("method") == STRIPE and p.get("status") == "active":
             out[key] = Holding(key, home, doc_id, None)
     return out
 
@@ -630,7 +641,7 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
             reference=key, amount_minor=amount, currency=currency, former_company=former_company,
             document=document, paid_at=paid_at).on_conflict_do_update(
                 index_elements=[UnmatchedPayment.reference],
-                set_={"amount_minor": amount, "currency": currency, "document": document, **dated}))
+                set_=dict(amount_minor=amount, currency=currency, document=document, **dated)))
     return allowed, sorted(parts)
 
 
@@ -803,7 +814,7 @@ async def receive_fees(payload: dict) -> bool:
         ).with_for_update())).scalar_one_or_none()
         state = (row.state or {}) if row is not None else {}
         entries = [p for p in state.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
+                   if p.get("reference") == reference and p.get("method") == STRIPE]
         payment = next((p for p in entries if p.get("status") != "deleted"), None)
         # No invoice named (adopted without one) reads like an invoice not holding it yet.
         named_unheld = (row is not None or not target_doc) and not entries
@@ -927,11 +938,12 @@ async def tell_stripe_sync_parked(session, company_id) -> None:
     opens either way."""
     from celerp.models.company import Company
     from celerp.models.connector_config import ConnectorConfig
+    from celerp.localization.notice import CATEGORY
     from celerp.notifications import service as notification_service
 
     try:
         held = (await session.scalars(select(ConnectorConfig.company_id).where(
-            ConnectorConfig.connector == "stripe", ConnectorConfig.company_id != str(company_id)))).all()
+            ConnectorConfig.connector == STRIPE, ConnectorConfig.company_id != str(company_id)))).all()
         ids = []
         for value in held:
             try:
@@ -944,12 +956,12 @@ async def tell_stripe_sync_parked(session, company_id) -> None:
             return
         for name in names:
             await notification_service.notify_once(
-                session, uuid.UUID(str(company_id)), "settings",
+                session, uuid.UUID(str(company_id)), CATEGORY,
                 t("notice.stripe_sync_parked.title", "en", company=name),
                 t("notice.stripe_sync_parked.body", "en", company=name),
                 action_url="/settings/payments",
                 i18n={"title": "notice.stripe_sync_parked.title", "body": "notice.stripe_sync_parked.body",
-                      "params": {"company": name}})
+                      "params": dict(company=name)})
         await session.commit()
     except Exception:
         await session.rollback()
@@ -1044,7 +1056,7 @@ async def receive_dispute(payload: dict) -> bool:
                 Projection.company_id == cid, Projection.entity_id == target_doc,
                 Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
-                       if p.get("reference") == reference and p.get("method") == ONLINE_METHOD]
+                       if p.get("reference") == reference and p.get("method") == STRIPE]
             payment = next((p for p in entries if p.get("status") == "active"), None)
             # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
             # a part of it is kept unmatched (whether or not the invoice it was delivered for is
@@ -1128,7 +1140,7 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
         if row is None or row.entity_type != "doc":
             continue
         payment = next((p for p in (row.state or {}).get("payments", []) if allocation_of(p) == ref
-                        and p.get("method") == ONLINE_METHOD and p.get("status") == "active"), None)
+                        and p.get("method") == STRIPE and p.get("status") == "active"), None)
         if payment is not None:
             return document, row, payment
     return None
@@ -1370,7 +1382,8 @@ async def receive_refund(payload: dict) -> bool:
     Cloud delivers it again. Recording the same change twice changes nothing."""
     from celerp_docs.routes_payments import REFUND_TRANSITIONS
     named = _delivered_for(payload)
-    refund_id, transition = (str(payload.get(k) or "") for k in ("refund_id", "transition")) if named else ("", "")
+    named_payload = payload if named else {}
+    refund_id, transition = (str(named_payload.get(k) or "") for k in ("refund_id", "transition"))
     amount_minor, cycle = (payload.get("amount_minor"), payload.get("cycle")) if named else (None, None)
     if not (named and refund_id and transition in REFUND_TRANSITIONS and _counted(amount_minor) and _counted(cycle, INTEGER_MAX)):
         return False
@@ -1542,6 +1555,7 @@ async def _notify_kept_reversal(session, kept: UnmatchedRefund, refund: dict) ->
     failed but its invoice can never take it back, so it stays recorded there and a person
     records by hand what the customer kept."""
     from celerp.models.projections import Projection
+    from celerp.services.posting_readiness import NOTICE_CATEGORY
     from celerp.notifications import service as notification_service
     company = uuid.UUID(kept.applied_company)
     row = await session.get(Projection, (company, kept.applied_document))
@@ -1549,7 +1563,7 @@ async def _notify_kept_reversal(session, kept: UnmatchedRefund, refund: dict) ->
               "invoice": ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number") if row else None)
               or kept.applied_document}
     await notification_service.notify_once(
-        session, company, "accounting", t("notice.refund_reversal_kept.title", "en", **params),
+        session, company, NOTICE_CATEGORY, t("notice.refund_reversal_kept.title", "en", **params),
         t("notice.refund_reversal_kept.body", "en", **params), action_url=f"/docs/{kept.applied_document}",
         i18n={"title": "notice.refund_reversal_kept.title", "body": "notice.refund_reversal_kept.body", "params": params})
 
@@ -1557,11 +1571,12 @@ async def _notify_kept_reversal(session, kept: UnmatchedRefund, refund: dict) ->
 async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict) -> None:
     """Tell the company once that a refund of a payment split over invoices names none of
     them, so a person applies it to the invoice it gives money back on."""
+    from celerp.services.posting_readiness import NOTICE_CATEGORY
     from celerp.notifications import service as notification_service
     params = {"reference": refund["reference"],
-              "amount": dispute_amount(refund["amount_minor"], refund["currency"])}
+              "amount": dispute_amount(refund["amount_minor"], refund[CURRENCY])}
     await notification_service.notify_once(
-        session, cid, "accounting", t("notice.refund_unmatched.title", "en", **params),
+        session, cid, NOTICE_CATEGORY, t("notice.refund_unmatched.title", "en", **params),
         t("notice.refund_unmatched.body", "en", **params), action_url="/settings/payments",
         i18n={"title": "notice.refund_unmatched.title", "body": "notice.refund_unmatched.body", "params": params})
 
@@ -1778,8 +1793,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         log.error("Invoice %s refused unmatched payment %s: %s", entity_id, reference,
                   getattr(exc, "detail", exc))
         detail = getattr(exc, "detail", None)
-        raise UnmatchedRefused(detail.get("reason") or "refused" if isinstance(detail, dict)
-                               else "refused", named_refusal(exc)) from None
+        raise UnmatchedRefused(detail.get("reason") or _REFUSED_REASON if isinstance(detail, dict)
+                               else _REFUSED_REASON, named_refusal(exc)) from None
     kept.recorded_company, kept.recorded_document = str(company_id), entity_id
     await session.flush()
     origin = (kept.former_company, kept.document)
@@ -1843,11 +1858,11 @@ class RefundPosting:
     allocation: str | None
 
 
-_REFUND_EVENTS = ("doc.payment.refunded", "doc.payment.refund_reversed")
+REFUND_EVENTS = ("doc.payment.refunded", "doc.payment.refund_reversed")
 
 
 async def _entry_of_refund_event(session, event):
-    """The journal entry the refund event *event* (one of _REFUND_EVENTS) posted, by its
+    """The journal entry the refund event *event* (one of REFUND_EVENTS) posted, by its
     creation key: the first variant of the refund's entry key (unminted_payment_key) created
     after the event; None when it posted none."""
     from celerp.events.engine import find_event_by_idempotency
@@ -1876,11 +1891,11 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     from celerp.models.ledger import SOURCE_KEY, LedgerEntry, ledger_field
     prefix, key = f"stripe-refund:{refund_id}:", ledger_field(SOURCE_KEY)
     rows = (await session.execute(select(LedgerEntry.id, key, LedgerEntry.entity_id).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
         key.startswith(prefix, autoescape=True)))).all()
     keyed = {source_key for _id, source_key, _entry in rows}
     for event in (await session.execute(select(LedgerEntry).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.event_type.in_(_REFUND_EVENTS),
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type.in_(REFUND_EVENTS),
             LedgerEntry.idempotency_key.startswith(prefix, autoescape=True)))).scalars():
         if event.idempotency_key not in keyed and (entry := await _entry_of_refund_event(session, event)):
             rows.append((entry.id, event.idempotency_key, entry.entity_id))
@@ -1932,7 +1947,7 @@ async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
     in amounts Stripe can hold, or nothing was recorded to take back."""
     from celerp.events.engine import find_event_by_idempotency
     held = [p for p in (row.state or {}).get("payments", [])
-            if p.get("reference") == kept.reference and p.get("method") == ONLINE_METHOD and p.get("status") != "deleted"]
+            if p.get("reference") == kept.reference and p.get("method") == STRIPE and p.get("status") != DELETED]
     allocations = list(dict.fromkeys(allocation_of(p) for p in held))
     if transition == "reversed":
         pieces = []
@@ -2105,8 +2120,8 @@ async def unfollowed_payments(session, company_id, entity_id: str, payments: lis
     if not open_:
         return set()
     fees = set((await session.scalars(select(LedgerEntry.metadata_["reference"].as_string()).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-        LedgerEntry.entity_id.startswith(f"je:auto:{entity_id}:online-fees:", autoescape=True)))).all())
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
+        LedgerEntry.entity_id.startswith(f"{PREFIX}{entity_id}:online-fees:", autoescape=True)))).all())
     return {p.get("index") for p in open_ if p.get("reference") not in fees}
 
 
@@ -2224,7 +2239,7 @@ async def _recorded_holders(session, references: set[str] | None,
     if references is not None and not references or not companies:
         return {}
     payments = cast(Projection.state["payments"], JSONB)
-    held = (payments.contains([{"method": ONLINE_METHOD}]) if references is None else
+    held = (payments.contains([{"method": STRIPE}]) if references is None else
             or_(*(payments.contains([{"reference": r}]) for r in sorted({receipt_of(r) for r in references}))))
     rows = (await session.execute(select(Projection.company_id, Projection.entity_id, Projection.state).where(
         Projection.entity_type == "doc", Projection.company_id.in_(companies), held)

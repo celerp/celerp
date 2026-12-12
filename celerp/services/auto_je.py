@@ -81,6 +81,8 @@ from celerp.tax_regimes import doc_side, misplaced_tax, tax_entries
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
+from celerp.services.company_settings import SYSTEM
+from celerp.services.payments import STRIPE
 
 if TYPE_CHECKING:
     from celerp.models.ledger import LedgerEntry
@@ -2031,7 +2033,7 @@ async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> st
         key = online_fee_notice_key(transaction_id)
         await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
                          event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
-                         source="system", idempotency_key=f"{key}:{asks}" if asks else key, metadata_={},
+                         source=SYSTEM, idempotency_key=f"{key}:{asks}" if asks else key, metadata_={},
                          data={"transaction_id": transaction_id, "by": by})
     return asked or by
 
@@ -2046,14 +2048,14 @@ async def withdraw_fee_ask(session, company_id, transaction_id: str) -> None:
     from celerp.events.engine import emit_event
     from celerp.services import reconciled_marks
 
-    if (await reconciled_marks.marks(session, company_id, "stripe")).get(transaction_id, {}).get("live"):
+    if (await reconciled_marks.marks(session, company_id, STRIPE)).get(transaction_id, {}).get("live"):
         return
     record = await _fee_ask(session, company_id, transaction_id)
     if record.get("by") == "listing":
         key = online_fee_notice_key(transaction_id)
         await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
                          event_type="sys.online_fee.withdrawn", actor_id=None, location_id=None,
-                         source="system", idempotency_key=f"{key}:withdrawn:{record['asks']}", metadata_={},
+                         source=SYSTEM, idempotency_key=f"{key}:withdrawn:{record['asks']}", metadata_={},
                          data={"transaction_id": transaction_id})
 
 

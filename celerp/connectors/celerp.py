@@ -21,6 +21,8 @@ from celerp.models.projections import Projection
 from celerp.services.peer_access import ENTITY_ROUTE, SOURCE_HEADER
 
 _PAGE = 100
+# The Celerp connector's name.
+CELERP = "celerp"
 _FIELDS = frozenset({
     "name", "company_name", "email", "phone", "billing_address",
     "shipping_address", "currency", "contact_type",
@@ -390,7 +392,7 @@ def _refusal(errors: list) -> dict:
 
 
 class CelerpConnector(ConnectorBase):
-    name = "celerp"
+    name = CELERP
     display_name = "Accountant Sync"
     category = ConnectorCategory.ACCOUNTING
     # Fetched from the accountant before anything is sent: its journals, then its lock

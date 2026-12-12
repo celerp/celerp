@@ -9,14 +9,17 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from celerp.events.engine import emit_event, find_event_by_idempotency
-from celerp.importers.results import ImportOutcome, failure_reason, record_refused, row_refusal
+from celerp.importers.results import REFUSED_STATUSES, ImportOutcome, failure_reason, record_refused, row_refusal
 from celerp.models.projections import Projection
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.services.currencies import require_currency_code, require_email, require_phone
 from celerp.services.money import check_typed_amount
 from celerp.services.peer_import import SourceRevision
+from ui.components.operation_key import FIELD
 
 CONTACT_CREATED = "crm.contact.created"
+# The flag of a Stripe customer that was deleted.
+_DELETED = "deleted"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
     "billing_address", "shipping_address", "tax_id", "contact_type",
@@ -249,9 +252,10 @@ class ContactGone(Refused):
 async def _contact_states(session, company_id, idem_key: str) -> dict:
     """The company's contacts by entity id, the one imported under ``idem_key`` first; empty
     when none was. The rest are read only when that one is not live, for live_successor."""
-    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "contact")
+    from celerp_contacts.migration_sink import CONTACT
+    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == CONTACT)
     row = (await session.execute(select(Projection.entity_id, Projection.state).where(
-        *scope, Projection.state["idempotency_key"].as_string() == idem_key).limit(1))).first()
+        *scope, Projection.state[FIELD].as_string() == idem_key).limit(1))).first()
     if row is None:
         return {}
     states = {row[0]: dict(row[1] or {})}
@@ -301,7 +305,7 @@ async def _emit_contact(company_id: str, idem_key: str, data: dict,
             entity_id=target, event_type=CONTACT_CREATED, data=data, source="connector",
             idempotency_key=idem_key)], match_identity=False)
         (rec,) = result.records
-        if rec.status in ("rejected", "failed"):
+        if rec.status in REFUSED_STATUSES:
             raise Refused.of(rec.message) if isinstance(rec.message, dict) else ValueError(str(rec.message))
         await session.commit()
         return {"updated": "updated"}.get(rec.status, "noop"), rec.entity_id
@@ -384,21 +388,22 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
     With no invoice it is a change to the customer in Stripe: only a live contact imported for
     it follows it; anything else is ("skipped", None).
     Idempotency: stripe:customer:{id}."""
+    from celerp_contacts.migration_sink import CONTACT
     from sqlalchemy import func, or_
     from celerp.connectors.base import contact_matches
     from celerp.db import SessionLocal
 
     idem_key = f"stripe:customer:{customer['id']}"
-    if customer.get("deleted") or customer.get("object") != "customer":
+    if customer.get(_DELETED) or customer.get("object") != "customer":
         name, email, phone = (invoice or {}).get("customer_name"), (invoice or {}).get("customer_email"), None
     else:
         name, email, phone = customer.get("name"), customer.get("email"), customer.get("phone")
-    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "contact")
+    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == CONTACT)
     async with SessionLocal() as session:
         states = await _contact_states(session, company_id, idem_key)
         imported = next(iter(states), None)
         gone = imported is not None and live_successor(states, imported) is None
-        if invoice is None and (imported is None or gone or customer.get("deleted")):
+        if invoice is None and (imported is None or gone or customer.get(_DELETED)):
             return "skipped", None
         if (imported is None or gone) and (email or name):
             keys = [func.lower(Projection.state[k].as_string()) == str(v).strip().lower()
