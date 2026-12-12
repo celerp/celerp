@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from migration_support import real_client, real_engine  # noqa: F401
-from stripe_connector_support import doc_of, stripe_company, stripe_relay  # noqa: F401  (fixtures)
+from stripe_connector_support import doc_of, invoice, stripe_company, stripe_relay, sync  # noqa: F401  (fixtures)
 from test_receipt_lifecycle_oracle import invariants
 from test_split_payment_import import _two_open_invoices, _unmatched
 
@@ -42,3 +42,62 @@ async def test_a_refund_queued_while_stripe_moved_its_payment_comes_off_the_invo
     assert {i: float((await doc_of(co, i))["amount_outstanding"]) for i in outstanding} == outstanding
     assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == unmatched
     await invariants(co, 600.0)  # the payment's postings and kept part still sum to what it received
+
+
+def _refunded(doc: dict) -> float:
+    return sum(float(p.get("refunded") or 0) for p in doc.get("payments") or [] if p.get("status") != "deleted")
+
+
+@pytest.mark.parametrize("names, second", [
+    (None, True), ("in_b", True), ("in_b", False),
+], ids=["names no invoice", "names in_b", "names in_b not yet imported"])
+async def test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_booked_once(
+        stripe_company, names, second):
+    """The relay sent re_1 naming in_a and it was booked there, but the acknowledgement was lost, so
+    the relay still holds it; Stripe then moves pi_split onto in_a and in_b, and the relay's retry
+    (or a replay after a restore) sends the same change under the new allocation, naming no invoice
+    or in_b. Booked once, where the first delivery put it: never kept for a person to apply again,
+    never booked a second time on in_b, now or once in_b is imported."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co, second=second)
+    (first,), (moved, refund) = _DELIVERIES["None"]
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+    sent = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"], "stripe_invoice": "in_a"}
+    assert await receive_refund(sent) is True
+    assert _refunded(await doc_of(co, "in_a")) == 200.0
+    assert await receive_payment({**moved["payload"], "company_id": co.cid}) is True
+    assert await receive_refund({**refund["payload"], "company_id": co.cid, "stripe_invoice": names}) is True
+    if not second:
+        co.relay.change("invoice.finalized", invoice("in_b", number="EX-B", status="open", amount=30000))
+        assert (await sync(co)).ok
+        assert await receive_payment({**moved["payload"], "company_id": co.cid,
+                                      "entity_id": "doc:stripe:invoice:in_b"}) is True
+    assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == []
+    assert (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))) == (200.0, 0.0)
+    await invariants(co, 600.0)
+
+
+async def test_a_dispute_and_release_delivered_again_after_the_payment_moved_are_recorded_once(stripe_company):
+    """The relay rewrites a dispute step and a release it still holds to the payment's new
+    allocation, as it does a refund: each, recorded under the first allocation and delivered again
+    under the moved one (naming in_b), is recorded once, where it was first recorded."""
+    from celerp.services.payments import receive_dispute, receive_payment, receive_release
+    from stripe_connector_support import ledger_count
+    from test_split_payment_import import _journal
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, _) = _DELIVERIES["None"]
+    step = {"dispute_id": "dp_1", "state": "funds_withdrawn", "outcome": None, "amount_minor": 20000,
+            "currency": "usd", "occurred_at": "2026-03-10T10:00:00+00:00", "amount_received": 60000}
+    release = {"released_at": "2026-03-06T10:00:00+00:00"}
+    for delivery, entity in ((first, "in_a"), (moved, "in_b")):
+        payload = {**delivery["payload"], "company_id": co.cid}
+        assert await receive_payment(payload) is True
+        named = {**payload, "entity_id": f"doc:stripe:invoice:{entity}"}
+        assert await receive_dispute({**named, **step}) is True
+        assert await receive_release({**named, **release}) is True
+    assert await ledger_count(co, "doc.payment.disputed") == 1
+    assert [len(await _journal(co, f"doc:stripe:invoice:{i}", "dispute")) for i in ("in_a", "in_b")] == [1, 0]
+    assert await ledger_count(co, "doc.payment.stripe_released") == 1
+    await invariants(co, 600.0)

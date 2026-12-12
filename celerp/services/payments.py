@@ -1408,7 +1408,13 @@ async def receive_refund(payload: dict) -> bool:
     unnamed = not entity_id and "shares" in payload
     taken = False
     async with _own_session() as session:
-        if transition == "reversed" and (applied := await refund_applied_on(session, refund_id, cycle, reference)):
+        applied = await refund_applied_on(session, refund_id, cycle, reference)
+        if applied and transition == "applied":
+            # Booked once, where Stripe's first delivery put it: a later delivery of the same
+            # change (a retry whose answer was lost, a replay after a restore) is a repeat,
+            # whatever invoice (or none) it names now, never kept for a second booking.
+            return True
+        if applied:
             # A failure takes back the refund where Stripe's delivery applied it, whatever
             # invoice (or none) this delivery names now.
             company_id, entity_id, key = str(applied[0]), applied[1], applied[2]
