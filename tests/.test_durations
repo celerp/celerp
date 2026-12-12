@@ -32530,11 +32530,9 @@
     "tests/test_weight_sold_boundary.py::test_a_piece_item_weighed_in_another_unit_needs_its_quantity_to_sell_by_weight": 0.6499644499272108,
     "tests/test_weight_sold_boundary.py::test_a_piece_item_weighed_in_the_new_unit_sells_its_weight": 0.19804094918072224,
     "tests/test_weight_sold_boundary.py::test_a_sell_unit_sent_unchanged_keeps_the_quantity": 0.20922625926323235,
-    "tests/test_weight_sold_boundary.py::test_a_weight_item_moved_to_another_weight_unit_needs_its_quantity": 0.23290114174596965,
     "tests/test_weight_sold_boundary.py::test_a_weight_item_moved_to_pieces_needs_its_count": 0.19267618306912482,
     "tests/test_weight_sold_boundary.py::test_every_sell_unit_change_keeps_its_weight_in_its_unit[api]": 2.510630441829562,
     "tests/test_weight_sold_boundary.py::test_every_sell_unit_change_keeps_its_weight_in_its_unit[engine]": 1.9695274939294904,
-    "tests/test_weight_sold_boundary.py::test_import_refuses_a_row_moving_the_sell_unit_without_its_quantity": 0.19843673193827271,
     "tests/test_weight_sold_net_weight.py::test_a_weight_stored_in_another_weight_unit_is_named_never_relabelled": 0.3314809750299901,
     "default_modules/celerp-inventory/tests/test_import_service.py::test_upsert_of_an_exported_row_keeps_a_weight_held_in_another_unit": 0.6170563048217446,
     "tests/test_bulk_upload_limits.py::test_a_first_run_upload_with_the_setup_code_passes_its_sender_check[/setup/import-backup]": 0.22849399177357554,
@@ -32678,7 +32676,6 @@
     "tests/test_legacy_cogs_takeback.py::test_goods_placed_on_another_account_since_their_sale_can_be_taken_back[taken_back0-0.0-fulfilment_booked]": 1.0129192862659693,
     "tests/test_legacy_cogs_takeback.py::test_goods_placed_on_another_account_since_their_sale_can_be_taken_back[taken_back1-300.0-backfilled]": 1.026117010973394,
     "tests/test_legacy_cogs_takeback.py::test_goods_placed_on_another_account_since_their_sale_can_be_taken_back[taken_back1-300.0-fulfilment_booked]": 1.0867607770487666,
-    "tests/test_weight_unresolved_seal.py::test_the_event_writer_refuses_a_sell_unit_change_without_its_quantity": 0.20978229609318078,
     "tests/test_legacy_cogs_family_grid.py::test_older_invoice_goods_come_back_whole_or_are_refused[half_cent-cogs-backfill-accounting turned on-back to draft]": 1.8972911471500993,
     "tests/test_legacy_cogs_family_grid.py::test_older_invoice_goods_come_back_whole_or_are_refused[half_cent-cogs-backfill-accounting turned on-credit note]": 0.9039159661624581,
     "tests/test_legacy_cogs_family_grid.py::test_older_invoice_goods_come_back_whole_or_are_refused[half_cent-cogs-backfill-accounting turned on-take back one]": 0.9367729558143765,
@@ -37562,5 +37559,12 @@
     "tests/test_import_batch_weight.py::test_a_born_weight_in_the_sell_unit_is_stored_as_given": 0.40940423030406237,
     "tests/test_import_batch_weight.py::test_a_patch_giving_a_gram_weight_to_a_carat_item_is_refused_and_the_item_kept": 0.4282524879090488,
     "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body[expired session]": 0.022431453224271536,
-    "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body[manager]": 0.027214981149882078
+    "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body[manager]": 0.027214981149882078,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_store_sync_moving_a_weight_item_to_another_weight_unit_is_a_unit_correction": 0.4918695888482034,
+    "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_by_a_signed_in_user_is_stored_with_their_session": 0.02267438406124711,
+    "tests/test_weight_sold_boundary.py::test_a_batch_import_judges_a_sell_unit_change_as_every_door": 0.8686329741030931,
+    "tests/test_weight_sold_boundary.py::test_a_weight_item_moved_to_another_weight_unit_alone_keeps_its_numbers": 0.34922198206186295,
+    "tests/test_weight_sold_boundary.py::test_a_weight_unit_correction_on_an_item_holding_another_weight_needs_its_quantity": 0.25261182663962245,
+    "tests/test_weight_sold_boundary.py::test_import_judges_a_row_moving_the_sell_unit_without_its_quantity": 0.2838526167906821,
+    "tests/test_weight_unresolved_seal.py::test_the_event_writer_judges_a_sell_unit_change_without_its_quantity": 0.3274951004423201
 }
