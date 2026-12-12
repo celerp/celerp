@@ -98,7 +98,8 @@ async def test_a_refunded_share_follows_stripe_when_the_refund_arrived_first(str
 @pytest.mark.parametrize("move", ["off-in_a", "detached"])
 async def test_a_reversal_delivered_after_its_share_moved_is_followed_once(stripe_company, move):
     """The refund was booked on in_a by Stripe's delivery, the share moved and the refund went back to
-    the kept refunds; Stripe's later reversal of it closes it there, never takes it back from in_a a
+    the kept refunds; Stripe's later reversal of it is kept beside it, as when the move arrived first
+    (a person cannot apply a refund whose reversal waits), and never takes it back from in_a a
     second time."""
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company
@@ -115,7 +116,8 @@ async def test_a_reversal_delivered_after_its_share_moved_is_followed_once(strip
     held = {k: a / 100 for k, a in shares}
     assert ref == {"in_a": 0.0, "in_b": 0.0}
     assert out == {k: TOTAL[k] - held.get(k, 0.0) for k in TOTAL}
-    assert await _waiting(co, base["refund_id"]) == []
+    assert sorted((r["transition"], r["document_id"]) for r in await _waiting(co, base["refund_id"])) == [
+        ("applied", "doc:stripe:invoice:in_a"), ("reversed", "doc:stripe:invoice:in_a")]
 
 
 @pytest.mark.parametrize("move", ["off-in_a", "in_a-100", "detached"])
