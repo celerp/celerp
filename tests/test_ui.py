@@ -2741,9 +2741,10 @@ class TestInventoryCategoryTabs:
             r = await ui_client.get("/settings/terms/0/name/edit")
         assert r.status_code == 200 and "cell-error" in r.text and "Terms are unavailable." in r.text
         assert b"<input" not in r.content
-        # A saved term shows its display cell again, with the value read back.
+        # A saved term shows its display cell again, with the value read back. The route edits the
+        # list it reads, so it gets its own copy, never the shared _TERMS later tests read.
         saved = [{**_TERMS[0], "days": 45}]
-        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=[_TERMS, saved])), \
+        with patch("ui.api_client.get_payment_terms", new=AsyncMock(side_effect=[[dict(t) for t in _TERMS], saved])), \
                 patch("ui.api_client.patch_payment_terms", new=AsyncMock(return_value=None)):
             r = await ui_client.patch("/settings/terms/0/days", data={"value": "45"})
         assert r.status_code == 200 and ">45</span>" in r.text and 'hx-get="/settings/terms/0/days/edit"' in r.text, r.text
