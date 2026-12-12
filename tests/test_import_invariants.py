@@ -1208,12 +1208,14 @@ class TestUnitAndPriceInvariant:
         ({"weight": "1.5", "weight_unit": "carat"}, "carat", (1.5, None)),
         ({"weight": "1.5", "weight_unit": "Carat"}, "carat", (1.5, None)),
         ({"weight_ct": "1.5"}, "carat", (1.5, None)),
-        ({"weight": "1.5", "weight_unit": "carat"}, "gram", (0.0, "weight_unit_mismatch")),
-        ({"weight_ct": "1.5"}, "gram", (0.0, "weight_unit_mismatch")),
-        ({"weight": "1.5"}, "gram", (0.0, "weight_unit_unknown")),
-        ({"weight": "1.5", "weight_unit": "stone"}, "gram", (0.0, "weight_unit_unknown")),
+        ({"weight": "1.5", "weight_unit": "carat"}, "gram", (None, "weight_unit_mismatch")),
+        ({"weight_ct": "1.5"}, "gram", (None, "weight_unit_mismatch")),
+        ({"weight": "1.5"}, "gram", (None, "weight_unit_unknown")),
+        ({"weight": "1.5", "weight_unit": "stone"}, "gram", (None, "weight_unit_unknown")),
         ({"pieces": "4", "weight": "1.5"}, "piece", (4.0, None)),
-        ({}, "carat", (0.0, None)),
+        ({}, "carat", (None, None)),
+        ({"pieces": "4"}, "carat", (None, None)),
+        ({"weight": "1.5", "weight_unit": "gram"}, "piece", (None, None)),
     ])
     def test_quantity_derivation_table(self, row, sell_by, expected):
         from celerp.services.units import DEFAULT_UNITS, build_unit_map

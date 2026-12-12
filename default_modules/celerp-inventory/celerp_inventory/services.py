@@ -3031,39 +3031,41 @@ def _source_weight(row: dict, unit_canonical: dict[str, str]) -> tuple[float | N
 
 def _derive_import_qty(
     row: dict, sell_by: str, unit_map: dict[str, dict], unit_canonical: dict[str, str],
-) -> tuple[float, dict | None]:
-    """Derive the stock quantity from an import row.
+) -> tuple[float | None, dict | None]:
+    """The stock quantity an import row gives in ``sell_by``, the unit the item is left
+    selling by.
 
-    Returns ``(quantity, error)``. Priority:
+    Returns ``(quantity, error)``; the quantity is None when the row carries no amount in
+    that unit, so the item keeps the quantity it has. Priority:
     1. An explicit ``quantity`` or ``qty`` column is trusted unconditionally.
     2. Otherwise fall back to the semantic field for the unit type:
        - pieces-type (e.g. ``piece``) -> ``pieces`` column
        - weight-type (e.g. ``carat``, ``gram``) -> the weight, only when its unit
          is known and is the selling unit; weights are never converted
-       - other (service, volume, length, unknown) -> 0.0
+       - other (service, volume, length, unknown) -> none
     """
     explicit = to_float(row.get("quantity"), tolerant=True) if "quantity" in row else to_float(row.get("qty"), tolerant=True)
     if explicit is not None:
         return explicit, None
     if is_pieces_unit(sell_by, unit_map):
-        return to_float(row.get("pieces"), tolerant=True) or 0.0, None
+        return to_float(row.get("pieces"), tolerant=True), None
     if is_weight_unit(sell_by, unit_map):
         weight, unit = _source_weight(row, unit_canonical)
         if weight is None:
-            return 0.0, None
+            return None, None
         if unit not in unit_map:
-            return 0.0, {
+            return None, {
                 "field": "weight", "code": "weight_unit_unknown",
                 "message": (f"Weight unit '{unit}' is not one of the company's units" if unit
                             else "Weight has no unit") + f"; add a quantity in {sell_by}",
             }
         if unit != sell_by:
-            return 0.0, {
+            return None, {
                 "field": "weight", "code": "weight_unit_mismatch",
                 "message": f"Weight is in {unit} but the item sells by {sell_by}; add a quantity in {sell_by}",
             }
         return weight, None
-    return 0.0, None
+    return None, None
 
 
 # Row columns an item's amount is read from, in the order _derive_import_qty reads them.
@@ -3518,13 +3520,19 @@ async def build_import_records(
                 "message": "Quantity is blank; enter the quantity on hand, or exclude the row",
             })
             continue
-        qty, qty_error = _derive_import_qty(row, sell_by, unit_map, unit_canonical)
+        # The row's amount is read in the unit the item is left selling by. An upsert row
+        # with no amount in that unit (a piece count for a lot sold by weight) keeps the
+        # stored quantity, as an item edit does; a new item without one starts at zero.
+        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
+        qty, qty_error = _derive_import_qty(row, item_sell_by, unit_map, unit_canonical)
         if qty_error:
             errors.append({"row": i + 1, **qty_error})
             continue
+        if target is None and qty is None:
+            qty = 0.0
+        amount_source = qty is not None
         # A price quoted per some unit is the item's unit price only when the item
         # sells by that unit; anything else would need a conversion Celerp does not make.
-        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
         basis_error = next((
             {
                 "row": i + 1, "field": key[: -len(PRICE_BASIS_SUFFIX)], "code": "price_basis_mismatch",
@@ -3541,8 +3549,7 @@ async def build_import_records(
         if basis_error:
             errors.append(basis_error)
             continue
-        amount_source = any(_has_value(row, k) for k in _AMOUNT_SOURCE_KEYS)
-        amount_errors = _amount_errors(row, qty if amount_source else None, item_sell_by, unit_map)
+        amount_errors = _amount_errors(row, qty, item_sell_by, unit_map)
         if amount_errors:
             errors.extend({"row": i + 1, **e} for e in amount_errors)
             continue
@@ -3651,7 +3658,7 @@ async def build_import_records(
         # resolves them; an item sold by weight takes its weight and weight unit from them.
         sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
                 if data.get(key) is not None and (target is None or _has_value(row, key))}
-        if target is None or amount_source:
+        if amount_source:
             sent["quantity"] = qty
         try:
             amounts = resolve_item_amounts((target.state or {}) if target is not None else {}, sent, unit_map)
