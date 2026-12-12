@@ -1207,6 +1207,34 @@ async def test_a_refund_applied_while_stripe_reverses_it_is_taken_back_where_it_
     assert (await _unmatched(co))["refunds"] == []
 
 
+async def test_a_kept_refund_a_person_applies_while_stripe_delivers_it_again_is_booked_once(stripe_company, monkeypatch):
+    """A refund naming in_a was kept while in_a's period was locked. Stripe delivers it again,
+    and a person applies the kept refund after the delivery looked for it and before it locks:
+    the delivery goes round again and finds it applied, so in_a is refunded once."""
+    from celerp.services import payments
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    await _period_lock(co, "2099-12-31")
+    assert await receive_refund(_refund(co, "re_a", "in_a")) is True
+    await _period_lock(co, None)
+    assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == ["re_a"]
+    looked_up = payments.recorded_on
+    applied = []
+
+    async def apply_meanwhile(session, key):
+        if not applied:
+            applied.append((await _apply(co, "re_a", "doc:stripe:invoice:in_a")).status_code)
+        return await looked_up(session, key)
+
+    monkeypatch.setattr(payments, "recorded_on", apply_meanwhile)
+
+    assert await receive_refund(_refund(co, "re_a", "in_a")) is True
+    assert applied == [200]
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [100.0, 0.0]
+
+
 
 _NAMED = {"message": "Set up the deposit account first.", "message_key": "pay.err_no_deposit_account", "params": {},
           "fix": {"href": "/settings/accounting", "label_key": "nav.settings"}}
