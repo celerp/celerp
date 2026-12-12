@@ -4728,12 +4728,9 @@ async def write_import_batch(
         # The sell unit and quantity the record leaves the item with, resolved as an item edit
         # resolves them (an item sold by weight weighs its quantity, in its unit), and Default
         # Sell Qty held to that unit: a value the record sets, a stored one when the unit changes.
-        # A record that changes the unit and sends no quantity keeps the stock the item holds.
         stored_state = (stored_proj.state or {}) if stored_proj is not None else {}
         unit_changed = bool(sell_by) and sell_by != str(stored_state.get("sell_by") or "")
         sent = {k: data[k] for k in _AMOUNT_RESOLVE_KEYS if k in data}
-        if "quantity" not in sent and unit_changed and stored_state.get("quantity") is not None:
-            sent["quantity"] = stored_state["quantity"]
         if "quantity" in sent:
             sent["quantity"] = to_float(sent["quantity"], tolerant=True)
         try:

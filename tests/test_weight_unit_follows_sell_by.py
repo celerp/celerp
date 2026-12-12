@@ -391,19 +391,41 @@ async def _carat_lot_of_three_stones(client, auth) -> str:
     return r.json()["id"]
 
 
-@pytest.mark.asyncio
-async def test_a_batch_import_unit_switch_keeps_the_stock_and_the_piece_count(client, session, auth):
-    # An import record that switches a 10 ct lot of 3 stones to piece and names no quantity
-    # keeps the stock it holds, as on main; the piece count is not rewritten from that quantity.
-    item = await _carat_lot_of_three_stones(client, auth)
+async def _piece_lot_of_ten_stones(client, auth) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Rubies", "sell_by": "piece", "quantity": 10,
+        "weight": 2.5, "weight_unit": "carat", "attributes": {"pieces": 10}, "status": "available",
+        "cost_total": 100.0})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _batch_switch(client, auth, item, unit):
     r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [{
         "entity_id": item, "event_type": "item.patched", "source": "csv_import",
-        "data": {"name": "Rubies", "sell_by": "piece"},
+        "data": {"name": "Rubies", "sell_by": unit},
         "idempotency_key": f"csv:item:{item}:patch:{uuid.uuid4().hex}"}]})
     assert r.status_code == 200 and not r.json()["errors"], r.text
-    session.expire_all()
-    s = await _state(session, auth, item)
-    assert (s["sell_by"], s["quantity"], (s.get("attributes") or {}).get("pieces")) == ("piece", 10, 3), s
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_lot, unit, expected", [
+    # 10 stones weighing 2.5 ct, sold by carat: the lot holds its 2.5 ct, never 10 ct.
+    (_piece_lot_of_ten_stones, "carat", ("carat", 2.5, 2.5, "carat", 10, 100.0)),
+    # 3 stones weighing 10 ct, sold by the piece: the lot holds its 3 stones and keeps its weight.
+    (_carat_lot_of_three_stones, "piece", ("piece", 3, 10.0, "carat", 3, None)),
+], ids=["piece_to_carat", "carat_to_piece"])
+async def test_a_unit_switch_with_no_amount_lands_the_same_through_import_and_item_edit(
+        client, session, auth, make_lot, unit, expected):
+    # A switch between kinds of unit that names no amount takes the lot's stored measure of the
+    # new kind, whether it arrives as an import record or as an item edit.
+    imported, edited = await make_lot(client, auth), await make_lot(client, auth)
+    await _batch_switch(client, auth, imported, unit)
+    await _patch(client, auth, edited, sell_by=unit)
+    for item in (imported, edited):
+        s = await _state(session, auth, item)
+        assert (s["sell_by"], s["quantity"], s.get("weight"), s.get("weight_unit"),
+                (s.get("attributes") or {}).get("pieces"), s.get("cost_total")) == expected, s
 
 
 @pytest.mark.asyncio
