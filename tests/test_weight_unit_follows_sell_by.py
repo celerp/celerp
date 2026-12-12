@@ -492,14 +492,27 @@ async def _batch_switch(client, auth, item, unit):
 async def test_a_unit_switch_with_no_amount_lands_the_same_through_import_and_item_edit(
         client, session, auth, make_lot, unit, expected):
     # A switch between kinds of unit that names no amount takes the lot's stored measure of the
-    # new kind, whether it arrives as an import record or as an item edit.
-    imported, edited = await make_lot(client, auth), await make_lot(client, auth)
+    # new kind, whether it arrives as an import record, a CSV upsert row or an item edit.
+    imported, upserted, edited = [await make_lot(client, auth) for _ in range(3)]
     await _batch_switch(client, auth, imported, unit)
+    await _upsert(session, auth, {"sku": (await _state(session, auth, upserted))["sku"],
+                                  "name": "Rubies", "sell_by": unit})
     await _patch(client, auth, edited, sell_by=unit)
-    for item in (imported, edited):
+    for item in (imported, upserted, edited):
         s = await _state(session, auth, item)
         assert (s["sell_by"], s["quantity"], s.get("weight"), s.get("weight_unit"),
                 (s.get("attributes") or {}).get("pieces"), s.get("cost_total")) == expected, s
+
+
+@pytest.mark.asyncio
+async def test_a_csv_switch_divides_a_price_total_by_the_quantity_it_lands(client, session, auth):
+    # 10 stones weighing 2.5 ct switched to carat by a CSV row with a retail total of 1000 and no
+    # amount: the lot lands 2.5 ct, so the carat price is 1000 / 2.5, never 1000 / 10 stones.
+    lot = await _piece_lot_of_ten_stones(client, auth)
+    await _upsert(session, auth, {"sku": (await _state(session, auth, lot))["sku"], "name": "Rubies",
+                                  "sell_by": "carat", "retail_price_total": "1000"})
+    s = await _state(session, auth, lot)
+    assert (s["sell_by"], s["quantity"], s.get("retail_price")) == ("carat", 2.5, 400.0), s
 
 
 @pytest.mark.asyncio
@@ -571,7 +584,7 @@ async def test_an_import_unit_switch_with_no_amount_in_the_new_unit_is_refused_w
     from celerp_inventory.services import ImportRejected
     with pytest.raises(ImportRejected) as refused:
         await _upsert(session, auth, {"sku": before["sku"], "name": "Stones", "sell_by": "carat", "pieces": "3"})
-    assert [e["code"] for e in refused.value.errors] == ["sell_by_change_needs_quantity"], refused.value.errors
+    assert [e["code"] for e in refused.value.errors] == ["switch_needs_weight"], refused.value.errors
     session.expire_all()
     s = await _state(session, auth, item)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (*_amounts(before), 3), s

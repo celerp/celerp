@@ -3615,12 +3615,29 @@ async def build_import_records(
             ("default_sell_qty", sell_qty),
         ) if value is not None})
 
-        # A total is divided by the quantity it covers: the row's own quantity, or
-        # the target's on an upsert that does not change quantity. A total with no
-        # positive quantity, or next to its own unit price, has no one meaning.
-        price_qty = qty
-        if target is not None and not amount_source:
-            price_qty = to_float((target.state or {}).get("quantity"), tolerant=True) or 0.0
+        # The sell unit and quantity the row leaves the item with, resolved as an item edit
+        # resolves them; an item sold by weight takes its weight and weight unit from them.
+        sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
+                if data.get(key) is not None and (target is None or _has_value(row, key))}
+        if amount_source:
+            sent["quantity"] = qty
+        stored = (target.state or {}) if target is not None else {}
+        try:
+            amounts = resolve_item_amounts(stored, sent, unit_map)
+        except HTTPException as exc:
+            code = exc.detail["message_key"].rsplit(".", 1)[-1].removeprefix("err_")
+            errors.append({"row": i + 1, "field": "sell_by" if code.startswith("switch_needs") else "weight",
+                           "code": code, "message": exc.detail["message"]})
+            continue
+        # A quantity the row did not send is written only when the resolve moved it (a switch
+        # between kinds of unit takes the stored measure of the new kind).
+        amounts = {k: v for k, v in amounts.items()
+                   if k != "quantity" or "quantity" in sent or v != stored.get("quantity")}
+        data.update(amounts)
+
+        # A total is divided by the quantity it covers: the quantity the row leaves the item
+        # with. A total with no positive quantity, or next to its own unit price, has no one meaning.
+        price_qty = to_float(amounts.get("quantity", stored.get("quantity")), tolerant=True) or 0.0
 
         price_errors: list[dict] = []
         for col_key in row:
@@ -3654,30 +3671,6 @@ async def build_import_records(
             errors.extend(price_errors)
             continue
 
-        if (target is not None and _has_value(row, "sell_by")
-                and sell_by != str((target.state or {}).get("sell_by") or "") and not amount_source):
-            errors.append({
-                "row": i + 1,
-                "field": "sell_by",
-                "code": "sell_by_change_needs_quantity",
-                "message": "Changing sell_by during upsert requires quantity, pieces, or weight",
-            })
-            continue
-
-        # The sell unit and quantity the row leaves the item with, resolved as an item edit
-        # resolves them; an item sold by weight takes its weight and weight unit from them.
-        sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
-                if data.get(key) is not None and (target is None or _has_value(row, key))}
-        if amount_source:
-            sent["quantity"] = qty
-        try:
-            amounts = resolve_item_amounts((target.state or {}) if target is not None else {}, sent, unit_map)
-        except HTTPException as exc:
-            errors.append({"row": i + 1, "field": "weight", "code": "weight_is_quantity",
-                           "message": exc.detail["message"]})
-            continue
-        amounts = {k: v for k, v in amounts.items() if k != "quantity" or "quantity" in sent}
-        data.update(amounts)
 
         if target is None:
             idem = f"row:{i + 1}"
