@@ -97,6 +97,14 @@ async def test_sales_withholding_on_invoice(client, session):
     moved = _moved(before, await roles(session, auth))
     assert (moved["receivable"], moved["tax_withheld_credit"]) == (-460.0, -75.0)
 
+    # A shipping charge under the same code is withheld from too, and so is a document the code is set on.
+    shipped = await get(client, auth, await doc(client, auth, "invoice", [line(1000.0, vat, irpf)], shipping=100.0,
+                                                shipping_taxes=[{"code_id": irpf}]))
+    assert (shipped["total"], shipped["withheld"], shipped["amount_outstanding"]) == (1170.0, 165.0, 1005.0)
+    whole = await get(client, auth, await doc(client, auth, "invoice", [line(1000.0)],
+                                              doc_taxes=[{"code_id": irpf, "code": "IRPF", "rate": 15}]))
+    assert (whole["total"], whole["withheld"], whole["amount_outstanding"]) == (1000.0, 150.0, 850.0)
+
 
 async def test_withholding_certificate_fields(client, session):
     auth = await company(session)
