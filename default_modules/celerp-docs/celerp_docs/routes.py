@@ -107,7 +107,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
-from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
+from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
     behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
@@ -3877,36 +3877,40 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
             not in (None, "draft", "void")]
 
 
-async def credit_applications(session, company_id, invoices: dict[str, dict]) -> dict[str, list[tuple[dict, float]]]:
-    """Every issued credit note that credits each of ``invoices`` (entity id -> state), with the
-    share of the note it credits there: a note issued against the invoice (``original_doc_id``)
-    credits it whole; a note applied to it credits what its live applications on the invoice
-    (apply_credit_note's credit_note payments, voided ones left out) took over the note's total.
-    A note neither issued against nor applied to an invoice credits it nothing."""
+async def credit_applications(session, company_id, documents: dict[str, dict]) -> dict[str, list[tuple[str, dict, Decimal]]]:
+    """Every issued credit note that credits each of ``documents`` (entity id -> state), as (note id,
+    note, what of the note credits it, in the note's currency): an invoice's credit notes, a bill's
+    or purchase order's supplier credit notes (_NOTE_APPLICATIONS). A credit note issued against
+    an invoice (``original_doc_id``) credits it whole, its total; a note applied to a document
+    credits what its live applications there (apply_credit_note's payments, voided ones left out)
+    took. A note neither issued against nor applied to a document credits it nothing."""
+    methods = {target: spec.target_method for spec in _NOTE_APPLICATIONS.values() for target in spec.targets}
+    kinds = {doc_id: canonical_doc_type(str(state.get("doc_type"))) for doc_id, state in documents.items()}
+    invoices = [doc_id for doc_id, kind in kinds.items() if kind == "invoice"]
     linked = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string() == "credit_note",
-        Projection.state["original_doc_id"].as_string().in_(list(invoices))))).all() if invoices else []
-    applied = {doc_id: {} for doc_id in invoices}
-    for doc_id, state in invoices.items():
+        Projection.state["original_doc_id"].as_string().in_(invoices)))).all() if invoices else []
+    applied: dict[str, dict[str, list]] = {doc_id: {} for doc_id in documents}
+    for doc_id, state in documents.items():
+        method = methods.get(kinds[doc_id])
         for p in state.get("payments") or []:
-            if (isinstance(p, dict) and p.get("method") == _NOTE_APPLICATIONS["credit_note"].target_method
+            if (method and isinstance(p, dict) and p.get("method") == method
                     and p.get("status") != "voided" and p.get("source_doc_id")):
                 applied[doc_id].setdefault(p["source_doc_id"], []).append(p["amount"])
     wanted = {n for by_note in applied.values() for n in by_note}
     notes = dict((await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_id.in_(wanted)))).all()) if wanted else {}
-    out: dict[str, list[tuple[dict, float]]] = {doc_id: [] for doc_id in invoices}
+    out: dict[str, list[tuple[str, dict, Decimal]]] = {doc_id: [] for doc_id in documents}
     for note_id, note in linked:
         if note.get("status") not in (None, "draft", "void"):
-            out[note["original_doc_id"]].append((note, 1.0))
+            out[note["original_doc_id"]].append((note_id, note, to_decimal(note.get("total") or 0)))
     for doc_id, by_note in applied.items():
-        for note_id, amount in by_note.items():
+        for note_id, amounts in by_note.items():
             note = notes.get(note_id) or {}
-            total = to_decimal(note.get("total"))
-            if note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void") and total > 0:
-                fraction = money_total(amount) / total
-                out[doc_id].append((note, to_float(fraction)))
+            if (note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void")
+                    and to_decimal(note.get("total")) > 0):
+                out[doc_id].append((note_id, note, money_total(amounts)))
     return out
 
 

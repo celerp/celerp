@@ -223,3 +223,50 @@ async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_t
     assert (moved["payable"], moved["stock_shrinkage"]) == (0.0, 0.01), moved
     assert not any(amount for role, amount in moved.items() if role.startswith("fx_")), moved
     assert await unbalanced_entries(session, auth) == []
+
+
+async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, session):
+    """A credit note settles the tax it carries itself, never a share of the invoice's: on an
+    invoice of 1000 at a cash-basis 21% beside 1000 untaxed (2210, unpaid), crediting the untaxed
+    line moves no tax (all 210 is still owed by the customer), and crediting the taxed line clears
+    the invoice's pending tax with nothing recognized net. Both leave the same total, so only the
+    split tells them apart. A note issued against the invoice does the same as one applied to it, a
+    note applied in part settles that part of its tax (the rest waits on the note until it is used),
+    a payment after a credit moves the tax share of what is still owed, and a supplier credit note
+    on a bill does the same with input tax."""
+    async def credited(side: str, note_lines, apply: float | None = None, against: bool = False):
+        auth, caja = await _cash_company(client, session, side)
+        kind, note_kind, path = (("invoice", "credit_note", "apply-to-invoice") if side == "sales"
+                                 else ("bill", "debit_note", "apply-to-bill"))
+        target = await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, caja), line(1000.0)]))
+        assert target["total"] == 2210.0
+        lines = [line(1000.0, *([caja] if taxed else [])) for taxed in note_lines]
+        note = await finalized(client, auth, await doc(client, auth, note_kind, lines,
+                                                       **({"original_doc_id": target["id"]} if against else {})))
+        if not against:
+            ok(await post(client, auth, f"/docs/{note['id']}/{path}", {
+                "target_doc_id": target["id"], "amount": apply or note["total"],
+                "idempotency_key": uuid.uuid4().hex}))
+        return auth, target["id"]
+
+    async def split(auth, side: str = "sales"):
+        books = await roles(session, auth)
+        pending, due = ("tax_output_pending", "tax_output") if side == "sales" else ("tax_input_pending", "tax_input")
+        return pytest.approx((books.get(pending, 0), books.get(due, 0)), abs=0.005)
+
+    auth, inv = await credited("sales", [False])
+    assert await split(auth) == (-210.0, 0.0)
+    ok(await pay(client, auth, inv, 605.0))
+    assert await split(auth) == (-105.0, -105.0)
+    auth, _ = await credited("sales", [True])
+    assert await split(auth) == (0.0, 0.0)
+    auth, _ = await credited("sales", [False], against=True)
+    assert await split(auth) == (-210.0, 0.0)
+    auth, inv = await credited("sales", [True], apply=605.0)
+    assert await split(auth) == (0.0, 0.0)
+    ok(await pay(client, auth, inv, 1605.0))
+    assert await split(auth) == (105.0, -105.0)
+    auth, _ = await credited("purchase", [False])
+    assert await split(auth, "purchase") == (210.0, 0.0)
+    auth, _ = await credited("purchase", [True])
+    assert await split(auth, "purchase") == (0.0, 0.0)

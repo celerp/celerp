@@ -123,17 +123,40 @@ async def _post(session, company_id, user_id, doc_id: str, state: dict, family: 
     return f"{prefix}{suffix}"
 
 
-def _still_pending(issued: Decimal, owed, due, currency: str) -> Decimal:
-    """The part of a fund's issue pending tax ``issued`` (a debit balance: negative on a sale)
-    that stays pending while ``owed`` of the document's ``due`` is outstanding."""
-    share = booked_shares([Booked(abs(issued), due)], [owed], currency)[0]
-    return -share if issued < 0 else share
+def _signed(amount: Decimal, like: Decimal) -> Decimal:
+    return -amount if like < 0 else amount
+
+
+async def _left(session, company_id, doc_id: str, state: dict, issued: Funds, currency: str) -> tuple[Funds, Decimal]:
+    """What of a document's issue pending tax and of what it is due the credit notes crediting
+    it (credit_applications) left: each note takes off its own issue pending tax, fund by fund,
+    in the share of the note that credits the document, and what it credits off the due. A note
+    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax."""
+    from celerp_docs.routes import credit_applications
+    left, due = dict(issued), amount_due(state)
+    for note_id, note, credits in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
+        _, theirs, _ = await _pending(session, company_id, note_id, _roles(note)[0])
+        whole = amount_due(note)
+        for fund, tax in theirs.items():
+            share = booked_shares([Booked(abs(tax), whole)], [min(credits, whole)], currency)[0] if whole > 0 else abs(tax)
+            left[fund] = money_total((left.get(fund, Decimal(0)), _signed(share, tax)))
+        due -= credits
+    return left, due
+
+
+def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
+    """The part of a fund's pending tax ``left`` (a debit balance: negative on a sale) after the
+    credits that stays pending while ``owed`` of the ``due`` they left is outstanding."""
+    if due <= 0:
+        return Decimal(0)
+    return _signed(booked_shares([Booked(abs(left), due)], [min(owed, due)], currency)[0], left)
 
 
 async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
-    each fund is that fund's issue pending tax times the share still outstanding (none once its
-    cut-off posted), dated ``day``. Reads the document after the allocation; a no-op when nothing moves."""
+    each fund is what the credit notes crediting it left of that fund's issue pending tax (_left)
+    times the share still outstanding of what they left due (none once its cut-off posted), dated
+    ``day``. Reads the document after the allocation; a no-op when nothing moves."""
     from celerp.services.auto_je import company_currency, has_cash_basis_tax
     currency = await company_currency(session, company_id)
     for doc_id in dict.fromkeys(d for d in doc_ids if d):
@@ -142,9 +165,10 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
         if state.get("status") in _SKIP or not has_cash_basis_tax(state):
             continue
         now, issued, cut = await _pending(session, company_id, doc_id, _roles(state)[0])
-        due, owed = amount_due(state), outstanding_balance(state)
-        moves = {fund: held - (Decimal(0) if cut or not due or owed is None
-                               else _still_pending(issued.get(fund, Decimal(0)), owed, due, currency))
+        owed = outstanding_balance(state)
+        left, due = await _left(session, company_id, doc_id, state, issued, currency)
+        moves = {fund: held - (Decimal(0) if cut or owed is None
+                               else _still_pending(left.get(fund, Decimal(0)), owed, due, currency))
                  for fund, held in now.items()}
         moves = {fund: amount for fund, amount in moves.items() if round_money(amount, currency)}
         if moves:
