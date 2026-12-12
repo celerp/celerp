@@ -5459,7 +5459,7 @@ def setup_routes(app):
             page_header(f"{list_type_label} - {status_label} {ref}"),
             *([_total_notice] if _total_notice is not None else []),
             _detail,
-            title=f"{t('documents.doc_list')} {ref} - Celerp",
+            title=f"{list_type_label} {ref} - Celerp",
             nav_active=_list_nav(_type)[1],
             request=request,
         )
