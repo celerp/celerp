@@ -3476,6 +3476,7 @@ async def build_import_records(
         # unit of a written weight and is never a conversion. Upserts keep the
         # target's own values for blank cells.
         defaults = category_item_defaults(category)
+        stored = (target.state or {}) if target is not None else {}
         if target is None:
             row = {**row, **{
                 field: value for field, value in defaults.items()
@@ -3485,7 +3486,9 @@ async def build_import_records(
         sell_by = (
             unit_canonical.get(_unit_word(row.get("sell_by")))
             or str(row.get("sell_by", "") or "").strip()
-            or defaults.get("sell_by")
+            # A row with no sell unit leaves an upserted item selling by its own unit; only a
+            # new item takes its category's default.
+            or (str(stored.get("sell_by") or "") if target is not None else defaults.get("sell_by"))
             or ""
         )
         # The committer rejects these too; reporting them here keeps preview and
@@ -3498,7 +3501,8 @@ async def build_import_records(
                 "message": "No selling unit: add a sell_by value or use a category that has a default unit",
             })
             continue
-        if sell_by and unit_canonical and sell_by not in unit_canonical.values():
+        if (sell_by and unit_canonical and sell_by not in unit_canonical.values()
+                and (target is None or _has_value(row, "sell_by"))):
             errors.append({
                 "row": i + 1,
                 "field": "sell_by",
@@ -3523,8 +3527,7 @@ async def build_import_records(
         # The row's amount is read in the unit the item is left selling by. An upsert row
         # with no amount in that unit (a piece count for a lot sold by weight) keeps the
         # stored quantity, as an item edit does; a new item without one starts at zero.
-        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
-        qty, qty_error = _derive_import_qty(row, item_sell_by, unit_map, unit_canonical)
+        qty, qty_error = _derive_import_qty(row, sell_by, unit_map, unit_canonical)
         if qty_error:
             errors.append({"row": i + 1, **qty_error})
             continue
@@ -3538,18 +3541,18 @@ async def build_import_records(
                 "row": i + 1, "field": key[: -len(PRICE_BASIS_SUFFIX)], "code": "price_basis_mismatch",
                 "message": (
                     f"{key[: -len(PRICE_BASIS_SUFFIX)]} is priced per {basis} "
-                    f"but the item sells by {item_sell_by or 'no unit'}"
+                    f"but the item sells by {sell_by or 'no unit'}"
                 ),
             }
             for key, basis in row.items()
             if key.endswith("_price" + PRICE_BASIS_SUFFIX)
             and to_float(row.get(key[: -len(PRICE_BASIS_SUFFIX)]), tolerant=True) is not None
-            and (unit_canonical.get(_unit_word(basis)) or str(basis or "").strip()) != item_sell_by
+            and (unit_canonical.get(_unit_word(basis)) or str(basis or "").strip()) != sell_by
         ), None)
         if basis_error:
             errors.append(basis_error)
             continue
-        amount_errors = _amount_errors(row, qty, item_sell_by, unit_map)
+        amount_errors = _amount_errors(row, qty, sell_by, unit_map)
         if amount_errors:
             errors.extend({"row": i + 1, **e} for e in amount_errors)
             continue
@@ -3557,7 +3560,7 @@ async def build_import_records(
         sell_qty = None
         if "default_sell_qty" in row:
             try:
-                sell_qty = validate_default_sell_qty(row["default_sell_qty"], item_sell_by, unit_map)
+                sell_qty = validate_default_sell_qty(row["default_sell_qty"], sell_by, unit_map)
             except HTTPException as exc:
                 errors.append({"row": i + 1, "field": "default_sell_qty", "code": "invalid_value",
                                "message": exc.detail["message"]})
@@ -3617,11 +3620,12 @@ async def build_import_records(
 
         # The sell unit and quantity the row leaves the item with, resolved as an item edit
         # resolves them; an item sold by weight takes its weight and weight unit from them.
+        # The weight and its unit are the row's as normalized (under any alias, weight_ct
+        # included); an upsert's sell unit is sent only when the row names one.
         sent = {key: data[key] for key in ("sell_by", "weight", "weight_unit")
-                if data.get(key) is not None and (target is None or _has_value(row, key))}
+                if data.get(key) is not None and (target is None or key != "sell_by" or _has_value(row, key))}
         if amount_source:
             sent["quantity"] = qty
-        stored = (target.state or {}) if target is not None else {}
         try:
             amounts = resolve_item_amounts(stored, sent, unit_map)
         except HTTPException as exc:
@@ -3703,7 +3707,7 @@ async def build_import_records(
             "purchase_sku", "purchase_name", "purchase_unit", "purchase_conversion_factor",
             "inventory_type", "gtin", "rfid_epc",
         ):
-            if _has_value(row, key):
+            if key in sent or _has_value(row, key):
                 value = data.get(key)
                 if value is not None:
                     patch[key] = value
