@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from shipped_sources import PREMIUM_ROOT, SHIPPED_ROOTS
 
+from celerp.events.types import EventType
+
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "default_modules" / "celerp-subscriptions" / "celerp_subscriptions"
 SOURCE_TOPS = (*SHIPPED_ROOTS, PREMIUM_ROOT)
@@ -276,10 +278,14 @@ def _strings(expr) -> set[str] | None:
 
 
 def _event_types(event, fn, constants: dict) -> set[str] | None:
-    """The event types a call's ``event_type`` can be: strings, a module constant, or a local
-    name only ever bound (or looped over) to strings; None when the census cannot read it."""
+    """The event types a call's ``event_type`` can be: strings, an EventType member, a module
+    constant, or a local name only ever bound (or looped over) to strings; None when the census
+    cannot read it."""
     if (found := _strings(event)) is not None:
         return found
+    if (isinstance(event, ast.Attribute) and isinstance(event.value, ast.Name) and event.value.id == "EventType"
+            and event.attr in EventType.__members__):
+        return {EventType[event.attr].value}
     if not isinstance(event, ast.Name):
         return None
     if event.id in constants:

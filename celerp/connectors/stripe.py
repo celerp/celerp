@@ -32,6 +32,7 @@ from celerp.connectors.base import (
     RemoteOrder,
     SyncEntity,
     SyncResult,
+    follow_pages,
     store_holds_records,
 )
 from celerp.connectors.execution import stored_line
@@ -532,21 +533,16 @@ class StripeConnector(ConnectorBase):
                     params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """Every object of a Stripe list created on or after ``since``, page by page
         (_next_query)."""
-        results: list[dict[str, Any]] = []
         query: dict[str, Any] = {"limit": _PAGE_SIZE, **(params or {})}
         if since is not None:
             query["created[gte]"] = int(since.timestamp())
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-            while True:
-                resp = await client.get(f"{_api_base()}/{resource}", headers=_headers(), params=query)
+            async def ask(q: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
+                resp = await client.get(f"{_api_base()}/{resource}", headers=_headers(), params=q)
                 resp.raise_for_status()
                 page = resp.json()
-                data = page.get("data") or []
-                results.extend(data)
-                query = _next_query(query, page)
-                if query is None:
-                    break
-        return results
+                return page.get("data") or [], _next_query(q, page)
+            return await follow_pages(ask, query)
 
     async def _get(self, client: RateLimitedClient, resource: str, object_id: str) -> dict[str, Any] | None:
         """One Stripe object's current state, or None when Stripe no longer has it."""

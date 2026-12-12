@@ -23,7 +23,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 
 class SyncDirection(str, Enum):
@@ -436,6 +436,17 @@ class SyncResult:
             self.updated += 1
         else:
             self.skipped += 1
+
+
+async def follow_pages(ask: Callable[[dict[str, Any]], Awaitable[tuple[list, dict[str, Any] | None]]],
+                       query: dict[str, Any]) -> list:
+    """Every item of a paged remote list: ``ask(query)`` answers one page's items and the
+    query for the next page, or None after the last."""
+    items: list = []
+    while query is not None:
+        page, query = await ask(query)
+        items.extend(page)
+    return items
 
 
 def store_holds_records(matches: list[bool]) -> bool:

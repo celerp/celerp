@@ -529,8 +529,8 @@ def setup_routes(app):
     async def _books_banks(token: str) -> list[dict]:
         return (await api.get_bank_accounts(token)).get("items", [])
 
-    @app.get("/settings/payments/books/{key}/edit")
-    async def payments_books_edit(request: Request, key: str):
+    async def _books_answer(request: Request, key: str, render):
+        """One books cell, as ``render`` draws it from the saved value and the bank accounts."""
         if key not in BOOKS_CELLS:
             return Response(status_code=404)
         token = _token(request)
@@ -540,20 +540,15 @@ def setup_routes(app):
             company, banks = await api.get_company(token), await _books_banks(token)
         except APIError as e:
             return P(_refusal(e), cls="cell-error")
-        return _books_editor(key, company.get(key) or "", banks)
+        return render(key, company.get(key) or "", banks)
+
+    @app.get("/settings/payments/books/{key}/edit")
+    async def payments_books_edit(request: Request, key: str):
+        return await _books_answer(request, key, _books_editor)
 
     @app.get("/settings/payments/books/{key}/display")
     async def payments_books_display(request: Request, key: str):
-        if key not in BOOKS_CELLS:
-            return Response(status_code=404)
-        token = _token(request)
-        if not token:
-            return P(t("error.session_expired"), cls="cell-error")
-        try:
-            company, banks = await api.get_company(token), await _books_banks(token)
-        except APIError as e:
-            return P(_refusal(e), cls="cell-error")
-        return _books_cell(key, company.get(key) or "", banks)
+        return await _books_answer(request, key, _books_cell)
 
     @app.patch("/settings/payments/books/{key}")
     async def payments_books_save(request: Request, key: str):

@@ -490,7 +490,7 @@
    }
   },
   "page following": {
-   "owner": null,
+   "owner": "celerp/connectors/base.py::follow_pages",
    "copies": {
     "celerp/connectors/celerp.py::CelerpConnector._send_outbound.records": "initial inventory",
     "celerp/connectors/celerp.py::CelerpConnector.sync_journals": "initial inventory",

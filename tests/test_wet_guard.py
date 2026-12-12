@@ -1141,8 +1141,8 @@ def test_editing_a_keep_is_a_notice_naming_its_copies():
 
 # An ownerless job: the refusal says how to name the owner, and doing it is accepted (final-steering
 # F1, final-falsepos F2).
-def test_an_ownerless_job_names_its_known_copies_and_how_to_set_the_owner():
-    cfg = load_config(REPO, Path(REPO, "wet_guard.toml").read_text())
+def test_an_ownerless_job_names_its_known_copies_and_how_to_set_the_owner(tmp_path):
+    cfg = load_config(tmp_path, TOML + _PAGE_JOB)
     known = {"page following": {"owner": None, "copies": {"a.py::one": "x", "b.py::two": "y"}}}
     line = wet_guard._second("p.py::follow", "page following", cfg, {**EMPTY, "jobs": known})
     assert line == ("p.py::follow is a second page following: no function owns this job yet; if p.py::follow is "
