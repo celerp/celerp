@@ -2062,7 +2062,7 @@ def setup_routes(app):
         try:
             revoke_result = await delete_connector_credentials(token, platform, force=force)
         except APIError as exc:
-            revoke_result = {"ok": False, "detail": exc.data or exc.detail}
+            revoke_result = {"ok": False, "detail": exc.detail}
         except Exception as exc:
             revoke_result = {"ok": False, "detail": str(exc)}
         if not revoke_result.get("ok"):
@@ -2113,7 +2113,7 @@ def setup_routes(app):
         try:
             result = await reset_unassigned_connector(token, platform, force=force)
         except APIError as exc:
-            result = {"ok": False, "detail": exc.data or exc.detail}
+            result = {"ok": False, "detail": exc.detail}
         except Exception as exc:
             result = {"ok": False, "detail": str(exc)}
         if not result.get("ok"):
