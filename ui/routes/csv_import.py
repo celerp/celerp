@@ -284,7 +284,7 @@ def import_page_header(title: str, home: str) -> FT:
 
     return page_header(title, actions=[
         import_back_link(home),
-        A(t("btn.download_template"), href=f"{home}/import/template", cls="btn btn--secondary"),
+        A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"),
     ])
 
 
