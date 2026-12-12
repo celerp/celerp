@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from typing import Any, Literal
 
@@ -57,7 +57,7 @@ from celerp.services.lot_origin import rerun_after_placing
 from celerp.services import peer_accounts, peer_attention, peer_journals
 from celerp.services.peer_lines import UNRESTRICTED, held_accounts, waits_for_funds
 from celerp.services.attachments import (
-    company_file_name, delete_stored_file, stored_file_type, storing, upload_mime,
+    company_file_name, delete_stored_file, stored_file_type, storing, upload_body, upload_mime, uploaded_form,
 )
 from celerp.services import peer_access
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
@@ -3991,11 +3991,11 @@ async def get_statement_lines(
 
 
 @router.post("/reconciliation/{session_id}/lines/{line_id}/attach", summary="Attach a receipt or document to a "
-             "statement line.", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/accounting/reconcile/start"})
+             "statement line.", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/accounting/reconcile/start"})
 async def attach_to_line(
     session_id: uuid.UUID,
     line_id: uuid.UUID,
-    file: UploadFile = File(...),
+    request: Request,
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("manage_accounting"),
     db: AsyncSession = Depends(get_session),
@@ -4007,7 +4007,9 @@ async def attach_to_line(
     lines is two files that are removed independently."""
     from celerp_accounting.statement_lines import attach_file
 
-    content = await file.read()
+    async with uploaded_form(request, db) as form:
+        file = form["file"]
+        content = await file.read()
     async with storing(db, company_id) as store:
         _, sl = await _get_recon_and_line(db, session_id, line_id, company_id)
         meta = await attach_file(store, company_id, sl, content, file.filename, upload_mime(file))

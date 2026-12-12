@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import zoneinfo as _zi
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fasthtml.common import *
@@ -27,7 +28,7 @@ from ui.components.currency import currency_combobox_td, currency_label
 from ui.components.phone import phone_input_td as _phone_input_td
 from ui.config import PAYMENT_TERMS_URL, PRIVACY_POLICY_URL
 from ui.config import get_token as _token
-from ui.security import not_permitted_redirect, owner_refusal
+from ui.security import not_permitted_redirect, owner_refusal, upload_sender
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
 from celerp.services.pricing import PRICE_FACTOR_KEYS, ROUNDING_CHOICES
@@ -52,9 +53,12 @@ def _refusal(e: APIError) -> FT:
 
 
 async def _check_permission(
-    request: Request, key: str, *, page_view: bool = False
+    request: Request, key: str | None, *, page_view: bool = False,
+    signed_out: Callable[[], Response] | None = None,
+    denied: Callable[[], Awaitable[Response]] | None = None,
 ) -> Response | None:
-    """Return None if the caller holds the named permission, else a redirect.
+    """Return None if the caller holds the named permission (any member of the company when
+    *key* is None), else a redirect.
 
     The role and its permission overrides are read from authenticated API state
     (``GET /companies/me`` returns the DB-authoritative ``current_role`` and the
@@ -68,24 +72,27 @@ async def _check_permission(
       it cannot confirm the permission; a page-view gate (``page_view=True``)
       returns None so the route renders its own neutral/empty state rather than
       bouncing a logged-in user off their page.
+
+    A page with its own answers names them: *signed_out* for no session (else ``/login``),
+    *denied* for a role without *key* (else the dashboard, which says why).
     """
     from celerp.services.permissions import role_has_permission
     token = _token(request)
     if not token:
-        return RedirectResponse("/login", status_code=302)
+        return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
     try:
         company = await api.get_company(token)
     except APIError as e:
         if e.status == 401:
-            return RedirectResponse("/login", status_code=302)
+            return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
         if page_view:
             return None
         return RedirectResponse("/dashboard", status_code=302)
     request.state.auth_company = company
     role = api.role_from_company(company)
     settings = company.get("settings") or {}
-    if not role_has_permission(settings, role, key):
-        return not_permitted_redirect(request)
+    if key is not None and not role_has_permission(settings, role, key):
+        return await denied() if denied else not_permitted_redirect(request)
     return None
 
 
@@ -1786,11 +1793,14 @@ def setup_routes(app):
             return api.refusal_response(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
+    # The archive may be far larger than other uploads (up to MAX_BULK_ARCHIVE_BYTES,
+    # celerp.middleware.body_limit), so the API confirms who sends it, and that they may
+    # attach files, before a byte of it is read.
+    upload_sender("/settings/bulk-attach", lambda request: _check_permission(request, "edit_inventory"))
+
     @app.post("/settings/bulk-attach")
     async def settings_bulk_attach(request: Request):
         token = _token(request)
-        if not token:
-            return Div(P(t("error.session_expired"), cls="error-banner"), id="bulk-attach-result")
         form = await request.form()
         file = form.get("file")
         if file is None:
@@ -2736,11 +2746,13 @@ def setup_routes(app):
             return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
+    # An installation archive is uncapped (celerp.middleware.body_limit): the installation
+    # owner is confirmed before a byte of it is read.
+    upload_sender("/backup/import", owner_refusal)
+
     @app.post("/backup/import")
     async def backup_import(request: Request):
         """Import a .celerp-backup archive. Multipart upload forwarded to API."""
-        if refused := await owner_refusal(request):
-            return refused
 
         import httpx
         token = _token(request)

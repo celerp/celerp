@@ -9,13 +9,16 @@ papers (views.FINANCIAL_TAGS) are listed and served only to those roles too.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, refusal_detail
 from celerp.db import get_session
-from celerp.services.attachments import attach_file, local_attachment_url_path, storing
+from celerp.services.attachments import (
+    attach_file, form_fields, local_attachment_url_path, storing, upload_body, uploaded_form,
+)
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.permissions import require_permission
 
@@ -37,6 +40,11 @@ MANUAL_PREFIX = "je:manual:"
 router = APIRouter(prefix="/fixed-assets/api", tags=["fixed-assets"], dependencies=[Depends(get_current_user)])
 _VIEW = [require_permission("view_fixed_assets")]
 _MANAGE = [require_permission("manage_fixed_assets")]
+
+
+# The text part of an asset file upload, beside its file.
+class AssetFileForm(BaseModel):
+    document_tag: str = ""
 
 
 def file_of(state: dict, file_id: str) -> dict:
@@ -148,12 +156,13 @@ async def list_files(asset_id: str, company_id=Depends(get_current_company_id), 
             "linked": await linked(session, company_id, state) if money else [], "tags": list(ASSET_FILE_TAGS)}
 
 
-@router.post("/assets/{asset_id}/files", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/assets/new"}, summary="Attach a file to a fixed asset, such as an invoice or photo.")
-async def upload_file(asset_id: str, file: UploadFile, document_tag: str = Form(""),
+@router.post("/assets/{asset_id}/files", dependencies=_MANAGE, openapi_extra={**upload_body(AssetFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/assets/new"}, summary="Attach a file to a fixed asset, such as an invoice or photo.")
+async def upload_file(asset_id: str, request: Request,
                       company_id=Depends(get_current_company_id), user=Depends(get_current_user),
                       session: AsyncSession = Depends(get_session)) -> dict:
-    tag = checked_tag(document_tag)
-    return await store_file(session, company_id, user.id, asset_id, file, tag)
+    async with uploaded_form(request, session) as form:
+        tag = checked_tag(form_fields(form, AssetFileForm).document_tag)
+        return await store_file(session, company_id, user.id, asset_id, form["file"], tag)
 
 
 @router.post("/assets/{asset_id}/files/{file_id}/tag", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/assets/new"}, summary="Change the tag of a file attached to a fixed asset.")
@@ -184,8 +193,8 @@ async def download_file(asset_id: str, file_id: str, company_id=Depends(get_curr
     return serve(company_id, f)
 
 
-@router.post("/classes/{class_id}/valuer-report", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/classes/{class_id}/apply"}, summary="Attach the valuer's report behind a class revaluation to every asset in it.")
-async def attach_valuer_report(class_id: str, file: UploadFile, company_id=Depends(get_current_company_id),
+@router.post("/classes/{class_id}/valuer-report", dependencies=_MANAGE, openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/classes/{class_id}/apply"}, summary="Attach the valuer's report behind a class revaluation to every asset in it.")
+async def attach_valuer_report(class_id: str, request: Request, company_id=Depends(get_current_company_id),
                                user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     """The valuer's report behind a class revaluation, kept on every asset in use in the class."""
     from celerp_fixed_assets.remeasure import class_assets
@@ -194,8 +203,10 @@ async def attach_valuer_report(class_id: str, file: UploadFile, company_id=Depen
     asset_ids = [a for a, _ in await class_assets(session, company_id, class_id)]
     if not asset_ids:
         raise setup.refuse("fixed_assets.err_no_assets_use_name_keep_report", name=cls['name'])
-    stored = await store_on_assets(session, company_id, user.id, asset_ids, file, "valuations")
-    return {"filename": file.filename, "files": stored}
+    async with uploaded_form(request, session) as form:
+        file = form["file"]
+        stored = await store_on_assets(session, company_id, user.id, asset_ids, file, "valuations")
+        return {"filename": file.filename, "files": stored}
 
 
 @router.post("/classes/{class_id}/valuer-report/remove", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/classes/{class_id}/apply"}, summary="Remove a valuer's report attached by mistake from every asset it was kept on.")

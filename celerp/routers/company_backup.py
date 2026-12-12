@@ -10,7 +10,9 @@ deactivated, its owner reactivates it instead of restoring a copy. A fresh
 installation with no user yet restores one through the bootstrap routes, which create
 the first owner, are gated by the setup code where one is configured, and close once
 any user exists. A login left with no company, after its last company was reset,
-restores one through the start-company routes with its email and password.
+restores one through the start-company routes: it signs in with its email and password
+for a short-lived upload ticket, uploads with the ticket, and gives its password again to
+restore.
 """
 
 from __future__ import annotations
@@ -34,12 +36,13 @@ from celerp.error_body import error_response
 from celerp.models.migration import MigrationRun, MigrationStatus
 from celerp.modules import requirements
 from celerp.modules.importer import MAX_ARCHIVE_BYTES, ModuleImportError, install_from_zip
-from celerp.routers.auth import companyless_login, hold_direct_slot, limiter
+from celerp.routers.auth import companyless_login, companyless_ticket, hold_direct_slot, limiter
 from celerp.routers.migrations import ensure_not_bootstrapped, owner_account, user_owner
 from celerp.services import bootstrap
 from celerp.services import company_backup as cb
 from celerp.services import company_backup_files as files
 from celerp.services import company_handoff_sender as sender
+from celerp.services.attachments import form_fields, upload_body, uploaded_form
 from celerp.services.auth import AuthContext, request_caller
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -217,10 +220,19 @@ def _open(stage: Path, plan: cb.RestorePlan, mode: str) -> dict:
     return {"open_now": {"company_name": intent.get("company_name") or ""}}
 
 
-async def _read(file: UploadFile, owner: str, session: AsyncSession, mode: str = _BOOTSTRAP,
-                user_id=None, current_company_id=None, handoff_copy_id: str | None = None,
-                handoff_proof: str | None = None) -> dict:
-    """Stage an uploaded backup privately and return its preview with the upload token."""
+async def _read(request: Request, owner: str, session: AsyncSession, mode: str | None = _BOOTSTRAP,
+                user_id=None, current_company_id=None) -> dict:
+    """Stage the request's uploaded backup privately and return its preview with the upload
+    token. The form is read only here, after the route checked its caller (uploaded_form);
+    ``mode=None`` takes the restore mode the form names."""
+    async with uploaded_form(request, session) as form:
+        fields = form_fields(form, ReadForm if mode is not None else OwnerReadForm)
+        return await _stage_read(form["file"], owner, session, mode or fields.mode, user_id, current_company_id,
+                                 fields.handoff_copy_id, fields.handoff_proof)
+
+
+async def _stage_read(file, owner: str, session: AsyncSession, mode: str, user_id, current_company_id,
+                      handoff_copy_id: str | None, handoff_proof: str | None) -> dict:
     await asyncio.to_thread(files.purge_expired_uploads)
     token = secrets.token_hex(16)
     stage = _stage(owner, token)
@@ -323,6 +335,21 @@ def _restored(result: cb.RestoreResult, tokens: dict, **extra) -> JSONResponse:
 RestoreMode = Literal["settings", "new_company"]
 
 
+# The text parts of a backup upload form, beside its file.
+class ReadForm(BaseModel):
+    handoff_copy_id: str | None = None
+    handoff_proof: str | None = None
+
+
+# Where an owner's restore goes when the form names no mode.
+class _OwnerRestore(BaseModel):
+    mode: RestoreMode = "settings"
+
+
+class OwnerReadForm(ReadForm, _OwnerRestore):
+    pass
+
+
 class UploadIn(BaseModel):
     upload_token: str
 
@@ -336,8 +363,7 @@ class PrepareIn(UploadIn):
     consent: list[str] = []
 
 
-class OwnerPrepareIn(PrepareIn):
-    mode: RestoreMode = "settings"
+class OwnerPrepareIn(PrepareIn, _OwnerRestore):
     open: OpenIn | None = None
 
 
@@ -347,13 +373,12 @@ class RestoreIn(UploadIn):
     company_name: str | None = None
 
 
-@router.post("/read", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": "*", "x-celerp-agent-check": "/settings/restore-backup"}, summary="Read an uploaded company backup and show what it holds, without restoring anything.")
-async def read_backup(request: Request, file: UploadFile = File(...), mode: RestoreMode = Form("settings"),
-                      handoff_copy_id: str | None = Form(None), handoff_proof: str | None = Form(None),
-                      ctx: AuthContext = Depends(user_owner), session: AsyncSession = Depends(get_session)):
+@router.post("/read", openapi_extra={**upload_body(OwnerReadForm), "x-celerp-agent": True, "x-celerp-agent-result-permissions": "*", "x-celerp-agent-check": "/settings/restore-backup"}, summary="Read an uploaded company backup and show what it holds, without restoring anything.")
+async def read_backup(request: Request, ctx: AuthContext = Depends(user_owner),
+                      session: AsyncSession = Depends(get_session)):
+    """The form carries the backup as ``file`` with the parts OwnerReadForm names."""
     try:
-        return await _read(file, str(ctx.user.id), session, mode, ctx.user.id, ctx.company_id,
-                           handoff_copy_id, handoff_proof)
+        return await _read(request, str(ctx.user.id), session, None, ctx.user.id, ctx.company_id)
     except cb.BackupError as exc:
         return _error(request, exc)
 
@@ -540,15 +565,13 @@ async def _first_run(session: AsyncSession, x_setup_code: str | None) -> None:
     bootstrap.verify_setup_code(x_setup_code)
 
 
-@router.post("/bootstrap/read", openapi_extra=agent_excluded("session"))
+@router.post("/bootstrap/read", openapi_extra={**upload_body(ReadForm), **agent_excluded("session")})
 @limiter.limit("5/minute")
-async def bootstrap_read(request: Request, file: UploadFile = File(...),
-                         handoff_copy_id: str | None = Form(None), handoff_proof: str | None = Form(None),
-                         session: AsyncSession = Depends(get_session), x_setup_code: str | None = Header(None)):
+async def bootstrap_read(request: Request, session: AsyncSession = Depends(get_session),
+                         x_setup_code: str | None = Header(None)):
     await _first_run(session, x_setup_code)
     try:
-        return await _read(file, _BOOTSTRAP, session, handoff_copy_id=handoff_copy_id,
-                           handoff_proof=handoff_proof)
+        return await _read(request, _BOOTSTRAP, session)
     except cb.BackupError as exc:
         return _error(request, exc)
 
@@ -632,15 +655,39 @@ async def bootstrap_restore(request: Request, payload: BootstrapRestoreIn, sessi
     return response
 
 
-@router.post("/start-company/read", openapi_extra=agent_excluded("no_company"))
+class StartCompanySignIn(BaseModel):
+    email: str
+    password: str
+
+
+@router.post("/start-company/sign-in", openapi_extra=agent_excluded("no_company"))
 @limiter.limit("5/minute")
-async def start_company_read(request: Request, file: UploadFile = File(...), email: str = Form(...),
-                             password: str = Form(...), handoff_copy_id: str | None = Form(None),
-                             handoff_proof: str | None = Form(None), session: AsyncSession = Depends(get_session)):
-    user = await companyless_login(session, email, password, request_caller(request))
+async def start_company_sign_in(request: Request, payload: StartCompanySignIn,
+                                session: AsyncSession = Depends(get_session)) -> dict:
+    """Sign in a login with no company left before it uploads a backup: the upload sends
+    the ticket returned here as ``X-Upload-Ticket``."""
+    from celerp.credentials import issue_upload_ticket
+    user = await companyless_login(session, payload.email, payload.password, request_caller(request))
+    return {"upload_ticket": await issue_upload_ticket(session, user)}
+
+
+@router.get("/start-company/sign-in", status_code=204, openapi_extra=agent_excluded("no_company"))
+async def start_company_signed_in(session: AsyncSession = Depends(get_session),
+                                  x_upload_ticket: str | None = Header(None)) -> Response:
+    """204 while the upload ticket still stands; the refusal the upload would get otherwise."""
+    await companyless_ticket(session, x_upload_ticket)
+    return Response(status_code=204)
+
+
+@router.post("/start-company/read", openapi_extra={**upload_body(ReadForm), **agent_excluded("no_company")})
+@limiter.limit("5/minute")
+async def start_company_read(request: Request, session: AsyncSession = Depends(get_session),
+                             x_upload_ticket: str | None = Header(None)):
+    """The ticket from the sign-in is checked before the upload is read. The answer names
+    the login's email, for the restore step that asks for its password again."""
+    user = await companyless_ticket(session, x_upload_ticket)
     try:
-        return await _read(file, str(user.id), session, _START_COMPANY, user.id,
-                           handoff_copy_id=handoff_copy_id, handoff_proof=handoff_proof)
+        return {**await _read(request, str(user.id), session, _START_COMPANY, user.id), "email": user.email}
     except cb.BackupError as exc:
         return _error(request, exc)
 

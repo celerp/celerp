@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import html
 import json
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from test_helpers import authed_cookies
+from test_helpers import authed_cookies, patch_item_reads
 from ui.api_client import APIError, error_message
 from ui.components.shell import no_access_text
 from ui.i18n import t
@@ -300,12 +301,14 @@ def _item(eid: str, unit: str, reorder_qty=None, **extra) -> dict:
     return {**item, **extra}
 
 
+@contextmanager
 def _send_to_reads(items: dict, units=_UNITS):
     get_item = AsyncMock(side_effect=lambda token, eid: items[eid]) if isinstance(items, dict) else items
     get_units = AsyncMock(return_value=units) if isinstance(units, list) else units
-    return patch.multiple("ui.api_client", get_item=get_item, get_units=get_units,
-                          get_document_taxes=AsyncMock(return_value=[]), get_doc=AsyncMock(return_value=_PO),
-                          get_company=AsyncMock(return_value={"currency": "USD"}))
+    with patch_item_reads(get_item), patch.multiple(
+            "ui.api_client", get_units=get_units, get_document_taxes=AsyncMock(return_value=[]),
+            get_doc=AsyncMock(return_value=_PO), get_company=AsyncMock(return_value={"currency": "USD"})):
+        yield
 
 
 async def _send_to(doc_type: str, ids: list[str], target: str = ""):
@@ -394,7 +397,7 @@ async def test_line_builder_shows_a_failed_item_read():
 async def test_po_line_suggestion_uses_the_api_unit_rule():
     from ui.routes.documents import _po_line_suggestions
     doc = {"line_items": [{"entity_id": "item:a", "quantity": 0}]}
-    with patch("ui.api_client.get_item", new=AsyncMock(return_value=_item("item:a", "bag"))), \
+    with patch_item_reads(AsyncMock(return_value=_item("item:a", "bag"))), \
          patch("ui.api_client.get_reorder_suggestion", new=AsyncMock(return_value={"reorder_qty": 2.5})), \
          patch("ui.api_client.get_units", new=AsyncMock(return_value=_UNITS)):
         out = await _po_line_suggestions("tok", doc)

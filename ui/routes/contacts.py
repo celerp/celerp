@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.components.icons import icon, import_icon
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
@@ -24,6 +25,7 @@ from ui.components.shell import base_shell, info_tip, page_header, page_title, t
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
+from celerp.services.activity_redaction import _UNOWNED_EVENT_PERMISSION
 from celerp.services.doc_balance import doc_value, settled_on
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from ui.components.currency import currency_combobox_td
@@ -1409,6 +1411,7 @@ def setup_routes(app):
     # Company files live as the first tab on the Company Details page (loaded via the _section route
     # below + the POST upload route), so there is no standalone page.
 
+    attachment_sender("/finance/company-files", _UNOWNED_EVENT_PERMISSION)
     @app.post("/finance/company-files")
     async def company_files_upload(request: Request):
         """Dropzone upload from the Company Files page: store the file on the self-contact so it appears
@@ -2031,6 +2034,7 @@ def setup_routes(app):
 
     # ── File routes ───────────────────────────────────────────────────────
 
+    attachment_sender("/contacts/{contact_id}/files", "edit_contacts")
     @app.post("/contacts/{contact_id}/files")
     async def contact_upload_file(request: Request, contact_id: str):
         token = _token(request)

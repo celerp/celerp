@@ -335,6 +335,8 @@ async def test_every_sign_in_refusal_shows_message_and_recovery_link(client, ui)
         "forced": await ui.post("/login-force", data={"email": OWNER, "password": "wrong-password"}),
         "start company": await ui.post("/setup/start-company", data={
             "email": OWNER, "password": "wrong-password", "company_name": "Next Co"}),
+        "backup restore": await ui.post("/setup/start-company/restore-backup/sign-in", data={
+            "email": OWNER, "password": "wrong-password"}),
     }
     for name, r in refusals.items():
         assert r.status_code == 200, (name, r.status_code)
@@ -380,9 +382,13 @@ async def _sign_in_at(site: str, ui, client) -> object:
             ui.cookies.update({SCAN_COOKIE: "scan-1"})
             return await ui.post("/setup/start-company/migrate/start", data={
                 "email": OWNER, "password": NEW_PW, "company_name": "Next Co"})
+    from test_company_reset_restore import _sign_in
     from ui.routes.company_backup import UPLOAD_COOKIE
     done = {"access_token": pair[0], "refresh_token": pair[1], "outcome": "created"}
-    with patch("ui.api_client.company_backup_start_restore", new=AsyncMock(return_value=done)):
+    with patch("ui.api_client.company_backup_start_sign_in", new=AsyncMock(return_value={"upload_ticket": "t-1"})), \
+         patch("ui.api_client.company_backup_start_signed_in", new=AsyncMock(return_value=None)), \
+         patch("ui.api_client.company_backup_start_restore", new=AsyncMock(return_value=done)):
+        await _sign_in(ui, OWNER, NEW_PW)
         ui.cookies.update({UPLOAD_COOKIE: "up-1"})
         return await ui.post("/setup/start-company/restore-backup/restore", data={
             "email": OWNER, "password": NEW_PW, "company_name": "Next Co"})
@@ -561,7 +567,7 @@ async def test_migrate_bootstrap_never_calls_the_relay(client, relay):
     form = {k: _SETUP[k] for k in ("company_name", "name", "email", "password", "confirm_password")}
     started = {"run_id": "run-1", "access_token": "a", "refresh_token": "r"}
     with patch("ui.api_client.migration_bootstrap_start", new=AsyncMock(return_value=started)) as start, \
-         patch("ui.routes.migrations.setup_code_required", new=AsyncMock(return_value=False)):
+         patch("ui.api_client.setup_code_required", new=AsyncMock(return_value=False)):
         async with _ui(cookies={SCAN_COOKIE: "scan-1"}) as ui:
             r = await ui.post("/setup/migrate/start", data=form)
     start.assert_awaited_once()

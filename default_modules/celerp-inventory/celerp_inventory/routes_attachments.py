@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path as _Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +38,7 @@ from celerp.events.engine import emit_event
 from celerp.importers.tabular import ZIP_ERRORS, check_zip_member, read_zip_member, zip_directory_fits
 from celerp.models.projections import Projection
 from celerp.services.attachments import (
+    MAX_BULK_ARCHIVE_BYTES,
     AttachmentType,
     attach_file,
     check_file_size,
@@ -48,7 +49,10 @@ from celerp.services.attachments import (
     remove_attachment,
     resolve_preview_image_id,
     storing,
+    upload_body,
+    uploaded_form,
 )
+from celerp.services.backup_import import _STAGED_FILES
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_projections
 from celerp.services.cost_visibility import restricted_field_keys
@@ -65,11 +69,10 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 _VALID_TYPES: set[str] = {"image", "video", "certificate", "view_360"}
 
-# A bulk ZIP is checked against these before anything is extracted: every entry's
-# size is read from the archive directory, and extraction never produces more
-# than an entry declares.
+# A bulk ZIP is checked against this and MAX_BULK_ARCHIVE_BYTES before anything is
+# extracted: every entry's size is read from the archive directory, and extraction
+# never produces more than an entry declares.
 _BULK_MAX_ENTRIES = 5000
-_BULK_MAX_UNPACKED = 2 * 1024 * 1024 * 1024  # 2 GB
 
 
 async def _patch_item_attachments(
@@ -111,10 +114,10 @@ async def _locked_item(session: AsyncSession, company_id, entity_id: str) -> Pro
     return row
 
 
-@router.post("/{entity_id}/attachments", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item.")
+@router.post("/{entity_id}/attachments", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item.")
 async def upload_attachment(
     entity_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     attachment_type: str | None = Query(default=None),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -130,9 +133,9 @@ async def upload_attachment(
 
     await get_item_projection(session, company_id, entity_id)
 
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            att = await store.upload(file, attachment_type=attachment_type)  # type: ignore[arg-type]
+            att = await store.upload(form["file"], attachment_type=attachment_type)  # type: ignore[arg-type]
         except Refused as exc:
             raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
 
@@ -193,9 +196,9 @@ async def set_preview_image(
     return {"preview_image_id": att_id}
 
 
-@router.post("/attachments/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
+@router.post("/attachments/bulk", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_legacy(
-    file: UploadFile = File(...),
+    request: Request,
     override_hero: bool = Query(False),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -203,7 +206,7 @@ async def bulk_attach_legacy(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Deprecated: redirects to /items/files/bulk."""
-    return await bulk_attach_files(file=file, override_hero=override_hero, company_id=company_id, user=user, session=session)
+    return await bulk_attach_files(request, override_hero=override_hero, company_id=company_id, user=user, session=session)
 
 
 def _detect_tag_and_label(stem: str) -> tuple[str, str | None, bool]:
@@ -234,9 +237,9 @@ def _detect_tag_and_label(stem: str) -> tuple[str, str | None, bool]:
     return "product_images", None, True  # bare SKU → hero candidate
 
 
-@router.post("/files/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
+@router.post("/files/bulk", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_files(
-    file: UploadFile = File(...),
+    request: Request,
     override_hero: bool = Query(False, description="If true, override existing hero image for matched items"),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -257,6 +260,11 @@ async def bulk_attach_files(
     Returns:
       {matched, unmatched, errors, report: [{sku, file, status, url, tag, is_hero}]}
     """
+    async with uploaded_form(request, session) as form:
+        return await _attach_archive(form["file"], override_hero, company_id, user, session)
+
+
+async def _attach_archive(file, override_hero: bool, company_id, user, session: AsyncSession) -> dict:
     import mimetypes as _mt
     from starlette.datastructures import Headers as _Headers
 
@@ -272,9 +280,9 @@ async def bulk_attach_files(
         raise HTTPException(status_code=422, detail=t("inventory.err_zip_invalid")) from None
     if len(entries) > _BULK_MAX_ENTRIES:
         raise HTTPException(status_code=422, detail=too_many)
-    if sum(info.file_size for info in entries) > _BULK_MAX_UNPACKED:
+    if sum(info.file_size for info in entries) > MAX_BULK_ARCHIVE_BYTES:
         raise HTTPException(status_code=422, detail=t("inventory.err_zip_too_large",
-                                                       gb=_BULK_MAX_UNPACKED // 1024 ** 3))
+                                                       gb=MAX_BULK_ARCHIVE_BYTES // 1024 ** 3))
 
     rows = (
         await session.execute(
@@ -343,7 +351,7 @@ async def bulk_attach_files(
                     # (no existing hero OR override_hero) + must be image MIME
                     is_image = guessed_mime.startswith("image/")
                     existing_hero = any(
-                        f.get("is_hero") for f in (row.state.get("files") or [])
+                        f.get("is_hero") for f in (row.state.get(_STAGED_FILES) or [])
                     )
                     is_hero = (
                         is_hero_candidate
@@ -383,10 +391,10 @@ def _get_item_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@router.post("/{entity_id}/files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item, with its tag and description.")
+@router.post("/{entity_id}/files", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item, with its tag and description.")
 async def upload_item_file(
     entity_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     document_tag: str | None = None,
     as_hero: bool = False,
     company_id=Depends(get_current_company_id),
@@ -398,9 +406,9 @@ async def upload_item_file(
     hero when the item has none yet, or when ``as_hero`` asks for it to replace the current one."""
     row = await get_item_projection(session, company_id, entity_id)
 
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            meta = await store.upload(file)
+            meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc)) from exc
 

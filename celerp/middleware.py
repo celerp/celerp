@@ -25,9 +25,8 @@ from celerp.held_back import HeldBack, held_back
 from celerp.services.money import typed_float
 from celerp.services.runtime_state import is_draining
 from ui.i18n import t
+from ui.routes.auth import IMPORT_BACKUP
 
-# A document's file upload, a connected company's included, takes the per-file limit.
-_DOC_FILE = re.compile(r"/docs/[^/]+/files")
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +66,77 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+# The request-body limit both the API and the UI apply; one source for the number.
+MAX_BODY_BYTES = 10 * 1024 * 1024
+
+# The one upload policy: the paths that take more than the one limit and how much each
+# may carry. Each of these routes checks its caller before it reads the body; the UI pages
+# that hand their upload to one of them are listed beside it and take the same limit.
+#
+# A whole-installation restore takes no cap: it is the installation's own archive (DB +
+# files), inherently large, open to the installation owner or, before anyone is set up,
+# to the holder of the setup code. The migration uploads (a scan or an export-set check in
+# every wizard, and the several-companies upload) stream to disk under the scan store's own
+# per-file and total caps. A login with no company signs its upload with the email and
+# password in the form itself, so its wizard pages cannot check the caller before the body
+# and take the one limit (its API route reads them from the request's own header first).
+_UNCAPPED = (
+    "/backup/import", "/backup/import-bootstrap", "/migrations/bootstrap/scan", "/migrations/scan",
+    "/migrations/start-company/scan", "/migrations/several",
+    IMPORT_BACKUP, "/setup/migrate/scan", "/setup/new-company/migrate/scan",
+    "/setup/migrate/check", "/setup/new-company/migrate/check", "/setup/new-company/migrate/several",
+)
+# A bulk attachment archive is taken up to the total its files may unpack to.
+_BULK_ARCHIVE = ("/items/files/bulk", "/items/attachments/bulk", "/settings/bulk-attach")
+# A company backup, which carries the company's attachment files, is staged under its own
+# total cap; the UI's restore pages send theirs to the same reads.
+_COMPANY_ARCHIVE = (
+    "/company-backups/read", "/company-backups/bootstrap/read", "/company-backups/start-company/read",
+    "/restore-backup/read",
+)
+_MULTIPART_FRAMING = 256 * 1024
+# One file attached to a record takes the per-file attachment limit, on the API route that
+# stores it (a connected company's included) and on each UI page that hands it there. A
+# new attachment route joins this list; its route reads the form only after its caller checks.
+_ATTACHMENT_ROUTES = (
+    "/docs/{id}/files", "/lists/{id}/files", "/items/{id}/files", "/items/{id}/attachments",
+    "/crm/contacts/{id}/files", "/fixed-assets/api/assets/{id}/files", "/fixed-assets/api/maintenance/{id}/files",
+    "/fixed-assets/api/classes/{id}/valuer-report", "/accounting/reconciliation/{id}/lines/{id}/attach",
+    "/fixed-assets/api/mine/{id}/problems",
+    # UI pages
+    "/api/items/{id}/thumbnail", "/api/items/{id}/workflow-section", "/contacts/{id}/files",
+    "/finance/company-files", "/fixed-assets/assets/{id}/files", "/fixed-assets/maintenance/{id}/files",
+    "/fixed-assets/classes/{id}/revalue/report", "/fixed-assets/mine/{id}/problems",
+)
+_ATTACHMENT_FILE = re.compile("|".join(re.escape(r).replace(re.escape("{id}"), "[^/]+") for r in _ATTACHMENT_ROUTES))
+
+
+def body_limit(path: str, default: int = MAX_BODY_BYTES, method: str = "POST") -> int | None:
+    """The most bytes a request body to *path* may carry, ``None`` for no cap. Every upload is
+    a POST: any other method on the same path (a page that reads what the upload changes)
+    takes the one limit."""
+    if method != "POST":
+        return default
+    if path.endswith(_UNCAPPED):
+        return None
+    if path.endswith(_BULK_ARCHIVE):
+        from celerp.services.attachments import MAX_BULK_ARCHIVE_BYTES
+        return MAX_BULK_ARCHIVE_BYTES + _MULTIPART_FRAMING
+    if path.endswith(_COMPANY_ARCHIVE):
+        from celerp.services.company_backup import MAX_UPLOAD_BYTES
+        return MAX_UPLOAD_BYTES + _MULTIPART_FRAMING
+    if _ATTACHMENT_FILE.fullmatch(path):
+        from celerp.services.attachments import MAX_FILE_BYTES
+        return MAX_FILE_BYTES + _MULTIPART_FRAMING
+    return default
+
+
+def over_the_one_limit(path: str, default: int = MAX_BODY_BYTES, method: str = "POST") -> bool:
+    """Whether *method* on *path* takes a body larger than *default*: no cap, or a raised one."""
+    limit = body_limit(path, default, method)
+    return limit is None or limit > default
+
+
 class MaxBodySizeMiddleware:
     """Pure ASGI middleware - rejects request bodies larger than the limit.
 
@@ -74,54 +144,43 @@ class MaxBodySizeMiddleware:
     body sent without one (chunked) is counted as it streams: once it passes the
     limit the app sees the client as gone and the response is a 413. Nothing is
     buffered here, so streaming responses (CSV exports, SSE) are unaffected.
+    ``refuse(request, status, text)`` builds the refusal: the API answers JSON, the
+    UI a page or a toast. ``sender(request)``, when given, runs before the app on
+    every upload whose limit is lifted or raised and answers a refusal (or None to go
+    on): the app may parse the whole body before any route code runs, so a route
+    that takes more than the one limit learns who sends it here, first.
     """
 
-    def __init__(self, app: ASGIApp, max_body_size_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_body_size_bytes: int = MAX_BODY_BYTES, refuse=error_response,
+                 sender=None) -> None:
         self.app = app
         self.max_body_size_bytes = int(max_body_size_bytes)
+        self.refuse = refuse
+        self.sender = sender
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        # Bulk file/cert import and backup restore legitimately upload large archives;
-        # exempt them from the body cap. Bulk imports are bounded by the WS tunnel frame
-        # size and the per-file 50 MB limit in store_upload(); a .celerp-backup restore is
-        # a trusted whole-instance archive (DB + files) that is inherently large. The two
-        # migration scan uploads stream to disk under their own per-file and total caps, and a
-        # company backup, which carries the company's attachment files, is staged under the
-        # same total cap.
-        if scope.get("path", "").endswith(
-            ("/items/files/bulk", "/items/attachments/bulk", "/backup/import", "/backup/import-bootstrap",
-             "/migrations/bootstrap/scan", "/migrations/scan")
-        ):
-            await self.app(scope, receive, send)
-            return
-
-        limit = self.max_body_size_bytes
-        if scope.get("path", "").endswith((
-            "/company-backups/read", "/company-backups/bootstrap/read",
-            "/company-backups/start-company/read",
-        )):
-            from celerp.services.company_backup import MAX_UPLOAD_BYTES
-            limit = MAX_UPLOAD_BYTES + 256 * 1024  # account for multipart framing
-        elif _DOC_FILE.fullmatch(scope.get("path", "")):
-            from celerp.services.attachments import MAX_FILE_BYTES
-            limit = MAX_FILE_BYTES + 256 * 1024
-
-        headers = dict(scope.get("headers", []))
-        cl = headers.get(b"content-length")
-        if cl is not None:
+        path, method = scope.get("path", ""), scope.get("method", "")
+        limit = body_limit(path, self.max_body_size_bytes, method)
+        cl = dict(scope.get("headers", [])).get(b"content-length")
+        if limit is not None and cl is not None:
             try:
                 if int(cl) > limit:
-                    response = error_response(Request(scope), 413, t("error.upload_too_large"))
-                    await response(scope, receive, send)
+                    await self.refuse(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
                     return
             except ValueError:
-                response = error_response(Request(scope), 400, t("error.invalid_content_length"))
-                await response(scope, receive, send)
+                await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
+        if self.sender is not None and over_the_one_limit(path, self.max_body_size_bytes, method):
+            if (answer := await self.sender(Request(scope, receive))) is not None:
+                await answer(scope, receive, send)
+                return
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
 
         received = 0
         too_large = False
@@ -153,7 +212,7 @@ class MaxBodySizeMiddleware:
             if not too_large:
                 raise
         if too_large and not started:
-            await error_response(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
+            await self.refuse(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
 
 
 class SlidingTokenRefreshMiddleware:
@@ -378,7 +437,10 @@ class OlderStockMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS:
+        # An upload over the one body limit is streamed to its route, never held here: its
+        # route reads the body only after its caller checks, and none of them runs again.
+        if (scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS
+                or over_the_one_limit(scope.get("path", ""), method=scope["method"])):
             await self.app(scope, receive, send)
             return
         body, more = [], True

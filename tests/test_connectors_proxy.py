@@ -689,6 +689,24 @@ def test_held_number_line_stored_with_a_holder_kind_still_renders():
     assert "attention/9/import-next" in html
 
 
+
+@pytest.mark.parametrize("fields, linked", [
+    ({"sell_by": {"celerp": "carat", "remote": "piece"}}, True),
+    ({"name": {"celerp": "Ruby", "remote": "Red ruby"}}, False),
+])
+def test_a_sell_unit_conflict_opens_the_item_to_change_the_unit_with_its_quantity(fields, linked):
+    """Taking the store's sell unit needs the quantity in that unit, which the resolve choice
+    does not take (it is refused naming the quantity): the entry links to the item, whose edit
+    changes both. A conflict on other fields has no such link."""
+    from fasthtml.common import to_xml
+    from ui.routes.settings_connectors import _attention_item
+
+    entry = {"id": "9001", "label": "Ruby", "kind": "conflict", "entity_id": "item:woocommerce:9001",
+             "fields": fields, "reason": "Changed in both"}
+    html = to_xml(_attention_item("woocommerce", entry, "en"))
+    assert ('href="/inventory/item:woocommerce:9001"' in html) is linked
+    assert ("Change the Sell Unit on the item, with its quantity in the new unit" in html) is linked
+
 @pytest.mark.asyncio
 async def test_attention_read_failure_shows_no_list():
     from ui.routes import settings_connectors as sc

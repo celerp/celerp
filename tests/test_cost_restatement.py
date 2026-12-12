@@ -407,6 +407,45 @@ async def test_a_correction_adjusts_cogs_by_the_exact_difference_of_the_stored_c
     assert round(sum(_cogs(je) for je in adjustments.values()), 2) == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost,booked", [(1.004, 2.0), (1.005, 2.02), (0.335, 0.68)])
+async def test_small_corrections_on_two_lines_move_each_lot_at_its_booked_cost(client, session, auth, cost, booked):
+    from mfg_runs import balances
+    from celerp.services.account_roles import lot_account
+
+    a, b = await _item(client, auth, 1.0), await _item(client, auth, 1.0)
+    doc = await _sell(client, session, auth, a, b)
+    assert await _doc_cogs(session, auth, doc) == 2.0
+    stock = lot_account(await _state(session, auth, a))
+    before = await balances(session, auth)
+    assert (await _set_cost(client, auth, a, cost)).status_code == 200
+    assert (await _set_cost(client, auth, b, cost)).status_code == 200
+    # Each lot is booked at its cost to the cent (1.004 at 1.00, 1.005 at 1.01, 0.335 at
+    # 0.34), so cost of sales is their sum: a total of the raw costs rounded once would
+    # move a cent that no lot carries.
+    assert await _doc_cogs(session, auth, doc) == booked
+    # Neither lot is in stock, so the value change the restatement books on the stock
+    # account (against stock gains or shrinkage) is what the true-up moves to cost of sales.
+    assert (await balances(session, auth)).get(stock, 0.0) == before.get(stock, 0.0) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_small_correction_on_a_written_off_lot_moves_its_booked_cost(client, session, auth):
+    from mfg_runs import balances
+    from test_gl_impact_sources import _write_off
+    from celerp.services.account_roles import lot_account
+
+    item = await _item(client, auth, 1.0)
+    stock = lot_account(await _state(session, auth, item))
+    wo = await _write_off(client, auth["headers"], {"entity_id": item, "quantity": 1})
+    assert (await _set_cost(client, auth, item, 0.335)).status_code == 200
+    # The write-off now carries the lot at 0.34, its cost to the cent, not 1.00 less a
+    # raw change of 0.665 rounded on its own (0.33).
+    assert (await balances(session, auth)).get("6950") == 0.34
+    assert (await client.post(f"/lists/{wo}/undo-write-off", headers=auth["headers"])).status_code == 200
+    assert (await balances(session, auth)).get(stock) == 0.34
+
+
 # -- Fail closed: nothing changes when the consequence is not exact ---------
 
 async def _assert_refused(client, session, auth, root: str, watch: list[str], *, new_cost=120.0, fragment: str):

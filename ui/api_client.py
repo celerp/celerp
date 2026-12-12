@@ -732,6 +732,13 @@ async def setup_code_required() -> bool:
         return r.json().get("setup_code_required", False)
 
 
+async def check_setup_code(setup_code: str | None) -> None:
+    """Refuse (APIError) unless *setup_code* is this install's setup code, or none is asked
+    for; the API checks it without using it up."""
+    async with _anon_api_client(timeout=5.0) as c:
+        _raise(await c.post("/auth/setup-code/check", headers=_setup_code_headers(setup_code)))
+
+
 async def register(company_name: str, email: str, name: str, password: str,
                    setup_code: str | None = None) -> tuple[str, str]:
     """Returns (access_token, refresh_token)."""
@@ -1698,6 +1705,16 @@ async def get_items_metadata(token: str, entity_ids: list[str]) -> dict[str, dic
                 (_raise(await c.post("/items/metadata", json={"entity_ids": batch})).json()).get("items", {})
             )
     return merged
+
+
+async def get_items(token: str, entity_ids: list[str]) -> list[dict]:
+    """Every selected item, in the order given, read in bulk (get_items_metadata). An id that
+    is not an item raises APIError 404, as get_item does, so nothing is built from part of a
+    selection."""
+    found = await get_items_metadata(token, entity_ids)
+    if any(eid not in found for eid in entity_ids):
+        raise APIError(404, t("inventory.err_items_not_found"))
+    return [found[eid] for eid in entity_ids]
 
 
 async def get_reorder_suggestion(token: str, entity_id: str) -> dict:
@@ -5041,17 +5058,34 @@ async def company_backup_reactivate(token: str, upload_token: str, mode: str, pl
     return _raise(r).json()
 
 
-async def company_backup_start_read(email: str, password: str, filename: str, content: BinaryIO,
-                                    handoff: tuple[str, str] | None = None) -> dict:
-    """Upload a company backup for a login with no company left, for checking. Nothing is
-    written. Returns the upload token, a preview and what restoring it does."""
+async def company_backup_start_sign_in(email: str, password: str) -> dict:
+    """Sign in a login with no company left before it uploads a backup. Returns the
+    upload ticket the upload sends."""
     async with _local_error_mapping():
-        async with _local_client(None, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True) as c:
+        async with _local_client(None) as c:
+            r = await c.post("/company-backups/start-company/sign-in", json={"email": email, "password": password})
+    return _raise(r).json()
+
+
+async def company_backup_start_signed_in(ticket: str) -> None:
+    """Raise the API's refusal unless the upload ticket still stands."""
+    async with _local_error_mapping():
+        async with _local_client(None, headers={"X-Upload-Ticket": ticket}) as c:
+            r = await c.get("/company-backups/start-company/sign-in")
+    _raise(r)
+
+
+async def company_backup_start_read(ticket: str, filename: str, content: BinaryIO,
+                                    handoff: tuple[str, str] | None = None) -> dict:
+    """Upload a company backup for the login the upload ticket signed in, for checking.
+    Nothing is written. Returns the upload token, a preview, what restoring it does and
+    the login's email."""
+    async with _local_error_mapping():
+        async with _local_client(None, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True,
+                                 headers={"X-Upload-Ticket": ticket}) as c:
             r = await c.post("/company-backups/start-company/read",
                              files=[("file", (filename, content, "application/octet-stream"))],
-                             data={"email": email, "password": password,
-                                   **({"handoff_copy_id": handoff[0], "handoff_proof": handoff[1]}
-                                      if handoff else {})} or None)
+                             data={"handoff_copy_id": handoff[0], "handoff_proof": handoff[1]} if handoff else None)
     return _raise(r).json()
 
 

@@ -17,7 +17,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
 from celerp.downloads import content_disposition
-from celerp.events.engine import (emit_event, find_event_by_idempotency, is_stripe_receipt,
+from celerp.events.engine import (NET_WEIGHT_WRITES, emit_event, find_event_by_idempotency, is_stripe_receipt,
                                   refuse_stripe_payment_removal, stripe_payment_indexes, stripe_receipt_references)
 from celerp.importers.results import BatchImportResult, record_refused, row_refusal
 from celerp.models.company import Company, Location
@@ -80,7 +80,7 @@ from celerp.services.document_lines import (
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
-from celerp.services.attachments import attach_file, storing
+from celerp.services.attachments import attach_file, form_fields, storing, upload_body, uploaded_form
 from celerp.services.csv_export import csv_stream, resolve_export_cols
 from celerp.services.currencies import CURRENCY_CODES
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
@@ -90,7 +90,7 @@ from celerp_docs.sequences import (
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
-from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
+from celerp.services.units import WEIGHT_FIELDS, build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
 from celerp.services.money import Booked, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
@@ -1998,8 +1998,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
             doc["return_excess"] = [{"sku": x.sku, "units": plain_number(x.units), "value": money_text(x.value, currency)}
                                     for x in excess]
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
-    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
-                                                await read_company_units(session, company_id))).reasons
+    units = await read_company_units(session, company_id)
+    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state, units)).reasons
+    unit_map = build_unit_map(units)
     returnable = doc.get("status") in SUPPLIER_RETURN_STATUSES.get(doc.get("doc_type"), ())
     if doc.get("doc_type") in ("bill", "consignment_in", "purchase_order") and (
             returnable or doc.get("returned_items")):
@@ -2022,7 +2023,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                 line = {**lines[i]}
                 if returnable:
                     line["returnable_quantity"] = sum(q for _, q in lots)
-                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only)
+                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only, unit_map)
                                            for lot, q in lots if q > 1e-9]
                     if held.get(i):
                         line["return_held"] = held[i]
@@ -7601,12 +7602,13 @@ def _lot_label(state: dict) -> str:
     return str(state.get("barcode") or state.get("sku") or state.get("name") or "--")
 
 
-def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float]) -> dict:
+def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float], unit_map: dict[str, dict]) -> dict:
     """One lot a line can send goods back from, as its Return Goods row shows it: the units
-    on hand and free to go back, the lot's own measures, and whether it goes back only whole."""
+    on hand and free to go back, the lot's own measures (its net weight as the item shows it),
+    and whether it goes back only whole."""
     from celerp_inventory.routes import flatten_item
 
-    flat = flatten_item(state, lot)
+    flat = flatten_item(state, lot, unit_map=unit_map)
     return {"item_id": lot, "label": _lot_label(flat), "quantity": free, "weight": flat.get("weight"),
             "weight_unit": flat.get("weight_unit"), "pieces": flat.get("pieces"), "whole_only": lot in whole_only}
 
@@ -8499,6 +8501,7 @@ async def create_shipment_from_docs(
                 "country_of_origin": li.get("country_of_origin"),
                 "pieces": li.get("pieces"),
                 "weight": li.get("weight"),
+                "weight_unit": li.get("weight_unit"),
             }.items() if v is not None})
 
     first = states[0]
@@ -9342,7 +9345,7 @@ def _list_weight(lines: list, state: dict, items: dict, unit_map: dict) -> dict:
             weight, unit = line.get("weight"), line.get("weight_unit")
         else:
             try:
-                _, weight, unit, _, _ = resolve_line_measures(line, item_meta=item_measure_meta(item, unit_map))
+                _, weight, unit, _, _ = resolve_line_measures(line, unit_map=unit_map, item_meta=item_measure_meta(item, unit_map))
             except (TypeError, ValueError):
                 weight, unit = None, None
         try:
@@ -12000,6 +12003,7 @@ async def _reverse_whole_lines(
         reversed_line_indices = await _expand_invoice_line_allocations(
             session, company_id, entity_id, state, to_revert, fetched, whole_lines=whole_lines,
         )
+    # Judged on the final set: the expansion may have added the other lots of a named line.
     await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     now_dt = datetime.now(timezone.utc)
     company = await session.get(Company, company_id)
@@ -13721,7 +13725,7 @@ async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: 
     return latest == "doc.receive_undone"
 
 
-_RECEIPT_MEASURES = {"weight": ("weight", "weight_unit"), "pieces": ("pieces",)}
+_RECEIPT_MEASURES = {"weight": WEIGHT_FIELDS, "pieces": ("pieces",)}
 
 
 async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: str) -> int | None:
@@ -13886,7 +13890,7 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
         select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.metadata_)
         .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(list(added)),
                LedgerEntry.id > first_receipt,
-               LedgerEntry.event_type.in_(("item.updated", "item.patched", "item.created", "item.snapshot")))
+               LedgerEntry.event_type.in_(sorted(NET_WEIGHT_WRITES)))
     )).all()
     for lot, event_type, data, meta in later:
         if event_type == "item.updated":
@@ -14149,28 +14153,39 @@ def _get_doc_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
-@router.post("/{entity_id}/files", name="doc_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
+# The text parts of a document or list file upload, beside its file.
+class DocFileForm(BaseModel):
+    source_file_id: str | None = Field(default=None, min_length=1, max_length=255)
+    sha256_hex: str | None = Field(default=None, min_length=64, max_length=64)
+    document_tag: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=4096)
+
+
+@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
+@router.post("/{entity_id}/files", name="doc_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
 async def upload_doc_file(
     entity_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
     session: AsyncSession = Depends(get_session),
     auth: AuthContext = Depends(get_auth_context),
-    source_file_id: str | None = Form(default=None, min_length=1, max_length=255),
-    sha256_hex: str | None = Form(default=None, min_length=64, max_length=64),
-    document_tag: str | None = Form(default=None, max_length=128),
-    description: str | None = Form(default=None, max_length=4096),
 ) -> dict:
     """Attach a file to a document or a list, with its tag and description. A connected
     company's key names the document and the file by its own ids, with the file's checksum
     (peer_import.receive_file); a signed-in user may not send those ids."""
+    async with uploaded_form(request, session) as form:
+        return await _attach_doc_file(form["file"], form_fields(form, DocFileForm), entity_id, company_id,
+                                      user, entity_type, session, auth)
+
+
+async def _attach_doc_file(file, fields: DocFileForm, entity_id: str, company_id: str, user, entity_type: str,
+                           session: AsyncSession, auth: AuthContext) -> dict:
     if (peer := await receive_file(auth, session, entity_id, file, entity_type,
-                                   source_file_id=source_file_id, sha256_hex=sha256_hex,
-                                   document_tag=document_tag, description=description)) is not None:
+                                   source_file_id=fields.source_file_id, sha256_hex=fields.sha256_hex,
+                                   document_tag=fields.document_tag, description=fields.description)) is not None:
         return peer
     await _get_file_owner(session, company_id, entity_id, entity_type)
     async with storing(session, company_id) as store:
@@ -14182,7 +14197,7 @@ async def upload_doc_file(
         # lost access, leaves no file behind.
         row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
         entry = await attach_file(session, company_id, row.entity_type, entity_id, meta, user.id,
-                                  document_tag=document_tag, description=description)
+                                  document_tag=fields.document_tag, description=fields.description)
     return {"event_id": entry.id, **meta}
 
 

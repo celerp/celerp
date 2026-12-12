@@ -167,6 +167,7 @@ _SPREADERS = {
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",
+    (_AJE, "_legacy_cogs_truth"): "an older fulfilment entry's relief beyond its other lots over the lots placed since",
     (_AJE, "_line_allocations"): "a sale's net and revenue over its lines",
     (_AJE, "_stamp_gifts"): "a revenue line over its gift part and the rest",
     (_FA_DISPOSAL, "_split"): "an asset's balances over the part disposed of and the rest",

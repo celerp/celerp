@@ -62,6 +62,7 @@ from celerp.services.auth import (
     validate_password,
 )
 from celerp.services.business_time import InvalidTimezoneError, business_timezone
+from celerp.services.company_lock import end_before_waiting
 from celerp.services.permissions import role_has_permission
 from celerp.services.provisioning import create_install_owner, provision_migration_company
 from ui.i18n import t
@@ -127,10 +128,13 @@ class BootstrapStartIn(BaseModel):
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-async def _upload_parts(request: Request) -> AsyncIterator[store.UploadPart]:
+async def _upload_parts(request: Request, session: AsyncSession) -> AsyncIterator[store.UploadPart]:
     """Stream multipart fields to the scan store without buffering the body.
 
-    A request that is not multipart yields nothing, which the store reports as no file."""
+    The checks' reads through the request *session* end before the body is read
+    (end_before_waiting), so nothing is held while the client sends. A request that is not
+    multipart yields nothing, which the store reports as no file."""
+    await end_before_waiting(session, "an upload is read")
     content_type, params = parse_options_header(request.headers.get("content-type", ""))
     boundary = params.get(b"boundary")
     if content_type != b"multipart/form-data" or not boundary:
@@ -334,7 +338,7 @@ async def bootstrap_scan(request: Request, session: AsyncSession = Depends(get_s
                          x_setup_code: str | None = Header(None)) -> dict:
     await ensure_not_bootstrapped(session)
     bootstrap.verify_setup_code(x_setup_code)
-    return _scan_result(await store.create_scan(_upload_parts(request), owner=BOOTSTRAP))
+    return _scan_result(await store.create_scan(_upload_parts(request, session), owner=BOOTSTRAP))
 
 
 @router.post("/bootstrap/scan/read", openapi_extra=agent_excluded("session"))
@@ -393,8 +397,9 @@ async def bootstrap_start(payload: BootstrapStartIn, session: AsyncSession = Dep
 # ── Company owner ────────────────────────────────────────────────────────────
 
 @router.post("/scan", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Scan uploaded export files from another system to see what they hold before moving anything.")
-async def scan(request: Request, ctx: AuthContext = Depends(user_owner)) -> dict:
-    return _scan_result(await store.create_scan(_upload_parts(request), owner=("user", ctx.user.id)))
+async def scan(request: Request, ctx: AuthContext = Depends(user_owner),
+               session: AsyncSession = Depends(get_session)) -> dict:
+    return _scan_result(await store.create_scan(_upload_parts(request, session), owner=("user", ctx.user.id)))
 
 
 def _user_scan_owner(scan_token: str, ctx: AuthContext) -> store.ScanOwner:
@@ -477,7 +482,7 @@ async def start_company_scan(request: Request, credentials: HTTPBasicCredentials
     user_id = (await companyless_login(session, credentials.username, credentials.password,
                                        request_caller(request))).id
     await session.rollback()  # nothing is held while the upload streams in
-    return _scan_result(await store.create_scan(_upload_parts(request), owner=(START_COMPANY, user_id)))
+    return _scan_result(await store.create_scan(_upload_parts(request, session), owner=(START_COMPANY, user_id)))
 
 
 @router.post("/start-company/scan/read", openapi_extra=agent_excluded("no_company"))
@@ -610,7 +615,7 @@ async def several(ctx: AuthContext = Depends(user_owner), session: AsyncSession 
 async def upload_several(request: Request, ctx: AuthContext = Depends(user_owner),
                          session: AsyncSession = Depends(get_session)) -> dict:
     """Keep each file of the upload as its own company to move, then list them all."""
-    await batches.add(session, ctx.user.id, _upload_parts(request))
+    await batches.add(session, ctx.user.id, _upload_parts(request, session))
     return {"items": await batches.items(session, ctx.user.id)}
 
 

@@ -32,6 +32,7 @@ from ui.components.shell import auth_shell, client_scripts, flash, landing_path,
 from ui.components.branding import logo
 from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, set_session_cookies, clear_session_cookies, get_role, get_token
 from ui.i18n import t, get_lang
+from ui.security import upload_sender
 from celerp.services import backup_import
 from celerp.services.app_paths import is_app_local_path
 from celerp.services.auth import MIN_PASSWORD_LENGTH, NO_COMPANY
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 # Where a login with no company left signs in and starts a new one.
 START_COMPANY = "/setup/start-company"
 START_COMPANY_RESTORE = f"{START_COMPANY}/restore-backup"
+IMPORT_BACKUP = "/setup/import-backup"
 START_COMPANY_MIGRATE = f"{START_COMPANY}/migrate"
 
 def auth_header(title: str, subtitle: str = "") -> FT:
@@ -227,38 +229,40 @@ def setup_routes(app):
         from ui.api_client import setup_code_required as _code_req
         return await _setup_page(request, {}, code_required=await _code_req())
 
-    @app.get("/setup/import-backup")
+    @app.get(IMPORT_BACKUP)
     async def setup_import_page(request: Request):
         if request.cookies.get(COOKIE_NAME):
             return RedirectResponse("/", status_code=302)
+        if (refused := await _installed_refusal(request)) is not None:
+            return refused
+        return _import_page(request)
+
+    async def _installed_refusal(request: Request):
+        """Recovering an installation is open only before anyone is set up, to the holder of
+        the setup code when the install has one: no user exists to ask."""
+        from ui.routes.help import _LOGIN
+        from ui.routes.migrations import setup_code_step
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
         if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
-        from ui.api_client import setup_code_required as _code_req
-        return _import_page(request, setup_code_required=await _code_req())
+            return RedirectResponse(_LOGIN, status_code=302)
+        return await setup_code_step(request, IMPORT_BACKUP)
 
-    @app.post("/setup/import-backup")
+    from ui.routes.migrations import setup_code_first
+    upload_sender(IMPORT_BACKUP, setup_code_first(_installed_refusal, IMPORT_BACKUP))
+
+    @app.post(IMPORT_BACKUP)
     async def setup_import_submit(request: Request):
         import httpx
-        try:
-            bootstrapped = await bootstrap_status()
-        except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
-        if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
+        from ui.routes.migrations import setup_code
         form = await request.form()
         file = form.get("backup_file")
-        setup_code = str(form.get("setup_code", "")).strip()
         if not file or not hasattr(file, "read"):
             return _import_page(request, error=t("auth.select_backup_file"))
-        code_required = await api.setup_code_required()
-        if code_required and not setup_code:
-            return _import_page(request, error=t("auth.setup_code_required"), setup_code_required=True)
         if getattr(file, "size", None) == 0:
-            return _import_page(request, error=t("auth.file_empty"), setup_code_required=code_required)
+            return _import_page(request, error=t("auth.file_empty"))
         try:
             await file.seek(0)
             async with api._local_client(timeout=120.0, follow_redirects=False, bulk=True) as c:
@@ -271,7 +275,7 @@ def setup_routes(app):
                             file.content_type or "application/octet-stream",
                         )
                     },
-                    data={"setup_code": setup_code},
+                    headers=api._setup_code_headers(setup_code(request)),
                 )
             if r.status_code != 200:
                 ct = r.headers.get("content-type", "")
@@ -279,7 +283,7 @@ def setup_routes(app):
                     detail = api.error_text(r, t("auth.import_failed_unreadable"))
                 else:
                     detail = r.text[:300] or t("auth.import_failed")
-                return _import_page(request, error=detail, setup_code_required=code_required)
+                return _import_page(request, error=detail)
             # Success - surface missing-module warnings (if any) on the form
             warnings: list[str] = []
             restart_scheduled = False
@@ -297,9 +301,9 @@ def setup_routes(app):
                 warn_msg = t("auth.restore_complete_but") + " ".join(parts)
                 return _import_page(request, warning=warn_msg, continue_to="/login?imported=1")
         except httpx.TimeoutException:
-            return _import_page(request, error=t("auth.import_timed_out"), setup_code_required=code_required)
+            return _import_page(request, error=t("auth.import_timed_out"))
         except Exception as exc:
-            return _import_page(request, error=t("auth.connection_error", exc=exc), setup_code_required=code_required)
+            return _import_page(request, error=t("auth.connection_error", exc=exc))
         return RedirectResponse("/login?imported=1", status_code=302)
 
     @app.post("/setup")
@@ -867,7 +871,6 @@ def _setup_import_form(
     error: str | None = None,
     warning: str | None = None,
     continue_to: str | None = None,
-    setup_code_required: bool = False,
 ) -> FT:
     # When a warning is present, show a non-blocking "Continue" button instead
     # of re-rendering the form. The user can decide to proceed (GDR - never
@@ -901,12 +904,6 @@ def _setup_import_form(
                       accept=".celerp-backup", required=True, cls="form-input"),
                 cls="form-group",
             ),
-            Div(
-                Label(t("label.setup_code"), For="setup_code", cls="form-label"),
-                Input(type="text", id="setup_code", name="setup_code",
-                      required=True, cls="form-input"),
-                cls="form-group",
-            ) if setup_code_required else "",
             Button(t("auth.restore_backup_btn"), type="submit", id="restore-btn",
                    data_loading_label=t("auth.restoring"), cls="btn btn--primary btn--full"),
             Script("""
@@ -917,7 +914,7 @@ document.querySelector('#restore-btn').closest('form').addEventListener('submit'
   btn.classList.add('btn--loading');
 });
 """),
-            method="post", action="/setup/import-backup",
+            method="post", action=IMPORT_BACKUP,
             enctype="multipart/form-data", cls="auth-form",
         ),
         P(

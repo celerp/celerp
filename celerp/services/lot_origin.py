@@ -642,6 +642,32 @@ async def _recorded(session: AsyncSession, company_id, item_ids: list[str]) -> s
         LedgerEntry.idempotency_key.in_([_record_key(i) for i in item_ids])))).scalars())
 
 
+async def _recorded_accounts(session: AsyncSession, company_id, item_ids: list[str], *,
+                             placement: bool) -> dict[str, str]:
+    """Those of ``item_ids`` whose inventory account an event recorded (_record, once per
+    lot), by an older-stock placement or by anything else, each with the account it recorded."""
+    if not item_ids:
+        return {}
+    by = LedgerEntry.metadata_["placement"].as_string()
+    return dict((await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data[LOT_ACCOUNT_FIELD].as_string()).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == RECORDED,
+        LedgerEntry.entity_id.in_(item_ids), by.is_not(None) if placement else by.is_(None)))).all())
+
+
+async def placed_automatically(session: AsyncSession, company_id, item_ids: list[str]) -> dict[str, str]:
+    """Those of ``item_ids`` whose inventory account an older-stock placement recorded
+    (_place), not the lot when it first took on stock or the user, each with the account
+    the placement's event recorded, whatever account the lot has moved to since."""
+    return await _recorded_accounts(session, company_id, item_ids, placement=True)
+
+
+async def recorded_not_placed(session: AsyncSession, company_id, item_ids: list[str]) -> dict[str, str]:
+    """Those of ``item_ids`` whose inventory account was recorded by anything but an
+    older-stock placement (the lot when it first took on stock, the user, or an upgrade
+    normalizing the stock of a release that stored no account), each with that account."""
+    return await _recorded_accounts(session, company_id, item_ids, placement=False)
+
+
 def _hash(text: str) -> str:
     import hashlib
 
@@ -1901,10 +1927,7 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
     if await lock_accounts(session, company_id, {code}) is None:
         raise HTTPException(status_code=409, detail=needs_accounting())
     await _check_target(session, company_id, code)
-    placed = set((await session.execute(select(LedgerEntry.entity_id).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.event_type == RECORDED,
-        LedgerEntry.entity_id.in_([r.entity_id for r in rows]),
-        LedgerEntry.metadata_["placement"].as_string().is_not(None)))).scalars())
+    placed = await placed_automatically(session, company_id, [r.entity_id for r in rows])
     for row in rows:
         if row.entity_id not in placed or not in_stock(row.state):
             raise _refused(422, "older_stock.move.not_placed",

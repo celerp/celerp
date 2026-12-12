@@ -2,30 +2,75 @@
   "id": "core.web-access",
   "title": "Signing in to a Celerp account",
   "summary": "Web Access links this installation to a Celerp account, the sign-in Connect, backups, the module marketplace and Celerp AI's free questions all use.",
-  "keywords": ["web access", "celerp account", "sign in", "create account", "celerp connect", "login"],
-  "routes": ["/settings/cloud", "/setup/cloud", "/commercial/checkout", "/settings/billing-portal"],
+  "keywords": [
+    "web access",
+    "celerp account",
+    "sign in",
+    "create account",
+    "celerp connect",
+    "login"
+  ],
+  "routes": [
+    "/settings/cloud",
+    "/setup/cloud",
+    "/commercial/checkout",
+    "/settings/billing-portal"
+  ],
   "permission": "manage_integrations",
   "order": 2,
-  "checked": "b10a4d01da0727621a3ad3e4da90ad4138b05d614c2de73ec908cebc6e143e0a",
+  "checked": "670836b0ec1d083c13aeab5865e17756c00e6b891b74f241c317f32bbec63701",
   "steps": [
     {
       "text": "{get} opens the Celerp Connect page, which lists what the subscription adds, such as {backup} and {web}, and takes you to checkout.",
-      "labels": {"get": "btn.get_connect", "backup": "setup.feature_backup_title", "web": "setup.feature_web_title"},
+      "labels": {
+        "get": "btn.get_connect",
+        "backup": "setup.feature_backup_title",
+        "web": "setup.feature_web_title"
+      },
       "image": "img/web-access-1.webp",
-      "capture": {"route": "/setup/cloud", "selector": ".auth-container", "actions": [], "evidence": ["{get}", "{backup}", "{web}"]}
+      "capture": {
+        "route": "/setup/cloud",
+        "selector": ".auth-container",
+        "actions": [],
+        "evidence": [
+          "{get}",
+          "{backup}",
+          "{web}"
+        ]
+      }
     },
     {
       "text": "Once you subscribe, this page shows Celerp Connect as active with your team's address. To change your card, see your invoices or cancel the subscription, ask the assistant for a link to the billing portal.",
       "labels": {},
       "image": "img/web-access-2.webp",
-      "capture": {"route": "/settings/cloud", "selector": "main", "actions": [], "evidence": ["#cloud-relay-tab .badge--active"]}
+      "capture": {
+        "route": "/settings/cloud",
+        "selector": "main",
+        "actions": [],
+        "evidence": [
+          "#cloud-relay-tab .badge--active"
+        ]
+      }
     },
     {
       "text": "Open {access} from Settings. If you already subscribed on the Celerp website, use {connect} to link that account to this installation; the same account unlocks Celerp Connect, cloud backups, the module marketplace and Celerp AI's free questions.",
-      "labels": {"access": "settings_cloud.web_access", "connect": "btn.connect_automatically"},
+      "labels": {
+        "access": "settings_cloud.web_access",
+        "connect": "btn.connect_automatically"
+      },
       "image": "img/web-access-3.webp",
-      "capture": {"route": "/settings/cloud", "selector": "#cloud-relay-tab", "actions": [], "evidence": ["{connect}"]}
+      "capture": {
+        "route": "/settings/cloud",
+        "selector": "#cloud-relay-tab",
+        "actions": [],
+        "evidence": [
+          "{connect}"
+        ]
+      }
     }
   ],
-  "related": ["connectors.connect-store", "backup.cloud-backup"]
+  "related": [
+    "connectors.connect-store",
+    "backup.cloud-backup"
+  ]
 }

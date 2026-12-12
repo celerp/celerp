@@ -157,7 +157,6 @@ class ShopifyConnector(ConnectorBase):
                 sale_price=remote.price,
                 quantity=float(remote.extra["inventory_quantity"] or 0),
                 seed_quantity=remote.extra["inventory_management"] == "shopify",
-                sell_by="piece",
             )
             if entity_id is None:
                 continue

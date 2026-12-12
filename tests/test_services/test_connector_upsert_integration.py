@@ -2342,6 +2342,109 @@ async def test_syncing_an_item_with_woocommerce_needs_only_inventory_and_keeps_a
     assert await _woo_stock_paused(session, cid, root_id) is True
 
 
+# A store sync never moves a linked item onto another sell unit when the move needs the
+# item's quantity in the new unit (units.sell_unit_needs_quantity): a store has no quantity
+# in a Celerp weight unit. The item keeps its unit, takes the store's other changes, and
+# the sync records the unit as a conflict a person resolves.
+async def _carat_item_linked_to_the_store(session, cid, platform="woocommerce"):
+    from celerp.events.engine import emit_event
+    from celerp_inventory.services import upsert_external_product
+    _, eid = await upsert_external_product(str(cid), platform=platform, product_id="9001", variation_id=None,
+                                           sku="CT-1", name="Ruby", sale_price=100.0)
+    st = await session.scalar(text("SELECT state FROM projections WHERE company_id=:c AND entity_id=:e"),
+                              {"c": cid, "e": eid})
+    await emit_event(session, company_id=cid, entity_id=eid, entity_type="item", event_type="item.updated",
+                     data={"fields_changed": {"sell_by": {"old": st.get("sell_by"), "new": "carat"},
+                                              "quantity": {"old": st.get("quantity"), "new": 2.5}}},
+                     actor_id=None, location_id=None, source="api", idempotency_key=f"ct:{eid}", metadata_={})
+    await session.commit()
+    return eid
+
+
+async def _sync(cid, connector, display, **fields):
+    from types import SimpleNamespace
+    from celerp.connectors.base import SyncEntity, SyncResult
+    errors, pending = [], {}
+    await u.import_store_product(
+        SimpleNamespace(company_id=str(cid)), SimpleNamespace(name=connector, display_name=display),
+        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors,
+        product_id="9001", variation_id=None, sku="CT-1", name="Ruby", **fields)
+    return errors, pending
+
+
+async def _item(session, cid, eid) -> dict:
+    session.expire_all()
+    return await session.scalar(text("SELECT state FROM projections WHERE company_id=:c AND entity_id=:e"),
+                                {"c": cid, "e": eid})
+
+
+@pytest.mark.asyncio
+async def test_a_store_sync_keeps_a_weight_sell_unit_takes_the_price_and_asks_a_person(use_test_session):
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCarat")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=120.0,
+                                  inventory_type="service", sell_by="service")
+    st = await _item(session, cid, eid)
+    assert errors == []
+    assert (st["sell_by"], float(st["quantity"]), float(st["retail_price"])) == ("carat", 2.5, 120.0)
+    assert st.get("inventory_type") != "service"
+    [entry] = pending.values()
+    assert entry["kind"] == "conflict" and entry["fields"] == {"sell_by": {"celerp": "carat", "remote": "service"}}
+    assert "Sell Unit" in entry["reason"]
+
+
+@pytest.mark.asyncio
+async def test_keeping_celerps_sell_unit_is_not_asked_again(use_test_session):
+    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp_inventory.services import set_external_link_state
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCaratKept")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    st = await _item(session, cid, eid)
+    # What the conflict's "keep Celerp's" choice stores: the link agrees on the store's value.
+    agreed = {**st["external_links"]["woocommerce"][LINK_KEY], "sell_by": fingerprint("service")}
+    await set_external_link_state(session, cid, eid, "woocommerce", link_updates={LINK_KEY: agreed})
+    await session.commit()
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=130.0,
+                                  inventory_type="service", sell_by="service")
+    st = await _item(session, cid, eid)
+    assert (errors, pending) == ([], {})
+    assert (st["sell_by"], float(st["retail_price"])) == ("carat", 130.0)
+
+
+@pytest.mark.asyncio
+async def test_a_shopify_sync_keeps_the_sell_unit_a_person_chose(use_test_session):
+    """Shopify has no sell unit: a sync of a linked product takes its price and leaves the
+    item's own unit (10 meters never become 10 pieces)."""
+    import httpx
+    import respx
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.shopify import ShopifyConnector
+    from celerp.events.engine import emit_event
+    from celerp_inventory.services import upsert_external_product
+    session = use_test_session
+    cid = await _seed_company(session, "ShopifyMeter")
+    _, eid = await upsert_external_product(str(cid), platform="shopify", product_id="1", variation_id="10",
+                                           sku="ROPE-1", name="Rope", sale_price=5.0)
+    st = await _item(session, cid, eid)
+    await emit_event(session, company_id=cid, entity_id=eid, entity_type="item", event_type="item.updated",
+                     data={"fields_changed": {"sell_by": {"old": st.get("sell_by"), "new": "meter"},
+                                              "quantity": {"old": st.get("quantity"), "new": 10}}},
+                     actor_id=None, location_id=None, source="api", idempotency_key=f"m:{eid}", metadata_={})
+    await session.commit()
+    ctx = ConnectorContext(company_id=str(cid), access_token="shpat_test", store_handle="meter.myshopify.com")
+    with respx.mock:
+        respx.get("https://meter.myshopify.com/admin/api/2024-01/products.json").mock(
+            return_value=httpx.Response(200, json={"products": [
+                {"id": 1, "title": "Rope", "images": [], "variants": [
+                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]}))
+        result = await ShopifyConnector().sync_products(ctx)
+    st = await _item(session, cid, eid)
+    assert not result.errors
+    assert (st["sell_by"], float(st["quantity"]), float(st["retail_price"])) == ("meter", 10.0, 6.0)
+
+
 # -- a store figure past what the books store ---------------------------------------------
 
 async def _item_rows(session, cid) -> list:

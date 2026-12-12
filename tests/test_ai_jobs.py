@@ -848,6 +848,7 @@ async def test_with_one_slot_a_question_goes_ahead_of_every_queued_file_and_says
 
     qconv = await _conversation(client, token)
     qid = uuid.uuid4()
+    asked = time.monotonic()
     assert (await _ask(client, token, qconv, qid)).status_code == 202
     await until(lambda: jobs.waiting_for(qid) == "documents")
     await asyncio.sleep(0.4)                # longer than P, all of it at the gate

@@ -2,24 +2,55 @@
   "id": "docs.payments",
   "title": "Tracking payments",
   "summary": "See every payment recorded against your documents.",
-  "keywords": ["payment", "record payment", "receipt"],
-  "routes": ["/payments", "/docs/{entity_id}"],
+  "keywords": [
+    "payment",
+    "record payment",
+    "receipt"
+  ],
+  "routes": [
+    "/payments",
+    "/docs/{entity_id}"
+  ],
   "permission": "view_payments",
   "order": 5,
-  "checked": "641ff3e3a16c34b11d8adbec5951e9a957ef0449bfbd37427ff8b64c552b965c",
+  "checked": "36b033f0d0500358ca187f2e87c561cdd1ffcc9e6ae68ef381e8f5a721605837",
   "steps": [
     {
       "text": "Open {pay} from the sidebar to see every payment across your documents.",
-      "labels": {"pay": "nav.payments"},
+      "labels": {
+        "pay": "nav.payments"
+      },
       "image": "img/payments-1.webp",
-      "capture": {"route": "/payments", "selector": "main", "actions": [], "evidence": ["#payments-table"]}
+      "capture": {
+        "route": "/payments",
+        "selector": "main",
+        "actions": [],
+        "evidence": [
+          "#payments-table"
+        ]
+      }
     },
     {
       "text": "You can also ask the assistant to record a payment against a document, refund or void one, or match an online payment that found no invoice. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
       "image": "img/payments-2.webp",
-      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "Record a payment against my latest invoice"}], "evidence": ["#ai-query-input"]}
+      "capture": {
+        "route": "/ai",
+        "selector": "#ai-chat-form",
+        "actions": [
+          {
+            "fill": "#ai-query-input",
+            "value": "Record a payment against my latest invoice"
+          }
+        ],
+        "evidence": [
+          "#ai-query-input"
+        ]
+      }
     }
   ],
-  "related": ["docs.sales-documents", "docs.purchasing-documents"]
+  "related": [
+    "docs.sales-documents",
+    "docs.purchasing-documents"
+  ]
 }

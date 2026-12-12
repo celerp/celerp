@@ -186,6 +186,21 @@ def make_test_token(
     return f"header.{payload_b64}.sig"
 
 
+@contextmanager
+def patch_item_reads(get_item):
+    """Patch the UI's item reads with one get_item-style mock: the per-item read and the bulk
+    read (api.get_items_metadata, which asks the mock for each id), so a test written for one
+    read keeps working when a route reads a selection in bulk."""
+    from unittest.mock import AsyncMock, patch
+
+    async def bulk(token, ids):
+        return {i: await get_item(token, i) for i in dict.fromkeys(ids)}
+
+    with patch("ui.api_client.get_item", new=get_item), \
+         patch("ui.api_client.get_items_metadata", new=AsyncMock(side_effect=bulk)):
+        yield get_item
+
+
 def assert_not_permitted_redirect(response) -> None:
     """A page the caller's role may not open redirects to the dashboard and hands
     it the one-shot "no access" notice (ui.security.not_permitted_redirect)."""

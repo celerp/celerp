@@ -18,10 +18,11 @@ import calendar
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
+from celerp.services.attachments import upload_body, uploaded_form
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import lock_projections
@@ -524,7 +525,8 @@ async def entry_restore(maint_id: str, company_id=Depends(get_current_company_id
     return await set_entry_status(session, company_id, user.id, maint_id, "active")
 
 
-@router.post("/maintenance/{maint_id}/files", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets"}, summary="Attach a file to a maintenance record of a fixed asset.")
-async def entry_file(maint_id: str, file: UploadFile, company_id=Depends(get_current_company_id),
+@router.post("/maintenance/{maint_id}/files", dependencies=_MANAGE, openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets"}, summary="Attach a file to a maintenance record of a fixed asset.")
+async def entry_file(maint_id: str, request: Request, company_id=Depends(get_current_company_id),
                      user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
-    return await attach_to_entry(session, company_id, user.id, maint_id, file)
+    async with uploaded_form(request, session) as form:
+        return await attach_to_entry(session, company_id, user.id, maint_id, form["file"])

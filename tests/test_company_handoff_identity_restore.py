@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from company_backup_support import company, confirm, download, owner, token
+from company_backup_support import company, confirm, download, owner, start_company_read, token
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
 from test_company_backup_lifecycle import _data_dir, _fresh_install  # noqa: F401
 
@@ -117,8 +117,8 @@ async def test_login_without_a_company_keeps_identities(real_client, real_engine
     data, source, ids = await _client_company(real_client, real_engine)
     await owner(real_engine, "firm@example.test", "Firm Owner")
     login = {"email": "firm@example.test", "password": "userpw1234"}
-    preview = await real_client.post("/company-backups/start-company/read",
-                                     files={"file": ("demo.celerp-company", data)}, data={**login, **_link()})
+    preview = await start_company_read(real_client, data, login["email"], login["password"], "demo.celerp-company",
+                                       **_link())
     assert preview.status_code == 200, preview.text
     body = preview.json()
     opened = await real_client.post("/company-backups/start-company/restore", json={

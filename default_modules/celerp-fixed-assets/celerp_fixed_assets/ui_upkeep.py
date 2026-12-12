@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.api_client import APIError
 from ui.components.shell import page_header, toast_header
 from ui.components.table import breadcrumbs, display_cell, editable_cell, empty_state_cta
@@ -342,6 +343,7 @@ def setup_upkeep_routes(app) -> None:
     async def entry_restore(request: Request, maint_id: str):
         return await _entry_write(request, maint_id, "restore")
 
+    attachment_sender("/fixed-assets/maintenance/{maint_id}/files", "manage_fixed_assets")
     @app.post("/fixed-assets/maintenance/{maint_id}/files")
     async def entry_file(request: Request, maint_id: str):
         token = _token(request)

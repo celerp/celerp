@@ -16,7 +16,8 @@ Restoring is one wizard on three entry points:
 - Fresh installation (`/setup/restore-backup`): no user exists yet; the restore creates
   the first owner.
 - Start company (`/setup/start-company/restore-backup`): a login left with no company,
-  after its last company was reset, restores one with its email and password.
+  after its last company was reset, signs in on the page first, then restores one,
+  giving its password again at the restore step.
 
 Steps: upload, preview (nothing written yet), restore, then the restored company. The
 preview names the new company, editable, and says what the backup brings and what stays
@@ -53,15 +54,17 @@ from starlette.responses import JSONResponse, RedirectResponse
 
 import ui.api_client as api
 import ui.handoff_opening as opening
+from celerp.credentials import UPLOAD_TICKET_SECONDS
 from ui.api_client import APIError
 from ui.components.files import fmt_size
 from ui.components.shell import flash, secret_input, sign_in_fields
 from ui.components.table import fmt_money, format_value, row_menu
-from ui.config import cookie_domain, get_company_id, get_token, session_cookie_secure, set_session_cookies
+from ui.config import cookie_domain, get_company_id, get_token, set_session_cookies
 from ui.i18n import get_lang, t
 from ui.routes.account import account_panel
+from ui.security import upload_sender
 from ui.routes.auth import START_COMPANY as START_COMPANY_PAGE
-from ui.routes.auth import START_COMPANY_RESTORE, auth_header, finish_sign_in
+from ui.routes.auth import IMPORT_BACKUP, START_COMPANY_RESTORE, auth_header, finish_sign_in
 from ui.routes.migrations import (
     COMPANY,
     WizardMode,
@@ -71,9 +74,10 @@ from ui.routes.migrations import (
     back_link,
     bind,
     gate,
-    setup_code_field,
-    setup_code_required,
+    setup_code,
+    setup_code_first,
     upload_again_page,
+    wizard_cookie,
     wizard_page,
     wizard_table,
 )
@@ -100,6 +104,7 @@ USERS_AND_ROLES = "/settings/general?tab=users"
 
 UPLOAD_COOKIE = "celerp_company_backup_upload"
 UPLOAD_TTL_SECONDS = 24 * 3600
+TICKET_COOKIE = "celerp_company_backup_ticket"
 OPENING_COOKIE = "celerp_handoff_opening"
 OUTCOME_COOKIE = "celerp_company_backup_outcome"
 OUTCOME_TTL_SECONDS = 300
@@ -159,13 +164,47 @@ async def _download(request: Request):
 # ---------------------------------------------------------------------------
 
 async def _gate(request: Request, mode: WizardMode):
-    """A login with no company has no session: the API checks its email and password at
-    every step instead."""
-    return None if mode is START_COMPANY else await gate(request, mode)
+    """A login with no company has no session: it signs in on this page first, and the
+    upload ticket the API returns stands in for the session until the restore signs it in."""
+    if mode is not START_COMPANY:
+        return await gate(request, mode)
+    ticket = request.cookies.get(TICKET_COOKIE)
+    if not ticket:
+        return _html(await _sign_in_page(request, mode))
+    try:
+        await api.company_backup_start_signed_in(ticket)
+    except APIError as e:
+        return _html(await _sign_in_page(request, mode, _message(e)))
+    return None
 
 
 def _sign_in(form) -> tuple[str, str]:
     return str(form.get("email", "")).strip(), str(form.get("password", ""))
+
+
+async def _sign_in_page(request: Request, mode: WizardMode, error: str | None = None, email: str = ""):
+    """The sign-in step; a refusal shows on it, answered 200 like every other sign-in page."""
+    return wizard_page(
+        request,
+        auth_header(t(_TITLE), t("auth.sign_in_to_continue")),
+        flash(error) if error else "",
+        Form(*sign_in_fields(email, autofocus=True),
+             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
+             method="post", action=safe_url(f"{mode.base}/sign-in"), cls="auth-form"),
+        back_link(mode.back),
+        title=_TITLE,
+    )
+
+
+async def _start_sign_in(request: Request, mode: WizardMode):
+    email, password = _sign_in(await request.form())
+    try:
+        ticket = (await api.company_backup_start_sign_in(email, password))["upload_ticket"]
+    except APIError as e:
+        return await _sign_in_page(request, mode, _message(e), email=email)
+    resp = RedirectResponse(mode.base, status_code=303)
+    _set_cookie(resp, mode, request, TICKET_COOKIE, ticket, UPLOAD_TICKET_SECONDS)
+    return resp
 
 
 def _start_company_fields(mode: WizardMode, values: dict) -> list:
@@ -175,9 +214,13 @@ def _start_company_fields(mode: WizardMode, values: dict) -> list:
     return [P(t("company_backup.confirm_with_password"), cls="form-hint"), *sign_in_fields(values.get("email", ""))]
 
 
+def _set_cookie(resp, mode: WizardMode, request: Request, name: str, value: str, max_age: int) -> None:
+    """A cookie this wizard sets for its own pages only."""
+    wizard_cookie(resp, request, name, value, max_age, mode.base)
+
+
 def _set_upload_cookie(resp, token: str, mode: WizardMode, request: Request) -> None:
-    resp.set_cookie(UPLOAD_COOKIE, token, max_age=UPLOAD_TTL_SECONDS, path=mode.base, httponly=True,
-                    samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
+    _set_cookie(resp, mode, request, UPLOAD_COOKIE, token, UPLOAD_TTL_SECONDS)
 
 
 def _clear_upload_cookie(resp, mode: WizardMode, request: Request) -> None:
@@ -190,8 +233,7 @@ def _set_outcome_cookie(resp, mode: WizardMode, request: Request, done: dict) ->
     value = ":".join(str(v) for v in (done.get("outcome") or "", _count(done.get("team_members")),
                                       len(done.get("connectors_to_reconnect") or []),
                                       done.get("role_permissions") or "", done.get("kept_backup_id") or ""))
-    resp.set_cookie(OUTCOME_COOKIE, value, max_age=OUTCOME_TTL_SECONDS, path=mode.base, httponly=True,
-                    samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
+    _set_cookie(resp, mode, request, OUTCOME_COOKIE, value, OUTCOME_TTL_SECONDS)
 
 
 def _outcome(request: Request) -> dict:
@@ -204,7 +246,7 @@ def _outcome(request: Request) -> dict:
 
 
 async def _upload_page(request: Request, mode: WizardMode, error: str | None = None, status_code: int = 200,
-                       email: str = "", link: str = ""):
+                       link: str = ""):
     return wizard_page(
         request,
         auth_header(t(_TITLE), t("company_backup.upload_subtitle")),
@@ -221,14 +263,12 @@ async def _upload_page(request: Request, mode: WizardMode, error: str | None = N
                 secret_input("handoff_link", link, get_lang(request)),
                 cls="form-group",
             ),
-            *(sign_in_fields(email) if mode is START_COMPANY else []),
-            setup_code_field() if await setup_code_required(mode) else "",
             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/read"), enctype="multipart/form-data", cls="auth-form",
         ),
         # First run offers restore once, here; a backup of a whole installation
         # (not one company) is recovered from its own page.
-        P(A(t("setup.recover_installation"), href="/setup/import-backup", cls="auth-link"),
+        P(A(t("setup.recover_installation"), href=IMPORT_BACKUP, cls="auth-link"),
           cls="auth-alt-action") if mode is BOOTSTRAP else "",
         back_link(mode.back),
         status_code=status_code,
@@ -319,7 +359,6 @@ async def _module_section(mode: WizardMode, preview: dict) -> list:
     them: import a missing module, or turn the installed ones on and restart."""
     modules = [m for m in preview.get("modules") or [] if m.get("status") != "ready"]
     statuses = {m.get("status") for m in modules}
-    code = setup_code_field() if await setup_code_required(mode) else ""
     out = [P(t("company_backup.modules_needed"), cls="flash flash--warning"),
            Table(Tbody(*[Tr(Td(_module_name(m)), Td(t(f"company_backup.module_status.{m.get('status')}")))
                          for m in modules]),
@@ -331,7 +370,6 @@ async def _module_section(mode: WizardMode, preview: dict) -> list:
             Div(Label(t("company_backup.module_file_label"), For="module", cls="form-label"),
                 Input(type="file", id="module", name="module", required=True, accept=".zip", cls="form-input"),
                 cls="form-group"),
-            code,
             Button(t("company_backup.import_module"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/import-module"), enctype="multipart/form-data", cls="auth-form"))
     elif _INCOMPATIBLE not in statuses:
@@ -346,7 +384,6 @@ async def _module_section(mode: WizardMode, preview: dict) -> list:
             *consent,
             *(_open_fields(preview) if opens else []),
             P(t("company_backup.enable_open_hint" if opens else "company_backup.prepare_hint"), cls="form-hint"),
-            code,
             Button(t("company_backup.enable_and_open" if opens else "company_backup.prepare_modules"),
                    type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/prepare"), cls="auth-form"))
@@ -397,7 +434,6 @@ async def _preview_page(request: Request, mode: WizardMode, preview: dict, *, va
             *_open_fields(preview, values),
             *(account_fields(values) if mode.bootstrap else []),
             *_start_company_fields(mode, values),
-            setup_code_field() if await setup_code_required(mode) else "",
             Button(t(_BUTTONS.get(action, _BUTTONS[_CREATE])), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/{target}"), cls="auth-form",
         )]
@@ -503,36 +539,30 @@ def _mode_key(mode: WizardMode) -> str | None:
     return None if mode.bootstrap else mode.key
 
 
-def _setup_code(form) -> str | None:
-    return str(form.get("setup_code", "")).strip() or None
-
-
 async def _read(request: Request, mode: WizardMode):
     if (denied := await _gate(request, mode)) is not None:
         return denied
     form = await request.form()
-    email, password = _sign_in(form)
     upload = form.get("file")
     link = str(form.get("handoff_link", "")).strip()
     has_file = bool(getattr(upload, "filename", ""))
     if has_file == bool(link):
-        return await _upload_page(request, mode, t("company_backup.choose_file_or_link"), email=email)
+        return await _upload_page(request, mode, t("company_backup.choose_file_or_link"))
 
-    token, setup_code = api_token(request, mode), _setup_code(form)
+    token = api_token(request, mode)
 
     async def stage(filename, content, handoff=None):
         if mode is START_COMPANY:
-            return await api.company_backup_start_read(email, password, filename, content,
+            return await api.company_backup_start_read(request.cookies[TICKET_COOKIE], filename, content,
                                                        **({"handoff": handoff} if handoff else {}))
-        return await api.company_backup_read(token, filename, content, setup_code=setup_code,
+        return await api.company_backup_read(token, filename, content, setup_code=setup_code(request),
                                              mode=_mode_key(mode), **({"handoff": handoff} if handoff else {}))
 
     if link:
         try:
             validated = parse_handoff_link(link)
         except ValueError:
-            return await _upload_page(request, mode, t("company_backup.handoff_unavailable"), email=email,
-                                      link=link)
+            return await _upload_page(request, mode, t("company_backup.handoff_unavailable"), link=link)
         unavailable = t("company_backup.handoff_unavailable")
 
         async def work(job: opening.Opening) -> dict:
@@ -549,19 +579,19 @@ async def _read(request: Request, mode: WizardMode):
                 raise opening.OpeningFailed(unavailable) from None
             except APIError as e:
                 raise opening.OpeningFailed(_file_error("", e)) from None
-            return {"summary": summary, "email": email}
+            return {"summary": summary}
 
         resp = RedirectResponse(f"{mode.base}/opening", status_code=303)
-        resp.set_cookie(OPENING_COOKIE, opening.start(mode.key, link, work, unavailable), max_age=opening.KEEP_SECONDS,
-                        path=mode.base, httponly=True, samesite="strict", secure=session_cookie_secure(request),
-                        domain=cookie_domain(request))
+        _set_cookie(resp, mode, request, OPENING_COOKIE, opening.start(mode.key, link, work, unavailable),
+                    opening.KEEP_SECONDS)
         return resp
     try:
         summary = await stage(upload.filename, upload.file)
     except APIError as e:
         return await _upload_page(request, mode, _file_error(upload.filename, e),
-                                  status_code=_status(e), email=email)
-    return _with_cookie(await _preview_page(request, mode, _preview_of(summary), values={"email": email}), mode,
+                                  status_code=_status(e))
+    return _with_cookie(await _preview_page(request, mode, _preview_of(summary),
+                                            values={"email": summary.get("email", "")}), mode,
                         request, summary["upload_token"])
 
 
@@ -665,7 +695,7 @@ async def _opened(request: Request, mode: WizardMode):
     else:
         result = job.summary
         resp = _with_cookie(await _preview_page(request, mode, _preview_of(result["summary"]),
-                                                values={"email": result["email"]}),
+                                                values={"email": result["summary"].get("email", "")}),
                             mode, request, result["summary"]["upload_token"])
     _clear_opening_cookie(resp, mode, request)
     return resp
@@ -818,7 +848,7 @@ async def _prepare(request: Request, mode: WizardMode):
     try:
         done = await api.company_backup_prepare(api_token(request, mode), upload_token,
                                                 [str(v) for v in form.getlist("consent")],
-                                                setup_code=_setup_code(form), mode=_mode_key(mode),
+                                                setup_code=setup_code(request), mode=_mode_key(mode),
                                                 open_with=open_with)
     except APIError as e:
         return await _again(request, mode, upload_token, values=open_with, error=_message(e), status_code=_status(e))
@@ -842,7 +872,7 @@ async def _import_module(request: Request, mode: WizardMode):
     try:
         preview = await api.company_backup_import_module(api_token(request, mode), upload_token, upload.filename,
                                                          upload.file, mode=_mode_key(mode),
-                                                         setup_code=_setup_code(form))
+                                                         setup_code=setup_code(request))
     except APIError as e:
         return await _again(request, mode, upload_token, error=_file_error(upload.filename, e),
                             status_code=_status(e))
@@ -907,7 +937,6 @@ async def _resolving_page(request: Request, mode: WizardMode, e: APIError, targe
             Input(type="hidden", name="company_name", value=str(form.get("company_name", ""))),
             *(account_fields(values) if mode.bootstrap else []),
             *_start_company_fields(mode, values),
-            setup_code_field() if await setup_code_required(mode) else "",
             Button(t("company_backup.check_again"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/{target}"), cls="auth-form",
         ),
@@ -957,6 +986,7 @@ async def _signed_in(request: Request, mode: WizardMode, done: dict):
     resp = await finish_sign_in(request, done["access_token"], done["refresh_token"], f"{mode.base}/done", 303)
     _set_outcome_cookie(resp, mode, request, done)
     _clear_upload_cookie(resp, mode, request)
+    resp.delete_cookie(TICKET_COOKIE, path=mode.base, domain=cookie_domain(request))
     return resp
 
 
@@ -977,7 +1007,9 @@ async def _reactivate(request: Request, mode: WizardMode):
 
 
 async def _restore(request: Request, mode: WizardMode):
-    if (denied := await _gate(request, mode)) is not None:
+    # A login with no company gives its password again here, which the restore checks, so
+    # a sign-in that ran out while the preview was open does not undo the upload.
+    if mode is not START_COMPANY and (denied := await _gate(request, mode)) is not None:
         return denied
     upload_token = request.cookies.get(UPLOAD_COOKIE)
     if not upload_token:
@@ -986,16 +1018,13 @@ async def _restore(request: Request, mode: WizardMode):
     values = {k: str(form.get(k, "")).strip() for k in ("name", "email", "company_name")}
     values["password"] = str(form.get("password", ""))
     values["confirm_password"] = str(form.get("confirm_password", ""))
-    setup_code = _setup_code(form)
     company_name = values["company_name"] or None
     try:
         if mode.bootstrap:
             if (problem := account_error(values)) is not None:
                 return await _again(request, mode, upload_token, values=values, error=problem)
-            if await setup_code_required(mode) and not setup_code:
-                return await _again(request, mode, upload_token, values=values, error=t("auth.setup_code_required"))
             done = await api.company_backup_bootstrap_restore(upload_token, values["name"], values["email"],
-                                                              values["password"], setup_code=setup_code,
+                                                              values["password"], setup_code=setup_code(request),
                                                               company_name=company_name)
         elif mode is START_COMPANY:
             done = await api.company_backup_start_restore(values["email"], values["password"], upload_token,
@@ -1501,6 +1530,9 @@ def company_backup_routes(app) -> None:
                                         ("post", "/opening/cancel", _opening_cancel), ("get", "/opened", _opened),
                                         ("post", "/restore", _restore), ("get", "/done", _done)):
             getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "company_backup"))
+        sender = bind(_gate, mode, "company_backup")
+        upload_sender(f"{mode.base}/read", setup_code_first(sender, mode.base) if mode is BOOTSTRAP else sender)
+    app.post(f"{START_COMPANY.base}/sign-in")(bind(_start_sign_in, START_COMPANY, "company_backup"))
     for mode in (SETTINGS, NEW_COMPANY, BOOTSTRAP):
         for method, suffix, handler in (("get", "/staged", _staged), ("post", "/staged", _open_staged),
                                         ("post", "/prepare", _prepare),

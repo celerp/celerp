@@ -369,7 +369,18 @@ class Router(httpx.AsyncBaseTransport):
             return hook(request)
         if path.startswith("/migrations"):
             return await self.fake.handle(request)
+        if (method, path) == ("GET", "/companies/me"):
+            return _json(200, _company_of(request))
         return await self._real.handle_async_request(request)
+
+
+def _company_of(request: httpx.Request) -> dict:
+    """The API's own company answer for the signed-in test token: its role is the token's."""
+    import base64
+    import json
+    payload = request.headers.get("Authorization", "").split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return {"id": claims["company_id"], "name": "Harbor Goods Ltd", "current_role": claims["role"], "settings": {}}
 
 
 @pytest.fixture
@@ -640,6 +651,13 @@ async def test_setup_restore_errors_rerender_form_with_back(ui, router, session)
     r = await ui.post("/setup/import-backup", files=upload(b"backup bytes"))
     assert r.status_code == 200
     assert t("auth.import_timed_out") in _page(r)
+    assert _back(_page(r), "/setup")
+
+    # The server cannot be reached: the form says so and offers the way back, never "imported".
+    router.overrides[("POST", "/backup/import-bootstrap")] = _raise(httpx.ConnectError)
+    r = await ui.post("/setup/import-backup", files=upload(b"backup bytes"))
+    assert r.status_code == 200 and "imported=1" not in r.headers.get("location", "")
+    assert t("auth.connection_error", exc="simulated") in _page(r)
     assert _back(_page(r), "/setup")
 
     assert await _users_companies(session) == (0, 0)

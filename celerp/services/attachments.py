@@ -38,15 +38,17 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, Literal, Protocol
+from typing import AsyncIterator, Literal, Protocol, TypeVar
 
 from fastapi import HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.ai.tools import _MULTIPART
 from celerp.config_store import fsync_dir
 from celerp.events.engine import emit_event
-from celerp.services.company_lock import hold_company
+from celerp.services.company_lock import end_before_waiting, hold_company
 from ui.i18n import t
 from celerp.accounting_roles import Refused
 
@@ -118,6 +120,8 @@ def stored_file_name(name: str, mime: str) -> str | None:
 
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MB
+# A bulk attachment archive: the most its upload may carry and its files may unpack to.
+MAX_BULK_ARCHIVE_BYTES = 2 * 1024 ** 3  # 2 GB
 
 
 def accepts_mime(mime: str) -> bool:
@@ -129,6 +133,58 @@ def check_file_size(size: int) -> None:
     """ValueError when a file of *size* bytes is over the attachment limit."""
     if size > MAX_FILE_BYTES:
         raise Refused("error.file_too_large", mb=MAX_FILE_BYTES // 1024 // 1024)
+
+
+@asynccontextmanager
+async def uploaded_form(request, session, field: str = "file", required: bool = True):
+    """The request's form, read only now, with an uploaded file in *field* (when *required*);
+    closed on exit.
+
+    A route the body cap lifts or raises (celerp.middleware.body_limit) takes the Request
+    instead of File/Form parameters and enters this after its caller checks, because
+    FastAPI reads a form parameter's whole body before any dependency runs; upload_body
+    documents its form and form_fields checks its text parts. The checks' reads through the
+    request *session* end before the body is read (end_before_waiting), so nothing is held
+    while the client sends; the route writes, and holds the company (storing), only after."""
+    from fastapi import HTTPException
+    from starlette.datastructures import UploadFile
+
+    await end_before_waiting(session, "an upload is read")
+    form = await request.form()
+    try:
+        if required and not isinstance(form.get(field), UploadFile):
+            raise HTTPException(status_code=422, detail=t("error.no_file"))
+        yield form
+    finally:
+        await form.close()
+
+
+def upload_body(fields: type[BaseModel] | None = None, field: str = "file", required: bool = True) -> dict:
+    """The OpenAPI request body (``openapi_extra``) of a route that reads its form with
+    uploaded_form: the file part *field* plus the text parts *fields* names, as FastAPI
+    documents a File/Form route, so API clients and the assistant still see the upload."""
+    schema = fields.model_json_schema() if fields is not None else {"type": "object"}
+    schema = {**schema, "properties": {field: {"type": "string", "format": "binary"}, **schema.get("properties", {})},
+              "required": [*([field] if required else []), *schema.get("required", [])]}
+    return {"requestBody": {"required": True, "content": {_MULTIPART: {"schema": schema}}}}
+
+
+_Fields = TypeVar("_Fields", bound=BaseModel)
+
+
+def form_fields(form, fields: type[_Fields]) -> _Fields:
+    """The text parts of an uploaded_form form checked as *fields*, an empty part taken as
+    absent like a FastAPI Form parameter; a part that fails answers 422 as FastAPI would."""
+    from fastapi.exceptions import RequestValidationError
+    from pydantic import ValidationError
+
+    values = {name: value for name, value in form.items()
+              if name in fields.model_fields and isinstance(value, str) and value}
+    try:
+        return fields.model_validate(values)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]) from None
 
 # Longest side of the JPEG list thumbnail derived from every image upload.
 _THUMB_MAX_SIDE = 160

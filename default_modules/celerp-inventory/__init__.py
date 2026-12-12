@@ -31,6 +31,9 @@ PLUGIN_MANIFEST = {
             {"prefix": "item.", "handler": "celerp_inventory.projections:apply_item_event", "permission": "view_inventory",
              "booked_fields": ["cost_base", "cost_landed", "cost_total", "cost_price", "landed_costs", "landed_contributions"]},
         ],
+        "on_modules_ready": [
+            {"handler": "celerp_inventory.weight_unit_repair:weight_unit_repair_hook"},
+        ],
         "search_provider": {
             "handler": "celerp_inventory.search:global_search",
             "result_key": "items",

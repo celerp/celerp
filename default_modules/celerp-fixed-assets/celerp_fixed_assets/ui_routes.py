@@ -52,6 +52,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.api_client import APIError
 from ui.components.operation_key import FIELD as OP_KEY_FIELD, operation_key_input
 from ui.components.shell import base_shell, page_header, page_title, toast_header
@@ -3409,6 +3410,7 @@ def setup_ui_routes(app) -> None:
                                cls="flash flash--warning"))
         return await _revalue_class_view(request, token, class_id, filled=filled, notices=tuple(notices))
 
+    attachment_sender("/fixed-assets/classes/{class_id}/revalue/report", "manage_fixed_assets")
     @app.post("/fixed-assets/classes/{class_id}/revalue/report")
     async def revalue_class_report(request: Request, class_id: str):
         """Keep the valuer's report on every asset in use in the class, and name it as the basis."""

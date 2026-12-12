@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
+from celerp.services.attachments import form_fields, upload_body, uploaded_form
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 
@@ -110,33 +112,42 @@ async def confirm(asset_id: str, company_id=Depends(get_current_company_id), use
     return shown(asset_id, await _state(session, company_id, asset_id), await _locations(session, company_id))
 
 
-@router.post("/mine/{asset_id}/problems", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/mine", "x-celerp-agent-any-role": OWN_CUSTODY}, summary="Report a problem with a fixed asset the user holds, with a photo if they have one.")
-async def report_problem(asset_id: str, text: str = Form(""), photo: UploadFile | None = None,
+# The text part of a problem report, beside its optional photo.
+class ProblemForm(BaseModel):
+    text: str = ""
+
+
+@router.post("/mine/{asset_id}/problems", openapi_extra={**upload_body(ProblemForm, "photo", required=False), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/mine", "x-celerp-agent-any-role": OWN_CUSTODY}, summary="Report a problem with a fixed asset the user holds, with a photo if they have one.")
+async def report_problem(asset_id: str, request: Request,
                          company_id=Depends(get_current_company_id), user=Depends(get_current_user),
                          session: AsyncSession = Depends(get_session)) -> dict:
     """The custodian reports a problem, with a photo if they have one; the asset's responsible
     person is told, or the whole company when no one is responsible."""
     from celerp.notifications.service import create_keyed
 
-    text = text.strip()
-    if not text:
-        raise setup.refuse("fixed_assets.err_describe_problem")
+    # Only the custodian sends a body: custody is checked before the form is read, and again
+    # under the asset's lock before anything is committed.
+    await held(session, company_id, user.id, asset_id)
+    async with uploaded_form(request, session, "photo", required=False) as form:
+        text, photo = form_fields(form, ProblemForm).text.strip(), form.get("photo")
+        if not text:
+            raise setup.refuse("fixed_assets.err_describe_problem")
 
-    async def record(state: dict, _meta: dict | None = None) -> None:
-        if not held_by(state, user.id):
-            raise HTTPException(status_code=404, detail=t("fixed_assets.err_no_such_asset_your_care"))
-        problem = {"id": str(uuid.uuid4()), "text": text, "user_id": str(user.id),
-                   "date": (await company_today(session, company_id)).isoformat()}
-        await _emit(session, company_id, user.id, asset_id, "fa_asset", "fa.asset.problem", {"problem": problem})
-        responsible = state.get("responsible_user_id")
-        await create_keyed(session, company_id, "fixed_assets", "fixed_assets.notice.problem",
-                           {"number": state["number"], "text": text},
-                           user_id=uuid.UUID(responsible) if responsible else None,
-                           action_url=f"/fixed-assets/assets/{asset_id}")
+        async def record(state: dict, _meta: dict | None = None) -> None:
+            if not held_by(state, user.id):
+                raise HTTPException(status_code=404, detail=t("fixed_assets.err_no_such_asset_your_care"))
+            problem = {"id": str(uuid.uuid4()), "text": text, "user_id": str(user.id),
+                       "date": (await company_today(session, company_id)).isoformat()}
+            await _emit(session, company_id, user.id, asset_id, "fa_asset", "fa.asset.problem", {"problem": problem})
+            responsible = state.get("responsible_user_id")
+            await create_keyed(session, company_id, "fixed_assets", "fixed_assets.notice.problem",
+                               {"number": state["number"], "text": text},
+                               user_id=uuid.UUID(responsible) if responsible else None,
+                               action_url=f"/fixed-assets/assets/{asset_id}")
 
-    if photo is not None and photo.filename:
-        await files.store_file(session, company_id, user.id, asset_id, photo, "photos", also=record)
-    else:
-        await record(await _locked_held(session, company_id, user.id, asset_id))
-        await session.commit()
+        if getattr(photo, "filename", None):
+            await files.store_file(session, company_id, user.id, asset_id, photo, "photos", also=record)
+        else:
+            await record(await _locked_held(session, company_id, user.id, asset_id))
+            await session.commit()
     return shown(asset_id, await _state(session, company_id, asset_id), await _locations(session, company_id))
