@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "เลือกรายการที่ตรงกัน หรือกด Enter เพื่อเพิ่ม \"{value}\"",
   "shell.mark_as_read": "ทำเครื่องหมายว่าอ่านแล้ว",
   "shell.no_notifications": "ไม่มีการแจ้งเตือน",
+  "shell.columns_not_saved": "Celerp บันทึกการจัดคอลัมน์ของคุณไม่สำเร็จ การเปลี่ยนแปลงจะแสดงเฉพาะในหน้านี้",
   "shell.up_to_date": "เป็นเวอร์ชันล่าสุด",
   "shell.js_downloading_version": "กำลังดาวน์โหลด v{version}...",
   "shell.js_downloading_update": "กำลังดาวน์โหลดอัปเดต...",

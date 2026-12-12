@@ -227,15 +227,24 @@ class ColumnPrefsPatch(BaseModel):
 # their widths. Column keys are the list's own field keys; a key the role may not see never
 # renders, whatever a layout says, because the list draws only the columns its schema offers.
 COLUMN_LAYOUTS = "column_layouts"
-_COLUMN_KEY = r"^[A-Za-z0-9_.:-]{1,80}$"
 _COLUMN_WIDTH = r"^\d{2,4}px$"
+
+
+def _printable_key(key: str) -> str:
+    # Any printable text, as free as a schema field's key (GEN-084): ขนาด and gold_% are keys.
+    if not key.isprintable():
+        raise ValueError("a column key holds only printable characters")
+    return key
+
+
+_ColumnKey = Annotated[str, Field(min_length=1, max_length=80), AfterValidator(_printable_key)]
 
 
 class ColumnLayoutPut(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    visible: dict[Annotated[str, Field(pattern=_COLUMN_KEY)], bool] = Field(default_factory=dict, max_length=300)
-    order: list[Annotated[str, Field(pattern=_COLUMN_KEY)]] = Field(default_factory=list, max_length=300)
-    widths: dict[Annotated[str, Field(pattern=_COLUMN_KEY)], Annotated[str, Field(pattern=_COLUMN_WIDTH)]] = Field(
+    visible: dict[_ColumnKey, bool] = Field(default_factory=dict, max_length=300)
+    order: list[_ColumnKey] = Field(default_factory=list, max_length=300)
+    widths: dict[_ColumnKey, Annotated[str, Field(pattern=_COLUMN_WIDTH)]] = Field(
         default_factory=dict, max_length=300)
     # A browser moving its own older copy to the server: kept only when the server has none.
     if_absent: bool = False

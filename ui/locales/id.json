@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "Pilih salah satu hasil yang cocok, atau tekan Enter untuk menambahkan \"{value}\".",
   "shell.mark_as_read": "Tandai sebagai sudah dibaca",
   "shell.no_notifications": "Tidak ada pemberitahuan",
+  "shell.columns_not_saved": "Celerp tidak dapat menyimpan tata letak kolom Anda. Perubahan hanya tampil di halaman ini.",
   "shell.up_to_date": "Sudah terbaru",
   "shell.js_downloading_version": "Sedang mengunduh v{version}...",
   "shell.js_downloading_update": "Sedang mengunduh pembaruan...",

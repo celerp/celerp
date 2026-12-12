@@ -1974,6 +1974,7 @@
   "shell.combo_pick_or_add": "Choisissez une correspondance ou appuyez sur Entrée pour ajouter « {value} ».",
   "shell.mark_as_read": "Marquer comme lu",
   "shell.no_notifications": "Aucune notification",
+  "shell.columns_not_saved": "Celerp n'a pas pu enregistrer la disposition des colonnes. La modification ne s'applique qu'à cette page.",
   "shell.up_to_date": "À jour",
   "shell.js_downloading_version": "Téléchargement de v{version}...",
   "shell.js_downloading_update": "Téléchargement de la mise à jour...",

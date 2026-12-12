@@ -2298,6 +2298,7 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "networkError": t("shell.network_error", lang),
         "markAsRead": t("shell.mark_as_read", lang),
         "noNotifications": t("shell.no_notifications", lang),
+        "columnsNotSaved": t("shell.columns_not_saved", lang),
         "upToDate": t("shell.up_to_date", lang),
         "downloadingVersion": t("shell.js_downloading_version", lang),
         "downloadingUpdate": t("shell.js_downloading_update", lang),

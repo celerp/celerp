@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "اختر أحد الخيارات المطابقة، أو اضغط Enter لإضافة \"{value}\".",
   "shell.mark_as_read": "وضع علامة \"مقروء\"",
   "shell.no_notifications": "لا توجد إشعارات",
+  "shell.columns_not_saved": "تعذّر على Celerp حفظ تخطيط الأعمدة. يظهر التغيير في هذه الصفحة فقط.",
   "shell.up_to_date": "محدث",
   "shell.js_downloading_version": "جاري تنزيل v{version}...",
   "shell.js_downloading_update": "جاري تنزيل التحديث...",

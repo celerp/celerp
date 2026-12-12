@@ -99,3 +99,35 @@ async def test_the_company_profile_carries_no_user_layouts(client, session):
     me = await client.get("/companies/me", headers=other)
     assert me.status_code == 200, me.text
     assert "column_layouts" not in (me.json()["settings"] or {})
+
+
+# GEN-084: a column key is whatever the list's schema calls the field: category attribute keys
+# are free text, so a Thai key or one with % must save like any other. Only printable text of
+# 1 to 80 characters is a key; an empty key, a longer one or one with a control character is not.
+_KEPT_KEYS = ["ขนาด", "gold_%-fine", "k" * 80]
+_REFUSED_KEYS = ["k" * 81, "", "bad\x00key", "line\nbreak", "tab\tkey", "del\x7fkey", "para sep"]
+
+
+def _layout_naming(key: str, field: str) -> dict:
+    return {field: {"visible": {key: False}, "order": [key], "widths": {key: "120px"}}[field]}
+
+
+@pytest.mark.parametrize("key", _KEPT_KEYS, ids=["thai", "percent-and-hyphen", "80-chars"])
+async def test_a_layout_keeps_any_printable_column_key_up_to_80_characters(client, key):
+    h = await _admin(client)
+    r = await client.put("/companies/me/column-layouts/inventory", headers=h, json={
+        "visible": {key: False}, "order": [key, "name"], "widths": {key: "120px"}})
+    assert r.status_code == 200, r.text
+    kept = (await client.get("/companies/me/column-layouts/inventory", headers=h)).json()["layout"]
+    assert kept["visible"] == {key: False} and kept["order"] == [key, "name"]
+    assert kept["widths"] == {key: "120px"}
+
+
+@pytest.mark.parametrize("field", ["visible", "order", "widths"])
+@pytest.mark.parametrize("key", _REFUSED_KEYS,
+                         ids=["81-chars", "empty", "nul", "newline", "tab", "del", "line-separator"])
+async def test_a_layout_refuses_an_empty_overlong_or_control_character_key(client, key, field):
+    h = await _admin(client)
+    r = await client.put("/companies/me/column-layouts/inventory", headers=h, json=_layout_naming(key, field))
+    assert r.status_code == 422, r.text
+    assert (await client.get("/companies/me/column-layouts/inventory", headers=h)).json() == {"layout": None}

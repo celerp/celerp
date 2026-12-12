@@ -2222,6 +2222,7 @@
   "shell.combo_pick_or_add": "Pick one of the matches, or press Enter to add \"{value}\".",
   "shell.mark_as_read": "Mark as read",
   "shell.no_notifications": "No notifications",
+  "shell.columns_not_saved": "Celerp could not save your column layout, so the change shows on this page only.",
   "shell.up_to_date": "Up to date",
   "shell.js_downloading_version": "Downloading v{version}...",
   "shell.js_downloading_update": "Downloading update...",

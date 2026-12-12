@@ -2144,6 +2144,7 @@
   "shell.combo_pick_or_add": "ከተመሳሳይ ውጤቶች አንዱን ይምረጡ ወይም \"{value}\" ለመጨመር Enter ይጫኑ።",
   "shell.mark_as_read": "እንደተነበበ ምልክት ያድርጉ",
   "shell.no_notifications": "ምንም ማሳወቂያዎች የሉም",
+  "shell.columns_not_saved": "Celerp የአምድ አቀማመጥዎን ማስቀመጥ አልቻለም። ለውጡ በዚህ ገጽ ላይ ብቻ ይታያል።",
   "shell.up_to_date": "የዘመነ",
   "shell.js_downloading_version": "v{version} በማውረድ ላይ...",
   "shell.js_downloading_update": "ዝማኔ በማውረድ ላይ...",

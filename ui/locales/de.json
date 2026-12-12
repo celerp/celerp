@@ -1974,6 +1974,7 @@
   "shell.combo_pick_or_add": "Wählen Sie einen Treffer aus, oder drücken Sie die Eingabetaste, um „{value}“ hinzuzufügen.",
   "shell.mark_as_read": "Als gelesen markieren",
   "shell.no_notifications": "Keine Benachrichtigungen",
+  "shell.columns_not_saved": "Celerp konnte Ihr Spaltenlayout nicht speichern. Die Änderung gilt nur auf dieser Seite.",
   "shell.up_to_date": "Auf dem neuesten Stand",
   "shell.js_downloading_version": "v{version} wird heruntergeladen...",
   "shell.js_downloading_update": "Update wird heruntergeladen...",

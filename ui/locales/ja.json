@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "候補から選ぶか、Enterキーを押して「{value}」を追加してください。",
   "shell.mark_as_read": "既読にする",
   "shell.no_notifications": "通知なし",
+  "shell.columns_not_saved": "Celerp は列のレイアウトを保存できませんでした。変更はこのページにのみ表示されます。",
   "shell.up_to_date": "最新の状態",
   "shell.js_downloading_version": "v{version} をダウンロード中...",
   "shell.js_downloading_update": "更新をダウンロード中...",

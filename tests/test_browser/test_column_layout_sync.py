@@ -12,6 +12,8 @@ import json
 import pytest
 from playwright.sync_api import expect
 
+from ui.i18n import t
+
 pytestmark = pytest.mark.browser
 
 _LAYOUT_SAVE = "**/list-columns/**"
@@ -148,3 +150,50 @@ def test_a_saved_layout_survives_a_reload_from_the_server_copy(page, ui_server, 
     page.wait_for_selector("#data-table thead th[data-key='phone']", state="attached", timeout=15000)
     expect(page.locator("#data-table thead th[data-key='phone']")).to_be_hidden()
     expect(page.locator("#data-table thead th[data-key='email']")).to_be_visible()
+
+
+# GEN-084: a category's own attribute keys are free text. A Thai key and one with % must save to
+# the server like any other, and a save the server refuses is shown, never dropped silently.
+_THAI, _PCT = "ขนาด", "gold_%"
+
+
+@pytest.fixture()
+def gold(fresh_company, real_column_layouts):
+    r = fresh_company.patch("/companies/me/category-schema/Gold", json={"fields": [
+        {"key": _THAI, "label": "Size TH", "type": "text"},
+        {"key": _PCT, "label": "Gold pct", "type": "number"}]})
+    assert r.status_code == 200, r.text
+    r = fresh_company.post("/items", json={"sku": "GOLD-1", "name": "Gold ring", "quantity": 1,
+                                           "sell_by": "piece", "category": "Gold"})
+    assert r.status_code in (200, 201), r.text
+    return fresh_company
+
+
+def test_a_layout_naming_unicode_column_keys_saves_on_the_server(page, ui_server, gold):
+    url = f"{ui_server}/inventory?category=Gold"
+    _open(page, url, _THAI)
+    page.locator("#col-mgr-btn").click()
+    for key in (_THAI, _PCT):
+        with page.expect_response(lambda r: "/list-columns/" in r.url and r.request.method == "POST") as answer:
+            page.locator(f"#col-mgr-menu input[value='{key}']").click()
+        assert answer.value.status == 200
+    page.locator("#col-mgr-btn").click()
+    saved = gold.get("/companies/me/column-layouts/inventory").json()["layout"]
+    assert saved["visible"][_THAI] is False and saved["visible"][_PCT] is False
+    expect(page.locator(".toast--error")).to_have_count(0)
+
+    page.evaluate("localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(f"#data-table thead th[data-key='{_THAI}']", state="attached", timeout=15000)
+    for key in (_THAI, _PCT):
+        expect(page.locator(f"#data-table thead th[data-key='{key}']")).to_be_hidden()
+    expect(page.locator("#data-table thead th[data-key='name']")).to_be_visible()
+
+
+def test_a_refused_layout_save_shows_an_error(page, ui_server, gold):
+    _open(page, f"{ui_server}/inventory?category=Gold", _THAI)
+    page.route(_LAYOUT_SAVE, lambda route: route.fulfill(status=422, json={"error": "not_saved"}))
+    page.locator("#col-mgr-btn").click()
+    page.locator(f"#col-mgr-menu input[value='{_THAI}']").click()
+    expect(page.locator(".toast--error")).to_contain_text(t("shell.columns_not_saved", "en"))
+    page.unroute(_LAYOUT_SAVE)

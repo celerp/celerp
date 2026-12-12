@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "Selecione uma das opções correspondentes ou pressione Enter para adicionar \"{value}\".",
   "shell.mark_as_read": "Marcar como lido",
   "shell.no_notifications": "Sem notificações",
+  "shell.columns_not_saved": "O Celerp não conseguiu salvar o layout das colunas. A alteração aparece só nesta página.",
   "shell.up_to_date": "Atualizado",
   "shell.js_downloading_version": "Baixando v{version}...",
   "shell.js_downloading_update": "Baixando atualização...",

@@ -275,23 +275,27 @@
     }
     function get(view) { return current[view] || init(view, null, false); }
     // On change: the page shows it at once, the server takes it, then the cache. Saves of one view
-    // go one after another, so the last change is the one kept.
+    // go one after another, so the last change is the one kept. A save the server refuses says so
+    // (GEN-084); the promise answers whether it was kept.
     function save(view, change) {
       var next = Object.assign(copy(get(view)), change || {});
       current[view] = copy(next);
       pending[view] = (pending[view] || 0) + 1;
       queue[view] = (queue[view] || Promise.resolve()).then(function () {
         return send(view, copy(next));
-      }).catch(function () {}).then(function () { pending[view] -= 1; });
+      }).then(function () { return true; }, function () {
+        if (window.celerpToast) celerpToast((window.__shellI18n || {}).columnsNotSaved, 'error');
+        return false;
+      }).then(function (kept) { pending[view] -= 1; return kept; });
       return queue[view];
     }
     function reset(view) { return save(view, {visible: {}, order: [], widths: {}}); }
     return {init: init, get: get, save: save, reset: reset};
   })();
 
-  // Put a list's columns back to the defaults, for this user on every device, then reload.
+  // Put a list's columns back to the defaults, for this user on every device, then reload once kept.
   function celerpResetColumns(view) {
-    CelerpColumns.reset(view).then(function () { location.reload(); });
+    CelerpColumns.reset(view).then(function (kept) { if (kept) location.reload(); });
   }
 
   // An inline panel's Cancel, or Escape on it (given ev), removes the element it sits in.

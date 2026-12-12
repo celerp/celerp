@@ -1974,6 +1974,7 @@
   "shell.combo_pick_or_add": "Seleziona uno dei risultati corrispondenti oppure premi Invio per aggiungere \"{value}\".",
   "shell.mark_as_read": "Contrassegna come letto",
   "shell.no_notifications": "Nessuna notifica",
+  "shell.columns_not_saved": "Celerp non è riuscito a salvare il layout delle colonne. La modifica vale solo per questa pagina.",
   "shell.up_to_date": "Aggiornato",
   "shell.js_downloading_version": "Download di v{version}...",
   "shell.js_downloading_update": "Download dell’aggiornamento...",

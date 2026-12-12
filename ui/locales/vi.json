@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "Chọn một mục phù hợp hoặc nhấn Enter để thêm \"{value}\".",
   "shell.mark_as_read": "Đánh dấu là đã đọc",
   "shell.no_notifications": "Không có thông báo",
+  "shell.columns_not_saved": "Celerp không lưu được bố cục cột của bạn. Thay đổi chỉ hiển thị trên trang này.",
   "shell.up_to_date": "Đã cập nhật",
   "shell.js_downloading_version": "Đang tải xuống v{version}...",
   "shell.js_downloading_update": "Đang tải xuống bản cập nhật...",

@@ -1973,6 +1973,7 @@
   "shell.combo_pick_or_add": "Seleccione una de las coincidencias o pulse Intro para añadir \"{value}\".",
   "shell.mark_as_read": "Marcar como leído",
   "shell.no_notifications": "Sin notificaciones",
+  "shell.columns_not_saved": "Celerp no pudo guardar el diseño de columnas. El cambio solo se ve en esta página.",
   "shell.up_to_date": "Actualizado",
   "shell.js_downloading_version": "Descargando v{version}...",
   "shell.js_downloading_update": "Descargando actualización...",
