@@ -3045,18 +3045,22 @@ def _source_weight(row: dict, unit_canonical: dict[str, str]) -> tuple[float | N
     return weight, unit
 
 
-def _derive_import_qty(row: dict, sell_by: str, unit_map: dict[str, dict]) -> float | None:
+def _derive_import_qty(row: dict, sell_by: str, unit_map: dict[str, dict], unit_canonical: dict[str, str]) -> float | None:
     """The stock quantity an import row gives in ``sell_by``, the unit the item is left
     selling by, or None when the row carries no amount in that unit, so the item keeps the
     quantity it has. An explicit ``quantity`` or ``qty`` column is trusted unconditionally;
-    else a piece count for a pieces unit. Sold by weight, the row's weight reaches
-    resolve_item_amounts, which takes it as the quantity or refuses a weight in another unit.
+    else a piece count for a pieces unit, or for a weight unit the row's weight in that unit
+    (under any alias). A weight in another unit is no amount in ``sell_by``: it reaches
+    resolve_item_amounts, which refuses it unless it is the weight the lot keeps.
     """
     explicit = to_float(row.get("quantity"), tolerant=True) if "quantity" in row else to_float(row.get("qty"), tolerant=True)
     if explicit is not None:
         return explicit
     if is_pieces_unit(sell_by, unit_map):
         return to_float(row.get("pieces"), tolerant=True)
+    if is_weight_unit(sell_by, unit_map):
+        weight, unit = _source_weight(row, unit_canonical)
+        return weight if unit == sell_by else None
     return None
 
 
@@ -3523,7 +3527,7 @@ async def build_import_records(
         # The row's amount is read in the unit the item is left selling by. An upsert row
         # with no amount in that unit (a piece count for a lot sold by weight) keeps the
         # stored quantity, as an item edit does; a new item without one starts at zero.
-        qty = _derive_import_qty(row, sell_by, unit_map)
+        qty = _derive_import_qty(row, sell_by, unit_map, unit_canonical)
         by_weight = is_weight_unit(sell_by, unit_map)
         # A new item has no weight unit of its own to read a weight with no unit in.
         row_weight, row_weight_unit = _source_weight(row, unit_canonical)

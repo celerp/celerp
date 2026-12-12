@@ -1203,12 +1203,14 @@ class TestUnitAndPriceInvariant:
 
     # INV-UNIT-01 -----------------------------------------------------------
 
-    # A weight is read as the quantity by resolve_item_amounts, never here: sold by weight,
-    # the row's weight reaches it (test_carat_weight_is_not_imported_as_grams, the
-    # sell-unit-switch proof's CSV doors).
+    # Sold by weight, a weight in the sell unit is the quantity; one in another unit is no
+    # amount in it, never converted (resolve_item_amounts refuses it unless the lot keeps it).
     @pytest.mark.parametrize("row,sell_by,expected", [
         ({"quantity": "3", "weight": "1.5", "weight_unit": "carat"}, "gram", 3.0),
-        ({"weight": "1.5", "weight_unit": "carat"}, "carat", None),
+        ({"weight": "1.5", "weight_unit": "carat"}, "carat", 1.5),
+        ({"weight_ct": "1.5"}, "carat", 1.5),
+        ({"weight": "1.5", "weight_unit": "carat"}, "gram", None),
+        ({"weight": "1.5"}, "carat", None),
         ({"weight_ct": "1.5"}, "gram", None),
         ({"pieces": "4", "weight": "1.5"}, "piece", 4.0),
         ({}, "carat", None),
@@ -1217,8 +1219,8 @@ class TestUnitAndPriceInvariant:
     ])
     def test_quantity_derivation_table(self, row, sell_by, expected):
         from celerp.services.units import DEFAULT_UNITS, build_unit_map
-        from celerp_inventory.services import _derive_import_qty
-        assert _derive_import_qty(row, sell_by, build_unit_map(DEFAULT_UNITS)) == expected
+        from celerp_inventory.services import _derive_import_qty, import_unit_lookup
+        assert _derive_import_qty(row, sell_by, build_unit_map(DEFAULT_UNITS), import_unit_lookup(DEFAULT_UNITS)) == expected
 
     @pytest.mark.asyncio
     async def test_committed_quantity_and_units_mean_what_the_source_meant(self, client, session, perm):

@@ -570,19 +570,13 @@ async def _upsert(session, auth, row: dict):
 async def test_an_import_upsert_with_no_amount_in_the_sell_unit_keeps_the_stock(client, session, auth):
     # A CSV row that updates only the piece count of a lot sold by carat carries no amount in
     # carats: the lot keeps its 10 ct, as an item edit of the piece count does. A row that does
-    # gives a weight in carats other than the quantity is refused whole, one giving the quantity moves
-    # it, and a piece item given only a weight keeps its count.
+    # give the weight in carats moves it, and a piece item given only a weight keeps its count.
     lot = await _carat_lot_of_three_stones(client, auth)
     sku = (await _state(session, auth, lot))["sku"]
     await _upsert(session, auth, {"sku": sku, "name": "Rubies", "pieces": "4"})
     s = await _state(session, auth, lot)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (10, "carat", 10, "carat", 4), s
-    from celerp_inventory.services import ImportRejected
-    with pytest.raises(ImportRejected):
-        await _upsert(session, auth, {"sku": sku, "name": "Rubies", "weight": "8", "weight_unit": "carat"})
-    session.expire_all()
-    assert _amounts(await _state(session, auth, lot)) == (10, "carat", 10, "carat")
-    await _upsert(session, auth, {"sku": sku, "name": "Rubies", "quantity": "8", "weight": "8", "weight_unit": "carat"})
+    await _upsert(session, auth, {"sku": sku, "name": "Rubies", "weight": "8", "weight_unit": "carat"})
     s = await _state(session, auth, lot)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (8, "carat", 8, "carat", 4), s
 
