@@ -157,7 +157,10 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, cu
     document, and what it credits off the due. A note carrying no cash-basis tax takes none, so
     crediting an untaxed line moves no tax, and one on a single rate takes that rate's. Goods sent
     back to the supplier already took their own tax off ``issued`` (their return's entry is the
-    document's), so what their return took off what it owes (``returned_credit``) comes off the due."""
+    document's), so what their return took off what it owes (``returned_credit``) comes off the due.
+    The notes are Documents' own: refused (ModuleOff) while the company cannot use that module."""
+    from celerp.modules.boundary import company_settings, require_on
+    require_on(await company_settings(company_id, session), "celerp-docs")
     from celerp_docs.routes import credit_applications
     left = {fund: dict(cells) for fund, cells in issued.items()}
     due = money_net(amount_due(state), state.get("returned_credit") or 0)
