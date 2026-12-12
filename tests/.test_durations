@@ -37218,5 +37218,11 @@
     "tests/test_weight_unit_follows_sell_by.py::test_unit_and_quantity_together_keep_both_requested_values": 0.12384206824935973,
     "tests/test_browser/test_invoice_layout_doc_types.py::test_doc_lines_quantity_shows_its_unit_in_full[chromium]": 6.465024125063792,
     "tests/test_browser/test_invoice_layout_doc_types.py::test_doc_lines_unit_reads_in_full_on_a_phone[chromium]": 0.7388007522094995,
-    "tests/test_browser/test_purchase_orders_batch07.py::test_status_card_counts_line_up_when_a_label_wraps[chromium]": 0.7898406533058733
+    "tests/test_browser/test_purchase_orders_batch07.py::test_status_card_counts_line_up_when_a_label_wraps[chromium]": 0.7898406533058733,
+    "tests/test_import_hint_targets.py::test_a_failed_upload_keeps_the_import_page_header[/docs]": 0.39653161773458123,
+    "tests/test_import_hint_targets.py::test_a_failed_upload_keeps_the_import_page_header[/lists]": 0.11760138906538486,
+    "tests/test_import_hint_targets.py::test_a_failed_upload_keeps_the_import_page_header[/subscriptions]": 0.13134563784115016,
+    "tests/test_weight_unit_follows_sell_by.py::test_a_batch_import_unit_switch_keeps_the_stock_and_the_piece_count": 0.24725748435594141,
+    "tests/test_weight_unit_follows_sell_by.py::test_a_piece_item_created_with_a_weight_and_no_quantity_holds_nothing": 0.05771290697157383,
+    "tests/test_weight_unit_follows_sell_by.py::test_an_item_edit_unit_switch_with_a_quantity_keeps_the_piece_count": 0.1304020513780415
 }
