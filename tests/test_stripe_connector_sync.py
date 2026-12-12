@@ -1327,7 +1327,7 @@ async def test_unlinked_payments_follow_the_relay_cursor_past_empty_pages(stripe
     assert {"pi_late0", "pi_late1"} <= {a["object_id"] for a in co.relay.adopted}
     cursors = [r.url.params.get("cursor") for r in co.relay.requests
                if r.url.path.endswith("/unlinked_payments")]
-    assert cursors == [None, "ev:1", "ev:2", "ev:3"]
+    assert cursors == [None, "charge:1", "charge:2", "charge:3"]
 
 
 async def test_unlinked_payment_recorded_only_when_it_settled_since_import_from(stripe_company):
@@ -1354,38 +1354,31 @@ async def test_unlinked_payment_recorded_only_when_it_settled_since_import_from(
 async def test_a_payment_stripe_settles_after_a_sync_is_recorded_once_with_its_settlement_date(
         stripe_company):
     """Stripe reports a payment succeeded before its balance transaction exists (an
-    asynchronous capture). The first sync finds it pending: nothing recorded, listed as
-    pending, and the next sync's listing is held back to when it was made, whatever the
-    watermark passed meanwhile. Once Stripe settles it, it is recorded once, dated when Stripe
-    settled it, and the listing starts from the watermark again."""
+    asynchronous capture). A sync that runs in between is told of no payment: nothing is
+    recorded and nothing listed. Once Stripe settles it the relay lists it from its
+    settlement, so the next sync, reading from its watermark, records it once, dated when
+    Stripe settled it; the listing never starts before the watermark."""
     co = stripe_company
     await turned_on(co)
-    made, settled = epoch("2026-03-10T10:00:00"), epoch("2026-03-10T11:00:00")
-    pay = {"id": "pi_async", "object": "payment_intent", "amount_received": 2500,
-           "currency": "usd", "created": made}
-    co.relay.unlinked = [{**pay, "pending": True}]
+    made = epoch("2026-03-10T10:00:00")  # reported succeeded long before the first sync
+    co.relay.unlinked = []
     first = await sync(co)
-    assert first.ok and co.relay.adopted == [], co.relay.adopted
-    (entry,) = first.attention
-    assert entry["id"] == "pi_async" and entry["settled"] is None and entry["created"] == made
-    assert entry["reason"]["message_key"] == "connectors.stripe_settlement_pending"
-
-    still = await sync(co)  # the watermark is past when it was made; still pending
-    assert still.ok and [a["id"] for a in still.attention] == ["pi_async"]
-    co.relay.unlinked = [{**pay, "settled": settled}]
-    co.relay.add({**pay, "settled": settled})
+    assert first.ok and co.relay.adopted == [] and first.attention == [], first.attention
+    settled = int(datetime.now(timezone.utc).timestamp())  # Stripe settles it after that sync
+    pay = {"id": "pi_async", "object": "payment_intent", "amount_received": 2500,
+           "currency": "usd", "created": made, "settled": settled}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
     recorded = await sync(co)
     assert recorded.ok and recorded.attention == [], recorded.attention
     assert [a["object_id"] for a in co.relay.adopted] == ["pi_async"]
     (delivered,) = [d for d in co.relay.pending if d["reference"] == "pi_async"]
     assert delivered["paid_at"] == datetime.fromtimestamp(settled, timezone.utc).isoformat()
-    starts = [int(r.url.params["created[gte]"]) for r in co.relay.requests
-              if r.url.path.endswith("/unlinked_payments")]
-    assert starts[1] == made and starts[2] == made  # held while it was pending
+    co.relay.unlinked = []  # the relay leaves out a payment it has recorded
     assert (await sync(co)).ok
     starts = [int(r.url.params["created[gte]"]) for r in co.relay.requests
               if r.url.path.endswith("/unlinked_payments")]
-    assert starts[3] > made  # back to the watermark
+    assert len(starts) == 3 and all(start > made for start in starts[1:])  # the watermark, never held back
     assert [a["object_id"] for a in co.relay.adopted] == ["pi_async"]  # never twice
 
 

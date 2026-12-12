@@ -214,15 +214,14 @@ class StripeRelay:
             # The relay's listing: pages named by its own cursor, a page possibly empty
             # while more follow; one page unless the test sets unlinked_pages.
             pages = self.unlinked_pages or [self.unlinked]
-            n = int(request.url.params.get("cursor", "ev:0").split(":")[1] or 0)
+            n = int(request.url.params.get("cursor", "charge:0").split(":")[1] or 0)
             # Each names when it settled (a card payment as it is made), and the listing
-            # keeps those settled since; one Stripe has not settled yet (``pending``) is
-            # named with no settlement when it was made since.
-            data = [{"settled": None if p.get("pending") else p["created"], **p} for p in pages[n]]
-            data = [p for p in data if (p["created"] if p.get("pending") else p["settled"]) >= since]
+            # keeps those settled since, whenever they were made.
+            data = [{"settled": p["created"], **p} for p in pages[n]]
+            data = [p for p in data if p["settled"] >= since]
             more = n + 1 < len(pages)
             return httpx.Response(200, json={"object": "list", "data": data, "has_more": more,
-                                             "next_cursor": f"ev:{n + 1}" if more else None})
+                                             "next_cursor": f"charge:{n + 1}" if more else None})
         elif resource == "balance_transactions":
             # Stripe lists balance movements newest first.
             data = sorted((t for t in self.balance_transactions if t["created"] >= since),
