@@ -52,6 +52,7 @@ from celerp.services.attachments import (
     upload_body,
     uploaded_form,
 )
+from celerp.services.backup_import import _STAGED_FILES
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_projections
 from celerp.services.cost_visibility import restricted_field_keys
@@ -350,7 +351,7 @@ async def _attach_archive(file, override_hero: bool, company_id, user, session: 
                     # (no existing hero OR override_hero) + must be image MIME
                     is_image = guessed_mime.startswith("image/")
                     existing_hero = any(
-                        f.get("is_hero") for f in (row.state.get("files") or [])
+                        f.get("is_hero") for f in (row.state.get(_STAGED_FILES) or [])
                     )
                     is_hero = (
                         is_hero_candidate

@@ -45,6 +45,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.ai.tools import _MULTIPART
 from celerp.config_store import fsync_dir
 from celerp.events.engine import emit_event
 from celerp.services.company_lock import end_before_waiting, hold_company
@@ -165,7 +166,7 @@ def upload_body(fields: type[BaseModel] | None = None, field: str = "file", requ
     schema = fields.model_json_schema() if fields is not None else {"type": "object"}
     schema = {**schema, "properties": {field: {"type": "string", "format": "binary"}, **schema.get("properties", {})},
               "required": [*([field] if required else []), *schema.get("required", [])]}
-    return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
+    return {"requestBody": {"required": True, "content": {_MULTIPART: {"schema": schema}}}}
 
 
 _Fields = TypeVar("_Fields", bound=BaseModel)

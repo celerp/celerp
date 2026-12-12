@@ -141,12 +141,8 @@ def attachment_sender(path: str, permission: str | None = None,
     async def check(request: Request) -> Response | None:
         from ui.components.files import files_session_expired
         from ui.routes.settings import _check_permission
-        token = get_token(request)
-        if not token:
-            return files_session_expired()
-        refused = await _check_permission(request, permission)
-        if refused is not None and refused.headers.get("location") == "/login":
-            return files_session_expired()  # an expired session: the files section's own sign-in notice
+        # An expired session gets the files section's own sign-in notice.
+        refused = await _check_permission(request, permission, signed_out=files_session_expired)
         if refused is None and record is not None:
             return await record(request, pattern.match(request.url.path).groupdict())
         return refused

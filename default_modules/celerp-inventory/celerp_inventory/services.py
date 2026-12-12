@@ -1609,7 +1609,7 @@ async def upsert_external_product(
         )
         fingerprints = dict(previous_link.get(LINK_KEY) or {})
         apply: dict = {}
-        conflict: dict = {}
+        conflict: list[tuple[str, object, object]] = []  # (field, Celerp's value, the store's)
         if identity_only:
             pass
         elif selected_by_identity:
@@ -1621,7 +1621,7 @@ async def upsert_external_product(
                     continue
                 mine = state.get(key)
                 if last is not None and fingerprint(mine) not in (last, agreed[key]):
-                    conflict[key] = {"celerp": mine, "remote": remote}
+                    conflict.append((key, mine, remote))
                     continue
                 apply[key] = remote
                 fingerprints[key] = agreed[key]
@@ -1666,11 +1666,12 @@ async def upsert_external_product(
                     fingerprints.get("sell_by") == fingerprint(sell_by) or sell_unit_needs_quantity(
                         {}, state, {"sell_by": sell_by}, build_unit_map(await get_company_units(session, cid)))):
                 if fingerprints.get("sell_by") != fingerprint(sell_by):
-                    conflict["sell_by"] = {"celerp": state.get("sell_by"), "remote": sell_by}
+                    conflict.append(("sell_by", state.get("sell_by"), sell_by))
                 store_unit = {}
             desired.update(store_unit)
         if conflict and record is not None:
-            record.conflicts.append({"entity_id": entity_id, "fields": conflict})
+            record.conflicts.append({"entity_id": entity_id, "fields": {
+                key: {"celerp": mine, "remote": remote} for key, mine, remote in conflict}})
 
         fields_changed = {
             key: {"old": state.get(key), "new": value}

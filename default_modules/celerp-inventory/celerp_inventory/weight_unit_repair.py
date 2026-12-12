@@ -36,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import emit_event
+from celerp.services.company_settings import SYSTEM
 from celerp.services.goods_cost import lot_label
 
 log = logging.getLogger(__name__)
@@ -143,7 +144,7 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
                 await emit_event(
                     session, company_id=company.id, entity_id=entity_id, entity_type="item",
                     event_type="item.updated", data={"fields_changed": changed},
-                    actor_id=None, location_id=None, source="system",
+                    actor_id=None, location_id=None, source=SYSTEM,
                     idempotency_key=f"weight-unit-repair:{entity_id}:{row.version}",
                 )
         except HTTPException as exc:
@@ -177,7 +178,7 @@ async def _notify(session: AsyncSession, company_id, corrected: int, skipped: li
     parts = ([part("corrected", corrected)] if corrected else []) + \
             ([part("skipped", len(skipped), items=", ".join(skipped))] if skipped else []) + \
             ([part("check", len(check), items=", ".join(check))] if check else [])
-    await notify_once(session, company_id, "system", t(f"{_NOTICE}.title", "en"),
+    await notify_once(session, company_id, SYSTEM, t(f"{_NOTICE}.title", "en"),
                       " ".join(p["message"] for p in parts), action_url="/inventory",
                       i18n={"title": f"{_NOTICE}.title", "body": f"{_NOTICE}.body", "params": {"parts": parts}})
 

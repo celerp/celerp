@@ -240,13 +240,14 @@ def setup_routes(app):
     async def _installed_refusal(request: Request):
         """Recovering an installation is open only before anyone is set up, to the holder of
         the setup code when the install has one: no user exists to ask."""
+        from ui.routes.help import _LOGIN
         from ui.routes.migrations import setup_code_step
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
         if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
+            return RedirectResponse(_LOGIN, status_code=302)
         return await setup_code_step(request, IMPORT_BACKUP)
 
     from ui.routes.migrations import setup_code_first

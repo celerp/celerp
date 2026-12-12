@@ -162,10 +162,11 @@ async def _notify(session: AsyncSession, company_id, count: int) -> None:
     """Tell the company once how many of its documents the move took out of Documents, and
     link to Shared Documents, where they are now (same notice primitive as customs_freeze)."""
     from celerp.notifications.service import notify_once
+    from celerp.services.company_settings import SYSTEM
     from ui.i18n import t
 
     body = f"{_NOTICE}.body_{'one' if count == 1 else 'many'}"
-    await notify_once(session, company_id, "system", t(f"{_NOTICE}.title", "en"), t(body, "en", count=count),
+    await notify_once(session, company_id, SYSTEM, t(f"{_NOTICE}.title", "en"), t(body, "en", count=count),
                       action_url="/docs/received",
                       i18n={"title": f"{_NOTICE}.title", "body": body, "params": {"count": count}})
 

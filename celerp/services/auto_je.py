@@ -61,6 +61,7 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
+from celerp.services.peer_accounts import ACCOUNT
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
@@ -6011,7 +6012,8 @@ async def _legacy_cogs_truth(
     if allocated_at is not None:
         posted = {s: row for s, row in posted.items() if created[row.entity_id][0] < allocated_at}
     roots = {s: _recognition_root(s) or "" for s in posted}
-    backfilled = any(r == "cogs-backfill" for r in roots.values())
+    backfills = {s for s, r in roots.items() if r == "cogs-backfill"}
+    backfilled = bool(backfills)
     fulfilment = [s for s, r in roots.items() if _FULFILLMENT_COGS.fullmatch(r)]
     if not backfilled and not fulfilment:
         return None
@@ -6042,8 +6044,7 @@ async def _legacy_cogs_truth(
                 chain.append(str(parent))
         booked, placed = await _states_when_booked(
             session, company_id, doc_id, sorted({a for chain in chains.values() for a in chain}),
-            [f"je:auto:{doc_id}:{roots[s]}" for s in posted
-             if roots[s] == "cogs-backfill" or roots[s].startswith("cogs-adj:restate-")])
+            [roots[s] for s in posted if s in backfills or roots[s].startswith("cogs-adj:restate-")])
         source = {lot: a for lot, chain in chains.items() if (a := next((a for a in chain if booked.get(a)), None))}
         if not standing and not any(a in placed for a in source.values()):
             return None
@@ -6054,7 +6055,7 @@ async def _legacy_cogs_truth(
         for alloc in cogs.allocations.values():
             for lot in alloc["lots"]:
                 if source.get(lot["lot_entity_id"]) in placed:
-                    on_placed[lot["account"]] = on_placed.get(lot["account"], _Dec(0)) + round_money(
+                    on_placed[lot[ACCOUNT]] = on_placed.get(lot[ACCOUNT], _Dec(0)) + round_money(
                         alloc["amount"], currency)
         kept = {code: round_money(v, currency) - on_placed.get(code, _Dec(0)) for code, v in cogs.by_account.items()}
         moved = _placed_relief(basis, kept, on_placed, currency)
@@ -6071,7 +6072,7 @@ async def _legacy_cogs_truth(
             session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
         booked, placed = await _states_when_booked(
             session, company_id, doc_id, [lot.entity_id for lot in covered],
-            [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks])
+            [roots[s] for s in posted if s not in takebacks])
         if not placed and not standing:
             return None
         kept, on_placed, truth = {}, {}, {}
@@ -6149,9 +6150,9 @@ async def _lots_booked_at_fulfilment(
 
 
 async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[str],
-                              je_ids: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
-    """Each of ``lot_ids`` at the cost and account the doc's entries ``je_ids`` (recognition
-    roots, whose restores repost them as they were, so each counts from its first booking)
+                              roots: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+    """Each of ``lot_ids`` at the cost and account the doc's entries of recognition ``roots``
+    (whose restores repost them as they were, so each counts from its first booking)
     booked for it, replayed from the lot's own events through the last entry that booked THAT
     lot: the first entry booked after the lot last shipped on the doc, or a later cost
     correction naming it (its ``item_id``, or a lot its restatement re-costed). Never a later
@@ -6164,12 +6165,14 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
     lots an older-stock placement recorded since (placed_automatically), each with the
     placement's account: they had no account when the entry relieved them, so what it
     relieved for them is read from the entry (_placed_relief)."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
     from celerp.projections.engine import ProjectionEngine
 
+    je_ids = [f"{recognition.PREFIX}{doc_id}:{root}" for root in roots]
     created = dict((await session.execute(_select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(je_ids),
-        LedgerEntry.event_type == "acc.journal_entry.created").group_by(LedgerEntry.entity_id))).all())
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED).group_by(LedgerEntry.entity_id))).all())
     metadata = await _created_metadata(session, company_id, list(created))
     corrections = {je: metadata[je][1] for je in created if (metadata[je][1] or {}).get("restatement")}
     bookings = sorted(seq for je, seq in created.items() if je not in corrections)

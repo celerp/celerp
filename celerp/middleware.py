@@ -175,8 +175,8 @@ class MaxBodySizeMiddleware:
                 await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
         if self.sender is not None and over_the_one_limit(path, self.max_body_size_bytes, method):
-            if (refused := await self.sender(Request(scope, receive))) is not None:
-                await refused(scope, receive, send)
+            if (answer := await self.sender(Request(scope, receive))) is not None:
+                await answer(scope, receive, send)
                 return
         if limit is None:
             await self.app(scope, receive, send)

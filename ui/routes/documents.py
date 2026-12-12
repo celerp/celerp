@@ -23,6 +23,7 @@ import ui.api_client as api
 from ui.components.icons import icon, import_icon
 from ui.components.activity import fmt_qty
 from ui.api_client import APIError, error_code, error_message
+from celerp.connectors.ownership import OWNERSHIP_AMBIGUOUS
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
@@ -2415,7 +2416,7 @@ def setup_routes(app):
                 "entity_id": catalog_item.get("entity_id") or "",
                 "allow_splitting": splitting_allowed(catalog_item),
                 "item_quantity": catalog_item.get("quantity"),
-                "ambiguous": row_ambiguous,
+                OWNERSHIP_AMBIGUOUS: row_ambiguous,
             }
             if mapped_row.get("tax_code") or mapped_row.get("tax_rate"):
                 line.update(tax_code=tax_code, tax_rate=tax_rate)

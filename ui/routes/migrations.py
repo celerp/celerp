@@ -264,28 +264,19 @@ async def gate(request: Request, mode: WizardMode):
             from ui.routes.auth import _api_error_page
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
         if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
+            from ui.routes.help import _LOGIN
+            return RedirectResponse(_LOGIN, status_code=302)
         return await setup_code_step(request, mode.base)
-    token = get_token(request)
-    if not token:
-        return RedirectResponse("/login", status_code=302)
     # The role is the API's, never the cookie's: the cookie is unsigned, and an upload
     # page runs this before its archive is read (ui.security.upload_sender).
-    try:
-        company = await api.get_company(token)
-    except APIError as e:
-        if e.status == 401:
-            return RedirectResponse("/login", status_code=302)
-        from ui.routes.auth import _api_error_page
-        return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
-    from celerp.services.permissions import role_has_permission
-    if not role_has_permission(company.get("settings") or {}, api.role_from_company(company),
-                               "manage_company_lifecycle"):
-        owner = await company_owner(token)
+    from ui.routes.settings import _check_permission
+
+    async def owner_only() -> Response:
+        owner = await company_owner(get_token(request))
         return wizard_page(request, auth_header(t(mode.title)), flash(t(mode.owner_only, owner=owner)),
                            back_link(mode.back),
                            status_code=403, title=mode.title)
-    return None
+    return await _check_permission(request, "manage_company_lifecycle", denied=owner_only)
 
 
 def api_token(request: Request, mode: WizardMode) -> str | None:

@@ -341,8 +341,13 @@ class ReadForm(BaseModel):
     handoff_proof: str | None = None
 
 
-class OwnerReadForm(ReadForm):
+# Where an owner's restore goes when the form names no mode.
+class _OwnerRestore(BaseModel):
     mode: RestoreMode = "settings"
+
+
+class OwnerReadForm(ReadForm, _OwnerRestore):
+    pass
 
 
 class UploadIn(BaseModel):
@@ -358,8 +363,7 @@ class PrepareIn(UploadIn):
     consent: list[str] = []
 
 
-class OwnerPrepareIn(PrepareIn):
-    mode: RestoreMode = "settings"
+class OwnerPrepareIn(PrepareIn, _OwnerRestore):
     open: OpenIn | None = None
 
 

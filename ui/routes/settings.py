@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import zoneinfo as _zi
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fasthtml.common import *
@@ -52,7 +53,9 @@ def _refusal(e: APIError) -> FT:
 
 
 async def _check_permission(
-    request: Request, key: str | None, *, page_view: bool = False
+    request: Request, key: str | None, *, page_view: bool = False,
+    signed_out: Callable[[], Response] | None = None,
+    denied: Callable[[], Awaitable[Response]] | None = None,
 ) -> Response | None:
     """Return None if the caller holds the named permission (any member of the company when
     *key* is None), else a redirect.
@@ -69,16 +72,19 @@ async def _check_permission(
       it cannot confirm the permission; a page-view gate (``page_view=True``)
       returns None so the route renders its own neutral/empty state rather than
       bouncing a logged-in user off their page.
+
+    A page with its own answers names them: *signed_out* for no session (else ``/login``),
+    *denied* for a role without *key* (else the dashboard, which says why).
     """
     from celerp.services.permissions import role_has_permission
     token = _token(request)
     if not token:
-        return RedirectResponse("/login", status_code=302)
+        return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
     try:
         company = await api.get_company(token)
     except APIError as e:
         if e.status == 401:
-            return RedirectResponse("/login", status_code=302)
+            return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
         if page_view:
             return None
         return RedirectResponse("/dashboard", status_code=302)
@@ -86,7 +92,7 @@ async def _check_permission(
     role = api.role_from_company(company)
     settings = company.get("settings") or {}
     if key is not None and not role_has_permission(settings, role, key):
-        return not_permitted_redirect(request)
+        return await denied() if denied else not_permitted_redirect(request)
     return None
 
 
