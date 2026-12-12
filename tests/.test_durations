@@ -37907,5 +37907,6 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[one sold first]": 1.7160029518418014,
     "tests/test_stripe_balance_oracle.py::test_a_payment_settled_after_import_from_for_an_invoice_from_before_it_is_listed_whole": 2.1807709988206625,
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_imported_on_its_own_is_refunded_disputed_and_released_where_it_is_held": 1.1335792429745197,
-    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[adopted on its own]": 1.3358145128004253
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[adopted on its own]": 1.3358145128004253,
+    "tests/test_services/test_connector_upsert_integration.py::test_a_woocommerce_line_over_several_lots_splits_its_total_by_quantity_to_the_cent": 0.271344184409827
 }
