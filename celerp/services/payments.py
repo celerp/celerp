@@ -2031,9 +2031,8 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
         if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
             raise
         log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
-        if getattr(exc.detail, "key", None) == "pay.err_refund_not_linked_to_stripe":
-            raise UnmatchedRefused("released") from None
-        raise UnmatchedRefused("refund_refused", named_refusal(exc)) from None
+        released = getattr(exc.detail, "key", None) == "pay.err_refund_not_linked_to_stripe"
+        raise UnmatchedRefused("released" if released else "refund_refused", named_refusal(exc)) from None
 
 
 async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int,

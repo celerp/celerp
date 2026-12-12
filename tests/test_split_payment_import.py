@@ -177,6 +177,23 @@ async def _apply(co, refund_id: str, entity_id: str | None):
                              json={"refund_id": refund_id, "cycle": 1, "entity_id": entity_id})
 
 
+async def test_a_kept_refund_made_after_its_payment_was_released_is_refused_as_released(stripe_company):
+    """A refund kept for a person, made after Stripe released its payment, cannot be applied to
+    an invoice the payment pays: the person reads the released reason, and nothing is booked."""
+    from celerp.services.payments import receive_payment, receive_refund, receive_release
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_release({**_split(co), "released_at": "2026-03-05T11:00:00+00:00"}) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    r = await _apply(co, "re_open", "doc:stripe:invoice:in_a")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["reason"] == "released", r.text
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+    assert [x["refund_id"] for x in (await _unmatched(co))["refunds"]] == ["re_open"]
+
+
 @pytest.mark.parametrize("cycle", [0, 2**31, -1])
 @pytest.mark.parametrize("method,path", [
     ("get", "/payments/unmatched/refunds/invoices"), ("post", "/payments/unmatched/refunds/apply"),
