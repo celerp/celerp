@@ -112,8 +112,12 @@ async def test_tax_cell_display_get_refuses_bad_input_and_shows_api_error(ui_cli
         r = await ui_client.get(url.format(idx=0, field="name"))
     assert r.status_code == 200
     assert "cell-error" in r.text and "Taxes are unavailable." in r.text
+    with patch("ui.api_client.get_taxes", new=AsyncMock(side_effect=APIError(503, "Taxes are unavailable."))):
+        r = await ui_client.get("/settings/taxes/0/versions/0/rate/display")
+    assert r.status_code == 200
+    assert "cell-error" in r.text and "Taxes are unavailable." in r.text
 
-    read = AsyncMock(side_effect=lambda *_: _taxes())
+    read =AsyncMock(side_effect=lambda *_: _taxes())
     with patch("ui.api_client.get_taxes", new=read):
         r = await ui_client.get(url.format(idx=-1, field="name"))
         assert "cell-error" in r.text and "VAT 7%" not in r.text
