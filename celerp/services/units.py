@@ -237,10 +237,12 @@ def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label
                        before: dict | None = None):
     """The refusal naming net_weight_conflict's field (``label`` names it for the message)
     and the value the item stores there, or asking for the quantity in the new sell unit;
-    nothing when there is no conflict."""
+    nothing when there is no conflict. A move onto no sell unit at all asks for the unit."""
     key = net_weight_conflict(given, item, unit_map, before)
     if key is None:
         return
+    if key == "quantity" and not item.get("sell_by"):
+        return catalog_refusal("inventory.err_sell_by_required")
     if key == "quantity":
         return catalog_refusal("inventory.err_sell_unit_needs_quantity",
                                item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))

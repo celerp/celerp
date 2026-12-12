@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from ui.i18n import refusal_text, t
 
 pytestmark = pytest.mark.asyncio
 
@@ -273,6 +274,17 @@ async def test_a_sell_unit_sent_unchanged_keeps_the_quantity(client, auth, sessi
     r = await _patch_sell_by(client, auth, item, "piece")
     assert r.status_code == 200, r.text
     assert (await _shown(session, auth, item))[:2] == ("piece", 1)
+
+
+@pytest.mark.parametrize("cleared", [None, ""])
+async def test_clearing_the_sell_unit_of_a_weight_item_asks_for_a_unit(client, auth, session, cleared):
+    """A weight-sold item whose sell unit is cleared is refused asking for the unit it is sold
+    by (units.net_weight_refusal), never naming the missing unit as "None" or a blank."""
+    item = await _create(client, auth, f"WB-CLR-{cleared!r}", 10, sell_by="carat")
+    r = await _patch_sell_by(client, auth, item, cleared)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("inventory.err_sell_by_required", "en")
+    assert await _shown(session, auth, item) == ("carat", 10, 10, "carat")
 
 
 async def test_a_weight_item_moved_to_pieces_needs_its_count(client, auth, session):
