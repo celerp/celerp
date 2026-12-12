@@ -138,3 +138,34 @@ async def test_restoring_an_invoice_whose_lot_another_costed_sets_aside_nothing(
     assert await _books(session, auth) == (20.0, 0.0)
     assert await _gaps(session, auth) == []
     await assert_settled(client, session, auth)
+
+
+async def test_an_invoice_line_spanning_two_lots_costs_what_each_lot_is_booked_at(client, session, auth):
+    # Each lot is booked to the cent from a half-cent cost (1.115 -> 1.12, 2.335 -> 2.34): the
+    # line costs the sum of those, so shipping both leaves nothing on the account.
+    sku = f"HALF-{uuid.uuid4().hex[:6]}"
+    lot = await _lot(client, auth, sku, 1, 1.115)
+    await _lot(client, auth, sku, 1, 2.335)
+    doc = await _invoice(client, auth, lot, sku, 2)
+    assert await _books(session, auth) == (3.46, 0.0)
+    # Set aside, each lot still counts at what it is booked at, so no cent shows as a gap.
+    assert await _gaps(session, auth) == []
+    await _ok(client, auth, f"/docs/{doc}/fulfill-lines", {"line_entity_ids": [lot]})
+    assert await _books(session, auth) == (3.46, 0.0)
+    assert await _gaps(session, auth) == []
+    await assert_settled(client, session, auth)
+
+
+async def test_invoices_taking_a_lot_unit_by_unit_move_exactly_what_it_is_booked_at(client, session, auth):
+    # A 2-unit lot booked at 2.23: the first unit leaves the lot at 1.115, booked 1.12, so it
+    # moves 1.11 and the second 1.12, never 1.12 twice.
+    sku = f"HALF-{uuid.uuid4().hex[:6]}"
+    lot = await _lot(client, auth, sku, 2, 2.23)
+    await _invoice(client, auth, lot, sku, 1, ship=True)
+    assert await _books(session, auth) == (1.11, 1.12)
+    assert await _gaps(session, auth) == []
+    session.expire_all()
+    await _invoice(client, auth, lot, sku, 1, ship=True)
+    assert await _books(session, auth) == (2.23, 0.0)
+    assert await _gaps(session, auth) == []
+    await assert_settled(client, session, auth)

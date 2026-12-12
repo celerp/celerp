@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from decimal import Decimal
 from test_helpers import merge_items, reserve_item, sell_item
 
 from ui.i18n import refusal_text, t
@@ -1158,14 +1159,14 @@ async def test_valuation_excludes_service_items(client):
     """Valuation cost_total must only count stocked items, not service items."""
     _, h = await _reg_items(client, "ValuationTypeCo2")
     # Get baseline cost_total before adding our items
-    baseline = (await client.get("/items/valuation", headers=h)).json().get("cost_total", 0)
+    baseline = Decimal((await client.get("/items/valuation", headers=h)).json().get("cost_total", "0"))
     # Add a stocked item: qty=1, cost_price=100
     await client.post("/items", headers=h, json={"status": "available", "name": "Stocked Widget", "sku": "ST-001", "sell_by": "piece", "quantity": 1, "inventory_type": "stocked", "cost_price": 100})
     # Add a service item: cost_price=200 - should NOT add to valuation
     await client.post("/items", headers=h, json={"status": "available", "name": "Pro Plan", "sku": "SVC-001", "sell_by": "piece", "quantity": 0, "inventory_type": "service", "cost_price": 200})
     val = (await client.get("/items/valuation", headers=h)).json()
     # cost_total must have increased by exactly 100 (the stocked item), not 300 (both)
-    assert abs(val.get("cost_total", 0) - (baseline + 100)) < 0.01, f"Expected {baseline + 100}, got {val.get('cost_total')}"
+    assert Decimal(val.get("cost_total", "0")) == baseline + 100, f"Expected {baseline + 100}, got {val.get('cost_total')}"
 
 
 @pytest.mark.asyncio

@@ -52,6 +52,7 @@ from celerp.importers.tabular import (  # re-exported for the existing CSV impor
     apply_column_mapping,
     apply_fixes_to_rows,
     error_report_csv,
+    finite_float,
     form_mapping,
     suggest_mapping,
     validate_cell,
@@ -182,6 +183,22 @@ async def load_import_csv(token: str, ref: str) -> str | None:
     if import_stage.stage_paths(ref) is None:
         return None
     return import_stage.read_stage(await _company_id(token), ref)
+
+
+def cell_number(row: dict, key: str) -> float | None:
+    """A figure in an imported file read as typed (api.typed_amount): a blank cell is None; text
+    that is no number ("12_50", "nan") raises a refusal naming it and a figure no float keeps
+    exactly raises money's own (TypedNumberRefused); both are an APIError, so the record is
+    refused, never read as blank."""
+    text = str(row.get(key) or "").strip()
+    if not text:
+        return None
+    try:
+        return api.typed_amount(text)
+    except api.TypedNumberRefused:
+        raise  # a figure no float keeps: money's refusal names it, bounded
+    except ValueError:
+        raise api.APIError(422, t("migration.err_export_number", where=key, value=text)) from None
 
 
 def import_result_errors(result: dict) -> list[str]:
@@ -1465,12 +1482,12 @@ def _review_decisions(plan: dict) -> FT | str:
 
 
 def _review_amount(value: str, currency: str | None) -> str:
-    """An amount as the books show it; a value that is not a number stays as typed."""
-    try:
-        float(value)
-    except ValueError:
-        return value or "--"
-    return fmt_money(value, currency)
+    """An amount as the books show it, read by the one money reader; a value that is not a
+    money number stays as typed."""
+    from celerp.services.money import money_number
+
+    number = money_number(str(value or ""))
+    return fmt_money(number, currency) if number is not None else (value or "--")
 
 
 def plan_review_panel(

@@ -196,13 +196,13 @@
  },
  {
   "route": "ui POST /api/items/bulk/make-available",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /api/items/bulk/revert-to-draft",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /api/items/bulk/transfer",
@@ -485,11 +485,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
  },
  {
-  "route": "ui POST /docs/{entity_id}/receive-return",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /docs/{entity_id}/refund",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -681,8 +676,8 @@
  },
  {
   "route": "ui PATCH /settings/accounting/bank-accounts/{bank_id}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/accounting/bank-accounts/{bank_id}/toggle",
@@ -826,8 +821,8 @@
  },
  {
   "route": "ui PATCH /settings/contacts/defaults",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route with the API client mocked, so none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui POST /settings/contacts/tags",
@@ -866,8 +861,8 @@
  },
  {
   "route": "ui POST /settings/partner-claim/resolve",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /settings/password",
@@ -891,8 +886,8 @@
  },
  {
   "route": "ui PATCH /settings/price-lists/{idx}/{field}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/sales/line-identifier",

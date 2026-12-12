@@ -37,7 +37,7 @@ from celerp.services.migration_core_sink import (
     mapped_targets,
     sink_result,
 )
-from celerp.services.money import to_stored_float
+from celerp.services.money import money_total, to_float, to_stored_float, to_decimal
 from celerp.services.provisioning import ensure_default_location
 from celerp_inventory import services
 from celerp_inventory.services import BatchImportRequest, ImportRecord
@@ -79,8 +79,7 @@ class InventoryMigrationSink:
             state = row.state or {}
             for item_id in {row.entity_id, state.get("catalog_item_id")} & set(ids):
                 for field in _MEASURED.values():
-                    totals[(item_id, field)] = totals.get((item_id, field), Decimal(0)) + Decimal(
-                        str(state.get(field) or 0))
+                    totals[(item_id, field)] = money_total((totals.get((item_id, field), Decimal(0)), to_decimal(state.get(field) or 0)))
         return [DestinationMeasurement(e.measure, e.key, e.currency,
                                        totals.get((items[e.key], _MEASURED[e.measure]), Decimal(0)))
                 for e in wanted if e.key in items]
@@ -141,10 +140,10 @@ def _item_record(
         "catalog_item_id": products[item.product_external_id] if item.product_external_id else None,
         "location_id": location_id,
         "attributes": dict(item.attributes),
-        "retail_price": float(item.retail_price) if item.retail_price is not None else None,
-        "wholesale_price": float(item.wholesale_price) if item.wholesale_price is not None else None,
-        "cost_price": float(item.cost_per_unit) if item.cost_per_unit is not None else None,
-        "cost_total": float(item.total_cost) if item.cost_per_unit is None and item.total_cost is not None else None,
+        "retail_price": to_float(item.retail_price) if item.retail_price is not None else None,
+        "wholesale_price": to_float(item.wholesale_price) if item.wholesale_price is not None else None,
+        "cost_price": to_float(item.cost_per_unit) if item.cost_per_unit is not None else None,
+        "cost_total": to_float(item.total_cost) if item.cost_per_unit is None and item.total_cost is not None else None,
     }
     return ImportRecord(
         entity_id=_entity_id(context, item),
@@ -200,7 +199,7 @@ async def _adjust(
     new_qty = record.quantity if opening else current + record.quantity
     if new_qty < 0:
         return RecordOutcome("", "rejected", catalog_refusal("migration.record.negative_quantity", label=label))
-    data = {"new_qty": float(new_qty), "prior_qty": float(current), "reason": f"Migration {record.kind}"}
+    data = {"new_qty": float(new_qty), "prior_qty": to_float(current), "reason": f"Migration {record.kind}"}
     if opening and record.value is not None:
         data["cost_base"] = to_stored_float(record.value)
     elif record.value is not None:

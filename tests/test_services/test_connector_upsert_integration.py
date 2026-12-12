@@ -1345,13 +1345,14 @@ async def test_woocommerce_payment_books_to_the_chosen_deposit_account(use_test_
     assert [p["bank_account"] for p in st["payments"]] == [expected]
 
 
-async def _bank_on(session, cid, code: str, *, active: bool = True) -> None:
-    """An active asset chart account *code* with a bank account on it (archived when not *active*)."""
+async def _bank_on(session, cid, code: str, *, active: bool = True, currency: str = "USD") -> None:
+    """An active asset chart account *code* with a bank account on it kept in *currency*
+    (archived when not *active*)."""
     from celerp_accounting.models import Account, BankAccount
     session.add(Account(company_id=cid, code=code, name=f"Bank {code}", account_type="asset"))
     session.add(BankAccount(
         company_id=cid, chart_account_code=code, bank_name=f"Bank {code}", account_number="",
-        bank_type="checking", currency="USD", opening_balance=0, is_active=active,
+        bank_type="checking", currency=currency, opening_balance=0, is_active=active,
     ))
     await session.commit()  # set up by its own request, committed before an import reads it
 
@@ -1367,6 +1368,8 @@ async def _deposit_case(session, cid, other, case: str) -> str:
         await session.commit()  # archived by its own request
     elif case == "archived_bank":
         await _bank_on(session, cid, code, active=False)
+    elif case == "third_currency":
+        await _bank_on(session, cid, code, currency="EUR")
     elif case == "other_company":
         await _bank_on(session, other, code)
     company = await locked_company(session, cid)
@@ -1376,7 +1379,8 @@ async def _deposit_case(session, cid, other, case: str) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["missing", "archived_cash", "archived_bank", "not_asset", "other_company"])
+@pytest.mark.parametrize("case", ["missing", "archived_cash", "archived_bank", "not_asset", "other_company",
+                                  "third_currency"])
 async def test_woocommerce_payment_waits_for_a_person_when_its_deposit_account_cannot_take_it(
         use_test_session, case):
     """A paid store order whose deposit account is missing, archived, another company's or
@@ -2439,3 +2443,52 @@ async def test_a_shopify_sync_keeps_the_sell_unit_a_person_chose(use_test_sessio
     st = await _item(session, cid, eid)
     assert not result.errors
     assert (st["sell_by"], float(st["quantity"]), float(st["retail_price"])) == ("meter", 10.0, 6.0)
+
+
+# -- a store figure past what the books store ---------------------------------------------
+
+async def _item_rows(session, cid) -> list:
+    from celerp.models.projections import Projection
+    return (await session.execute(select(Projection.state).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars().all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["sale_price", "cost_price"])
+async def test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored(use_test_session, field):
+    """A synced item's price or cost past money.MAX_AMOUNT is refused in money's words, on a
+    new item and on a re-import of one already brought in, and nothing is stored."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    session = use_test_session
+    cid = await _seed_company(session, "SyncCeiling")
+    item = SimpleNamespace(sku="BIG-1", name="Big", description=None, sale_price=10.0, quantity=None,
+                           cost_price=4.0, idempotency_key="xero:item:big")
+    for value in (5e15, "5000000000000000"):
+        with pytest.raises(HTTPException) as refused:
+            await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: value}))
+        assert refused.value.status_code == 422
+        assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []
+    assert await u.upsert_item(str(cid), item) == "created"
+    before = await _item_rows(session, cid)
+    with pytest.raises(HTTPException):
+        await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: 5e15}))
+    assert await _item_rows(session, cid) == before
+
+
+@pytest.mark.asyncio
+async def test_a_store_product_price_past_the_ceiling_is_refused_and_nothing_stored(use_test_session):
+    from fastapi import HTTPException
+
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCeiling")
+    with pytest.raises(HTTPException) as refused:
+        await upsert_external_product(str(cid), platform="woocommerce", product_id="77", variation_id=None,
+                                      sku="BIG-2", name="Big", sale_price=5e15)
+    assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []

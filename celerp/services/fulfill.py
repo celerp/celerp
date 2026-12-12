@@ -7,12 +7,19 @@ from __future__ import annotations
 
 import uuid as _uuid
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
-from celerp.services.units import is_non_stock_line
+from celerp.services.money import Booked, booked_shares, money_net, money_total, round_money, to_decimal
+from celerp.services.units import is_non_stock_line, sum_quantities
+
+
+# The events that send a lot out on a document and take that shipment back: a lot's latest
+# one says whether, and on which document, it stands shipped.
+SHIPMENT_EVENTS = ("item.fulfilled", "item.fulfillment_reversed")
 
 
 def _to_uuid(val) -> _uuid.UUID:
@@ -20,50 +27,251 @@ def _to_uuid(val) -> _uuid.UUID:
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
 
 
-@dataclass(frozen=True)
-class ReceivedBack:
-    """A lot still received back on a credit note: the note, the document the note was raised
-    on (None for none), the returned lot, the sold lot it was valued from (None when it names
-    none), its SKU and its quantity."""
-    note: str
-    doc_id: str | None
-    lot: str
-    sold_from: str | None
-    sku: str
-    quantity: float
+def returned_cost(lot: dict, relieved: Decimal, back: tuple[Decimal, Decimal], quantity: Decimal,
+                  currency: str) -> Decimal:
+    """What ``quantity`` more units of a sold lot bring back when ``back`` (units, booked) of it
+    are back in stock already (returned_from): their own share of what the sale relieved
+    (``relieved``, sale_relieved), read from the sale as booked (money.booked_shares in units),
+    never more than the sale has left to relieve (that less what returns booked against it),
+    and the units that reach what it sold take exactly what is left. So a sale's cost comes
+    back once in all, a history booked above or below its share never moves a later receipt's
+    own share, and never what its stock left behind costs now. The one rule a return is costed
+    by."""
+    units, booked = back
+    return booked_shares([Booked(relieved, to_decimal(lot.get("quantity")), booked, units)], [quantity], currency)[0]
 
 
-async def received_back(session: AsyncSession, cid, *where) -> list[ReceivedBack]:
-    """The goods still received back on the credit notes ``where`` selects, one row per
-    returned lot."""
+async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], currency: str) -> dict[str, Decimal]:
+    """Per sold lot of ``lots`` ({lot id: state}), what its sale booked for it: what the
+    standing entries of the invoice its own latest shipment event names relieved for it
+    (auto_je.sale_relief), which reads every lot that invoice shipped, so the answer never
+    depends on which lots are asked about, nor on the lot's stored link to the invoice. An
+    invoice whose entries relieved nothing relieved nothing for its lots: they come back as
+    goods only. A lot no shipment sent out (one that arrived sold), or one its invoice does not
+    ship now, relieved its own cost of sale rounded (auto_je.lot_cost_of_sale)."""
     from sqlalchemy import select
 
     from celerp.models.ledger import LedgerEntry
+    from celerp.services import auto_je
 
-    notes = (await session.execute(select(Projection).where(
-        Projection.company_id == cid, Projection.entity_type == "doc",
-        Projection.state["doc_type"].as_string() == "credit_note", *where,
-    ))).scalars().all()
-    back = {r["item_id"]: (n.entity_id, n.state.get("original_doc_id"), str(r.get("sku") or "").strip(),
-                           float(r.get("quantity") or 0))
-            for n in notes for r in n.state.get("return_received_items") or [] if r.get("item_id")}
-    if not back:
-        return []
+    out = {lot: round_money(auto_je.lot_cost_of_sale(state), currency) for lot, state in lots.items()}
+    sold_by: dict[str, str | None] = {}
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(lots)),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS)).order_by(LedgerEntry.id))).scalars():
+        sold_by[e.entity_id] = (e.data or {}).get("source_doc_id") if e.event_type == "item.fulfilled" else None
+    for doc_id in sorted({str(d) for d in sold_by.values() if d}):
+        relief = await auto_je.sale_relief(session, cid, doc_id) or {}
+        out.update({lot: relief[lot] for lot, d in sold_by.items() if d == doc_id and lot in relief})
+    return out
+
+
+@dataclass(frozen=True)
+class ReturnExcess:
+    """What a credit note's receipts recorded apart from what was sold of a product (historical
+    data only; this release books neither): ``units`` back that no eligible sale sent out, and
+    ``value`` what the receipts booked less the share of each sale's cost the units they took
+    back carry (above it positive, below it negative). The books keep both as recorded (owner
+    return spec 5); this only names them."""
+    sku: str
+    units: Decimal
+    value: Decimal
+
+
+async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
+    """Per sold lot, how many of its units are back in stock on credit notes now and what the
+    books hold for them: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
+    note still holds (an undone return no longer counts), at the value it was booked at
+    (auto_je.lot_cost_of_sale: its cost_total, or the unit cost_price times the quantity an
+    older release recorded instead). This is the one reading of what came back of a lot.
+
+    No lot has more back than it went out with: units a return recorded past that (a release
+    valued a whole return from one lot) count against the other sold lots of its SKU the return
+    could have taken back, most recent first, each sold before the return was received and, on
+    a credit note raised on an invoice, sent out by that invoice. Returns are read in the order
+    they were received, so the answer is the same whichever lots are asked about.
+
+    The value is only ever what a receipt booked, never a cost worked out for it: each receipt's
+    booked value goes to the lots it took back, each up to its own share of what its sale
+    relieved, in the order it took them, and what it booked above all of them stays on the lot
+    it names. Units no lot can take, and what a receipt booked apart from its lots' shares, are
+    named by return_excess and never written back."""
+    return (await _return_attribution(session, cid, lot_ids))[0]
+
+
+async def returned_receipts(session: AsyncSession, cid, note_id: str) -> list[dict]:
+    """The goods credit note ``note_id``'s standing receipts of returned goods took back (lot
+    id, SKU, quantity), as those receipts' own events record them (ledger_sources.standing_receipts),
+    the same reading its undo acts on."""
+    from celerp.services.ledger_sources import standing_receipts
+
+    return [r for data in await standing_receipts(session, cid, note_id, "doc.return_received", "doc.return_undone")
+            for r in data.get("items") or [] if r.get("item_id")]
+
+
+async def return_excess(session: AsyncSession, cid, note_id: str) -> list[ReturnExcess]:
+    """Per product, what credit note ``note_id`` (state ``note``) took back past what was sold
+    and booked above the cost relieved, read by the same attribution as returned_from: units no
+    eligible sold lot can take, and the value its receipts booked less the share of each sale's
+    cost the units it took back carry. Empty when the note matches its sales."""
+    lots = sorted({r["item_id"] for r in await returned_receipts(session, cid, note_id)})
+    excess = (await _return_attribution(session, cid, lots))[1]
+    return [x for (note, _), x in sorted(excess.items()) if note == note_id and (x.units or x.value)]
+
+
+async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) -> tuple[
+        dict[str, tuple[Decimal, Decimal]], dict[tuple[str, str], ReturnExcess]]:
+    """returned_from's reading, and per (credit note, SKU) the ReturnExcess it leaves."""
+    from sqlalchemy import or_, select
+
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services import auto_je
+    from celerp.services.account_roles import sold_lot_key
+    from celerp.services.record_quantities import sent_out_by
+
+    if not lot_ids:
+        return {}, {}
+    items = Projection.company_id == cid, Projection.entity_type == "item"
+    skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
+        *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
+    rows = (await session.execute(select(Projection).where(*items, or_(
+        Projection.entity_id.in_(lot_ids),
+        (Projection.state["status"].as_string() == "sold") & Projection.state["sku"].as_string().in_(skus),
+    )))).scalars().all()
+    pool = {r.entity_id: r.state or {} for r in rows}
+    # The lot's age: its row's creation time, as receive_return's _returned_parts orders lots.
+    made_at = {r.entity_id: r.created_at.isoformat() if r.created_at else "" for r in rows}
     made = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
-        LedgerEntry.entity_id.in_(list(back)),
+        LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(list(pool)),
+    ).order_by(LedgerEntry.id))).scalars().all()
+    notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
+    if not notes:
+        return {}, {}
+    held: dict[str, Decimal] = {}  # returned lot -> units its credit note still holds
+    invoice_of: dict[str, str | None] = {}
+    for n in (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "doc", Projection.entity_id.in_(list(notes)),
+    ))).scalars().all():
+        invoice_of[n.entity_id] = (n.state or {}).get("original_doc_id")
+        for r in await returned_receipts(session, cid, n.entity_id):
+            held[r["item_id"]] = sum_quantities((held.get(r["item_id"], 0), r.get("quantity")))
+    # When each lot was sold: its latest shipment, or its creation for a lot that arrived sold.
+    sold_at = {e.entity_id: e.id for e in (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(pool)),
+        LedgerEntry.event_type.in_(("item.created", "item.fulfilled")),
+    ).order_by(LedgerEntry.id))).scalars().all()}
+    sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
+    units_back: dict[str, Decimal] = {}
+    parts: dict[int, list[tuple[str, Decimal]]] = {}  # return -> (lot, its sale's share) taken, named lot first
+    currency = await auto_je.company_currency(session, cid)
+    over: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}  # (note, sku) -> (units, value)
+
+    def note_sku(e: LedgerEntry) -> tuple[str, str]:
+        return e.metadata_.get("source_return_cn"), str(pool[e.metadata_[VALUED_FROM_KEY]].get("sku") or "").strip()
+
+    def count(key: tuple[str, str], units: Decimal, value: Decimal) -> None:
+        u, v = over.get(key, (Decimal(0), Decimal(0)))
+        over[key] = (u + units, money_total((v, value)))
+
+    relieved = await sale_relieved(session, cid, pool, currency)
+    shared: dict[str, Decimal] = {}  # lot -> its sale's share the units taken back so far carry
+
+    def take(e: LedgerEntry, lot: str, units: Decimal) -> None:
+        """``units`` of ``lot`` taken back by return ``e``, with the share of what its sale relieved they carry."""
+        had, given = units_back.get(lot, Decimal(0)), shared.get(lot, Decimal(0))
+        share = booked_shares([Booked(relieved[lot], sent[lot], given, had)], [units], currency)[0]
+        units_back[lot], shared[lot] = had + units, given + share
+        parts.setdefault(e.id, []).append((lot, share))
+
+    live = [e for e in made if e.entity_id in held]
+    # Returns are read in the order they were received: each takes what it names, then what
+    # it brought back beyond that from older sales, before a later return takes anything, so
+    # a later return never changes what an earlier one took back.
+    for e in live:
+        units, lot = held[e.entity_id], e.metadata_[VALUED_FROM_KEY]
+        got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))
+        take(e, lot, got)
+        units_left = units - got
+        if units_left <= 0:
+            continue
+        invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
+        sku = str(pool[lot].get("sku") or "").strip()
+        for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
+                             and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
+                             and (not invoice or sent_out_by(pool[o], invoice))),
+                            key=lambda o: (made_at[o], o), reverse=True):
+            units = min(units_left, sent[other] - units_back.get(other, Decimal(0)))
+            if units > 0:
+                take(e, other, units)
+                units_left -= units
+        count(note_sku(e), units_left, Decimal(0))
+    booked: dict[str, list[Decimal]] = {}  # lot -> what each receipt booked against it
+    took_back = await receipts_booked(session, cid, [e.entity_id for e in live], currency)
+    scope = {lot: await sold_lot_key(session, cid, lot, pool[lot]) for lot in {lot for ps in parts.values() for lot, _ in ps}}
+    for e in live:  # each receipt's booked value over the lots it took back, each up to its share
+        # Money stays in the account or consignor scope it was booked in: a receipt pays back
+        # only the lots of the scope of the lot it was valued from, and what it booked apart
+        # from their shares stays on that lot and is named, never moved to another scope.
+        named = e.metadata_[VALUED_FROM_KEY]
+        mine = [(lot, share) for lot, share in parts[e.id] if scope[lot] == scope[named]]
+        left = took_back[e.entity_id]
+        count(note_sku(e), Decimal(0), money_net(left, money_total(share for _lot, share in mine)))
+        for lot, share in mine:
+            given = min(left, share)
+            booked.setdefault(lot, []).append(given)
+            left = money_net(left, given)
+        booked.setdefault(named, []).append(left)
+    return ({lot: (units_back.get(lot, Decimal(0)), money_total(booked.get(lot, ())))
+             for lot in units_back.keys() | booked.keys() if lot in lot_ids},
+            {k: ReturnExcess(k[1], u, v) for k, (u, v) in over.items()})
+
+
+async def receipts_booked(session: AsyncSession, cid, lot_ids: list[str], currency: str) -> dict[str, Decimal]:
+    """Per lot of ``lot_ids`` a return valued from a sale, what the books took back for it: the
+    cost of goods sold its receipt's standing entry reversed on the account or consignor
+    payable the lot went back to (auto_je.return_receipt_booked), over the lots that receipt
+    put back there by what each recorded (money.booked_shares within that one scope); 0 for a
+    lot no standing receipt took back. An older release posted a receipt's lots summed before
+    rounding, so a lot's own value rounded is not what was booked for it; the reading hands out
+    exactly what was, and never moves money between accounts or consignors. A receipt whose
+    entry keeps only its total is read over all its lots."""
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services import auto_je
+    from celerp.services.account_roles import merge_survivors, sold_lot_key, surviving_key
+
+    if not lot_ids:
+        return {}
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_(list(lot_ids)), LedgerEntry.metadata_["source_return_cn"].as_string().isnot(None),
     ))).scalars().all()
-    sold_from = {e.entity_id: (e.metadata_ or {}).get(VALUED_FROM_KEY) for e in made}
-    return [ReceivedBack(note, doc_id, lot, sold_from.get(lot), sku, qty) for lot, (note, doc_id, sku, qty) in back.items()]
-
-
-async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[str, list[tuple[str | None, str, float]]]:
-    """Per document, the goods still received back on credit notes raised on it: for each
-    returned lot, the sold lot it was valued from (None when it names none), its SKU and
-    its quantity."""
-    out: dict[str, list[tuple[str | None, str, float]]] = {}
-    for row in await received_back(session, cid, Projection.state["original_doc_id"].as_string().in_(doc_ids)):
-        out.setdefault(row.doc_id, []).append((row.sold_from, row.sku, row.quantity))
+    notes = sorted({e.metadata_["source_return_cn"] for e in made})
+    receipt_of: dict[str, tuple[str, str]] = {}  # returned lot -> (credit note, receipt key)
+    for r in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.return_received",
+            LedgerEntry.entity_id.in_(notes)))).scalars().all():
+        for x in (r.data or {}).get("items") or []:
+            if isinstance(x, dict) and x.get("item_id"):
+                receipt_of[x["item_id"]] = (r.entity_id, r.idempotency_key)
+    created = {e.entity_id: e.data or {} for e in (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_(list(receipt_of)), LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().isnot(None),
+    ))).scalars().all()}
+    survivors = await merge_survivors(session, cid)
+    scope = {lot: surviving_key(await sold_lot_key(session, cid, lot, data), survivors) for lot, data in created.items()}
+    out: dict[str, Decimal] = {lot: Decimal(0) for lot in lot_ids}
+    for receipt in sorted({receipt_of[e.entity_id] for e in made if e.entity_id in receipt_of}):
+        lots = sorted(lot for lot, of in receipt_of.items() if of == receipt and lot in created)
+        by_scope = await auto_je.return_receipt_booked(session, cid, *receipt)
+        whole = None in by_scope
+        parts = [Booked(None, auto_je.lot_cost_of_sale(created[lot]), scope=None if whole else scope[lot])
+                 for lot in lots]
+        take = {k: v for k, v in by_scope.items() if any(p.scope == k and p.whole for p in parts)}
+        if take:
+            out.update(zip(lots, booked_shares(parts, take, currency)))
     return out
 
 
@@ -93,9 +301,8 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
     counts for the invoice. A lot no line can claim is put on the document's lines of its SKU
     in order, each taking at most what it ordered.
 
-    Goods a customer sent back on a credit note raised on the document were taken back too:
-    each returned lot still received comes off the line of the sold lot it was valued from,
-    or, when it names none, off the document's lines of its SKU from the last."""
+    Goods a customer sent back were taken back too: what of each lot it sent is back in stock
+    (returned_from) comes off the line that lot went on."""
     from celerp.services import auto_je
     from sqlalchemy import select
 
@@ -117,7 +324,7 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
         select(LedgerEntry).where(
             LedgerEntry.company_id == cid,
             LedgerEntry.entity_type == "item",
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             LedgerEntry.data["source_doc_id"].as_string().in_(list(owner)),
         ).order_by(LedgerEntry.id)
     )).scalars().all()
@@ -133,9 +340,9 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
             line_id, idx = auto_je.recorded_line(e)
             recorded[key] = (line_id, idx if source == owner[source] else None)
     out_lots = {key: e for key, e in latest.items() if e.event_type == "item.fulfilled"}
-    returned = await returned_lots(session, cid, [d.entity_id for d in docs])
+    returned = await returned_from(session, cid, sorted({lot for _doc, lot in out_lots}))
 
-    wanted = {lot for _doc, lot in out_lots} | {sold for back in returned.values() for sold, _, _ in back if sold}
+    wanted = {lot for _doc, lot in out_lots}
     for d in docs:
         for li in (d.state or {}).get("line_items") or []:
             if li.get("entity_id") or li.get("item_id"):
@@ -178,12 +385,16 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
                 take = min(qty, max(0.0, ordered[idx] - sent[idx]))
                 sent[idx] += take
                 qty -= take
-        for sold, sku, qty in returned.get(d.entity_id, []):
-            lines = [line_of[sold]] if line_of.get(sold) in sent else [
-                idx for idx in reversed(physical) if str(line_items[idx].get("sku") or "").strip() == sku]
-            for idx in lines:
-                take = min(qty, sent[idx])
-                sent[idx] -= take
+        for lot, idx in line_of.items():
+            # What of a lot it sent is back comes off the line it went on, or for a lot no
+            # line claims off the lines of its SKU from the last (returned_from reads every
+            # credit note, each kept to the goods it could have taken back).
+            qty = float(returned.get(lot, (0, 0))[0])
+            sku = str((items.get(lot) or {}).get("sku") or "").strip()
+            for at in [idx] if idx in sent else [i for i in reversed(physical)
+                                                 if str(line_items[i].get("sku") or "").strip() == sku]:
+                take = min(qty, sent[at])
+                sent[at] -= take
                 qty -= take
         result[d.entity_id] = [
             OutstandingLine(index=idx, item_id=item_id, ordered=ordered[idx], fulfilled=min(sent[idx], ordered[idx]))

@@ -5,10 +5,10 @@ from copy import deepcopy
 
 from celerp.accounting_roles import (
     CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD)
-from celerp.services.money import round_basis
+from celerp.services.money import money_total, round_basis, to_decimal, to_float
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
+from celerp.services.cost_visibility import COST_ITEM_KEYS
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-from celerp.services.pricing import coerce_price
 from celerp.services.units import SEALED_NET_WEIGHT
 
 # Maps old weight_unit abbreviations to new unit names
@@ -159,7 +159,7 @@ def _fold_legacy_category_fields(current: dict, written: dict) -> None:
                 attrs.pop(core, None)
         elif core != "weight":
             attrs[core] = value
-        elif (weight := coerce_price(value)) is not None:
+        elif (weight := to_float(value, tolerant=True)) is not None:
             current["weight"], current["weight_unit"] = weight, "gram"
         else:
             attrs[old] = value
@@ -323,8 +323,8 @@ def _landed_pools_from_units(current: dict) -> None:
     qty = float(current.get("quantity") or 0)
     pools = dict(current.get("landed_costs") or {})
     for key, unit in units.items():
-        if float(unit or 0) and qty > 0:
-            pools[key] = float(unit) * qty
+        if to_decimal(unit) and qty > 0:
+            pools[key] = round_basis(to_decimal(unit) * to_decimal(qty), refuse="live")
     if pools:
         current["landed_costs"] = pools
     else:
@@ -332,7 +332,7 @@ def _landed_pools_from_units(current: dict) -> None:
 
 
 def _set_landed_pools(current: dict, pools: dict) -> None:
-    kept = {k: float(v) for k, v in pools.items() if float(v or 0)}
+    kept = {k: to_float(v) for k, v in pools.items() if to_float(v or 0)}
     if kept:
         current["landed_costs"] = kept
     else:
@@ -358,18 +358,18 @@ def _recompute_cost(current: dict) -> None:
     qty = float(current.get("quantity") or 0)
     if current.get("cost_base") is None:
         if current.get("cost_total") is not None:
-            current["cost_base"] = float(current["cost_total"])
+            current["cost_base"] = to_float(current["cost_total"])
         elif current.get("cost_price") is not None:
             if qty <= 0:
                 return  # the unit cost waits for stock
-            current["cost_base"] = round_basis(float(current["cost_price"]) * qty)
+            current["cost_base"] = round_basis(to_decimal(current["cost_price"]) * to_decimal(qty), refuse="live")
         elif not pools:
             return  # item has no cost set at all
         else:
             current["cost_base"] = 0.0
-    base = float(current.get("cost_base") or 0)
-    current["cost_landed"] = round_basis(sum(float(v or 0) for v in pools.values()))
-    current["cost_total"] = round_basis(base + current["cost_landed"])
+    landed = money_total(pools.values())
+    current["cost_landed"] = round_basis(landed, refuse=False)
+    current["cost_total"] = round_basis(to_decimal(current.get("cost_base")) + landed, refuse=False)
     current.pop("cost_price", None)  # always derived from cost_total at read time (flatten_item)
 
 
@@ -386,9 +386,9 @@ def _apply_goods_cost(current: dict, field: str, value, unknown=None) -> None:
         current.pop(key, None)
     if value not in (None, ""):
         if field == "cost_total":
-            current["cost_base"] = round_basis(value)
+            current["cost_base"] = round_basis(value, refuse="live")
         else:
-            current["cost_price"] = float(value)
+            current["cost_price"] = to_float(value)
     _recompute_cost(current)
     if unknown:
         current[GOODS_COST_UNKNOWN] = True
@@ -401,6 +401,14 @@ def _set_unknown(current: dict, data: dict) -> None:
             current[GOODS_COST_UNKNOWN] = True
         else:
             current.pop(GOODS_COST_UNKNOWN, None)
+
+
+def _kept_share(share) -> float:
+    """The share of a lot's cost that the units staying keep, as the nearest float of the exact
+    share, so units returning scale it back to the figure it came from (a share cut to basis
+    precision would not). Judged as computed by the storage check on a live write (round_basis)."""
+    round_basis(share, refuse="live")
+    return to_float(share)
 
 
 def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> None:
@@ -419,28 +427,30 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
     """
     old_qty = float(current.get("quantity") or 0)
     qty = float(new_qty or 0)
-    pools = {k: float(v or 0) for k, v in (current.get("landed_costs") or {}).items()}
+    pools = {k: to_float(v or 0) for k, v in (current.get("landed_costs") or {}).items()}
     if landed_costs is not None:
-        pools = {k: float(v or 0) for k, v in landed_costs.items()}
+        pools = {k: to_float(v or 0) for k, v in landed_costs.items()}
     if cost_base is not None:
-        current["cost_base"] = float(cost_base)
+        current["cost_base"] = to_float(cost_base)
         current.pop("cost_price", None)
     else:
         basis = current.get("cost_base")
         if basis is None:
             basis = current.get("cost_total")
         if old_qty > 0 and (basis is not None or pools):
-            # Unrounded: a basis or unit cost cut to any fixed precision would not scale
-            # back exactly when the units return.
+            # Fewer units keep their exact share (_kept_share). Units returning scale that
+            # float back and drop its noise at basis precision (round_basis).
             if qty > 0:
                 if basis is not None:
-                    current["cost_base"] = float(basis) * qty / old_qty
+                    share = to_decimal(basis) * to_decimal(qty) / to_decimal(old_qty)
+                    current["cost_base"] = _kept_share(share) if qty < old_qty else round_basis(share, refuse="live")
                 if landed_costs is None and qty < old_qty:
-                    pools = {k: v * qty / old_qty for k, v in pools.items()}
+                    pools = {k: _kept_share(to_decimal(v) * to_decimal(qty) / to_decimal(old_qty))
+                             for k, v in pools.items()}
             else:
                 for key in ("cost_base", "cost_total", "cost_landed"):
                     current.pop(key, None)
-                current["cost_price"] = (float(basis or 0) + sum(pools.values())) / old_qty
+                current["cost_price"] = round_basis((to_decimal(basis) + money_total(pools.values())) / to_decimal(old_qty), refuse=False)
                 pools = {}
     _set_landed_pools(current, pools)
     current["quantity"] = new_qty
@@ -556,7 +566,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
                     attrs["pieces"] = new_val
                 current["attributes"] = attrs
                 current.pop("pieces", None)
-            elif field in ("cost_price", "cost_total"):
+            elif field in COST_ITEM_KEYS:
                 # Applied after the other fields, so a unit cost normalizes against the
                 # quantity this same edit sets.
                 cost_changes.append((field, change.get("new")))
@@ -590,7 +600,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "item.pricing.set":
         pt = data["price_type"]
         price = data["new_price"]
-        if pt in ("cost_price", "cost_total"):
+        if pt in COST_ITEM_KEYS:
             _apply_goods_cost(current, pt, price, data.get(GOODS_COST_UNKNOWN))
         else:
             current[pt] = price
@@ -615,7 +625,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         # Restate the goods cost of a lot after the fact: manufacturing re-costs a produced lot to the
         # run's actual input cost once completion knows the true received quantity. cost_total in the
         # payload is the new absolute cost_base; the landed pools stay on top of it.
-        current["cost_base"] = float(data["cost_total"])
+        current["cost_base"] = to_float(data["cost_total"])
         _recompute_cost(current)
         _set_unknown(current, data)
     elif event_type in ("item.inventory_account.recorded", "item.inventory_account.moved"):
@@ -631,7 +641,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
             current.pop("status_doc_id", None)
             current.pop("status_doc_number", None)
         current[LOT_ACCOUNT_FIELD] = data[LOT_ACCOUNT_FIELD]
-        current["cost_base"] = float(data["cost_total"])
+        current["cost_base"] = to_float(data["cost_total"])
         current.pop(GOODS_COST_UNKNOWN, None)
         _recompute_cost(current)
     elif event_type == "item.inventory_on_books.recorded":
@@ -639,14 +649,14 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "item.landed_cost.allocated":
         # The absolute landed amount one (source bill, kind) puts on this lot; amount=0 removes it.
         pools = dict(current.get("landed_costs") or {})
-        pools[f"{data['source_bill_id']}::{data['kind']}"] = float(data.get("amount") or 0)
+        pools[f"{data['source_bill_id']}::{data['kind']}"] = to_float(data.get("amount") or 0)
         _set_landed_pools(current, pools)
         _recompute_cost(current)
     elif event_type == "item.landed_cost.applied":
         # Earlier releases: a per-unit amount, worth unit x the quantity the lot held then.
         pools = dict(current.get("landed_costs") or {})
         pools[f"{data['source_bill_id']}::{data['kind']}"] = (
-            float(data.get("unit_amount") or 0) * float(current.get("quantity") or 0))
+            round_basis(to_decimal(data.get("unit_amount")) * to_decimal(current.get("quantity")), refuse="live"))
         _set_landed_pools(current, pools)
         _recompute_cost(current)
     elif event_type in {"item.expired", "item.disposed"}:  # item.disposed is legacy; maps to archived

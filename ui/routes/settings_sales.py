@@ -253,7 +253,7 @@ def setup_routes(app):
             patch_data["pattern"] = value
         elif field == "next":
             try:
-                patch_data["next"] = int(value)
+                patch_data["next"] = api.typed_count(value)
             except ValueError:
                 return _numbering_row(doc_type, seq or {}, editing=(field, value),
                                       error=t("settings.must_be_a_number"))

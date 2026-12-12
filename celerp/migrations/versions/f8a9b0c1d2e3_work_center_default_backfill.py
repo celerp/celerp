@@ -28,6 +28,7 @@ from alembic import op
 
 from celerp.migrations._json_compat import update_company_settings
 from celerp.migrations._locks import lock_tables
+from celerp.services.money import to_float
 
 revision = "f8a9b0c1d2e3"
 down_revision = "e7c9a1b3d5f2"
@@ -47,7 +48,7 @@ def _legacy_hours_per_day(value) -> float:
     text = str(value) if value is not None else ""
     if not _HOURS_RE.fullmatch(text):
         return 8.0
-    parsed = float(text)
+    parsed = to_float(text)
     return parsed if parsed != 0 else 8.0
 
 

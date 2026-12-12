@@ -188,9 +188,10 @@ async def test_two_invoices_hold_until_each_ships_or_is_voided(client, session, 
     assert await _doc_number(session, auth, a) in r.json()["detail"]["message"]
     assert (await _adjust(client, auth, lot, 4)).status_code == 200  # the free unit leaves
     assert (await client.post(f"/docs/{a}/void", headers=auth["headers"], json={"reason": "cancelled"})).status_code == 200
-    assert (await _adjust(client, auth, lot, 2)).status_code == 200
+    assert (await _adjust(client, auth, lot, 3)).status_code == 200
     await _refused(session, auth, await _adjust(client, auth, lot, 1), b, 2)
     await _ship(client, auth, b, lot)
+    # Shipped, b holds nothing: the unit still in stock leaves.
     assert (await _adjust(client, auth, lot, 0)).status_code == 200
     await assert_settled(client, session, auth)
 

@@ -3,7 +3,7 @@
 
 """The one boundary every journal line passes before it enters the ledger.
 
-emit_event calls ``prepare_journal_entry`` for every acc.journal_entry.created,
+emit_event calls ``normalize_journal_entry`` then ``prepare_journal_entry`` for every acc.journal_entry.created,
 whoever produced it: automatic postings, manual journals, imports, bank
 reconciliation, repairs. Replay applies stored events directly and never comes
 back through here, so history is never revalidated or rewritten.
@@ -28,7 +28,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -56,6 +56,7 @@ from celerp.services.account_roles import (
     target_problems,
 )
 from celerp.services import peer_lines
+from celerp.services.money import money_net, money_total
 
 CHART_MODULE = "celerp-accounting"
 
@@ -65,7 +66,7 @@ class ChartAccess:
     """The accounting module's chart, as core reads and extends it.
 
     lock_accounts(session, company_id, codes) -> {code: {"code", "account_type",
-    "is_active", "has_children"}}, held as read by the company lock; list_accounts(session, company_id) ->
+    "is_active", "has_children", "foreign_bank"}}, held as read by the company lock; list_accounts(session, company_id) ->
     the chart's rows, each with its id, code, name, account_type, parent_code,
     cash_flow_category, is_active, has_children and currency (a bank account's, else
     None); add_account(session, company_id, *, code, name, account_type, parent_code=None,
@@ -153,8 +154,8 @@ def chart_access() -> ChartAccess | None:
 async def lock_accounts(session: AsyncSession, company_id, codes) -> dict[str, dict] | None:
     """The company's accounts among ``codes``, held as read until the transaction ends.
 
-    Each value is {"code", "account_type", "is_active", "has_children"}; a code the
-    chart does not hold is absent. None when the accounting module is not running.
+    Each value is {"code", "account_type", "is_active", "has_children", "foreign_bank"};
+    a code the chart does not hold is absent. None when the accounting module is not running.
     """
     chart = chart_access()
     if chart is None:
@@ -187,11 +188,166 @@ async def add_account(session: AsyncSession, company_id, code: str, name: str, a
     await chart.add_account(session, company_id, code=code, name=name, account_type=account_type)
 
 
+
+
+def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
+    """What a journal line moves: its currency and rate, then its debit and credit in the books'
+    currency and in its own (``swapped`` reads debit as credit, as a reversal writes it), each
+    amount on its side (line_sides: a line kept as two legs moves what they move together)."""
+    from celerp.services.money import AMOUNT_PREFIXES, SIDES, line_sides, to_decimal
+
+    legs = line_sides(line)
+    sides = SIDES[::-1] if swapped else SIDES
+    rate = line.get("fx_rate")
+    return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
+            *(money_total(to_decimal(leg.get(prefix + side) or 0) for leg in legs)
+              for prefix in AMOUNT_PREFIXES for side in sides))
+
+
+async def posted_sources(session: AsyncSession, company_id, lines: list[Mapping]) -> dict[str, Mapping]:
+    """The state of each posted or voided journal entry of these books that ``lines`` name in
+    ``posted_from``, by entry id; an id that is no such entry here is absent."""
+    from celerp.models.projections import Projection
+
+    out: dict[str, Mapping] = {}
+    for source_id in {line.get("posted_from") for line in lines} - {None}:
+        row = await session.get(Projection, (company_id, source_id))
+        state = (row.state or {}) if row is not None and row.entity_type == "journal_entry" else {}
+        if state.get("status") in ("posted", "void"):
+            out[source_id] = state
+    return out
+
+
+async def posted_copies(session: AsyncSession, company_id, entries: list[dict], base: str) -> list[bool]:
+    """For each line, whether it carries a posted entry of these books as posted: the entry it
+    names in ``posted_from`` holds a line moving the same amounts, in the books' currency and
+    its own, either way round (posted_sources); or it is a part of that entry, as a split over
+    funds writes one: every line naming the entry, together, moves each account they touch in
+    each currency exactly as the entry did, one way round (*base* is the books' currency).
+    A line naming an entry it neither copies nor conserves is no copy."""
+    sources = await posted_sources(session, company_id, entries)
+    posted = {source_id: {_line_amounts(line, swapped=swapped) for line in state.get("entries") or []
+                          if isinstance(line, dict) for swapped in (False, True)}
+              for source_id, state in sources.items()}
+    parts = set()
+    for source_id, state in sources.items():
+        naming = [entry for entry in entries if entry.get("posted_from") == source_id]
+        now = _moves(naming, base)
+        accounts = {line.get("account") for line in naming}
+        was = {key: net for key, net in _moves([line for line in state.get("entries") or []
+                                                if isinstance(line, dict)], base).items() if key[0] in accounts}
+        if any(now == {key: sign * net for key, net in was.items()} for sign in (1, -1)):
+            parts.add(source_id)
+    return [entry.get("posted_from") in parts or _line_amounts(entry) in posted.get(entry.get("posted_from"), ())
+            for entry in entries]
+
+
+async def normalize_journal_entry(session: AsyncSession, company_id, data: dict, *, restored: bool = False,
+                                  books_currency: str | None = None) -> None:
+    """Judge a new entry's lines and keep their amounts as they will be stored, in place.
+
+    emit_event runs this before any other judge of the entry, which then reads what is
+    persisted. Every line names an account and any foreign currency is one Celerp recognises;
+    a person's entry has two lines at least, each a positive amount on one side (the same side
+    in the books' currency and in its own), and balances in the books' currency (*books_currency*
+    when an automatic posting names its books, else the company's). Takes no locks.
+    """
+    from celerp.services.currencies import require_currency_code
+    from celerp.services import money
+    from celerp.services.money import line_moves, money_value, round_money, to_decimal, to_stored_float
+
+    entries = data.get("entries") or []
+    # A line copying a posted entry of these books (``posted_from``) is one when that entry
+    # holds a line moving the same amounts, in the books' currency and its own, either way
+    # round: it keeps them as posted (the entry was kept at the books it was posted on, which
+    # may have had a finer unit, and under the ceiling of its day: money.to_stored_float), and
+    # one that moves nothing is kept as posted. So is a part of such an entry, as a split over
+    # funds writes one, when the lines naming it together move what it moved (posted_copies).
+    # A line that names an entry it neither copies nor conserves is judged as any other, and
+    # refused when keeping it would round what it carries from that entry.
+    company = await session.get(Company, company_id)
+    settings = dict(company.settings or {}) if company is not None else {}
+    base = (books_currency or money.books_currency(settings)).upper()
+    copies = await posted_copies(session, company_id, entries, base)
+    # A person's entry (typed, imported, an agent's or a peer's) has two lines at least. Code
+    # writes the others: an automatic posting (it names its *books_currency*) may be one line of
+    # a foreign amount too small for the books, or none when it records a move at no cost; a
+    # restored entry or a copy of posted lines is what was posted.
+    if len(entries) < 2 and not (books_currency or restored or (entries and all(copies))):
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_two_lines"))
+    if not entries:
+        return
+    for entry in entries:
+        if not entry.get("account"):
+            raise HTTPException(status_code=422, detail=refusal(
+                "posting.destination.not_in_chart", _DESTINATION_PROBLEMS["not_in_chart"].format(code=""), code=""))
+        require_currency_code(entry.get("fx_currency"))
+    # A person's line means one thing: a positive amount on one side, the same side in the books'
+    # currency and in any currency it was typed in (_judge_line_rate, _judge_line_amounts).
+    # The amounts as given are judged, then each is kept at its currency's precision, so
+    # what is stored is what was checked; the entry
+    # balances in the books' currency both as given and as kept: a gap smaller than the books'
+    # smallest unit is still a gap, and many of them add up. A judged line that keeps no amount
+    # at all is refused, as it would post nothing.
+    given = {"debit": Decimal(0), "credit": Decimal(0)}
+    kept = {"debit": Decimal(0), "credit": Decimal(0)}
+    # A restored line or a copy of a posted one is what was posted, each amount on its side
+    # (money.line_sides, which keeps it as two legs when its net is no amount a float keeps);
+    # a person's line is judged.
+    held = [(leg, copy) for entry, copy in zip(entries, copies)
+            for leg in ([entry] if not (restored or copy) else money.line_sides(entry))]
+    entries[:] = [leg for leg, _ in held]
+    for index, (entry, copy) in enumerate(held):
+        judged = not (restored or copy)
+        where = catalog_refusal("acct.field_line", n=index + 1)
+        if judged:
+            _judge_line_rate(entry, base, where)
+        amounts = {(prefix, side): to_decimal(entry[prefix + side])
+                   for prefix in money.AMOUNT_PREFIXES for side in kept if entry.get(prefix + side) is not None}
+        if any(amount < 0 for amount in amounts.values()):
+            raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_negative"))
+        moving = {side for (_, side), amount in amounts.items() if amount > 0}
+        if judged and len(moving) > 1:
+            raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_both_sides"))
+        # A person's amount (typed, imported, an agent's or a peer's) is money as given: one finer
+        # than its currency's minor unit is refused by name (money_value) before the line is
+        # judged, never rounded into another figure. An automatic posting's is kept at its
+        # currency's precision.
+        typed = judged and books_currency is None and not entry.get("posted_from")
+        kept_amounts = {}
+        for (prefix, side), amount in amounts.items():
+            currency = (entry.get("fx_currency") or "").upper() if prefix else ""
+            # A new amount is held to the ceiling as given, before it is rounded (to_stored_float).
+            held_amount = amount if copy else to_decimal(to_stored_float(amount, amount))
+            kept_amounts[prefix, side] = (amount if copy else money_value(held_amount, currency or base, zero_ok=True)
+                                          if typed else round_money(held_amount, currency or base))
+        if judged and moving:
+            _judge_line_amounts(entry, amounts, moving.pop(), base, where)
+        for (prefix, side), amount in amounts.items():
+            currency = (entry.get("fx_currency") or "").upper() if prefix else ""
+            rounded = kept_amounts[prefix, side]
+            if rounded != amount and entry.get("posted_from"):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "posting.split_not_conserved", account=entry["account"], currency=currency or base,
+                    before=str(amount), after=str(rounded)))
+            entry[prefix + side] = to_stored_float(rounded, amount, posted=copy)
+            if not prefix:
+                given[side] = money_total((given[side], amount))
+                kept[side] = money_total((kept[side], rounded))  # what is stored: to_stored_float above refused what a float would not keep
+        if judged and not line_moves(entry):
+            raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_no_amount"))
+    for debits, credits in ((kept["debit"], kept["credit"]), (given["debit"], given["credit"])):
+        if debits != credits:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_je_unbalanced_credit" if debits > credits else "acct.err_je_unbalanced_debit",
+                base=base, debits=debits, credits=credits, gap=abs(debits - credits)))
+
+
 async def prepare_journal_entry(session: AsyncSession, company_id, data: dict, *, restored: bool = False,
                                 keep_gifts: bool = False, actor_id=None, entity_id=None) -> None:
     """Check every line's account and write its immutable role snapshot in place.
 
-    A line that names roles was chosen for them: its account must be the role's
+    It reads the lines normalize_journal_entry kept; every line's account is in the chart. A line that names roles was chosen for them: its account must be the role's
     current target (then active and of a compatible type) or an account that has
     served the role before (then it only has to exist, as when a payment settles a
     receivable recognized before a remap). A line naming no roles is classified by
@@ -206,7 +362,7 @@ async def prepare_journal_entry(session: AsyncSession, company_id, data: dict, *
     lines, whose answers these books gave). Then the fund rules (check_fund_rules), judged on the entry's content and on ``actor_id``, the user
     the event is emitted by, for the entry ``entity_id``.
     """
-    entries = [e for e in (data.get("entries") or []) if isinstance(e, dict) and e.get("account")]
+    entries = data.get("entries") or []
     if not entries:
         return
     company = await session.get(Company, company_id)
@@ -217,8 +373,7 @@ async def prepare_journal_entry(session: AsyncSession, company_id, data: dict, *
         code = entry["account"]
         if accounts is not None and code not in accounts:
             raise HTTPException(status_code=422, detail=refusal(
-                "posting.destination.not_in_chart",
-                f"Account {code} is not in the chart of accounts.", code=code))
+                "posting.destination.not_in_chart", _DESTINATION_PROBLEMS["not_in_chart"].format(code=code), code=code))
         roles = entry.get("account_roles")
         if roles is None:
             if SCHEMA_KEY in settings and not restored:
@@ -244,6 +399,88 @@ async def prepare_journal_entry(session: AsyncSession, company_id, data: dict, *
         await _stamp_named_gifts(session, company_id, settings, entries)
     await check_fund_rules(session, company_id, data, entries, accounts,
                            restored=restored, actor_id=actor_id, entity_id=entity_id)
+
+
+def _judge_line_rate(entry: dict, base: str, where: dict) -> None:
+    """A person's line names the currency its rate converts from; the books' own currency
+    *base* converts at 1, and any other rate is one ``checked_exchange_rate`` accepts, kept
+    as it stores it. *where* names the line in each refusal."""
+    from celerp.services.money import checked_exchange_rate, to_stored_float
+
+    currency, rate = (entry.get("fx_currency") or "").upper(), entry.get("fx_rate")
+    if rate is None:
+        return
+    if not currency:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_fx_rate_no_currency", line=where))
+    try:
+        rate = checked_exchange_rate(rate)
+    except ValueError as exc:
+        if currency == base:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_fx_base_rate", line=where, currency=currency)) from exc
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_fx_rate_invalid", line=where)) from exc
+    if currency == base and rate != 1:
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "acct.err_fx_base_rate", line=where, currency=currency))
+    entry["fx_rate"] = float(rate)
+
+
+def _judge_line_amounts(entry: dict, amounts: dict, side: str, base: str, where: dict) -> None:
+    """The meaning of a person's line moving *side*, its *amounts* keyed (prefix, side).
+
+    A line in the books' currency *base* (no currency named, or that one) may repeat its
+    amounts as foreign ones: equal, they say nothing more and are dropped, so it is stored as
+    every books-currency line is; any other figure would restate the line and is refused. A
+    line in another currency carries a positive amount in it on the line's side, judged as it
+    is kept (each amount at its currency's precision, the rate as ``_judge_line_rate`` kept it).
+    Its books' side may be empty only when that amount at its rate shows as zero in the books'
+    currency. A books' amount B beside a foreign amount F means one figure: with no rate, the
+    rate stored is the one they imply; with a rate R, B must be F x R up to what rounding each
+    figure allows (one unit of the books' currency, R units of the foreign one, and half the
+    last place of the rate on F), else the line is refused."""
+    from celerp.services.money import (EXCHANGE_RATE_DP, currency_dp, implied_rate, money_text,
+                                       round_money, to_decimal, to_stored_float)
+
+    currency = (entry.get("fx_currency") or "").upper()
+    if currency in ("", base):
+        foreign = [key for key in amounts if key[0]]
+        if any(amounts[key] != amounts.get(("", key[1]), 0) for key in foreign):
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_fx_base_rate", line=where, currency=base))
+        for key in foreign:
+            del amounts[key]
+        for field in ("fx_currency", "fx_rate", "fx_debit", "fx_credit"):
+            entry.pop(field, None)
+        return
+    amount = round_money(amounts.get(("fx_", side), 0), currency)
+    if not amount:
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "acct.err_fx_no_amount", line=where, currency=currency))
+    books = round_money(amounts.get(("", side), 0), base)
+    if entry.get("fx_rate") is None:
+        if not books:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_fx_no_rate", line=where, currency=currency))
+        try:
+            entry["fx_rate"] = float(implied_rate(books, amount))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_fx_rate_invalid", line=where)) from exc
+        return
+    rate = to_decimal(entry["fx_rate"])
+    converted = amount * rate
+    if not books:
+        if round_money(converted, base):
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "acct.err_fx_no_books_amount", line=where, currency=currency, base=base))
+        return
+    gap = abs(books - converted)
+    if gap > (Decimal(10) ** -currency_dp(base) + rate * Decimal(10) ** -currency_dp(currency)
+              + amount * Decimal(10) ** -EXCHANGE_RATE_DP / 2):
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "acct.err_fx_books_disagree", line=where, books=money_text(books, base), base=base,
+            amount=money_text(amount, currency), currency=currency, rate=rate,
+            converted=money_text(converted, base), gap=money_text(gap, base)))
 
 
 async def _stamp_named_gifts(session: AsyncSession, company_id, settings: dict, entries: list[dict]) -> None:
@@ -381,11 +618,11 @@ def fund_measures(entries: list[dict], accounts: dict[str, dict], net_assets: se
     bs: dict[str | None, Decimal] = {}
     for e in entries:
         fund_id = e.get("fund_id") or None
-        amount = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        amount = money_net(e.get("debit"), e.get("credit"))
         if e["account"] in net_assets:
-            na[fund_id] = na.get(fund_id, Decimal(0)) - amount
+            na[fund_id] = money_total((na.get(fund_id, Decimal(0)), to_decimal(amount).copy_negate()))
         elif (accounts.get(e["account"]) or {}).get("account_type") in _BALANCE_SHEET_TYPES:
-            bs[fund_id] = bs.get(fund_id, Decimal(0)) + amount
+            bs[fund_id] = money_total((bs.get(fund_id, Decimal(0)), amount))
     return na, bs
 
 
@@ -464,6 +701,16 @@ class FundChangeAction:
         self.dates: list[str] = []
         self.voided: list[str] = []
         self.authorized_by: str | None = None
+        self.holdings: dict[str, str] = {}
+
+    def hold_as_one(self, codes) -> None:
+        """Judge *codes* as one holding: an asset's cost account with its contra (accumulated
+        depreciation), so a contra's credit counts against the cost it reduces, never alone."""
+        codes = {c for c in codes if c}
+        joined = {self.holdings.get(c, c) for c in codes}  # classes sharing a contra are one holding
+        group = codes | {c for c, key in self.holdings.items() if key in joined}
+        for code in group:
+            self.holdings[code] = min(group)
 
     def record(self, entity_id: str, event_type: str, state: Mapping) -> None:
         """Count one journal event: a created entry's lines, a voided entry's reversed."""
@@ -486,7 +733,7 @@ class FundChangeAction:
         net: dict[tuple[str | None, str], Decimal] = {}
         for e in self.lines:
             key = (e.get("fund_id") or None, e["account"])
-            net[key] = net.get(key, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+            net[key] = money_total((net.get(key, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
         return any(net.values())
 
 
@@ -530,8 +777,9 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
     purpose, the actor then recorded as ``authorized_by``; and each sender's holdings (assets
     less liabilities over every account it holds, not only those the action touches), and its
     balance on every asset account the action lowers for it, stay at zero or above at the
-    latest date in the action and today. A line backing a standing release never moves at all
-    (check_backing_cancel refuses the void)."""
+    latest date in the action and today; accounts the action holds as one (an asset's cost and its
+    contra, FundChangeAction.hold_as_one) are judged on their net. A line backing a standing
+    release never moves at all (check_backing_cancel refuses the void)."""
     from celerp.services.business_time import company_today
     from celerp.services.money import round_money, to_decimal
     from celerp.services.permissions import missing_permission_refusal, read_authority, role_has_permission
@@ -566,7 +814,7 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
     delta: dict[tuple[str | None, str], Decimal] = {}
     for e in lines:
         key = (e.get("fund_id") or None, e["account"])
-        delta[key] = delta.get(key, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        delta[key] = money_total((delta.get(key, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     held_types = {"asset", "liability"}
     for as_of in sorted({max(action.dates, default=""), (await company_today(session, company_id)).isoformat()} - {""}):
         held = await fund_account_balances(session, company_id, as_of=as_of)
@@ -578,9 +826,15 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
                           and (accounts.get(code) or {}).get("account_type") in held_types), Decimal(0))
             holdings = sum((v for code, v in balances.items()
                             if (accounts.get(code) or {}).get("account_type") in held_types), Decimal(0))
-            checks = [(holdings, given)] + [
-                (balances.get(code, Decimal(0)), -v) for (f, code), v in sorted(delta.items(), key=lambda kv: kv[0][1])
-                if f == fund_id and v < 0 and (accounts.get(code) or {}).get("account_type") == "asset"]
+            held_as: dict[str, tuple[Decimal, Decimal]] = {}
+            for code in {code for (f, code) in delta if f == fund_id} | balances.keys():
+                if (accounts.get(code) or {}).get("account_type") == "asset":
+                    key = action.holdings.get(code, code)
+                    balance, moved = held_as.get(key, (Decimal(0), Decimal(0)))
+                    held_as[key] = (money_total((balance, balances.get(code, Decimal(0)))),
+                                    money_total((moved, delta.get((fund_id, code), Decimal(0)))))
+            checks = [(holdings, given)] + [(balance, -moved) for _, (balance, moved) in sorted(held_as.items())
+                                            if moved < 0]
             for after, taken in checks:
                 if round_money(after, currency) < 0:
                     raise RestrictedFundMovement(
@@ -645,7 +899,7 @@ def line_change(line: Mapping) -> Decimal:
     """A journal line's debit less its credit."""
     from celerp.services.money import to_decimal
 
-    return to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+    return money_net(line.get("debit"), line.get("credit"))
 
 
 async def fund_day_changes(session: AsyncSession, company_id) -> dict[str, dict[tuple[str | None, str], Decimal]]:
@@ -662,7 +916,7 @@ async def fund_day_changes(session: AsyncSession, company_id) -> dict[str, dict[
         for line in state.get("entries") or ():
             if isinstance(line, dict) and line.get("account"):
                 key = (line_fund(funds, line), line["account"])
-                changes[key] = changes.get(key, Decimal(0)) + line_change(line)
+                changes[key] = money_total((changes.get(key, Decimal(0)), line_change(line)))
     return days
 
 
@@ -674,7 +928,7 @@ async def fund_account_balances(session: AsyncSession, company_id, *, as_of: str
     for day, changes in (await fund_day_changes(session, company_id)).items():
         if not (as_of and day > as_of):
             for key, amount in changes.items():
-                sums[key] = sums.get(key, Decimal(0)) + amount
+                sums[key] = money_total((sums.get(key, Decimal(0)), amount))
     held: dict[str | None, dict[str, Decimal]] = {}
     for (fund, code), amount in sums.items():
         if amount:
@@ -758,17 +1012,20 @@ _NOTE_APPLIED = ("cnapply:", "dnapply:")
 
 
 async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, codes: set[str],
-                            ) -> dict[str | None, tuple[Decimal, str]]:
+                            ) -> dict[str | None, tuple[Decimal, str, Decimal]]:
     """Each fund's open part (None: the unrestricted group's) of the balance ``record_id``
     holds on its control accounts ``codes``, with the posted entry that put the most of it
-    there. Read from every posted automatic entry of the record and every note application
-    naming it as the note: a note application's line settles the record its ``posted_from``
-    names (one written before funds were in use: its first line the document's, its second
-    the note's). A fund settled past nothing has nothing open."""
+    there and what the record posted to the fund in all (its open part plus what settlements
+    took off it, a settlement given back, whose lines name the settling entry in
+    ``posted_from``, taking back what it took). Read from every posted automatic entry of the
+    record and every note application naming it as the note: a note application's line
+    settles the record its ``posted_from`` names (one written before funds were in use: its
+    first line the document's, its second the note's). Every fund the record posted to is
+    listed, one settled in full with nothing open."""
     from sqlalchemy import or_
 
     from celerp.models.projections import Projection
-    from celerp.services.money import to_decimal
+    from celerp.services.money import line_no, to_decimal
 
     prefix = f"je:auto:{record_id}:"
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
@@ -777,6 +1034,7 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             *(Projection.entity_id.contains(f":{kind}{record_id}:", autoescape=True) for kind in _NOTE_APPLIED)),
     ))).all()
     moved: dict[str | None, dict[str, Decimal]] = {}
+    follows: dict[str, set[str | None]] = {}
     for entity_id, state in rows:
         if (state or {}).get("status") != "posted":
             continue
@@ -786,17 +1044,21 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             if line.get("account") not in codes:
                 continue
             source = line.get("posted_from")
-            if applied and not (source.startswith(prefix) if source else i == (0 if own else 1)):
+            if applied and not (source.startswith(prefix) if source else line_no(line, i) == (0 if own else 1)):
                 continue
             by_entry = moved.setdefault(line.get("fund_id") or None, {})
             by_entry[entity_id] = by_entry.get(entity_id, Decimal(0)) + to_decimal(line.get("debit") or 0) \
                 - to_decimal(line.get("credit") or 0)
-    sign = 1 if sum((v for by_entry in moved.values() for v in by_entry.values()), Decimal(0)) >= 0 else -1
+            follows.setdefault(entity_id, set()).add(source)
+    sign = 1 if money_total(v for by_entry in moved.values() for v in by_entry.values()) >= 0 else -1
+    settling = {entity_id for by_entry in moved.values() for entity_id, v in by_entry.items() if sign * v < 0}
     out = {}
     for fund, by_entry in moved.items():
-        amount = sign * sum(by_entry.values(), Decimal(0))
-        if amount > 0:
-            out[fund] = (amount, max(by_entry, key=lambda entity_id: (sign * by_entry[entity_id], entity_id)))
+        amount = sign * money_total(by_entry.values())
+        posted = money_total(sign * v for entity_id, v in by_entry.items()
+                             if sign * v > 0 and not follows[entity_id] <= settling)
+        if amount > 0 or posted > 0:
+            out[fund] = (amount, max(by_entry, key=lambda entity_id: (sign * by_entry[entity_id], entity_id)), posted)
     return out
 
 
@@ -805,12 +1067,14 @@ async def fund_open_shares(session: AsyncSession, company_id, record_id: str, co
                            ) -> tuple[list[dict], dict | None]:
     """A settlement of ``amount`` (books currency, what its control line moves) of the balance
     ``record_id`` holds on ``codes``, written once per fund (attribution rule S): pro rata to
-    each fund's open part (fund_open_amounts), the unrestricted group taking any amount beyond
+    each fund's posted figure as a running share (fund_open_amounts, money.booked_shares: at
+    every running total of the settlements each fund stands where one settlement of that total
+    leaves it, in whatever pieces it came), the unrestricted group taking any amount beyond
     what is open; or by an explicit ``allocation`` of weights by fund, the caller having
     checked they add up to the settlement, each fund's share at most its open part. Each line
     names in ``posted_from`` the entry that put its fund's balance there. Returns the lines and
     the split as recorded on the entry, or the lines unchanged and None with funds off."""
-    from celerp.services.money import allocate_pro_rata, round_money, to_stored_float
+    from celerp.services.money import Booked, allocate_pro_rata, booked_shares, round_money, to_stored_float
 
     settings = await session.scalar(select(Company.settings).where(Company.id == company_id)) or {}
     if not funds_enabled(settings):
@@ -823,14 +1087,20 @@ async def fund_open_shares(session: AsyncSession, company_id, record_id: str, co
             amount, [weight for _, weight in allocation], base)) if share]
         funds = await funds_by_id(session, company_id)
         for fund, share in shares:
-            if share > held.get(fund, (Decimal(0), ""))[0]:
+            open_ = held[fund][0] if fund in held else Decimal(0)
+            if share > open_:
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "posting.fund.allocation_exceeds_open", fund=fund_name(funds, fund),
-                    open=str(round_money(held.get(fund, (Decimal(0), ""))[0], base)),
-                    amount=str(share), currency=base))
+                    open=str(round_money(open_, base)), amount=str(share), currency=base))
     else:
-        shares = _shares_within({fund: open_ for fund, (open_, _) in held.items()}, amount, base)
-    lines = copy_fund_split(entries, shares, base, {fund: source for fund, (_, source) in held.items()})
+        funds = sorted(held, key=lambda f: f or "")
+        within = min(amount, max(money_total(held[f][0] for f in funds), Decimal(0)))
+        parts = [Booked(held[f][2], 1, money_net(held[f][2], held[f][0])) for f in funds]
+        split = dict(zip(funds, booked_shares(parts, within, base))) if within > 0 else {}
+        if amount > within:
+            split[None] = money_total((split.get(None, 0), money_net(amount, within)))
+        shares = [(fund, share) for fund, share in split.items() if share]
+    lines = copy_fund_split(entries, shares, base, {fund: source for fund, (_, source, _) in held.items()})
     return lines, {"rule": "explicit" if allocation else "open_share",
                    "shares": {fund or peer_lines.UNRESTRICTED: to_stored_float(share) for fund, share in shares}}
 
@@ -851,38 +1121,89 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
         return [*doc_lines, *note_lines]
     doc_open = await fund_open_amounts(session, company_id, doc_id, doc_codes)
     note_open = await fund_open_amounts(session, company_id, note_id, note_codes)
-    in_doc = {fund: round_money(open_ / doc_rate, currency) for fund, (open_, _) in doc_open.items()}
-    in_note = {fund: round_money(open_ / note_rate, currency) for fund, (open_, _) in note_open.items()}
+    in_doc = {fund: round_money(open_ / doc_rate, currency) for fund, (open_, _, _) in doc_open.items() if open_ > 0}
+    in_note = {fund: round_money(open_ / note_rate, currency) for fund, (open_, _, _) in note_open.items()
+               if open_ > 0}
     applicable = {fund: min(in_doc.get(fund, Decimal(0)), open_) for fund, open_ in in_note.items()}
-    if amount > sum(applicable.values(), Decimal(0)):
+    if amount > money_total(applicable.values()):
         short = sorted(in_note, key=lambda f: (in_doc.get(f, Decimal(0)) >= in_note[f], f or ""))
         fund = short[0] if short else None
         funds = await funds_by_id(session, company_id)
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "posting.fund.note_exceeds_open", fund=fund_name(funds, fund),
-            open=str(in_doc.get(fund, Decimal(0))), applicable=str(sum(applicable.values(), Decimal(0))),
+            open=str(in_doc.get(fund, Decimal(0))), applicable=str(money_total(applicable.values())),
             currency=currency))
     shares = _shares_within(applicable, amount, currency)
-    return [*copy_fund_split(doc_lines, shares, base, {fund: source for fund, (_, source) in doc_open.items()}),
-            *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source) in note_open.items()})]
+    return [*copy_fund_split(doc_lines, shares, base, {fund: source for fund, (_, source, _) in doc_open.items()}),
+            *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source, _) in note_open.items()})]
+
+
+def _fund_parts(amount: Decimal, weights: list, currency: str) -> list[Decimal]:
+    """``amount`` split over ``weights`` (allocate_pro_rata), the parts summing to the exact
+    amount: a figure finer than the currency's cents (EUR 100.004) leaves its sub-cent residue
+    on the largest part, the earlier part first on a tie. One part is the whole amount as it
+    stands, so a line carried by one fund keeps every amount it posted with."""
+    from celerp.services.money import allocate_pro_rata
+
+    if len(weights) == 1:
+        return [amount]
+    parts = allocate_pro_rata(amount, weights, currency)
+    largest = max(range(len(parts)), key=lambda i: (abs(parts[i]), -i))
+    parts[largest] = money_total((parts[largest], amount - money_total(parts)))
+    return parts
+
+
+def _moves(lines: list[dict], base: str) -> dict[tuple[str, str], Decimal]:
+    """What ``lines`` move, net, per account and currency: the books' currency from debit and
+    credit, a line's foreign currency from fx_debit and fx_credit."""
+    from celerp.services.money import to_decimal
+
+    moved: dict[tuple[str, str], Decimal] = {}
+    for line in lines:
+        for currency, dr, cr in ((base, "debit", "credit"), (line.get("fx_currency"), "fx_debit", "fx_credit")):
+            net = money_net(line.get(dr), line.get(cr))
+            if net:
+                key = (line.get("account"), currency)
+                moved[key] = money_total((moved.get(key, Decimal(0)), net))
+    return {key: net for key, net in moved.items() if net}
+
+
+def require_conserved(before: list[dict], after: list[dict], base: str) -> list[dict]:
+    """``after`` (lines copied, split or carried again from ``before``) when it moves every
+    account in every currency exactly as ``before`` did; otherwise refused naming the first
+    account it would change, so nothing is written. The one conservation check of a rewrite,
+    whatever divided the amounts."""
+    was, now = _moves(before, base), _moves(after, base)
+    changed = sorted({key for key in (*was, *now) if was.get(key, Decimal(0)) != now.get(key, Decimal(0))},
+                     key=lambda key: (str(key[0]), str(key[1])))
+    if changed:
+        from celerp.accounting_roles import catalog_refusal
+
+        account, currency = changed[0]
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "posting.split_not_conserved", account=account, currency=currency,
+            before=str(was.get(changed[0], Decimal(0))), after=str(now.get(changed[0], Decimal(0)))))
+    return after
 
 
 def split_lines_by_fund(entries: list[dict], shares: list[tuple[str | None, Decimal]], base: str) -> list[dict]:
     """``entries`` written once per fund, each line carrying that fund's part of its amounts
-    in proportion to ``shares``, so every fund's lines balance as the whole entry did."""
-    from celerp.services.money import allocate_pro_rata, to_decimal, to_stored_float
+    in proportion to ``shares``, so every fund's lines balance as the whole entry did. Each part
+    names the entry its line copies (``posted_from``), so the journal boundary keeps the parts as
+    posted when together they move what that entry moved (posted_copies)."""
+    from celerp.services.money import to_decimal, to_stored_float
 
     weights = [share for _, share in shares]
     parts: list[list[dict]] = [[] for _ in shares]
     for line in entries:
-        split = {field: allocate_pro_rata(to_decimal(line[field]), weights, currency)
+        split = {field: _fund_parts(to_decimal(line[field]), weights, currency)
                  for field, currency in (("debit", base), ("credit", base),
                                          ("fx_debit", line.get("fx_currency")), ("fx_credit", line.get("fx_currency")))
                  if line.get(field)}
         for i, (fund, _) in enumerate(shares):
             parts[i].append({**line, **{field: to_stored_float(amounts[i]) for field, amounts in split.items()},
                              **({"fund_id": fund} if fund else {})})
-    return [line for part in parts for line in part]
+    return require_conserved(entries, [line for part in parts for line in part], base)
 
 
 def posted_fund_shares(posted: list[dict], codes: set[str]) -> list[tuple[str | None, Decimal]]:
@@ -893,7 +1214,7 @@ def posted_fund_shares(posted: list[dict], codes: set[str]) -> list[tuple[str | 
     for line in posted:
         if line.get("account") in codes:
             fund = line.get("fund_id") or None
-            net[fund] = net.get(fund, Decimal(0)) + to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+            net[fund] = money_total((net.get(fund, Decimal(0)), money_net(line.get("debit"), line.get("credit"))))
     return [(fund, abs(amount)) for fund, amount in net.items() if amount]
 
 
@@ -914,6 +1235,30 @@ CONTROL = "control"  # the receivable or payable: each fund's balancing figure
 HEADER = "header"    # the document's own fund (a line no document line stands behind)
 
 
+class Funded(NamedTuple):
+    """A line carried by the fund of what it takes back, not by the lines behind it (a credit
+    note's revenue on the (account, fund) cell its invoice booked it on): ``fund``, None for
+    no fund, and the document lines behind it (line number -> weight), named as its source."""
+    fund: str | None
+    lines: Mapping
+
+
+def line_legs(leg: dict, weights: Mapping, base: str) -> list[dict]:
+    """``leg``, one fund's part of an entry line, written once per document line behind it
+    (``weights``: line n, numbered from 1 -> what that line has of the leg), each part naming
+    its one line in ``source_lines``: so Change fund on one line moves what that line had and
+    nothing of another's (document_relabel). A line with no weight has no part; where no line
+    has one, nothing says how they share the leg and it names them all."""
+    from celerp.services.money import LINE_AMOUNT_KEYS, to_decimal
+
+    held = [(n, to_decimal(w)) for n, w in sorted(weights.items()) if to_decimal(w) > 0]
+    if len(held) < 2:
+        return [{**leg, "source_lines": [n for n, _ in held] or sorted(weights)}]
+    parts = [{**part, "source_lines": [n]} for part, (n, _) in zip(
+        split_lines_by_fund([leg], [(leg.get("fund_id") or None, w) for _, w in held], base), held)]
+    return [part for part in parts if any(part.get(key) for key in LINE_AMOUNT_KEYS)] or parts[:1]
+
+
 def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None], header_fund: str | None,
               base: str) -> list[dict]:
     """A document's entry with each line carried by the funds of the document lines behind it
@@ -921,11 +1266,11 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
 
     ``bases[i]`` says where ``entries[i]`` belongs: a mapping {document line n (1-based):
     weight} splits it over those lines' funds (``funds`` gives each line's fund, None for no
-    fund) in proportion to the weights, every leg naming its ``source_lines``; ``HEADER`` gives
-    it ``header_fund``; ``CONTROL`` writes it once per fund as the figure that balances that
-    fund's other legs, with that fund's lines as its source; None leaves it without a fund (a
-    stock or cost line). So every fund balances on its own as the whole entry did."""
-    from celerp.services.money import allocate_pro_rata, to_decimal, to_stored_float
+    fund) in proportion to the weights, each fund's part once per line (line_legs); ``HEADER`` gives
+    it ``header_fund``; a ``Funded`` basis gives it that fund; ``CONTROL`` writes it once per
+    fund as the figure that balances that fund's other legs, with that fund's lines as its
+    source; None leaves it without a fund (a stock or cost line). So every fund balances on its own as the whole entry did."""
+    from celerp.services.money import SIDE_PAIRS, to_decimal, to_stored_float
 
     legs: list[dict | None] = []
     control: dict | None = None
@@ -933,6 +1278,8 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
         if basis == CONTROL:
             control = line
             legs.append(None)
+        elif isinstance(basis, Funded):
+            legs.append({**line, "source_lines": sorted(basis.lines), **({"fund_id": basis.fund} if basis.fund else {})})
         elif basis == HEADER:
             legs.append({**line, "source_lines": [], **({"fund_id": header_fund} if header_fund else {})})
         elif not basis:
@@ -944,8 +1291,8 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
                 groups[funds.get(n)] = (total + max(to_decimal(weight), Decimal(0)), [*lines, n])
             shares = [(fund, weight if any(w for w, _ in groups.values()) else Decimal(1))
                       for fund, (weight, _) in groups.items()]
-            for leg, (fund, (_, lines)) in zip(split_lines_by_fund([line], shares, base), groups.items()):
-                legs.append({**leg, "source_lines": lines})
+            for leg, (_, lines) in zip(split_lines_by_fund([line], shares, base), groups.values()):
+                legs += line_legs(leg, {n: basis[n] for n in lines}, base)
     if control is None:
         return [leg for leg in legs if leg is not None]
 
@@ -954,19 +1301,21 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
     for leg in legs:
         if leg is not None:
             fund = leg.get("fund_id")
-            net[fund] = net.get(fund, Decimal(0)) + to_decimal(leg.get("debit") or 0) - to_decimal(leg.get("credit") or 0)
+            net[fund] = money_total((net.get(fund, Decimal(0)), money_net(leg.get("debit"), leg.get("credit"))))
             sources.setdefault(fund, set()).update(leg.get("source_lines") or [])
     owed = {fund: -amount for fund, amount in net.items() if amount}
-    fx = {field: allocate_pro_rata(to_decimal(control[field]), [abs(a) for a in owed.values()],
-                                   control.get("fx_currency"))
-          for field in ("fx_debit", "fx_credit") if control.get(field) and owed}
-    split = [{**{k: v for k, v in control.items() if k not in ("fx_debit", "fx_credit", "fund_id")},
+    fx = {field: _fund_parts(to_decimal(control[field]), [abs(a) for a in owed.values()], control.get("fx_currency"))
+          for field in SIDE_PAIRS[1] if control.get(field) and owed}
+    # Written for several funds, each balancing figure still names the entry it carries, which
+    # the journal boundary judges by what all its parts move (posted_copies).
+    dropped = ("fx_debit", "fx_credit", "fund_id")
+    split = [{**{k: v for k, v in control.items() if k not in dropped},
               "debit": to_stored_float(max(amount, Decimal(0))), "credit": to_stored_float(max(-amount, Decimal(0))),
               **{field: to_stored_float(abs(parts[i])) for field, parts in fx.items()},
               "source_lines": sorted(sources[fund]), **({"fund_id": fund} if fund else {})}
              for i, (fund, amount) in enumerate(owed.items())]
     at = legs.index(None)
-    return [leg for leg in legs[:at] + split + legs[at + 1:] if leg is not None]
+    return require_conserved(entries, [leg for leg in legs[:at] + split + legs[at + 1:] if leg is not None], base)
 
 
 def _movement_template(funds: dict[str, dict], fund_id) -> RestrictedFundMovement:
@@ -1014,11 +1363,11 @@ async def _check_movement(session: AsyncSession, company_id, data: dict, entries
             raise _movement_template(funds, e.get("fund_id"))
         by_fund = delta.setdefault(e["account"], {})
         fund_id = e.get("fund_id") or None
-        by_fund[fund_id] = by_fund.get(fund_id, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        by_fund[fund_id] = money_total((by_fund.get(fund_id, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     for code, by_fund in delta.items():
         by_fund = {f: v for f, v in by_fund.items() if round_money(v, currency)}
         delta[code] = by_fund
-        if round_money(sum(by_fund.values(), Decimal(0)), currency):
+        if round_money(money_total(by_fund.values()), currency):
             raise _movement_template(funds, next(iter(by_fund), None))
 
     na, _ = fund_measures(entries, accounts, net_assets)
@@ -1089,8 +1438,8 @@ async def _release_backing(session: AsyncSession, company_id, data: dict, amount
         if not isinstance(item, dict) or not isinstance(item.get("line_index"), int):
             raise missing
         key = (str(item.get("je_id") or ""), item["line_index"])
-        claims[key] = claims.get(key, Decimal(0)) + to_decimal(item.get("amount") or 0)
-    if any(v <= 0 for v in claims.values()) or round_money(sum(claims.values(), Decimal(0)) - amount, currency):
+        claims[key] = money_total((claims.get(key, Decimal(0)), to_decimal(item.get("amount") or 0)))
+    if any(v <= 0 for v in claims.values()) or round_money(money_total(claims.values()) - amount, currency):
         raise missing
 
     rows = await session.execute(select(Projection.entity_id, Projection.state).where(
@@ -1114,7 +1463,7 @@ async def _release_backing(session: AsyncSession, company_id, data: dict, amount
     taken = await released_by_line(session, company_id)
     for key, claim in claims.items():
         line = lines[key]
-        spent = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+        spent = money_net(line.get("debit"), line.get("credit"))
         if round_money(claim + taken.get(key, Decimal(0)) - spent, currency) > 0:
             raise RestrictedFundMovement("posting.fund.release_backing_used", fund=fund, code=line.get("account"))
 
@@ -1145,6 +1494,15 @@ def stock_codes(settings: dict) -> set[str]:
     return set().union(*(scope_codes(settings, role) for role in STOCK_ROLES))
 
 
+def for_no_line(leg: Mapping, stock: set[str]) -> bool:
+    """Whether ``leg`` of a document's entry stands behind no document line and not behind the
+    document either, so no fund choice reaches it and it keeps the fund it was booked on: a
+    line on a stock account (``stock``, stock_codes), or landed cost (it names the goods that
+    took it, ``goods_lot`` or ``goods_lines``) booked for no line (it has no ``source_lines``;
+    auto_je._as_booked). A line the document itself stands behind names an empty list."""
+    return leg["account"] in stock or ("source_lines" not in leg and bool(leg.get("goods_lot") or leg.get("goods_lines")))
+
+
 def _check_fund_lines(settings: dict, entries: list[dict], named: set[str], funds: dict[str, dict],
                       restricted_na: set[str], retained: set[str], *, new: bool) -> None:
     """Rules 1, 2, 3 and 7 of check_fund_rules, for a company with funds turned on."""
@@ -1161,7 +1519,7 @@ def _check_fund_lines(settings: dict, entries: list[dict], named: set[str], fund
     net: dict[str | None, Decimal] = {}
     for e in entries:
         fund_id = e.get("fund_id") or None
-        net[fund_id] = net.get(fund_id, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        net[fund_id] = money_total((net.get(fund_id, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     for fund_id, difference in sorted(net.items(), key=lambda kv: (kv[0] is None, kv[0] or "")):
         if round_money(difference, currency):
             raise UnbalancedJournalEntry(
@@ -1230,9 +1588,13 @@ def unrestricted_label() -> str:
     return t("posting.fund.unrestricted")
 
 
-async def require_destinations(session: AsyncSession, company_id, codes) -> dict[str, dict] | None:
+async def require_destinations(session: AsyncSession, company_id, codes, *,
+                               foreign_amounts: bool = False) -> dict[str, dict] | None:
     """Refuse a new posting a user directed to any of ``codes`` unless each is an account
-    in the chart, active, with nothing under it (a header only sums the accounts below it).
+    in the chart, active, with nothing under it (a header only sums the accounts below it),
+    and not a bank kept in another currency than the books' unless the form it was chosen on
+    carries each line's amount in that currency and its rate (``foreign_amounts``): any
+    other form posts books-currency amounts the bank could never read.
 
     The accounts stay as read until the transaction ends (the company lock), so switching one off or
     putting an account under it waits for the posting, and a posting that waited for such
@@ -1246,17 +1608,27 @@ async def require_destinations(session: AsyncSession, company_id, codes) -> dict
     if accounts is None:
         return None
     for code in sorted(set(codes)):
-        problem = _destination_problem(accounts.get(code))
+        problem = _destination_problem(accounts.get(code), foreign_amounts=foreign_amounts)
         if problem is not None:
-            raise HTTPException(status_code=422, detail=refusal(
-                f"posting.destination.{problem}", _DESTINATION_PROBLEMS[problem].format(code=code), code=code))
+            raise HTTPException(status_code=422, detail=destination_refusal(problem, code, accounts.get(code)))
     return accounts
+
+
+def destination_refusal(problem: str, code: str, account: dict | None, /, **params) -> dict:
+    """The refusal for ``problem`` (a key of _DESTINATION_PROBLEMS) on account ``code``;
+    ``params`` add what the caller's page names (such as the role)."""
+    if problem == "foreign_bank":
+        params["currency"] = account["foreign_bank"]
+    return refusal(f"posting.destination.{problem}",
+                   _DESTINATION_PROBLEMS[problem].format(code=code, **params), code=code, **params)
 
 
 _DESTINATION_PROBLEMS = {
     "not_in_chart": "Account {code} is not in the chart of accounts.",
     "inactive": "Account {code} is inactive. Choose an active account.",
     "header": "Account {code} is a header account. Choose one of the accounts under it.",
+    "foreign_bank": "Account {code} is a bank account kept in {currency}, another currency than the books'. "
+                    "Choose an account that is not a bank account kept in another currency.",
 }
 
 _INCOME_ACCOUNT_PROBLEMS = {
@@ -1267,7 +1639,7 @@ _INCOME_ACCOUNT_PROBLEMS = {
 }
 
 
-def _destination_problem(account: dict | None) -> str | None:
+def _destination_problem(account: dict | None, *, foreign_amounts: bool = False) -> str | None:
     """Why ``require_destinations`` refuses an account (a key of _DESTINATION_PROBLEMS),
     or None when a new posting may go to it."""
     if account is None:
@@ -1276,6 +1648,8 @@ def _destination_problem(account: dict | None) -> str | None:
         return "inactive"
     if account["has_children"]:
         return "header"
+    if account.get("foreign_bank") and not foreign_amounts:
+        return "foreign_bank"
     return None
 
 
@@ -1302,11 +1676,11 @@ async def require_income_account(session: AsyncSession, company_id, code: str, *
         return
     account = accounts.get(code)
     problem = _destination_problem(account)
-    if problem is None and account["account_type"] not in ROLE_TYPES[AccountRole.SALES_REVENUE]:
+    if problem in (None, "foreign_bank") and account["account_type"] not in ROLE_TYPES[AccountRole.SALES_REVENUE]:
         problem = "not_revenue"
     if problem is None:
         return
-    if item is not None:
+    if item is not None and problem in _INCOME_ACCOUNT_PROBLEMS:
         detail = refusal(f"posting.income_account.{problem}",
                          _INCOME_ACCOUNT_PROBLEMS[problem].format(item=item, code=code), item=item, code=code)
     elif problem == "not_revenue":
@@ -1314,7 +1688,7 @@ async def require_income_account(session: AsyncSession, company_id, code: str, *
                          f"Account {code} is of type {account['account_type']}. Sales are credited to a revenue account.",
                          code=code, type=account["account_type"])
     else:
-        detail = refusal(f"posting.destination.{problem}", _DESTINATION_PROBLEMS[problem].format(code=code), code=code)
+        detail = destination_refusal(problem, code, account)
     raise HTTPException(status_code=422, detail=detail)
 
 
@@ -1333,7 +1707,7 @@ async def require_settlement_account(session: AsyncSession, company_id, code: st
     Only a new settlement is checked. Giving back money already recorded posts
     through the account it came in through, even if that account is now inactive.
     """
-    accounts = await require_destinations(session, company_id, {code})
+    accounts = await require_destinations(session, company_id, {code}, foreign_amounts=True)
     account_type = (accounts or {}).get(code, {}).get("account_type")
     if accounts is not None and account_type != "asset":
         raise HTTPException(status_code=422, detail=refusal(

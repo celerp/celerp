@@ -27,6 +27,9 @@ return and a revert take off the books.
 - A bill taken back to its order reverses the tax and payable its returns took off with the
   bill, and finalizing it again puts them back.
 - Goods in a lot split off before the receipt never came in on it, so they cannot go back on it.
+- Taking a bill back to its order gives each sale back the landed cost of the bill its shipped
+  units carried, also when a later receipt into the lot changed what a unit carried, and
+  leaves a sale shipped before the bill came in as it was.
 - Finalizing a bill again after taking it back to its order puts its freight where it was:
   the units still held carry it, the units sold expensed it and the units sent back
   shrank it.
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import ast
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -127,8 +131,8 @@ def test_allocate_landed_cost_is_largest_remainder():
 
     goods = [{"key": i, "value": 1.0, "qty": 1.0} for i in range(7)]
     out = allocate_landed_cost(goods, [{"kind": "freight", "amount": 0.05}], "USD")
-    shares = sorted(out[i].get("freight", 0.0) for i in range(7))
-    assert shares == [0.0, 0.0, 0.01, 0.01, 0.01, 0.01, 0.01], shares
+    shares = sorted(out[i].get("freight", Decimal(0)) for i in range(7))
+    assert shares == [0, 0, *[Decimal("0.01")] * 5], shares
 
 
 async def test_bill_lines_never_take_a_negative_freight_pool(client, session, auth):
@@ -154,53 +158,79 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 # Every function that spreads an amount over parts through the allocator.
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
+    ("celerp/services/money.py", "_amount_shares"): "booked_shares: an amount over parts by what each booked, the rest by size",
+    ("celerp/services/money.py", "_units_share"): "booked_shares in units: one part's running share of what it booked",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
+    ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
+    (_AJE, "void_landed_capitalisation"): "a purchase's landed cost already sold, over the sales by the landed cost their shipped units carried",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",
     (_AJE, "_legacy_cogs_truth"): "an older fulfilment entry's relief beyond its other lots over the lots placed since",
-    (_AJE, "_shares"): "a cost of sales over its lots and accounts, and a cost claim over its lots",
-    (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, discounts included",
     (_AJE, "_line_allocations"): "a sale's net and revenue over its lines",
     (_AJE, "_stamp_gifts"): "a revenue line over its gift part and the rest",
     (_FA_DISPOSAL, "_split"): "an asset's balances over the part disposed of and the rest",
     (_FA_OPS, "register"): "a bill line's cost over the separate assets it registers",
     (_FA_OPS, "plan"): "register's split of that cost, worked out before anything is written",
-    (_MFG, "_close"): "a production run's cost over its outputs",
+    (_MFG, "_output_shares"): "a production run's cost over its outputs by cost share, then over each output's lots by quantity",
     (_MFG, "reconcile"): "a production run's variance over its outputs",
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
-    (_DOCS, "_returned_cost"): "a sold lot's booked cost over the units a customer returns, net of what the units back before were given",
-    (_DOCS, "replay"): "(_SoldLotsBack.replay) what an earlier return receipt posted for a returned lot over the sold lots its units came back from",
-    (_AJE, "return_booked"): "a return receipt's posted line over the lots of its account that it took back",
-    (_DOCS, "_received_landed"): "a line's landed cost over its receipts",
-    (_DOCS, "_freight_since_receipt"): "freight over a receipt's lineage",
-    (_DOCS, "share"): "a lot's freight over the units that stay and the units that left it",
-    (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back over its lineage",
+    (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
     (_DOCS, "sent_back"): "a bill's landed cost over its own units sent back",
-    (_INV, "carve_cost"): "a lot's cost over a part and the rest",
+    (_INV, "carve_cost"): "a lot's cost over a part and the rest, or what it carries beyond its units with their own booked cost over the other units of the part, cumulatively",
     (_INV, "kept"): "carve_cost's share of one amount",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
-    (_AJE, "payment_return_entries"): "a payment given back over the funds its own entry posted on",
-    (_AJE, "taken"): "payment_return_entries' fund shares of what has been given back so far",
-    (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",
-    (_JA, "fund_open_shares"): "a settlement over each fund's open part of a document's balance",
-    (_JA, "split_lines_by_fund"): "an entry's line amounts over the funds of its shares",
-    (_JA, "fund_legs"): "a document entry's lines over the funds of the document lines behind them",
+    (_JA, "_shares_within"): "an amount over the funds holding a pooled account, or a note's application over the funds both records hold open, pro rata to each balance",
+    (_JA, "fund_open_shares"): "a settlement over the weights of an explicit fund allocation",
+    (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
+}
+
+# Every function that reads back a booked split (money.booked_shares): what each part was
+# booked stands, and only a part never booked is spread, by its size, inside its own scope.
+_BOOKED_READERS = {
+    (_JA, "fund_open_shares"): "a settlement of a document over what it posted to each fund, less what earlier settlements took",
+    (_AJE, "_identified"): "a sale's cost of sales over the lots it was booked on",
+    (_AJE, "release_credit_note_open"): "a credit note's tax over the part of its total left open when its invoice is void",
+    (_AJE, "unshipped_claims"): "an allocated lot's claim over the parts its goods were split into, by the value each carries",
+    (_AJE, "_take"): "a cost claim taken off the lots that hold it",
+    (_AJE, "_recognized_by_account"): "what a sale recognised per account, partly shipped",
+    (_AJE, "moved_costs"): "a cost claim's booked amount over the units it moves to another lot",
+    (_AJE, "_less_moved"): "a cost move's amount over the units each allocated lot gives to it",
+    (_AJE, "payment_return_entries"): "a payment given back, running over the funds its own entry posted on",
+    (_AJE, "taken"): "payment_return_entries' running fund shares of what has been given back so far",
+    (_AJE, "sale_relief"): "what a sale's standing entries relieved per lot",
+    (_AJE, "split_on_weights"): "an amount that trues up or takes back a posting, over the accounts that posting booked its role on",
+    (_AJE, "_revenue_credit"): "a credit note's revenue over the accounts its invoice sold on, from one budget with the other notes",
+    (_AJE, "_revenue_credited"): "a historical credit note's revenue on a schedule's account over the schedules there",
+    (_AJE, "_credit_note_lines"): "a credit note's gift over its spread lines, after what the other notes gave back",
+    (_AJE, "weighed"): "_credit_note_lines' revenue linked to an account over the invoice lines that account sold on",
+    ("celerp/services/fulfill.py", "_return_attribution"): "a sold lot's relief over the returns that bring it back",
+    ("celerp/services/fulfill.py", "take"): "_return_attribution's share of one return",
+    ("celerp/services/fulfill.py", "receipts_booked"): "what a receipt of returned goods posted over its lots, inside each account or consignor",
+    ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
+    ("celerp/services/lot_origin.py", "_value_by_fund"): "a bill's landed cost on a lot moved to another stock account, over the funds recorded to hold it there",
+    ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
+    (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
+    (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",
+    (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
+    (_DOCS, "_freight_sent_back"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
 }
 
 # Functions that put a rounding unit on one part, and why that is not a spread over parts.
 _RESIDUALS = {
     (_AJE, "create_for_landed_capitalisation"): "one rounding unit on the largest expensed role",
+    (_AJE, "landed_debits"): "the same unit, where create_for_landed_capitalisation places it",
     (_AJE, "_base_debits"): "the conversion's rounding unit on the largest goods line",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_expand_item_lines"): "report display",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_split_cash_movement"): "cash flow report",
     (_FA_ENGINE, "_merged"): "an asset's residual value, not a rounding unit",
     (_FA_ENGINE, "_restated"): "an asset's residual value, not a rounding unit",
     (_FA_SETUP, "check_policy"): "a class's residual percent, not a rounding unit",
+    (_JA, "_fund_parts"): "the sub-cent part of a figure finer than its currency's cents, kept on one part so the parts sum to the figure posted",
 }
 
 
@@ -222,6 +252,8 @@ def _residual_placers() -> set[tuple[str, str]]:
 def test_every_spread_goes_through_the_allocator():
     spreaders = _callers("allocate_pro_rata", "received_share")
     assert set(spreaders) == set(_SPREADERS), sorted(set(spreaders) ^ set(_SPREADERS))
+    readers = _callers("booked_shares")
+    assert set(readers) == set(_BOOKED_READERS), sorted(set(readers) ^ set(_BOOKED_READERS))
     placers = _residual_placers()
     assert placers == set(_RESIDUALS), sorted(placers ^ set(_RESIDUALS))
 
@@ -339,9 +371,11 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
     if currency:
         extra.update(currency=currency, conversion_rate=rate)
     rate = rate or 1.0
+    # Prices in the bill's own smallest unit: yen have no decimal places.
+    unit = 100 if currency == "JPY" else 1
     docs, lots = [], []
-    for i, (q, p, s) in enumerate([(13, 0.37, 1.01), (7, 3.33, 11.11), (11, 1.07, 0.97), (9, 2.21, 0.13),
-                                   (17, 0.19, 3.07)]):
+    for i, (q, p, s) in enumerate([(13, 37, 101), (7, 333, 1111), (11, 107, 97), (9, 221, 13), (17, 19, 307)]):
+        p, s = p * unit / 100, s * unit / 100
         doc, [lot] = await _received(client, session, auth, [_goods(p, q)], from_order=bool(i % 2),
                                      shipping=s, **extra)
         docs.append(doc)
@@ -382,8 +416,9 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
 @pytest.mark.parametrize("currency, rate", [("EUR", 36.123457), ("JPY", 0.0067)], ids=["EUR", "JPY"])
 async def test_returning_a_bill_one_unit_at_a_time_ends_exactly(client, session, auth, currency, rate):
     await _seed(session, auth)
-    doc, [lot] = await _received(client, session, auth, [_goods(0.37, 13)], from_order=False, shipping=1.01,
-                                 currency=currency, conversion_rate=rate, **_VAT)
+    unit = 100 if currency == "JPY" else 1  # yen have no decimal places
+    doc, [lot] = await _received(client, session, auth, [_goods(0.37 * unit, 13)], from_order=False,
+                                 shipping=1.01 * unit, currency=currency, conversion_rate=rate, **_VAT)
     for i in range(13):
         r = await _return(client, auth, doc, lot, 1)
         assert r.status_code == 200, r.text
@@ -613,4 +648,52 @@ async def test_refinalize_after_revert_puts_the_freight_back_where_it_was(client
     # The sale took 0.25 of the 1.00 at the lot's average and the two sent back the 0.75 left
     # (0.50 each, capped at what the lot held), so none of it stays on the lot either way.
     assert _doc_pools(await _state(session, auth, lot), doc) == pools == {}
+    await assert_settled(client, session, auth)
+
+
+async def _cost_of_sales(session, auth, doc: str) -> float:
+    from celerp.services import auto_je
+    from celerp.services.money import money_net, money_total
+
+    session.expire_all()
+    return float(money_total(money_net(e.get("debit"), e.get("credit"))
+                             for e in await auto_je.cogs_legs(session, auth["company_id"], [doc])
+                             if e["account"].startswith("5")))
+
+
+# A lot of 10 at 10.00; order A adds 10 with 20.00 shipping, so 1.00 a unit over the 20 held.
+# The first sale ships 5 (5.00 of A's shipping). Order B adds 15 with no shipping, so A's 15.00
+# left is 0.50 a unit over the 30 held, and the second sale ships 10 (5.00 again). A's 10 go
+# back to the supplier with the last 10.00. Taken back to its order, A gives each sale back the
+# 5.00 it carried, not 3.33 and 6.67 by the units they shipped.
+async def test_revert_gives_each_sale_back_the_landed_cost_its_units_carried(client, session, auth):
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 10, 10.0)
+    a = await _po_into(client, auth, lot, 10, 1.0, shipping=20.0)
+    first = await _sell(client, auth, lot, 5)
+    await _po_into(client, auth, lot, 15, 1.0)
+    second = await _sell(client, auth, lot, 10)
+    assert (await _return(client, auth, a, lot, 10)).status_code == 200
+    before = [await _cost_of_sales(session, auth, sale) for sale in (first, second)]
+    assert (await _post(client, auth, a, "revert-to-draft")).status_code == 200
+    after = [await _cost_of_sales(session, auth, sale) for sale in (first, second)]
+    assert [round(was - now, 2) for was, now in zip(before, after)] == [5.0, 5.0]
+    await assert_settled(client, session, auth)
+
+
+# A sale ships 5 of the lot before bill A comes into it, so its units carry none of A's
+# shipping. 5 of the lot are then written off, taking 5.00 of the 15.00 along, and A's 10 go
+# back to the supplier. Taken back to its order, A leaves the sale's cost as it was: the sale
+# never held any of A's shipping.
+async def test_revert_leaves_a_sale_shipped_before_the_bill_as_it_was(client, session, auth):
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 10, 10.0)
+    early = await _sell(client, auth, lot, 5)
+    a = await _po_into(client, auth, lot, 10, 1.0, shipping=15.0)
+    await _writeoff(client, auth, lot, 5)
+    assert (await _return(client, auth, a, lot, 10)).status_code == 200
+    before = await _cost_of_sales(session, auth, early)
+    r = await _post(client, auth, a, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    assert await _cost_of_sales(session, auth, early) == before
     await assert_settled(client, session, auth)

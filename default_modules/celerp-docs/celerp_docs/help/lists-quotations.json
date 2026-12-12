@@ -2,36 +2,95 @@
   "id": "docs.lists-quotations",
   "title": "Lists and quotations",
   "summary": "Draft a list or quotation and convert it to an invoice once it is accepted.",
-  "keywords": ["list", "quotation", "quote", "draft", "convert"],
-  "routes": ["/lists", "/lists/{entity_id}", "/lists/import"],
+  "keywords": [
+    "list",
+    "quotation",
+    "quote",
+    "draft",
+    "convert"
+  ],
+  "routes": [
+    "/lists",
+    "/lists/{entity_id}",
+    "/lists/import"
+  ],
   "permission": "view_documents",
   "order": 3,
-  "checked": "2c8bc6964b6b66fd9839e951b5f6ddc3ee9c2a7757cbf09a1e690a4e255a5558",
+  "checked": "31802fa396186ae653dd6385172bf8af5cd242019fa9b392c76633303cbe953b",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
-      "labels": {"lists": "nav.lists_quotations", "new": "page.new_list"},
-      "image": null,
-      "capture": {"route": "/lists", "selector": "main", "actions": []}
+      "labels": {
+        "lists": "nav.lists_quotations",
+        "new": "page.new_list"
+      },
+      "image": "img/lists-quotations-1.webp",
+      "capture": {
+        "route": "/lists",
+        "selector": "main",
+        "actions": [],
+        "evidence": [
+          "{lists}",
+          "{new}"
+        ]
+      }
     },
     {
-      "text": "Click a list or quotation to open it, add or change its lines and see its total.",
+      "text": "Click a list or quotation to open it. Its lines show each item with its quantity, price and line total; on a draft you add or change the lines here.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/lists", "selector": "main", "actions": []}
+      "image": "img/lists-quotations-2.webp",
+      "capture": {
+        "route": "/lists",
+        "selector": "[id^=list-line-section-]",
+        "actions": [
+          {
+            "click": "table tbody tr a"
+          },
+          {
+            "wait": "table.doc-lines"
+          }
+        ],
+        "evidence": [
+          "table.doc-lines tbody tr"
+        ]
+      }
     },
     {
       "text": "On {title}, use {dl} for a blank spreadsheet in the expected format, fill it in and upload it to bring in many quotations at once.",
-      "labels": {"title": "lists_import.import_lists", "dl": "btn.download_template"},
-      "image": null,
-      "capture": {"route": "/lists/import", "selector": "main", "actions": []}
+      "labels": {
+        "title": "lists_import.import_lists",
+        "dl": "btn.download_template"
+      },
+      "image": "img/lists-quotations-3.webp",
+      "capture": {
+        "route": "/lists/import",
+        "selector": "main",
+        "actions": [],
+        "evidence": [
+          "{dl}"
+        ]
+      }
     },
     {
       "text": "You can also ask the assistant to create a list or quotation, reprice it, finalize it or convert it into a document. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/lists", "selector": "main", "actions": []}
+      "image": "img/lists-quotations-4.webp",
+      "capture": {
+        "route": "/ai",
+        "selector": "#ai-chat-form",
+        "actions": [
+          {
+            "fill": "#ai-query-input",
+            "value": "Convert my latest quotation into an invoice"
+          }
+        ],
+        "evidence": [
+          "#ai-query-input"
+        ]
+      }
     }
   ],
-  "related": ["docs.sales-documents"]
+  "related": [
+    "docs.sales-documents"
+  ]
 }

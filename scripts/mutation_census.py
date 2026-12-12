@@ -220,8 +220,8 @@ def report(folders, out, coverage_path=None, gaps=mutation_coverage_gaps.GAPS_PA
               f"in {len({d[0] for d in bundled})} files; in ui/: {len(decorators) - len(bundled)}.",
               f"- Mutating routes the test apps serve: {len(mutating)} "
               f"(api {sum(1 for k in mutating if k[0] == 'FastAPI')}, ui {sum(1 for k in mutating if k[0] == 'FastHTML')}).",
-              f"- Receivers of the bundled decorators: "
-              f"{', '.join(f'{r or "?"} {n}' for r, n in sorted(_count(d[4] for d in bundled).items()))}.",
+              "- Receivers of the bundled decorators: "
+              + ", ".join(f"{r or '?'} {n}" for r, n in sorted(_count(d[4] for d in bundled).items())) + ".",
               f"- Decorated in the source but not served by the test apps: {len(unmounted)}.", ""]
     classes = defaultdict(list)
     for (app, method, path), row in sorted(mutating.items()):

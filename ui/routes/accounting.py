@@ -8,7 +8,6 @@ Reading the books happens under /reports; this module is the side you act on.
 
 from __future__ import annotations
 
-import math as _math
 import re
 import json as _json
 import uuid
@@ -27,7 +26,6 @@ from ui.components.funds import chosen_fund, fund_options, funds_in_use, journal
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD, key_reused
 from ui.components.shell import base_shell, no_access_banner, no_access_text, page_header, page_title, toast_header
-from celerp.services.currencies import CURRENCY_CODES
 from ui.components.report_kit import (
     action_bar, csv_response as _csv_response, date_params as _date_params,
     href as _href, journal_totals as _journal_totals,
@@ -52,7 +50,7 @@ from ui.routes.recognition import PAGE as RECOGNITION_PAGE
 from ui.routes.reports import (
     _company_today, _date_filter_bar, _page_or_fragment, _parse_dates,
 )
-from celerp.services.money import CURRENCY_DP, DEFAULT_DP, currency_dp
+from celerp.services.money import CURRENCY_DP, DEFAULT_DP, SIDES, currency_dp, to_float
 from ui.components.encode import html_response, js_value, safe_url
 
 
@@ -219,11 +217,10 @@ def setup_routes(app):
             if error is None:
                 error = (no_access_text(e) if e.status == 403
                          else e.detail or t("acct.error_loading_data"))
-        # Copied amounts arrive as numbers and show at the currency's precision;
+        # Copied amounts arrive as numbers and show at their line's currency precision;
         # typed amounts stay as they were typed.
-        dp = currency_dp(base_currency)
-        lines = [{**line, **{k: f"{line[k]:.{dp}f}" for k in ("debit", "credit")
-                             if isinstance(line.get(k), float)}}
+        lines = [{**line, **{k: f"{line[k]:.{currency_dp(line.get('currency') or base_currency)}f}"
+                             for k in SIDES if isinstance(line.get(k), float)}}
                  for line in lines]
         return await base_shell(
             page_header(t("acct.new_journal_entry", get_lang(request))),
@@ -255,8 +252,9 @@ def setup_routes(app):
                 ts, memo = copied["ts"], copied["memo"]
                 date_hint = t("acct.post_again_date_hint", date=copied["source_ts"])
                 lines = [{"account": l.get("account") or "", "contact": l.get("contact") or "",
-                          "debit": float(l["debit"]) if l.get("debit") else "",
-                          "credit": float(l["credit"]) if l.get("credit") else ""}
+                          "debit": to_float(l["debit"]) if l.get("debit") else "",
+                          "credit": to_float(l["credit"]) if l.get("credit") else "",
+                          "currency": l.get("currency") or "", "rate": l.get("rate") or ""}
                          for l in copied.get("entries") or []]
             except APIError as e:
                 # Post again is chosen on Client companies, so a missing entry leads back there.
@@ -310,27 +308,20 @@ def setup_routes(app):
             # the columns existed: no currency key, no rate key. Same for a line
             # nobody named and the contact key.
             entries = [
-                {"account": l["account"], "debit": float(l["debit"] or 0), "credit": float(l["credit"] or 0),
+                {"account": l["account"], "debit": api.typed_amount(l["debit"] or 0),
+                 "credit": api.typed_amount(l["credit"] or 0),
                  **({"contact": l["contact"]} if l["contact"] else {}),
                  **({"currency": l["currency"]} if l["currency"] else {}),
-                 **({"rate": float(l["rate"])} if l["rate"] else {}),
+                 **({"rate": api.typed_amount(l["rate"])} if l["rate"] else {}),
                  **({"fund_id": chosen_fund(l["fund"])} if chosen_fund(l["fund"]) else {})}
                 for l in lines
             ]
-            if any(not (_math.isfinite(e["debit"]) and _math.isfinite(e["credit"])) for e in entries):
-                error = t("acct.err_amounts_numeric")
+            # What each line's currency and rate mean is the journal boundary's to judge, as
+            # for every other door; only a figure that is not a number (refused by typed_amount) stops here.
+        except APIError as e:
+            error = api.error_message(e)
         except ValueError:
             error = t("acct.err_amounts_numeric")
-
-        if error is None:
-            for e in entries:
-                if e.get("currency") and e["currency"] not in CURRENCY_CODES:
-                    error = t("acct.err_currency_unknown", currency=e["currency"])
-                    break
-                r = e.get("rate")
-                if r is not None and (not _math.isfinite(r) or r <= 0):
-                    error = t("acct.err_rate_positive")
-                    break
 
         if error is None:
             try:

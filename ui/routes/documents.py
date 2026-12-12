@@ -26,10 +26,9 @@ from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
-from celerp.importers.tabular import finite_float
 from celerp.services.units import (
-    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
-    unit_decimals,
+    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, is_non_stock_line, line_receive_kind, plain_number,
+    quantity_step, sum_quantities, unit_decimals,
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
@@ -45,7 +44,8 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import document_line_amount, to_decimal, to_stored_float, round_money, currency_dp, rate_dp
+from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
+                                   round_rate, to_decimal, to_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -63,7 +63,7 @@ from ui.components.doc_money import ATTRS as DOC_MONEY_ATTRS, redraw_trigger as 
 from ui.components.preview_confirm import FORM_ATTRS as CONFIRMS_PREVIEW, PREVIEW_ATTRS, binding_input, confirmed_binding
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD
 from ui.components.operation_key import (
-    operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
+    kept_operation_key, operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
 )
 
 
@@ -516,9 +516,10 @@ def _enrich_doc_files(doc: dict) -> list[dict]:
 
 def _doc_files_section(entity_type: str, entity_id: str, files: list[dict], **kwargs):
     return _shared_doc_files_section(entity_type, entity_id, files, **kwargs)
-from ui.components.notes import _safe_id
+from ui.components.files import _safe_id
 from ui.config import get_token as _token, get_role as _get_role
 from ui.i18n import category_label, doc_type_label, get_lang, refusal_text, sentence, t
+from ui.routes.csv_import import cell_number
 from ui.routes.reports import _company_today, _date_presets, _get_company, _parse_dates, _resolve_preset
 
 logger = logging.getLogger(__name__)
@@ -1393,8 +1394,10 @@ async def _list_total_notice(token: str, entity_id: str, lst: dict) -> FT | None
     on a completed or void quotation too, where the server keeps the total and says why."""
     if not _list_behavior(lst.get("list_type")).money:
         return None
+    from celerp_docs.doc_projections import RESTORE_POINT
+
     cur = lst.get("currency")
-    if previous := lst.get("totals_before_recalc"):
+    if previous := lst.get(RESTORE_POINT):
         return Div(
             Span(t("documents.list_total_recalculated", old=fmt_money(previous["totals"]["total"], cur),
                    new=fmt_money(lst.get("total"), cur))),
@@ -1474,13 +1477,42 @@ def _return_box_id(entity_id) -> str:
     return f"receive-return-{str(entity_id).replace(':', '-')}"
 
 
-def _render_receive_return_section(doc: dict):
-    """Receive Returns button - shown on credit notes when celerp-inventory is installed.
+def _customer_return_rows(doc: dict) -> list[dict]:
+    """What a credit memo's receive box offers: each stocked line, at the memo's quantity less
+    what came back of its SKU already (earlier lines first), so an ordinary return needs
+    nothing typed and a second visit offers only the rest."""
+    from decimal import Decimal
+    back: dict[str, Decimal] = {}
+    for got in doc.get("return_received_items") or []:
+        back[got.get("sku") or ""] = sum_quantities((back.get(got.get("sku") or "", 0), got.get("quantity")))
+    rows: list[dict] = []
+    for li in doc.get("line_items") or []:
+        sku = li.get("sku") or ""
+        if not sku or is_non_stock_line(li.get("inventory_type"), li.get("sell_by")):
+            continue
+        quantity = sum_quantities((li.get("quantity"),))
+        taken = min(quantity, back.get(sku, Decimal(0)))
+        back[sku] = back.get(sku, Decimal(0)) - taken
+        rows.append({"sku": sku, "item_id": li.get("item_id") or "", "name": li.get("name") or sku,
+                     "unit": li.get("unit") or "", "quantity": plain_number(quantity - taken)})
+    return rows
 
-    Mirrors _render_fulfill_section() but for the return direction.
-    Hidden on draft/void. Shows badge once return_received_items is set.
-    Clicking fires the receive-return endpoint with all CN line items as hidden fields (full qty, no inline editing).
-    """
+
+def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
+                                   notice: str | dict | None = None, confirm_extra: bool = False,
+                                   operation_key: str = ""):
+    """The receive box of a finalized credit memo, when celerp-inventory is installed.
+
+    Each stocked line has its own quantity field, at what the memo credits less what came
+    back already (_customer_return_rows); the user changes it to what actually came back, leaves it at
+    0 for goods that did not, and adds a product the memo does not name. Receiving never
+    changes the memo. ``rows`` keeps what the user entered when the server asks for more:
+    a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
+    from), or, with ``confirm_extra``, whether goods already received came in again.
+    ``notice`` is the server's message, shown in the box, and ``operation_key`` the key of the
+    form it answers, so the corrected form is the same operation. A memo with no stocked line
+    still offers the row for a product it does not name. Once goods came in, the box lists
+    them with Revert Return Stock, and the same form folds under Receive more goods."""
     from celerp.modules.loader import loaded_modules
     if not any(m["name"] == "celerp-inventory" for m in loaded_modules()):
         return ""
@@ -1491,63 +1523,68 @@ def _render_receive_return_section(doc: dict):
 
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     cid_safe = _return_box_id(entity_id)
-
-    # Already received - show Revert Return Stock button (GDR: user must be able to undo)
     received = doc.get("return_received_items") or []
-    if received:
-        undo_form = Form(
-            Button(t("btn.revert_return_stock"),
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.revert_return_tooltip"),
-            ),
-            hx_delete=f"/docs/{entity_id}/receive-return",
-            hx_confirm=t("documents.revert_return_confirm"),
-            hx_target=f"#{cid_safe}",
-            hx_swap="outerHTML",
-        )
-        return Div(undo_form, id=cid_safe)
+    rows = _customer_return_rows(doc) if rows is None else rows
 
-    # Only show button if there are stocked line items to return
-    line_items = doc.get("line_items") or []
-    stocked = [li for li in line_items if (li.get("sku") or "") and (li.get("sell_by") or "") not in ("service", "hour")]
-    if not stocked:
-        return ""
+    def row_fields(i: int, row: dict) -> Div:
+        # A memo line shows its product; a product the memo does not name is picked by its SKU.
+        product = ([Span(row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})",
+                         cls="receive-row__label"),
+                    Input(type="hidden", name=f"items[{i}][sku]", value=row["sku"])] if row.get("name") else
+                   [searchable_select(f"items[{i}][sku]", [], value=row.get("sku") or "",
+                                      placeholder=t("documents.receive_other_product"),
+                                      search_url="/docs/return-product-options",
+                                      aria_label=t("documents.receive_other_product"))])
+        value = ([_line_number_field("", name=f"items[{i}][unit_cost]", min="0", step="any",
+                                     value=row.get("unit_cost") or "", placeholder=t("documents.receive_unit_value"),
+                                     aria_label=t("documents.receive_unit_value"), style="width:9em;",
+                                     cls="li-measure-input", required=True)]
+                 if row.get("unit_cost") or (row.get("sku") and row["sku"] in value_for) else [])
+        return Div(*product,
+                   *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
+                   _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
+                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input"),
+                   *value, cls="receive-row inline-form-row")
 
-    # Hidden fields carry sku + quantity only - backend resolves all other values
-    hidden_fields = []
-    for i, li in enumerate(stocked):
-        hidden_fields += [
-            Input(type="hidden", name=f"items[{i}][sku]",      value=li.get("sku", "")),
-            Input(type="hidden", name=f"items[{i}][quantity]", value=str(li.get("quantity") or 0)),
-        ]
+    if all(row.get("name") for row in rows):
+        rows = [*rows, {}]
+    lines = [row_fields(i, row) for i, row in enumerate(rows)]
 
-    return Div(
-        Form(
-            *hidden_fields,
-            operation_key_input(),
-            Button(t("btn.receive_returns"),
-                cls="btn btn--primary btn--sm",
-                title=t("documents.receive_returns_tooltip"),
-                hx_post=f"/docs/{entity_id}/receive-return",
-                hx_confirm=t("documents.receive_returns_confirm"),
-                hx_encoding="application/x-www-form-urlencoded",
-                hx_target=f"#{cid_safe}",
-                hx_swap="outerHTML",
-                hx_include="closest form",
-            ),
-        ),
-        id=cid_safe,
+    target = dict(hx_post=f"/docs/{entity_id}/receive-return", hx_target=f"#{cid_safe}", hx_swap="outerHTML")
+    form = Form(
+        *([Div(refusal_text(notice) if isinstance(notice, dict) else notice, cls="field-error", role="alert")]
+          if notice else []),
+        *lines,
+        operation_key_input(operation_key),
+        Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
+               cls="btn btn--primary btn--sm", title=t("documents.receive_returns_tooltip"),
+               **({"name": "extra", "value": "1"} if confirm_extra else {})),
+        **target,
     )
-
-
-
-    """Fulfillment badge - shown when doc is fulfilled."""
-    fs = doc.get("fulfillment_status") or ""
-    if fs == "fulfilled":
-        return Span(t("doc.fulfilled"), cls="badge badge--active")
-    if fs == "partial":
-        return Span(t("doc.partially_fulfilled"), cls="badge badge--amber")
-    return None
+    if not received:
+        return Div(form, id=cid_safe)
+    got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
+                  *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
+               for r in received], cls="receive-return__got")
+    # What a release let this note take back past what was sold, and what its receipts booked
+    # above or below the cost its sales relieved, kept as booked (API return_excess, value signed;
+    # its value only for a role shown costs).
+    def excess_line(x: dict, key: str) -> P:
+        if key == "units":
+            return P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]), cls="text-muted")
+        value = to_decimal(x["value"])
+        return P(t("documents.return_excess_value" if value > 0 else "documents.return_excess_value_below",
+                   value=fmt_money(abs(value)), sku=x["sku"]), cls="text-muted")
+    excess = [excess_line(x, key) for x in doc.get("return_excess") or []
+              for key in ("units", "value") if key in x and to_decimal(x[key]) != 0]
+    undo_form = Form(
+        Button(t("btn.revert_return_stock"), cls="btn btn--secondary btn--sm", title=t("documents.revert_return_tooltip")),
+        hx_delete=f"/docs/{entity_id}/receive-return",
+        hx_confirm=t("documents.revert_return_confirm"),
+        hx_target=f"#{cid_safe}",
+        hx_swap="outerHTML",
+    )
+    return Div(got, *excess, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe)
 
 
 def _doc_section_url(doc_type: str) -> str:
@@ -1629,14 +1666,14 @@ def _to_purchase_qty(sell_qty: float, factor: float, decimals: int | None) -> fl
     """
     if sell_qty <= 0:
         return 0
-    raw = sell_qty / (factor or 1)
+    raw_qty = sell_qty / (factor or 1)
     if decimals is None:
-        return round(raw, 4)
+        return round(raw_qty, 4)
     q = 10 ** int(decimals)
-    return math.ceil(raw * q) / q
+    return math.ceil(raw_qty * q) / q
 
 
-def _reorder_po_line(item: dict, unit_decimals: int | None = None) -> dict:
+def _reorder_po_line(item: dict, currency: str, unit_decimals: int | None = None) -> dict:
     """Map an inventory item to a purchase-order line for reordering.
 
     Purchase-side (mirrors _line_items_from_inventory but for buying):
@@ -1671,7 +1708,7 @@ def _reorder_po_line(item: dict, unit_decimals: int | None = None) -> dict:
         "description": f"{sku} - {name}" if sku else name,
         "quantity": qty,
         # cost per purchase unit; unpriced when the goods cost is not known
-        **({} if cost is None else {"unit_price": round(cost * factor, 4)}),
+        **({} if cost is None else {"unit_price": to_float(round_rate(to_decimal(cost) * to_decimal(factor), currency))}),
         "unit": unit,
         "sell_by": unit,
         "sku": sku,
@@ -1694,12 +1731,13 @@ async def _reorder_lines_from_inventory(token: str, entity_ids: list[str], doc_t
     a unit the API refuses a zero quantity for, naming each such item: nothing is created.
     """
     line_taxes = await _new_line_taxes(token, doc_type, doc)
+    currency = own_currency(doc or {}, "") or own_currency(await _get_company(token), "USD")
     unit_map = build_unit_map(await api.get_units(token))
     lines, unset = [], []
     for eid, item in zip(entity_ids, await api.get_items(token, entity_ids)):
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
         decimals = unit_decimals(pu, unit_map)
-        line = _reorder_po_line(item, unit_decimals=decimals)
+        line = _reorder_po_line(item, currency, unit_decimals=decimals)
         if not line["quantity"] and decimals is not None:
             unset.append(item.get("sku") or item.get("name") or eid)
         set_new_line_taxes(line, line_taxes)
@@ -1747,7 +1785,7 @@ async def _po_line_suggestions(token: str, doc: dict) -> dict[str, str]:
             continue
         factor = float(item.get("purchase_conversion_factor") or 1) or 1
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
-        q = _to_purchase_qty(float(sv), factor, unit_decimals(pu, unit_map))
+        q = _to_purchase_qty(to_float(sv), factor, unit_decimals(pu, unit_map))
         if q:
             out[eid] = f"{q:g}"
     return out
@@ -2222,9 +2260,6 @@ def setup_routes(app):
         "account": "account_code", "gl_code": "account_code",
     }
 
-    # The numeric columns and the value a blank cell takes (no price: the catalog's).
-    _CSV_NUMBER_DEFAULTS: dict[str, float | None] = {"quantity": 1, "unit_price": None, "discount_pct": 0, "tax_rate": 0}
-
     def _map_csv_header(header: str) -> str | None:
         """Map a CSV header to a canonical column name, or None if unmapped."""
         h = header.strip().lower().replace("-", "_").replace(" ", "_")
@@ -2321,8 +2356,7 @@ def setup_routes(app):
         # Parse rows
         new_lines: list[dict] = []
         price_list = form.get("price_list") or DEFAULT_PRICE_LIST_NAME
-        header_of = {canon: h for h, canon in col_map.items()}
-        for row_number, row in enumerate(rows, start=1):
+        for n, row in enumerate(rows, 1):
             mapped_row: dict[str, str] = {}
             for csv_col, canon in col_map.items():
                 mapped_row[canon] = row.get(csv_col, "").strip()
@@ -2337,19 +2371,16 @@ def setup_routes(app):
             hs_code = mapped_row.get("hs_code", "")
             account_code = mapped_row.get("account_code", "")
 
-            # One parser for every numeric column; a bad cell refuses the file, naming it,
-            # before anything is saved. A blank cell takes the column's default.
-            numbers: dict[str, float | None] = {}
-            for canon, default in _CSV_NUMBER_DEFAULTS.items():
-                text = mapped_row.get(canon, "")
-                try:
-                    numbers[canon] = finite_float(text) if text else default
-                except ValueError:
-                    return _J({"error": t("doc.csv_number_invalid", row=row_number,
-                                          column=header_of[canon], value=text)}, status_code=400)
-            qty, unit_price = numbers["quantity"], numbers["unit_price"]
-            discount_pct, tax_rate = numbers["discount_pct"], numbers["tax_rate"]
-            # The sign of a quantity is the resource API's rule (an audit list counts 0): sent as written.
+            # A figure that is no number refuses the paste naming its row and column. A blank
+            # quantity is 1, a blank price is none (the catalog's), a blank discount or tax rate 0.
+            try:
+                qty = cell_number(mapped_row, "quantity")
+                qty = 1 if qty is None else qty
+                unit_price = cell_number(mapped_row, "unit_price")
+                discount_pct = cell_number(mapped_row, "discount_pct") or 0
+                tax_rate = cell_number(mapped_row, "tax_rate") or 0
+            except APIError as e:
+                return _J({"error": f"{t('import.row_n', n=n)}: {error_message(e)}"}, status_code=e.status)
 
             # Resolve against the catalog: barcode (unique) binds directly; an exact
             # SKU matching multiple physical lots is flagged for attention rather than
@@ -2599,23 +2630,22 @@ def setup_routes(app):
         payable.sort(key=lambda d: d.get("due_date") or d.get("issue_date") or "")
         skipped = len(docs) - len(payable)
         total_outstanding_d = round_money(
-            sum((outstanding_balance(d) for d in payable), to_decimal(0)),
+            money_total(outstanding_balance(d) for d in payable),
             currency,
         )
-        total_outstanding = to_stored_float(total_outstanding_d)
 
         alloc_rows = []
         for d in payable:
             eid = d.get("entity_id") or d.get("id", "")
             doc_num = d.get("doc_number") or d.get("ref_id") or eid
             due = d.get("due_date") or "--"
-            outstanding = to_stored_float(round_money(outstanding_balance(d), currency))
+            outstanding = round_money(outstanding_balance(d), currency)
             alloc_rows.append(Tr(
                 Td(doc_num),
                 Td(str(due)[:10]),
                 Td(fmt_money(outstanding, currency), cls="cell--number"),
                 Td(Span("--", cls="alloc-amount"), cls="cell--number"),
-                data_outstanding=str(outstanding),
+                data_outstanding=money_text(outstanding, currency),
                 data_doc_id=eid,
             ))
 
@@ -2628,7 +2658,7 @@ def setup_routes(app):
         panel = Div(
             H3(t("documents.bulk_payment_title", contact=contact_name, n=len(payable)), cls="section-title"),
             P(t("documents.docs_skipped", n=skipped), cls="text-muted") if skipped else "",
-            P(t("documents.total_outstanding", amount=fmt_money(total_outstanding, currency)), cls="total-label--final"),
+            P(t("documents.total_outstanding", amount=fmt_money(total_outstanding_d, currency)), cls="total-label--final"),
             Table(
                 Thead(Tr(Th(t("th.document")), Th(t("th.due_date")), Th(t("th.outstanding")), Th(t("th.allocation")))),
                 Tbody(*alloc_rows),
@@ -2640,7 +2670,7 @@ def setup_routes(app):
                 operation_key_input(),
                 Div(
                     Div(Label(t("label.amount"), cls="form-label"),
-                        Input(type="number", name="amount", value=f"{total_outstanding_d:.{money_dp}f}", step=money_step,
+                        Input(type="number", name="amount", value=input_money(total_outstanding_d, currency), step=money_step,
                               min="0", cls="form-input", id="bulk-pay-amount",
                               oninput="celerpUpdateBulkAlloc()"), cls="form-group"),
                     Div(Label(t("th.date"), cls="form-label"),
@@ -2681,6 +2711,29 @@ def setup_routes(app):
             cls="bulk-payment-panel",
         )
         return panel
+
+    @app.get("/docs/return-product-options")
+    async def doc_return_product_options(request: Request):
+        """The products a customer return can bring back, for the receive box's product picker:
+        option fragments for the typed text, one per SKU, empty for no text."""
+        from starlette.responses import Response as _R
+        token = _token(request)
+        q = request.query_params.get("q", "").strip()
+        if not token or not q:
+            return _R(status_code=200, content="")
+        try:
+            found = (await api.list_items(token, {"q": q, "limit": 20}))["items"]
+        except APIError:
+            found = []
+        skus: dict[str, str] = {}
+        for item in found:
+            if item.get("sku") and str(item.get("status") or "").lower() != "draft":
+                skus.setdefault(item["sku"], item.get("name") or "")
+        options = [Div(f"{sku} - {name}" if name else sku, cls="combobox-option", data_value=sku)
+                   for sku, name in skus.items()]
+        options.append(Div(t("msg.no_results"), cls="combobox-option combobox-option--empty",
+                           style="display:none" if skus else ""))
+        return html_response(tuple(options))
 
     @app.get("/docs/{entity_id}")
     async def doc_detail(request: Request, entity_id: str):
@@ -2940,10 +2993,11 @@ def setup_routes(app):
         if doc_type == "purchase_order" and status == "draft":
             line_suggestions = await _po_line_suggestions(token, doc)
         doc_funds = await _doc_funds(token, doc, _co_settings)
+        column_prefs = await api.column_layouts(token)
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (section_label, section_url), (f"{status_label} {doc_ref}", None)]),
             page_header(f"{type_label} - {status_label} {doc_ref}"),
-            _doc_detail(doc, locations=locations, ledger=ledger, price_lists=price_lists, tc_templates=tc_templates, tz=tz, company_taxes=company_taxes, bank_accounts=bank_accounts, company_locations=company_locations, role=_get_role(request), settings=_co_settings, connected_connectors=_co_connectors, item_categories=item_categories, notes=doc_notes, company_currency=company_currency, free_send_offer=(False if _token_bound else _free_send_offer(token)), email_used=_email_used, email_quota=_email_quota, email_resets_on=_email_resets_on, share_enabled=_token_bound, share_active=_share_active, payments_on=_payments_on, item_status_map=item_status_map, item_status_doc_map=item_status_doc_map, item_meta_map=item_meta_map, chart_accounts=chart_accounts, contact_shipping_addresses=contact_shipping_addresses, line_suggestions=line_suggestions, line_identifier_mode=_ident_mode, relay_error=_relay_error, note_targets=note_targets, original=original, draw_targets=draw_targets, funds=doc_funds,
+            _doc_detail(doc, locations=locations, ledger=ledger, price_lists=price_lists, tc_templates=tc_templates, tz=tz, company_taxes=company_taxes, bank_accounts=bank_accounts, company_locations=company_locations, role=_get_role(request), settings=_co_settings, connected_connectors=_co_connectors, item_categories=item_categories, notes=doc_notes, company_currency=company_currency, free_send_offer=(False if _token_bound else _free_send_offer(token)), email_used=_email_used, email_quota=_email_quota, email_resets_on=_email_resets_on, share_enabled=_token_bound, share_active=_share_active, payments_on=_payments_on, item_status_map=item_status_map, item_status_doc_map=item_status_doc_map, item_meta_map=item_meta_map, chart_accounts=chart_accounts, contact_shipping_addresses=contact_shipping_addresses, line_suggestions=line_suggestions, line_identifier_mode=_ident_mode, relay_error=_relay_error, note_targets=note_targets, original=original, draw_targets=draw_targets, funds=doc_funds, column_prefs=column_prefs,
                         fund_open=await _doc_fund_open(token, doc, _co_settings)),
             title=f"{type_label} {doc_ref} - Celerp",
             nav_active=_doc_nav_key(doc_type),
@@ -2993,7 +3047,9 @@ def setup_routes(app):
         and after that stays until closed."""
         from starlette.responses import Response as _R
         try:
-            rate = float(value)
+            rate = api.typed_amount(value)
+        except APIError as e:
+            return P(error_message(e), cls="cell-error")
         except ValueError:
             return P(t("documents.enter_a_number"), cls="cell-error")
         try:
@@ -3008,8 +3064,8 @@ def setup_routes(app):
             return P(error_message(e), cls="cell-error")
         currency = memo.get("currency") or "USD"
         notice = t("documents.memo_tax_rate_set", memo=memo.get("ref_id") or memo.get("doc_number") or "",
-                   rate=f"{rate:g}", old=fmt_money(float(result.get("previous_tax") or 0), currency),
-                   new=fmt_money(float(result.get("tax") or 0), currency))
+                   rate=f"{rate:g}", old=fmt_money(result.get("previous_tax") or 0, currency),
+                   new=fmt_money(result.get("tax") or 0, currency))
         return _R("", status_code=200, headers={
             "HX-Reswap": "none",
             **toast_header(notice, "success", persist=True, celerpListVersion={"version": result.get("version")},
@@ -3023,15 +3079,15 @@ def setup_routes(app):
         form = await request.form()
         currency = str(form.get("currency") or "") or "USD"
         try:
-            result = await api.memo_tax_rate_preview(token, entity_id, float(str(form.get("value") or "")))
-        except ValueError:
-            return Span("")
+            result = await api.memo_tax_rate_preview(token, entity_id, api.typed_amount(str(form.get("value") or "")))
         except APIError as e:
             if e.status == 401:
                 raise
             return Span(error_message(e), cls="cell-error")
-        return Span(f"{t('doc.tax')} {fmt_money(float(result.get('tax') or 0), currency)}  "
-                    f"{t('doc.total')} {fmt_money(float(result.get('total') or 0), currency)}",
+        except ValueError:
+            return Span("")
+        return Span(f"{t('doc.tax')} {fmt_money(result.get('tax') or 0, currency)}  "
+                    f"{t('doc.total')} {fmt_money(result.get('total') or 0, currency)}",
                     *binding_input(result), cls="text-muted")
 
     @app.get("/docs/{entity_id}/field/{field}/edit")
@@ -3688,15 +3744,15 @@ def setup_routes(app):
             return JSONResponse({"error": "Invalid expected_version"}, status_code=400)
         # The lines, the header discount and the document taxes are inputs; the API computes the
         # document's subtotal, discount amount, taxes and total from them.
-        patch_data = {"line_items": [_local_fund(li) for li in body.get("line_items", [])]}
-        # Always sent (0 clears it) so removing a discount sticks.
-        if "discount" in body:
-            patch_data["discount"] = float(body.get("discount") or 0)
-            patch_data["discount_type"] = body.get("discount_type") or "flat"
-        # An empty list clears them, so removing the last document tax sticks.
-        if "doc_taxes" in body:
-            patch_data["doc_taxes"] = body["doc_taxes"]
         try:
+            patch_data = {"line_items": [_typed_line(_local_fund(li)) for li in body.get("line_items", [])]}
+            # Always sent (0 clears it) so removing a discount sticks.
+            if "discount" in body:
+                patch_data["discount"] = api.typed_amount(body.get("discount") or 0)
+                patch_data["discount_type"] = body.get("discount_type") or "flat"
+            # An empty list clears them, so removing the last document tax sticks.
+            if "doc_taxes" in body:
+                patch_data["doc_taxes"] = body["doc_taxes"]
             result = await api.patch_doc(token, entity_id, patch_data, expected_version=expected_version)
         except APIError as e:
             if e.status == 401:
@@ -3710,6 +3766,8 @@ def setup_routes(app):
             if isinstance(e.data, dict) and e.data.get("conflicts"):
                 payload["reserved_conflicts"] = e.data["conflicts"]
             return JSONResponse(payload, status_code=e.status)
+        except ValueError:  # a price or discount typed as text that is no number
+            return JSONResponse({"error": t("documents.enter_a_number")}, status_code=422)
         saved = {"ok": True, "version": result.get("version"), "line_ids": _sent_line_ids(patch_data["line_items"])}
         if notice := _fund_notice(result.get("fund_choices_cleared")):
             saved["fund_notice"] = notice
@@ -3892,15 +3950,22 @@ def setup_routes(app):
             form = await request.form()
             amount_str = str(form.get("amount", "0"))
             try:
-                amount = float(amount_str)
+                amount = api.typed_amount(amount_str)
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
             except ValueError:
-                amount = 0.0
+                return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             payment_date = str(form.get("payment_date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             reference = str(form.get("reference", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
             conversion_rate_str = str(form.get("conversion_rate", "")).strip()
-            conversion_rate = float(conversion_rate_str) if conversion_rate_str else None
+            try:
+                conversion_rate = api.typed_amount(conversion_rate_str) if conversion_rate_str else None
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
+            except ValueError:
+                return _action_error(t("acct.err_bank_rate_invalid", raw=conversion_rate_str))
             await api.record_payment(token, entity_id, {
                 "amount": amount,
                 "method": method,
@@ -4025,6 +4090,8 @@ def setup_routes(app):
             if notes:
                 data["notes"] = notes
             result = await api.receive_po(token, entity_id, data)
+        except ValueError as exc:
+            return _action_error(str(exc))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -4067,6 +4134,8 @@ def setup_routes(app):
                 return _action_error(t("documents.return_nothing_selected"))
             result = await api.return_goods(token, entity_id, {**({"items": items} if items else {"lines": lines}),
                                                                **submitted_operation_key(form)})
+        except ValueError as exc:
+            return _action_error(str(exc))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -4109,10 +4178,13 @@ def setup_routes(app):
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
         try:
             form = await request.form()
+            amount_str = str(form.get("amount", "0"))
             try:
-                amount = float(str(form.get("amount", "0")))
+                amount = api.typed_amount(amount_str)
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
             except ValueError:
-                amount = 0.0
+                return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             try:
                 payment_index = int(str(form.get("payment_index", "")))
             except ValueError:
@@ -4174,13 +4246,15 @@ def setup_routes(app):
         try:
             form = await request.form()
             target_doc_id = str(form.get("target_doc_id", "")).strip()
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             date = str(form.get("date", "")).strip() or None
             await apply(token, entity_id, target_doc_id, amount, date, **submitted_operation_key(form))
         except APIError as e:
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
 
     @app.post("/docs/{entity_id}/apply-credit")
@@ -4199,7 +4273,7 @@ def setup_routes(app):
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
         try:
             form = await request.form()
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             date = str(form.get("date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
@@ -4210,6 +4284,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
 
     @app.delete("/docs/bulk-draft")
@@ -4289,7 +4365,7 @@ def setup_routes(app):
         try:
             form = await request.form()
             doc_ids = [v.strip() for v in form.getlist("doc_ids") if v.strip()]
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             payment_date = str(form.get("payment_date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
@@ -4300,6 +4376,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         # A doc concurrently closed, already paid, or shrunk under its row lock is skipped
         # by the API, not paid. Report every skipped doc by name and reason so the user is
         # never told a partial run fully succeeded; only a clean run refreshes the list.
@@ -4358,7 +4436,7 @@ def setup_routes(app):
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
                     "reference": p.get("reference", ""),
-                    "amount": float(p.get("amount", 0)),
+                    "amount": to_float(p.get("amount", 0)),
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
                     "index": p.get("index", 0),
@@ -4390,8 +4468,8 @@ def setup_routes(app):
 
         # Summary cards
         active_payments = [p for p in payments_list if p["status"] == "active"]
-        total_received = sum(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
-        total_sent = sum(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
+        total_received = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
+        total_sent = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
 
         # Build tabs
         tab_cls = lambda t: f"category-tab {'category-tab--active' if tab == t else ''}"
@@ -4664,9 +4742,9 @@ def setup_routes(app):
             if not m or not str(value).strip():
                 continue
             try:
-                quantities[m.group(1)] = float(value)
-            except (TypeError, ValueError):
-                raise ValueError(t("documents.invalid_returned_quantity", id=m.group(1)))
+                quantities[m.group(1)] = api.typed_amount(value)
+            except ValueError as refused:
+                raise ValueError(api.typed_refusal(refused, t("documents.invalid_returned_quantity", id=m.group(1)))) from None
         return {"_send": api.set_lines_available, "entity_id": entity_id, "_done": "documents.lines_available",
                 "_confirm": "documents.confirm_set_available", **_line_action_form(form, "set-available"),
                 "quantities": quantities, "is_list": is_list}
@@ -4703,32 +4781,58 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-        cid_safe = _return_box_id(entity_id)
         form = await request.form()
         items_raw: dict[int, dict] = {}
         for key, value in form.multi_items():
             m = _re.match(r"items\[(\d+)\]\[(\w+)\]", key)
             if m:
-                idx, field = int(m.group(1)), m.group(2)
-                items_raw.setdefault(idx, {})[field] = value
-        items = []
+                items_raw.setdefault(int(m.group(1)), {})[m.group(2)] = str(value).strip()
+        # A line left empty or at 0 did not come back; any other figure is sent as typed, and
+        # the API refuses one below 0 with the step to take.
+        rows, items = [], []
         for idx in sorted(items_raw):
             row = items_raw[idx]
-            try:
-                qty = float(row.get("quantity") or 0)
-            except (ValueError, TypeError):
-                qty = 0.0
-            if qty <= 0:
+            if not row.get("sku"):
                 continue
-            items.append({"sku": row.get("sku", ""), "quantity": qty})
+            rows.append(row)
+            try:
+                qty = api.typed_amount(row.get("quantity") or "0")
+                unit_cost = api.typed_amount(row["unit_cost"]) if row.get("unit_cost") else None
+            except api.TypedNumberRefused as e:
+                return _action_error(t("import.record_refused", entity_id=row["sku"], refusal=str(e)))
+            except ValueError:
+                return _action_error(t("documents.invalid_returned_quantity", id=row["sku"]))
+            if qty:
+                items.append({"sku": row["sku"], "quantity": qty,
+                              **({"item_id": row["item_id"]} if row.get("item_id") else {}),
+                              **({"unit_cost": unit_cost} if unit_cost is not None else {})})
         if not items:
-            return _action_error(t("doc.no_valid_quantities_entered"))
+            return _action_error(t("documents.return_nothing_selected"))
         try:
-            await api.receive_return(token, entity_id, items, **submitted_operation_key(form))
+            await api.receive_return(token, entity_id, items, extra=form.get("extra") == "1",
+                                     **submitted_operation_key(form))
         except APIError as e:
             if e.status == 401:
                 raise
-            return _action_error(e)
+            # What the server needs to know to receive the goods is asked for in the box,
+            # keeping what the user entered.
+            data = e.data if isinstance(e.data, dict) else {}
+            asked = data.get("message_key")
+            if asked not in ("documents.err_return_value_needed", "documents.err_return_already_received"):
+                return _action_error(e)
+            try:
+                doc = await api.get_doc(token, entity_id)
+            except APIError:
+                return _action_error(e)
+            sku = (data.get("params") or {}).get("sku") or ""
+            for row in rows:
+                memo_line = next((r for r in _customer_return_rows(doc) if r["sku"] == row["sku"]), None)
+                row.update(name=row.get("name") or (memo_line or {}).get("name") or "",
+                           unit=(memo_line or {}).get("unit") or "")
+            return _render_receive_return_section(
+                doc, rows, value_for=frozenset({sku}) if asked == "documents.err_return_value_needed" else frozenset(),
+                notice=data, operation_key=kept_operation_key(form, e),
+                confirm_extra=asked == "documents.err_return_already_received" or form.get("extra") == "1")
         try:
             doc = await api.get_doc(token, entity_id)
         except Exception:
@@ -4741,7 +4845,6 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-        cid_safe = _return_box_id(entity_id)
         try:
             await api.undo_receive_return(token, entity_id)
         except APIError as e:
@@ -5174,7 +5277,7 @@ def setup_routes(app):
         if not locations:
             return await base_shell(
                 page_header(t("documents.new_audit_title")),
-                P(t("documents.audit_no_locations"), cls="hint"),
+                P(t("documents.audit_no_locations"), cls="empty-state"),
                 title=page_title("documents.new_audit_title"), nav_active="lists", request=request,
             )
         loc_options = [(l.get("id"), l.get("name") or l.get("id")) for l in locations]
@@ -5323,7 +5426,7 @@ def setup_routes(app):
                 _chart_accounts = (await api.get_chart(token)).get("items", [])
             except Exception:
                 _chart_accounts = []
-        _detail = _doc_detail(lst, price_lists=price_lists, tz=tz, company_taxes=company_taxes, role=_get_role(request), settings=_co_settings, connected_connectors=_co_connectors,
+        _detail = _doc_detail(lst, column_prefs=await api.column_layouts(token), price_lists=price_lists, tz=tz, company_taxes=company_taxes, role=_get_role(request), settings=_co_settings, connected_connectors=_co_connectors,
                         notes=list_notes, item_status_map=item_status_map, item_status_doc_map=item_status_doc_map, item_meta_map=item_meta_map, locations=_list_locations,
                         email_used=_ls_used, email_quota=_ls_quota, email_resets_on=_ls_resets_on, share_enabled=_list_share, share_active=_list_share_active,
                         chart_accounts=_chart_accounts,
@@ -5472,7 +5575,8 @@ def setup_routes(app):
             # Save only the submitted page slice: the server replaces the stored window
             # [offset, offset+original_count) under a row lock and recomputes totals from the full
             # merged array, so off-page rows are never disturbed and a shorter page truncates.
-            result = await api.patch_list_line_page(token, entity_id, page, offset, original_count, expected_version)
+            result = await api.patch_list_line_page(token, entity_id, [_typed_line(li) for li in page], offset,
+                                                    original_count, expected_version)
         except APIError as e:
             if e.status == 401:
                 raise
@@ -5481,6 +5585,8 @@ def setup_routes(app):
             if error_code(e) == "stale_version":
                 return JSONResponse({"code": "stale_version", "error": error_message(e)}, status_code=409)
             return JSONResponse({"error": error_message(e)}, status_code=e.status)
+        except ValueError:  # a price typed as text that is no number
+            return JSONResponse({"error": t("documents.enter_a_number")}, status_code=422)
         saved = {"ok": True, "version": result.get("version"), "line_ids": _sent_line_ids(page)}
         # As on a document: the page shows the money the API just computed, never its own copy.
         try:
@@ -5741,9 +5847,9 @@ def setup_routes(app):
         form = await request.form()
         raw = str(form.get("counted_qty", "")).strip()
         try:
-            cq = float(raw) if raw else None
-        except ValueError:
-            cq = None
+            cq = api.typed_amount(raw) if raw else None
+        except ValueError as refused:
+            return _action_error(api.typed_refusal(refused, t("documents.enter_a_number")))
         try:
             await api.set_audit_count(token, entity_id, item_id, cq)
         except APIError as e:
@@ -5865,12 +5971,10 @@ def setup_routes(app):
         if field == "qty_out":
             if raw != "":
                 try:
-                    qty = float(raw)
-                except ValueError:
-                    qty = math.nan
-                if not math.isfinite(qty):
+                    qty = api.typed_amount(raw)
+                except ValueError as refused:
                     return _writeoff_editable_cell(entity_id, line_id, field, raw, opts, labels)(
-                        _cell_save_refusal(t("documents.enter_a_number")))
+                        _cell_save_refusal(api.typed_refusal(refused, t("documents.enter_a_number"))))
                 kwargs["qty_out"] = qty
         elif field == "account":
             if raw != "":
@@ -5974,7 +6078,7 @@ def _doc_table(
         due_date = d.get("due_date")
         total_amount = d.get("total")
         outstanding_amount = d.get("amount_outstanding")
-        outstanding = float(outstanding_amount or 0)
+        outstanding = to_float(outstanding_amount or 0)
         checkbox_td = [Td(Input(type="checkbox", cls="doc-row-select", value=eid,
                      data_contact_id=d.get("contact_id") or "",
                      # Consignee identity for the bulk-ship mixed-customer check;
@@ -6326,7 +6430,7 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
     account shows its 'CODE Name' label."""
     col = _WRITEOFF_COL_CLASS[field]
     if field == "qty_out":
-        return Td(f"{float(value):g}" if value is not None else "--", cls=f"cell--number {col}")
+        return Td(f"{to_float(value):g}" if value is not None else "--", cls=f"cell--number {col}")
     if field == "account":
         disp = (acct_labels or {}).get(value, value) if value else None
         return Td(str(disp) if disp else "--", cls=col)
@@ -6557,13 +6661,11 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     # Deleted payments are tombstoned in the doc, not removed; only voided ones
     # stay visible (struck through).
     payments = [p for p in (doc.get("payments") or []) if p.get("status") != "deleted"]
-    total_val = float(doc_value(doc, "total") or 0)
-    amount_paid = float(doc.get("amount_paid") or 0)
+    total_val = doc_value(doc, "total") or 0
+    amount_paid = doc.get("amount_paid") or 0
     outstanding_d = round_money(outstanding_balance(doc) or 0, currency)
-    outstanding = to_stored_float(outstanding_d)
-    money_dp = currency_dp(currency)
     money_step = _money_step(currency)
-    money_value = f"{outstanding_d:.{money_dp}f}"
+    money_value = input_money(outstanding_d, currency)
 
     today = business_today(tz).isoformat()
 
@@ -6576,7 +6678,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         p_method = p.get("method", "")
         p_bank = p.get("bank_account", "")
         p_ref = p.get("reference", "")
-        p_amount = float(p.get("amount", 0))
+        p_amount = to_decimal(p.get("amount", 0))
         p_source = p.get("source_doc_id") or ""
         p_target = p.get("target_doc_id") or ""
 
@@ -6618,8 +6720,8 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
                     Form(
                         Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
                         operation_key_input(),
-                        Input(type="number", name="amount", value=f"{p_left:.{money_dp}f}", step=money_step,
-                              min=money_step, max=f"{p_left:.{money_dp}f}", cls="form-input form-input--sm"),
+                        Input(type="number", name="amount", value=input_money(p_left, currency), step=money_step,
+                              min=money_step, max=input_money(p_left, currency), cls="form-input form-input--sm"),
                         Input(type="date", name="payment_date", value=today, cls="form-input form-input--sm"),
                         Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--xs"),
                         hx_post=f"/docs/{entity_id}/refund", hx_swap="none",
@@ -6654,7 +6756,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
             Td(p_ref or EMPTY, *[Div(t("documents.dispute_status", status=t(dispute_status_key(d))),
                                      cls="text-muted small") for d in (p.get("disputes") or {}).values()]),
             Td(fmt_money(p_amount, currency),
-               Div(t("documents.refunded_amount", amount=fmt_money(float(p["refunded"]), currency)), cls="text-muted small")
+               Div(t("documents.refunded_amount", amount=fmt_money(p["refunded"], currency)), cls="text-muted small")
                if p.get("refunded") else "", cls="cell--number"),
             void_cell,
             cls=row_cls,
@@ -6674,19 +6776,19 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         summary_line = Div(
             Span(t("documents.credit_total", amount=fmt_money(total_val, currency)), cls="total-label"),
             Span(t("documents.applied_amount", amount=fmt_money(amount_paid, currency)), cls="total-label"),
-            Span(t("documents.remaining_amount", amount=fmt_money(outstanding, currency)),
-                 cls="total-value" + (" total-value--alert" if outstanding > 0 else " total-value--success")),
+            Span(t("documents.remaining_amount", amount=fmt_money(outstanding_d, currency)),
+                 cls="total-value" + (" total-value--alert" if outstanding_d > 0 else " total-value--success")),
             cls="payment-summary",
         )
     else:
         paid_label = t("documents.total_paid", paid=fmt_money(amount_paid, currency), total=fmt_money(total_val, currency))
         # A bill whose goods all went back owes nothing because of the return, not a payment.
         if outstanding_d == 0 and status == "returned":
-            outstanding_label = t("documents.returned_nothing_owed", amount=fmt_money(outstanding, currency))
+            outstanding_label = t("documents.returned_nothing_owed", amount=fmt_money(outstanding_d, currency))
         elif outstanding_d == 0:
             outstanding_label = t("documents.paid_in_full")
         else:
-            outstanding_label = t("documents.outstanding_amount", amount=fmt_money(outstanding, currency))
+            outstanding_label = t("documents.outstanding_amount", amount=fmt_money(outstanding_d, currency))
         outstanding_cls = "total-value--success" if outstanding_d == 0 else "total-value--alert"
         summary_line = Div(
             Span(paid_label, cls="total-label"),
@@ -6706,7 +6808,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         if is_credit_note:
             options = _note_target_options(doc, targets or [])
             # Picking a document fills in the most this note can settle on it.
-            fill = {oid: f"{min(owed, outstanding_d):.{money_dp}f}" for oid, _label, owed in options}
+            fill = {oid: input_money(min(owed, outstanding_d), currency) for oid, _label, owed in options}
             add_form = Div(
                 # Apply to Invoice / Bill form
                 Div(
@@ -7032,31 +7134,41 @@ def _receive_summary(line_counts: dict | None) -> str:
     return " ".join(parts)
 
 
+def _picked_quantity(text, label: str) -> float | None:
+    """A quantity typed against a picked line or lot, read by the one money reader: None when it
+    is blank or not above 0 (the caller refuses the pick). Text that reader does not read as a
+    number raises ValueError with the not-a-number refusal naming ``label`` and the text."""
+    raw = str(text).strip()
+    if not raw:
+        return None
+    try:
+        qty = api.typed_amount(raw)
+    except api.TypedNumberRefused:
+        raise  # a figure no float keeps: money's refusal names it, bounded
+    except ValueError:
+        raise ValueError(t("documents.err_qty_not_number", label=label, qty=raw)) from None
+    return qty if qty > 0 else None
+
+
 def _selected_line_quantities(form) -> list[tuple[int, float | None]]:
     """(line index, quantity) for each ``qty_<i>`` a line form submitted, in line order; the
-    quantity is None unless it is a positive number."""
+    quantity is None unless it is a positive number (text that is no number: see _picked_quantity)."""
     out = []
     for key in sorted((k for k in form.keys() if re.fullmatch(r"qty_\d+", k)), key=lambda k: int(k[4:])):
-        try:
-            qty = float(str(form.get(key, "")).strip())
-        except ValueError:
-            qty = 0.0
-        out.append((int(key[4:]), qty if math.isfinite(qty) and qty > 0 else None))
+        idx = int(key[4:])
+        out.append((idx, _picked_quantity(form.get(key, ""), t("acct.field_line", n=idx + 1))))
     return out
 
 
 def _selected_lot_quantities(form) -> list[tuple[int, str, float | None]]:
     """(line index, field name, quantity) for each lot ticked in a line's lot list
     (``lot_<i>_<j>`` naming the lot, ``lot_qty_<i>_<j>`` its quantity), in line and lot order;
-    the quantity is None unless it is a positive number."""
+    the quantity is None unless it is a positive number (text that is no number: see _picked_quantity)."""
     out = []
     keys = (k for k in form.keys() if re.fullmatch(r"lot_\d+_\d+", k))
     for key in sorted(keys, key=lambda k: tuple(int(x) for x in k[4:].split("_"))):
-        try:
-            qty = float(str(form.get(f"lot_qty_{key[4:]}", "")).strip())
-        except ValueError:
-            qty = 0.0
-        out.append((int(key[4:].split("_")[0]), key, qty if math.isfinite(qty) and qty > 0 else None))
+        idx = int(key[4:].split("_")[0])
+        out.append((idx, key, _picked_quantity(form.get(f"lot_qty_{key[4:]}", ""), t("acct.field_line", n=idx + 1))))
     return out
 
 
@@ -7069,12 +7181,9 @@ def _return_measures(form, key: str) -> dict | str:
         if not raw:
             continue
         try:
-            value = float(raw)
-        except ValueError:
-            value = math.nan
-        if not math.isfinite(value):
-            return t(f"lines.{measure}_invalid")
-        measures[measure] = value
+            measures[measure] = api.typed_amount(raw)
+        except ValueError as refused:
+            return api.typed_refusal(refused, t(f"lines.{measure}_invalid"))
     return measures
 
 
@@ -7165,7 +7274,7 @@ def _return_lot_picker(li: dict, i: int, unit_map: dict, meta: dict) -> FT | Non
     esc = "if(event.key==='Escape'){this.blur();event.preventDefault();}"
 
     def measure(value, unit_label: str = "") -> str:
-        return "--" if value is None else f"{float(value):g} {unit_label}".strip()
+        return "--" if value is None else f"{to_float(value):g} {unit_label}".strip()
 
     rows = []
     for j, lot in enumerate(lots):
@@ -7471,7 +7580,7 @@ def _stored_doc_tax_rows(doc: dict, currency: str | None, can_edit: bool) -> FT:
     rows = []
     for i, dtax in enumerate(doc_taxes):
         readable = isinstance(dtax, dict)
-        amount = float(dtax.get("amount") or 0) if readable else 0.0
+        amount = to_decimal(dtax.get("amount") if readable else 0)
         name = (dtax.get("code") or t("documents.tax")) if readable else tax_text(dtax)
         remove = (Button("×", type="button", cls="btn-disc-edit", title=t("btn.remove"),
                          aria_label=t("documents.remove_doc_tax"), onclick=call('celerpRemoveDocTax', i))
@@ -7489,12 +7598,13 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     """The tax rows of a document's totals, from the amounts the API stored: one row per tax on
     the lines (#doc-tax-rows) and the document-level taxes (#doc-stored-tax-rows). The page renders
     them and every line save puts them back in place, so the rows always hold the saved figures."""
-    tax_amount = float(doc.get("tax_amount") if doc.get("tax_amount") is not None else doc.get("tax") or 0)
+    tax_amount = to_decimal(doc.get("tax_amount") if doc.get("tax_amount") is not None else doc.get("tax"))
     line_items = doc.get("line_items") or []
     code_totals: dict[str, dict] = {}  # key -> {label, amount}
 
     def _add_tax(key: str, label: str, amount) -> None:
-        code_totals.setdefault(key, {"label": label, "amount": 0.0})["amount"] += float(amount or 0)
+        row = code_totals.setdefault(key, {"label": label, "amount": Decimal(0)})
+        row["amount"] = money_total((row["amount"], amount))
 
     for li in line_items:
         for item in tax_entries(li.get("taxes")):
@@ -7503,9 +7613,9 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
             label = f"{code} ({rate:g}%)" if code else f"{item.get('label') or t('documents.tax')} ({rate:g}%)"
             _add_tax(code or f"custom_{rate}", label, item.get("amount"))
     stored_tax_rows = _stored_doc_tax_rows(doc, currency, can_edit)
-    stored_tax = sum(float(d.get("amount") or 0) for d in tax_entries(doc.get("doc_taxes")))
+    stored_tax = money_total(d.get("amount") for d in tax_entries(doc.get("doc_taxes")))
     # A document tax that cannot be read keeps its rows, so it can be removed.
-    if (abs(sum(v["amount"] for v in code_totals.values()) + stored_tax - tax_amount) > 0.005
+    if (abs(money_total(v["amount"] for v in code_totals.values()) + stored_tax - tax_amount) > Decimal("0.005")
             and unreadable_tax(doc.get("doc_taxes")) is None):
         # The stored breakdown does not account for the stored tax (a line or header rate with no
         # per-line amounts): show the stored tax as one row, labelled with its rate when single.
@@ -7555,7 +7665,7 @@ def _memo_rate_open(doc: dict) -> bool:
     """Whether a memo's tax was entered as an amount with no rate, so its Rate cell can set one
     (the memo cannot be invoiced in part until it has)."""
     return (doc.get("doc_type") == "memo" and doc.get("status") in MEMO_DRAW_STATUSES and not doc.get("tax_rate")
-            and float((doc.get("memo_fixed_amounts") or {}).get("tax") or 0) > 0.005)
+            and to_float((doc.get("memo_fixed_amounts") or {}).get("tax") or 0) > 0.005)
 
 
 _FIXED_AMOUNT_LABELS = (("shipping", "doc.shipping"), ("discount", "doc.discount"), ("tax", "doc.tax"))
@@ -7566,8 +7676,8 @@ def _fixed_amounts_text(amounts: dict | None, currency: str) -> str:
     -$100.00", leaving out the ones that are zero; a discount reads as taken off."""
     parts = []
     for key, label in _FIXED_AMOUNT_LABELS:
-        amount = float((amounts or {}).get(key) or 0)
-        if abs(amount) > 0.005:
+        amount = round_money((amounts or {}).get(key) or 0, currency)
+        if amount:
             parts.append(f"{t(label)} {fmt_money(-amount if key == 'discount' else amount, currency)}")
     return ", ".join(parts)
 
@@ -7585,7 +7695,7 @@ def _memo_take_rows(doc: dict, currency: str) -> list:
                    for tk in takes)] if takes else []
         # None on a memo no draw can come from (draft, closed, void): nothing is still on it to bill.
         still = ([Div(Span(t("documents.memo_still_on_memo"), cls="total-label"),
-                      Span(fmt_money(float(fixed["still_on_memo"]), currency), id="doc-still-on-memo",
+                      Span(fmt_money(fixed["still_on_memo"], currency), id="doc-still-on-memo",
                            cls="total-value"), cls="total-row"),
                   P(t("documents.memo_nothing_out_hint" if _nothing_out(doc) else "documents.memo_still_on_memo_hint"),
                     cls="form-hint total-hint")]
@@ -7661,8 +7771,8 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
     if preview.get("problems"):
         return Div(*binding, P(refusal_text(preview["problems"]), cls="cell-error"))
     taken = _fixed_amounts_text(preview.get("fixed_taken"), currency)
-    total = float((preview.get("totals_after") or {}).get("total") or 0)
-    left = float(((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0)
+    total = (preview.get("totals_after") or {}).get("total") or 0
+    left = ((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0
     return Div(*binding,
                P(t("documents.draw_takes_fixed", amounts=taken)) if taken else "",
                P(t("documents.draw_preview_totals", total=fmt_money(total, currency))),
@@ -7670,16 +7780,16 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
                P(refusal_text(preview["skipped_notice"]), cls="text-muted") if preview.get("skipped_notice") else "")
 
 
-def _header_discount_row(doc: dict, discount: float, currency: str):
+def _header_discount_row(doc: dict, discount: Decimal, currency: str):
     """The totals panel's whole-document discount row, or None when there is none. A save puts
     the server's row back in place of the page's estimate (_celerpShowStoredMoney)."""
-    if discount <= 0.005:
+    if round_money(discount, currency) <= 0:
         return None
-    raw = float(doc.get("discount") or 0)
+    pct = to_float(doc.get("discount") or 0)
     # doc.discount carries its trailing colon ("Discount:"); for the % variant build from the
     # colon-less label.discount and re-add the colon after the percentage.
-    label = (f"{t('label.discount')} ({raw:g}%):"
-             if doc.get("discount_type") == "percentage" and raw else t("doc.discount"))
+    label = (f"{t('label.discount')} ({pct:g}%):"
+             if doc.get("discount_type") == "percentage" and pct else t("doc.discount"))
     return Div(Span(label, cls="total-label"),
                Span(f"-{fmt_money(discount, currency)}", id="doc-header-discount", cls="total-value"),
                id="doc-header-discount-row", cls="total-row")
@@ -7716,6 +7826,13 @@ async def _doc_fund_open(token: str, doc: dict, settings: dict) -> dict | None:
         if e.status == 401:
             raise
         return None
+
+
+def _typed_line(line):
+    """A line as the editor sent it, its price read from the text typed (api.typed_amount)."""
+    if isinstance(line, dict) and isinstance(line.get("unit_price"), str):
+        return {**line, "unit_price": api.typed_amount(line["unit_price"])}
+    return line
 
 
 def _local_fund(line):
@@ -7757,10 +7874,10 @@ def _doc_money(doc: dict) -> dict:
     total = doc.get("total_amount") if doc.get("total_amount") is not None else doc.get("total")
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, doc.get("status") == "draft")
     return {"tax_rows_html": to_markup(line_tax_rows), "stored_tax_rows_html": to_markup(stored_tax_rows),
-            "subtotal": fmt_money(float(doc.get("subtotal") or 0), currency),
-            "discount_row_html": to_markup(_header_discount_row(doc, float(doc.get("discount_amount") or 0), currency)),
-            "total": fmt_money(float((doc.get("subtotal") if customs else total) or 0), currency),
-            "outstanding": fmt_money(float(doc_value(doc, "amount_outstanding") or 0), currency)}
+            "subtotal": fmt_money(doc.get("subtotal") or 0, currency),
+            "discount_row_html": to_markup(_header_discount_row(doc, to_decimal(doc.get("discount_amount")), currency)),
+            "total": fmt_money((doc.get("subtotal") if customs else total) or 0, currency),
+            "outstanding": fmt_money(doc_value(doc, "amount_outstanding") or 0, currency)}
 
 
 def persist_then_post(url: str, confirm: str | None = None, form: bool = False) -> str:
@@ -7787,7 +7904,7 @@ def subscription_meta_cells(doc: dict) -> tuple:
     )
 
 
-def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = None, price_lists: list | None = None, tc_templates: list | None = None, tz: str = "UTC", company_taxes: list | None = None, bank_accounts: list | None = None, company_locations: list | None = None, role: str = "owner", settings: dict | None = None, item_categories: dict | None = None, notes: list | None = None, company_currency: str = "USD", suppress_doc_actions: bool = False, extra_left_actions: list | None = None, extra_right_actions: list | None = None, suppress_pdf: bool = False, free_send_offer: bool = False, email_used: int = 0, email_quota: int = 0, email_resets_on: str | None = None, share_enabled: bool = False, share_active: bool = False, payments_on: bool = False, item_status_map: dict | None = None, item_status_doc_map: dict | None = None, item_meta_map: dict | None = None, chart_accounts: list | None = None, contact_shipping_addresses: list | None = None, line_suggestions: dict | None = None, line_identifier_mode: str = "sku", relay_error: bool = False, line_offset: int = 0, line_total: int | None = None, line_limit: int = 100,
+def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = None, price_lists: list | None = None, tc_templates: list | None = None, tz: str = "UTC", company_taxes: list | None = None, bank_accounts: list | None = None, company_locations: list | None = None, role: str = "owner", settings: dict | None = None, item_categories: dict | None = None, notes: list | None = None, company_currency: str = "USD", suppress_doc_actions: bool = False, extra_left_actions: list | None = None, extra_right_actions: list | None = None, suppress_pdf: bool = False, free_send_offer: bool = False, email_used: int = 0, email_quota: int = 0, email_resets_on: str | None = None, share_enabled: bool = False, share_active: bool = False, payments_on: bool = False, item_status_map: dict | None = None, item_status_doc_map: dict | None = None, item_meta_map: dict | None = None, chart_accounts: list | None = None, contact_shipping_addresses: list | None = None, line_suggestions: dict | None = None, line_identifier_mode: str = "sku", relay_error: bool = False, line_offset: int = 0, line_total: int | None = None, line_limit: int = 100, column_prefs: dict | None = None,
                 connected_connectors: set[str] | None = None, note_targets: list | None = None, original: dict | None = None,
                 draw_targets: list | None = None, funds: list | None = None, fund_open: dict | None = None) -> FT:
     def _pick(*keys: str):
@@ -7805,7 +7922,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
 
     # Remaining balance (net of applied payments/credits) - what a Pay button
     # would charge; all payment hints/labels use this, never the face total.
-    _pay_due = float(outstanding_balance(doc) or 0)
+    _pay_due = outstanding_balance(doc) or Decimal(0)
     list_type = (doc.get("list_type") or "") if doc_type == "list" else ""
     pol = _list_column_policy(doc_type, list_type, status)
     # Write-off entry columns (qty_out / account / comment). Built once for every render path (draft
@@ -8496,12 +8613,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     # carrying more than currency-precision decimals (e.g. 15.285) never leaves a sub-cent residue
     # that surfaces as a phantom "discount". A line's net amount is the one every document total
     # charges it (document_line_amount).
-    def _li_gross(li: dict) -> float:
-        return to_stored_float(round_money(
-            to_decimal(li.get("quantity", 0) or 0) * to_decimal(li.get("unit_price", 0) or 0), currency))
-
-    def _li_net(li: dict) -> float:
-        return to_stored_float(document_line_amount(li, currency) or to_decimal(0))
+    def _li_gross(li: dict) -> Decimal:
+        return round_money(to_decimal(li.get("quantity", 0)) * to_decimal(li.get("unit_price", 0)), currency)
 
     if is_editable:
         def _sku_input(val: str = "", entity_id: str = "", barcode: str = "") -> FT:
@@ -8681,7 +8794,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             qty = li.get("quantity", 0)
             price = li.get("unit_price", 0)
             discount_pct = float(li.get("discount_pct") or 0)
-            line_tot = _li_net(li)
+            line_tot = (document_line_amount(li, currency) or Decimal(0))
             li_entity_id = li.get("entity_id") or li.get("item_id") or ""
             _meta = (item_meta_map or {}).get(li_entity_id) or {}
             _allow_split = splitting_allowed(_meta) if "allow_splitting" in _meta else splitting_allowed(li)
@@ -10336,7 +10449,8 @@ function _celerpCollectLines() {
         const sku = row.querySelector('[data-name="sku"]')?.value;
         const qty = _celerpReadQuantity(row);
         const unitEl = row.querySelector('[data-name="unit"]'); const unit = unitEl ? (unitEl.value || unitEl.dataset.unit || '').trim() : '';
-        const price = parseFloat(row.querySelector('[data-name="unit_price"]')?.value || 0);
+        const priceText = (row.querySelector('[data-name="unit_price"]')?.value || '').trim();
+        const price = parseFloat(priceText || 0);
         const discPct = parseFloat(row.querySelector('[data-name="discount_pct"]')?.value || 0);
         const rate = _celerpTaxRate(row);
         const hsCode = row.querySelector('[data-name="hs_code"]')?.value || null;
@@ -10372,7 +10486,8 @@ function _celerpCollectLines() {
             const lineTotalEl = row.querySelector('.line-total');
             const discounted = lineTotalEl ? (parseFloat(lineTotalEl.value) || 0) : qty * price * (1 - discPct / 100);
             lines.push({line_id: _celerpRowLineId(row), description: desc || '', sku: sku || '', quantity: qty, unit,
-                         unit_price: price, discount_pct: discPct, tax_rate: rate, taxes: _celerpLineTaxes(row),
+                         // The price as typed: the server reads it from its text, never a float's neighbour.
+                         unit_price: priceText !== '' && !isNaN(Number(priceText)) ? priceText : price, discount_pct: discPct, tax_rate: rate, taxes: _celerpLineTaxes(row),
                          line_total: discounted, hs_code: hsCode || undefined,
                          country_of_origin: countryOfOrigin || undefined,
                          entity_id: entityId || undefined,
@@ -10548,7 +10663,7 @@ async function _celerpRefreshHeldBadges() {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(Object.assign({line_items: sent, offset: _CELERP_LINE_OFFSET,
             original_count: _CELERP_ORIGINAL_COUNT,
-            discount: hd.value, discount_type: hd.type,
+            discount: hd.value > 0 ? document.getElementById('doc-discount-value').value.trim() : 0, discount_type: hd.type,
             expected_version: _celerpEntityVersion},
             _docTaxesState ? {doc_taxes: JSON.parse(_docTaxesState.value || '[]').filter(x => x !== null)} : {}))
     });
@@ -11165,7 +11280,7 @@ async function celerpCsvImport(input, entityId) {
                 "originalCount": len(line_items),
                 "taxes": _taxes_list,
                 "cdp": currency_dp(currency),
-                "shipping": float(doc.get('shipping') or 0),
+                "shipping": to_float(doc.get('shipping') or 0),
                 "rdp": rate_dp(currency),
                 "docType": str(doc_type),
                 "docId": entity_id or '',
@@ -11234,7 +11349,7 @@ async function celerpCsvImport(input, entityId) {
         def _li_row(li: dict, idx: int = 0) -> FT:
             from celerp_docs.doc_money import line_tax_rate
             discount_pct = float(li.get("discount_pct") or 0)
-            line_total = _li_net(li)
+            line_total = (document_line_amount(li, currency) or Decimal(0))
             li_eid = li.get("entity_id") or li.get("item_id") or ""
             cells = []
             if _fin_show_bulk:
@@ -11540,19 +11655,19 @@ async function celerpCsvImport(input, entityId) {
 
     # --- Totals ---
 
-    subtotal = float(subtotal_value or 0) or sum(_li_net(li) for li in line_items)
+    subtotal = to_decimal(subtotal_value) or money_total((document_line_amount(li, currency) or Decimal(0)) for li in line_items)
     # A discount only exists where a line actually carries a discount_pct. Summing per discounted
     # line (never gross_subtotal - subtotal) keeps rounding residue on plain lines out of the figure.
-    line_discount = sum(_li_gross(li) - _li_net(li) for li in line_items if float(li.get("discount_pct") or 0))
+    line_discount = money_total(_li_gross(li) - (document_line_amount(li, currency) or Decimal(0)) for li in line_items if to_decimal(li.get("discount_pct")))
     gross_subtotal = subtotal + line_discount
     # Every money figure below is the stored one the document calculation produced (header discount
     # applied to the taxable base before tax, shipping in the total); the page only lays them out.
-    tax_amount = float(tax_value or 0)
-    shipping = float(doc.get("shipping") or 0)
-    discount_raw = float(doc.get("discount") or 0)
+    tax_amount = to_decimal(tax_value)
+    shipping = to_decimal(doc.get("shipping"))
+    discount_raw = to_float(doc.get("discount") or 0)
     discount_type = doc.get("discount_type") or "flat"
-    discount = float(discount_value or 0)
-    total_amount = (float(total_value) if total_value not in (None, "")
+    discount = to_decimal(discount_value)
+    total_amount = (to_decimal(total_value) if total_value not in (None, "")
                     else subtotal - discount + tax_amount + shipping)
 
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, can_edit_lines)
@@ -11593,7 +11708,7 @@ async function celerpCsvImport(input, entityId) {
             cls="total-row total-row--final"),
         # Conversion note: shown only when doc currency differs from company base currency
         *([Div(
-            Span(t("documents.conversion_note", amount=fmt_money(total_amount * float(doc.get('conversion_rate') or 1), company_currency), rate=doc.get('conversion_rate'), base=company_currency, currency=currency), cls="total-label total-label--conversion"),
+            Span(t("documents.conversion_note", amount=fmt_money(total_amount * to_decimal(doc.get('conversion_rate') or 1), company_currency), rate=doc.get('conversion_rate'), base=company_currency, currency=currency), cls="total-label total-label--conversion"),
             cls="total-row total-row--conversion",
         )] if currency != company_currency and doc.get("conversion_rate") else []),
         # Header-discount state (read by celerpUpdateTotals) + the inline editor popover. An anchored
@@ -11639,7 +11754,7 @@ async function celerpCsvImport(input, entityId) {
         # #doc-total keeps the figure live while lines are edited (celerpUpdateTotals).
         total_panel = Div(
             Div(Span(f'{t("doc.total_declared_value")} ({currency}):', cls="total-label total-label--final"),
-                Span(fmt_money(float(subtotal_value or 0), currency), id="doc-total", cls="total-value total-value--final"),
+                Span(fmt_money(subtotal_value or 0, currency), id="doc-total", cls="total-value total-value--final"),
                 cls="total-row total-row--final"),
             _totals_pending_note,
             id="doc-total-panel", cls="total-panel", **DOC_MONEY_ATTRS,
@@ -11687,7 +11802,7 @@ async function celerpCsvImport(input, entityId) {
         # A subscription agreement is a template: what is owed is on the documents it issues.
         if not is_list and doc_type not in TEMPLATE_DOC_TYPES and outstanding_value is not None:
             _outstanding_hint = P(t("doc.memo_outstanding_hint"), cls="form-hint") if doc_type == "memo" else ""
-            _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(float(outstanding_value or 0), currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
+            _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(outstanding_value or 0, currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
 
     _is_sub_template = doc_type in ("subscription_invoice", "subscription_po")
 
@@ -11796,12 +11911,12 @@ async function celerpCsvImport(input, entityId) {
         # Line items + price list bar
         Div(
             lines_section,
-            # _wpct_ key: widths stored as percentages. Namespaced PER list_type (+ a version bump):
-            # the three list types have different column sets, so a single shared "list" key let one
-            # type's saved widths corrupt another's layout. _v2 discards the old shared prefs once.
+            # Widths are saved per list_type: the three list types have different column sets, so
+            # one shared table name would let one type's saved widths corrupt another's layout.
             col_resize_script(
                 "table.doc-lines",
-                f"celerp_dline_wpct_{doc_type}" + (f"_{list_type}" if is_list and list_type else "") + "_v2",
+                table := f"doc_lines_{doc_type}" + (f"_{list_type}" if is_list and list_type else ""),
+                (column_prefs or {}).get(table),
             ),
             cls="doc-section doc-section--lines",
         ),
@@ -11966,8 +12081,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
         label = _gl_entry_heading(entry, ref) or t("documents.gl_impact_entry_for", ref=ref, date=date)
         for n, line in enumerate(entry.get("lines") or []):
             if not voided:
-                debit_total += Decimal(str(line.get("debit") or 0))
-                credit_total += Decimal(str(line.get("credit") or 0))
+                debit_total = money_total((debit_total, to_decimal(line.get("debit") or 0)))
+                credit_total = money_total((credit_total, to_decimal(line.get("credit") or 0)))
             rows.append(Tr(
                 Td(ref or EMPTY, cls="gl-impact-source"),
                 Td(A(label, href="/accounting?q=" + quote_plus(ref or str(entry.get("je_id") or "")),
@@ -11977,8 +12092,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
                 Td(Span(t("documents.gl_impact_void").upper() if voided else t("documents.gl_impact_posted"),
                         cls="badge badge--void" if voided else "badge badge--accepted")),
                 Td(f"{line.get('account') or ''} {line.get('name') or ''}".strip()),
-                Td(fmt_money(line["debit"], currency) if line.get("debit") else EMPTY, cls="cell--number"),
-                Td(fmt_money(line["credit"], currency) if line.get("credit") else EMPTY, cls="cell--number"),
+                Td(fmt_money(line["debit"], currency) if to_decimal(line.get("debit") or 0) else EMPTY, cls="cell--number"),
+                Td(fmt_money(line["credit"], currency) if to_decimal(line.get("credit") or 0) else EMPTY, cls="cell--number"),
                 Td(line.get("party_name") or EMPTY),
                 Td(_gl_line_item(line)),
                 cls="gl-impact-row--void" if voided else "gl-impact-row--posted",
@@ -11992,8 +12107,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
                  Th(t("documents.gl_impact_party")), Th(t("th.item")))),
         Tbody(*rows),
         Tfoot(Tr(Td(t("th.total") + " (" + t("documents.gl_impact_posted") + ")", colspan="5"),
-                 Td(fmt_money(float(debit_total), currency), cls="cell--number"),
-                 Td(fmt_money(float(credit_total), currency), cls="cell--number"),
+                 Td(fmt_money(debit_total, currency), cls="cell--number"),
+                 Td(fmt_money(credit_total, currency), cls="cell--number"),
                  Td(Span(t("documents.gl_impact_balanced" if balanced else "acct.out_of_balance"),
                          cls="badge badge--accepted" if balanced else "badge badge--danger"), colspan="2"),
                  cls="gl-impact-totals")),
@@ -12091,7 +12206,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
             count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
-            total = sum(float(by_total.get(s) or 0) for s in statuses) if totals else None
+            total = money_total(by_total.get(s) for s in statuses) if totals else None
         cards.append({"label": t(card.label, lang), "count": count, "total": total, "color": card.color,
                       "_url": f"{base_url}&{urlencode(card.link)}" if card.link else base_url, "_active_key": kind})
     return status_cards(cards, base_url, _doc_card_active(state or {}, doc_type), currency=currency, show_all_card=False)
@@ -12103,13 +12218,14 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
 # (receivable, payable): the receivable chips total issued invoices only, and a Total sums one
 # type's drafts or voids. The all-types list counts its rows and states the issued-invoice figures.
 _RECEIVABLE_CHIPS = ("ar", "billed", "paid")
+_UNISSUED_CHIPS = ("count", "total")
 _DOC_CHIPS: dict[tuple[str, str], tuple[str, ...]] = {
     ("all", "issued"): ("documents", "issued_invoices", *_RECEIVABLE_CHIPS),
     ("all", "unissued"): ("documents",),
     ("invoice", "issued"): (*_RECEIVABLE_CHIPS, "count"),
-    ("invoice", "unissued"): ("count", "total"),
+    ("invoice", "unissued"): _UNISSUED_CHIPS,
     ("typed", "issued"): ("count",),
-    ("typed", "unissued"): ("count", "total"),
+    ("typed", "unissued"): _UNISSUED_CHIPS,
     ("no_money", "issued"): ("count",),
     ("no_money", "unissued"): ("count",),
 }
@@ -12143,7 +12259,7 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
     rows = (chips.get("total_count") or 0) + (chips.get("draft_count") or 0)
 
     def money(key: str) -> str:
-        return fmt_money(float(chips.get(key, 0) or 0), currency)
+        return fmt_money(chips.get(key, 0) or 0, currency)
 
     count_label = t("chip.invoices", lang) if doc_type == "invoice" else None
     parts = {
@@ -12155,7 +12271,7 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
         "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",
         "total": lambda: (f"{t('chip.total', lang)}: "
-                          f"{fmt_money(sum(float(v or 0) for v in (chips.get('total_by_status') or {}).values()), currency)}"),
+                          f"{fmt_money(money_total(v or 0 for v in (chips.get('total_by_status') or {}).values()), currency)}"),
     }
     items = [Span(parts[k](), cls="doc-summary-item") for k in kinds]
     # Totals leave out documents that cannot be valued in the company currency; say how many
