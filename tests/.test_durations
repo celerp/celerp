@@ -37554,5 +37554,13 @@
     "tests/test_landed_cost_provenance.py::test_goods_sent_back_before_a_bill_went_back_to_its_order_take_nothing_off_what_it_receives_after[one sold first]": 1.7160029518418014,
     "tests/test_company_peer_identity.py::test_peer_product_sell_unit_switch_refusal_reaches_the_sender": 0.42311931448057294,
     "tests/test_credit_and_return_bounds.py::test_a_stock_gain_fills_the_room_an_undone_receipt_reopens": 2.8205446037463844,
-    "tests/test_weight_sold_boundary.py::test_patch_refuses_a_weight_that_contradicts_the_sell_unit[weight-1e+300]": 0.20064193243160844
+    "tests/test_weight_sold_boundary.py::test_patch_refuses_a_weight_that_contradicts_the_sell_unit[weight-1e+300]": 0.20064193243160844,
+    "tests/test_import_batch_weight.py::test_a_born_gram_weight_on_a_carat_item_is_refused_naming_the_unit[10-item.created]": 1.1607163487933576,
+    "tests/test_import_batch_weight.py::test_a_born_gram_weight_on_a_carat_item_is_refused_naming_the_unit[10-item.snapshot]": 0.11527128657326102,
+    "tests/test_import_batch_weight.py::test_a_born_gram_weight_on_a_carat_item_is_refused_naming_the_unit[None-item.created]": 0.12736920965835452,
+    "tests/test_import_batch_weight.py::test_a_born_gram_weight_on_a_carat_item_is_refused_naming_the_unit[None-item.snapshot]": 0.2178394920192659,
+    "tests/test_import_batch_weight.py::test_a_born_weight_in_the_sell_unit_is_stored_as_given": 0.40940423030406237,
+    "tests/test_import_batch_weight.py::test_a_patch_giving_a_gram_weight_to_a_carat_item_is_refused_and_the_item_kept": 0.4282524879090488,
+    "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body[expired session]": 0.022431453224271536,
+    "tests/test_ui.py::TestCompanyFilesAggregation::test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body[manager]": 0.027214981149882078
 }
