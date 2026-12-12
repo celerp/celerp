@@ -417,3 +417,15 @@ async def test_an_item_edit_unit_switch_with_a_quantity_keeps_the_piece_count(cl
     await _patch(client, auth, item, quantity=4)
     s = await _state(session, auth, item)
     assert (s["quantity"], (s.get("attributes") or {}).get("pieces")) == (4, 4), s
+
+
+@pytest.mark.asyncio
+async def test_a_piece_item_created_with_a_weight_and_no_quantity_holds_nothing(client, session, auth):
+    # A weight is the quantity only of an item sold by weight: a ring sold by the piece that
+    # weighs 2.5 g starts with nothing on hand and keeps its weight as sent.
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Ring", "sell_by": "piece",
+        "weight": 2.5, "weight_unit": "gram"})
+    assert r.status_code == 200, r.text
+    s = await _state(session, auth, r.json()["id"])
+    assert (s["quantity"], s["weight"], s["weight_unit"]) == (0, 2.5, "gram"), s

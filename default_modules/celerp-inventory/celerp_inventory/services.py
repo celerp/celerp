@@ -4400,7 +4400,8 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     quantity; else, sold by weight, the sent weight; else, on a switch between kinds of unit,
     the stored measure of the new kind (the weight, or the pieces, a sent pieces first), unknown
     (None) when the item has none until the user sets it; else the stored quantity, so a change
-    between weight units corrects the unit and converts nothing. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
+    between weight units corrects the unit and converts nothing. A new item switches from no unit
+    and holds nothing (0) until it is given a quantity. Sold by weight, the weight is the quantity and its unit the sell unit: a sent
     weight or weight unit that disagrees, or a cleared weight, is refused, as is a quantity
     finer than the unit allows. A write that sends none of these fields derives nothing."""
     if not changes.keys() & _AMOUNT_RESOLVE_KEYS:
@@ -4408,7 +4409,7 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
     old_unit = stored.get("sell_by")
     unit = changes.get("sell_by") or old_unit
     by_weight, by_pieces = is_weight_unit(unit, unit_map), is_pieces_unit(unit, unit_map)
-    switched = unit != old_unit and not (by_weight and is_weight_unit(old_unit, unit_map))
+    switched = bool(stored) and unit != old_unit and not (by_weight and is_weight_unit(old_unit, unit_map))
     if "quantity" in changes:
         qty = changes["quantity"]
     elif by_weight and "weight" in changes:
@@ -4419,7 +4420,7 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict])
         pieces = changes["pieces"] if "pieces" in changes else (stored.get("attributes") or {}).get("pieces")
         qty = int(pieces) if pieces is not None else None
     else:
-        qty = stored.get("quantity")
+        qty = stored.get("quantity") if stored else 0
     if by_weight and (
         ("weight" in changes and (qty is None or to_float(changes["weight"], tolerant=True) != to_float(qty, tolerant=True)))
         or ("weight_unit" in changes and changes["weight_unit"] != unit)

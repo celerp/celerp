@@ -2422,8 +2422,8 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # The quantity is held to the unit's precision, and an item sold by weight takes its
     # weight and weight unit from the quantity and the sell unit (resolve_item_amounts).
     _sent = payload.model_dump(exclude_none=True)
-    # A weight sent without a quantity is the quantity of an item sold by weight.
-    if "quantity" not in payload.model_fields_set and "weight" in _sent:
+    # The model's default quantity is not a sent one: the resolver gives a new item its quantity.
+    if "quantity" not in payload.model_fields_set:
         _sent.pop("quantity")
     amounts = resolve_item_amounts(
         {}, {k: _sent[k] for k in ("quantity", "sell_by", "weight", "weight_unit", "pieces") if k in _sent}, unit_map)
