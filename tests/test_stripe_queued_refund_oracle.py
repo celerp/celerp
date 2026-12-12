@@ -75,6 +75,8 @@ async def test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_b
                                       "entity_id": "doc:stripe:invoice:in_b"}) is True
     assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == []
     assert (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))) == (200.0, 0.0)
+    # Each invoice holds the share Stripe now applies to it (300.00 each), the refund still on in_a's.
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [500.0, 0.0]
     await invariants(co, 600.0)
 
 

@@ -1,0 +1,159 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""One Stripe history gives one set of books, whatever order its deliveries arrive in.
+
+pi_split pays 600.00 on in_a (tests/fixtures/stripe_queued_refund.json, the relay's own deliveries);
+something then follows on in_a's share (a 200.00 refund by Stripe's delivery or applied by a person,
+a dispute step, an online fee), and after it Stripe moves, shrinks or detaches the share. The books
+end where they end when the move arrives first: each invoice owes its total less the share Stripe
+applies to it, plus what was refunded on it; no refund sits on more than the share under it; an
+applied refund is booked once or waits for a person, never both, never neither. The expectations are
+written from Stripe's allocation, never read from the code under test.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+
+from migration_support import maker, real_client, real_engine  # noqa: F401
+from stripe_connector_support import doc_of, invoice, stripe_company, stripe_relay, sync  # noqa: F401  (fixtures)
+from test_split_payment_import import _apply, _dispute, _dispute_of, _split, _two_open_invoices, _unmatched
+
+pytestmark = pytest.mark.asyncio
+TOTAL = {"in_a": 600.0, "in_b": 300.0}
+_DELIVERIES = json.loads(Path(__file__).with_name("fixtures").joinpath("stripe_queued_refund.json").read_text())
+# Stripe's allocation after the move, and where the 200.00 refund ends when the move arrives first:
+# on in_a while its share still covers it, otherwise waiting for a person.
+MOVES = {"split": ([("in_a", 30000), ("in_b", 30000)], "in_a"),
+         "off-in_a": ([("in_b", 30000)], None),
+         "in_a-100": ([("in_a", 10000), ("in_b", 30000)], None),
+         "detached": ([], None)}
+
+
+def _refunded(doc: dict) -> float:
+    return sum(float(p.get("refunded") or 0) for p in doc.get("payments") or [] if p.get("status") != "deleted")
+
+
+async def _waiting(co, refund_id: str) -> list[dict]:
+    return [r for r in (await _unmatched(co))["refunds"]
+            if r.get("refund_id") == refund_id and not r.get("applied_document_id")]
+
+
+async def _kept_refund_notices(co) -> int:
+    async with maker(co.engine)() as s:
+        return int(await s.scalar(text(
+            "SELECT count(*) FROM notifications WHERE company_id = :c AND i18n->>'title' = 'notice.refund_unmatched.title'"),
+            {"c": str(co.cid)}))
+
+
+async def _books(co) -> tuple[dict, dict]:
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    return ({k: float(d["amount_outstanding"]) for k, d in docs.items()}, {k: _refunded(d) for k, d in docs.items()})
+
+
+@pytest.mark.parametrize("door", ["stripe", "person"])
+@pytest.mark.parametrize("move", list(MOVES))
+async def test_a_refunded_share_follows_stripe_when_the_refund_arrived_first(stripe_company, door, move):
+    """The refund is booked on in_a first (by Stripe's delivery naming in_a, or by a person applying the
+    kept refund there); then Stripe's allocation changes. in_a no longer holds what Stripe took off it,
+    in_b holds what Stripe put on it, and the refund stays on in_a only while in_a's share covers it;
+    otherwise it goes back to the kept refunds, the company is told, and a person can apply it again."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, refund) = _DELIVERIES["None"]
+    shares, stays_on = MOVES[move]
+    base = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"]}
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+    assert await receive_refund({**base, "stripe_invoice": "in_a" if door == "stripe" else None}) is True
+    if door == "person":
+        await _apply(co, base["refund_id"], "doc:stripe:invoice:in_a")
+    assert (await _books(co))[1] == {"in_a": 200.0, "in_b": 0.0}
+    notices = await _kept_refund_notices(co)
+
+    new = [{"invoice": i, "amount_minor": a} for i, a in shares]
+    assert await receive_payment({**moved["payload"], "company_id": co.cid, "shares": new}) is True
+
+    out, ref = await _books(co)
+    held = {k: a / 100 for k, a in shares}
+    assert ref == {"in_a": 200.0 if stays_on else 0.0, "in_b": 0.0}
+    assert out == {k: TOTAL[k] - held.get(k, 0.0) + ref[k] for k in TOTAL}
+    waiting = await _waiting(co, base["refund_id"])
+    assert len(waiting) == (0 if stays_on else 1)
+    if stays_on:
+        return
+    # Told once more that a refund waits, and it can be applied again where the payment still is.
+    assert await _kept_refund_notices(co) == notices + 1
+    if "in_b" in held:
+        await _apply(co, base["refund_id"], "doc:stripe:invoice:in_b")
+        out, ref = await _books(co)
+        assert ref == {"in_a": 0.0, "in_b": 200.0}
+        assert out == {"in_a": 600.0 - held.get("in_a", 0.0), "in_b": 200.0}
+        assert await _waiting(co, base["refund_id"]) == []
+
+
+@pytest.mark.parametrize("move", ["off-in_a", "detached"])
+async def test_a_reversal_delivered_after_its_share_moved_is_followed_once(stripe_company, move):
+    """The refund was booked on in_a by Stripe's delivery, the share moved and the refund went back to
+    the kept refunds; Stripe's later reversal of it closes it there, never takes it back from in_a a
+    second time."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, refund) = _DELIVERIES["None"]
+    shares, _ = MOVES[move]
+    new = [{"invoice": i, "amount_minor": a} for i, a in shares]
+    base = {**refund["payload"], "company_id": co.cid, "stripe_invoice": "in_a"}
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+    assert await receive_refund({**base, "shares": first["payload"]["shares"]}) is True
+    assert await receive_payment({**moved["payload"], "company_id": co.cid, "shares": new}) is True
+    assert await receive_refund({**base, "shares": new, "transition": "reversed"}) is True
+    out, ref = await _books(co)
+    held = {k: a / 100 for k, a in shares}
+    assert ref == {"in_a": 0.0, "in_b": 0.0}
+    assert out == {k: TOTAL[k] - held.get(k, 0.0) for k in TOTAL}
+    assert await _waiting(co, base["refund_id"]) == []
+
+
+@pytest.mark.parametrize("move", ["off-in_a", "in_a-100", "detached"])
+async def test_a_disputed_share_follows_stripe_when_the_dispute_arrived_first(stripe_company, move):
+    """pi_split (1000.00 over in_a 600 and in_b 300) is disputed while in_a holds its share, then Stripe
+    moves in_a's share. Each invoice owes its total less the share Stripe applies to it, and the dispute
+    is recorded on one invoice, the one the move-first order records it on."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = {"off-in_a": [("in_b", 30000)], "in_a-100": [("in_a", 10000), ("in_b", 30000)], "detached": []}[move]
+    assert await receive_payment(_split(co)) is True
+    assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
+    assert await receive_payment(_split(co, shares=shares)) is True
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    held = {k: a / 100 for k, a in shares}
+    assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == {
+        k: TOTAL[k] - held.get(k, 0.0) for k in TOTAL}
+    recorded = sorted(k for k, d in docs.items() if _dispute_of(d))
+    assert recorded == {"off-in_a": ["in_b"], "in_a-100": ["in_a"], "detached": []}[move]
+
+
+async def test_a_share_with_an_online_fee_follows_stripe(stripe_company):
+    """An online fee posted for pi_split on in_a, then Stripe moves in_a's share off: in_a owes its
+    total again and in_b is paid, and the fee stays posted once, where it was."""
+    from celerp.services.payments import receive_fees, receive_payment
+    from migration_support import count
+    from test_split_payment_import import PAID
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    fee = {"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a", "reference": "pi_split",
+           "occurred_at": PAID, "fees": {"version": 1, "currency": "usd", "transaction_id": "txn_split",
+                                         "total_minor": 320, "processor_minor": 320, "platform_minor": 0,
+                                         "other_minor": 0}}
+    assert await receive_fees(fee) is True
+    assert await receive_payment(_split(co, shares=[("in_b", 30000)])) is True
+    out, _ = await _books(co)
+    assert out == {"in_a": 600.0, "in_b": 0.0}
+    assert await count(co.engine, "projections", "company_id = :c AND entity_id LIKE :e",
+                       c=co.cid, e="je:auto:%:online-fees:%") == 1

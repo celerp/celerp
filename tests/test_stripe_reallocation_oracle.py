@@ -273,11 +273,29 @@ async def test_a_share_stripe_attaches_again_for_another_amount_is_posted_at_the
     await _rebuilds_as_stored(co)
 
 
-@pytest.mark.parametrize("status", [409, 503])
-async def test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted(stripe_company, monkeypatch, status):
-    """An invoice that refuses (4xx) taking off the share Stripe detached keeps it posted and the
-    rest of the payment is allocated around it; a failure that is not a refusal (5xx) is raised
-    so the delivery is sent again, with nothing written."""
+async def test_a_share_refunded_before_stripe_detached_it_is_taken_off(stripe_company):
+    """A refund booked on in_a's share is what once made taking the share off refuse: Stripe then
+    detaches it, so in_a owes its total again, the refund waits with the kept refunds, and the
+    rest of the payment is allocated by Stripe's allocation."""
+    from celerp.services.payments import receive_refund
+    from test_split_payment_import import _unmatched
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+    refund = {**_delivery(co, "A"), "refund_id": "re_held", "cycle": 1, "transition": "applied",
+              "amount_minor": 20000, "currency": "usd", "occurred_at": "2026-03-06T10:00:00+00:00",
+              "stripe_invoice": "in_a"}
+    assert await receive_refund(refund) is True
+    await _deliver(co, "B")
+    assert await _held(co) == {"in_a": 0.0, "in_b": 300.0}
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [600.0, 0.0]
+    assert [r["refund_id"] for r in (await _unmatched(co))["refunds"] if not r.get("applied_document_id")] == ["re_held"]
+    await _rebuilds_as_stored(co)
+
+
+async def test_a_failure_taking_a_share_off_is_raised(stripe_company, monkeypatch):
+    """A failure taking off the share Stripe detached that is not a refusal (5xx) is raised so the
+    delivery is sent again, with nothing written."""
     import celerp_docs.routes_payments as routes_payments
     from fastapi import HTTPException
 
@@ -286,14 +304,11 @@ async def test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted(stripe
     await _two_open_invoices(co)
     await _deliver(co, "A")
 
-    async def refuse(*args, **kwargs):
-        raise HTTPException(status, "refused")
-    monkeypatch.setattr(routes_payments, "record_stripe_detach", refuse)
-    if status >= 500:
-        with pytest.raises(HTTPException):
-            await receive_payment(_delivery(co, "B"))
-    else:
-        assert await receive_payment(_delivery(co, "B")) is True
+    async def fail(*args, **kwargs):
+        raise HTTPException(503, "unavailable")
+    monkeypatch.setattr(routes_payments, "record_stripe_detach", fail)
+    with pytest.raises(HTTPException):
+        await receive_payment(_delivery(co, "B"))
     assert await _held(co) == {"in_a": 600.0, "in_b": 300.0}
     await invariants(co, 1000.0)
     await _rebuilds_as_stored(co)
