@@ -130,7 +130,7 @@ ALLOWED_DUPLICATES = {
            'celerp/routers/stars.py::dismiss',
            'celerp/routers/system.py::start_report',
            'celerp/services/activity_redaction.py::<module>',
-           'celerp/services/activity_redaction.py::_UNOWNED_EVENT_PERMISSION',
+           'celerp/services/activity_redaction.py::UNOWNED_EVENT_PERMISSION',
            'celerp/services/permissions.py::<module>',
            'default_modules/celerp-admin/celerp_admin/routes.py::relay_status',
            'default_modules/celerp-admin/celerp_admin/routes.py::run_doctor',
