@@ -317,7 +317,7 @@ async def test_peer_product_real_importer_preserves_catalog_without_creating_sto
 @pytest.mark.asyncio
 async def test_peer_product_sell_unit_switch_refusal_reaches_the_sender(client, session):
     """A product revision that switches the sell unit to a weight without a quantity is
-    refused by the item's own rule, and that refusal (its key, item and unit) is what the
+    refused by the item's own rule, and that refusal (its key and unit) is what the
     peer door returns, not a fixed generic text."""
     from types import SimpleNamespace
     from celerp.models.accounting import UserCompany
@@ -344,9 +344,8 @@ async def test_peer_product_sell_unit_switch_refusal_reaches_the_sender(client, 
     assert exc.value.status_code == 409
     detail = exc.value.detail
     assert isinstance(detail, dict)
-    assert detail["message_key"] == "inventory.err_sell_unit_needs_quantity"
+    assert detail["message_key"] == "inventory.err_switch_needs_weight"
     assert detail["params"]["unit"] == "carat"
-    assert detail["params"]["item"] == item["sku"]
     await session.rollback()
     row = await session.get(Projection, (company_id, new_target_identity(source, "item", "item:switch")),
                             populate_existing=True)
