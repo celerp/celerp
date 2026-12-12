@@ -80,6 +80,7 @@ from celerp.services.units import (
     is_weight_unit,
     net_weight_conflict,
     net_weight_fields,
+    net_weight_in_other_unit,
     net_weight_refusal,
     plain_number,
     quantity_in_unit,
@@ -4425,14 +4426,27 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict],
     unit = changes.get("sell_by") or old_unit
     by_weight, by_pieces = is_weight_unit(unit, unit_map), is_pieces_unit(unit, unit_map)
     switched = bool(stored) and unit != old_unit and not (by_weight and is_weight_unit(old_unit, unit_map))
+    # A lot that keeps a weight in another weight unit (units.net_weight_in_other_unit) shows it in
+    # that unit, so a weight sent there with no unit of its own is in that unit.
+    kept = bool(stored) and net_weight_in_other_unit(stored, unit_map)
+    sent_weight = to_float(changes["weight"], tolerant=True) if by_weight and "weight" in changes else None
+    weight_unit = changes.get("weight_unit", stored.get("weight_unit") if kept else unit)
     if "quantity" in changes:
         qty = changes["quantity"]
-    elif by_weight and "weight" in changes:
-        qty = to_float(changes["weight"], tolerant=True)
-        if switched and qty is not None and changes.get("weight_unit", unit) != unit:
-            # A weight sent in another unit is never the new unit's quantity: refused naming it.
+    elif sent_weight is not None and weight_unit != unit:
+        # A weight in another unit than the sell unit is never its quantity. On a switch it is
+        # refused naming the weight; else the kept weight sent back as stored changes nothing,
+        # and any other is refused naming the unit it is the quantity in.
+        if switched:
             raise HTTPException(status_code=422, detail=catalog_refusal(
-                "inventory.err_weight_is_quantity", field=label("weight"), unit=unit, expected=plain_number(qty)))
+                "inventory.err_weight_is_quantity", field=label("weight"), unit=unit, expected=plain_number(sent_weight)))
+        if not (kept and weight_unit == stored.get("weight_unit")
+                and round(sent_weight, 10) == round(to_float(stored.get("weight"), tolerant=True) or 0.0, 10)):
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "inventory.err_weight_is_quantity", field=label("weight_unit"), unit=unit, expected=unit))
+        qty = stored.get("quantity")
+    elif by_weight and "weight" in changes:
+        qty = sent_weight
     elif switched and by_weight:
         qty = quantity_in_unit(stored, unit, unit_map)
         if qty is None:
@@ -4443,6 +4457,10 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict],
             raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_pieces", unit=unit))
         qty = int(pieces)
     elif switched and old_unit:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_quantity", unit=unit))
+    elif kept and by_weight and unit != old_unit and unit == stored.get("weight_unit"):
+        # A correction onto the unit of the weight the lot keeps would replace that measurement
+        # with the quantity: refused, asking for the quantity in that unit.
         raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_quantity", unit=unit))
     else:
         qty = stored.get("quantity") if stored else 0

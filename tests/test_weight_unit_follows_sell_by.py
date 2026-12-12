@@ -817,3 +817,31 @@ async def test_a_switch_to_a_weight_unit_reuses_only_a_weight_held_in_that_unit(
     else:
         assert refused is None, (door, refused)
         assert (s["sell_by"], s["quantity"], s.get("weight"), s.get("weight_unit")) == expected, s
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored, unit", [
+    ({"sell_by": "piece", "weight": 2, "weight_unit": "gram"}, "carat"),   # inventory.err_switch_needs_weight
+    ({"sell_by": "piece"}, "carat"),                                         # inventory.err_switch_needs_weight
+    ({"sell_by": "carat", "quantity": 2.5}, "piece"),                        # inventory.err_switch_needs_pieces
+], ids=["weight_in_other_unit", "no_weight", "no_pieces"])
+async def test_a_switch_refused_in_the_qty_cell_asks_for_the_quantity_it_names(
+        client, session, auth, monkeypatch, stored, unit):
+    # The refusal tells the person to give the quantity in the new unit with the change, so the
+    # cell that shows it is the quantity box carrying that unit, and what they give there lands.
+    import html as html_
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Rubies", "status": "available", "quantity": 10, **stored})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    async with _ui_client(monkeypatch, auth) as ui:
+        r = await ui.patch(f"/api/items/{item}/field/sell_by", data={"value": unit}, headers={"HX-Request": "true"})
+        shown = html_.unescape(r.text)
+        assert f'hx-patch="/api/items/{item}/field/quantity"' in shown and f'"sell_by": "{unit}"' in shown, shown[:600]
+        assert "cell-error" in shown
+        r = await ui.patch(f"/api/items/{item}/field/quantity", data={"value": "3", "sell_by": unit},
+                           headers={"HX-Request": "true"})
+        assert r.status_code == 200 and "cell-error" not in r.text, r.text[:300]
+    session.expire_all()
+    s = await _state(session, auth, item)
+    assert (s["sell_by"], s["quantity"]) == (unit, 3), s

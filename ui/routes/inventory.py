@@ -2700,9 +2700,14 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         cell.attrs["class"] = f'{cell.attrs.get("class", "")} cell--error'.strip()
         return cell(P(detail, cls="cell-error"))
 
+    # The refusals of a sell unit switch whose way out is the quantity in the new unit, given
+    # with the change (units.sell_unit_needs_quantity; services.resolve_item_amounts' switch refusals).
+    _NEEDS_QUANTITY_IN_UNIT = {"inventory.err_sell_unit_needs_quantity", "inventory.err_switch_needs_weight",
+                               "inventory.err_switch_needs_pieces", "inventory.err_switch_needs_quantity"}
+
     def _quantity_in_unit_cell(entity_id: str, unit: str, detail: str, typed: str = ""):
         """The Qty cell asking for the quantity in the sell unit just picked (``unit``) when the
-        move onto it needs one (units.sell_unit_needs_quantity, the API's refusal): the quantity
+        move onto it needs one (a refusal in _NEEDS_QUANTITY_IN_UNIT): the quantity
         and the unit save together, and Esc leaves both as they were."""
         from ui.components.table import editable_cell
         cell = editable_cell(entity_id=entity_id, field="quantity", value=typed, cell_type="number",
@@ -2996,7 +3001,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         except APIError as e:
             if e.status == 401:
                 return P(t("error.session_expired"), cls="cell-error")
-            if field == "sell_by" and (e.data or {}).get("message_key") == "inventory.err_sell_unit_needs_quantity":
+            if field == "sell_by" and (e.data or {}).get("message_key") in _NEEDS_QUANTITY_IN_UNIT:
                 return _quantity_in_unit_cell(entity_id, str(value), e.detail)
             if new_unit:
                 return _quantity_in_unit_cell(entity_id, new_unit, e.detail, str(form.get("value", "")))
