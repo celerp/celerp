@@ -281,6 +281,38 @@ def test_a_refused_unit_change_keeps_the_qty_cell_and_says_what_to_change(page, 
     assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
 
 
+def test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it(page, ui_server, api):
+    # A lot sold by carat that holds no piece count cannot say how many pieces it is: the switch
+    # is refused naming the piece count, and once the Pieces cell is set the same switch lands.
+    parcel = _item(api, sell_by="carat", quantity=6)
+    _open(page, ui_server, parcel)
+    settled(page, SCOPE)
+    page.dblclick('td[data-col="quantity"] span.paired-secondary')
+    box = page.locator(f"{EDITING} .combobox-input")
+    box.wait_for(state="visible", timeout=4000)
+    box.fill("piece")
+    box.press("Enter")
+    error = page.locator('td[data-col="quantity"] .cell-error')
+    expect(error).to_contain_text("has no piece count", timeout=6000)
+    expect(error).to_contain_text("Enter its piece count first")
+    assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
+    box.press("Escape")
+    settled(page, SCOPE)
+
+    set_cell(page, "pieces", 4, scope=SCOPE)
+    page.dblclick('td[data-col="quantity"] span.paired-secondary')
+    box = page.locator(f"{EDITING} .combobox-input")
+    box.wait_for(state="visible", timeout=4000)
+    box.fill("piece")
+    box.press("Enter")
+    settled(page, SCOPE)
+    deadline = time.monotonic() + 6
+    while api.get(f"/items/{parcel}").json()["sell_by"] != "piece" and time.monotonic() < deadline:
+        time.sleep(0.2)
+    stored = api.get(f"/items/{parcel}").json()
+    assert (stored["sell_by"], stored["quantity"]) == ("piece", 4), stored
+
+
 def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page, ui_server, api):
     """The note under the Sell By half of the Qty cell says what the cell accepts: one of the
     company's units, or a new one added through Add new unit. It never offers an Enter the item
