@@ -645,6 +645,25 @@ async def test_a_unit_switch_replayed_or_delivered_twice_leaves_the_item_as_it_w
     assert (*_amounts(rebuilt), rebuilt.get("cost_total")) == (*_amounts(live), live.get("cost_total")), rebuilt
 
 
+@pytest.mark.asyncio
+async def test_a_csv_unit_switch_is_undone_by_switching_back_on_the_item(client, session, auth):
+    # A CSV upsert that only changes items records no Import History entry to undo; the switch is
+    # undone where it is shown, on the item, and switching back lands the lot exactly as it was.
+    lot = await _switch_lot(client, auth, "p2w", True)
+
+    def measures(s):
+        return (s["sell_by"], s["quantity"], s.get("weight"), s.get("weight_unit"),
+                (s.get("attributes") or {}).get("pieces"), s.get("cost_total"))
+
+    before = measures(await _state(session, auth, lot))
+    res = await _upsert(session, auth, {"sku": (await _state(session, auth, lot))["sku"],
+                                        "name": "Rubies", "sell_by": "carat"})
+    assert (res.batch_id, res.reversible) == (None, False), res
+    assert measures(await _state(session, auth, lot)) == ("carat", 2.5, 2.5, "carat", 10, None)
+    await _patch(client, auth, lot, sell_by="piece")
+    assert measures(await _state(session, auth, lot)) == before == ("piece", 10, 2.5, "carat", 10, None)
+
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sell_by, quantity, weight, received, expected", [
