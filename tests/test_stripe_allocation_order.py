@@ -228,3 +228,28 @@ async def test_the_books_are_the_same_whichever_order_the_refund_and_the_move_ar
         [] if stays_on else [("applied", "doc:stripe:invoice:in_a")])
     bank = sum(held.values()) - sum(refunded.values())
     assert await _nets(co) == {k: v for k, v in {"1111": bank, "1120": sum(owed.values()), "4100": -900.0}.items() if v}
+
+
+async def test_an_invoice_whose_period_is_locked_keeps_the_share_until_the_move_comes_again(stripe_company):
+    """A period lock over the day is the refusal a person can clear: Stripe moves in_a's share to in_b,
+    in_a refuses to let it go, so nothing changes, the company is told which invoice and why, and the
+    delivery is answered False so the relay sends it again. Once the lock is lifted the move lands."""
+    from celerp.services.payments import receive_payment
+    from test_split_payment_import import _period_lock
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, _refund) = _DELIVERIES["None"]
+    move = {**moved["payload"], "company_id": co.cid, "shares": [{"invoice": "in_b", "amount_minor": 30000}]}
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+    await _period_lock(co, "2099-12-31")
+    assert await receive_payment(move) is False
+    assert (await _books(co))[0] == {"in_a": 0.0, "in_b": 300.0}
+    async with maker(co.engine)() as s:
+        told = (await s.execute(text(
+            "SELECT i18n->'params'->>'document', i18n->'params'->'reason'->>'message_key' FROM notifications"
+            " WHERE company_id = :c AND i18n->>'title' = 'notice.payment_share_not_moved.title'"),
+            {"c": str(co.cid)})).all()
+    assert [tuple(r) for r in told] == [("EX-A", "error.period_locked")], told
+    await _period_lock(co, None)
+    assert await receive_payment(move) is True
+    assert (await _books(co))[0] == {"in_a": 600.0, "in_b": 0.0}

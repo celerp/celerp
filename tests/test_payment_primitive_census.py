@@ -48,10 +48,12 @@ FACTS = (
           "_relink_held": "names a locked waiting row recorded on the live invoice that already holds its "
                           "posting (holds_allocation, read by _recorded_holders); posts nothing, moves no amount"}),
     Fact("refund", "I2 a refund's active postings net to its provider transitions", "refund_postings",
-         frozenset({"stripe_refund_key", "record_stripe_refund", "refund_applied_on"}), {}),
+         frozenset({"stripe_refund_key", "record_stripe_refund", "refund_applied_on", "stripe_refund_landing"}), {}),
     Fact("fee/dispute", "I3 a payment-level step posts once, on the books that first posted it", "posting_home",
          frozenset({"online_fees_key", "dispute_step_key", "create_for_online_fees", "record_stripe_dispute"}),
          {"ask_about_fee": "asks whether this company already booked the fee; posts nothing",
+          "_move_dispute": "moves a recorded dispute with the share Stripe moved, under its own 'moved' key; "
+                           "posts nothing, its postings stay on the books that first posted them",
           "record_stripe_balance_move": "payout reconciliation reads the fee entry by its key in the payout's "
                                         "company; posts nothing on the payment's books"}),
     Fact("removal", "I4 a recorded payment leaves its invoice only with nothing following on it",
