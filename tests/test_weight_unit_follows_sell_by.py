@@ -177,7 +177,8 @@ async def test_a_weight_edit_on_a_weight_sold_item_cannot_split_quantity_and_wei
     item = await _gram_item(client, auth)
     await _refused(client, session, auth, item, quantity=300, weight=250)
     await _refused(client, session, auth, item, sell_by="carat", weight_unit="gram")
-    await _patch(client, auth, item, weight=250)
+    await _refused(client, session, auth, item, weight=250)   # a weight alone never moves the quantity
+    await _patch(client, auth, item, quantity=250)
     assert _amounts(await _state(session, auth, item)) == (250, "gram", 250, "gram")
     await _patch(client, auth, item, sell_by="carat", quantity=90, weight=90)
     assert _amounts(await _state(session, auth, item)) == (90, "carat", 90, "carat")
@@ -569,13 +570,19 @@ async def _upsert(session, auth, row: dict):
 async def test_an_import_upsert_with_no_amount_in_the_sell_unit_keeps_the_stock(client, session, auth):
     # A CSV row that updates only the piece count of a lot sold by carat carries no amount in
     # carats: the lot keeps its 10 ct, as an item edit of the piece count does. A row that does
-    # give the weight in carats still moves it, and a piece item given only a weight keeps its count.
+    # gives a weight in carats other than the quantity is refused whole, one giving the quantity moves
+    # it, and a piece item given only a weight keeps its count.
     lot = await _carat_lot_of_three_stones(client, auth)
     sku = (await _state(session, auth, lot))["sku"]
     await _upsert(session, auth, {"sku": sku, "name": "Rubies", "pieces": "4"})
     s = await _state(session, auth, lot)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (10, "carat", 10, "carat", 4), s
-    await _upsert(session, auth, {"sku": sku, "name": "Rubies", "weight": "8", "weight_unit": "carat"})
+    from celerp_inventory.services import ImportRejected
+    with pytest.raises(ImportRejected):
+        await _upsert(session, auth, {"sku": sku, "name": "Rubies", "weight": "8", "weight_unit": "carat"})
+    session.expire_all()
+    assert _amounts(await _state(session, auth, lot)) == (10, "carat", 10, "carat")
+    await _upsert(session, auth, {"sku": sku, "name": "Rubies", "quantity": "8", "weight": "8", "weight_unit": "carat"})
     s = await _state(session, auth, lot)
     assert (*_amounts(s), (s.get("attributes") or {}).get("pieces")) == (8, "carat", 8, "carat", 4), s
 

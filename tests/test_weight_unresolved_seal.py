@@ -340,10 +340,10 @@ async def test_the_event_writer_refuses_a_sell_unit_change_without_its_quantity(
     # and setting that unit resolves the lot as test_setting_the_weight_unit_to_the_sell_unit_resolves_it does.
     ({"weight": {"old": 2, "new": 3}}, ("inventory.err_weight_is_quantity", "weight_unit"),
      {"weight_unit": {"old": "gram", "new": "carat"}}, (10, 10, "carat")),
-    # Corrected to gram with no amount: the 10 would replace the 2 gram recorded, so the quantity in
-    # gram is asked for, and given with the change it lands as the lot's weight.
-    ({"sell_by": {"old": "carat", "new": "gram"}}, ("inventory.err_switch_needs_quantity", None),
-     {"sell_by": {"old": "carat", "new": "gram"}, "quantity": {"old": 10, "new": 2}}, (2, 2, "gram")),
+    # Corrected to gram with no amount: the 10 would replace the 2 gram recorded, so the weight in
+    # gram is asked for, and given with the change it lands as the lot's quantity.
+    ({"sell_by": {"old": "carat", "new": "gram"}}, ("inventory.err_switch_needs_weight", None),
+     {"sell_by": {"old": "carat", "new": "gram"}, "weight": {"old": 2, "new": 2}}, (2, 2, "gram")),
 ], ids=["weight_sent_back", "new_weight", "unit_onto_the_kept_weight"])
 async def test_a_weight_kept_in_another_unit_is_never_read_as_the_quantity(
         client, auth, session, changes, refused, way_out, after):

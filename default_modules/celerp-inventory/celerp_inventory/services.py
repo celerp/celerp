@@ -4401,6 +4401,19 @@ LEFT_THE_BOOKS: dict[str, dict] = {
 _AMOUNT_RESOLVE_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
 
 
+def check_amount(key: str, value, label=str, *, required: bool = False) -> None:
+    """An amount field (quantity, weight, pieces, gross weight) is a finite number of zero or
+    more; refused naming the field (``label`` names it) otherwise. ``required``: it cannot be
+    cleared either."""
+    if value is None and not required:
+        return
+    number = to_float(value, tolerant=True)
+    if number is None:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number", field=label(key)))
+    if number < 0:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=label(key)))
+
+
 def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict], label=str) -> dict:
     """The sell unit and quantity an item write leaves the item with, and the fields that
     follow from them, as ``{field: value}`` (quantity always; weight and weight_unit for an item
@@ -4445,7 +4458,9 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict],
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "inventory.err_weight_is_quantity", field=label("weight_unit"), unit=unit, expected=unit))
         qty = stored.get("quantity")
-    elif by_weight and "weight" in changes:
+    elif by_weight and "weight" in changes and (unit != old_unit or not stored or sent_weight is None):
+        # A weight sent with a move onto this unit, on a new item, or cleared; a plain weight
+        # edit keeps the stored quantity, so a weight that disagrees with it is refused below.
         qty = sent_weight
     elif switched and by_weight:
         qty = quantity_in_unit(stored, unit, unit_map)
@@ -4455,15 +4470,18 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict],
         pieces = changes["pieces"] if "pieces" in changes else (stored.get("attributes") or {}).get("pieces")
         if pieces is None:
             raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_pieces", unit=unit))
-        qty = int(pieces)
+        qty = pieces
     elif switched and old_unit:
         raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_quantity", unit=unit))
     elif kept and by_weight and unit != old_unit and unit == stored.get("weight_unit"):
         # A correction onto the unit of the weight the lot keeps would replace that measurement
-        # with the quantity: refused, asking for the quantity in that unit.
-        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_quantity", unit=unit))
+        # with the quantity: refused, asking for the weight in that unit.
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_switch_needs_weight", unit=unit))
     else:
         qty = stored.get("quantity") if stored else 0
+    if qty is not None and "quantity" not in changes:
+        # A quantity taken from the item's weight or pieces is checked as a typed one.
+        check_amount("quantity", qty, label)
     after = {**stored, **{k: changes[k] for k in WEIGHT_FIELDS if k in changes}, "sell_by": unit, "quantity": qty}
     if by_weight:
         if "weight" in changes and qty is None:   # a cleared weight: the item keeps its quantity as its weight
@@ -4477,7 +4495,9 @@ def resolve_item_amounts(stored: dict, changes: dict, unit_map: dict[str, dict],
     decimals = unit_decimals(unit, unit_map)
     qty_moves = "quantity" in changes or "sell_by" in changes or (by_weight and "weight" in changes)
     if qty_moves and qty is not None and decimals is not None:
-        validate_quantity(float(qty), decimals)
+        validate_quantity(float(qty), decimals, label=label("quantity"))
+    if switched and by_pieces and "quantity" not in changes and float(qty).is_integer():
+        qty = int(float(qty))   # a count kept as text or a float is written as the whole number it is
     derived = {"quantity": qty}
     if by_weight:
         derived |= net_weight_fields(after, unit_map, stored or None)

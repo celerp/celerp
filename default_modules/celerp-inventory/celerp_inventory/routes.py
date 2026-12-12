@@ -60,6 +60,7 @@ from .services import (
     lot_fields,
     import_preview_hash,
     amounts_to_write,
+    check_amount,
     resolve_item_amounts,
     is_item_field_key,
     item_price_mutex_groups,
@@ -2320,18 +2321,6 @@ def _field_name(key: str, price_lists: list[dict] = ()) -> str:
     return key
 
 
-def _check_amount(key: str, value, *, required: bool = False) -> None:
-    """An amount field (quantity, weight, pieces, gross weight) is a finite number of zero or
-    more; refused naming the field otherwise. ``required``: it cannot be cleared either."""
-    if value is None and not required:
-        return
-    number = to_float(value, tolerant=True)
-    if number is None:
-        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number", field=_field_name(key)))
-    if number < 0:
-        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(key)))
-
-
 def _validate_sku(sku: str | None) -> None:
     """Friendly-422 wrapper over the canonical event-boundary rule (celerp.events.schemas), so an
     interactive route surfaces a clear message instead of the raw write-time rejection."""
@@ -2452,7 +2441,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     if "quantity" not in payload.model_fields_set:
         _sent.pop("quantity")
     amounts = resolve_item_amounts(
-        {}, {k: _sent[k] for k in ("quantity", "sell_by", "weight", "weight_unit", "pieces") if k in _sent}, unit_map)
+        {}, {k: _sent[k] for k in ("quantity", "sell_by", "weight", "weight_unit", "pieces") if k in _sent}, unit_map, _field_name)
 
     # Validate barcode format (digits only)
     if payload.barcode is not None and not payload.barcode.isdigit():
@@ -2515,7 +2504,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # weight/pieces/gross_weight are otherwise unvalidated. Creation is not gated by
     # edit_inventory_amounts (a create defines the item, not a hand-edit); value only.
     for _amt in AMOUNT_ITEM_KEYS & set(data):
-        _check_amount(_amt, data.get(_amt))
+        check_amount(_amt, data.get(_amt), _field_name)
     weight_refusal = net_weight_refusal(data, data, unit_map, _field_name)
     if weight_refusal:
         raise HTTPException(status_code=422, detail=weight_refusal)
@@ -2769,7 +2758,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
 
     # Amount fields are numbers of zero or more; a quantity is never cleared.
     for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
-        _check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), required=_amt == "quantity")
+        check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), _field_name, required=_amt == "quantity")
 
     # SKU uniqueness is intentionally NOT enforced on patch: `sku` is a product-type
     # that may repeat across physical lots (barcode/entity_id carry lot identity).

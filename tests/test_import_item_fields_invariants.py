@@ -631,7 +631,7 @@ class TestUpsertAmounts:
     @pytest.mark.parametrize("cells, expected", [
         ({"quantity": "5", "w": "3"}, "weight_is_quantity"),
         ({"quantity": "3", "w": "3"}, ("carat", 3.0, 3.0, "carat", 1000.0)),
-        ({"w": "3"}, ("carat", 3.0, 3.0, "carat", 1000.0)),
+        ({"w": "3"}, "weight_is_quantity"),
     ], ids=["contradicting", "agreeing", "weight_only"])
     async def test_a_weight_under_any_alias_is_an_explicit_weight(self, client, session, ctx, alias, cells, expected):
         # A weight typed under weight_ct means what the same weight under weight means: it is
