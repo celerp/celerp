@@ -19395,7 +19395,6 @@
     "tests/test_routers/test_items.py::test_piece_rejects_fractional_qty": 0.24199365125969052,
     "tests/test_routers/test_items.py::test_read_pieces_from_top_level_and_attributes": 0.006314540281891823,
     "tests/test_routers/test_items.py::test_recipe_backed_cost_reads_at_standard_not_lot_total": 0.696405511116609,
-    "tests/test_routers/test_items.py::test_sell_by_change_piece_to_weight_no_weight_gives_none_qty": 0.3884056811220944,
     "tests/test_routers/test_items.py::test_sell_by_change_piece_to_weight_pulls_weight_into_qty": 0.32821725821122527,
     "tests/test_routers/test_items.py::test_sell_by_change_weight_to_piece_pulls_pieces_into_qty": 0.3560682279057801,
     "tests/test_routers/test_items.py::test_set_item_status_rejects_disposed": 0.5777654349803925,
@@ -37272,5 +37271,16 @@
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit[matching_weight]": 0.1824549469165504,
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit[no_weight]": 0.1567531251348555,
     "tests/test_browser/test_default_sell_qty_browser.py::test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it[chromium]": 9.959996789228171,
-    "tests/test_weight_unit_follows_sell_by.py::test_a_csv_switch_divides_a_price_total_by_the_quantity_it_lands": 0.4964975221082568
+    "tests/test_weight_unit_follows_sell_by.py::test_a_csv_switch_divides_a_price_total_by_the_quantity_it_lands": 0.4964975221082568,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_piece_count_in_a_piece_default_category_leaves_a_carat_lot_unchanged": 0.7732766340486705,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_ct_on_a_piece_lot_is_written": 0.20396432327106595,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[agreeing-weight]": 0.2547128517180681,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[agreeing-weight_ct]": 0.21242126915603876,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[contradicting-weight]": 0.22367908293381333,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[contradicting-weight_ct]": 0.22627546219155192,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[weight_only-weight]": 0.2199796075001359,
+    "tests/test_import_item_fields_invariants.py::TestUpsertAmounts::test_a_weight_under_any_alias_is_an_explicit_weight[weight_only-weight_ct]": 0.21577939996495843,
+    "tests/test_routers/test_items.py::test_sell_by_change_piece_to_weight_with_no_weight_is_refused_until_the_weight_is_given": 0.198115567676723,
+    "tests/test_weight_unit_follows_sell_by.py::test_a_csv_unit_switch_is_undone_by_switching_back_on_the_item": 0.12669667974114418,
+    "tests/test_weight_unit_follows_sell_by.py::test_transform_into_pieces_keeps_the_weight_sent_for_the_child": 0.1749398703686893
 }
