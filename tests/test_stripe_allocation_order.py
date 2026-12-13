@@ -42,11 +42,13 @@ async def _waiting(co, refund_id: str) -> list[dict]:
             if r.get("refund_id") == refund_id and not r.get("applied_document_id")]
 
 
-async def _kept_refund_notices(co) -> int:
+async def _kept_refund_notices(co) -> list[tuple[str, str | None]]:
+    """Each notice telling the company a refund waits for a person: its body and the invoice it names."""
     async with maker(co.engine)() as s:
-        return int(await s.scalar(text(
-            "SELECT count(*) FROM notifications WHERE company_id = :c AND i18n->>'title' = 'notice.refund_unmatched.title'"),
-            {"c": str(co.cid)}))
+        return sorted(tuple(r) for r in (await s.execute(text(
+            "SELECT i18n->>'body', i18n->'params'->>'document' FROM notifications"
+            " WHERE company_id = :c AND i18n->>'title' = 'notice.refund_unmatched.title'"),
+            {"c": str(co.cid)})).all())
 
 
 async def _books(co) -> tuple[dict, dict]:
@@ -85,8 +87,9 @@ async def test_a_refunded_share_follows_stripe_when_the_refund_arrived_first(str
     assert len(waiting) == (0 if stays_on else 1)
     if stays_on:
         return
-    # Told once more that a refund waits, and it can be applied again where the payment still is.
-    assert await _kept_refund_notices(co) == notices + 1
+    # Told once more that a refund waits, naming the invoice Stripe moved it off, and it can be applied
+    # again where the payment still is.
+    assert await _kept_refund_notices(co) == sorted([*notices, ("notice.refund_moved.body", "EX-A")])
     if "in_b" in held:
         await _apply(co, base["refund_id"], "doc:stripe:invoice:in_b")
         out, ref = await _books(co)
@@ -185,6 +188,8 @@ async def test_a_dispute_on_a_payment_stripe_detached_is_recorded_once_wherever_
         for payload in waiting:
             assert await receive_dispute(payload) is True
     assert (await _unmatched(co))["items"] == []
+    async with maker(co.engine)() as s:  # nothing left for a downgrade to refuse over (h1d3e5f7a9b2)
+        assert await s.scalar(text("SELECT count(*) FROM unmatched_payments WHERE disputes IS NOT NULL")) == 0
     docs = {k: await doc_of(co, k) for k in TOTAL}
     assert {k: _dispute_of(d)["steps"] for k, d in docs.items() if _dispute_of(d)} == {
         "in_a": ["funds_withdrawn", "closed"]}
@@ -356,3 +361,54 @@ async def test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order(s
     on_invoices = [k for k, d in docs.items() if _dispute_of(d)]
     kept = [p["reference"] for p in (await _unmatched(co))["items"] if "dp_split" in (p.get("disputes") or {})]
     assert len(on_invoices) + len(kept) + waits == 1, (on_invoices, kept, waits)
+
+
+async def test_a_refusal_without_a_catalog_key_reaches_the_company_in_its_own_words(stripe_company, monkeypatch):
+    """Stripe moves in_a's share to in_b and in_a refuses with a reason that names no catalog key: nothing
+    changes, the delivery is answered False so the relay sends it again, and the company is told that
+    reason as it was given."""
+    import celerp_docs.routes_payments as routes_payments
+    from fastapi import HTTPException
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    (first,), (moved, _refund) = _DELIVERIES["None"]
+    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
+
+    async def refuse(*_a, **_k):
+        raise HTTPException(status_code=409, detail="The invoice is being edited")
+
+    monkeypatch.setattr(routes_payments, "record_stripe_detach", refuse)
+    move = {**moved["payload"], "company_id": co.cid, "shares": [{"invoice": "in_b", "amount_minor": 30000}]}
+    assert await receive_payment(move) is False
+    assert (await _books(co))[0] == {"in_a": 0.0, "in_b": 300.0}
+    async with maker(co.engine)() as s:
+        told = (await s.execute(text(
+            "SELECT i18n->'params'->>'document', i18n->'params'->>'reason' FROM notifications"
+            " WHERE company_id = :c AND i18n->>'title' = 'notice.payment_share_not_moved.title'"),
+            {"c": str(co.cid)})).all()
+    assert [tuple(r) for r in told] == [("EX-A", "The invoice is being edited")], told
+
+
+async def test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twice(stripe_company, monkeypatch):
+    """pi_split's share on in_a holds a dispute and Stripe moves the share to in_b. Should the dispute
+    not come off in_a first, in_a cannot let the share go, so the delivery fails with nothing written
+    rather than book the share on in_b while in_a still holds it."""
+    import celerp.services.payments as payments
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    on_a = [("in_a", 60000)]
+    assert await receive_payment(_split(co, 60000, shares=on_a)) is True
+    assert await receive_dispute(_dispute(co, "funds_withdrawn", amount_minor=60000, received=60000,
+                                          shares=on_a)) is True
+
+    async def keeps_it(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(payments, "_take_off_disputes", keeps_it)
+    with pytest.raises(RuntimeError, match="still holds what followed on share"):
+        await receive_payment(_split(co, 60000, shares=[("in_b", 60000)]))
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == {"in_a": 0.0, "in_b": 300.0}
+    assert [k for k, d in docs.items() if _dispute_of(d)] == ["in_a"]
