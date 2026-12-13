@@ -237,7 +237,10 @@ def _printable_key(key: str) -> str:
     return key
 
 
-_ColumnKey = Annotated[str, Field(min_length=1, max_length=80), AfterValidator(_printable_key)]
+# A schema field's key has no length limit (a long imported header becomes one), so a layout key
+# allows a generous 255 characters: every key a list really shows fits, and a layout stays bounded.
+_COLUMN_KEY_MAX = 255
+_ColumnKey = Annotated[str, Field(min_length=1, max_length=_COLUMN_KEY_MAX), AfterValidator(_printable_key)]
 
 
 class ColumnLayoutPut(BaseModel):

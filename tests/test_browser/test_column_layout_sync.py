@@ -197,3 +197,35 @@ def test_a_refused_layout_save_shows_an_error(page, ui_server, gold):
     page.locator(f"#col-mgr-menu input[value='{_THAI}']").click()
     expect(page.locator(".toast--error")).to_contain_text(t("shell.columns_not_saved", "en"))
     page.unroute(_LAYOUT_SAVE)
+
+
+# A schema key has no length limit (a long imported header becomes one): a layout naming a
+# 120-character key saves on the server and comes back after a reload.
+_LONG = "long_header_" + "x" * 108
+
+
+@pytest.fixture()
+def long_key(fresh_company, real_column_layouts):
+    r = fresh_company.patch("/companies/me/category-schema/Imported", json={"fields": [
+        {"key": _LONG, "label": "Long header", "type": "text"}]})
+    assert r.status_code == 200, r.text
+    r = fresh_company.post("/items", json={"sku": "IMP-1", "name": "Imported item", "quantity": 1,
+                                           "sell_by": "piece", "category": "Imported"})
+    assert r.status_code in (200, 201), r.text
+    return fresh_company
+
+
+def test_a_layout_naming_a_120_character_key_saves_and_survives_a_reload(page, ui_server, long_key):
+    assert len(_LONG) == 120
+    _open(page, f"{ui_server}/inventory?category=Imported", _LONG)
+    page.locator("#col-mgr-btn").click()
+    with page.expect_response(lambda r: "/list-columns/" in r.url and r.request.method == "POST") as answer:
+        page.locator(f"#col-mgr-menu input[value='{_LONG}']").click()
+    assert answer.value.status == 200
+    page.locator("#col-mgr-btn").click()
+    assert long_key.get("/companies/me/column-layouts/inventory").json()["layout"]["visible"][_LONG] is False
+    page.evaluate("localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(f"#data-table thead th[data-key='{_LONG}']", state="attached", timeout=15000)
+    expect(page.locator(f"#data-table thead th[data-key='{_LONG}']")).to_be_hidden()
+    expect(page.locator(".toast--error")).to_have_count(0)

@@ -102,18 +102,19 @@ async def test_the_company_profile_carries_no_user_layouts(client, session):
 
 
 # GEN-084: a column key is whatever the list's schema calls the field: category attribute keys
-# are free text, so a Thai key or one with % must save like any other. Only printable text of
-# 1 to 80 characters is a key; an empty key, a longer one or one with a control character is not.
-_KEPT_KEYS = ["ขนาด", "gold_%-fine", "k" * 80]
-_REFUSED_KEYS = ["k" * 81, "", "bad\x00key", "line\nbreak", "tab\tkey", "del\x7fkey", "para sep"]
+# are free text, so a Thai key or one with % must save like any other. A schema key has no length
+# limit, so a layout takes printable text of 1 to 255 characters (long imported headers included);
+# an empty key, a longer one or one with a control character is not a key.
+_KEPT_KEYS = ["ขนาด", "gold_%-fine", "k" * 120, "k" * 255]
+_REFUSED_KEYS = ["k" * 256, "", "bad\x00key", "line\nbreak", "tab\tkey", "del\x7fkey", "para sep"]
 
 
 def _layout_naming(key: str, field: str) -> dict:
     return {field: {"visible": {key: False}, "order": [key], "widths": {key: "120px"}}[field]}
 
 
-@pytest.mark.parametrize("key", _KEPT_KEYS, ids=["thai", "percent-and-hyphen", "80-chars"])
-async def test_a_layout_keeps_any_printable_column_key_up_to_80_characters(client, key):
+@pytest.mark.parametrize("key", _KEPT_KEYS, ids=["thai", "percent-and-hyphen", "120-chars", "255-chars"])
+async def test_a_layout_keeps_any_printable_column_key_up_to_255_characters(client, key):
     h = await _admin(client)
     r = await client.put("/companies/me/column-layouts/inventory", headers=h, json={
         "visible": {key: False}, "order": [key, "name"], "widths": {key: "120px"}})
@@ -125,7 +126,7 @@ async def test_a_layout_keeps_any_printable_column_key_up_to_80_characters(clien
 
 @pytest.mark.parametrize("field", ["visible", "order", "widths"])
 @pytest.mark.parametrize("key", _REFUSED_KEYS,
-                         ids=["81-chars", "empty", "nul", "newline", "tab", "del", "line-separator"])
+                         ids=["256-chars", "empty", "nul", "newline", "tab", "del", "line-separator"])
 async def test_a_layout_refuses_an_empty_overlong_or_control_character_key(client, key, field):
     h = await _admin(client)
     r = await client.put("/companies/me/column-layouts/inventory", headers=h, json=_layout_naming(key, field))
