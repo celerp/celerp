@@ -1670,6 +1670,11 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
     )
 
 
+# The entry family of a credit note's release (release_credit_note_open): a take-back of part of
+# its issue entry, never part of what that issue put.
+RELEASE = "release"
+
+
 async def release_credit_note_open(session, *, company_id, user_id, doc_id: str, doc: dict, amount,
                                    base_currency: str = "USD") -> None:
     """Take back the part of a credit note's issue entry its open balance holds, once its
@@ -1694,7 +1699,7 @@ async def release_credit_note_open(session, *, company_id, user_id, doc_id: str,
     # It takes back part of the issue entry, so it posts on that entry's day while it is open.
     issued_on = finalized_entry_day(doc)
     await _emit_auto_posted_je(
-        session, company_id=company_id, user_id=user_id, je_id=f"je:auto:{doc_id}:release", record_id=doc_id,
+        session, company_id=company_id, user_id=user_id, je_id=f"je:auto:{doc_id}:{RELEASE}", record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, "credit_note.release", "c"),
         idem_posted=je_idempotency_key(doc_id, "credit_note.release", "p"),
         memo=f"Credit left open on {doc_id} released: its invoice is void",
