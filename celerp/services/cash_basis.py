@@ -222,31 +222,63 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     of ``days``, by what its codes hold it pending for (auto_je.cash_basis_key: the code and the
     account it names, None for the side's tax account): what its settle and cut-off entries dated
     then took off the pending role for that code, over what its issue put there for it (_held_on;
-    a move undone by a later settle counts against its own day). Goods sent back took their own
-    tax off the pending role too, which is no part of the issue."""
+    a move undone by a later settle, or by a void's reversal, counts against its own day). What
+    the issue put is read from the posting of its latest life (_latest_lives), voided or not: a
+    void takes that tax back by its own entries, which are moves on their day, never a change of
+    what the issue put. Goods sent back took their own tax off the pending role too, which is no
+    part of the issue."""
     from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
     from celerp.services.ledger_rows import entry_rows
     prefix = _doc_je_prefix(doc_id)
     due = await _side_due(session, company_id, state)
     put: dict[Held, Decimal] = {}
     moved: dict[Held, Decimal] = {}
-    for row in await _doc_auto_jes(session, company_id, doc_id):
-        family = row.entity_id[len(prefix):].split(":")[0]
-        for _, entry, day in entry_rows(row.entity_id, row.state):
+    rows = await _doc_auto_jes(session, company_id, doc_id)
+    issue = _latest_lives(prefix, [row for row in rows if _family(prefix, row) not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS)])
+    for row in rows:
+        family = _family(prefix, row)
+        if row.entity_id in issue:
+            # The posting itself (a void out of a locked period adds its reversal as a second row).
+            dated = entry_rows(row.entity_id, row.state, include_void=True)[:1]
+        elif family in (MOVE, CUTOFF):
+            dated = entry_rows(row.entity_id, row.state)
+        else:
+            continue
+        for _, entry, day in dated:
             for e in entry.get("entries") or []:
                 held = _held_on(settings, state, e, due)
                 if held is None:
                     continue
                 net = money_net(e.get("debit") or 0, e.get("credit") or 0)
-                if family not in (MOVE, CUTOFF, *_GOODS_MOVEMENTS):
+                if row.entity_id in issue:
                     put[held] = money_total((put.get(held, Decimal(0)), net))
-                elif family in (MOVE, CUTOFF) and days[0] <= day <= days[1]:
+                elif days[0] <= day <= days[1]:
                     moved[held] = money_total((moved.get(held, Decimal(0)), net))
     out = {}
     for key in _targets(state):
         held = (key[0], key[1] or due)
         out[key] = -moved.get(held, Decimal(0)) / put[held] if put.get(held) else Decimal(0)
     return out
+
+
+def _family(prefix: str, row: Projection) -> str:
+    return row.entity_id[len(prefix):].split(":")[0]
+
+
+def _latest_lives(prefix: str, rows: list[Projection]) -> set[str]:
+    """The ids of the latest life of each entry family among ``rows``: a revert to draft starts a
+    new cycle (fin, fin:1, ...) and a restore a new copy of one (fin:unvoid:1, ...), so the
+    latest is the one with the highest cycle, then copy; only a posted or voided entry lives."""
+    latest: dict[str, tuple[list[int], str]] = {}
+    for row in rows:
+        if (row.state or {}).get("status") not in ("posted", "void"):
+            continue
+        suffix = row.entity_id[len(prefix):]
+        key = [int(n) if n.isdigit() else 0 for n in suffix.split(":")[1:]]
+        family = suffix.split(":")[0]
+        if family not in latest or key > latest[family][0]:
+            latest[family] = (key, row.entity_id)
+    return {entity_id for _, entity_id in latest.values()}
 
 
 def _targets(state: dict) -> list[tuple[str | None, str | None]]:

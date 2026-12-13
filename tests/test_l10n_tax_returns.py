@@ -393,6 +393,16 @@ async def _declared(client, session, auth, box: str, role: str) -> tuple[list[fl
     return listed, round(-held if role == "tax_output" else held, 2)
 
 
+async def _by_quarter(client, auth, box: str, role: str) -> list[tuple[float, float, int]]:
+    """For last quarter and this one: the tax ``box`` lists, the tax the ledger moved on ``role``
+    in that quarter (the return's reconciliation) and how many rows are left to classify by hand."""
+    out = []
+    for n in (-1, 0):
+        ret = await _prepare(client, auth, "303", period("zzES", n))
+        out.append((_box(ret, box)[1], ret["reconciliation"][role]["ledger"], len(ret["unclassified"])))
+    return out
+
+
 async def test_return_takes_back_cash_basis_tax_of_a_payment_voided_later(client, session, zz_modules):
     """A cash-basis invoice of 1000 at 21%, half paid last quarter: that quarter's return lists 105.
     The payment voided this quarter puts the 105 back pending on the void's day, so this quarter's
@@ -464,10 +474,30 @@ async def test_a_credit_note_voided_and_restored_after_its_quarter_is_locked_mov
     before = await _declared(client, session, auth, "03", "tax_output")
     ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": end(-1)}))
     ok(await post(client, auth, f"/docs/{note['id']}/void", {}))
-    listed, held = await _declared(client, session, auth, "03", "tax_output")
-    assert round(sum(listed), 2) == held
+    assert await _by_quarter(client, auth, "03", "tax_output") == [(105.0, 105.0, 0), (0.0, 0.0, 0)]
     ok(await post(client, auth, f"/docs/{note['id']}/unvoid", {}))
     assert await _declared(client, session, auth, "03", "tax_output") == before
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+async def test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_in_this_quarter(
+        client, session, zz_modules, side):
+    """A cash-basis invoice (or bill) of 1000 at 21%, half paid last quarter, then locked; the
+    payment voided and the document voided this quarter. The 105 its payment made due stays listed
+    last quarter and comes back this quarter, each quarter's box listing what its ledger moved, with
+    nothing left to classify by hand."""
+    auth, c = await _es(client, session)
+    if side == "sales":
+        kind, code, box, role = "invoice", c["caja"], "03", "tax_output"
+    else:
+        kind, box, role = "bill", "28", "tax_input"
+        code = (await _reduced(client, auth, "purchase", False))["IVA soportado caja"]["id"]
+    doc = await _issued(client, auth, kind, [line(1000.0, code)], day(-1, 5))
+    ok(await pay(client, auth, doc["id"], 605.0, date=day(-1, 20)))
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": end(-1)}))
+    ok(await post(client, auth, f"/docs/{doc['id']}/void-payment", {"payment_index": 0}))
+    ok(await post(client, auth, f"/docs/{doc['id']}/void", {}))
+    assert await _by_quarter(client, auth, box, role) == [(105.0, 105.0, 0), (-105.0, -105.0, 0)]
 
 
 async def test_return_takes_back_cash_basis_tax_of_a_credit_application_voided_later(client, session, zz_modules):
