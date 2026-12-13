@@ -9,7 +9,7 @@ from celerp.services.money import money_total, round_basis, to_decimal, to_float
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.cost_visibility import COST_ITEM_KEYS
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-from celerp.services.units import SEALED_NET_WEIGHT
+from celerp.services.units import NET_WEIGHT_WRITES, SEALED_NET_WEIGHT, WEIGHT_FIELDS
 
 # Maps old weight_unit abbreviations to new unit names
 _WEIGHT_UNIT_MAP: dict[str, str] = {
@@ -482,12 +482,17 @@ def _stamp_status_doc(current: dict, data: dict) -> None:
 
 
 def apply_item_event(state: dict, event_type: str, data: dict) -> dict:
+    sealed = data.get(SEALED_NET_WEIGHT)
+    if sealed is not None:
+        data = {k: v for k, v in data.items() if k != SEALED_NET_WEIGHT}
     current = _apply_item_event(state, event_type, data)
     # A weight-sold item's weight is what the event records: the event writer seals it with
     # the company's unit types (engine._seal_net_weight, units.SEALED_NET_WEIGHT on events
     # that carry no item fields). The projection never infers it from unit names, so a
-    # weight recorded on an item whose sell unit is not a weight unit is never overwritten.
-    current.update(data.get(SEALED_NET_WEIGHT) or {})
+    # weight recorded on an item whose sell unit is not a weight unit is never overwritten,
+    # and the record lands only its weight fields, only on the events the seal writes it on.
+    if isinstance(sealed, dict) and event_type not in NET_WEIGHT_WRITES:
+        current.update({k: sealed[k] for k in WEIGHT_FIELDS if k in sealed})
     _fold_legacy_category_fields(current, _written(event_type, data, state))
     _keep_on_books(state, current, event_type, data)
     return current

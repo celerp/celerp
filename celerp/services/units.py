@@ -116,8 +116,13 @@ def settings_units(settings: dict | None) -> list[dict]:
     return (settings or {}).get("units") or DEFAULT_UNITS
 
 
-# The weight fields engine._seal_net_weight records on an item event whose data the item does
-# not take as its fields (a sale, an adjustment): the projection stores them as given.
+# Item events whose data the item takes as its fields: engine._seal_net_weight writes its weight
+# fields there.
+NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+# The weight fields engine._seal_net_weight records on any other item event (a sale, an
+# adjustment). Set by Celerp alone: item data from outside never names it
+# (field_schema.SYSTEM_ITEM_KEYS), emit_event drops a writer's copy before anything reads the
+# event, and the projection lands only its WEIGHT_FIELDS, only on those events.
 SEALED_NET_WEIGHT = "sealed_net_weight"
 # The fields that record a lot's weight: how much, and in which unit.
 WEIGHT_FIELDS = ("weight", "weight_unit")
@@ -210,10 +215,18 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
     (sell_unit_needs_quantity), else the first weight field that contradicts what the item
     stores (net_weight_fields of ``item``, the state after the write). The event writer
     stores the sell unit whatever a writer passes; net_weight_refusal tells a user who typed
-    a different value instead of dropping it."""
+    a different value instead of dropping it. "weight_unit" also when the write moves an item
+    sold by any other unit onto a weight unit and leaves the weight it records as it was, but
+    that weight is not held in the new unit (quantity_in_unit): it is never replaced unread by
+    the quantity, so the weight has to come in the new unit, or be cleared, with the move."""
     if sell_unit_needs_quantity(given, before, item, unit_map):
         return "quantity"
     fields = net_weight_fields(item, unit_map, before)
+    if ("weight_unit" in fields and before is not None and not is_weight_unit(before.get("sell_by"), unit_map)
+            and before.get("weight") not in (None, "")
+            and tuple(item.get(k) for k in WEIGHT_FIELDS) == tuple(before.get(k) for k in WEIGHT_FIELDS)
+            and quantity_in_unit(before, item["sell_by"], unit_map) is None):
+        return "weight_unit"
     for key in reversed(WEIGHT_FIELDS):  # the unit first: a weight in another unit reads as a wrong weight
         value = given.get(key)
         if key not in fields or value in (None, ""):

@@ -128,9 +128,11 @@ def _item_record(
     else:
         location_id = default
     sell_by = item.weight_unit if item.sell_by == "weight" else (item.sell_by or item.unit or "piece")
-    # Sold by weight, the weight is the quantity: the item arrives empty and its stock
-    # positions bring both, so the source's weight is not recorded beside them.
-    by_weight = is_weight_unit(sell_by, unit_map)
+    # The item is born with quantity 0: its opening position and adjustments bring the quantity.
+    # Sold by a weight unit, its weight in that unit is its quantity (units.net_weight_fields),
+    # recorded by the item event writer as each adjustment lands, so the record states no other.
+    # A weight in another unit stays, a measurement of its own for the writer to judge.
+    weight_is_quantity = is_weight_unit(sell_by, unit_map) and item.weight_unit in (None, sell_by)
     data = {
         "sku": item.sku,
         "name": item.name,
@@ -138,8 +140,8 @@ def _item_record(
         "quantity": 0,
         "status": item.status,
         "sell_by": sell_by,
-        "weight": float(item.weight) if item.weight is not None and not by_weight else None,
-        "weight_unit": None if by_weight else item.weight_unit,
+        "weight": float(item.weight) if item.weight is not None and not weight_is_quantity else None,
+        "weight_unit": item.weight_unit,
         "category": item.category,
         "barcode": item.barcode,
         "batch_no": item.batch_no,

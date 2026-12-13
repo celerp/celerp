@@ -61,7 +61,6 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
-from celerp.services.peer_accounts import ACCOUNT
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
@@ -6065,8 +6064,8 @@ async def _legacy_cogs_truth(
         for alloc in cogs.allocations.values():
             for lot in alloc["lots"]:
                 if source.get(lot["lot_entity_id"]) in placed:
-                    on_placed[lot[ACCOUNT]] = money_total(
-                        (on_placed.get(lot[ACCOUNT], _Dec(0)), round_money(alloc["amount"], currency)))
+                    on_placed[lot["account"]] = money_total(
+                        (on_placed.get(lot["account"], _Dec(0)), round_money(alloc["amount"], currency)))
         kept = {code: round_money(v, currency) - on_placed.get(code, _Dec(0)) for code, v in cogs.by_account.items()}
         moved = _placed_relief(basis, kept, on_placed, currency)
         if not standing:

@@ -38,6 +38,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.business_time import business_date_of
 from celerp.services.money import to_float
+from celerp.services.units import NET_WEIGHT_WRITES, SEALED_NET_WEIGHT
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -474,8 +475,6 @@ def _record_consignor_payable(kwargs: dict, previous_state: dict | None) -> None
 _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated", "item.inventory_on_books.recorded"})
 
 
-# Item events whose data the item takes as its fields: the seal writes its weight fields there.
-NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
 NET_WEIGHT_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
 
 
@@ -503,8 +502,7 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
         return
     from celerp.services.company_lock import held_company
     from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-    from celerp.services.units import (SEALED_NET_WEIGHT, WEIGHT_FIELDS, build_unit_map, net_weight_fields,
-                                       net_weight_refusal, units_of)
+    from celerp.services.units import WEIGHT_FIELDS, build_unit_map, net_weight_fields, net_weight_refusal, units_of
 
     unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
     given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
@@ -851,6 +849,9 @@ async def emit_event(
     from celerp.services.company_lock import judge_module_writes
     await judge_module_writes(session, kwargs["company_id"])
 
+    # The net-weight record is the seal's own (_seal_net_weight): one a writer hands in is dropped
+    # before anything reads the event, so only the seal's fill is judged, applied and stored.
+    kwargs["data"].pop(SEALED_NET_WEIGHT, None)
     schema = EVENT_SCHEMA_MAP.get(kwargs["event_type"])
     if schema is None:
         raise ValueError(f"Unknown event_type: {kwargs['event_type']}")

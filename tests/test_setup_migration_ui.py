@@ -1908,3 +1908,88 @@ async def test_the_wizard_offers_its_help_page_to_a_signed_in_company(ui, router
     link = re.search(r'<a [^>]*href="/help/core\.imports"[^>]*>([^<]*)</a>', page)
     assert link and link.group(1) == "Help" and 'target="_blank"' in link.group(0)
     assert _wizard_help(Request({"type": "http", "headers": []})) == []
+
+
+# ---------------------------------------------------------------------------
+# The wizard gate, over every route it guards
+# ---------------------------------------------------------------------------
+
+def _gated_routes(base: str) -> list[tuple[str, str]]:
+    """Every (method, path) the UI app serves under the wizard *base*, path parameters filled."""
+    from ui.app import app as ui_app
+    found = set()
+    for route in ui_app.routes:
+        path = getattr(route, "path", "")
+        if path != base and not path.startswith(base + "/"):
+            continue
+        for method in (getattr(route, "methods", None) or ()):
+            if method in ("GET", "POST"):
+                found.add((method, re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)))
+    assert found, base
+    return sorted(found)
+
+
+async def _call(ui: httpx.AsyncClient, method: str, path: str) -> httpx.Response:
+    return await (ui.get(path) if method == "GET" else ui.post(path, data={}))
+
+
+async def test_signed_out_on_a_bootstrapped_install_every_wizard_route_goes_to_login(ui, router):
+    """Once the install has its first user, the first-run wizard is closed to a signed-out
+    visitor and the company wizard asks them to sign in: each route answers with the login page."""
+    from ui.routes.migrations import BOOTSTRAP, COMPANY
+    router.overrides[("GET", "/auth/bootstrap-status")] = _respond(
+        200, {"bootstrapped": True, "setup_code_required": False})
+    for mode in (BOOTSTRAP, COMPANY):
+        for method, path in _gated_routes(mode.base):
+            r = await _call(ui, method, path)
+            assert (r.status_code, r.headers.get("location")) == (302, "/login"), (method, path)
+
+
+async def test_a_role_without_company_lifecycle_is_refused_every_company_wizard_route(ui, router, monkeypatch):
+    """Only a role holding manage_company_lifecycle moves a company in: every other role gets
+    the owner-only page from each route, and no migration call reaches the API."""
+    import ui.api_client as api
+    from celerp.services.permissions import ROLES, role_has_permission
+    from ui.routes.migrations import COMPANY
+
+    async def users(token):
+        return {"items": [{"name": "Pat Owner", "email": "pat@example.com", "role": "owner", "is_active": True}]}
+    monkeypatch.setattr(api, "get_users", users)
+    refused = [r.key for r in ROLES if not role_has_permission({}, r.key, "manage_company_lifecycle")]
+    assert refused
+    for role in refused:
+        _owner(ui, role)
+        router.calls.clear()
+        for method, path in _gated_routes(COMPANY.base):
+            r = await _call(ui, method, path)
+            assert r.status_code == 403, (role, method, path)
+            assert "Only the company owner can move a company into Celerp." in _page(r), (role, method, path)
+        assert router.migration_calls() == [], role
+
+
+async def test_the_owner_passes_the_gate_on_every_company_wizard_route(ui, router):
+    """The owner is let through: no route answers with the owner-only page or the login page,
+    and the first step is the wizard itself."""
+    from ui.routes.migrations import COMPANY
+    _owner(ui)
+    for method, path in _gated_routes(COMPANY.base):
+        r = await _call(ui, method, path)
+        assert r.status_code != 403 and r.headers.get("location") != "/login", (method, path)
+        assert "Only the company owner can move a company into Celerp." not in _page(r), (method, path)
+    r = await ui.get(COMPANY.base)
+    assert r.status_code == 200 and _back(_page(r), COMPANY.back)
+
+
+@pytest.mark.parametrize(("next_path", "landing"), [
+    ("https://other.example/x", "/setup"),
+    ("//other.example/x", "/setup"),
+    ("/items", "/setup"),
+    ("/setup/migrate", "/setup/migrate"),
+])
+async def test_a_setup_code_returns_only_to_a_first_run_page(ui, router, next_path, landing):
+    """After a good setup code the visitor goes back to the first-run page they came from; an
+    off-site address or a page outside /setup/ sends them to /setup instead."""
+    from ui.routes.migrations import SETUP_CODE_STEP
+    router.overrides[("POST", "/auth/setup-code/check")] = _respond(200, {})
+    r = await ui.post(SETUP_CODE_STEP, data={"setup_code": "ABCD-1234", "next": next_path})
+    assert (r.status_code, r.headers.get("location")) == (303, landing)

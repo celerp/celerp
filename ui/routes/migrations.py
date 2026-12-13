@@ -36,7 +36,6 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from celerp.accounting_roles import account_label
-from celerp.credentials import UPLOAD_TICKET_SECONDS
 from celerp.services.app_paths import is_app_local_path
 from celerp.importers.adapters.base import COMPANY_QUESTION
 import ui.api_client as api
@@ -363,6 +362,7 @@ def setup_code_field() -> FT:
 # Before anyone is set up, a first-run upload page asks for the setup code first and the
 # browser keeps it for the setup pages; each step hands it to the API (X-Setup-Code).
 SETUP_CODE_COOKIE = "celerp_setup_code"
+SETUP_CODE_SECONDS = 3600  # how long the browser keeps it
 SETUP_CODE_STEP = "/setup/setup-code"
 
 
@@ -423,7 +423,7 @@ async def _setup_code_submit(request: Request):
         return _setup_code_page(request, page, refusal_text(e.detail))
     resp = RedirectResponse(page, status_code=303)
     if code:
-        wizard_cookie(resp, request, SETUP_CODE_COOKIE, code, UPLOAD_TICKET_SECONDS, "/setup")
+        wizard_cookie(resp, request, SETUP_CODE_COOKIE, code, SETUP_CODE_SECONDS, "/setup")
     return resp
 
 

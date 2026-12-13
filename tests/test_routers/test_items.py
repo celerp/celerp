@@ -2510,8 +2510,10 @@ async def test_split_child_top_level_pieces_field(client):
 @pytest.mark.asyncio
 async def test_sell_by_change_piece_to_weight_takes_the_quantity_in_the_new_unit(client):
     """Switching sell_by from piece to carat takes the quantity in carat with the change
-    (units.sell_unit_needs_quantity): asked without one, it is refused and nothing changes;
-    given one, the quantity is the carat weight and the weight follows it."""
+    (units.sell_unit_needs_quantity): asked without one, it is refused and nothing changes.
+    The weight the item records has no unit, so it is never replaced unread by the carat
+    quantity: the move is refused naming the weight unit until the weight comes in carat with
+    it, and then the quantity is the carat weight and the weight follows it."""
     import time as _t
     _ts = str(int(_t.time() * 1000))[-6:]
     token = await _token(client)
@@ -2530,8 +2532,16 @@ async def test_sell_by_change_piece_to_weight_takes_the_quantity_in_the_new_unit
     item = (await client.get(f"/items/{item_id}", headers=h)).json()
     assert (item["sell_by"], float(item["quantity"])) == ("piece", 100.0), item
 
+    move = {"sell_by": {"old": "piece", "new": "carat"}, "quantity": {"old": 100.0, "new": 50.0}}
+    pr = await client.patch(f"/items/{item_id}", json={"fields_changed": move}, headers=h)
+    assert pr.status_code == 422, pr.text
+    assert (pr.json()["detail"]["message_key"], pr.json()["detail"]["params"]["field"]) == (
+        "inventory.err_weight_is_quantity", "Net Weight Unit"), pr.text
+    item = (await client.get(f"/items/{item_id}", headers=h)).json()
+    assert (item["sell_by"], float(item["quantity"]), float(item["weight"])) == ("piece", 100.0, 50.0), item
+
     pr = await client.patch(f"/items/{item_id}", json={
-        "fields_changed": {"sell_by": {"old": "piece", "new": "carat"}, "quantity": {"old": 100.0, "new": 50.0}},
+        "fields_changed": {**move, "weight_unit": {"old": None, "new": "carat"}},
     }, headers=h)
     assert pr.status_code == 200, pr.text
     item = (await client.get(f"/items/{item_id}", headers=h)).json()
