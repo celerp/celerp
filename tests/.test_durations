@@ -32609,7 +32609,6 @@
     "tests/test_derived_quantity_precision.py::test_a_derived_quantity_is_checked_as_a_typed_one[weight-negative]": 0.11003675032407045,
     "tests/test_derived_quantity_precision.py::test_a_well_formed_derived_quantity_is_written[pieces]": 0.10923029808327556,
     "tests/test_derived_quantity_precision.py::test_a_well_formed_derived_quantity_is_written[weight]": 0.11088361823931336,
-    "tests/test_derived_quantity_precision.py::test_every_derived_quantity_is_written_before_the_quantity_checks": 3.180346885463223,
     "tests/test_inventory_result_aggregates.py::test_weight_totals_read_each_rows_net_weight": 0.00323073985055089,
     "tests/test_legacy_cogs_takeback.py::test_both_legacy_families_take_back_a_lot_at_its_booked_cost_after_another_is_repriced[backfilled]": 0.6630260550882667,
     "tests/test_legacy_cogs_takeback.py::test_both_legacy_families_take_back_a_lot_at_its_booked_cost_after_another_is_repriced[fulfilment_booked]": 0.6649759330321103,
