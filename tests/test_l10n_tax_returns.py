@@ -269,8 +269,10 @@ async def test_return_file_keeps_later_lock(client, session, zz_modules):
     assert await _lock(client, auth) == later
     old = await _prepare(client, auth, "2550Q", earlier)
 
-    # A lock on or after today refuses the filing event itself.
-    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": TODAY.isoformat()}))
+    # A lock on or after today refuses the filing event itself. Today is read now, not at import, so a run that
+    # crosses midnight still locks the day the filing event carries.
+    today = business_today(None).isoformat()
+    ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": today}))
     r = await _file(client, auth, "2550Q", earlier, old["digest"])
     assert r.status_code in (409, 422) and "error.period_locked" in r.text, r.text
     assert len(await _events(session, auth, "tax_return.filed")) == 1
