@@ -38119,5 +38119,8 @@
     "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[all-open]": 0.5269941887818277,
     "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[all-used]": 0.4164064642973244,
     "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[half-used]": 0.4449120908975601,
-    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[quarter-used]": 0.4750656452961266
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[quarter-used]": 0.4750656452961266,
+    "tests/test_l10n_tax_returns.py::test_return_makes_cash_basis_tax_due_on_what_a_credit_note_of_its_own_settles[accrual-note-in-part]": 1.16,
+    "tests/test_l10n_tax_returns.py::test_return_makes_cash_basis_tax_due_on_what_a_credit_note_of_its_own_settles[accrual-note-of-half]": 0.491,
+    "tests/test_l10n_tax_returns.py::test_return_makes_cash_basis_tax_due_on_what_a_credit_note_of_its_own_settles[cash-note-of-another-rate]": 0.586
 }
