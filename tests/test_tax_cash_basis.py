@@ -374,6 +374,70 @@ async def test_cash_basis_note_against_a_paid_document_takes_off_only_what_it_se
     assert await unbalanced_entries(session, auth) == []
 
 
+@pytest.mark.parametrize("then, chain", [
+    ("refund", (-173.55, 68.55)),
+    ("apply-own", (-105.0, 0.0)),
+    ("apply-other", (-315.0, 0.0)),
+    ("void-note", (-210.0, 0.0)),
+], ids=["note-refunded", "applied-to-its-own", "applied-elsewhere", "note-voided"])
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+async def test_cash_basis_part_absorbed_note_keeps_the_chain_due_on_the_cash_received(client, session, side, then, chain):
+    """After a note issued against a part-paid cash-basis document has its payment voided, every
+    later use of the note's open credit leaves due exactly the tax share of the cash received or
+    paid on the chain, and pending the tax on what stays open. A document of 1000 at 21% (1210),
+    paid 1000, takes a note of 500 + 105 that settles the 210 still owed and keeps 395 open; the
+    payment is then voided, so no cash has moved. Refunding the 395 pays out 395, so
+    105 x 395 / 605 = 68.55 of tax comes back off what is due and the 1000 the document still owes
+    keeps 173.55 pending. Applying the 395 to the document itself moves no cash and leaves 605
+    owed: 105 pending, none due. Applying it to a second document of 1210 moves no cash either:
+    nothing due, and pending is the tax on the 1000 and the 815 still owed (173.55 + 141.45).
+    Voiding the note gives the document back its 210: all of it pending."""
+    auth, caja = await _cash_company(client, session, side)
+    kind, note_kind, path, pending, due = (
+        ("invoice", "credit_note", "apply-to-invoice", "tax_output_pending", "tax_output") if side == "sales"
+        else ("bill", "debit_note", "apply-to-bill", "tax_input_pending", "tax_input"))
+    sign = 1 if side == "sales" else -1
+    target = await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, caja)]))
+    ok(await pay(client, auth, target["id"], 1000.0))
+    note = await finalized(client, auth, await doc(client, auth, note_kind, [line(500.0, caja)],
+                                                   original_doc_id=target["id"]))
+    ok(await post(client, auth, f"/docs/{target['id']}/void-payment", {"payment_index": 0}))
+    if then == "refund":
+        ok(await post(client, auth, f"/docs/{note['id']}/cn-refund", {
+            "amount": 395.0, "date": "2026-10-25", "bank_account": "1111", "idempotency_key": uuid.uuid4().hex}))
+    elif then == "void-note":
+        if side == "purchase":  # the bill's own application of its supplier credit note is undone first
+            ok(await post(client, auth, f"/docs/{target['id']}/void-payment", {"payment_index": 1}))
+        ok(await post(client, auth, f"/docs/{note['id']}/void"))
+    else:
+        into = target if then == "apply-own" else await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, caja)]))
+        ok(await post(client, auth, f"/docs/{note['id']}/{path}", {
+            "target_doc_id": into["id"], "amount": 395.0, "idempotency_key": uuid.uuid4().hex}))
+    books = await roles(session, auth)
+    assert pytest.approx((books.get(pending, 0), books.get(due, 0)), abs=0.005) == (sign * chain[0], sign * chain[1])
+    assert await unbalanced_entries(session, auth) == []
+
+
+async def test_cash_basis_part_absorbed_note_on_one_of_two_codes_moves_only_that_code(client, session):
+    """A note on one of a document's two cash-basis codes, absorbed in part, keeps each code due on
+    the cash received: on 1000 at 21% and 1000 at 10% (2310) paid 2100, a note of 500 + 50 on the
+    10% line settles the 210 still owed and keeps 340 open; once the payment is voided no cash has
+    moved, so nothing is due on either code's account and pending is 210 + 100 - 50."""
+    auth, caja = await _cash_company(client, session)
+    ok(await post(client, auth, "/accounting/accounts", {"code": "2121", "name": "Output tax reduced",
+                                                          "account_type": "liability", "parent_code": "2100"}))
+    listed = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    red = (await codes(client, auth, [*listed, code("IVA reducido caja", 10, "sales", cash_basis=True,
+                                                   output_account="2121")], "sales"))["IVA reducido caja"]["id"]
+    inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(1000.0, caja), line(1000.0, red)]))
+    ok(await pay(client, auth, inv["id"], 2100.0))
+    await finalized(client, auth, await doc(client, auth, "credit_note", [line(500.0, red)], original_doc_id=inv["id"]))
+    ok(await post(client, auth, f"/docs/{inv['id']}/void-payment", {"payment_index": 0}))
+    books = await account_balances(session, auth)
+    assert pytest.approx(tuple(books.get(c, 0) for c in ("2125", "2120", "2121")), abs=0.005) == (-260.0, 0.0, 0.0)
+    assert await unbalanced_entries(session, auth) == []
+
+
 @pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
 async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session, own):
     """With two cash-basis rates on one invoice, the 10% one posting to its own account or to the

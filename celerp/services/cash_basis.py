@@ -165,28 +165,36 @@ def _signed(amount: Decimal, like: Decimal) -> Decimal:
 
 async def _left(session, company_id, doc_id: str, state: dict, issued: Cells) -> tuple[Cells, Decimal]:
     """What of a document's issue pending tax and of what it is due the credit notes issued
-    against it (credit_applications, ``original_doc_id``) left: each takes off its own issue
-    pending tax, fund by fund and code by code (_held_on), and its whole credit off the due. A note
-    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax, and one on a
-    single code takes that code's. A note only applied to the document reduces neither: it settles
-    what it applies, as a payment does (outstanding_balance). Goods sent
-    back to the supplier already took their own tax off ``issued`` (their return's entry is the
-    document's), so what their return took off what it owes (``returned_credit``) comes off the due.
-    The notes are Documents' own: refused (ModuleOff) while the company cannot use that module."""
+    against it (credit_applications, ``original_doc_id``) left: each takes off what it settled
+    there (credit_applications: its issue set-off and its live applications there, never its
+    total) off the due, and off the pending tax, fund by fund and code by code (_held_on), its
+    own issue pending tax less what it keeps for the part of it still unsettled (_still_pending),
+    so the document and the note hold the note's tax between them to the cent. A note carrying
+    no cash-basis tax takes none, so crediting an untaxed line moves no tax, and one on a single
+    code takes that code's. A note only applied to the document reduces neither: it settles what
+    it applies, as a payment does (outstanding_balance). Goods sent back to the supplier already
+    took their own tax off ``issued`` (their return's entry is the document's), so what their
+    return took off what it owes (``returned_credit``) comes off the due. The notes are
+    Documents' own: refused (ModuleOff) while the company cannot use that module."""
     from celerp.modules.boundary import company_settings, require_on
     require_on(await company_settings(company_id, session), "celerp-docs")
+    from celerp.services.auto_je import company_currency
     from celerp_docs.routes import credit_applications
+    currency = await company_currency(session, company_id)
     left = {fund: dict(cells) for fund, cells in issued.items()}
     due = money_net(amount_due(state), state.get("returned_credit") or 0)
-    for note_id, note, credits in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
+    for note_id, note, settled in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
         if note.get("original_doc_id") != doc_id:
             continue
+        whole = amount_due(note)
+        unsettled = max(Decimal(0), money_net(whole, settled))
         _, theirs, _ = await _pending(session, company_id, note_id, note)
         for fund, cells in theirs.items():
             for held, tax in cells.items():
                 mine = left.setdefault(fund, {})
-                mine[held] = money_total((mine.get(held, Decimal(0)), tax))
-        due = money_net(due, credits)
+                taken = money_net(tax, _still_pending(tax, unsettled, whole, currency))
+                mine[held] = money_total((mine.get(held, Decimal(0)), taken))
+        due = money_net(due, min(settled, whole))
     return left, due
 
 

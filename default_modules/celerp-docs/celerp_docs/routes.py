@@ -107,7 +107,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
-from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
+from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
     behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
@@ -3885,10 +3885,13 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
 async def credit_applications(session, company_id, documents: dict[str, dict]) -> dict[str, list[tuple[str, dict, Decimal]]]:
     """Every issued credit note that credits each of ``documents`` (entity id -> state), as (note id,
     note, what of the note credits it, in the note's currency): an invoice's credit notes, a bill's
-    or purchase order's supplier credit notes (_NOTE_APPLICATIONS). A note issued against a
-    document (``original_doc_id``) credits it whole, its total; a note applied to a document
-    credits what its live applications there (apply_credit_note's payments, voided ones left out)
-    took. A note neither issued against nor applied to a document credits it nothing."""
+    or purchase order's supplier credit notes (_NOTE_APPLICATIONS). A note credits a document what
+    it settled there: its live applications there (apply_credit_note's payments, the finalize
+    auto-application of a supplier credit note among them, voided ones left out) and, issued
+    against the document (``original_doc_id``), what its issue set off on it (credited_amount,
+    the figure the note's own balance is computed from). A note issued against a document is
+    listed even when it settled nothing there; a note neither issued against nor applied to a
+    document credits it nothing."""
     methods = {target: spec.target_method for spec in _NOTE_APPLICATIONS.values() for target in spec.targets}
     note_types = {target: note_type for note_type, spec in _NOTE_APPLICATIONS.items() for target in spec.targets}
     kinds = {doc_id: canonical_doc_type(str(state.get("doc_type"))) for doc_id, state in documents.items()}
@@ -3911,7 +3914,9 @@ async def credit_applications(session, company_id, documents: dict[str, dict]) -
     for note_id, note in linked:
         if (note.get("status") not in (None, "draft", "void")
                 and note.get("doc_type") == note_types[kinds[note["original_doc_id"]]]):
-            out[note["original_doc_id"]].append((note_id, note, to_decimal(note.get("total") or 0)))
+            doc_id = note["original_doc_id"]
+            out[doc_id].append((note_id, note, money_total(
+                (credited_amount(note), *applied[doc_id].pop(note_id, ())))))
     for doc_id, by_note in applied.items():
         for note_id, amounts in by_note.items():
             note = notes.get(note_id) or {}

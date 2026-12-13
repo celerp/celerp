@@ -110,12 +110,14 @@ async def _lifetime_rows(session: AsyncSession, company_id) -> list[dict]:
     def credited(eid: str) -> float:
         """The lifetime quantity the credit notes crediting the sale took back: a note naming the
         lifetime item takes its quantity, one naming none takes the sale's pro rata to what it
-        credits, each by the share of the note that credits this sale."""
+        credits, each by the share of the note that takes back this sale: a note issued against it
+        takes it back whole, whatever it settled there (a paid sale's note settles nothing on it);
+        one only applied to it, the share of the note it applied."""
         s, items = sold[eid]
         total = to_decimal(s.get("total"))
         def share(note: dict, credits: Decimal) -> Decimal:
             whole = to_decimal(note.get("total"))
-            return credits / whole if whole > 0 else Decimal(1)
+            return credits / whole if whole > 0 and note.get("original_doc_id") != eid else Decimal(1)
         return float(sum((share(note, credits) * (to_decimal(quantity(note, items)) or (
             to_decimal(quantity(s, items)) * to_decimal(note.get("total")) / total if total > 0 else 0))
             for _, note, credits in applications[eid]), Decimal(0)))
