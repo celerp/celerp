@@ -358,10 +358,12 @@ async def test_a_batch_import_judges_a_sell_unit_change_as_every_door(client, au
 # The weight a lot records before a sell unit move that comes with its quantity (4 in the new
 # unit): (sell unit, quantity, weight, weight unit). carat-gram is an earlier release's lot
 # sold by the carat that keeps a weight held in gram. piece-none has no weight, only the
-# weight unit its category gives it.
+# weight unit its category gives it; piece-nounit and piece-liter record a weight with no unit
+# or in a unit that is not a weight unit. oz is a third weight unit no state holds.
 _HELD = {"piece-carat": ("piece", 1, 5, "carat"), "piece-gram": ("piece", 1, 5, "gram"),
-         "piece-none": ("piece", 1, None, "gram"), "carat-gram": ("carat", 10, 2, "gram")}
-_HELD_MOVES = ("carat", "gram", "liter")
+         "piece-none": ("piece", 1, None, "gram"), "piece-nounit": ("piece", 1, 5, None),
+         "piece-liter": ("piece", 1, 5, "liter"), "carat-gram": ("carat", 10, 2, "gram")}
+_HELD_MOVES = ("carat", "gram", "oz", "liter")
 
 
 def _held_outcome(state: str, new: str):
@@ -370,16 +372,17 @@ def _held_outcome(state: str, new: str):
     lot sold by a weight unit already keeps stays; any other is refused (None), the lot left as
     it was. A lot sold by any other unit keeps its weight as recorded."""
     sell, _, weight, unit = _HELD[state]
-    if new not in ("carat", "gram"):
+    weight_units = ("carat", "gram", "oz")
+    if new not in weight_units:
         return (new, 4, weight, unit)
     if weight is None or unit == new:
         return (new, 4, 4, new)
-    return (new, 4, weight, unit) if sell in ("carat", "gram") else None
+    return (new, 4, weight, unit) if sell in weight_units else None
 
 
 async def _held_item(client, auth, session, state: str, sku: str) -> str:
     sell, qty, weight, unit = _HELD[state]
-    if sell == "piece":
+    if sell == "piece" and (weight is None or unit in ("carat", "gram")):  # a weight with no weight unit is stored as found
         r = await client.post("/items", headers=auth["headers"], json={
             "sku": sku, "name": sku, "quantity": qty, "sell_by": sell, "category": "colored_stone",
             "status": "available", **({"weight": weight, "weight_unit": unit} if weight is not None else {})})
@@ -448,7 +451,7 @@ async def test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door(cl
                 if expected is None:
                     assert "inventory.err_weight_is_quantity" in r.text, (case, r.text)
             assert await _shown(session, auth, item) == (before if expected is None else expected), case
-    assert n == 12
+    assert n == 24
 
 @pytest.mark.parametrize("where", ["top", "attributes"])
 async def test_a_legacy_weight_g_is_judged_as_the_weight_it_lands(client, auth, session, where):

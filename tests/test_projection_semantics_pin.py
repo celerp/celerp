@@ -332,7 +332,7 @@ PINNED = {
     "celerp/services/tax_seed_notice.py": "0153e78108f31797",
     "celerp/services/terms.py": "ceb4165e10c224a3",
     "celerp/services/turn_off_preflight.py": "8492602b032a643d",
-    "celerp/services/units.py": "94ad5df2778bf98e",
+    "celerp/services/units.py": "57214e156c15b3d6",
     "celerp/services/update.py": "8a3d09759bb44abb",
     "celerp/services/vertical_presets.py": "72c3c7f35bce1c39",
     "celerp/session_gate.py": "330d10955617237a",
