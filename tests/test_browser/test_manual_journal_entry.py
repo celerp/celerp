@@ -398,3 +398,39 @@ def test_a_back_dated_entry_deep_in_its_page_is_scrolled_into_view(page, ui_serv
     row = page.locator("#journal-posted-entry")
     expect(row).to_contain_text("Mid-page adjustment")
     page.wait_for_function(_ROW_IN_VIEW, timeout=5000)
+
+
+def _row_in_view_after_settling(page) -> bool:
+    """Whether the posted row is inside the window and its scroll box once the page has re-fitted:
+    a refit runs on the next animation frame, so a check made at once could pass before it."""
+    page.wait_for_timeout(400)
+    return page.evaluate(_ROW_IN_VIEW)
+
+
+def _post_deep_entry(page, ui_server, fresh_company) -> None:
+    _post_entries(fresh_company, "2026-01-01", "Older entry", 25)
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 25)
+    _post_through_the_form(page, ui_server, "2026-03-15", "Mid-page adjustment")
+    page.wait_for_function(_ROW_IN_VIEW, timeout=5000)
+
+
+def test_the_posted_row_stays_in_view_when_the_window_is_resized(page, ui_server, own_books, fresh_company):
+    """ACC-013: a roomy window re-fits the table box on a resize. The box keeps where it was
+    scrolled to, so the entry just posted is still on screen."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _post_deep_entry(page, ui_server, fresh_company)
+    page.set_viewport_size({"width": 1440, "height": 860})
+    assert _row_in_view_after_settling(page)
+
+
+def test_the_posted_row_stays_in_view_when_the_health_banner_shows(page, ui_server, own_books, fresh_company):
+    """ACC-013: the host-health banner opens above the page just after it loads and pushes the
+    table box down, and the box is re-fitted after it. The entry just posted stays on screen."""
+    page.route("**/health/system", lambda route: route.fulfill(json={
+        "overall": "warning", "ram": {"status": "warning", "message": "Low memory"}}))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _post_deep_entry(page, ui_server, fresh_company)
+    expect(page.locator("#sys-health-banner")).to_be_visible()
+    # A later swap or resize re-fits the box under the banner, as on a live page.
+    page.evaluate("document.dispatchEvent(new Event('htmx:afterSettle'))")
+    assert _row_in_view_after_settling(page)

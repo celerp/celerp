@@ -481,6 +481,9 @@
     document.querySelectorAll('[data-list-fill]').forEach(function (root) {
       var wrap = root.querySelector('.table-scroll-wrap');
       if (!wrap) return;
+      // Measuring uncaps the box, which drops its scroll; a refit (a resize, a banner opening
+      // above, a swap) puts it back, so the reader stays on the rows they were looking at.
+      var scrolled = wrap.scrollTop;
       wrap.classList.remove('rows-scroll');
       wrap.style.removeProperty('--rows-h');
       if (!roomy || !roomy.matches) return;
@@ -492,11 +495,13 @@
       if (h < MIN_ROWS_H || h >= box.height) return;
       wrap.style.setProperty('--rows-h', h + 'px');
       wrap.classList.add('rows-scroll');
+      wrap.scrollTop = scrolled;
     });
   }
   // The journal entry just posted (ACC-013) can sit deep in its page. Its fragment scrolls the
   // window before the box is capped, and never the box itself: once sized, bring the row into
-  // view in both. Once only, so a later resize or swap leaves the reader where they scrolled.
+  // view in both. Once only: a later refit keeps the box's scroll, so the row stays in view
+  // until the reader scrolls away.
   var postedShown = false;
   function showPosted() {
     if (postedShown) return;
