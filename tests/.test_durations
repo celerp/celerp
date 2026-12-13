@@ -37597,5 +37597,6 @@
     "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.created]": 0.0033006020821630955,
     "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.patched]": 0.0031009791418910027,
     "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.quantity.adjusted]": 0.002825750969350338,
-    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.updated]": 0.0034595131874084473
+    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.updated]": 0.0034595131874084473,
+    "tests/test_migration_sinks.py::test_item_sold_by_its_weight_unit_migrates_with_its_weight_as_its_quantity": 0.7049727658741176
 }
