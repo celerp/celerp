@@ -45,13 +45,12 @@ from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
 from celerp.services.money import (money_net, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
-from celerp.tax_regimes import cash_basis_key, charged, doc_side, line_tax, self_assessed, side_taxes, tax_day, tax_entries
+from celerp.tax_regimes import cash_basis_key, charged, doc_side, doc_sign, line_tax, self_assessed, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
 STATUSES = ("prepared", "filed", "amended")
 REASON_MAX = 500
 _DOC_TYPES = ("invoice", "credit_note", "bill", "debit_note")
-_NEGATIVE = frozenset({"credit_note", "debit_note"})
 _UNISSUED = (None, "draft", "void")
 _SUBMITTED = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
@@ -298,8 +297,9 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for group, mine in zip(out, rows):
             group.extend(mine)
         if any(left.values()):
-            # Leftover movement on the side's tax role belongs to the lines whose tax went there:
-            # every line but one whose tax its issue held pending (that tax leaves the pending role).
+            # Leftover movement on the side's tax role belongs to the lines whose tax goes there
+            # untagged: never a cash-basis code's, whose every line on the account it is due on
+            # names it and is placed by its share (share_due_in).
             _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
                          left, record, marks, out)
         if doc_side(doc.get("doc_type")) == "sales":
@@ -430,7 +430,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
-    side, sign = doc_side(doc.get("doc_type")), Decimal(-1) if doc.get("doc_type") in _NEGATIVE else Decimal(1)
+    side, sign = doc_side(doc.get("doc_type")), Decimal(doc_sign(doc.get("doc_type")))
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
     for index, source, source_base, taxes in _sources(doc, dcur):
         mark = marks.get(f"{doc_id}:{index}")

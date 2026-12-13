@@ -76,8 +76,8 @@ from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
-from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_lists, misplaced_tax, self_assessed, tax_entries,
-                                withheld_on_document)
+from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, self_assessed,
+                                tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
@@ -1670,13 +1670,35 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
     )
 
 
+def _open_share_taxes(doc: dict, amount: _Dec, owed: _Dec, currency: str) -> dict:
+    """``doc`` with every tax it charges (doc_tax_holders) cut to the share of it ``amount`` of
+    ``owed`` holds (booked_shares), so each code's tax goes back where it posts in that share."""
+    def cut(tax):
+        if not isinstance(tax, dict) or not tax.get("amount"):
+            return tax
+        whole = to_decimal(tax["amount"])
+        part = booked_shares([Booked(abs(whole), owed)], [amount], currency)[0]
+        return {**tax, "amount": to_stored_float(part if whole > 0 else -part)}
+    out = {**doc, "line_items": list(doc.get("line_items") or [])}
+    for holder, taxes in doc_tax_holders(doc):
+        if not isinstance(taxes, list):
+            continue
+        if isinstance(holder, int):
+            out["line_items"][holder] = {**out["line_items"][holder], "taxes": [cut(t) for t in taxes]}
+        else:
+            out[holder] = [cut(t) for t in taxes]
+    return out
+
+
 async def release_credit_note_open(session, *, company_id, user_id, doc_id: str, doc: dict, amount,
                                    base_currency: str = "USD") -> None:
     """Take back the part of a credit note's issue entry its open balance holds, once its
     invoice is void: the sale it reversed no longer stands, so the credit nobody used is
     released (Dr receivable, Cr revenue, output tax and withheld tax, in the issue entry's
-    proportions) and only what it already paid out stays booked. ``amount`` is part of what
-    the note owes (its total less the tax withheld on it). Posts nothing when nothing is open."""
+    proportions, each code's tax in its own share: _open_share_taxes) and only what it already
+    paid out stays booked, with the cash-basis tax that part holds (moved where it is due as it was
+    paid out, or left pending as an import found it). ``amount`` is part of what the note owes
+    (its total less the tax withheld on it). Posts nothing when nothing is open."""
     currency = doc.get("currency", "USD")
     total = to_decimal(round_money(doc.get("total", 0), currency))
     owed = total - to_decimal(round_money(doc.get("withheld") or 0, currency))
@@ -1685,7 +1707,7 @@ async def release_credit_note_open(session, *, company_id, user_id, doc_id: str,
         return
     part, tax = booked_shares([Booked(total, owed), Booked(to_decimal(round_money(doc.get("tax") or 0, currency)), owed)],
                               [amount, amount], currency)
-    share = {**doc, "total": to_stored_float(part), "tax": to_stored_float(tax),
+    share = {**_open_share_taxes(doc, amount, owed, currency), "total": to_stored_float(part), "tax": to_stored_float(tax),
              "withheld": to_stored_float(part - amount)}
     built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True, doc_id=doc_id)
     if not built:

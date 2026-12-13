@@ -241,6 +241,16 @@ def doc_side(doc_type: str | None) -> str:
     return "purchase" if doc_type in SUPPLIER_DOC_TYPES else "sales"
 
 
+# The documents that reverse their side's tax: a credit note a sale's, a debit note a purchase's.
+NOTE_TYPES = frozenset({"credit_note", "debit_note"})
+
+
+def doc_sign(doc_type: str | None) -> int:
+    """How a document's taxes count on its side: -1 for a note (NOTE_TYPES), which reverses
+    them, else 1."""
+    return -1 if doc_type in NOTE_TYPES else 1
+
+
 def side_taxes(settings: dict, doc_type: str | None) -> list[dict]:
     """The tax list a document of this type draws from: purchasing taxes for a purchase
     document, sales taxes for any other."""

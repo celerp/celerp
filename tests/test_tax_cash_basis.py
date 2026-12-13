@@ -445,19 +445,3 @@ async def test_cash_basis_supplier_return_of_one_rate_leaves_the_other_rate_alon
     assert await accounts() == (210.0, 0.0, 0.0)
     ok(await pay(client, auth, bill["id"], 1210.0))
     assert await accounts() == (0.0, 210.0, 0.0)
-
-
-async def test_what_an_issue_put_pending_is_read_from_its_latest_life():
-    """A revert to draft starts a new cycle of the issue (fin, fin:1, ...), a restore a new copy of
-    one (...:unvoid:n); the share of cash-basis tax due is read against the latest life, voided or
-    not, of each family: the highest cycle, then copy, never a draft and never a second life."""
-    from types import SimpleNamespace
-
-    from celerp.services.cash_basis import _latest_lives
-
-    p = "je:auto:doc:X:"
-    rows = [SimpleNamespace(entity_id=p + s, state={"status": st}) for s, st in (
-        ("fin", "void"), ("fin:unvoid:1", "void"), ("fin:unvoid:2", "void"), ("fin:1", "void"),
-        ("fin:1:unvoid:1", "posted"), ("fin:2", "draft"), ("bill", "void"))]
-    assert _latest_lives(p, rows) == {p + "fin:1:unvoid:1", p + "bill"}
-    assert _latest_lives(p, rows[:4]) == {p + "fin:1"}

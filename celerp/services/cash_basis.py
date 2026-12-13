@@ -36,9 +36,10 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
-from celerp.services.money import Booked, booked_shares, money_net, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import (SIDES, Booked, booked_shares, money_net, money_total, require_doc_rate, round_money, to_base,
+                                   to_decimal, to_stored_float)
 from celerp.services.posting_dates import correction_day
-from celerp.tax_regimes import cash_basis_cutoff, charged, doc_side, tax_entries
+from celerp.tax_regimes import cash_basis_cutoff, doc_side, doc_sign
 
 MOVE, CUTOFF = "cashbasis", "cashcutoff"
 _ROLES = {"sales": (R.TAX_OUTPUT_PENDING, R.TAX_OUTPUT), "purchase": (R.TAX_INPUT_PENDING, R.TAX_INPUT)}
@@ -115,7 +116,9 @@ def _nonzero(cells: Cells, currency: str) -> Cells:
 
 async def _move_lines(session, company_id, state: dict, amounts: Cells, currency: str) -> list[dict]:
     """Lines taking each amount in ``amounts`` (a debit balance, by fund and by what it is held
-    for) off the document's pending tax role onto the account it is due on, every line in its fund."""
+    for) off the document's pending tax role onto the account it is due on, every line in its fund
+    and both naming what the tax is held for (due_tags), so the due line reads as that code's tax
+    falling due (share_due_in)."""
     from celerp.services.auto_je import _line, due_tags
     pending, due = _roles(state)
     acc = await resolve_many(session, company_id, [pending, due])
@@ -129,7 +132,7 @@ async def _move_lines(session, company_id, state: dict, amounts: Cells, currency
         for (code, account), amount in cells.items():
             lines.append({**_line(acc[pending], pending, **side(amount, amount < 0)), **due_tags((code, account)), **tag})
             lines.append({**(_line(acc[due], due, **side(amount, amount > 0)) if account == acc[due]
-                             else {"account": account, **side(amount, amount > 0)}), **tag})
+                             else {"account": account, **side(amount, amount > 0)}), **due_tags((code, account)), **tag})
     return lines
 
 
@@ -216,81 +219,49 @@ async def settle(session, company_id, user_id, doc_ids, day: str) -> None:
             await _post(session, company_id, user_id, doc_id, state, MOVE, moves, day)
 
 
+def _due_on(settings: dict, state: dict, e: dict, due: str) -> Held | None:
+    """What a line of a document makes due: the code it names and the account that tax is due on
+    (auto_je.held_for; with no ``tax_account``: ``due``, the side's tax account), on a line off the
+    document's pending tax role (_held_on reads those); None for a line naming neither."""
+    from celerp.services.auto_je import held_for
+    code, account = held_for(e)
+    if (code is None and account is None) or _roles(state)[0].value in line_roles(settings, e):
+        return None
+    return code, account or due
+
+
 async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict,
                        days: tuple[str, str]) -> dict[tuple[str | None, str | None], Decimal]:
     """The share of a document's cash-basis tax that fell due from the first to the last ISO day
     of ``days``, by what its codes hold it pending for (auto_je.cash_basis_key: the code and the
-    account it names, None for the side's tax account): what its settle and cut-off entries dated
-    then took off the pending role for that code, over what its issue put there for it (_held_on;
-    a move undone by a later settle, or by a void's reversal, counts against its own day). What
-    the issue put is read from the posting of its latest life (_latest_lives), voided or not: a
-    void takes that tax back by its own entries, which are moves on their day, never a change of
-    what the issue put. Goods sent back took their own tax off the pending role too, and a credit
-    note's release (auto_je.release_credit_note_open) takes back the tax its open credit held; neither is part of
-    the issue, and neither settles tax due. A code whose issue put nothing pending (a 0% rate, a tax that rounds to
-    nothing) defers nothing and is absent from the answer: it is due on its tax day, as accrual."""
-    from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
+    account it names, None for the side's tax account): what the document's entries dated then
+    moved for that code on the account it is due on (the lines naming it, _due_on), over the tax
+    the code charges on the document (its snapshot, at the document's rate), signed as the
+    document's own tax (doc_sign). Every entry counts as the ledger reads it on its day, whatever
+    posted it (a settle, a cut-off, a credit note's release, a void's reversal), so the share is
+    what the books made due. A code whose charge comes to nothing in the books (a 0% rate, a tax
+    that rounds to nothing) defers nothing and is absent from the answer: it is due on its tax
+    day, as accrual."""
+    from celerp.services.auto_je import Pending, _doc_auto_jes, _tax_by_target, company_currency
     from celerp.services.ledger_rows import entry_rows
-    prefix = _doc_je_prefix(doc_id)
     due = await _side_due(session, company_id, state)
-    put: dict[Held, Decimal] = {}
+    # A sale's tax falls due as a credit on the account, a purchase's as a debit; a note's the other way.
+    loss, gain = SIDES if (doc_side(state.get("doc_type")) == "sales") == (doc_sign(state.get("doc_type")) > 0) else SIDES[::-1]
     moved: dict[Held, Decimal] = {}
-    rows = await _doc_auto_jes(session, company_id, doc_id)
-    issue = _latest_lives(prefix, [row for row in rows if _family(prefix, row) not in (MOVE, CUTOFF, "release", *_GOODS_MOVEMENTS)])
-    for row in rows:
-        family = _family(prefix, row)
-        if row.entity_id in issue:
-            # The posting itself (a void out of a locked period adds its reversal as a second row).
-            dated = entry_rows(row.entity_id, row.state, include_void=True)[:1]
-        elif family in (MOVE, CUTOFF):
-            dated = entry_rows(row.entity_id, row.state)
-        else:
-            continue
-        for _, entry, day in dated:
+    for row in await _doc_auto_jes(session, company_id, doc_id):
+        for _, entry, day in entry_rows(row.entity_id, row.state or {}):
+            if not days[0] <= day <= days[1]:
+                continue
             for e in entry.get("entries") or []:
-                held = _held_on(settings, state, e, due)
-                if held is None:
-                    continue
-                net = money_net(e.get("debit") or 0, e.get("credit") or 0)
-                if row.entity_id in issue:
-                    put[held] = money_total((put.get(held, Decimal(0)), net))
-                elif days[0] <= day <= days[1]:
-                    moved[held] = money_total((moved.get(held, Decimal(0)), net))
-    out = {}
-    for key in _targets(state):
-        held = (key[0], key[1] or due)
-        if put.get(held):
-            out[key] = -moved.get(held, Decimal(0)) / put[held]
-    return out
-
-
-def _family(prefix: str, row: Projection) -> str:
-    return row.entity_id[len(prefix):].split(":")[0]
-
-
-def _latest_lives(prefix: str, rows: list[Projection]) -> set[str]:
-    """The ids of the latest life of each entry family among ``rows``: a revert to draft starts a
-    new cycle (fin, fin:1, ...) and a restore a new copy of one (fin:unvoid:1, ...), so the
-    latest is the one with the highest cycle, then copy; only an entry the ledger reads, voided
-    or not (ledger_rows.entry_rows), lives."""
-    from celerp.services.ledger_rows import entry_rows
-    latest: dict[str, tuple[list[int], str]] = {}
-    for row in rows:
-        if not entry_rows(row.entity_id, row.state or {}, include_void=True):
-            continue
-        suffix = row.entity_id[len(prefix):]
-        key = [int(n) if n.isdigit() else 0 for n in suffix.split(":")[1:]]
-        family = suffix.split(":")[0]
-        if family not in latest or key > latest[family][0]:
-            latest[family] = (key, row.entity_id)
-    return {entity_id for _, entity_id in latest.values()}
-
-
-def _targets(state: dict) -> list[tuple[str | None, str | None]]:
-    """What a document's cash-basis codes hold their tax pending for (auto_je.cash_basis_key), as
-    its issue holds it (auto_je._tax_by_target)."""
-    from celerp.services.auto_je import Pending, _tax_by_target
-    return [(t.code, t.due) for t in _tax_by_target(state, _roles(state)[0]) if isinstance(t, Pending)]
+                held = _due_on(settings, state, e, due)
+                if held is not None:
+                    moved[held] = money_total((moved.get(held, Decimal(0)), money_net(e.get(gain) or 0, e.get(loss) or 0)))
+    currency = await company_currency(session, company_id)
+    rate = require_doc_rate(state, currency)
+    charges = {(target.code, target.due): to_decimal(to_base(amount, rate, currency))
+               for target, amount in _tax_by_target(state, _roles(state)[0]).items() if isinstance(target, Pending)}
+    return {(code, account): moved.get((code, account or due), Decimal(0)) / charges[code, account]
+            for code, account in charges if charges[code, account]}
 
 
 def _cutoff(settings: dict, issue_day: str) -> dt.date | None:
