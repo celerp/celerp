@@ -38142,5 +38142,15 @@
     "tests/test_tax_cash_basis.py::test_cash_basis_part_absorbed_note_on_one_of_two_codes_moves_only_that_code": 1.033,
     "tests/test_l10n_tax_returns.py::test_return_takes_back_the_whole_payment_a_void_undoes_under_a_note_issued_after_it[paid]": 1.036,
     "tests/test_l10n_tax_returns.py::test_return_takes_back_the_whole_payment_a_void_undoes_under_a_note_issued_after_it[part-paid]": 1.019,
-    "tests/test_wet_guard.py::test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_reads": 0.05
+    "tests/test_wet_guard.py::test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_reads": 0.05,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[BHD-0.5-1.001-10-cii]": 0.035012606997042894,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[BHD-0.5-1.001-10-ubl]": 0.0048720925115048885,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[EUR-0.5-219.15-33.33-cii]": 0.0051795062609016895,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[EUR-0.5-219.15-33.33-ubl]": 0.004501050338149071,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[EUR-3-0.35-12.5-cii]": 0.004466771148145199,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[EUR-3-0.35-12.5-ubl]": 0.004397368058562279,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[JPY-0.5-263-5-cii]": 0.004405417945235968,
+    "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[JPY-0.5-263-5-ubl]": 0.004369706846773624,
+    "tests/test_einvoice_line_net.py::test_supplier_allowance_amount_books_as_stated[cii]": 0.0040503134950995445,
+    "tests/test_einvoice_line_net.py::test_supplier_allowance_amount_books_as_stated[ubl]": 0.004150064662098885
 }
