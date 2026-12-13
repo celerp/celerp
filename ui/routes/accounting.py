@@ -364,7 +364,11 @@ def setup_routes(app):
                 })
                 # Land on the journal with the entry guaranteed visible: keep the
                 # filter the user came from, widened to include the posted date.
-                if ts:
+                if ts and not (d_from or d_to):
+                    # Opened directly, the form carries no range and the journal would fall back
+                    # to this fiscal year, which a back-dated entry can sit before.
+                    d_from, d_to = ts, max(ts, await _company_today(token))
+                elif ts:
                     if d_from and ts < d_from:
                         d_from = ts
                     if d_to and ts > d_to:
