@@ -37576,5 +37576,12 @@
     "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[api]": 7.043877927120775,
     "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[batch]": 3.6887556295841932,
     "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[csv]": 3.0703477524220943,
-    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[engine]": 3.203959922771901
+    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[engine]": 3.203959922771901,
+    "tests/test_setup_migration_ui.py::test_a_role_without_company_lifecycle_is_refused_every_company_wizard_route": 0.4945654720067978,
+    "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[//other.example/x-/setup]": 0.025465724524110556,
+    "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[/items-/setup]": 0.022574248258024454,
+    "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[/setup/migrate-/setup/migrate]": 0.021483161486685276,
+    "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[https://other.example/x-/setup]": 0.022461976390331984,
+    "tests/test_setup_migration_ui.py::test_signed_out_on_a_bootstrapped_install_every_wizard_route_goes_to_login": 0.05721495021134615,
+    "tests/test_setup_migration_ui.py::test_the_owner_passes_the_gate_on_every_company_wizard_route": 0.3217446547932923
 }
