@@ -1038,7 +1038,8 @@ def test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_read
     _git(repo, "checkout", "-q", "main")
     _git(repo, "update-ref", "refs/remotes/origin/main", _commit(repo, {"split.py": _SPLIT}))
     _git(repo, "checkout", "-q", "work")
-    _commit(repo, {"routes.py": _edit_b(ROUTES), "other.py": "def unrelated(x):\n    return x\n"})
+    _commit(repo, {"routes.py": _edit_b(ROUTES).replace("sorted(", "ordered("),
+                   "money.py": OWNER_SRC + "\n\ndef unrelated(x):\n    return x\n"})
     assert _git(repo, "merge-base", "origin/main", "HEAD") == base
     cfg = load_config(repo)
     wet_guard.file_problems(cfg, "routes.py")[0].cache.save()
