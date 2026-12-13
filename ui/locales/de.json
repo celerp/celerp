@@ -4506,6 +4506,7 @@
   "pay.unmatched_refund_undo": "Rückgängig",
   "pay.unmatched_refund_not_held": "Diese Rechnung enthält nicht die Zahlung, aus der diese Erstattung Geld zurückgibt.",
   "pay.unmatched_refund_refused": "Diese Rechnung kann diese Erstattung nicht aufnehmen.",
+  "pay.unmatched_refund_short": "Den Rechnungen dieses Unternehmens, die diese Zahlung enthalten, bleibt weniger zur Erstattung als diese Rückerstattung. Erfassen Sie den Rest der Zahlung unter „Zahlungen ohne zugeordnete Rechnung“ auf einer Rechnung oder wechseln Sie zu dem Unternehmen, in dem der Rest erfasst wurde, und wenden Sie die Rückerstattung dann erneut an.",
   "pay.unmatched_refund_reversed": "Stripe hat gemeldet, dass diese Erstattung fehlgeschlagen ist, daher kann sie keiner anderen Rechnung zugeordnet werden. Machen Sie sie auf der Rechnung rückgängig, der sie zugeordnet ist; dort wird das Geld zurückgebucht.",
   "pay.unmatched_refund_released": "Diese Zahlung ist nicht mehr mit Stripe verknüpft, daher bleibt die Erstattung auf der Rechnung, der sie zugeordnet ist. Um zu ändern, was die Rechnung zeigt, erfassen Sie dort eine Zahlung.",
   "pay.unmatched_refunds_apply_hint": "Eine Erstattung einer auf mehrere Rechnungen aufgeteilten Zahlung wartet hier, wenn Stripe keine davon nennt. Doppelklicken Sie auf Angewendet auf und wählen Sie die Rechnung, auf der sie Geld zurückgibt. Sie können das rückgängig machen.",

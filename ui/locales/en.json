@@ -4575,6 +4575,7 @@
   "pay.unmatched_refund_undo": "Undo",
   "pay.unmatched_refund_not_held": "This invoice does not hold the payment this refund gives money back from.",
   "pay.unmatched_refund_refused": "This invoice cannot take this refund.",
+  "pay.unmatched_refund_short": "The invoices in this company holding this payment have less left to give back than this refund. Record the rest of the payment on an invoice under Payments not matched, or switch to the company the rest was recorded in, then apply the refund again.",
   "pay.unmatched_refund_reversed": "Stripe reported this refund failed, so it can't be applied to another invoice. Undo it on the invoice it's applied to, and the money is taken back there.",
   "pay.unmatched_refund_released": "This payment is no longer linked to Stripe, so the refund stays on the invoice it's applied to. To change what the invoice shows, record a payment on it.",
   "pay.unmatched_refunds_apply_hint": "A refund of a payment split over several invoices waits here when Stripe names none of them. Double-click Applied to and choose the invoice it gives money back on. You can undo it.",

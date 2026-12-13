@@ -2324,8 +2324,10 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     other invoices holding its payment) or, "reversed", take back every piece of the
     person's current application, each on its invoice and on the books its part of the
     payment was recorded on (_person_refund_pieces); each invoice's history shows its
-    pieces. UnmatchedRefused "missing" or "refund_refused" with nothing changed when an
-    invoice is gone or the invoices cannot take it (with the invoice's own refusal when it
+    pieces. UnmatchedRefused with nothing changed: "short" when the invoices of the company
+    holding the payment have less left to give back than the refund (the rest of the payment
+    is unmatched or in another company), "missing" or "refund_refused" when an invoice is gone
+    or cannot take it (with the invoice's own refusal when it
     names a way out, a period lock over the date), "released" when the payment is no longer
     linked to Stripe: the refund stays recorded as it is, and a person records any change
     on the invoice by hand."""
@@ -2335,7 +2337,7 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     pieces = await _person_refund_pieces(session, company_id, kept, transition, first)
     if pieces is None:
         log.error("The invoices holding the payment of kept refund %s cannot take it (%s)", kept.refund_id, transition)
-        raise UnmatchedRefused("refund_refused")
+        raise UnmatchedRefused("short" if transition == "applied" else "refund_refused")
     rows = await lock_projections(session, company_id, sorted({entity_id for entity_id, _a, _m in pieces}))
     if any(rows.get(e) is None or rows[e].entity_type != "doc" for e, _a, _m in pieces):
         raise UnmatchedRefused("missing")
@@ -2367,7 +2369,8 @@ async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str,
     (``unapply_unmatched_refund``); a reversal Stripe reports of it follows it. Applying
     it to the invoice holding it changes nothing. UnmatchedRefused, nothing changed,
     when it no longer waits, belongs to another company, or the invoice is gone, does
-    not hold its payment ("not_held") or cannot take it, or Stripe reported it failed
+    not hold its payment ("not_held") or cannot take it, the invoices holding its payment have
+    less left to give back than it ("short"), or Stripe reported it failed
     ("reversed": the reversal waits to take it back from where it is applied)."""
     await _apply_kept_refund(session, company_id, await _kept_refund(session, company_id, refund_id, cycle), entity_id)
 

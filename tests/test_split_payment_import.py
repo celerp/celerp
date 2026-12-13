@@ -414,6 +414,25 @@ async def test_a_refund_larger_than_each_invoice_share_is_applied_across_the_inv
     assert (await _unmatched(co))["refunds"] == []
 
 
+async def test_a_refund_larger_than_the_invoices_holding_its_payment_names_the_way_to_book_the_rest(stripe_company):
+    """Stripe refunds 400 of a payment of 600 that put 300 on in_a and left 300 on the customer's
+    balance: no invoice can take it all, so the person is told to record the rest of the payment
+    on an invoice first, and nothing is booked."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = (("in_a", 30000),)
+    assert await receive_payment(_split(co, 60000, shares)) is True
+    assert await receive_refund({**_refund(co, "re_over", None), "amount_minor": 40000,
+                                 "shares": _split(co, 60000, shares)["shares"]}) is True
+
+    refused = await _apply(co, "re_over", "doc:stripe:invoice:in_a")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["message_key"] == "pay.unmatched_refund_short"
+    assert sum(_refunded(await doc_of(co, "in_a")).values()) == 0
+    assert [(r["refund_id"], r["applied_document_id"]) for r in (await _unmatched(co))["refunds"]] == [("re_over", None)]
+
+
 async def test_stripe_moving_off_a_share_an_application_gave_back_from_undoes_the_whole_application(stripe_company):
     """A refund of 400 a person applied to in_b gave 100 back from in_a's share too. Stripe then
     moves in_a's share to the customer's balance: the whole application is taken back, from

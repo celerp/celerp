@@ -4506,6 +4506,7 @@
   "pay.unmatched_refund_undo": "Annuler",
   "pay.unmatched_refund_not_held": "Cette facture ne contient pas le paiement dont ce remboursement rend de l'argent.",
   "pay.unmatched_refund_refused": "Cette facture ne peut pas recevoir ce remboursement.",
+  "pay.unmatched_refund_short": "Les factures de cette entreprise qui portent ce paiement ont moins à rembourser que ce remboursement. Enregistrez le reste du paiement sur une facture dans « Paiements non rattachés à une facture », ou passez à l'entreprise où le reste a été enregistré, puis appliquez de nouveau le remboursement.",
   "pay.unmatched_refund_reversed": "Stripe a signalé l'échec de ce remboursement : il ne peut donc pas être appliqué à une autre facture. Annulez-le sur la facture à laquelle il est appliqué, et le montant y sera repris.",
   "pay.unmatched_refund_released": "Ce paiement n'est plus lié à Stripe, le remboursement reste donc sur la facture à laquelle il est appliqué. Pour modifier ce qu'affiche la facture, enregistrez-y un paiement.",
   "pay.unmatched_refunds_apply_hint": "Un remboursement d'un paiement réparti sur plusieurs factures attend ici quand Stripe n'en désigne aucune. Double-cliquez sur Appliqué à et choisissez la facture sur laquelle il rend l'argent. Vous pouvez l'annuler.",

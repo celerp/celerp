@@ -4506,6 +4506,7 @@
   "pay.unmatched_refund_undo": "Batalkan",
   "pay.unmatched_refund_not_held": "Faktur ini tidak memuat pembayaran yang dananya dikembalikan oleh pengembalian dana ini.",
   "pay.unmatched_refund_refused": "Faktur ini tidak dapat menerima pengembalian dana ini.",
+  "pay.unmatched_refund_short": "Faktur di perusahaan ini yang memuat pembayaran ini memiliki sisa yang dapat dikembalikan lebih kecil dari pengembalian dana ini. Catat sisa pembayaran pada faktur di \"Pembayaran yang tidak cocok dengan faktur\", atau beralih ke perusahaan tempat sisanya dicatat, lalu terapkan pengembalian dana lagi.",
   "pay.unmatched_refund_reversed": "Stripe melaporkan pengembalian dana ini gagal, jadi tidak bisa diterapkan ke faktur lain. Batalkan di faktur tempat pengembalian dana ini diterapkan, dan uangnya ditarik kembali di sana.",
   "pay.unmatched_refund_released": "Pembayaran ini tidak lagi terhubung ke Stripe, jadi pengembalian dana tetap pada faktur tempat ia diterapkan. Untuk mengubah yang ditampilkan faktur, catat pembayaran di faktur tersebut.",
   "pay.unmatched_refunds_apply_hint": "Pengembalian dana dari pembayaran yang dibagi ke beberapa faktur menunggu di sini jika Stripe tidak menyebut satu pun. Klik dua kali Diterapkan ke dan pilih faktur tempat uangnya dikembalikan. Anda dapat membatalkannya.",
