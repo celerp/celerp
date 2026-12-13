@@ -37981,5 +37981,17 @@
     "tests/test_connectors_proxy.py::test_a_reset_the_api_refuses_says_why_and_changes_nothing": 0.061733060516417027,
     "tests/test_contact_import_identity.py::test_a_shop_customer_merged_into_another_contact_updates_the_contact_kept": 1.3456108095124364,
     "tests/test_posting_roles_finalize.py::test_an_invoice_paid_online_makes_the_online_payment_accounts_needed": 0.10685284808278084,
-    "tests/test_split_payment_import.py::test_a_kept_refund_a_person_applies_while_stripe_delivers_it_again_is_booked_once": 2.36024056840688
+    "tests/test_split_payment_import.py::test_a_kept_refund_a_person_applies_while_stripe_delivers_it_again_is_booked_once": 2.36024056840688,
+    "tests/test_migrations/test_alembic_graph.py::test_a_revision_asks_again_when_its_own_downgrade_runs[h1d3e5f7a9b2-_a_kept_payment_holding_a_dispute-unmatched payments holding a card dispute: payment pi_kept]": 0.720580255612731,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[dispute-first-detached]": 3.210698446724564,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[dispute-first-in_a-100]": 1.2181652621366084,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[dispute-first-off-in_a]": 1.5161037254147232,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[dispute-first-unchanged]": 1.8355122902430594,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[move-first-detached]": 1.7482947297394276,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[move-first-in_a-100]": 2.017014137469232,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[move-first-off-in_a]": 1.9880526424385607,
+    "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[move-first-unchanged]": 1.928740858566016,
+    "tests/test_stripe_allocation_order.py::test_a_kept_dispute_given_back_with_part_of_the_payment_leaves_the_part_still_unmatched": 2.290698240045458,
+    "tests/test_stripe_allocation_order.py::test_a_refusal_without_a_catalog_key_reaches_the_company_in_its_own_words": 1.510275250300765,
+    "tests/test_stripe_allocation_order.py::test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twice": 1.608992278110236
 }
