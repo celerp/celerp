@@ -37569,5 +37569,8 @@
     "tests/test_weight_sold_boundary.py::test_clearing_the_sell_unit_of_a_weight_item_asks_for_a_unit[None]": 0.6673788903281093,
     "tests/test_weight_sold_boundary.py::test_clearing_the_sell_unit_of_a_weight_item_asks_for_a_unit[]": 0.11372600914910436,
     "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_off_its_weight_unit_asks_for_its_quantity_in_the_new_unit[chromium]": 10.448173749726266,
-    "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_onto_another_weight_unit_keeps_its_numbers[chromium]": 1.7783735510893166
+    "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_onto_another_weight_unit_keeps_its_numbers[chromium]": 1.7783735510893166,
+    "tests/test_import_batch_weight.py::test_a_legacy_weight_g_row_is_judged_as_the_weight_it_lands": 0.9794264552183449,
+    "tests/test_weight_sold_boundary.py::test_a_legacy_weight_g_is_judged_as_the_weight_it_lands[attributes]": 0.3553292788565159,
+    "tests/test_weight_sold_boundary.py::test_a_legacy_weight_g_is_judged_as_the_weight_it_lands[top]": 0.35794652067124844
 }
