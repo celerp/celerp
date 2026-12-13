@@ -37583,5 +37583,19 @@
     "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[/setup/migrate-/setup/migrate]": 0.021483161486685276,
     "tests/test_setup_migration_ui.py::test_a_setup_code_returns_only_to_a_first_run_page[https://other.example/x-/setup]": 0.022461976390331984,
     "tests/test_setup_migration_ui.py::test_signed_out_on_a_bootstrapped_install_every_wizard_route_goes_to_login": 0.05721495021134615,
-    "tests/test_setup_migration_ui.py::test_the_owner_passes_the_gate_on_every_company_wizard_route": 0.3217446547932923
+    "tests/test_setup_migration_ui.py::test_the_owner_passes_the_gate_on_every_company_wizard_route": 0.3217446547932923,
+    "tests/test_weight_sold_boundary.py::test_a_recorded_net_weight_replays_to_the_state_the_write_stored": 1.0285741384141147,
+    "tests/test_weight_sold_boundary.py::test_a_writer_never_controls_the_net_weight_record[carat-item.patched-data2]": 0.19699697569012642,
+    "tests/test_weight_sold_boundary.py::test_a_writer_never_controls_the_net_weight_record[carat-item.quantity.adjusted-data1]": 0.20665415469557047,
+    "tests/test_weight_sold_boundary.py::test_a_writer_never_controls_the_net_weight_record[piece-item.quantity.adjusted-data0]": 0.21731335995718837,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[create-attributes]": 0.13145644078031182,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[create]": 0.12897250661626458,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[edit-attributes]": 0.16386971902102232,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[edit]": 0.11618727492168546,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[import-upsert]": 0.11131875403225422,
+    "tests/test_weight_sold_boundary.py::test_the_net_weight_record_is_refused_at_every_item_door[import]": 0.12848030496388674,
+    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.created]": 0.0033006020821630955,
+    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.patched]": 0.0031009791418910027,
+    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.quantity.adjusted]": 0.002825750969350338,
+    "tests/test_weight_sold_boundary.py::test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields[item.updated]": 0.0034595131874084473
 }
