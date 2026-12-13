@@ -373,7 +373,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/taxes.py": "10f0bb84b280554e",
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/projections.py": "9d7b3c65647dcab9",
     "default_modules/celerp-inventory/celerp_inventory/__init__.py": "5c04595997820c90",
-    "default_modules/celerp-inventory/celerp_inventory/migration_sink.py": "bc3a9cba1638e3c4",
+    "default_modules/celerp-inventory/celerp_inventory/migration_sink.py": "c362f95c7e57c254",
     "default_modules/celerp-inventory/celerp_inventory/models_import_batch.py": "bcbf7a92a4a33878",
     "default_modules/celerp-inventory/celerp_inventory/projections.py": "9d6afd9e6b5b500d",
     "default_modules/celerp-inventory/celerp_inventory/routes.py": "652cd04b6fe4f193",
