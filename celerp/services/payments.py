@@ -1597,8 +1597,10 @@ async def _follow_taken_back(session, cid: uuid.UUID, doc_id: str, reference: st
                              document: str) -> None:
     """After Stripe's new allocation is posted (_receive_split): each refund a move took off the
     invoice *doc_id* (_take_back_refunds) that a person had applied is applied there again
-    when the invoice still holds a share that takes it, as they chose that invoice; the rest
-    wait with the kept refunds, and the company is told of each (_notify_unmatched_refund)."""
+    when the invoice still holds a share that takes all of it, as they chose that invoice; the
+    rest wait with the kept refunds, and the company is told of each (_notify_unmatched_refund):
+    giving back from another invoice holding the payment is a person's choice, never made
+    for them."""
     for refund_id, cycle in sorted({(r.refund_id, r.cycle) for r in taken}):
         kept = await session.scalar(select(UnmatchedRefund).where(
             UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
@@ -1606,7 +1608,8 @@ async def _follow_taken_back(session, cid: uuid.UUID, doc_id: str, reference: st
         if kept is None or kept.applied_document is not None:
             continue
         waiting = {"reference": reference, "amount_minor": kept.amount_minor, CURRENCY: kept.currency}
-        if kept.applications:
+        alone = {e for e, _a, _m in await _person_refund_pieces(session, cid, kept, "applied", doc_id) or ()} == {doc_id}
+        if kept.applications and alone:
             try:
                 async with session.begin_nested():
                     await _apply_kept_refund(session, cid, kept, doc_id)
