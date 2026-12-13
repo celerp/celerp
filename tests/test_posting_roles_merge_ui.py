@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from test_helpers import patch_item_reads
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
 from ui.routes.inventory import _merge_reclass_sentence
 
@@ -43,7 +44,7 @@ async def test_the_bulk_merge_sends_one_key_and_raises_the_moved_value_as_a_toas
     merge = AsyncMock(return_value={"id": "item:new", "inventory_reclassification": _TWO})
     ui_client.cookies.update(_authed())
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value={"id": "item:a", "sku": "A", "quantity": 1})),
+        patch_item_reads(AsyncMock(return_value={"id": "item:a", "sku": "A", "quantity": 1})),
         patch("ui.api_client.merge_items", new=merge),
     ):
         r = await ui_client.post(
@@ -122,7 +123,7 @@ async def test_the_confirmed_merge_carries_the_preview_and_a_stale_one_is_explai
     merge = AsyncMock(side_effect=APIError(409, _STALE))
     ui_client.cookies.update(_authed())
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value={"id": "item:a", "sku": "A", "quantity": 1})),
+        patch_item_reads(AsyncMock(return_value={"id": "item:a", "sku": "A", "quantity": 1})),
         patch("ui.api_client.merge_items", new=merge),
     ):
         r = await ui_client.post(

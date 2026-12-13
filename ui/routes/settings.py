@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import zoneinfo as _zi
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fasthtml.common import *
@@ -27,7 +28,7 @@ from ui.components.currency import currency_combobox_td, currency_label
 from ui.components.phone import phone_input_td as _phone_input_td
 from ui.config import PAYMENT_TERMS_URL, PRIVACY_POLICY_URL
 from ui.config import get_token as _token
-from ui.security import not_permitted_redirect, owner_refusal
+from ui.security import not_permitted_redirect, owner_refusal, upload_sender
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
 from celerp.services.pricing import PRICE_FACTOR_KEYS, ROUNDING_CHOICES
@@ -52,9 +53,12 @@ def _refusal(e: APIError) -> FT:
 
 
 async def _check_permission(
-    request: Request, key: str, *, page_view: bool = False
+    request: Request, key: str | None, *, page_view: bool = False,
+    signed_out: Callable[[], Response] | None = None,
+    denied: Callable[[], Awaitable[Response]] | None = None,
 ) -> Response | None:
-    """Return None if the caller holds the named permission, else a redirect.
+    """Return None if the caller holds the named permission (any member of the company when
+    *key* is None), else a redirect.
 
     The role and its permission overrides are read from authenticated API state
     (``GET /companies/me`` returns the DB-authoritative ``current_role`` and the
@@ -68,24 +72,27 @@ async def _check_permission(
       it cannot confirm the permission; a page-view gate (``page_view=True``)
       returns None so the route renders its own neutral/empty state rather than
       bouncing a logged-in user off their page.
+
+    A page with its own answers names them: *signed_out* for no session (else ``/login``),
+    *denied* for a role without *key* (else the dashboard, which says why).
     """
     from celerp.services.permissions import role_has_permission
     token = _token(request)
     if not token:
-        return RedirectResponse("/login", status_code=302)
+        return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
     try:
         company = await api.get_company(token)
     except APIError as e:
         if e.status == 401:
-            return RedirectResponse("/login", status_code=302)
+            return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
         if page_view:
             return None
         return RedirectResponse("/dashboard", status_code=302)
     request.state.auth_company = company
     role = api.role_from_company(company)
     settings = company.get("settings") or {}
-    if not role_has_permission(settings, role, key):
-        return not_permitted_redirect(request)
+    if key is not None and not role_has_permission(settings, role, key):
+        return await denied() if denied else not_permitted_redirect(request)
     return None
 
 
@@ -1287,7 +1294,8 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         lang = get_lang(request)
         return await base_shell(
-            page_header(t("btn.create_user", lang), A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")),
+            page_header(t("btn.create_user", lang),
+                        A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")),
             Div(
                 H3(t("settings.new_user", lang), cls="settings-section-title"),
                 Form(
@@ -1786,11 +1794,14 @@ def setup_routes(app):
             return api.refusal_response(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
+    # The archive may be far larger than other uploads (up to MAX_BULK_ARCHIVE_BYTES,
+    # celerp.middleware.body_limit), so the API confirms who sends it, and that they may
+    # attach files, before a byte of it is read.
+    upload_sender("/settings/bulk-attach", lambda request: _check_permission(request, "edit_inventory"))
+
     @app.post("/settings/bulk-attach")
     async def settings_bulk_attach(request: Request):
         token = _token(request)
-        if not token:
-            return Div(P(t("error.session_expired"), cls="error-banner"), id="bulk-attach-result")
         form = await request.form()
         file = form.get("file")
         if file is None:
@@ -1820,8 +1831,10 @@ def setup_routes(app):
                 data_status=status or "unknown",
             )
 
-        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False) -> FT:
+        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False, *, matched: bool = False) -> FT:
             return Button(
+                icon("check") if matched else "",
+                " " if matched else "",
                 label,
                 type="button",
                 cls=f"flash {flash_cls} bulk-filter-btn{' is-active' if active else ''}",
@@ -1832,7 +1845,7 @@ def setup_routes(app):
         return Div(
             Div(
                 _filter_btn(f"All {len(report)}", "all", "flash--muted", active=True),
-                _filter_btn(f"✓ {n_matched} matched", "ok", "flash--success"),
+                _filter_btn(f"{n_matched} matched", "ok", "flash--success", matched=True),
                 _filter_btn(f"{n_unmatched} unmatched", "unmatched", "flash--warning") if n_unmatched else "",
                 _filter_btn(f"{n_errors} errors", "error", "flash--error") if n_errors else "",
                 cls="bulk-result-summary",
@@ -2078,22 +2091,20 @@ def setup_routes(app):
                     value=sub_id,
                     required=True,
                     checked=(idx == 0),
-                    style="margin-right:10px;flex-shrink:0;",
+                    cls="settings-relay-choice",
                 ),
                 Div(
                     Div(
                         Span(primary, style="font-weight:500;"),
-                        Span(f"{tier} · {status.title()}", cls="text-muted", style="margin-left:10px;font-size:0.85em;"),
-                        style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;",
+                        Span(f"{tier} · {status.title()}", cls="text-muted settings-relay-tier"),
+                        cls="settings-relay-option-title",
                     ),
                     Span(secondary, cls="settings-hint", style="font-size:0.82em;"),
-                    style="display:flex;flex-direction:column;gap:2px;",
+                    cls="settings-relay-option-copy",
                 ),
-                style=(
-                    "display:flex;align-items:flex-start;gap:0;padding:10px 12px;"
-                    "border:1px solid var(--c-border);border-radius:6px;cursor:pointer;"
-                    + ("background:var(--c-bg-alt);" if idx == 0 else "")
-                ),
+                cls="settings-relay-match",
+                style="background:var(--c-bg-alt)" if idx == 0 else None,
+
             )
 
         radio_rows = [_match_row(m, i) for i, m in enumerate(matches)]
@@ -2103,10 +2114,9 @@ def setup_routes(app):
             Input(type="hidden", name="connect_intent", value=connect_intent),
             *([] if otp_code is None else [Input(type="hidden", name="otp_code", value=otp_code)]),
             P(t("settings.multiple_subscriptions_are_associated_with_that_em"),
-                cls="settings-hint",
-                style="margin:0 0 12px;",
+                cls="settings-hint settings-relay-intro",
             ),
-            Div(*radio_rows, style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"),
+            Div(*radio_rows, cls="settings-relay-options"),
             Div(
                 Button(t("btn.connect_to_cloud"), type="submit", cls="btn btn--sm btn--primary"),
                 Button(t("btn.back"),
@@ -2116,7 +2126,7 @@ def setup_routes(app):
                     hx_target="#cloud-relay-tab",
                     hx_swap="outerHTML",
                 ),
-                style="display:flex;gap:8px;align-items:center;",
+                cls="settings-relay-choice-row",
             ),
             hx_post="/settings/cloud-claim",
             hx_target="#cloud-relay-tab",
@@ -2126,7 +2136,7 @@ def setup_routes(app):
         )
 
         return Div(
-            H3(t("settings.tab_cloud_relay"), style="margin:0 0 16px;"),
+            H3(t("settings.tab_cloud_relay"), cls="settings-relay-heading"),
             form_content,
             id="cloud-relay-tab",
             cls="settings-tab-content",
@@ -2140,12 +2150,11 @@ def setup_routes(app):
             H3(t("page.check_your_email"), cls="settings-section-title"),
             P(
                 t("settings.otp_sent_hint", email=email),
-                cls="settings-hint",
-                style="margin-bottom:12px;",
+                cls="settings-hint settings-section-copy",
             ),
         ]
         if error:
-            children.append(P(error, cls="text-error", style="margin:0 0 10px;"))
+            children.append(P(error, cls="text-error settings-message-end"))
 
         children += [
             Form(
@@ -2161,18 +2170,17 @@ def setup_routes(app):
                         placeholder="000000",
                         required=True,
                         autofocus=True,
-                        cls="input input--sm",
-                        style="width:120px;letter-spacing:4px;font-size:1.1em;",
+                        cls="input input--sm settings-verification-code",
                     ),
-                    Button(t("btn.verify_connect"), type="submit", cls="btn btn--sm btn--primary", style="margin-left:8px;"),
-                    style="display:flex;align-items:center;",
+                    Button(t("btn.verify_connect"), type="submit", cls="btn btn--sm btn--primary"),
+                    cls="settings-action-group",
                 ),
                 hx_post="/settings/cloud-claim",
                 hx_target="#cloud-relay-tab",
                 hx_swap="outerHTML",
                 hx_disabled_elt="find button[type='submit']",
                 hx_sync="#cloud-relay-tab:drop",
-                style="margin-bottom:12px;",
+                cls="settings-section-copy",
             ),
             Div(
                 Button(t("btn.resend_code"),
@@ -2194,9 +2202,8 @@ def setup_routes(app):
                     hx_get="/settings/cloud-connect",
                     hx_target="#cloud-relay-tab",
                     hx_swap="outerHTML",
-                    style="margin-left:8px;",
                 ),
-                style="display:flex;align-items:center;",
+                cls="settings-action-group",
             ),
         ]
         return Div(*children, id="cloud-relay-tab", cls="settings-card")
@@ -2736,11 +2743,13 @@ def setup_routes(app):
             return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
+    # An installation archive is uncapped (celerp.middleware.body_limit): the installation
+    # owner is confirmed before a byte of it is read.
+    upload_sender("/backup/import", owner_refusal)
+
     @app.post("/backup/import")
     async def backup_import(request: Request):
         """Import a .celerp-backup archive. Multipart upload forwarded to API."""
-        if refused := await owner_refusal(request):
-            return refused
 
         import httpx
         token = _token(request)
@@ -3000,12 +3009,15 @@ def _cat_schema_display_cell(category: str, idx: int, field: str, f: dict) -> FT
     from urllib.parse import quote
     enc = quote(category, safe="")
 
-    # Boolean fields: ✓ / – icons
     if field in _BOOL_FIELDS:
         checked = bool(f.get(field))
-        icon = Span("✓", cls="cell-bool-check") if checked else Span("–", cls="cell-bool-dash")
+        indicator = Span(
+            icon("check" if checked else "x"),
+            cls="cell-bool-check" if checked else "cell-bool-dash",
+            role="img", aria_label=t("settings.yes" if checked else "settings.no"),
+        )
         return Td(
-            icon,
+            indicator,
             title=t("settings.click_to_edit"),
             hx_get=f"/settings/cat-schema/{enc}/{idx}/{field}/edit",
             hx_target="this", hx_swap="outerHTML", hx_trigger="click",
@@ -3131,9 +3143,9 @@ def _password_form(error: str = "", success: str = "", lang: str = "en") -> FT:
     """Password change form accessible by all authenticated users."""
     notice = ""
     if error:
-        notice = P(error, cls="text-danger", style="margin-bottom:12px;")
+        notice = P(error, cls="text-danger settings-section-copy")
     elif success:
-        notice = P(success, cls="text-success", style="margin-bottom:12px;")
+        notice = P(success, cls="text-success settings-section-copy")
 
     return Div(
         notice,
@@ -3162,7 +3174,7 @@ def _password_form(error: str = "", success: str = "", lang: str = "en") -> FT:
             hx_post="/settings/password",
             hx_target="#password-form",
             hx_swap="outerHTML",
-            style="max-width:400px;",
+            cls="settings-edit-wide",
         ),
         id="password-form",
     )
@@ -3212,8 +3224,7 @@ async def _companies_list_response(token: str, lang: str, *notice) -> Response:
             *[Option(c.get("company_name", ""), value=c.get("company_id", ""),
                      selected=c.get("is_current", False)) for c in companies],
             onchange="celerpGo('/switch-company/'+this.value)",
-            cls="cell-input cell-input--select",
-            style="max-width:320px;",
+            cls="cell-input cell-input--select settings-edit-narrow",
         )
     parts = [*notice, content]
     if deactivated:
@@ -3255,17 +3266,12 @@ def _company_tab(company: dict, lang: str = "en", is_owner: bool = False) -> FT:
             hx_trigger="load",
             hx_swap="innerHTML",
         ),
-        A(
-            "+ " + t("btn.new_company", lang),
-            href="/setup/new-company",
-            cls="btn btn--xs btn--secondary",
-            style="margin-top:8px;display:inline-block;",
-        ),
-        A(
-            t("firm_view.title", lang),
-            href="/companies",
-            cls="btn btn--xs btn--secondary",
-            style="margin-top:8px;margin-left:8px;display:inline-block;",
+        Div(
+            A("+ " + t("btn.new_company", lang), href="/setup/new-company",
+              cls="btn btn--xs btn--secondary"),
+            A(t("firm_view.title", lang), href="/companies",
+              cls="btn btn--xs btn--secondary"),
+            cls="settings-action-group mt-sm",
         ),
         # Company details (name + regional settings) + addresses live on Finance > Company Details now.
         H3(t("settings.preferences", lang), cls="settings-section-title"),
@@ -4031,9 +4037,9 @@ def _cloud_relay_unconnected(
             ),
         ]
     if error:
-        children.append(P(error, cls="text-error", style="margin:8px 0;"))
+        children.append(P(error, cls="text-error settings-form-notice"))
     if info:
-        children.append(P(info, cls="text-connected", style="margin:8px 0;"))
+        children.append(P(info, cls="text-connected settings-form-notice"))
 
     children.append(
         Div(
@@ -4042,7 +4048,7 @@ def _cloud_relay_unconnected(
                 if show_header else []
             ),
             Button(t("btn.connect_to_cloud"),
-                cls="btn btn--outline",
+                cls="btn btn--outline" + (" ml-sm" if show_header else ""),
                 id="cloud-connect-btn",
                 hx_post="/settings/cloud-activate",
                 hx_target="#cloud-relay-tab",
@@ -4050,18 +4056,16 @@ def _cloud_relay_unconnected(
                 hx_indicator="#cloud-connecting",
                 hx_disabled_elt="this",
                 hx_sync="#cloud-relay-tab:drop",
-                style="margin-left:8px;" if show_header else "",
             ),
-            Span(t("settings.connecting"), id="cloud-connecting", cls="settings-hint htmx-indicator", style="margin-left:12px;display:none;"),
-            style="display:flex;align-items:center;flex-wrap:wrap;gap:0;margin-top:12px;",
+            Span(t("settings.connecting"), id="cloud-connecting", cls="settings-hint htmx-indicator settings-inline-indicator"),
+            cls="settings-cloud-activate-row",
         )
     )
     if show_email_form:
         children += [
             P(
                 t("settings.claim_email_hint"),
-                cls="settings-hint",
-                style="margin-top:16px;",
+                cls="settings-hint mt-md",
             ),
             Form(
                 Input(
@@ -4069,16 +4073,15 @@ def _cloud_relay_unconnected(
                     name="claim_email",
                     placeholder=t("settings.email_used_at_checkout"),
                     required=True,
-                    cls="input input--sm",
-                    style="width:260px;",
+                    cls="input input--sm settings-email-input",
                 ),
-                Button(t("btn.link_subscription"), type="submit", cls="btn btn--sm btn--outline", style="margin-left:8px;"),
+                Button(t("btn.link_subscription"), type="submit", cls="btn btn--sm btn--outline"),
                 hx_post="/settings/cloud-send-otp",
                 hx_target="#cloud-relay-tab",
                 hx_swap="outerHTML",
                 hx_disabled_elt="find button[type='submit']",
                 hx_sync="#cloud-relay-tab:drop",
-                style="display:flex;align-items:center;margin-top:8px;",
+                cls="settings-action-group mt-sm",
             ),
         ]
 
@@ -4090,15 +4093,14 @@ def _tos_acceptance_card(required_version: str) -> FT:
     return Div(
         H3(t("settings.tab_cloud_relay"), cls="settings-section-title"),
         P(t("settings.to_use_celerp_cloud_you_must_accept_the_terms_of_s"),
-            cls="settings-hint",
-            style="margin-bottom:16px;",
+            cls="settings-hint mb-md",
         ),
         Div(
             Input(
                 type="checkbox",
                 id="tos-agree-checkbox",
                 oninput="document.getElementById('tos-accept-btn').disabled = !this.checked;",
-                style="margin-right:8px;",
+                cls="mr-sm",
             ),
             Label(t("label.i_agree_to_the"),
                 A(t("settings.terms_of_service"), href="https://relay.celerp.com/terms", target="_blank"),
@@ -4106,7 +4108,7 @@ def _tos_acceptance_card(required_version: str) -> FT:
                 A(t("settings.privacy_policy"), href=PRIVACY_POLICY_URL, target="_blank"),
                 **{"for": "tos-agree-checkbox"},
             ),
-            style="display:flex;align-items:center;margin-bottom:16px;",
+            cls="settings-inline-summary",
         ),
         Button(t("btn.accept_connect"),
             id="tos-accept-btn",
@@ -4167,7 +4169,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_disabled_elt="this",
             hx_sync="#cloud-relay-tab:drop",
         ),
-        style="margin-top:12px;",
+        cls="settings-section-offset",
     )
 
     def _reconnect_controls() -> FT:
@@ -4186,10 +4188,9 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             Span(
                 t("settings.connecting"),
                 id="cloud-connecting",
-                cls="settings-hint htmx-indicator",
-                style="margin-left:12px;display:none;",
+                cls="settings-hint htmx-indicator settings-inline-indicator",
             ),
-            style="display:flex;align-items:center;margin-top:12px;",
+            cls="settings-inline-status",
         )
 
     def _link_subscription_button() -> FT:
@@ -4197,7 +4198,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             t("btn.link_subscription"), type="button",
             hx_get="/account/panel?intent=claim&panel=account-gate-panel&modal=1",
             hx_target="#account-gate-host", hx_swap="outerHTML",
-            cls="btn btn--sm btn--outline", style="margin-top:8px;",
+            cls="btn btn--sm btn--outline mt-sm",
         )
 
     if relay_status == "inactive" and token_bound and not entitlement_known:
@@ -4279,13 +4280,12 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
         if public_url:
             rows.append(Tr(Td(t("settings.team_url"), cls="detail-label"), Td(
                 A(public_url, href=safe_url(public_url), target="_blank", cls="cell--mono"),
-                P(t("settings.share_this_url_with_your_team_members_to_access_ce"), cls="settings-hint",
-                  style="margin:4px 0 0;"),
+                P(t("settings.share_this_url_with_your_team_members_to_access_ce"), cls="settings-hint settings-free-tier-copy"),
             )))
 
         free_tier_note = Div(
             P(
-                Span(t("cloud.free_tier_badge"), cls="badge badge--inactive", style="margin-right:6px;"),
+                Span(t("cloud.free_tier_badge"), cls="badge badge--inactive settings-free-tier-badge"),
                 t("cloud.free_tier_note"),
                 cls="settings-hint",
             ),
@@ -4294,10 +4294,10 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
                 Li(t("cloud.free_b2")),
                 Li(t("cloud.free_b3")),
                 Li(t("cloud.free_b4")),
-                style="margin:6px 0 0;padding-left:20px;",
+                cls="settings-free-tier-list",
             ),
             _link_subscription_button(),
-            style="margin-top:12px;",
+            cls="settings-section-offset",
         ) if entitlement_known and tier == "free" else ""
 
         return Div(
@@ -4617,11 +4617,9 @@ def _bulk_attach_tab() -> FT:
                 Label(
                     Input(type="checkbox", name="override_hero", value="1"),
                     f" {t('inv.override_hero_images')}",
-                    cls="field-label",
-                    style="display:flex;align-items:center;gap:6px;font-weight:normal;",
+                    cls="field-label settings-backup-option",
                 ),
-                cls="field-group",
-                style="margin-bottom:8px;",
+                cls="field-group mb-sm",
             ),
             Button(t("btn.upload_attach"), cls="btn btn--primary", type="submit"),
             hx_post="/settings/bulk-attach",

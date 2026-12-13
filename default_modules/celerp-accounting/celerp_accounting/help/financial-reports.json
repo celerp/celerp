@@ -6,7 +6,7 @@
   "routes": ["/reports", "/reports/pnl", "/reports/balance-sheet", "/reports/trial-balance", "/reports/general-ledger", "/reports/cash-flow", "/reports/ledger/{account_code}", "/reports/extended-journal", "/reports/statement", "/reports/opening-tie-out"],
   "permission": "view_financial_reports",
   "order": 2,
-  "checked": "7d3e9174678eb36db6568e84f4581a2c0ed5d3e6bf5af53f92e44a7c097f8a50",
+  "checked": "572772a3f91261ba83b00c749c4d89c99e5ede110293ae5ef34e2b96c170c919",
   "steps": [
     {
       "text": "Open {rep} from the sidebar for a list of every report.",

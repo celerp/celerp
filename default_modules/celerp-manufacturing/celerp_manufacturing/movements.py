@@ -637,12 +637,15 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     refuse_draft(p, out_id)
     await require_unit_precision(op.session, op.company_id, [(p, qty)])
 
+    from celerp_inventory.services import allocate_internal_codes, carve_cost, resolve_item_amounts
+
     wip = _wip(state)
     if extra_id is not None:
         amount = _ZERO
     else:
-        amount = (wip if qty >= outstanding - EPS
-                  else round_money(wip * to_decimal(qty) / to_decimal(outstanding), op.currency))
+        # The run's work in progress divides by quantity as a lot's cost does (carve_cost).
+        amount = (wip if qty >= outstanding - EPS else round_money(
+            carve_cost({"quantity": outstanding, "cost_base": wip}, qty, op.currency).part_goods, op.currency))
     wip_code = state.get("wip_account_code")
     if op.books:
         code = await resolve(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
@@ -651,16 +654,17 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     else:
         code = await new_lot_account(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
 
-    from celerp_inventory.services import allocate_internal_codes
-
     lot_id = f"item:{uuid.uuid5(MFG_LOT_NS, f'{op.order_id}:{rk}')}"
+    # Sold by weight, the lot weighs its quantity in its unit, so the weight moves as it is produced.
+    unit_map = build_unit_map(await get_company_units(op.session, op.company_id))
+    amounts = resolve_item_amounts({}, {"sell_by": p.get("sell_by"), "quantity": 0}, unit_map)
     loc = p.get("location_id")
     mark = {_ORDER_MARK: op.order_id}
     await op.emit(lot_id, "item", "item.created", {
         "sku": p.get("sku"), "name": p.get("name"), "sell_by": p.get("sell_by"),
         "category": p.get("category"), "inventory_type": p.get("inventory_type"),
         "allow_splitting": splitting_allowed(p), "default_sell_qty": p.get("default_sell_qty"),
-        "quantity": 0, "location_id": loc,
+        **amounts, "location_id": loc,
         "parent_item_id": out_id, "lot": True,
         # A produced lot is a new physical parcel with its own barcode.
         "barcode": (await allocate_internal_codes(op.session, op.company_id))[0],

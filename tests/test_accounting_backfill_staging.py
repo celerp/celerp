@@ -451,6 +451,36 @@ async def _template_on_a_schedule(s, company_id) -> bool:
     return bool(templates) and all(st.get("anchor_date") == "2026-03-01" for st in templates)
 
 
+async def _carat_item_with_a_stale_weight(s, company_id) -> None:
+    """A carat-sold item as an earlier release stored it, with a weight a sale left behind its
+    quantity (a stale number in the sell unit), and the repair's once-per-database marker cleared, as on a database that never ran it."""
+    from celerp.events.engine import emit_event
+    from celerp.migrations._data_reconcile import get_meta
+    from celerp.models.projections import Projection
+    from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
+
+    item = f"item:{uuid.uuid4().hex}"
+    await emit_event(s, company_id=company_id, entity_id=item, entity_type="item", event_type="item.created",
+                     data={"sku": f"WU-{item[-6:]}", "name": "Ruby", "quantity": 12.0, "sell_by": "carat"},
+                     actor_id=None, location_id=None, source="test", idempotency_key=f"test:item.created:{item}",
+                     metadata_={})
+    row = await s.get(Projection, (company_id, item))
+    row.state = {**row.state, "weight": 2.4, "weight_unit": "carat"}
+    conn = await s.connection()
+    await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY))  # creates the table on a fresh database
+    await s.execute(text("DELETE FROM instance_meta WHERE key = :k"), {"k": WEIGHT_UNIT_REPAIR_KEY})
+
+
+async def _carat_items_store_carats(s, company_id) -> bool:
+    from celerp.models.projections import Projection
+
+    rows = (await s.execute(select(Projection.state).where(
+        Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
+    carats = [st for st in rows if st.get("sell_by") == "carat"]
+    return bool(carats) and all((st.get("weight_unit"), st.get("weight")) == ("carat", st.get("quantity"))
+                                for st in carats)
+
+
 # Each backfill, with what makes a company need it and whether the backfill reached it.
 LIFECYCLE_BACKFILLS = {
     "celerp_accounting.routes:backfill_chart_of_accounts_hook": (_drop_chart, _has_chart),
@@ -467,6 +497,8 @@ LIFECYCLE_BACKFILLS = {
                                                        _shipping_doc_codes_saved),
     "celerp_subscriptions.migration:migrate_schedules_hook": (_template_from_earlier_release,
                                                               _template_on_a_schedule),
+    "celerp_inventory.weight_unit_repair:weight_unit_repair_hook": (_carat_item_with_a_stale_weight,
+                                                                    _carat_items_store_carats),
 }
 # Needs a staged company cannot have: only the migration writes to it, and it never
 # emits doc.shared_import, which nothing but imports from before Received wrote.
@@ -558,3 +590,35 @@ async def test_backfilling_several_companies_takes_their_locks_in_one_order(real
     assert set(ids) <= await _backfill(real_engine)
     found = [v for v in recorder.take_violations() if {v["cls"], v["held"]} & {"row:companies", "row:accounts"}]
     assert found == [], [sys.modules["lock_rank"].violation_key(v) + " at " + v["site"] for v in found]
+
+
+async def test_the_weight_repair_takes_every_company_lock_before_any_item(real_engine):
+    """The startup weight repair corrects every company in one transaction. Correcting one
+    company's items (its item rows locked) and then taking the next company's lock holds a
+    company's rows while it waits on another company; every company's lock is taken first,
+    in rank order, so the lock checker sees no such order."""
+    import sys
+
+    from celerp.models.company import Company
+    from celerp_inventory.weight_unit_repair import weight_unit_repair_hook
+
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    async with maker(real_engine)() as s:
+        await _owner(s)
+        for n, company_id in enumerate(ids):
+            s.add(Company(id=company_id, name=f"Gems {n}", slug=f"gems-{n}-{uuid.uuid4().hex[:6]}",
+                          settings={}, is_active=True))
+        await s.commit()
+        for company_id in ids:
+            await _carat_item_with_a_stale_weight(s, company_id)
+        await s.commit()
+    recorder = sys.modules["lock_rank"].RECORDER
+    recorder.take_violations()
+    async with maker(real_engine)() as s:
+        await weight_unit_repair_hook(session=s)
+        await s.commit()
+    found = [v for v in recorder.take_violations() if {v["cls"], v["held"]} & {"row:companies", "row:projections"}]
+    assert found == [], [sys.modules["lock_rank"].violation_key(v) + " at " + v["site"] for v in found]
+    async with maker(real_engine)() as s:
+        for company_id in ids:
+            assert await _carat_items_store_carats(s, company_id)

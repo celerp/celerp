@@ -379,7 +379,7 @@ async def _transform_kept_cost(client, session, h, cid, small, big):
     await _carried(session, cid, small, big)
     return await client.post(f"/items/{r.json()['id']}/transform", headers=h,
                              json={"child_sku": f"CUT-{uuid.uuid4().hex[:6]}", "child_category": "Cut",
-                                   "child_sell_by": "carat", "child_quantity": 8.0, "child_weight": 1.0})
+                                   "child_sell_by": "carat", "child_quantity": 8.0, "child_weight": 8.0})
 
 
 async def _split_weighed(client, session, h, cid, small, big):

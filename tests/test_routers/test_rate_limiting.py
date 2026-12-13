@@ -364,8 +364,7 @@ _ROUTES = {
     "/auth/login": lambda e, p: {"json": {"email": e, "password": p}},
     "/auth/login-force": lambda e, p: {"json": {"email": e, "password": p}},
     "/auth/start-company": lambda e, p: {"json": {"email": e, "password": p, "company_name": "Next Co"}},
-    "/company-backups/start-company/read": lambda e, p: {
-        "files": {"file": ("x.celerp-company", b"x")}, "data": {"email": e, "password": p}},
+    "/company-backups/start-company/sign-in": lambda e, p: {"json": {"email": e, "password": p}},
     "/company-backups/start-company/restore": lambda e, p: {
         "json": {"email": e, "password": p, "upload_token": "t", "plan_fingerprint": "f"}},
     "/migrations/start-company/scan": lambda e, p: {"auth": (e, p), "content": b""},

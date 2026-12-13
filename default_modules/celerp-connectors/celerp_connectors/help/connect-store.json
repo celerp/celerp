@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "8e819146af455508352e281a1535915e167b6e4ee396d2a200a14b6b61346cce",
+  "checked": "55cad0beb49c2bc18d9b5b5a083fe92de1c13302bc091d895f7db5669f94107a",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",
@@ -21,8 +21,8 @@
       "capture": {"route": "/settings/cloud", "selector": "main .cloud-feature-card:has-text('Accounting Sync')", "actions": [], "evidence": ["{accounting}"]}
     },
     {
-      "text": "Once Celerp Connect is active, this page gains a Website tab and an Accounting tab, where you connect a store or books app and choose how often it syncs, and an Online Payments tab, where you connect Stripe so customers can pay your invoices online.",
-      "labels": {},
+      "text": "Once Celerp Connect is active, use {website} or {accounting} to connect a store or books app. For an accounting connection, you can also choose how often it syncs. Use {payments} to connect Stripe so customers can pay your invoices online.",
+      "labels": {"website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments"},
       "image": "img/connect-store-3.webp",
       "capture": {"route": "/settings/cloud?tab=website", "selector": "main", "actions": [], "evidence": ["main .settings-tabs a.tab--active[href='/settings/cloud?tab=website']", "main .settings-tabs a[href='/settings/cloud?tab=accounting']", "main .settings-tabs a[href='/settings/payments']"]}
     },

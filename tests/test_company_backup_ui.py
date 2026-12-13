@@ -173,6 +173,14 @@ async def _follow(ui: httpx.AsyncClient, r: httpx.Response, hops: int = 5) -> ht
     return r
 
 
+async def _enter_setup_code(ui, base: str, code: str) -> None:
+    """The first-run step that asks for the setup code before the upload page opens."""
+    r = await ui.get(base)
+    assert r.status_code == 200 and 'name="setup_code"' in r.text and 'type="file"' not in r.text, r.text
+    r = await ui.post("/setup/setup-code", data={"setup_code": code, "next": base})
+    assert r.status_code == 303 and r.headers["location"] == base, r.text
+
+
 async def _upload_and_preview(ui, base: str, data: bytes, **form) -> httpx.Response:
     r = await ui.post(f"{base}/read", files={"file": ("alpha.celerp-company", data, "application/octet-stream")},
                       data=form or None)
@@ -297,21 +305,23 @@ async def test_bootstrap_restore_ui_journey(ui, real_engine, real_client, code_c
     assert r.status_code == 200, r.text
     base = "/setup/restore-backup"
     assert _link(_page(r), base, "Open a company copy")
+    await _enter_setup_code(ui, base, code_config)
     r = await ui.get(base)
     assert r.status_code == 200, r.text
-    assert 'name="setup_code"' in r.text and 'type="file"' in r.text
+    assert 'name="setup_code"' not in r.text and 'type="file"' in r.text
 
-    r = await _upload_and_preview(ui, base, data, setup_code=code_config)
+    r = await _upload_and_preview(ui, base, data)
     preview = _page(r)
     assert "Alpha Trading" in preview and NOTHING_WRITTEN in preview
     assert any(d in preview for d in _dates(created_at))
     assert re.search(rf"\b{records}\b", preview)
-    for field in ("name", "email", "password", "setup_code"):
+    for field in ("name", "email", "password"):
         assert f'name="{field}"' in preview, field
+    assert 'name="setup_code"' not in preview  # given once, at the first step
     assert await count(real_engine, "companies") == 0 and await count(real_engine, "users") == 0
 
     account = {"name": "Owner", "email": "owner@example.com", "password": "ownerpw123",
-               "confirm_password": "ownerpw123", "setup_code": code_config}
+               "confirm_password": "ownerpw123"}
     r = await ui.post(f"{base}/restore", data={**_hidden(preview), **account})
     assert r.status_code == 303, r.text
     assert await count(real_engine, "companies") == 1
@@ -802,7 +812,8 @@ async def test_first_run_module_step_keeps_turn_on_modules(routed_ui, real_engin
         await conn.execute(text("TRUNCATE users, companies RESTART IDENTITY CASCADE"))
     base = "/setup/restore-backup"
     router.overrides[("POST", "/company-backups/bootstrap/read")] = _needing(router)
-    page = _page(await _upload_and_preview(ui, base, data, setup_code=code_config))
+    await _enter_setup_code(ui, base, code_config)
+    page = _page(await _upload_and_preview(ui, base, data))
     assert "Turn on modules" in page and "Enable and open" not in page
     assert f'action="{base}/decline"' in page
 
@@ -1395,11 +1406,14 @@ async def test_a_non_owner_is_refused_under_the_page_heading_and_told_whom_to_as
         ui, real_engine, monkeypatch, path, heading):
     """Send, the copies list and saved copies refuse a non-owner under their own heading, not the
     open-a-copy one, and name the owner to ask."""
-    import ui.routes.migrations as migrations
     import ui.api_client as api
     _, _, tok = await _setup(real_engine)
     ui.cookies.set("celerp_token", tok)
-    monkeypatch.setattr(migrations, "get_role", lambda request: "admin")
+    company = api.get_company
+
+    async def as_admin(token):  # the API's answer for an admin of this company
+        return {**await company(token), "current_role": "admin"}
+    monkeypatch.setattr(api, "get_company", as_admin)
 
     async def users(token):
         return {"items": [{"name": "Pat Owner", "email": "pat@example.com", "role": "owner", "is_active": True}]}

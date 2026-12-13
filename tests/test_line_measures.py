@@ -48,14 +48,14 @@ def test_fallback_to_parcel_when_line_lacks_measures():
     # Legacy line with no pieces/weight; the parcel (item_meta) supplies them.
     line = {"unit": "liter", "quantity": 2}
     meta = {"qty_is_pieces": False, "qty_is_weight": False, "pieces": 5,
-            "weight": 10.0, "weight_unit": "gram", "quantity": 2}
+            "weight": 10.0, "weight_unit": "gram", "quantity": 2, "sell_by": "liter"}
     assert measure_sublines(line, item_meta=meta) == ["- 5 pcs.", "- 10 gram"]
 
 
 def test_fallback_uses_quantity_for_the_sell_by_measure():
     # Piece-sold legacy line: parcel pieces come from its quantity, then skipped.
     meta = {"qty_is_pieces": True, "qty_is_weight": False, "quantity": 7,
-            "pieces": None, "weight": 3.0, "weight_unit": "carat"}
+            "pieces": None, "weight": 3.0, "weight_unit": "carat", "sell_by": "piece"}
     line = {"unit": "piece", "quantity": 7}
     # pieces skipped (qty is pieces), weight shown from parcel.
     assert measure_sublines(line, item_meta=meta) == ["- 3 carat"]
@@ -65,19 +65,19 @@ def test_a_part_of_a_lot_does_not_show_the_whole_lot_measure():
     # A line for 2 of a 5-stone, 15 ct lot: the lot's weight is not the line's, and what
     # the part weighs is unknown, so it shows nothing rather than 15 ct.
     meta = {"qty_is_pieces": True, "qty_is_weight": False, "quantity": 5,
-            "pieces": 5, "weight": 15.0, "weight_unit": "carat"}
+            "pieces": 5, "weight": 15.0, "weight_unit": "carat", "sell_by": "piece"}
     line = {"unit": "piece", "quantity": 2}
     pieces, weight, _wu, _qip, _qiw = resolve_line_measures(line, item_meta=meta)
     assert pieces == 2 and weight is None
     assert measure_sublines(line, item_meta=meta) == []
     other = {"qty_is_pieces": False, "qty_is_weight": False, "quantity": 5,
-             "pieces": 5, "weight": 10.0, "weight_unit": "gram"}
+             "pieces": 5, "weight": 10.0, "weight_unit": "gram", "sell_by": "liter"}
     assert resolve_line_measures({"unit": "liter", "quantity": 2}, item_meta=other)[:2] == (None, None)
 
 
 def test_a_line_for_the_whole_lot_shows_the_lot_measure():
     meta = {"qty_is_pieces": True, "qty_is_weight": False, "quantity": 5,
-            "pieces": 5, "weight": 15.0, "weight_unit": "carat"}
+            "pieces": 5, "weight": 15.0, "weight_unit": "carat", "sell_by": "piece"}
     assert measure_sublines({"unit": "piece", "quantity": 5.0}, item_meta=meta) == ["- 15 carat"]
 
 
@@ -171,3 +171,134 @@ def test_splitting_allowed_default_unset_true():
 
     none_item = {"sell_by": "piece", "quantity": 10, "allow_splitting": None}
     assert item_measure_meta(none_item, UM)["allow_splitting"] is True
+
+# A line is classified by its own unit; the lot's unit is only the fallback for a line that
+# names none, and a lot's measures are the line's only when it takes the whole lot counted in
+# the lot's unit (an equal number in another unit is not the whole lot).
+CARAT_LOT = item_measure_meta({"sell_by": "carat", "quantity": 3, "pieces": 4, "weight": 3,
+                               "weight_unit": "carat"}, UM)
+
+
+def test_a_purchase_unit_line_is_not_read_as_the_lots_weight():
+    # Bought as 3 boxes of a carat lot of 3 carat: neither a weight nor the whole lot.
+    line = {"unit": "box", "quantity": 3}
+    assert resolve_line_measures(line, unit_map=UM, item_meta=CARAT_LOT) == (None, None, "", False, False)
+    assert measure_sublines(line, unit_map=UM, item_meta=CARAT_LOT) == []
+
+
+def test_an_alternative_selling_unit_classifies_the_line():
+    # 3 piece of a carat lot: the quantity is pieces, no weight is known for them.
+    assert resolve_line_measures({"unit": "piece", "quantity": 3}, unit_map=UM, item_meta=CARAT_LOT) == (
+        3, None, "", True, False)
+    # 3 gram of a 3 carat lot weighs 3 gram, and is not the lot's 4 stones.
+    assert resolve_line_measures({"unit": "gram", "quantity": 3}, unit_map=UM, item_meta=CARAT_LOT) == (
+        None, 3, "gram", False, True)
+    # Without a unit map a line in another unit is not classified by the lot's flags.
+    assert resolve_line_measures({"unit": "piece", "quantity": 3}, item_meta=CARAT_LOT)[3:] == (False, False)
+
+
+def test_a_line_in_the_lots_unit_or_none_reads_the_lot():
+    assert resolve_line_measures({"unit": "carat", "quantity": 3}, unit_map=UM, item_meta=CARAT_LOT) == (
+        4, 3, "carat", False, True)
+    assert resolve_line_measures({"quantity": 3}, unit_map=UM, item_meta=CARAT_LOT) == (4, 3, "carat", False, True)
+    # A partial parcel in the lot's unit takes none of the lot's pieces.
+    assert resolve_line_measures({"unit": "carat", "quantity": 1}, unit_map=UM, item_meta=CARAT_LOT)[:3] == (
+        None, 1, "carat")
+
+
+def test_an_issued_snapshot_is_read_by_the_line_unit():
+    from celerp.services.shipping import item_at_issue
+    snap = item_measure_meta(item_at_issue({"sell_by": "carat", "quantity": 5, "weight": 5, "weight_unit": "carat",
+                                            "attributes": {"pieces": 5}}), UM)
+    assert resolve_line_measures({"unit": "piece", "quantity": 5}, unit_map=UM, item_meta=snap) == (
+        5, None, "", True, False)
+
+
+def test_shipping_gross_weight_needs_the_line_in_the_item_unit():
+    from celerp.services.shipping import line_gross_weight
+    item = {"sell_by": "piece", "gross_weight": 1.5, "gross_weight_unit": "kg"}
+    assert line_gross_weight({"unit": "piece", "quantity": 3}, item, qty_is_weight=False) == (4.5, "kg")
+    assert line_gross_weight({"quantity": 3}, item, qty_is_weight=False) == (4.5, "kg")
+    # 3 boxes are not 3 pieces: the per-piece packaging is not multiplied by them.
+    assert line_gross_weight({"unit": "box", "quantity": 3}, item, qty_is_weight=False) == (None, "")
+
+
+# A weight-sold item that records its weight in another weight unit (2 gram on an item sold
+# by the carat): the document shows that measurement beside the quantity, as recorded.
+_OTHER_UNIT_ITEM = {"sell_by": "carat", "quantity": 1.5, "weight": 2, "weight_unit": "gram", "pieces": 1}
+
+
+def test_a_weight_recorded_in_another_unit_is_shown_on_a_whole_lot_line():
+    meta = item_measure_meta(_OTHER_UNIT_ITEM, UM)
+    assert meta["recorded_weight"] == (2, "gram")
+    assert (meta["weight"], meta["weight_unit"]) == (1.5, "carat")
+    line = {"unit": "carat", "quantity": 1.5}
+    assert measure_sublines(line, unit_map=UM, item_meta=meta) == ["- 1 pcs.", "- 2 gram"]
+    # The printout backfills the line from resolve_line_measures, then renders it without meta.
+    printed = dict(line)
+    printed["pieces"], printed["weight"], printed["weight_unit"], _, _ = resolve_line_measures(
+        line, unit_map=UM, item_meta=meta)
+    assert measure_sublines(printed, unit_map=UM) == ["- 1 pcs.", "- 2 gram"]
+
+
+def test_a_weight_recorded_in_another_unit_is_not_the_measure_of_part_of_a_lot():
+    meta = item_measure_meta(_OTHER_UNIT_ITEM, UM)
+    assert measure_sublines({"unit": "carat", "quantity": 1.0}, unit_map=UM, item_meta=meta) == []
+
+
+def test_an_item_weighed_in_its_sell_unit_records_no_other_weight():
+    meta = item_measure_meta({"sell_by": "carat", "quantity": 1.5, "weight": 1.5, "weight_unit": "carat"}, UM)
+    assert meta["recorded_weight"] is None
+    assert measure_sublines({"unit": "carat", "quantity": 1.5}, unit_map=UM, item_meta=meta) == []
+
+
+def test_a_line_recording_its_weight_in_another_unit_shows_it():
+    line = {"unit": "carat", "quantity": 1.5, "weight": 0.3, "weight_unit": "gram"}
+    assert measure_sublines(line, unit_map=UM) == ["- 0.3 gram"]
+
+
+def test_the_document_shows_the_other_unit_weight_and_the_draft_input_mirrors_the_quantity():
+    import re
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    eid = "item:other-unit"
+    meta = {eid: item_measure_meta(_OTHER_UNIT_ITEM, UM)}
+    line = {"item_id": eid, "entity_id": eid, "sku": "OU-1", "name": "Stone", "quantity": 1.5,
+            "unit": "carat", "sell_by": "carat", "unit_price": 10.0}
+
+    def page(status):
+        doc = {"id": "doc:ou", "entity_id": "doc:ou", "doc_type": "invoice", "status": status,
+               "line_items": [dict(line)]}
+        return to_xml(_doc_detail(doc, item_meta_map=meta))
+
+    assert "- 2 gram" in page("final")
+    draft = page("draft")
+    weight_inputs = re.findall(r'<input[^>]*data-name="weight"[^>]*>', draft)
+    assert any('value="1.5"' in tag for tag in weight_inputs), weight_inputs
+    assert not any('value="2"' in tag for tag in weight_inputs), weight_inputs
+
+
+
+import pytest
+
+
+@pytest.mark.parametrize("item, measure", [
+    ({"sell_by": "carat", "quantity": 1.5}, "weight"),
+    ({"sell_by": "piece", "quantity": 3}, "pieces"),
+    ({"sell_by": "liter", "quantity": 2}, ""),
+])
+def test_a_draft_line_quantity_names_the_measure_it_is(item, measure):
+    """The draft row's quantity says which measure it is, so editing it moves that measure too."""
+    import re
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    eid = "item:qm"
+    doc = {"id": "doc:qm", "entity_id": "doc:qm", "doc_type": "invoice", "status": "draft",
+           "line_items": [{"item_id": eid, "entity_id": eid, "sku": "QM-1", "name": "Q", "unit_price": 1.0,
+                           "quantity": item["quantity"], "unit": item["sell_by"], "sell_by": item["sell_by"]}]}
+    html = to_xml(_doc_detail(doc, item_meta_map={eid: item_measure_meta(item, UM)}))
+    qty_inputs = re.findall(r'<input[^>]*data-name="quantity"[^>]*>', html)
+    assert any(f'data-qty-measure="{measure}"' in tag and f'value="{item["quantity"]}' in tag
+               for tag in qty_inputs), qty_inputs

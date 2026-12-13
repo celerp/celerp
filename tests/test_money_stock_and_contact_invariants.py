@@ -578,6 +578,7 @@ async def test_true_ups_on_two_lines_move_what_each_lot_is_booked_at(client, ses
     amounts = [sum(float(e["debit"]) - float(e["credit"]) for e in p.state["entries"] if e["account"] == "5100")
                for p in rows if p.state.get("status") == "posted"]
     assert amounts == [2.0]
+    assert await _account_net(session, auth["company_id"], "5100") == 6.0
     session.expire_all()
     assert [f for f in await stock_off_books(session, auth["company_id"]) if f["kind"] == "stock_gap"] == []
 

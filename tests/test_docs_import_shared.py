@@ -69,6 +69,7 @@ async def _fake_base_shell(*content, title="", **kwargs):
 @pytest.fixture
 def ui_routes(monkeypatch):
     monkeypatch.setattr(di, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(di, "_token", lambda request: "tok")
     return _routes()
 
