@@ -456,3 +456,46 @@ async def test_an_undo_after_upgrade_takes_back_a_receipt_a_release_recorded(cli
     assert u.status_code == 200, u.text
     assert await _ledger(session, auth, codes) == before
     await _settled(client, session, auth)
+
+
+async def _undone_as_released(session, auth, cn: str, part: Decimal) -> None:
+    """Give credit note ``cn``'s undo the shape a release recorded on the corpus: it took back
+    only ``part`` of every line its receipt booked, so the rest of that receipt's reversal
+    stands on the books though its lot is gone."""
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    row = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"],
+        Projection.entity_id.startswith(f"je:auto:{cn}:return:undo:")))).scalars().one()
+    scale = lambda v: float((Decimal(str(v or 0)) * part).quantize(Decimal("0.01")))  # noqa: E731
+    row.state = {**row.state, "entries": [{**e, "debit": scale(e.get("debit")), "credit": scale(e.get("credit"))}
+                                          for e in row.state["entries"]]}
+    await session.commit()
+
+
+async def test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
+        client, session, auth):
+    """Two units sold at 10.00 each; one comes back (10.00), the other comes back and a release
+    undid that receipt taking back only 5.00 of it, so 15.00 of the sale's 20.00 stands reversed.
+    The unit that comes back now takes back the 5.00 the sale still books, never 10.00: cost of
+    sales is where it was before the sale, never below it, and the lot is valued at what came
+    off cost of sales."""
+    sku = f"RRU-{uuid.uuid4().hex[:4]}"
+    cogs = await _net(session, auth, "cogs")
+    lot, inv = await _sold(client, auth, sku, 2, 20.0)
+    assert await _net(session, auth, "cogs") == cogs + 20
+    first = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, first, sku, 1)).json()["total_cogs_reversed"] == "10.00"
+    undone = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, undone, sku, 1)).status_code == 200
+    u = await client.delete(f"/docs/{undone}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await _undone_as_released(session, auth, undone, Decimal("0.5"))
+    assert await _net(session, auth, "cogs") == cogs + 5
+    last = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    r = await _return(client, auth, last, sku, 1)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "5.00", r.text
+    assert await _net(session, auth, "cogs") == cogs
+    assert Decimal(str((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"])) == 5
