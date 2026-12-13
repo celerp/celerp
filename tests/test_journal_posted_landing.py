@@ -67,3 +67,25 @@ async def test_an_entry_posted_from_the_journal_keeps_its_range_widened_to_the_d
         "2026-03-10", "Carried range entry", date_from="2026-04-01", date_to="2026-06-30"))
     assert (query["from"], query["to"]) == ("2026-03-10", "2026-06-30"), query
     assert "Carried range entry" in _posted_row(body)
+
+
+async def test_a_failed_company_read_posts_nothing_and_keeps_the_form(owner_ui, monkeypatch):
+    """Opened directly, the landing needs the company's This FY window. It is read before the
+    entry posts, so a failed read refuses the post on the form with what was typed kept: never
+    an error page for an entry that did post."""
+    from ui import api_client
+    from ui.api_client import APIError
+    from ui.i18n import t
+
+    async def unreadable(token):
+        raise APIError(503, "company store unavailable")
+
+    monkeypatch.setattr(api_client, "get_company", unreadable)
+    ts = (date.today() - timedelta(days=400)).isoformat()
+    r = await owner_ui.post("/accounting/journal/new", data=_form(ts, "Unconfirmed adjustment"))
+    assert r.status_code == 200, r.text
+    assert t("error.company_settings_unavailable") in r.text.replace("&#x27;", "'")
+    assert 'value="Unconfirmed adjustment"' in r.text
+    monkeypatch.undo()
+    journal = (await owner_ui.api.get("/accounting/journal")).json()
+    assert not [e for e in journal["entries"] if e.get("memo") == "Unconfirmed adjustment"]

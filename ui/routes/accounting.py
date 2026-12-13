@@ -51,7 +51,8 @@ from ui.routes.documents import _action_error
 from ui.routes.financial_reports import MOVED_TABS, REPORTS, ledger_path, report_nav
 from ui.routes.recognition import PAGE as RECOGNITION_PAGE
 from ui.routes.reports import (
-    _company_today, _date_filter_bar, _get_company, _page_or_fragment, _parse_dates, _resolve_preset,
+    CompanySettingsUnavailable, _company_today, _date_filter_bar, _get_company, _page_or_fragment, _parse_dates,
+    _resolve_preset,
 )
 from celerp.services.money import CURRENCY_DP, DEFAULT_DP, currency_dp
 from ui.components.encode import html_response, js_value, safe_url
@@ -354,6 +355,19 @@ def setup_routes(app):
                     error = t("acct.err_rate_positive")
                     break
 
+        # Opened directly, the form carries no range and the journal falls back to This FY. That
+        # window is read before the entry posts, so a failed read refuses the post here, with the
+        # form kept, and never follows an entry that did post with an error page.
+        fy_window: tuple[str, str] | None = None
+        if error is None and ts and not (d_from or d_to):
+            try:
+                fy_window = _resolve_preset("this_fy", await _get_company(token))
+            except CompanySettingsUnavailable:
+                error = t("error.company_settings_unavailable")
+            except APIError as e:  # only a 401 comes through: the session has ended
+                api.raise_if_signed_out(e)
+                error = api.error_message(e)
+
         if error is None:
             try:
                 created = await api.create_journal_entry(token, {
@@ -364,10 +378,9 @@ def setup_routes(app):
                 })
                 # Land on the journal with the entry guaranteed visible: keep the
                 # filter the user came from, widened to include the posted date.
-                if ts and not (d_from or d_to):
-                    # Opened directly, the form carries no range and the journal falls back to
-                    # This FY: kept when it holds the entry, else a range from the entry's date.
-                    fy_from, fy_to = _resolve_preset("this_fy", await _get_company(token))
+                if fy_window:
+                    # This FY is kept when it holds the entry, else a range from the entry's date.
+                    fy_from, fy_to = fy_window
                     if not fy_from <= ts <= fy_to:
                         d_from, d_to = ts, max(ts, fy_to)
                 elif ts:
