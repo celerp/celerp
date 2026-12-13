@@ -195,6 +195,27 @@ async def test_a_dispute_on_a_payment_stripe_detached_is_recorded_once_wherever_
     assert await _nets(co) == {"1120": 300.0, "4100": -900.0, "6945": 600.0}
 
 
+async def test_a_kept_dispute_given_back_with_part_of_the_payment_leaves_the_part_still_unmatched(stripe_company):
+    """pi_split (1,000.00) pays 600.00 on in_a and the rest stays unmatched; the dispute is recorded
+    on in_a's share, then Stripe detaches the payment, so the unmatched payment keeps the dispute.
+    Stripe then gives 600.00 back to in_a: the dispute goes on in_a once, and the 400.00 still
+    unmatched no longer shows it."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    on_a = [("in_a", 60000)]
+    assert await receive_payment(_split(co, shares=on_a)) is True
+    assert await receive_dispute(_dispute(co, "funds_withdrawn", shares=on_a)) is True
+    assert await receive_payment(_split(co, shares=[])) is True
+    kept = {p["reference"]: sorted(p["disputes"]) for p in (await _unmatched(co))["items"]}
+    assert kept == {"pi_split:balance": ["dp_split"]}
+    assert await receive_payment(_split(co, shares=on_a)) is True
+    kept = {p["reference"]: sorted(p["disputes"]) for p in (await _unmatched(co))["items"]}
+    assert kept == {"pi_split:balance": []}
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    assert {k: _dispute_of(d)["steps"] for k, d in docs.items() if _dispute_of(d)} == {"in_a": ["funds_withdrawn"]}
+
+
 @pytest.mark.parametrize("outcome", ["won", "lost"])
 async def test_a_dispute_step_after_the_move_goes_on_where_the_dispute_went(stripe_company, outcome):
     """Funds withdrawn while in_a holds its share, then Stripe moves in_a's share to in_b, then the

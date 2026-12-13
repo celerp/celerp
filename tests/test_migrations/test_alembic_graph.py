@@ -226,6 +226,11 @@ def _a_kept_payment_naming_no_invoice(conn) -> None:
                       "VALUES ('pi_kept', 1000, 'USD', '')"))
 
 
+def _a_kept_payment_holding_a_dispute(conn) -> None:
+    conn.execute(text("INSERT INTO unmatched_payments (reference, amount_minor, currency, former_company, disputes) "
+                      "VALUES ('pi_kept', 1000, 'USD', 'c', CAST(:d AS json))"), {"d": '{"dp_1": {"steps": []}}'})
+
+
 def _a_user_in_no_company(conn) -> None:
     conn.execute(text("INSERT INTO users (id, email, name, is_active, created_at) "
                       "VALUES (:u, 'nobody@example.test', 'Nobody', true, now())"), {"u": str(uuid.uuid4())})
@@ -240,6 +245,8 @@ def _a_ledger_key_two_companies_hold(conn) -> None:
 
 @pytest.mark.parametrize(("revision", "arrives", "refusal"), [
     ("d5e2f8a3b0c4", _a_kept_payment_naming_no_invoice, "kept payments that name no invoice: payment pi_kept"),
+    ("h1d3e5f7a9b2", _a_kept_payment_holding_a_dispute,
+     "unmatched payments holding a card dispute: payment pi_kept"),
     ("s4t5u6v7w8x9", _a_user_in_no_company, "users who belong to no company: user "),
     ("y8z9a0b1c2d3", _a_ledger_key_two_companies_hold, "ledger keys held by more than one company: restored-key"),
 ])

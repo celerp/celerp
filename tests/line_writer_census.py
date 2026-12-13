@@ -155,6 +155,8 @@ ROWS: dict[str, tuple[str, str]] = {
         "NON-LINE", "records the statement sent on the donor contact"),
     f"{_CORE}/collection.py::record_binding": ("NON-LINE", "records the payer's card on file on the contact"),
     f"{_CORE}/collection.py::set_attempt": ("NO-LINE-CHANGE", "records the invoice's automatic collection state"),
+    f"{_CORE}/payments.py::_move_dispute": (
+        "NO-LINE-CHANGE", "moves a card dispute between payment entries (DocPaymentDisputeMoved has no line keys)"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
