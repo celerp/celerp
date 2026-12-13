@@ -38085,5 +38085,8 @@
     "tests/test_l10n_tax_returns.py::test_return_follows_cash_basis_input_tax_of_goods_sent_back_after_payment_and_the_return_undone[last-quarter]": 1.5380097944289446,
     "tests/test_l10n_tax_returns.py::test_return_follows_cash_basis_input_tax_of_goods_sent_back_after_payment_and_the_return_undone[this-quarter]": 1.5038659214042127,
     "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due[revert-to-draft]": 1.5468857223168015,
-    "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due[void]": 1.509627533145249
+    "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due[void]": 1.509627533145249,
+    "tests/test_l10n_tax_returns.py::test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_in_this_quarter[purchase]": 2.283848636317998,
+    "tests/test_l10n_tax_returns.py::test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_in_this_quarter[sales]": 1.9666841183789074,
+    "tests/test_tax_cash_basis.py::test_what_an_issue_put_pending_is_read_from_its_latest_life": 0.00506714778020978
 }
