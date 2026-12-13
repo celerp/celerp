@@ -38115,5 +38115,6 @@
     "tests/test_l10n_tax_returns.py::test_a_zero_rated_cash_basis_line_lists_its_base_on_its_tax_day[purchase]": 0.44387611793354154,
     "tests/test_l10n_tax_returns.py::test_a_zero_rated_cash_basis_line_lists_its_base_on_its_tax_day[sales]": 0.4121858119033277,
     "tests/test_l10n_tax_returns.py::test_goods_of_an_accrual_line_sent_back_later_are_listed_on_that_line_beside_a_cash_basis_line[rated]": 0.6839899062179029,
-    "tests/test_l10n_tax_returns.py::test_goods_of_an_accrual_line_sent_back_later_are_listed_on_that_line_beside_a_cash_basis_line[zero]": 0.6872435039840639
+    "tests/test_l10n_tax_returns.py::test_goods_of_an_accrual_line_sent_back_later_are_listed_on_that_line_beside_a_cash_basis_line[zero]": 0.6872435039840639,
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved": 1.3891036710701883
 }
