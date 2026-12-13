@@ -6,11 +6,11 @@
   "routes": ["/history"],
   "permission": "view_dashboards",
   "order": 2,
-  "checked": "cf1ab96b2cd552f1f689ecb7cb21192b97ec0aaa46d0391d79256a92331db374",
+  "checked": "0b9b8062db917f116cdf1f9081ca85a4afd914d478191f40d21f791ee833f9f0",
   "steps": [
     {
-      "text": "{title} lists every change made in the company, newest first. Type in {search} to find the events about a record, a person or a word.",
-      "labels": {"title": "dashboard.activity_history", "search": "dashboard.search_events"},
+      "text": "{title} lists every change made in the company, newest first. Enter a record, person or word in {search}. To narrow the dates, fill in {start} or {end}, then choose {submit} to search.",
+      "labels": {"title": "dashboard.activity_history", "search": "dashboard.search_events", "start": "filter.from", "end": "filter.to", "submit": "label.search"},
       "image": "img/history-1.webp",
       "capture": {"route": "/history", "selector": "main", "actions": [], "evidence": ["{title}", "{search}"]}
     },

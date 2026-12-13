@@ -17,7 +17,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
@@ -83,7 +83,7 @@ from celerp.services.document_lines import (
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
-from celerp.services.attachments import attach_file, storing
+from celerp.services.attachments import attach_file, form_fields, storing, upload_body, uploaded_form
 from celerp.services.csv_export import csv_stream, resolve_export_cols
 from celerp.services.currencies import CURRENCY_CODES
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
@@ -93,8 +93,8 @@ from celerp_docs.sequences import (
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
-from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import Booked, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float, CURRENCY
+from celerp.services.units import NET_WEIGHT_WRITES, WEIGHT_FIELDS, build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
+from celerp.services.money import Booked, CURRENCY, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -242,8 +242,9 @@ def _canonical_contact_payload(data):
 
 # The dates the index windows and sorts a record by and the overdue rules read, all compared as
 # text, so each must be a calendar day: YYYY-MM-DD, or an ISO timestamp whose first ten characters
-# are its day. Every request model that can write a state field checks them here.
-_DOC_DATE_FIELDS = ("issue_date", "due_date")
+# are its day. Every request model that can write a state field checks them here. A subscription
+# template's start and end dates and the next bill date it was once given are dates just the same.
+_DOC_DATE_FIELDS = ("issue_date", "due_date", "start_date", "end_date", "next_bill_date")
 
 
 def _require_iso_dates(values, new=lambda v: v):
@@ -2001,8 +2002,16 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
             doc["return_excess"] = [{"sku": x.sku, "units": plain_number(x.units), "value": money_text(x.value, currency)}
                                     for x in excess]
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
-    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
-                                                await read_company_units(session, company_id))).reasons
+    units = await read_company_units(session, company_id)
+    doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state, units)).reasons
+    unit_map = build_unit_map(units)
+    if doc.get("doc_type") in _BILL_POSTED and doc.get("received_items"):
+        try:
+            await _check_receipt_undo(session, company_id, entity_id, row.state,
+                                      await _receipt_owned(session, company_id, entity_id), lock=False)
+            doc["undo_receipt_refused"] = False
+        except HTTPException:
+            doc["undo_receipt_refused"] = True
     returnable = doc.get("status") in SUPPLIER_RETURN_STATUSES.get(doc.get("doc_type"), ())
     if doc.get("doc_type") in ("bill", "consignment_in", "purchase_order") and (
             returnable or doc.get("returned_items")):
@@ -2025,7 +2034,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                 line = {**lines[i]}
                 if returnable:
                     line["returnable_quantity"] = sum(q for _, q in lots)
-                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only)
+                    line["return_lots"] = [_return_lot(lot, q, traced.states.get(lot) or {}, traced.whole_only, unit_map)
                                            for lot, q in lots if q > 1e-9]
                     if held.get(i):
                         line["return_held"] = held[i]
@@ -2967,7 +2976,8 @@ async def _shared_lots(session, company_id, entity_id: str, state: dict) -> list
     return out
 
 
-# Documents whose finalize posts the bill entry, each line to its own account when it names one.
+# Documents whose finalize posts the bill entry, each line to its own account when it names one;
+# their receipts are the ones that undo.
 _BILL_POSTED = frozenset({"purchase_order", "bill"})
 
 
@@ -6033,6 +6043,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
         goods_basis,
         goods_cost_known,
         resolve_catalog_anchor_for_item,
+        new_item_amounts,
         topped_up_cost,
     )
 
@@ -6207,6 +6218,9 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 _v = _doc_val or _payload_val
                 if _v:
                     item_data[_f] = _v
+            # With no item to name the unit, an unconverted parcel is counted in its line's unit.
+            if not item_data.get("sell_by") and conversion == 1 and (_line_unit := doc_line.get("sell_by") or doc_line.get("unit")):
+                item_data["sell_by"] = _line_unit
             # Attributes from the bill line or the request are caller-authored, so a price
             # among them (other than one carried over unchanged from the item) takes the
             # same set_inventory_prices gate as every inventory writer.
@@ -6226,6 +6240,8 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 item_data["weight"] = measures["weight"]
             if "pieces" in measures:
                 item_data["attributes"] = {**(item_data.get("attributes") or {}), "pieces": measures["pieces"]}
+            # Sold by weight, the parcel weighs its quantity, in the unit it is sold by.
+            item_data.update(new_item_amounts(item_data, unit_map))
             # Fresh sequential barcode per physical lot (unique + scannable), taken
             # from the batch allocated under the code-namespace lock above.
             item_data["barcode"] = _recv_barcodes[_recv_barcode_idx]
@@ -7102,7 +7118,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     (``historical_lots``)."""
     from celerp.services import auto_je
     from celerp_docs.historical_lots import link_historical_lots
-    from celerp_inventory.services import allocate_internal_codes, goods_cost_known, lot_fields
+    from celerp_inventory.services import allocate_internal_codes, goods_cost_known, lot_fields, resolve_item_amounts
 
     row, replay = await _historical_doc(session, company_id, entity_id, doc_type="invoice",
                                         event_types=("doc.fulfilled", "doc.partially_fulfilled"),
@@ -7112,6 +7128,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     state = row.state
     new_lines = [dict(li) for li in state.get("line_items") or []]
     barcodes = await allocate_internal_codes(session, company_id, len(lines))
+    unit_map = await _get_unit_map(session, company_id)
     doc_number = state.get("doc_number") or state.get("ref_id") or ""
     delivered: dict[int, Decimal] = {}
     for moved, barcode in zip(lines, barcodes):
@@ -7124,7 +7141,9 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
         await emit_event(
             session, company_id=company_id, entity_id=lot_id, entity_type="item", event_type="item.created",
             data={**lot_fields(item.state), "sku": item.state.get("sku", ""), "name": item.state.get("name", ""),
-                  "quantity": quantity, "status": "available", "barcode": barcode,
+                  # Sold by weight, the lot weighs its quantity, in the unit it is sold by.
+                  **resolve_item_amounts({}, {"sell_by": item.state.get("sell_by"), "quantity": quantity}, unit_map),
+                  "status": "available", "barcode": barcode,
                   "allow_splitting": splitting_allowed(item.state), "cost_total": to_stored_float(moved["cost"], what="field.cost_total"),
                   # Goods leave as costed as they were held: unknown when the lot's was.
                   **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(item.state) else {})},
@@ -7669,12 +7688,13 @@ def _lot_label(state: dict) -> str:
     return str(state.get("barcode") or state.get("sku") or state.get("name") or "--")
 
 
-def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float]) -> dict:
+def _return_lot(lot: str, free: float, state: dict, whole_only: dict[str, float], unit_map: dict[str, dict]) -> dict:
     """One lot a line can send goods back from, as its Return Goods row shows it: the units
-    on hand and free to go back, the lot's own measures, and whether it goes back only whole."""
+    on hand and free to go back, the lot's own measures (its net weight as the item shows it),
+    and whether it goes back only whole."""
     from celerp_inventory.routes import flatten_item
 
-    flat = flatten_item(state, lot)
+    flat = flatten_item(state, lot, unit_map=unit_map)
     return {"item_id": lot, "label": _lot_label(flat), "quantity": free, "weight": flat.get("weight"),
             "weight_unit": flat.get("weight_unit"), "pieces": flat.get("pieces"), "whole_only": lot in whole_only}
 
@@ -8567,6 +8587,7 @@ async def create_shipment_from_docs(
                 "country_of_origin": li.get("country_of_origin"),
                 "pieces": li.get("pieces"),
                 "weight": li.get("weight"),
+                "weight_unit": li.get("weight_unit"),
             }.items() if v is not None})
 
     first = states[0]
@@ -9410,7 +9431,7 @@ def _list_weight(lines: list, state: dict, items: dict, unit_map: dict) -> dict:
             weight, unit = line.get("weight"), line.get("weight_unit")
         else:
             try:
-                _, weight, unit, _, _ = resolve_line_measures(line, item_meta=item_measure_meta(item, unit_map))
+                _, weight, unit, _, _ = resolve_line_measures(line, unit_map=unit_map, item_meta=item_measure_meta(item, unit_map))
             except (TypeError, ValueError):
                 weight, unit = None, None
         try:
@@ -12068,6 +12089,7 @@ async def _reverse_whole_lines(
         reversed_line_indices = await _expand_invoice_line_allocations(
             session, company_id, entity_id, state, to_revert, fetched, whole_lines=whole_lines,
         )
+    # Judged on the final set: the expansion may have added the other lots of a named line.
     await _refuse_unship_of_goods_back(session, company_id, to_revert, fetched)
     now_dt = datetime.now(timezone.utc)
     company = await session.get(Company, company_id)
@@ -13498,6 +13520,8 @@ async def receive_return(
 
     # Goods no sale sent out come in at the cost of the product's stock, as units a count
     # finds do, or at the value the user gave; their value is a stock gain, not cost of sales.
+    from celerp_inventory.services import resolve_item_amounts
+
     found_costs: dict[str, Decimal] = {}
     for _ridx, (it, ref, quantity, was_sold) in enumerate(parts):
         li_fallback = original_line_map.get(it.sku) or cn_line_map.get(it.sku) or {}
@@ -13539,8 +13563,9 @@ async def receive_return(
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
-            "quantity": to_float(quantity),
             "sell_by": resolved_sell_by,
+            # Sold by weight, the returned parcel weighs its quantity, in the unit it is sold by.
+            **resolve_item_amounts({}, {"sell_by": resolved_sell_by, "quantity": to_float(quantity)}, unit_map),
             "cost_total": round_basis(cost),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if was_sold and not goods_cost_known(ref) else {}),
@@ -13788,7 +13813,7 @@ async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: 
     return latest == "doc.receive_undone"
 
 
-_RECEIPT_MEASURES = {"weight": ("weight", "weight_unit"), "pieces": ("pieces",)}
+_RECEIPT_MEASURES = {"weight": WEIGHT_FIELDS, "pieces": ("pieces",)}
 
 
 async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: str) -> int | None:
@@ -13953,7 +13978,7 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
         select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.metadata_)
         .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(list(added)),
                LedgerEntry.id > first_receipt,
-               LedgerEntry.event_type.in_(("item.updated", "item.patched", "item.created", "item.snapshot")))
+               LedgerEntry.event_type.in_(sorted(NET_WEIGHT_WRITES)))
     )).all()
     for lot, event_type, data, meta in later:
         if event_type == "item.updated":
@@ -13970,45 +13995,15 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
     return added
 
 
-@router.delete("/{entity_id}/receive", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Undo receiving the goods of a purchase order.")
-async def undo_receive(
-    entity_id: str,
-    company_id: str = Depends(get_current_company_id),
-    _: None = require_permission("fulfill_documents"),
-    user=Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    return await undo_receive_record(entity_id, company_id, user, session, commit=True)
-
-
-async def undo_receive_record(entity_id: str, company_id: str, user, session: AsyncSession, *,
-                              commit: bool = True) -> dict:
-    """Undo everything received on a bill.
-
-    A receipt exists when the bill has received anything, expense and asset lines
-    included. Archives the parcels the receipts created, takes back off each lot already
-    on hand what the receipts added to it, and returns the landed cost they capitalised.
-    The bill still stands, so what it booked stays booked; goods its purchase order's receipts
-    booked onto a lot move off the lot's account with them. Undoing means the receipt never
-    happened, so once any unit it brought in has left stock (sold, written off, used, returned,
-    moved on) it is refused: those goods go back by a return to the supplier, at cost. Goods
-    already returned to the supplier keep the receipt in place: undoing it would orphan the
-    posted return. Undoing a receipt already undone reports that instead of failing.
-    ``commit=False`` leaves the transaction open, so a caller that undoes inside a larger
-    change keeps it atomic."""
-    from celerp.services import auto_je
-
-    row = await _get_doc(session, company_id, entity_id, for_update=True)
-    state = row.state
-    if state.get("doc_type") != "bill":
-        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
-    # Whether a receipt of its own stands is read from the document's receipt events, never from
-    # its stored fields: a receipt the stored document lost still undoes.
-    owned = await _receipt_owned(session, company_id, entity_id)
-    if owned is None and not state.get("received_items"):
-        if await _receipt_already_undone(session, company_id, entity_id):
-            return {"undone": True, "item_ids": [], "already_undone": True}
-        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_none"))
+async def _check_receipt_undo(session: AsyncSession, company_id, entity_id: str, state: dict,
+                              owned: tuple[list[str], list[dict]] | None, *, lock: bool) -> tuple:
+    """Raise the refusal when the receipt on a bill or purchase order cannot be undone; else
+    what the undo acts on, read from the receipts' own events (``owned``, _receipt_owned): the
+    parcels they created, the lots they added to, each topped-up receipt line with its line
+    index, the states of those lots and the document as its receipts recorded it. The one rule
+    for Undo receipt: undo_receive_record answers with it under the lots' locks (``lock``), and
+    GET /docs/{id} reads it (``undo_receipt_refused``) so the page offers the control only when
+    it holds."""
     if state.get("returned_items"):
         raise HTTPException(status_code=409, detail=refusal(
             "docs.undo_receipt_after_return",
@@ -14038,19 +14033,18 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             status_code=409,
             detail=t("documents.err_undo_receive_legacy"),
         )
-    from celerp_inventory.routes import restock_measures
     from celerp_inventory.services import goods_basis
-
-    unit_map = await _get_unit_map(session, company_id)
-    now = datetime.now(timezone.utc).isoformat()
 
     # Pre-flight: no unit has left what the receipt brought in, every parcel is still as the
     # receipt left it and every lot still holds what came in.
-    item_rows = {eid: r.state for eid, r in
-                 (await lock_projections(session, company_id, [*received_item_ids, *added])).items()}
-    # Read under the lots' locks, so no change to their measures can slip in before the undo.
+    lot_ids = [*received_item_ids, *added]
+    if lock:
+        rows = (await lock_projections(session, company_id, lot_ids)).values()
+    else:
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_id.in_(lot_ids)))).scalars().all()
+    item_rows = {r.entity_id: r.state for r in rows}
     recorded = {**state, "received_items": received, "received_item_ids": received_item_ids}
-    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, recorded)
     came_in = await _returnable_quantities(session, company_id, entity_id, recorded)
     topped_up = [lot for lot, (qty, _) in added.items() if qty > 0]
     gone, split_since = await _units_gone_since_receipt(session, company_id, entity_id,
@@ -14101,6 +14095,59 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     if blocked:
         raise _undo_blocked("docs.undo_receipt_blocked", "The receipt cannot be undone", blocked)
 
+    return received_item_ids, added, topped, item_rows, recorded
+
+
+@router.delete("/{entity_id}/receive", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Undo receiving the goods of a purchase order.")
+async def undo_receive(
+    entity_id: str,
+    company_id: str = Depends(get_current_company_id),
+    _: None = require_permission("fulfill_documents"),
+    user=Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await undo_receive_record(entity_id, company_id, user, session, commit=True)
+
+
+async def undo_receive_record(entity_id: str, company_id: str, user, session: AsyncSession, *,
+                              commit: bool = True) -> dict:
+    """Undo everything received on a bill or a purchase order.
+
+    A receipt exists when the document has received anything, expense and asset lines
+    included. Archives the parcels the receipts created, takes back off each lot already
+    on hand what the receipts added to it, and returns the landed cost they capitalised.
+    The bill still stands, so what it booked stays booked; goods its purchase order's receipts
+    booked onto a lot move off the lot's account with them. Undoing means the receipt never
+    happened, so once any unit it brought in has left stock (sold, written off, used, returned,
+    moved on) it is refused: those goods go back by a return to the supplier, at cost. Goods
+    already returned to the supplier keep the receipt in place: undoing it would orphan the
+    posted return. Undoing a receipt already undone reports that instead of failing.
+    ``commit=False`` leaves the transaction open, so a caller that undoes inside a larger
+    change keeps it atomic."""
+    from celerp.services import auto_je
+
+    row = await _get_doc(session, company_id, entity_id, for_update=True)
+    state = row.state
+    if state.get("doc_type") not in _BILL_POSTED:
+        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
+    # Whether a receipt of its own stands is read from the document's receipt events, never from
+    # its stored fields: a receipt the stored document lost still undoes.
+    owned = await _receipt_owned(session, company_id, entity_id)
+    if owned is None and not state.get("received_items"):
+        if await _receipt_already_undone(session, company_id, entity_id):
+            return {"undone": True, "item_ids": [], "already_undone": True}
+        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_none"))
+    received_item_ids, added, topped, item_rows, recorded = await _check_receipt_undo(
+        session, company_id, entity_id, state, owned, lock=True)
+    # Read under the lots' locks, so no change to their measures can slip in before the undo.
+    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, recorded)
+    lines = state.get("line_items") or []
+    topped_up = [lot for lot, (qty, _) in added.items() if qty > 0]
+    from celerp_inventory.routes import restock_measures
+    from celerp_inventory.services import goods_basis
+
+    unit_map = await _get_unit_map(session, company_id)
+    now = datetime.now(timezone.utc).isoformat()
     undo_suffix = str(uuid.uuid4())
 
     for iid in received_item_ids:
@@ -14172,12 +14219,17 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
                      for iid in dict.fromkeys([*received_item_ids, *topped_up])},
         lots=[], trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
     )
-    # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
-    await auto_je.create_for_receipt_undone(
-        session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
-        lots=[(x["item_id"], lot_account(item_rows[x["item_id"]]), index, lines[index], to_float(x["lot_cost_added"] or 0))
-              for x, index in topped],
-    )
+    if state.get("doc_type") == "purchase_order":
+        # An order books only its receipts, so undoing them voids those entries.
+        await auto_je.void_po_receipts(session, company_id=company_id, user_id=user.id,
+                                       doc_id=entity_id, undo_key=undo_suffix)
+    else:
+        # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
+        await auto_je.create_for_receipt_undone(
+            session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
+            lots=[(x["item_id"], lot_account(item_rows[x["item_id"]]), index, lines[index], to_float(x["lot_cost_added"] or 0))
+                  for x, index in topped],
+        )
 
     if commit:
         await session.commit()
@@ -14216,28 +14268,39 @@ def _get_doc_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
-@router.post("/{entity_id}/files", name="doc_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
+# The text parts of a document or list file upload, beside its file.
+class DocFileForm(BaseModel):
+    source_file_id: str | None = Field(default=None, min_length=1, max_length=255)
+    sha256_hex: str | None = Field(default=None, min_length=64, max_length=64)
+    document_tag: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=4096)
+
+
+@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
+@router.post("/{entity_id}/files", name="doc_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
 async def upload_doc_file(
     entity_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
     session: AsyncSession = Depends(get_session),
     auth: AuthContext = Depends(get_auth_context),
-    source_file_id: str | None = Form(default=None, min_length=1, max_length=255),
-    sha256_hex: str | None = Form(default=None, min_length=64, max_length=64),
-    document_tag: str | None = Form(default=None, max_length=128),
-    description: str | None = Form(default=None, max_length=4096),
 ) -> dict:
     """Attach a file to a document or a list, with its tag and description. A connected
     company's key names the document and the file by its own ids, with the file's checksum
     (peer_import.receive_file); a signed-in user may not send those ids."""
+    async with uploaded_form(request, session) as form:
+        return await _attach_doc_file(form["file"], form_fields(form, DocFileForm), entity_id, company_id,
+                                      user, entity_type, session, auth)
+
+
+async def _attach_doc_file(file, fields: DocFileForm, entity_id: str, company_id: str, user, entity_type: str,
+                           session: AsyncSession, auth: AuthContext) -> dict:
     if (peer := await receive_file(auth, session, entity_id, file, entity_type,
-                                   source_file_id=source_file_id, sha256_hex=sha256_hex,
-                                   document_tag=document_tag, description=description)) is not None:
+                                   source_file_id=fields.source_file_id, sha256_hex=fields.sha256_hex,
+                                   document_tag=fields.document_tag, description=fields.description)) is not None:
         return peer
     await _get_file_owner(session, company_id, entity_id, entity_type)
     async with storing(session, company_id) as store:
@@ -14249,7 +14312,7 @@ async def upload_doc_file(
         # lost access, leaves no file behind.
         row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
         entry = await attach_file(session, company_id, row.entity_type, entity_id, meta, user.id,
-                                  document_tag=document_tag, description=description)
+                                  document_tag=fields.document_tag, description=fields.description)
     return {"event_id": entry.id, **meta}
 
 

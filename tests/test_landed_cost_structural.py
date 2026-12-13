@@ -179,7 +179,9 @@ _DOCS = "default_modules/celerp-docs/celerp_docs/routes.py"
 # value that leaves reaches the books. "value_moved": it posts value_moved itself.
 # "value_boundary": the quantity event is booked by lot_origin.value_boundary, which posts
 # value_moved. "lot_to_lot": the carve moves cost between lots on one account and posts
-# nothing; what each part carries is checked by its own callers below.
+# nothing; what each part carries is checked by its own callers below. "wip_to_lot": a run's
+# work in progress divides by quantity into a new lot, posted from work in progress to the lot's
+# account by the run's own entry (op.post).
 _CARVERS = {
     (f"{_INV}/services.py", "cost_kept"): "helper",
     (f"{_INV}/services.py", "adjust_item_quantity"): "value_boundary",
@@ -190,6 +192,7 @@ _CARVERS = {
     (_DOCS, "adjust_audit_record"): "value_moved",
     (_DOCS, "return_consignment_items"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_issue"): "value_moved",
+    ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_receive"): "wip_to_lot",
 }
 
 # Every caller of split_off_child. A part carved off to leave the books posts value_moved; a
@@ -211,6 +214,8 @@ def test_every_carve_posts_through_value_moved():
     for key, how in _CARVERS.items():
         if how == "value_moved":
             assert "value_moved" in carvers[key], key
+        if how == "wip_to_lot":
+            assert "post" in carvers[key], key
     boundary = _callers("value_moved").get(("celerp/services/lot_origin.py", "value_boundary"))
     assert boundary is not None, "value_boundary no longer posts value_moved"
 

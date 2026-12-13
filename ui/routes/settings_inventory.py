@@ -132,7 +132,7 @@ def _units_tab(units: list[dict], from_import: str = "") -> FT:
         Td(Input(name="name", placeholder=t("settings_inventory.unit_name_placeholder"), required=True, cls="input-sm",
                  pattern="[a-z0-9_]+", title=t("settings_inventory.unit_name_pattern_title"), form="units-add"),
            cls="cell"),
-        Td(Span(t("settings_inventory.unit_label_auto"), style="color:var(--c-text2);font-size:12px"), cls="cell"),
+        Td(Span(t("settings_inventory.unit_label_auto"), cls="settings-auto-unit"), cls="cell"),
         Td(Input(name="decimals", type="number", min="0", max="6", value="0", cls="input-sm", form="units-add"),
            cls="cell"),
         Td(unit_type, cls="cell"),
@@ -142,11 +142,10 @@ def _units_tab(units: list[dict], from_import: str = "") -> FT:
 
     return_banner = (
         Div(
-            Span(t("settings_inventory.unit_added_prompt"), style="font-size:13px;"),
+            Span(t("settings_inventory.unit_added_prompt"), cls="settings-unit-prompt"),
             Button(t("settings_inventory.return_to_import"), type="button", onclick="window.close()",
                    cls="btn btn--secondary btn--sm"),
-            cls="settings-card",
-            style="display:flex;align-items:center;gap:10px;padding:8px 14px;margin-bottom:8px;",
+            cls="settings-card settings-unit-notice",
         )
         if from_import else ""
     )
@@ -420,8 +419,7 @@ def _categories_tab(
         browse_content = Div(
             P(t("settings.browse_library_hint"), cls="settings-hint"),
             Input(type="text", id="cat-search", placeholder=t("settings_inventory.search_categories_placeholder"),
-                  oninput="filterCats(this.value)", cls="form-input form-input--sm",
-                  style="max-width:280px;margin-bottom:12px"),
+                  oninput="filterCats(this.value)", cls="form-input form-input--sm settings-inventory-hint"),
             *group_sections,
             Script("""function filterCats(q) {
   q = q.toLowerCase();

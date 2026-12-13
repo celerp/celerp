@@ -738,6 +738,22 @@ class TestGracefulEmptyData:
         assert r.status_code == 200
 
     @pytest.mark.asyncio
+    async def test_expiring_refused_shows_the_page_with_no_access(self, ui_client):
+        """A role the API refuses sees the page under its title saying so, never a blank page."""
+        from html import escape
+
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_company", new=AsyncMock(return_value=_COMPANY_THB)),
+            patch("ui.api_client.get_expiring", new=AsyncMock(side_effect=APIError(403, "forbidden"))),
+        ):
+            r = await ui_client.get("/reports/expiring")
+        assert r.status_code == 200
+        assert escape(t("page.expiring_items")) in r.text
+        assert escape(t("perm.page_no_access")) in r.text
+
+    @pytest.mark.asyncio
     async def test_aging_with_zero_amount_lines_hidden(self, ui_client):
         """Lines with all-zero amounts and no contact name should be filtered out."""
         aging_data = {

@@ -9,11 +9,12 @@ Single source of truth imported by both celerp-inventory and celerp-docs.
 from __future__ import annotations
 
 import math
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import HTTPException
 
 from celerp.accounting_roles import catalog_refusal, refusal
+from celerp.services.goods_cost import lot_label
 from celerp.services.money import money_number, to_decimal, to_float
 from celerp.services.record_quantities import (
     TEMPLATE_DOC_TYPES, doc_still_moving, run_name, run_still_moving, sent_out_by, template_label,
@@ -94,7 +95,7 @@ async def get_company_units(session, company_id) -> list[dict]:
         company = await session.get(Company, company_id)
     else:
         company = await locked_company(session, company_id)
-    return _units_of(company)
+    return units_of(company)
 
 
 async def read_company_units(session, company_id) -> list[dict]:
@@ -102,10 +103,11 @@ async def read_company_units(session, company_id) -> list[dict]:
     validates with get_company_units instead."""
     from celerp.models.company import Company
 
-    return _units_of(await session.get(Company, company_id))
+    return units_of(await session.get(Company, company_id))
 
 
-def _units_of(company) -> list[dict]:
+def units_of(company) -> list[dict]:
+    """The units of a loaded company row (DEFAULT_UNITS when it has none, or no row)."""
     return settings_units(company.settings if company else None)
 
 
@@ -114,11 +116,153 @@ def settings_units(settings: dict | None) -> list[dict]:
     return (settings or {}).get("units") or DEFAULT_UNITS
 
 
+# Item events whose data the item takes as its fields: engine._seal_net_weight writes its weight
+# fields there.
+NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+# The weight fields engine._seal_net_weight records on any other item event (a sale, an
+# adjustment). Set by Celerp alone: item data from outside never names it
+# (field_schema.SYSTEM_ITEM_KEYS), emit_event drops a writer's copy before anything reads the
+# event, and the projection lands only its WEIGHT_FIELDS, only on those events.
+SEALED_NET_WEIGHT = "sealed_net_weight"
+# The fields that record a lot's weight: how much, and in which unit.
+WEIGHT_FIELDS = ("weight", "weight_unit")
+
+
 def is_weight_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
     """Return True if the named unit has unit_type='weight'."""
     if not unit_name:
         return False
     return unit_map.get(unit_name, {}).get("unit_type") == "weight"
+
+
+def item_net_weight(item: dict, unit_map: dict[str, dict]) -> tuple:
+    """The (net weight, weight unit) an item holds, raw as stored.
+
+    Sold by a weight unit, the item's quantity IS its net weight in that unit, which is
+    what the item page shows; the stored weight/weight_unit can lag behind it (an older
+    sell-by change, a transform or a sale). Otherwise the stored weight fields are the
+    item's own record."""
+    sell_by = item.get("sell_by")
+    if is_weight_unit(sell_by, unit_map):
+        return item.get("quantity"), sell_by
+    return item.get("weight"), item.get("weight_unit")
+
+
+def net_weight_fields(item: dict, unit_map: dict[str, dict], before: dict | None = None) -> dict:
+    """The weight fields an item sold by a weight unit stores ({} for any other item):
+    its weight unit is the sell_by and its weight the quantity, as item_net_weight reads.
+    Also {} for an item that keeps, as it was (``before``, the item ahead of the write), a
+    weight held in another weight unit (net_weight_in_other_unit): neither figure can be read
+    as the other, so the stored weight stays until a person changes it."""
+    sell_by = item.get("sell_by")
+    if not is_weight_unit(sell_by, unit_map):
+        return {}
+    if (before is not None and net_weight_in_other_unit(before, unit_map) and net_weight_in_other_unit(item, unit_map)
+            and (item.get("weight"), item.get("weight_unit")) == (before.get("weight"), before.get("weight_unit"))):
+        return {}
+    quantity = item.get("quantity")
+    return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
+
+
+def net_weight_in_other_unit(item: dict, unit_map: dict[str, dict]) -> bool:
+    """True when an item sold by a weight unit stores a weight in another weight unit (2 gram
+    on an item sold by the carat): units carry no conversion, so neither the weight nor the
+    quantity can be read as the other, and neither replaces the other unread."""
+    sell_by, weight_unit = item.get("sell_by"), item.get("weight_unit")
+    return (is_weight_unit(sell_by, unit_map) and is_weight_unit(weight_unit, unit_map)
+            and weight_unit != sell_by and item.get("weight") not in (None, ""))
+
+
+def shown_net_weight(item: dict, unit_map: dict[str, dict]) -> tuple:
+    """The (net weight, weight unit) every reader shows for an item: item_net_weight's, except
+    that a weight held in another weight unit (net_weight_in_other_unit) is a measurement of
+    its own and is shown as stored."""
+    if net_weight_in_other_unit(item, unit_map):
+        return item.get("weight"), item.get("weight_unit")
+    return item_net_weight(item, unit_map)
+
+
+def quantity_in_unit(item: dict, unit: str, unit_map: dict[str, dict]):
+    """The item's net weight (item_net_weight) when it is held in ``unit``, else None: a
+    weight is never read in another unit, since units carry no conversion between them."""
+    weight, weight_unit = item_net_weight(item, unit_map)
+    return weight if weight_unit == unit else None
+
+
+def sell_unit_needs_quantity(given: dict, before: dict | None, item: dict, unit_map: dict[str, dict]) -> bool:
+    """True when a write moves an item (``before``, ``item`` the state after) onto another sell
+    unit and gives (``given``) no quantity, where keeping the numbers would misstate them: a
+    move between a weight unit and any other unit (1 piece kept as 1 carat, 10 carat as 10
+    pieces), or between two weight units on an item whose weight is held in another unit than
+    its quantity (net_weight_in_other_unit: the two figures differ, so one of them would be
+    lost). A move between two weight units otherwise is a unit correction, not a conversion:
+    the quantity, weight, cost and prices stay as they are. Else the quantity in the new unit
+    has to come with the change."""
+    old, new = (before or {}).get("sell_by"), item.get("sell_by")
+    if not before or new == old or given.get("quantity") not in (None, ""):
+        return False
+    old_weight, new_weight = is_weight_unit(old, unit_map), is_weight_unit(new, unit_map)
+    if old_weight and new_weight:
+        return net_weight_in_other_unit(before, unit_map)
+    return old_weight or new_weight
+
+
+def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
+                        before: dict | None = None) -> str | None:
+    """The first field a user gives (``given``) that would leave an item sold by a weight
+    unit with a weight that is not its measurement, None when there is none: "quantity" when
+    the write moves the item (``before``) onto another sell unit with no quantity
+    (sell_unit_needs_quantity), else the first weight field that contradicts what the item
+    stores (net_weight_fields of ``item``, the state after the write). The event writer
+    stores the sell unit whatever a writer passes; net_weight_refusal tells a user who typed
+    a different value instead of dropping it. "weight_unit" also when the write moves an item
+    sold by any other unit onto a weight unit and leaves the weight it records as it was, but
+    that weight is not held in the new unit (quantity_in_unit): it is never replaced unread by
+    the quantity, so the weight has to come in the new unit, or be cleared, with the move."""
+    if sell_unit_needs_quantity(given, before, item, unit_map):
+        return "quantity"
+    fields = net_weight_fields(item, unit_map, before)
+    if ("weight_unit" in fields and before is not None and not is_weight_unit(before.get("sell_by"), unit_map)
+            and before.get("weight") not in (None, "")
+            and tuple(item.get(k) for k in WEIGHT_FIELDS) == tuple(before.get(k) for k in WEIGHT_FIELDS)
+            and quantity_in_unit(before, item["sell_by"], unit_map) is None):
+        return "weight_unit"
+    for key in reversed(WEIGHT_FIELDS):  # the unit first: a weight in another unit reads as a wrong weight
+        value = given.get(key)
+        if key not in fields or value in (None, ""):
+            continue
+        expected = fields[key]
+        if key == "weight_unit":
+            agrees = str(value).strip() == expected
+        else:
+            given_weight, stored_weight = (to_decimal(v, tolerant=True) for v in (value, expected))
+            try:
+                agrees = None not in (given_weight, stored_weight) and (
+                    sum_quantities([given_weight], 10) == sum_quantities([stored_weight], 10))
+            except InvalidOperation:  # too many digits to round to 10 places: no weight agrees
+                agrees = False
+        if not agrees:
+            return key
+    return None
+
+
+def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str,
+                       before: dict | None = None):
+    """The refusal naming net_weight_conflict's field (``label`` names it for the message)
+    and the value the item stores there, or asking for the quantity in the new sell unit;
+    nothing when there is no conflict. A move onto no sell unit at all asks for the unit."""
+    key = net_weight_conflict(given, item, unit_map, before)
+    if key is None:
+        return
+    if key == "quantity" and not item.get("sell_by"):
+        return catalog_refusal("inventory.err_sell_by_required")
+    if key == "quantity":
+        return catalog_refusal("inventory.err_sell_unit_needs_quantity",
+                               item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))
+    expected = net_weight_fields(item, unit_map, before)[key]
+    shown = expected if key == "weight_unit" else plain_number(sum_quantities([expected], 10))
+    return catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
+                           unit=item.get("sell_by"), expected=shown)
 
 
 def is_pieces_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
@@ -168,11 +312,16 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
 
     label: the item or line the quantity is for, named in the message when given.
     """
-    if exceeds_precision(qty, decimals):
-        rule = f"{qty:g} is more precise than this unit allows (at most {decimals} decimal places)."
-        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=f"{qty:g}", decimals=decimals)
+    try:
+        finer = exceeds_precision(qty, decimals)
+    except InvalidOperation:  # more digits than a quantity holds at these decimals (or not finite)
+        raise HTTPException(status_code=422, detail=catalog_refusal("quantity.too_large", qty=f"{qty:g}"))
+    if finer:
+        typed = f"{to_decimal(qty).normalize():f}"  # every digit given, never cut to 6 figures
+        rule = f"{typed} is more precise than this unit allows (at most {decimals} decimal places)."
+        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=typed, decimals=decimals)
                   if label else
-                  refusal("quantity.precision_plain", rule, qty=f"{qty:g}", decimals=decimals))
+                  refusal("quantity.precision_plain", rule, qty=typed, decimals=decimals))
         raise HTTPException(status_code=422, detail=detail)
 
 

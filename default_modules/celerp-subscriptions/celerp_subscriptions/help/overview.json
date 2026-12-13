@@ -14,7 +14,7 @@
   ],
   "permission": "view_subscriptions",
   "order": 1,
-  "checked": "a38673c910f0151233cb88a2037f4d75f4076c90ee3d696bde67394f899878ce",
+  "checked": "ba949682fe221c8c808a9e98ab326374d4f3c855b1cd51b8bdc6fd8215619ada",
   "steps": [
     {
       "text": "Open {sales} or {purch} from the sidebar to see sales and purchasing subscriptions separately.",

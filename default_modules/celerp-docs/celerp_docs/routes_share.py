@@ -43,7 +43,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.models.share import DocShareToken, is_active as share_is_active
 from celerp.services.auth import get_current_company_id, get_current_user
-from celerp.services.company_lock import lock_company
+from celerp.services.company_lock import end_before_waiting, lock_company
 from celerp.services.money import document_line_amount, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.permissions import require_permission
 from celerp.services.outbound_url import validate_public_base_url
@@ -623,11 +623,11 @@ async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) ->
         if not invoice_layout:
             continue
         meta = item_measure_meta(item, umap)
-        li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+        li["pieces"], li["weight"], li["weight_unit"], _, qty_is_weight = resolve_line_measures(
+            li, unit_map=umap, item_meta=meta)
         if is_shipping:
             backfill_item_customs(li, item, state)
-            li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
-                li, item, bool(meta.get("qty_is_weight")))
+            li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(li, item, qty_is_weight)
     return ident_mode
 
 
@@ -830,6 +830,7 @@ async def import_bundle_upload(
     if clen and clen.isdigit() and int(clen) > 2 * _MAX_BUNDLE_BYTES:
         raise HTTPException(status_code=413, detail=t("documents.err_share_too_large"))
 
+    await end_before_waiting(session, "a document file is read")  # nothing held while the client sends
     content_type = request.headers.get("content-type", "")
     if "multipart/form-data" in content_type:
         async with request.form() as form:

@@ -22,6 +22,7 @@ from ui.components.attrs import hx_vals
 from ui.components.shell import secret_input
 from ui.components.activity import relative_time
 from ui.components.table import doc_href
+from ui.components.icons import icon as status_icon
 from ui.i18n import get_lang, refusal_text, t
 from ui.routes.settings import _check_permission, _refusal_message, _token, authorize_in_process
 from ui.security import is_safe_authorize_url
@@ -33,6 +34,7 @@ from celerp.connectors.base import (
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.connectors.sync_runner import CONNECTOR_RESET_ENTITY
 from ui.components.encode import call, html_response, safe_url
+from ui.components.icons import icon
 from ui.components.funds import DefaultsView, connection_default, connection_defaults_card, connection_defaults_of
 from celerp.connectors.celerp import CELERP
 from celerp.services.money import CURRENCY
@@ -64,13 +66,22 @@ def _store_url_error(store_url: str, platform: str) -> str | None:
 # Where a client sends its accountant to learn how Celerp works for firms.
 ACCOUNTANTS_URL = "https://celerp.com/accountants"
 
+# Each connector's icon name (ui.components.icons); one not listed draws the puzzle piece.
 _CONNECTOR_ICONS: dict[str, str] = {
-    "shopify": "🛍️",
-    "woocommerce": "🛒",
-    "quickbooks": "📊",
-    "xero": "📗",
-    CELERP: "📚",
+    "shopify": "package",
+    "woocommerce": "shopping-cart",
+    "quickbooks": "chart-column",
+    "xero": "file-text",
+    CELERP: "book-open",
 }
+
+def _connector_icon(platform: str) -> FT:
+    return icon(_CONNECTOR_ICONS.get(platform, "puzzle"))
+
+
+def _connector_title(platform: str, name: str) -> FT:
+    """The connector page's title: its icon, then its name."""
+    return Span(Span(_connector_icon(platform), cls="connector-title-icon"), " ", name)
 
 _DEFAULT_FREQUENCY: dict[str, SyncFrequency] = {
     ConnectorCategory.WEBSITE.value: SyncFrequency.REALTIME,
@@ -700,6 +711,10 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
             Button(t("connectors.conflict_keep_celerp", lang),
                    cls="btn btn--xs btn--outline", hx_post=url,
                    hx_vals=hx_vals({"keep": "celerp"}), **common),
+            # A new sell unit comes with the quantity in that unit, which the item edit takes.
+            *((" ", A(t("connectors.conflict_sell_by_on_item", lang),
+                      href=safe_url(f"/inventory/{entry['entity_id']}")))
+              if "sell_by" in (entry.get("fields") or {}) and entry.get("entity_id") else ()),
         )
     from ui.components.shell import flash
     locked = Span(" ", t("connectors.attention_locked", lang), " ",
@@ -843,7 +858,7 @@ def _connector_detail_body(
     )
     disconnect_btn = Button(
         t("connectors.disconnect", lang),
-        cls="btn btn--sm btn--outline btn--danger", style="margin-left:8px;",
+        cls="btn btn--sm btn--outline btn--danger",
         hx_delete=f"/settings/connectors/{cid}/disconnect?redirect=1",
         hx_confirm=_disconnect_confirm(cid, lang, kept=_links_holding_store_values(config)),
         hx_target=f"#connector-disconnect-result-{cid}",
@@ -1105,7 +1120,6 @@ def _connector_card(
         config is not None and not connected and not ambiguous
         and c.get("auth_type") == "oauth"
     )
-    icon = _CONNECTOR_ICONS.get(cid, "🔌")
     category = c.get("category", "website")
     name = c.get("name", cid)
     description = c.get("description", "")
@@ -1121,7 +1135,8 @@ def _connector_card(
     elif coming_soon:
         status_badge = Span(t("connectors.coming_soon", lang), cls="connector-badge connector-badge--soon")
     else:
-        status_badge = Span("○ " + t("connectors.not_connected", lang), cls="connector-badge connector-badge--idle")
+        status_badge = Span(status_icon("hourglass"), " ", t("connectors.not_connected", lang),
+                            cls="connector-badge connector-badge--idle")
 
     # ── Synced entities pills ─────────────────────────────────────────────────
     entity_pills = Div(
@@ -1172,7 +1187,6 @@ def _connector_card(
             Button(
                 t("connectors.disconnect", lang),
                 cls="btn btn--sm btn--outline btn--danger",
-                style="margin-left:8px;",
                 hx_delete=f"/settings/connectors/{cid}/disconnect",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
@@ -1233,19 +1247,17 @@ def _connector_card(
                 Input(
                     name="shop",
                     placeholder=t("connectors.shop_url_placeholder", lang),
-                    cls="input input--sm",
-                    style="flex:1;min-width:220px;",
+                    cls="input input--sm settings-connector-key",
                 ),
                 Button(
                     connect_label,
                     type="submit",
                     cls="btn btn--sm btn--primary",
-                    style="margin-left:8px;white-space:nowrap;",
                 ),
                 hx_post=f"/settings/connectors/{cid}/oauth-redirect",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
-                style="display:flex;align-items:center;gap:4px;",
+                cls="settings-action-group",
             )
         else:
             connect = Button(
@@ -1262,7 +1274,6 @@ def _connector_card(
                 Button(
                     t("btn.cancel", lang),
                     cls="btn btn--sm btn--outline",
-                    style="margin-left:8px;",
                     hx_delete=f"/settings/connectors/{cid}/disconnect",
                     hx_target=f"#connector-card-{cid}",
                     hx_swap="outerHTML",
@@ -1295,11 +1306,11 @@ def _connector_card(
         else:
             fields = [
                 Input(name="store_url", placeholder="https://mystore.com",
-                      cls="input input--sm", style="flex:1;min-width:200px;"),
+                      cls="input input--sm settings-connector-address"),
                 Input(name="consumer_key", placeholder=t("connectors.consumer_key_placeholder", lang),
-                      cls="input input--sm", style="width:200px;"),
+                      cls="input input--sm settings-connector-input"),
                 Input(name="consumer_secret", placeholder=t("connectors.consumer_secret_placeholder", lang),
-                      type="password", cls="input input--sm", style="width:160px;"),
+                      type="password", cls="input input--sm settings-connector-secret"),
             ]
         action_area = Div(
             *([P(t("accountant_access.connector_source_help", lang), cls="settings-hint")]
@@ -1311,7 +1322,7 @@ def _connector_card(
                 hx_post=f"/settings/connectors/{cid}/connect-apikey",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
-                style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;",
+                cls="settings-connector-credentials",
             ),
             Div(id=f"connector-connect-result-{cid}"),
             *([disconnect] if disconnect is not None else []),
@@ -1328,7 +1339,7 @@ def _connector_card(
     return Div(
         # Header row: icon + name + status
         Div(
-            Span(icon, cls="connector-icon"),
+            Span(_connector_icon(cid), cls="connector-icon"),
             Div(
                 Div(
                     Strong(name, cls="connector-name"),
@@ -2146,7 +2157,7 @@ def setup_routes(app):
         if (err := _validate_platform(platform)):
             return err
 
-    
+
         from ui.api_client import APIError
 
         company_id = _request_company_id(request)
@@ -2156,9 +2167,10 @@ def setup_routes(app):
             await _kickoff_connector_sync(company_id, platform, token)
         except APIError as exc:
             return (_connect_required(platform, exc, lang)
-                    or Span(f"✗ {refusal_text(exc.detail) or exc.detail}", cls="flash flash--warning"))
+                    or Span(status_icon("x"), " ", refusal_text(exc.detail) or str(exc.detail),
+                            cls="flash flash--warning"))
         except Exception as exc:
-            return Span(f"✗ {exc}", cls="flash flash--warning")
+            return Span(status_icon("x"), " ", str(exc), cls="flash flash--warning")
 
         # Force the first poll so the view picks up the in-progress rows the background
         # task is writing.
@@ -2377,7 +2389,6 @@ def setup_routes(app):
         config = await _get_connector_config(company_id, platform)
         runs = await _entity_runs(company_id, platform)
         deposit = await _deposit_context(token) if platform == "woocommerce" else None
-        icon = _CONNECTOR_ICONS.get(platform, "🔌")
         name = c.get("name", platform.title())
         # Never connected here: the card says so and offers Connect; the detail body's
         # Sync now, Disconnect and directions would only refuse.
@@ -2387,9 +2398,9 @@ def setup_routes(app):
         return await base_shell(
             breadcrumbs([(t("settings_cloud.web_access", lang), f"/settings/cloud?tab={c.get('category', 'website')}"), (name, None)]),
             page_header(
-                f"{icon} {name}",
+                _connector_title(platform, name),
                 A(t("connectors.back_to_connectors", lang), href=f"/settings/cloud?tab={c.get('category', 'website')}",
-                  cls="btn btn--secondary btn--sm"),
+                      cls="btn btn--secondary btn--sm"),
             ),
             _pairing_card(company_id, str(getattr(request.state, "auth_company", {}).get("name") or ""), lang)
             if platform == "celerp" else "",
@@ -2601,7 +2612,7 @@ def setup_routes(app):
             result = await store_connector_credentials(
                 token, platform, consumer_key, consumer_secret, store_url)
         except Exception as exc:
-            return _connect_refused(platform, _connect_required(platform, exc, lang) or f"✗ {exc}")
+            return _connect_refused(platform, _connect_required(platform, exc, lang) or Span(status_icon("x"), " ", str(exc), cls="flash flash--warning"))
 
         if not result.get("ok"):
             # Surface a failed store rather than silently rendering "connected".

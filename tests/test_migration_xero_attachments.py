@@ -25,7 +25,7 @@ from test_export_set_adapters import _xero
 from test_migration_e2e import migrate_set
 from ui.i18n import refusal_text
 
-pytestmark = pytest.mark.timeout(240)  # each test imports three years of the demo company
+pytestmark = pytest.mark.timeout(480)  # each test imports three years of the demo company: up to 120 s alone under coverage
 
 PDF = b"%PDF-1.4\n% receipt\n"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24

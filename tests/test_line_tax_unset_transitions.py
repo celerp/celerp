@@ -139,7 +139,7 @@ _ENTRIES = {"finalize": _finalize, "send": _send, "receive": _receive, "convert"
 _DRAFT_REFUSED = [
     ("invoice", "finalize", _UNSET), ("invoice", "send", _UNSET),
     ("bill", "finalize", _UNSET),
-    ("purchase_order", "finalize", _UNSET),
+    ("purchase_order", "finalize", _UNSET), ("purchase_order", "send", _UNSET),
     ("purchase_order", "receive", _UNSET_RECEIVE),
     ("consignment_in", "finalize", _UNSET), ("consignment_in", "receive", _UNSET_RECEIVE),
     ("memo", "finalize", _UNSET), ("memo", "send", _UNSET),
@@ -183,7 +183,7 @@ async def test_an_issued_document_holding_an_unset_line_is_refused_with_the_way_
         assert await _footprint(session, auth) == before
 
 
-@pytest.mark.parametrize("doc_type", ["purchase_order", "bill"])
+@pytest.mark.parametrize("doc_type", ["bill"])
 async def test_a_type_that_is_never_sent_says_so_before_any_tax(client, session, doc_type):
     auth = await _auth_company(session)
     doc = await _draft(client, auth, doc_type)

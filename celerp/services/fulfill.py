@@ -86,10 +86,12 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     older release recorded instead). This is the one reading of what came back of a lot.
 
     No lot has more back than it went out with: units a return recorded past that (a release
-    valued a whole return from one lot) count against the other sold lots of its SKU the return
+    valued a whole return from one lot, or from a lot no sale sent out) count against the other sold lots of its SKU the return
     could have taken back, most recent first, each sold before the return was received and, on
     a credit note raised on an invoice, sent out by that invoice. Returns are read in the order
-    they were received, so the answer is the same whichever lots are asked about.
+    they were received, so the answer is the same whichever lots are asked about. Units a
+    return brought in as a stock gain (no sold lot had room for them) count against the room an
+    earlier receipt, since undone, had taken on such a lot: they stand in for the unit undone.
 
     The value is only ever what a receipt booked, never a cost worked out for it: each receipt's
     booked value goes to the lots it took back, each up to its own share of what its sale
@@ -134,9 +136,10 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
     items = Projection.company_id == cid, Projection.entity_type == "item"
     skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
         *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
+    # Every lot of the SKUs: an older release valued a return on no invoice from whichever lot
+    # its line named, sold or still in stock.
     rows = (await session.execute(select(Projection).where(*items, or_(
-        Projection.entity_id.in_(lot_ids),
-        (Projection.state["status"].as_string() == "sold") & Projection.state["sku"].as_string().in_(skus),
+        Projection.entity_id.in_(lot_ids), Projection.state["sku"].as_string().in_(skus),
     )))).scalars().all()
     pool = {r.entity_id: r.state or {} for r in rows}
     # The lot's age: its row's creation time, as receive_return's _returned_parts orders lots.
@@ -145,7 +148,14 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
         LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(list(pool)),
     ).order_by(LedgerEntry.id))).scalars().all()
-    notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
+    # Goods a return brought in with no sale to take back (a stock gain, valued from no lot)
+    # still came back from the customer: they fill the room an earlier receipt left when it
+    # was undone, in units only (they booked no cost of sales).
+    found = [e for e in (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_(list(pool)), LedgerEntry.metadata_["source_return_cn"].isnot(None),
+    ).order_by(LedgerEntry.id))).scalars().all() if VALUED_FROM_KEY not in (e.metadata_ or {})]
+    notes = {(e.metadata_ or {}).get("source_return_cn") for e in (*made, *found)} - {None}
     if not notes:
         return {}, {}
     held: dict[str, Decimal] = {}  # returned lot -> units its credit note still holds
@@ -161,7 +171,10 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(list(pool)),
         LedgerEntry.event_type.in_(("item.created", "item.fulfilled")),
     ).order_by(LedgerEntry.id))).scalars().all()}
-    sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
+    # A lot no sale sent out has nothing to take back: what a return valued from it took counts
+    # against the SKU's sold lots, as units past what a sold lot sent out do.
+    sent = {lot: to_decimal(state.get("quantity") or 0) if lot in lot_ids or state.get("status") == "sold"
+            else Decimal(0) for lot, state in pool.items()}
     units_back: dict[str, Decimal] = {}
     parts: dict[int, list[tuple[str, Decimal]]] = {}  # return -> (lot, its sale's share) taken, named lot first
     currency = await auto_je.company_currency(session, cid)
@@ -196,22 +209,36 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
                       key=lambda o: (made_at[o], o), reverse=True)
 
     live = [e for e in made if e.entity_id in held]
+    gains = [e for e in found if e.entity_id in held]
+    reopened: dict[str, Decimal] = {}  # sold lot -> units undone receipts read so far had valued from it
     # Returns are read in the order they were received: each takes what it names, then what
     # it brought back beyond that from older sales, before a later return takes anything, so
-    # a later return never changes what an earlier one took back.
-    for e in live:
-        units, lot = held[e.entity_id], e.metadata_[VALUED_FROM_KEY]
-        got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))
-        take(e, lot, got)
+    # a later return never changes what an earlier one took back. A stock gain takes only the
+    # room an earlier receipt, since undone, had taken: the unit it stands in for.
+    for e in sorted((*made, *gains), key=lambda e: e.id):
+        if e.entity_id not in held:
+            lot = e.metadata_[VALUED_FROM_KEY]
+            reopened[lot] = sum_quantities((reopened.get(lot, 0), (e.data or {}).get("quantity")))
+            continue
+        gain = VALUED_FROM_KEY not in e.metadata_
+        units, lot = held[e.entity_id], e.metadata_.get(VALUED_FROM_KEY, e.entity_id)
+        got = Decimal(0)
+        if not gain:
+            got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))
+            take(e, lot, got)
         units_left = units - got
         if units_left <= 0:
             continue
         for other in spill(e):
             units = min(units_left, sent[other] - units_back.get(other, Decimal(0)))
+            if gain:
+                units = min(units, reopened.get(other, Decimal(0)))
+                reopened[other] = reopened.get(other, Decimal(0)) - max(units, Decimal(0))
             if units > 0:
                 take(e, other, units)
                 units_left -= units
-        count(note_sku(e), units_left, Decimal(0))
+        if not gain:
+            count(note_sku(e), units_left, Decimal(0))
     booked: dict[str, list[Decimal]] = {}  # lot -> what each receipt booked against it
     took_back = await receipts_booked(session, cid, [e.entity_id for e in live], currency)
     scope = {lot: await sold_lot_key(session, cid, lot, pool[lot]) for lot in {lot for ps in parts.values() for lot, _ in ps}}

@@ -895,15 +895,19 @@ def setup_routes(app):
             extra_parts["date_to"] = date_to
         extra = _urlencode(extra_parts)
 
-        filters = Form(
-            Div(
-                Input(type="search", name="q", value=q, placeholder=t("dashboard.search_events"), cls="filter-input"),
-                Input(type="date", name="date_from", value=date_from, cls="filter-input", style="width:160px"),
-                Input(type="date", name="date_to", value=date_to, cls="filter-input", style="width:160px"),
-                Button(t("label.search"), type="submit", cls="btn btn-primary"),
-                cls="filter-bar",
-            ),
-            method="get", action="/history",
+        from ui.components.list_page import filter_field, filter_panel
+        filters = filter_panel(
+            "/history",
+            filter_field(t("label.search"), Input(type="search", name="q", value=q,
+                                                  placeholder=t("dashboard.search_events"), cls="search-input"),
+                         field_id="history-q", wide=True),
+            filter_field(t("filter.from"), Input(type="date", name="date_from", value=date_from,
+                                                 cls="form-input form-input--sm date-input"),
+                         field_id="history-from"),
+            filter_field(t("filter.to"), Input(type="date", name="date_to", value=date_to,
+                                               cls="form-input form-input--sm date-input"),
+                         field_id="history-to"),
+            reset_href="/history", submit_label=t("label.search"),
         )
 
         table = activity_table(activities, title="", section_cls="", category_names=category_names,
@@ -912,7 +916,8 @@ def setup_routes(app):
         pager = pagination(page, total, per_page, "/history", extra) if pages > 1 else ""
 
         return await base_shell(
-            page_header(t("dashboard.activity_history"), A(t("dashboard.back_dashboard"), href="/dashboard", cls="btn btn-secondary")),
+            page_header(t("dashboard.activity_history"),
+                        A(t("dashboard.back_dashboard"), href="/dashboard", cls="btn btn--secondary")),
             Div(
                 filters,
                 P(t("dashboard.events_found", n=f"{total:,}"), cls="result-count") if q or date_from or date_to else "",

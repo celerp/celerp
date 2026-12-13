@@ -345,6 +345,70 @@ async def test_custodian_confirms_and_reports_a_problem(fa):
     assert responsible.status_code == 422
 
 
+async def _problem_traces(fa: FA, car: str) -> tuple:
+    """What a problem report leaves: the asset's problems and files, its problem and file events,
+    the company's fixed-asset notifications."""
+    from sqlalchemy import func
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.notification import Notification
+    from celerp.services.attachments import FILE_ATTACHED_EVENTS
+    fa.session.expire_all()
+    asset = await fa.asset(car)
+    events = await fa.session.scalar(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == fa.auth["company_id"], LedgerEntry.entity_id == car,
+        LedgerEntry.event_type.in_(["fa.asset.problem", FILE_ATTACHED_EVENTS["fa_asset"]])))
+    notes = await fa.session.scalar(select(func.count()).select_from(Notification).where(
+        Notification.company_id == fa.auth["company_id"], Notification.category == "fixed_assets"))
+    return len(asset.get("problems") or []), len(asset.get("files") or []), events, notes
+
+
+@pytest.mark.parametrize("who", ["stranger", "custody_moved_during_upload"])
+async def test_a_problem_report_from_someone_not_holding_the_asset_leaves_nothing(fa, monkeypatch, who):
+    """Only the custodian sends a problem report: a member not holding the asset is refused
+    before the photo is read or stored; one whose custody moves away while the photo uploads
+    is refused under the asset's lock. Either way no problem, file, event, notification or
+    stored file is left."""
+    from celerp.services import attachments
+    from celerp.services.attachments import local_attachment_url_path
+    from celerp_fixed_assets import custody
+
+    car = await _contributed(fa)
+    uid, custodian = await fa.member("viewer")
+    await _move(fa, car, date="2026-02-01", custodian={"user_id": str(uid)})
+    sender = await fa.role_headers("viewer") if who == "stranger" else custodian
+    stored, upload = [], attachments.CompanyFiles.upload
+
+    async def recorded_upload(self, file, *args, **kwargs):
+        meta = await upload(self, file, *args, **kwargs)
+        stored.append(meta)
+        return meta
+    monkeypatch.setattr(attachments.CompanyFiles, "upload", recorded_upload)
+    moved = []
+    if who == "custody_moved_during_upload":
+        # The custody check before the upload sees the custodian; a manager moves the asset to
+        # someone else (through the API, as a person would) before the report takes its lock.
+        held = custody.held
+
+        async def held_then_moved(session, company_id, user_id, asset_id):
+            state = await held(session, company_id, user_id, asset_id)
+            moved.append(await _move(fa, asset_id, date="2026-03-01", custodian={"name": "Someone else", "not_user": True}))
+            return state
+        monkeypatch.setattr(custody, "held", held_then_moved)
+    before = await _problem_traces(fa, car)
+
+    r = await fa.client.post(f"/fixed-assets/api/mine/{car}/problems", headers=sender,
+                             data={"text": "Brake light out"}, files={"photo": ("light.png", PNG, "image/png")})
+    assert r.status_code == 404, r.text
+    assert await _problem_traces(fa, car) == before
+    if who == "stranger":
+        assert stored == []
+    else:
+        # The photo was stored under the company's own folder and deleted again (no path resolves).
+        company = str(fa.auth["company_id"])
+        assert moved and stored and all(m["url"].lstrip("/").startswith(f"static/attachments/{company}/")
+                                        and local_attachment_url_path(company, m["url"]) is None for m in stored)
+
+
 # ── Checks ───────────────────────────────────────────────────────────────────
 
 

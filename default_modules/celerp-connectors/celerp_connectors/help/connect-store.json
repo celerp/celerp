@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "c803ffcc872a99a5db061fda6c35c18fa18211d847bbdcd1ea2e4f27ff7b8ebb",
+  "checked": "da2d452e9bf8d1be1320ca8e4bc64e1ec1a84c02c61899afc3192630d6e814a2",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",
@@ -21,8 +21,8 @@
       "capture": {"route": "/settings/cloud", "selector": "main .cloud-feature-card:has-text('Accounting Sync')", "actions": [], "evidence": ["{accounting}"]}
     },
     {
-      "text": "Once {access} is connected, this page has a {website} tab and an {accounting} tab, where you connect a store or books app and choose how often it syncs. The {payments} tab is where you connect Stripe so customers can pay your invoices online. After that, turning on Stripe sync from the Stripe card on the {accounting} tab brings in the customers, invoices, subscriptions and payouts already in Stripe.",
-      "labels": {"access": "settings_cloud.web_access", "website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments"},
+      "text": "Once Celerp Connect is active, use {website} or {accounting} to connect a store or books app. For an accounting connection, you can also choose how often it syncs. Use {payments} to connect Stripe so customers can pay your invoices online. After that, turning on Stripe sync from the Stripe card on the {accounting} tab brings in the customers, invoices, subscriptions and payouts already in Stripe.",
+      "labels": {"website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments"},
       "image": "img/connect-store-3.webp",
       "capture": {"route": "/settings/cloud?tab=website", "selector": "main", "actions": [], "evidence": ["main .settings-tabs a.tab--active[href='/settings/cloud?tab=website']", "main .settings-tabs a[href='/settings/cloud?tab=accounting']", "main .settings-tabs a[href='/settings/payments']"]}
     },

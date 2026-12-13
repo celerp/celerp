@@ -206,27 +206,6 @@
   },
   {
    "members": [
-    "ui/routes/docs_import.py::setup_routes.docs_import_mapped",
-    "ui/routes/lists_import.py::setup_routes.lists_import_mapped",
-    "ui/routes/settings_import.py::setup_routes.import_locations_mapped",
-    "ui/routes/settings_import.py::setup_routes.import_taxes_mapped",
-    "ui/routes/settings_import.py::setup_routes.import_terms_mapped",
-    "ui/routes/subscriptions_import.py::setup_routes.subs_import_mapped"
-   ],
-   "keep": "ui/routes/docs_import.py::setup_routes.docs_import_mapped",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
-    "ui/routes/docs_import.py::setup_routes.docs_import_revalidate",
-    "ui/routes/lists_import.py::setup_routes.lists_import_revalidate",
-    "ui/routes/subscriptions_import.py::setup_routes.subs_import_revalidate"
-   ],
-   "keep": "ui/routes/docs_import.py::setup_routes.docs_import_revalidate",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
     "ui/routes/docs_import.py::setup_routes.docs_import_template",
     "ui/routes/lists_import.py::setup_routes.lists_import_template",
     "ui/routes/subscriptions_import.py::setup_routes.subs_import_template"
@@ -333,25 +312,6 @@
   },
   {
    "members": [
-    "ui/routes/lists_import.py::setup_routes.lists_import_page",
-    "ui/routes/subscriptions_import.py::setup_routes.subs_import_page"
-   ],
-   "keep": "ui/routes/lists_import.py::setup_routes.lists_import_page",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
-    "ui/routes/lists_import.py::setup_routes.lists_import_preview",
-    "ui/routes/settings_import.py::setup_routes.import_locations_preview",
-    "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
-    "ui/routes/settings_import.py::setup_routes.import_terms_preview",
-    "ui/routes/subscriptions_import.py::setup_routes.subs_import_preview"
-   ],
-   "keep": "ui/routes/lists_import.py::setup_routes.lists_import_preview",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
     "ui/routes/migrations.py::_mapping",
     "ui/routes/migrations.py::_review"
    ],
@@ -364,14 +324,6 @@
     "ui/routes/reports.py::_sales_view._th"
    ],
    "keep": "ui/routes/reports.py::_aging_view._th",
-   "approval": "initial inventory"
-  },
-  {
-   "members": [
-    "ui/routes/reports.py::setup_routes.purchases_report",
-    "ui/routes/reports.py::setup_routes.sales_report"
-   ],
-   "keep": "ui/routes/reports.py::setup_routes.sales_report",
    "approval": "initial inventory"
   },
   {
@@ -436,11 +388,29 @@
   },
   {
    "members": [
+    "ui/routes/settings_import.py::setup_routes.import_locations_mapped",
+    "ui/routes/settings_import.py::setup_routes.import_taxes_mapped",
+    "ui/routes/settings_import.py::setup_routes.import_terms_mapped"
+   ],
+   "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_mapped",
+   "approval": "initial inventory"
+  },
+  {
+   "members": [
     "ui/routes/settings_import.py::setup_routes.import_locations_page",
     "ui/routes/settings_import.py::setup_routes.import_taxes_page",
     "ui/routes/settings_import.py::setup_routes.import_terms_page"
    ],
    "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_page",
+   "approval": "initial inventory"
+  },
+  {
+   "members": [
+    "ui/routes/settings_import.py::setup_routes.import_locations_preview",
+    "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
+    "ui/routes/settings_import.py::setup_routes.import_terms_preview"
+   ],
+   "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
    "approval": "initial inventory"
   },
   {
@@ -468,7 +438,6 @@
    "copies": {
     "celerp/services/auto_je.py::_draw_value": "initial inventory",
     "default_modules/celerp-inventory/celerp_inventory/projections.py::_set_quantity": "initial inventory",
-    "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_receive": "initial inventory",
     "default_modules/celerp-manufacturing/celerp_manufacturing/movements.py::_return": "initial inventory"
    }
   },

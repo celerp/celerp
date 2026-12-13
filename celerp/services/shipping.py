@@ -10,6 +10,7 @@ declared here so no surface can drift.
 """
 from __future__ import annotations
 
+from celerp.services.line_measures import in_lot_unit
 from celerp.services.list_behavior import DRAFT
 from celerp.services.money import to_float
 
@@ -48,12 +49,13 @@ SHIPMENT_HEADER_FIELDS: tuple[str, ...] = (
 def line_gross_weight(line: dict, item_state: dict, qty_is_weight: bool) -> tuple[float | None, str]:
     """A line's gross (packaged) weight: the item's catalog gross_weight x quantity.
 
-    Only defined for piece-quantity lines - when the quantity IS a weight, the
-    per-unit multiplication would be meaningless, so we return None and the
-    paper prints blank (never a fabricated figure).
+    Only defined for piece-quantity lines counted in the item's own sell unit
+    (line_measures.in_lot_unit) - when the quantity IS a weight, or is counted in
+    another unit, the per-unit multiplication would be meaningless, so we return
+    None and the paper prints blank (never a fabricated figure).
     """
     per_unit = item_state.get("gross_weight")
-    if not per_unit or qty_is_weight:
+    if not per_unit or qty_is_weight or not in_lot_unit(line, item_state):
         return None, ""
     try:
         qty = float(line.get("quantity") or 0)
