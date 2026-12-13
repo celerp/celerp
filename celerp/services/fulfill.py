@@ -126,7 +126,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
 
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
-    from celerp.services.account_roles import sold_lot_key
+    from celerp.services.account_roles import merge_survivors, sold_lot_key, surviving_key
     from celerp.services.record_quantities import sent_out_by
 
     if not lot_ids:
@@ -184,6 +184,17 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         units_back[lot], shared[lot] = had + units, given + share
         parts.setdefault(e.id, []).append((lot, share))
 
+    def spill(e: LedgerEntry) -> list[str]:
+        """The other sold lots return ``e`` can take back beyond the lot it names, in the order
+        it takes them: same SKU, sold before it, sent out by its note's invoice, most recent first."""
+        lot = e.metadata_[VALUED_FROM_KEY]
+        invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
+        sku = str(pool[lot].get("sku") or "").strip()
+        return sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
+                       and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
+                       and (not invoice or sent_out_by(pool[o], invoice))),
+                      key=lambda o: (made_at[o], o), reverse=True)
+
     live = [e for e in made if e.entity_id in held]
     # Returns are read in the order they were received: each takes what it names, then what
     # it brought back beyond that from older sales, before a later return takes anything, so
@@ -195,12 +206,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         units_left = units - got
         if units_left <= 0:
             continue
-        invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
-        sku = str(pool[lot].get("sku") or "").strip()
-        for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
-                             and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
-                             and (not invoice or sent_out_by(pool[o], invoice))),
-                            key=lambda o: (made_at[o], o), reverse=True):
+        for other in spill(e):
             units = min(units_left, sent[other] - units_back.get(other, Decimal(0)))
             if units > 0:
                 take(e, other, units)
@@ -209,19 +215,52 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
     booked: dict[str, list[Decimal]] = {}  # lot -> what each receipt booked against it
     took_back = await receipts_booked(session, cid, [e.entity_id for e in live], currency)
     scope = {lot: await sold_lot_key(session, cid, lot, pool[lot]) for lot in {lot for ps in parts.values() for lot, _ in ps}}
-    for e in live:  # each receipt's booked value over the lots it took back, each up to its share
-        # Money stays in the account or consignor scope it was booked in: a receipt pays back
-        # only the lots of the scope of the lot it was valued from, and what it booked apart
-        # from their shares stays on that lot and is named, never moved to another scope.
-        named = e.metadata_[VALUED_FROM_KEY]
-        mine = [(lot, share) for lot, share in parts[e.id] if scope[lot] == scope[named]]
-        left = took_back[e.entity_id]
-        count(note_sku(e), Decimal(0), money_net(left, money_total(share for _lot, share in mine)))
+
+    def book(e: LedgerEntry, left: Decimal, mine: list[tuple[str, Decimal]]) -> Decimal:
+        """``left``, booked by return ``e``, over ``mine`` (lot, share) in order, each up to its
+        share; what is left beyond them stays on the lot ``e`` names and is returned. Money
+        stays in the account or consignor scope it was booked in: ``mine`` holds only lots of
+        the scope of the lot ``e`` was valued from, never another scope's."""
         for lot, share in mine:
             given = min(left, share)
             booked.setdefault(lot, []).append(given)
             left = money_net(left, given)
-        booked.setdefault(named, []).append(left)
+        booked.setdefault(e.metadata_[VALUED_FROM_KEY], []).append(left)
+        return left
+
+    for e in live:  # each receipt's booked value over the lots it took back, each up to its share
+        named = e.metadata_[VALUED_FROM_KEY]
+        mine = [(lot, share) for lot, share in parts[e.id] if scope[lot] == scope[named]]
+        count(note_sku(e), Decimal(0), money_net(took_back[e.entity_id], money_total(share for _lot, share in mine)))
+        book(e, took_back[e.entity_id], mine)
+    # An undo posts back what its receipts booked, as the release that recorded it chose, so a
+    # wholly undone receipt can leave cost of sales reversed (or restored) on the books. That
+    # residue, per note and scope (every standing return entry of the note less what its live
+    # receipts booked), goes over the lots its undone receipts named and could spill to, in the
+    # order a live receipt's value does, each up to what its sale has left to relieve; units
+    # never: an undone receipt holds none.
+    gone = [e for e in made if e.entity_id not in held and e.metadata_.get("source_return_cn")]
+    survivors = await merge_survivors(session, cid) if gone else {}
+    kept = {e.entity_id for e in live}
+    for note in sorted({e.metadata_["source_return_cn"] for e in gone}):
+        residue = await auto_je.return_receipt_booked(session, cid, note)
+        for r in (await session.execute(select(LedgerEntry).where(
+                LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.return_received",
+                LedgerEntry.entity_id == note).order_by(LedgerEntry.id))).scalars().all():
+            if any(isinstance(x, dict) and x.get("item_id") in kept for x in (r.data or {}).get("items") or []):
+                for k, v in (await auto_je.return_receipt_booked(session, cid, note, r.idempotency_key)).items():
+                    residue[k] = money_net(residue.get(k, Decimal(0)), v)
+        mine = [e for e in gone if e.metadata_["source_return_cn"] == note]
+        lots = list(dict.fromkeys(lot for e in mine for lot in (e.metadata_[VALUED_FROM_KEY], *spill(e))))
+        for lot in lots:
+            if lot not in scope:
+                scope[lot] = await sold_lot_key(session, cid, lot, pool[lot])
+        for k, left in sorted(residue.items(), key=lambda kv: str(kv[0])):
+            ours = [e for e in mine if k is None or surviving_key(scope[e.metadata_[VALUED_FROM_KEY]], survivors) == k]
+            if left and ours:
+                count(note_sku(ours[0]), Decimal(0), book(ours[0], left, [
+                    (lot, max(money_net(relieved[lot], money_total(booked.get(lot, ()))), Decimal(0)))
+                    for lot in lots if k is None or surviving_key(scope[lot], survivors) == k]))
     return ({lot: (units_back.get(lot, Decimal(0)), money_total(booked.get(lot, ())))
              for lot in units_back.keys() | booked.keys() if lot in lot_ids},
             {k: ReturnExcess(k[1], u, v) for k, (u, v) in over.items()})

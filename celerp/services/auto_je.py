@@ -6543,29 +6543,42 @@ async def create_for_consigned_return_bought(
     )
 
 
-async def return_receipt_booked(session, company_id, cn_id: str, key: str) -> dict[str | None, _Dec]:
+async def return_receipt_booked(session, company_id, cn_id: str, key: str | None = None) -> dict[str | None, _Dec]:
     """The cost of goods sold credit note ``cn_id``'s receipt of returned goods under ``key``
     took back, per inventory account and consignor payable it put the goods back on, as its
     standing entry (live_entries) posted it; empty when it posted none or its entry no longer
-    stands. Every release posts what it booked here (an older one summed its lots per account
-    before rounding), so this, never a value worked out from a lot's cost, is what the receipt
-    reversed. The entry posts the reversal on its COGS line and then the accounts it went back
-    to, before any stock gain (create_for_return_received), so those accounts are read in
+    stands. With no ``key``, the same per scope summed over every standing return entry of the
+    note, its undos included: an undo reads negative, by what it put back on cost of sales.
+    Every release posts what it booked here (an older one summed its lots per account before
+    rounding, and an undo of one swapped what that release chose), so this, never a value
+    worked out from a lot's cost, is what the receipts reversed. An entry posts the reversal on
+    its COGS lines and then the accounts the goods went back to, before any stock gain
+    (create_for_return_received; an undo the same lines swapped), so those accounts are read in
     order up to the COGS lines' amount, wherever the COGS lines sit; an entry whose accounts
     cannot cover that amount keeps only its total, under None."""
-    je_id = (await live_entries(session, company_id, [_return_je_id(cn_id, key)]))[_return_je_id(cn_id, key)]
-    row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
-    state = (row.state or {}) if row is not None else {}
-    if state.get("status") != "posted":
-        return {}
+    if key is None:
+        rows = await _doc_auto_jes(session, company_id, cn_id, "return:", posted=True)
+    else:
+        je_id = (await live_entries(session, company_id, [_return_je_id(cn_id, key)]))[_return_je_id(cn_id, key)]
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+        rows = [row] if row is not None and (row.state or {}).get("status") == "posted" else []
     settings = await current_settings(session, company_id)
-    entries = state.get("entries") or []
+    survivors = await merge_survivors(session, company_id)
+    out: dict[str | None, _Dec] = {}
+    for row in rows:
+        for scope, amount in _return_entry_booked(row.state.get("entries") or [], settings, survivors).items():
+            out[scope] = money_total((out.get(scope, _Dec(0)), amount))
+    return out
+
+
+def _return_entry_booked(entries: list[dict], settings: dict, survivors) -> dict[str | None, _Dec]:
+    """return_receipt_booked of one entry's lines, signed by its COGS lines' net credit."""
     total = money_total(money_net(e.get("credit"), e.get("debit")) for e in entries if line_has_role(settings, e, R.COGS))
     if not total:
         return {}
-    survivors = await merge_survivors(session, company_id)
+    sign = 1 if total > 0 else -1
     out: dict[str | None, _Dec] = {}
-    left = total
+    left = sign * total
     for e in entries:
         if line_has_role(settings, e, R.COGS):
             continue
@@ -6575,8 +6588,8 @@ async def return_receipt_booked(session, company_id, cn_id: str, key: str) -> di
         if not payable and not any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
             break
         scope = surviving_key(party_key(e["account"], e.get("contact")), survivors) if payable else e["account"]
-        amount = min(money_net(e.get("debit"), e.get("credit")), left)
-        out[scope] = money_total((out.get(scope, _Dec(0)), amount))
+        amount = min(sign * money_net(e.get("debit"), e.get("credit")), left)
+        out[scope] = money_total((out.get(scope, _Dec(0)), sign * amount))
         left = money_net(left, amount)
     return out if left == 0 else {None: total}
 

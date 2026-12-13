@@ -474,28 +474,63 @@ async def _undone_as_released(session, auth, cn: str, part: Decimal) -> None:
     await session.commit()
 
 
-async def test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
-        client, session, auth):
-    """Two units sold at 10.00 each; one comes back (10.00), the other comes back and a release
-    undid that receipt taking back only 5.00 of it, so 15.00 of the sale's 20.00 stands reversed.
-    The unit that comes back now takes back the 5.00 the sale still books, never 10.00: cost of
-    sales is where it was before the sale, never below it, and the lot is valued at what came
-    off cost of sales."""
-    sku = f"RRU-{uuid.uuid4().hex[:4]}"
-    cogs = await _net(session, auth, "cogs")
-    lot, inv = await _sold(client, auth, sku, 2, 20.0)
-    assert await _net(session, auth, "cogs") == cogs + 20
-    first = await _memo(client, auth, inv, [(sku, 1, 40.0)])
-    assert (await _return(client, auth, first, sku, 1)).json()["total_cogs_reversed"] == "10.00"
+async def _half_undone(client, session, auth, inv: str, sku: str, part: Decimal) -> None:
+    """One unit of ``sku`` comes back on a credit note on ``inv`` and a release undid that
+    receipt taking back ``part`` of what it booked."""
     undone = await _memo(client, auth, inv, [(sku, 1, 40.0)])
     assert (await _return(client, auth, undone, sku, 1)).status_code == 200
     u = await client.delete(f"/docs/{undone}/receive-return", headers=auth["headers"])
     assert u.status_code == 200, u.text
-    await _undone_as_released(session, auth, undone, Decimal("0.5"))
-    assert await _net(session, auth, "cogs") == cogs + 5
+    await _undone_as_released(session, auth, undone, part)
+
+
+@pytest.mark.parametrize(("part", "undone_first"), [
+    (Decimal("0.5"), False), (Decimal("0.5"), True), (Decimal("1.5"), False), (Decimal("1.5"), True)])
+async def test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
+        client, session, auth, part, undone_first):
+    """Two units sold at 10.00 each; one comes back (10.00), the other comes back and a release
+    undid that receipt taking back ``part`` of it (5.00, or 15.00 when the release took back
+    more than its receipt booked), in either order. The unit that comes back last takes back
+    exactly what the sale still books: cost of sales is where it was before the sale, never
+    past it either way, and the lot is valued at what came off cost of sales."""
+    sku = f"RRU-{uuid.uuid4().hex[:4]}"
+    cogs = await _net(session, auth, "cogs")
+    _lot_id, inv = await _sold(client, auth, sku, 2, 20.0)
+    assert await _net(session, auth, "cogs") == cogs + 20
+    if undone_first:
+        await _half_undone(client, session, auth, inv, sku, part)
+    first = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, first, sku, 1)).json()["total_cogs_reversed"] == "10.00"
+    if not undone_first:
+        await _half_undone(client, session, auth, inv, sku, part)
+    left = (10 * part).quantize(Decimal("0.01"))  # what the sale still books: 20 - 10 - 10 + 10 * part
+    assert await _net(session, auth, "cogs") == cogs + left
     last = await _memo(client, auth, inv, [(sku, 1, 40.0)])
     r = await _return(client, auth, last, sku, 1)
     assert r.status_code == 200, r.text
-    assert r.json()["total_cogs_reversed"] == "5.00", r.text
+    assert Decimal(r.json()["total_cogs_reversed"]) == left, r.text
     assert await _net(session, auth, "cogs") == cogs
-    assert Decimal(str((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"])) == 5
+    assert Decimal(str((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"])) == left
+
+
+async def test_a_consigned_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
+        client, session, auth):
+    """The same on consigned goods, where a return puts the cost back on the consignor payable:
+    two units sold at 5.00, one back (5.00), one back and undone by a release taking back only
+    2.50; the last unit restores the 2.50 the sale still owes the consignor, never 5.00."""
+    _consignment, lot = await _consign(client, session, auth)
+    doc = await _sell(client, session, auth, lot)
+    sku = (await _state(session, auth, lot))["sku"]
+    first = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, first, sku, 1, lot)).json()["total_cogs_reversed"] == "5.00"
+    undone = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, undone, sku, 1, lot)).status_code == 200
+    u = await client.delete(f"/docs/{undone}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await _undone_as_released(session, auth, undone, Decimal("0.5"))
+    assert (await _books(session, auth, COGS))[COGS] == 2.5
+    last = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    r = await _return(client, auth, last, sku, 1, lot)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "2.50", r.text
+    assert await _books(session, auth, PAYABLE, COGS) == {PAYABLE: 0.0, COGS: 0.0}
