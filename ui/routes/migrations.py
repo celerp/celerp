@@ -263,8 +263,8 @@ async def gate(request: Request, mode: WizardMode):
             from ui.routes.auth import _api_error_page
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
         if bootstrapped:
-            from ui.routes.help import _LOGIN
-            return RedirectResponse(_LOGIN, status_code=302)
+            from ui.routes.help import LOGIN
+            return RedirectResponse(LOGIN, status_code=302)
         return await setup_code_step(request, mode.base)
     # The role is the API's, never the cookie's: the cookie is unsigned, and an upload
     # page runs this before its archive is read (ui.security.upload_sender).

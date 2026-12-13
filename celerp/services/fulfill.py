@@ -197,10 +197,14 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         units_back[lot], shared[lot] = had + units, given + share
         parts.setdefault(e.id, []).append((lot, share))
 
+    def valued_lot(e: LedgerEntry) -> str:
+        """The lot return ``e`` was valued from; a stock gain, valued from no lot, names its own."""
+        return e.metadata_.get(VALUED_FROM_KEY, e.entity_id)
+
     def spill(e: LedgerEntry) -> list[str]:
         """The other sold lots return ``e`` can take back beyond the lot it names, in the order
         it takes them: same SKU, sold before it, sent out by its note's invoice, most recent first."""
-        lot = e.metadata_[VALUED_FROM_KEY]
+        lot = valued_lot(e)
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
         sku = str(pool[lot].get("sku") or "").strip()
         return sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
@@ -221,7 +225,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
             reopened[lot] = sum_quantities((reopened.get(lot, 0), (e.data or {}).get("quantity")))
             continue
         gain = VALUED_FROM_KEY not in e.metadata_
-        units, lot = held[e.entity_id], e.metadata_.get(VALUED_FROM_KEY, e.entity_id)
+        units, lot = held[e.entity_id], valued_lot(e)
         got = Decimal(0)
         if not gain:
             got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))

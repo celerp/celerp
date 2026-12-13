@@ -1114,7 +1114,7 @@ def _owner_panel(entity_id: str, preview: dict) -> FT:
         Input(type="hidden", name="owner", value=owner),
         Label(_label("generation_mode"),
               Select(*[Option(_value_text("generation_mode", m), value=m, selected=(m == mode)) for m in _MODES],
-                     name="mode", cls="form-input form-input--inline")) if owner == CELERP else "",
+                     name="mode", cls="form-input form-input--sm")) if owner == CELERP else "",
         Div(*_owner_preview(preview), id="sub-owner-preview", hx_get=f"{base}/preview",
             hx_include="closest form", hx_trigger="change from:closest form", **PREVIEW_ATTRS),
         operation_key_input(),
