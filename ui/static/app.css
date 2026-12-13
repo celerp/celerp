@@ -477,7 +477,7 @@ a:hover { text-decoration: underline; }
 .data-table td { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A header over figures sits right, over them, but reads as a label in the headers' face. */
 .data-table td.cell--money, .data-table td.cell--rate, .data-table td.cell--weight,
-.data-table td.cell--number, .cell--number { text-align: right; font-family: var(--font-mono); }
+.data-table td.cell--number, .cell--number { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 /* A quantity with its unit ("1 piece") is a figure too: it sits right with the other numbers. */
 .data-table td.cell--paired:not(.cell--conversion) { text-align: right; }
 /* Free text that can run long (an asset's name) wraps at a readable measure instead of
@@ -602,7 +602,7 @@ th.cell--number { font-family: inherit; }
   background: var(--c-bg3); border-color: var(--c-bg3);
   opacity: 0.55; cursor: not-allowed;
 }
-.cell-input--number { text-align: right; font-family: var(--font-mono); }
+.cell-input--number { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 /* Every number box sits right, like the figures it edits. */
 input[type="number"] { text-align: right; }
 .cell-input--select { cursor: pointer; background: var(--c-bg2); }
@@ -610,11 +610,12 @@ input[type="number"] { text-align: right; }
 .cell-input--status { cursor: pointer; background: var(--c-bg2); }
 .cell-input--status option { background: var(--c-bg2); color: var(--c-text); }
 .cell--alert { color: var(--c-red); }
-.cell--mono { font-family: var(--font-mono); font-size: 11px; }
+/* SKUs and document numbers: a slashed zero, so 0 never reads as O. */
+.cell--mono { font-family: var(--font-mono); font-size: 11px; font-feature-settings: "zero"; }
 /* The "--" empty mark keeps the body font: monospace spaces it out to "- -". */
 .cell-empty { font-family: var(--font); }
-.cell-money { font-family: var(--font-mono); }
-.cell-weight { font-family: var(--font-mono); }
+.cell-money { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.cell-weight { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-actions { display: flex; gap: 4px; align-items: center; }
 
 .col-checkbox { width: 28px; }
@@ -722,7 +723,7 @@ input[type="number"] { text-align: right; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(180px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; margin-bottom: 24px; }
 .kpi-card { background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 14px 16px; }
 .kpi-label { font-size: 11px; color: var(--c-text2); font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
-.kpi-value { font-size: 20px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); }
+.kpi-value { font-size: 20px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); font-variant-numeric: tabular-nums; }
 .kpi-sub { font-size: 10px; color: var(--c-text2); margin-top: 2px; }
 .kpi-card--alert { border-color: rgba(239,68,68,0.3); }
 .kpi-card--alert .kpi-value { color: var(--c-red); }
@@ -3932,7 +3933,7 @@ img.receipt-thumb { height: 48px; width: auto; border-radius: 4px; }
 .doc-summary-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius); margin-bottom: 16px; }
 .doc-summary-fact { padding: 10px 14px; border-left: 1px solid var(--c-border); min-width: 0; }
 .doc-summary-fact:first-child { border-left: 0; }
-.doc-summary-fact .meta-value { overflow-wrap: anywhere; }
+.doc-summary-fact .meta-value { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* A click-to-edit value starts under its label as a plain one does: its chip (6px padding and a
    1px border) reaches out past the text only when hovered. */
 .doc-summary-fact .meta-value > .editable-cell { margin-inline-start: calc(-6px - 1px); }
