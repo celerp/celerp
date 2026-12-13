@@ -177,7 +177,7 @@ async def test_a_weight_unit_correction_on_an_item_holding_another_weight_needs_
     await session.commit()
     r = await _patch_sell_by(client, auth, item, "gram")
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["message_key"] == "inventory.err_sell_unit_needs_quantity"
+    assert r.json()["detail"]["message_key"] == "inventory.err_switch_needs_weight"
     assert await _shown(session, auth, item) == ("carat", 10, 2, "gram")
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
         "sell_by": {"new": "gram"}, "quantity": {"new": 2}}})
@@ -307,13 +307,12 @@ async def test_a_weight_item_moved_to_pieces_needs_its_count(client, auth, sessi
 
 
 async def test_import_judges_a_row_moving_the_sell_unit_without_its_quantity(client, auth, session):
-    """The CSV door decides as every door (units.sell_unit_needs_quantity): a row moving a
+    """The CSV door decides as every door (resolve_item_amounts): a row moving a
     piece item onto a weight unit alone is refused asking for its quantity; one moving a
     carat item to gram alone is a unit correction and previews clean."""
     piece = await _create(client, auth, "WB-IMP", 3, sell_by="piece")
     errors = await _preview(client, auth, [{"sku": "WB-IMP", "name": "WB-IMP", "sell_by": "carat"}], upsert=True)
-    assert [(e["row"], e["field"], e.get("message_key")) for e in errors] == [
-        (1, "quantity", "inventory.err_sell_unit_needs_quantity")], errors
+    assert [(e["row"], e["field"], e["code"]) for e in errors] == [(1, "sell_by", "switch_needs_weight")], errors
     assert (await _shown(session, auth, piece))[:2] == ("piece", 3)
     item = await _create(client, auth, "WB-IMQ", 10)
     assert await _preview(client, auth, [{"sku": "WB-IMQ", "name": "WB-IMQ", "sell_by": "gram"}], upsert=True) == []

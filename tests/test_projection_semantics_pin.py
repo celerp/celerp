@@ -84,7 +84,7 @@ PINNED = {
     "celerp/embedded_pg.py": "4b9f881ab12b52cd",
     "celerp/error_body.py": "a6efa39235c939ee",
     "celerp/events/__init__.py": "3543b4693a36a109",
-    "celerp/events/engine.py": "f2276ea6df33aa70",
+    "celerp/events/engine.py": "4c58f5ea466a9ac0",
     "celerp/events/schemas.py": "32f1df009db8d238",
     "celerp/events/types.py": "87e7c24b48b55aa9",
     "celerp/gateway/__init__.py": "8d4946b2f29e3f22",
