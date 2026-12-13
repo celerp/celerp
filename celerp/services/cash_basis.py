@@ -226,7 +226,8 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     the issue put is read from the posting of its latest life (_latest_lives), voided or not: a
     void takes that tax back by its own entries, which are moves on their day, never a change of
     what the issue put. Goods sent back took their own tax off the pending role too, which is no
-    part of the issue."""
+    part of the issue. A code whose issue put nothing pending (a 0% rate, a tax that rounds to
+    nothing) defers nothing and is absent from the answer: it is due on its tax day, as accrual."""
     from celerp.services.auto_je import _GOODS_MOVEMENTS, _doc_auto_jes, _doc_je_prefix
     from celerp.services.ledger_rows import entry_rows
     prefix = _doc_je_prefix(doc_id)
@@ -257,7 +258,8 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     out = {}
     for key in _targets(state):
         held = (key[0], key[1] or due)
-        out[key] = -moved.get(held, Decimal(0)) / put[held] if put.get(held) else Decimal(0)
+        if put.get(held):
+            out[key] = -moved.get(held, Decimal(0)) / put[held]
     return out
 
 

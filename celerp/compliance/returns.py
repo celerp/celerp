@@ -290,17 +290,18 @@ async def _compute(session, company_id, ret: Return) -> dict:
             # day its reversal posts (reversed_on), as its entries do.
             accrual = Decimal(sum(weight for day, weight in (
                 (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1)) if ret.start <= day <= ret.end))
-            if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
-                share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
-        rows = _rows(doc_id, doc, ret, marks, accrual, share)
+        if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
+            share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
+        rows = _rows(doc_id, doc, ret, marks, accrual, share if issued else {})
         moved = record["moved"] if record else {}
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
         for group, mine in zip(out, rows):
             group.extend(mine)
         if any(left.values()):
-            whole = {tax.get("account"): Decimal(1) for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for tax in taxes}
-            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), whole), left, record,
-                         marks, out)
+            # Leftover movement on the side's tax role belongs to the lines whose tax went there:
+            # every line but one whose tax its issue held pending (that tax leaves the pending role).
+            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
+                         left, record, marks, out)
         if doc_side(doc.get("doc_type")) == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
             for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
@@ -425,7 +426,8 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
           share: dict[tuple[str | None, str | None], Decimal]) -> tuple[list[dict], list[dict], list[dict]]:
     """One document's return rows in its own currency, as (placed, unclassified, excluded): each
     tax at ``accrual`` (the weight of its tax day in the period, a credit or debit note signed
-    negative), a cash-basis tax at its code's ``share`` (the share of it due in the period); a tax with no
+    negative), a cash-basis tax at its code's ``share`` (the share of it due in the period) when its
+    issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), Decimal(-1) if doc.get("doc_type") in _NEGATIVE else Decimal(1)
@@ -448,7 +450,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 if not (mark and mark["kind"] == "classify"):
                     continue
                 tags, marked = mark["report_tags"], {"classified": True}
-            factor = share.get(cash_basis_key(tax), Decimal(0)) if tax.get("cash_basis") else accrual
+            factor = share.get(cash_basis_key(tax), accrual) if tax.get("cash_basis") else accrual
             if not factor:
                 continue
             base = source_base if tax.get("base") is None else to_decimal(tax["base"])
