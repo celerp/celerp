@@ -163,12 +163,13 @@ def _signed(amount: Decimal, like: Decimal) -> Decimal:
     return -amount if like < 0 else amount
 
 
-async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, currency: str) -> tuple[Cells, Decimal]:
-    """What of a document's issue pending tax and of what it is due the credit notes crediting
-    it (credit_applications) left: each note takes off its own issue pending tax, fund by fund and
-    code by code (_held_on), in the share of the note that credits the document, and what it
-    credits off the due. A note carrying no cash-basis tax takes none, so crediting an untaxed
-    line moves no tax, and one on a single code takes that code's. Goods sent
+async def _left(session, company_id, doc_id: str, state: dict, issued: Cells) -> tuple[Cells, Decimal]:
+    """What of a document's issue pending tax and of what it is due the credit notes issued
+    against it (credit_applications, ``original_doc_id``) left: each takes off its own issue
+    pending tax, fund by fund and code by code (_held_on), and its whole credit off the due. A note
+    carrying no cash-basis tax takes none, so crediting an untaxed line moves no tax, and one on a
+    single code takes that code's. A note only applied to the document reduces neither: it settles
+    what it applies, as a payment does (outstanding_balance). Goods sent
     back to the supplier already took their own tax off ``issued`` (their return's entry is the
     document's), so what their return took off what it owes (``returned_credit``) comes off the due.
     The notes are Documents' own: refused (ModuleOff) while the company cannot use that module."""
@@ -178,14 +179,13 @@ async def _left(session, company_id, doc_id: str, state: dict, issued: Cells, cu
     left = {fund: dict(cells) for fund, cells in issued.items()}
     due = money_net(amount_due(state), state.get("returned_credit") or 0)
     for note_id, note, credits in (await credit_applications(session, company_id, {doc_id: state}))[doc_id]:
+        if note.get("original_doc_id") != doc_id:
+            continue
         _, theirs, _ = await _pending(session, company_id, note_id, note)
-        whole = amount_due(note)
         for fund, cells in theirs.items():
             for held, tax in cells.items():
-                share = (booked_shares([Booked(abs(tax), whole)], [min(credits, whole)], currency)[0]
-                         if whole > 0 else abs(tax))
                 mine = left.setdefault(fund, {})
-                mine[held] = money_total((mine.get(held, Decimal(0)), _signed(share, tax)))
+                mine[held] = money_total((mine.get(held, Decimal(0)), tax))
         due = money_net(due, credits)
     return left, due
 
@@ -199,8 +199,8 @@ def _still_pending(left: Decimal, owed, due, currency: str) -> Decimal:
 
 async def settle(session, company_id, user_id, doc_ids, day: str) -> None:
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
-    each fund, for each code, is what the credit notes crediting it left of the issue pending tax (_left)
-    times the share still outstanding of what they left due (none once its cut-off posted), dated
+    each fund, for each code, is what the credit notes issued against it left of the issue pending
+    tax (_left) times the share still outstanding of what they left due (none once its cut-off posted), dated
     ``day``. Reads the document after the allocation; a no-op when nothing moves."""
     from celerp.services.auto_je import company_currency, has_cash_basis_tax
     currency = await company_currency(session, company_id)
@@ -211,7 +211,7 @@ async def settle(session, company_id, user_id, doc_ids, day: str) -> None:
             continue
         now, put, cut = await _pending(session, company_id, doc_id, state)
         owed = outstanding_balance(state)
-        left, due = await _left(session, company_id, doc_id, state, put, currency)
+        left, due = await _left(session, company_id, doc_id, state, put)
         moves = _nonzero({fund: {held: amount - (Decimal(0) if cut or owed is None else _still_pending(
             left.get(fund, {}).get(held, Decimal(0)), owed, due, currency)) for held, amount in cells.items()}
             for fund, cells in now.items()}, currency)

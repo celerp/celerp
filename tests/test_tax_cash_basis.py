@@ -275,15 +275,16 @@ async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_t
 
 
 async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, session):
-    """A credit note settles the tax it carries itself, never a share of the invoice's: on an
-    invoice of 1000 at a cash-basis 21% beside 1000 untaxed (2210, unpaid), crediting the untaxed
-    line moves no tax (all 210 is still owed by the customer), and crediting the taxed line clears
-    the invoice's pending tax with nothing recognized net. Both leave the same total, so only the
-    split tells them apart. A note issued against the invoice does the same as one applied to it, a
-    note applied in part settles that part of its tax (the rest waits on the note until it is used),
-    a payment after a credit moves the tax share of what is still owed, and a supplier credit note
-    on a bill does the same with input tax."""
-    async def credited(side: str, note_lines, apply: float | None = None, against: bool = False):
+    """A credit note issued against a document moves the tax it carries itself, never a share of
+    the document's: on an invoice of 1000 at a cash-basis 21% beside 1000 untaxed (2210, unpaid),
+    crediting the untaxed line moves no tax (all 210 is still owed by the customer), and crediting
+    the taxed line clears the invoice's pending tax with nothing recognized net. Both leave the same
+    total, so only the split tells them apart. A payment after such a credit moves the tax share of
+    what is still owed, and a supplier credit note issued against a bill does the same with input
+    tax. A note of its own applied to the document settles it as a payment would: the share of the
+    invoice's tax that the applied amount settles falls due, and the note's own tax falls due in
+    the share of the note used."""
+    async def credited(side: str, note_lines, apply: float | None = None, against: bool = True):
         auth, caja = await _cash_company(client, session, side)
         kind, note_kind, path = (("invoice", "credit_note", "apply-to-invoice") if side == "sales"
                                  else ("bill", "debit_note", "apply-to-bill"))
@@ -309,23 +310,28 @@ async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, ses
     assert await split(auth) == (-105.0, -105.0)
     auth, _ = await credited("sales", [True])
     assert await split(auth) == (0.0, 0.0)
-    auth, _ = await credited("sales", [False], against=True)
-    assert await split(auth) == (-210.0, 0.0)
-    auth, inv = await credited("sales", [True], apply=605.0)
-    assert await split(auth) == (0.0, 0.0)
-    ok(await pay(client, auth, inv, 1605.0))
-    assert await split(auth) == (105.0, -105.0)
     auth, _ = await credited("purchase", [False])
     assert await split(auth, "purchase") == (210.0, 0.0)
     auth, _ = await credited("purchase", [True])
     assert await split(auth, "purchase") == (0.0, 0.0)
+    # Applied, not issued against: 1000 of 2210 settled makes 210 x 1000 / 2210 = 95.02 due.
+    auth, _ = await credited("sales", [False], against=False)
+    assert await split(auth) == (-114.98, -95.02)
+    # 605 of the taxed note (1210) applied: 210 x 605 / 2210 = 57.49 of the invoice's tax falls
+    # due and half the note's 210 comes back; the rest of each when the invoice is paid.
+    auth, inv = await credited("sales", [True], apply=605.0, against=False)
+    assert await split(auth) == (-47.51, 47.51)
+    ok(await pay(client, auth, inv, 1605.0))
+    assert await split(auth) == (105.0, -105.0)
+    auth, _ = await credited("purchase", [False], against=False)
+    assert await split(auth, "purchase") == (114.98, 95.02)
 
 
 @pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
 async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session, own):
     """With two cash-basis rates on one invoice, the 10% one posting to its own account or to the
-    output tax account with the 21% one, a credit note on the line of one rate moves that rate's
-    tax only: crediting the 10% line of 1000 at 21% and 1000 at 10% (2310, unpaid) recognizes
+    output tax account with the 21% one, a credit note issued against it on the line of one rate
+    moves that rate's tax only: crediting the 10% line of 1000 at 21% and 1000 at 10% (2310, unpaid) recognizes
     nothing, and paying the 1210 still owed recognizes the 210 of the 21% rate alone. What fell due
     is read rate by rate (share_due_in), so the 10% rate is wholly due and the 21% one not at all
     until the payment, also when both rates are due on one account."""
@@ -343,9 +349,7 @@ async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(cl
                        "sales"))["IVA reducido caja"]["id"]
     inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(1000.0, caja), line(1000.0, red)]))
     assert inv["total"] == 2310.0
-    note = await finalized(client, auth, await doc(client, auth, "credit_note", [line(1000.0, red)]))
-    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
-        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex}))
+    await finalized(client, auth, await doc(client, auth, "credit_note", [line(1000.0, red)], original_doc_id=inv["id"]))
     reduced = ("2121",) if own else ()
 
     async def accounts():

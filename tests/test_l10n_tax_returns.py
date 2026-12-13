@@ -317,20 +317,47 @@ async def _reduced(client, auth, side: str, own: bool) -> dict:
 @pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
 async def test_return_places_cash_basis_tax_by_the_rate_a_credit_note_carries(client, session, zz_modules, own):
     """Two cash-basis rates on one invoice, the 10% one due on its own account or on the output tax
-    account with the 21% one: a credit note on the line of one rate makes that rate's tax due and
-    leaves the other rate pending, so the return lists the credited line's tax against the note and
+    account with the 21% one: a credit note issued against it on the line of one rate makes that
+    rate's tax due and leaves the other rate pending, so the return lists the credited line's tax against the note and
     nothing on the other line."""
     auth, c = await _es(client, session)
     red = (await _reduced(client, auth, "sales", own))["IVA reducido caja"]["id"]
     inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
-    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 6))
-    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
-        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex, "date": day(-1, 6)}))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(-1, 6), original_doc_id=inv["id"])
     await _prepare(client, auth, "303", period("zzES"))
     box = await _return(client, auth, "303", period("zzES"), box="03")
     assert sorted((row["doc_id"] == inv["id"], row["line_index"], row["tax"]) for row in box["lines"]
                   if row["doc_id"] in (inv["id"], note["id"])) == [(False, 0, -100.0), (True, 1, 100.0)]
 
+
+@pytest.mark.parametrize("note_lines, applied, paid, placed", [
+    ([("iva", 1000.0)], 1200.0, 5.0, {-1: (208.26, -210.0), 0: (0.87, 0.0)}),
+    ([("red", 1000.0)], 1100.0, 110.0, {-1: (190.91, -100.0), 0: (19.09, 0.0)}),
+    ([("iva", 500.0)], 605.0, 0.0, {-1: (105.0, -105.0), 0: (0.0, 0.0)}),
+], ids=["accrual-note-in-part", "cash-note-of-another-rate", "accrual-note-of-half"])
+async def test_return_makes_cash_basis_tax_due_on_what_a_credit_note_of_its_own_settles(
+        client, session, zz_modules, note_lines, applied, paid, placed):
+    """A credit note not issued against a cash-basis invoice (1000 at 21%, 1210) but applied to it
+    settles what it applies, as a payment would: the quarter of the set-off lists the invoice's tax
+    in the share settled (applying 1200 makes 210 x 1200 / 1210 = 208.26 due), whatever rate or
+    regime the note's own tax has, and a later receipt makes due only its own share (5 of 1210
+    makes 0.87 due). The note lists its own tax: on its tax day when accrual, when used when cash
+    basis."""
+    auth, c = await _es(client, session)
+    codes_ = {"iva": c["iva"], "red": (await _reduced(client, auth, "sales", False))["IVA reducido caja"]["id"]}
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
+    note = await _issued(client, auth, "credit_note", [line(amount, codes_[k]) for k, amount in note_lines], day(-1, 6))
+    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+        "target_doc_id": inv["id"], "amount": applied, "idempotency_key": uuid.uuid4().hex, "date": day(-1, 7)}))
+    if paid:
+        ok(await pay(client, auth, inv["id"], paid, date=day(0, 1)))
+
+    async def listed(n: int) -> tuple[float, float]:
+        await _prepare(client, auth, "303", period("zzES", n))
+        rows = (await _return(client, auth, "303", period("zzES", n), box="03"))["lines"]
+        return tuple(round(sum(r["tax"] for r in rows if r["doc_id"] == d), 2) for d in (inv["id"], note["id"]))
+
+    assert {n: await listed(n) for n in placed} == placed
 
 async def test_return_places_cash_basis_tax_by_rate_on_a_part_paid_invoice_through_a_replay(client, session, zz_modules):
     """Two cash-basis rates due on the output tax account, the invoice (2310) half paid in one
@@ -343,9 +370,7 @@ async def test_return_places_cash_basis_tax_by_rate_on_a_part_paid_invoice_throu
     red = (await _reduced(client, auth, "sales", False))["IVA reducido caja"]["id"]
     inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"]), line(1000.0, red)], day(-1, 5))
     ok(await pay(client, auth, inv["id"], 1155.0, date=day(-1, 20)))
-    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(0, 0))
-    ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
-        "target_doc_id": inv["id"], "amount": note["total"], "idempotency_key": uuid.uuid4().hex, "date": day(0, 0)}))
+    note = await _issued(client, auth, "credit_note", [line(1000.0, red)], day(0, 0), original_doc_id=inv["id"])
 
     async def placed(n: int) -> list[tuple[bool, int, float]]:
         await _prepare(client, auth, "303", period("zzES", n))

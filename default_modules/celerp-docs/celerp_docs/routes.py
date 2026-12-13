@@ -3885,17 +3885,18 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
 async def credit_applications(session, company_id, documents: dict[str, dict]) -> dict[str, list[tuple[str, dict, Decimal]]]:
     """Every issued credit note that credits each of ``documents`` (entity id -> state), as (note id,
     note, what of the note credits it, in the note's currency): an invoice's credit notes, a bill's
-    or purchase order's supplier credit notes (_NOTE_APPLICATIONS). A credit note issued against
-    an invoice (``original_doc_id``) credits it whole, its total; a note applied to a document
+    or purchase order's supplier credit notes (_NOTE_APPLICATIONS). A note issued against a
+    document (``original_doc_id``) credits it whole, its total; a note applied to a document
     credits what its live applications there (apply_credit_note's payments, voided ones left out)
     took. A note neither issued against nor applied to a document credits it nothing."""
     methods = {target: spec.target_method for spec in _NOTE_APPLICATIONS.values() for target in spec.targets}
+    note_types = {target: note_type for note_type, spec in _NOTE_APPLICATIONS.items() for target in spec.targets}
     kinds = {doc_id: canonical_doc_type(str(state.get("doc_type"))) for doc_id, state in documents.items()}
-    invoices = [doc_id for doc_id, kind in kinds.items() if kind == "invoice"]
+    credited = [doc_id for doc_id, kind in kinds.items() if kind in note_types]
     linked = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
-        Projection.state["doc_type"].as_string() == "credit_note",
-        Projection.state["original_doc_id"].as_string().in_(invoices)))).all() if invoices else []
+        Projection.state["doc_type"].as_string().in_(set(note_types.values())),
+        Projection.state["original_doc_id"].as_string().in_(credited)))).all() if credited else []
     applied: dict[str, dict[str, list]] = {doc_id: {} for doc_id in documents}
     for doc_id, state in documents.items():
         method = methods.get(kinds[doc_id])
@@ -3908,7 +3909,8 @@ async def credit_applications(session, company_id, documents: dict[str, dict]) -
         Projection.company_id == company_id, Projection.entity_id.in_(wanted)))).all()) if wanted else {}
     out: dict[str, list[tuple[str, dict, Decimal]]] = {doc_id: [] for doc_id in documents}
     for note_id, note in linked:
-        if note.get("status") not in (None, "draft", "void"):
+        if (note.get("status") not in (None, "draft", "void")
+                and note.get("doc_type") == note_types[kinds[note["original_doc_id"]]]):
             out[note["original_doc_id"]].append((note_id, note, to_decimal(note.get("total") or 0)))
     for doc_id, by_note in applied.items():
         for note_id, amounts in by_note.items():
