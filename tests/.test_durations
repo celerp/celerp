@@ -37993,5 +37993,11 @@
     "tests/test_stripe_allocation_order.py::test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order[move-first-unchanged]": 1.928740858566016,
     "tests/test_stripe_allocation_order.py::test_a_kept_dispute_given_back_with_part_of_the_payment_leaves_the_part_still_unmatched": 2.290698240045458,
     "tests/test_stripe_allocation_order.py::test_a_refusal_without_a_catalog_key_reaches_the_company_in_its_own_words": 1.510275250300765,
-    "tests/test_stripe_allocation_order.py::test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twice": 1.608992278110236
+    "tests/test_stripe_allocation_order.py::test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twice": 1.608992278110236,
+    "tests/test_return_scenarios.py::test_a_consigned_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo": 2.106045809574425,
+    "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part0-False]": 1.0348106026649475,
+    "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part1-True]": 1.103846339508891,
+    "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part2-False]": 1.1581521746702492,
+    "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part3-True]": 1.0483284783549607,
+    "tests/test_stripe_allocation_order.py::test_disputes_with_no_holder_refuse_naming_the_payment": 0.15498124063014984
 }
