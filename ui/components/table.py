@@ -500,7 +500,7 @@ COLUMN_FILTER_JS = """
   document.addEventListener('click',function(e){
     var btn=e.target.closest&&e.target.closest('.colfilter');
     if(btn){e.preventDefault();e.stopPropagation();
-      var wasOpen=!!document.querySelector('.colfilter-pop[data-col="'+btn.getAttribute('data-col')+'"]');
+      var wasOpen=!!document.querySelector('.colfilter-pop[data-col="'+CSS.escape(btn.getAttribute('data-col'))+'"]');
       closeAll();if(!wasOpen)open(btn);return;}
     if(!(e.target.closest&&e.target.closest('.colfilter-pop')))closeAll();
   });
@@ -620,7 +620,7 @@ SERVER_FILTER_JS = """
   document.addEventListener('click',function(e){
     var btn=e.target.closest&&e.target.closest('.colfilter[data-param]');
     if(btn){e.preventDefault();e.stopPropagation();
-      var open=!!document.querySelector('.colfilter-pop[data-param="'+btn.getAttribute('data-param')+'"]');
+      var open=!!document.querySelector('.colfilter-pop[data-param="'+CSS.escape(btn.getAttribute('data-param'))+'"]');
       closeAll();if(!open)build(btn);return;}
     if(!(e.target.closest&&e.target.closest('.colfilter-pop')))closeAll();
   });
@@ -689,7 +689,7 @@ ENHANCED_TABLE_JS = """
     var tb=t.querySelector('tbody');
     dataRows(t).sort(function(a,b){return cmp(a,b,col,dir);}).forEach(function(r){tb.appendChild(r);});
     t.querySelectorAll('thead th[data-sort]').forEach(function(th){th.classList.remove('sort-asc','sort-desc');});
-    var th=t.querySelector('thead th[data-sort="'+col+'"]');if(th)th.classList.add(dir==='asc'?'sort-asc':'sort-desc');
+    var th=t.querySelector('thead th[data-sort="'+CSS.escape(col)+'"]');if(th)th.classList.add(dir==='asc'?'sort-asc':'sort-desc');
     paginate(t);
   }
   window.celerpTableEnhance=function(t){ if(t){paginate(t);return;} document.querySelectorAll('table.js-table').forEach(paginate); };
@@ -1801,7 +1801,7 @@ def data_table(
       var show = prefs[key] !== false;
       th.style.display = show ? '' : 'none';
       liveRows.forEach(function(tr) {
-        var td = tr.querySelector('[data-col="' + key + '"]');
+        var td = tr.querySelector('[data-col="' + CSS.escape(key) + '"]');
         if (td) td.style.display = show ? '' : 'none';
       });
     });
@@ -1920,12 +1920,12 @@ def data_table(
       }
       // Move TH (and any virtual followers) before the drop target
       var thead_tr = table.querySelector('thead tr');
-      var srcTh = thead_tr.querySelector('th[data-key="' + effectiveDragKey + '"]');
+      var srcTh = thead_tr.querySelector('th[data-key="' + CSS.escape(effectiveDragKey) + '"]');
       if (!srcTh) return;
       thead_tr.insertBefore(srcTh, th);
       // Place virtual followers immediately after the primary
       (VIRTUAL_FOLLOWERS[effectiveDragKey] || []).forEach(function(vk) {
-        var vth = thead_tr.querySelector('th[data-key="' + vk + '"]');
+        var vth = thead_tr.querySelector('th[data-key="' + CSS.escape(vk) + '"]');
         if (vth) srcTh.insertAdjacentElement('afterend', vth);
       });
       // Re-order body cells to match header
@@ -1966,11 +1966,11 @@ def data_table(
     var thead_tr = table.querySelector('thead tr');
     var actionsTh = thead_tr.querySelector('.col-actions');
     storedOrder.forEach(function(key) {
-      var th2 = thead_tr.querySelector('th[data-key="' + key + '"]');
+      var th2 = thead_tr.querySelector('th[data-key="' + CSS.escape(key) + '"]');
       if (th2 && actionsTh) thead_tr.insertBefore(th2, actionsTh);
       // Place virtual followers immediately after their primary
       (VIRTUAL_FOLLOWERS[key] || []).forEach(function(vk) {
-        var vth = thead_tr.querySelector('th[data-key="' + vk + '"]');
+        var vth = thead_tr.querySelector('th[data-key="' + CSS.escape(vk) + '"]');
         if (vth && actionsTh) thead_tr.insertBefore(vth, actionsTh);
       });
     });
@@ -2578,7 +2578,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   function shown(){
     var t=document.getElementById('data-table'),p={};
     ALL.forEach(function(c){
-      var th=t&&t.querySelector('thead th[data-key="'+c.key+'"]');
+      var th=t&&t.querySelector('thead th[data-key="'+CSS.escape(c.key)+'"]');
       p[c.key]=th?th.style.display!=='none':DEFAULTS.indexOf(c.key)!==-1;
     });
     return p;
@@ -2590,7 +2590,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     ths.forEach(function(th){
       var k=th.dataset.key,show=prefs[k]!==false;
       th.style.display=show?'':'none';
-      rows.forEach(function(tr){var td=tr.querySelector('[data-col="'+k+'"]');if(td)td.style.display=show?'':'none';});
+      rows.forEach(function(tr){var td=tr.querySelector('[data-col="'+CSS.escape(k)+'"]');if(td)td.style.display=show?'':'none';});
     });
   }
   function applyOrderToTable(order){
@@ -2598,11 +2598,11 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     var t=document.getElementById('data-table');if(!t)return;
     var htr=t.querySelector('thead tr');if(!htr)return;
     var actTh=htr.querySelector('.col-actions');
-    order.forEach(function(k){var th=htr.querySelector('th[data-key="'+k+'"]');if(th&&actTh)htr.insertBefore(th,actTh);else if(th)htr.appendChild(th);});
+    order.forEach(function(k){var th=htr.querySelector('th[data-key="'+CSS.escape(k)+'"]');if(th&&actTh)htr.insertBefore(th,actTh);else if(th)htr.appendChild(th);});
     var allThs=Array.from(htr.querySelectorAll('th[data-key]'));
     t.querySelectorAll('tbody tr.data-row').forEach(function(tr){
       var cbTd=tr.querySelector('.col-checkbox'),mTd=tr.querySelector('.col-match'),aTd=tr.querySelector('.col-actions');
-      var data=allThs.map(function(h){return tr.querySelector('[data-col="'+h.dataset.key+'"]');}).filter(Boolean);
+      var data=allThs.map(function(h){return tr.querySelector('[data-col="'+CSS.escape(h.dataset.key)+'"]');}).filter(Boolean);
       var out=[];if(cbTd)out.push(cbTd);if(mTd)out.push(mTd);out=out.concat(data);if(aTd)out.push(aTd);
       out.forEach(function(td){tr.appendChild(td);});
     });
@@ -2611,7 +2611,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     if(!order||!order.length)return;
     var labels=menu.querySelectorAll('label[data-col]');if(!labels.length)return;
     var parent=labels[0].parentNode;
-    order.forEach(function(key){var lbl=menu.querySelector('label[data-col="'+key+'"]');if(lbl)parent.appendChild(lbl);});
+    order.forEach(function(key){var lbl=menu.querySelector('label[data-col="'+CSS.escape(key)+'"]');if(lbl)parent.appendChild(lbl);});
   }
   function pickerOrder(){
     return Array.from(menu.querySelectorAll('label[data-col]')).map(function(l){return l.dataset.col;});

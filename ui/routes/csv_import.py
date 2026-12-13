@@ -985,7 +985,7 @@ _INLINE_FIX_JS = """
     if (!input) return;
     var val = input.value;
     if (!val) return;
-    document.querySelectorAll('[data-col="' + col + '"]').forEach(function(el) {
+    document.querySelectorAll('[data-col="' + CSS.escape(col) + '"]').forEach(function(el) {
       el.value = val;
       el.classList.remove('input--error');
     });

@@ -229,3 +229,70 @@ def test_a_layout_naming_a_120_character_key_saves_and_survives_a_reload(page, u
     page.wait_for_selector(f"#data-table thead th[data-key='{_LONG}']", state="attached", timeout=15000)
     expect(page.locator(f"#data-table thead th[data-key='{_LONG}']")).to_be_hidden()
     expect(page.locator(".toast--error")).to_have_count(0)
+
+
+# A schema key is free text, quotes and backslashes included. The column manager finds a column
+# by its key in selectors, so such a key must hide, show and reorder like any other, and the
+# saved layout must apply again after a reload.
+_ODD = 'size "in"\\mm'
+
+
+def _attr(key: str) -> str:
+    """``key`` as a CSS attribute-selector string, for this test's own locators."""
+    return '"' + key.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+@pytest.fixture()
+def odd_key(fresh_company, real_column_layouts):
+    r = fresh_company.patch("/companies/me/category-schema/Odd", json={"fields": [
+        {"key": _ODD, "label": "Odd size", "type": "text"}]})
+    assert r.status_code == 200, r.text
+    r = fresh_company.post("/items", json={"sku": "ODD-1", "name": "Odd item", "quantity": 1,
+                                           "sell_by": "piece", "category": "Odd"})
+    assert r.status_code in (200, 201), r.text
+    return fresh_company
+
+
+def test_a_key_with_a_quote_and_a_backslash_hides_shows_and_reorders(page, ui_server, odd_key):
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    th = f"#data-table thead th[data-key={_attr(_ODD)}]"
+    box = f"#col-mgr-menu input[value={_attr(_ODD)}]"
+    saved = lambda r: "/list-columns/" in r.url and r.request.method == "POST" and r.status == 200
+
+    page.goto(f"{ui_server}/inventory?category=Odd", wait_until="domcontentloaded")
+    page.wait_for_selector(th, state="attached", timeout=15000)
+    expect(page.locator(th)).to_be_visible()
+    page.locator("#col-mgr-btn").click()
+    for shown in (False, True):
+        with page.expect_response(saved):
+            page.locator(box).click()
+        expect(page.locator(th)).to_be_visible() if shown else expect(page.locator(th)).to_be_hidden()
+    page.locator("#col-mgr-btn").click()
+
+    # Drag it in front of Name (the header's own HTML5 drag events: the column sits far off to
+    # the side, where a pointer drag would pick up whichever header scrolled under it).
+    name = page.locator("#data-table thead th[data-key='name']")
+    drag = page.evaluate_handle("() => new DataTransfer()")
+    with page.expect_response(saved):
+        page.locator(th).dispatch_event("dragstart", {"dataTransfer": drag})
+        name.dispatch_event("dragover", {"dataTransfer": drag})
+        name.dispatch_event("drop", {"dataTransfer": drag})
+    page.locator(th).dispatch_event("dragend", {"dataTransfer": drag})
+    keys = page.eval_on_selector_all("#data-table thead th[data-key]", "ths => ths.map(t => t.dataset.key)")
+    assert keys.index(_ODD) < keys.index("name"), keys
+
+    # Hide it again, then reload with the browser's copy wiped: the server copy applies.
+    page.locator("#col-mgr-btn").click()
+    with page.expect_response(saved):
+        page.locator(box).click()
+    page.locator("#col-mgr-btn").click()
+    layout = odd_key.get("/companies/me/column-layouts/inventory").json()["layout"]
+    assert layout["visible"][_ODD] is False and layout["order"].index(_ODD) < layout["order"].index("name")
+    page.evaluate("localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(th, state="attached", timeout=15000)
+    expect(page.locator(th)).to_be_hidden()
+    keys = page.eval_on_selector_all("#data-table thead th[data-key]", "ths => ths.map(t => t.dataset.key)")
+    assert keys.index(_ODD) < keys.index("name"), keys
+    assert not errors, errors

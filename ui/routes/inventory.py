@@ -6206,7 +6206,7 @@ def _column_manager(schema: list[dict], p: dict, active_cat: str = "", visible_c
   function shown() {
     var table = document.getElementById('data-table'), prefs = {};
     ALL_COLS.forEach(function(c) {
-      var th = table && table.querySelector('thead th[data-key="' + c.key + '"]');
+      var th = table && table.querySelector('thead th[data-key="' + CSS.escape(c.key) + '"]');
       prefs[c.key] = th ? th.style.display !== 'none' : SELECTED_KEYS.indexOf(c.key) !== -1;
     });
     return prefs;
@@ -6224,7 +6224,7 @@ def _column_manager(schema: list[dict], p: dict, active_cat: str = "", visible_c
       var show = prefs[key] !== false;
       th.style.display = show ? '' : 'none';
       rows.forEach(function(tr) {
-        var td = tr.querySelector('[data-col="' + key + '"]');
+        var td = tr.querySelector('[data-col="' + CSS.escape(key) + '"]');
         if (td) td.style.display = show ? '' : 'none';
       });
     });
@@ -6249,11 +6249,11 @@ def _column_manager(schema: list[dict], p: dict, active_cat: str = "", visible_c
     var actionsTh = thead_tr.querySelector('.col-actions');
     // Move TH elements into order (before actions column); each primary drags its virtual followers
     order.forEach(function(key) {
-      var th = thead_tr.querySelector('th[data-key="' + key + '"]');
+      var th = thead_tr.querySelector('th[data-key="' + CSS.escape(key) + '"]');
       if (th && actionsTh) thead_tr.insertBefore(th, actionsTh);
       // Place virtual followers immediately after their primary
       (VIRTUAL_FOLLOWERS[key] || []).forEach(function(vk) {
-        var vth = thead_tr.querySelector('th[data-key="' + vk + '"]');
+        var vth = thead_tr.querySelector('th[data-key="' + CSS.escape(vk) + '"]');
         if (vth && actionsTh) thead_tr.insertBefore(vth, actionsTh);
       });
     });
@@ -6282,7 +6282,7 @@ def _column_manager(schema: list[dict], p: dict, active_cat: str = "", visible_c
     var parent = labels[0].parentNode;
     // Move labels into the declared order; unmentioned keys stay at end
     order.forEach(function(key) {
-      var lbl = menu.querySelector('label[data-col="' + key + '"]');
+      var lbl = menu.querySelector('label[data-col="' + CSS.escape(key) + '"]');
       if (lbl) parent.appendChild(lbl);
     });
     // Always keep reset button and custom-col link at the bottom
