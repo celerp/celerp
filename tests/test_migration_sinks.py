@@ -356,3 +356,57 @@ async def test_core_sink_attaches_source_files_like_the_upload_routes(client, se
     assert {m.source_external_id: m.target_entity_id for m in replay.mappings} == stored
     assert not {"att-doc", "att-contact", "att-item"} & set(read_keys)
     assert await _ledger_rows(session, company_id) == before
+
+
+@pytest.mark.asyncio
+async def test_item_sold_by_its_weight_unit_migrates_with_its_weight_as_its_quantity(client, session):
+    """A source item sold by a weight unit the company has (CIF sell_by "weight") arrives with
+    quantity 0, its quantity coming from its opening position and adjustments. Its weight is that
+    quantity (units.net_weight_fields), so the item is created, never refused for stating a weight
+    that is not its quantity, and its weight follows every adjustment. A weight on an item sold
+    by pieces is the item's own record and is kept."""
+    from celerp.importers.schema import CIFInventoryAdjustment, CIFItem, CIFLocation
+    from celerp.importers.sinks import sink_for
+    from celerp.models.projections import Projection
+
+    _headers, context = await _sink_context(client, session, _no_attachments)
+
+    async def via_sink(group: str, records: list):
+        result = await sink_for(group).import_batch(context, records)
+        await _persist_mappings(context, result)
+        return result
+
+    location = CIFLocation(**_PROVENANCE, source_type="Location", source_external_id="loc-1", name="Main safe")
+    await via_sink("locations", [location])
+
+    def item(ref: str, **fields) -> CIFItem:
+        return CIFItem(**_PROVENANCE, source_type="InventoryItem", source_external_id=ref, sku=ref, name=ref,
+                       status="available", location_name="Main safe", **fields)
+
+    items = [
+        item("RUBY", sell_by="weight", weight=Decimal("1.52"), weight_unit="carat", cost_per_unit=Decimal("850")),
+        item("RING", sell_by="piece", weight=Decimal("4.10"), weight_unit="gram"),
+    ]
+    result = await via_sink("items", items)
+    assert (result.created, result.errors) == (2, []), result.errors
+    ids = {m.source_external_id: m.target_entity_id for m in result.mappings}
+
+    def adjustment(ref: str, kind: str, quantity: str) -> CIFInventoryAdjustment:
+        return CIFInventoryAdjustment(**_PROVENANCE, source_type="InventoryAdjustment",
+                                      source_external_id=f"{ref}-{kind}", kind=kind,
+                                      adjustment_date="2026-01-02", item_external_id=ref,
+                                      quantity=Decimal(quantity))
+
+    result = await via_sink("inventory_adjustments", [
+        adjustment("RUBY", "opening", "1.52"), adjustment("RUBY", "adjustment", "0.48"),
+        adjustment("RING", "opening", "1"),
+    ])
+    assert (result.created, result.errors) == (3, []), result.errors
+    session.expire_all()
+
+    async def measures(ref: str) -> tuple:
+        state = (await session.get(Projection, (context.company_id, ids[ref]))).state
+        return state["sell_by"], float(state["quantity"]), float(state["weight"]), state["weight_unit"]
+
+    assert await measures("RUBY") == ("carat", 2.0, 2.0, "carat")
+    assert await measures("RING") == ("piece", 1.0, 4.1, "gram")
