@@ -122,7 +122,9 @@ async def _patch_sell_by(client, auth, item_id: str, unit: str):
 
 
 async def test_a_piece_item_weighed_in_another_unit_needs_its_quantity_to_sell_by_weight(client, auth, session):
-    """2 gram is 10 carat: a piece item weighed 2 gram is never sold as 2 carat."""
+    """2 gram is 10 carat: a piece item weighed 2 gram is never sold as 2 carat, and its 2 gram
+    is never replaced unread by the quantity it is given in carat: the move is refused naming
+    the weight unit until the weight comes in carat or is cleared with it."""
     item = await _create(client, auth, "WB-PG", 1, sell_by="piece")
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
         "weight": {"new": 2}, "weight_unit": {"new": "gram"}}})
@@ -133,8 +135,23 @@ async def test_a_piece_item_weighed_in_another_unit_needs_its_quantity_to_sell_b
     assert await _shown(session, auth, item) == ("piece", 1, 2, "gram")
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
         "sell_by": {"new": "carat"}, "quantity": {"new": 10}}})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "inventory.err_weight_is_quantity"
+    assert (detail["params"]["field"], detail["params"]["unit"]) == ("Net Weight Unit", "carat")
+    assert await _shown(session, auth, item) == ("piece", 1, 2, "gram")
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "sell_by": {"new": "carat"}, "quantity": {"new": 10}, "weight": {"new": 10}, "weight_unit": {"new": "carat"}}})
     assert r.status_code == 200, r.text
     assert await _shown(session, auth, item) == ("carat", 10, 10, "carat")
+    cleared = await _create(client, auth, "WB-PG-CLR", 1, sell_by="piece")
+    r = await client.patch(f"/items/{cleared}", headers=auth["headers"], json={"fields_changed": {
+        "weight": {"new": 2}, "weight_unit": {"new": "gram"}}})
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"/items/{cleared}", headers=auth["headers"], json={"fields_changed": {
+        "sell_by": {"new": "carat"}, "quantity": {"new": 10}, "weight": {"new": None}}})
+    assert r.status_code == 200, r.text
+    assert await _shown(session, auth, cleared) == ("carat", 10, 10, "carat")
 
 
 async def test_a_piece_item_weighed_in_the_new_unit_sells_its_weight(client, auth, session):
@@ -337,6 +354,101 @@ async def test_a_batch_import_judges_a_sell_unit_change_as_every_door(client, au
     assert await _shown(session, auth, carat) == ("gram", 10, 10, "gram")
     assert (await _shown(session, auth, piece))[:2] == ("piece", 3)
 
+
+# The weight a lot records before a sell unit move that comes with its quantity (4 in the new
+# unit): (sell unit, quantity, weight, weight unit). carat-gram is an earlier release's lot
+# sold by the carat that keeps a weight held in gram. piece-none has no weight, only the
+# weight unit its category gives it.
+_HELD = {"piece-carat": ("piece", 1, 5, "carat"), "piece-gram": ("piece", 1, 5, "gram"),
+         "piece-none": ("piece", 1, None, "gram"), "carat-gram": ("carat", 10, 2, "gram")}
+_HELD_MOVES = ("carat", "gram", "liter")
+
+
+def _held_outcome(state: str, new: str):
+    """Reference (CONTRACT-2042 rule 3): a lot sold by a weight unit stores its quantity as its
+    weight, but a weight recorded in another weight unit is never replaced unread. One that a
+    lot sold by a weight unit already keeps stays; any other is refused (None), the lot left as
+    it was. A lot sold by any other unit keeps its weight as recorded."""
+    sell, _, weight, unit = _HELD[state]
+    if new not in ("carat", "gram"):
+        return (new, 4, weight, unit)
+    if weight is None or unit == new:
+        return (new, 4, 4, new)
+    return (new, 4, weight, unit) if sell in ("carat", "gram") else None
+
+
+async def _held_item(client, auth, session, state: str, sku: str) -> str:
+    sell, qty, weight, unit = _HELD[state]
+    if sell == "piece":
+        r = await client.post("/items", headers=auth["headers"], json={
+            "sku": sku, "name": sku, "quantity": qty, "sell_by": sell, "category": "colored_stone",
+            "status": "available", **({"weight": weight, "weight_unit": unit} if weight is not None else {})})
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+    item = await _create(client, auth, sku, qty, sell_by=sell)
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], item))
+    row.state = {**row.state, "weight": weight, "weight_unit": unit}
+    await session.commit()
+    return item
+
+
+@pytest.mark.parametrize("door", ["api", "engine", "csv", "batch"])
+async def test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door(client, auth, session, door):
+    """Every recorded weight state x every sell unit move with its quantity, through the item
+    edit, straight to the event writer, the CSV rows and the import batch: the outcome is the
+    reference's, a refusal names the weight unit and leaves the lot as it was, never a weight
+    silently replaced by the quantity in another unit."""
+    from fastapi import HTTPException
+
+    n = 0
+    for state in _HELD:
+        for new in _HELD_MOVES:
+            n += 1
+            sku = f"WB-HELD-{door}-{n}"
+            item = await _held_item(client, auth, session, state, sku)
+            before = _HELD[state]
+            assert await _shown(session, auth, item) == before, (door, state)
+            change = {**({"sell_by": {"old": before[0], "new": new}} if new != before[0] else {}),
+                      "quantity": {"old": before[1], "new": 4}}
+            expected, case = _held_outcome(state, new), (door, state, new)
+            if door in ("api", "engine"):
+                if door == "api":
+                    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": change})
+                    assert r.status_code in (200, 422), (case, r.text)
+                    detail = r.json().get("detail") if r.status_code == 422 else None
+                else:
+                    try:
+                        await _emit(session, auth, item, "item.updated", {"fields_changed": change})
+                        detail = None
+                    except HTTPException as exc:
+                        await session.rollback()
+                        assert exc.status_code == 422, case
+                        detail = exc.detail
+                assert (detail is not None) == (expected is None), (case, detail)
+                if detail is not None:
+                    assert detail["message_key"] == "inventory.err_weight_is_quantity", (case, detail)
+                    assert detail["params"]["field"] in ("weight_unit", "Net Weight Unit"), (case, detail)
+                    assert detail["params"]["unit"] == new, (case, detail)
+            elif door == "csv":
+                errors = await _preview(client, auth, [{"sku": sku, "name": sku, "sell_by": new, "quantity": "4"}],
+                                        upsert=True)
+                assert bool(errors) == (expected is None), (case, errors)
+                if errors:
+                    assert [(e["field"], e.get("message_key")) for e in errors] == [
+                        ("weight_unit", "inventory.err_weight_is_quantity")], (case, errors)
+                assert await _shown(session, auth, item) == before, case
+                continue
+            else:
+                r = await client.post("/items/import/batch", headers=auth["headers"], json={"upsert": True, "records": [
+                    {"entity_id": item, "event_type": "item.patched", "source": "csv",
+                     "idempotency_key": f"held-{uuid.uuid4()}", "data": {"sku": sku, "sell_by": new, "quantity": 4}}]})
+                assert r.status_code == 200, (case, r.text)
+                assert len(r.json()["errors"]) == (1 if expected is None else 0), (case, r.text)
+                if expected is None:
+                    assert "inventory.err_weight_is_quantity" in r.text, (case, r.text)
+            assert await _shown(session, auth, item) == (before if expected is None else expected), case
+    assert n == 12
 
 @pytest.mark.parametrize("where", ["top", "attributes"])
 async def test_a_legacy_weight_g_is_judged_as_the_weight_it_lands(client, auth, session, where):
