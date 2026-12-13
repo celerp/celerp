@@ -719,18 +719,25 @@ async def payments_unmatched_refund_invoices(refund_id: str, cycle: Count, compa
     """The invoices of the current company holding the payment the kept refund
     (*refund_id*, *cycle*) gives money back from, by reference: the ones a person can
     apply it to (``payments.apply_unmatched_refund``)."""
-    from celerp_docs.routes import holds_online_payment
     try:
         kept = await pay.unmatched_refund(session, company_id, refund_id, cycle)
     except pay.UnmatchedRefused as refused:
         raise _unmatched_refused(refused) from None
+    items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
+              "contact_name": r.state.get("contact_name"), CURRENCY: kept.currency}
+             for r in await payment_holders(session, company_id, kept.reference)]
+    return {"items": sorted(items, key=lambda i: i["ref"])}
+
+
+async def payment_holders(session, company_id, reference: str) -> list[Projection]:
+    """The invoices of *company_id* holding the online payment *reference*
+    (holds_online_payment): the ones a kept refund of it can be applied to, and the ones a
+    person's application gives it back from (``payments._person_refund_pieces``)."""
+    from celerp_docs.routes import holds_online_payment
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_PAYABLE_TYPES)))).all()
-    items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
-              "contact_name": r.state.get("contact_name"), CURRENCY: kept.currency}
-             for r in rows if holds_online_payment(r.state or {}, kept.reference)]
-    return {"items": sorted(items, key=lambda i: i["ref"])}
+    return [r for r in rows if holds_online_payment(r.state or {}, reference)]
 
 
 @router.post("/payments/unmatched/refunds/apply", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/payments"}, summary="Apply an unmatched refund to an invoice of this company holding its payment.")

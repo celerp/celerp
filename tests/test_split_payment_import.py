@@ -374,6 +374,68 @@ async def test_a_stripe_reversal_of_an_applied_refund_takes_it_back_and_nothing_
     assert (await _unmatched(co))["refunds"] == []
 
 
+@pytest.mark.parametrize("amount, given", [(60000, (300.0, 300.0)), (40000, (300.0, 100.0))],
+                         ids=["whole 600", "400 of 600"])
+async def test_a_refund_larger_than_each_invoice_share_is_applied_across_the_invoices_holding_it(
+        stripe_company, amount, given):
+    """Stripe refunds a payment split 300/300 over in_a and in_b by more than either share, with no
+    credit note: the invoice the person applies it to gives back its share first and the other
+    invoice holding the payment the rest, never past what each was paid; the undo and Stripe's
+    reversal take back every piece, and the payment's shares still sum to the receipt."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = (("in_a", 30000), ("in_b", 30000))
+    assert await receive_payment(_split(co, 60000, shares)) is True
+    kept = {**_refund(co, "re_full", None), "amount_minor": amount, "shares": _split(co, 60000, shares)["shares"]}
+    assert await receive_refund(kept) is True
+
+    async def refunded() -> tuple[float, float]:
+        b, a = await doc_of(co, "in_b"), await doc_of(co, "in_a")
+        assert sum(_held(a)) + sum(_held(b)) == 600.0
+        return sum(_refunded(b).values()), sum(_refunded(a).values())
+
+    applied = await _apply(co, "re_full", "doc:stripe:invoice:in_b")
+    assert applied.status_code == 200, applied.text
+    assert await refunded() == given
+    [row] = (await _unmatched(co))["refunds"]
+    assert row["applied_document_id"] == "doc:stripe:invoice:in_b"
+
+    assert (await _apply(co, "re_full", None)).status_code == 200
+    assert await refunded() == (0, 0)
+
+    assert (await _apply(co, "re_full", "doc:stripe:invoice:in_a")).status_code == 200
+    assert await refunded() == given[::-1]
+    assert await receive_payment(_split(co, 60000, shares)) is True  # delivered again: booked once
+    assert await refunded() == given[::-1]
+
+    assert await receive_refund({**kept, "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+    assert await refunded() == (0, 0)
+    assert (await _unmatched(co))["refunds"] == []
+
+
+async def test_stripe_moving_off_a_share_an_application_gave_back_from_undoes_the_whole_application(stripe_company):
+    """A refund of 400 a person applied to in_b gave 100 back from in_a's share too. Stripe then
+    moves in_a's share to the customer's balance: the whole application is taken back, from
+    both invoices, before the share leaves, and the refund waits for a person again."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = (("in_a", 30000), ("in_b", 30000))
+    assert await receive_payment(_split(co, 60000, shares)) is True
+    kept = {**_refund(co, "re_part", None), "amount_minor": 40000, "shares": _split(co, 60000, shares)["shares"]}
+    assert await receive_refund(kept) is True
+    assert (await _apply(co, "re_part", "doc:stripe:invoice:in_b")).status_code == 200
+    assert sum(_refunded(await doc_of(co, "in_a")).values()) == 100.0
+
+    assert await receive_payment(_split(co, 60000, (("in_b", 30000),))) is True
+
+    a, b = await doc_of(co, "in_a"), await doc_of(co, "in_b")
+    assert sum(_held(a)) == 0 and sum(_refunded(a).values()) == 0
+    assert sum(_held(b)) == 300.0 and sum(_refunded(b).values()) == 0
+    assert [(r["refund_id"], r["applied_document_id"]) for r in (await _unmatched(co))["refunds"]] == [("re_part", None)]
+
+
 async def test_a_stripe_reversal_of_a_waiting_refund_cancels_it(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company

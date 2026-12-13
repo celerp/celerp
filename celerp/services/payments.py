@@ -1540,10 +1540,13 @@ async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_Tak
                     if allocation_of(p) == key and p.get("method") == STRIPE and p.get("status") == "active"), None)
     if payment is None or not payment.get("refunded"):
         return []
+    # A person's application stands here when any of its pieces does (_person_refund_pieces),
+    # whichever invoice they applied it to first.
     out = [_TakenBack(k.refund_id, k.cycle, True) for k in (await session.scalars(select(UnmatchedRefund).where(
         UnmatchedRefund.reference == reference, UnmatchedRefund.applied_company == str(cid),
-        UnmatchedRefund.applied_document == row.entity_id, UnmatchedRefund.transition == "applied",
-        REFUND_OPEN).order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle))).all()]
+        UnmatchedRefund.applied_document.is_not(None), UnmatchedRefund.transition == "applied",
+        REFUND_OPEN).order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle))).all()
+        if row.entity_id in {e for e, _a, _m in await _person_refund_pieces(session, cid, k, "reversed") or ()}]
     currency = str(row.state.get(CURRENCY) or "USD").upper()
     refund_ids = (await session.scalars(select(LedgerEntry.data["refund_id"].as_string()).distinct().where(
         LedgerEntry.company_id == cid, LedgerEntry.entity_id == row.entity_id,
@@ -1786,8 +1789,8 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
         ).on_conflict_do_nothing())
         if applied.applied_document is not None:
             try:
-                await _person_refund(session, uuid.UUID(applied.applied_company), applied, applied.applied_document,
-                                     "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
+                await _person_refund(session, uuid.UUID(applied.applied_company), applied, "reversed",
+                                     refund["occurred_at"] or datetime.now(timezone.utc))
             except UnmatchedRefused as exc:
                 if _refusal_waits(exc):
                     return None
@@ -2244,34 +2247,43 @@ async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
                or (k.transition == "reversed" and k.document != document) for k in kept)
 
 
-async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
-                                transition: str) -> list[tuple[str, int]] | None:
-    """The (allocation, amount) pieces the kept refund gives back from (or, "reversed",
-    takes back from) the parts of its payment the invoice *row* holds: applied, each live
-    part in turn up to what is left of it to give back; reversed, each piece the person's
-    current application recorded. None when the parts cannot give the whole refund back
-    in amounts Stripe can hold, or nothing was recorded to take back."""
+async def _person_refund_pieces(session, company_id, kept: UnmatchedRefund, transition: str,
+                                first: str | None = None) -> list[tuple[str, str, int]] | None:
+    """The (invoice, allocation, amount) pieces the kept refund gives back (or, "reversed",
+    takes back). Applied: from the invoice *first* a person chose, then each other invoice
+    of the company holding its payment (payment_holders) in turn, each live part of the
+    payment an invoice holds up to what is left of it to give back, so a refund larger than
+    any one invoice's share is booked whole and no invoice gives back more than it was paid.
+    Reversed: each piece the person's current application recorded, on the invoice it was
+    recorded on. None when the parts cannot give the whole refund back in amounts Stripe
+    can hold, or nothing was recorded to take back. Reads the invoices under the company
+    lock the caller holds (_kept_refund), so pieces are planned before any is booked."""
     from celerp.events.engine import find_event_by_idempotency
-    held = [p for p in (row.state or {}).get("payments", [])
-            if p.get("reference") == kept.reference and p.get("method") == STRIPE and p.get("status") != DELETED]
-    allocations = list(dict.fromkeys(allocation_of(p) for p in held))
+    from celerp_docs.routes_payments import payment_holders
     if transition == "reversed":
         pieces = []
         for posting in await refund_postings(session, company_id, kept.refund_id, "applied"):
-            if (posting.cycle, posting.application) == (kept.cycle, kept.applications) and posting.allocation in allocations:
+            if (posting.cycle, posting.application) == (kept.cycle, kept.applications):
                 applied = await find_event_by_idempotency(session, company_id, posting.key)
-                pieces.append((posting.allocation, to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
+                pieces.append((applied.entity_id, posting.allocation,
+                               to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
         return pieces or None
+    holders = {row.entity_id: row for row in await payment_holders(session, company_id, kept.reference)}
+    if first not in holders:
+        return None
     left, pieces = from_stripe_amount(kept.amount_minor, kept.currency), []
-    for allocation in allocations:
-        part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
-        room = min(left, refundable(part, kept.currency)) if part is not None and left > 0 else 0
-        if room > 0:
-            try:
-                pieces.append((allocation, to_stripe_amount(room, kept.currency)))
-            except ValueError:
-                return None
-            left = money_total([left, -room])
+    for entity_id in [first] + sorted(set(holders) - {first}):
+        held = [p for p in (holders[entity_id].state or {}).get("payments", [])
+                if p.get("reference") == kept.reference and p.get("method") == STRIPE and p.get("status") != DELETED]
+        for allocation in dict.fromkeys(allocation_of(p) for p in held):
+            part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
+            room = min(left, refundable(part, kept.currency)) if part is not None and left > 0 else 0
+            if room > 0:
+                try:
+                    pieces.append((entity_id, allocation, to_stripe_amount(room, kept.currency)))
+                except ValueError:
+                    return None
+                left = money_total([left, -room])
     return pieces if left == 0 and pieces else None
 
 
@@ -2303,30 +2315,31 @@ async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle
     return kept
 
 
-async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, entity_id: str,
-                         transition: str, occurred_at: datetime | None) -> None:
-    """Give the kept refund's money back on (or, "reversed", take it back from) the
-    invoice *entity_id* under the person's current application, from each part of its
-    payment the invoice holds in turn (_person_refund_pieces), on the books each part was
-    recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
-    "refund_refused" with nothing changed when the invoice is gone or cannot take it (with the
-    invoice's own refusal when it names a way out, a period lock over the date), "released"
-    when the payment is no longer linked to Stripe: the refund stays recorded as it is, and a
-    person records any change on the invoice by hand."""
+async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, transition: str,
+                         occurred_at: datetime | None, first: str | None = None) -> None:
+    """Give the kept refund's money back (from the invoice *first* a person chose, then the
+    other invoices holding its payment) or, "reversed", take back every piece of the
+    person's current application, each on its invoice and on the books its part of the
+    payment was recorded on (_person_refund_pieces); each invoice's history shows its
+    pieces. UnmatchedRefused "missing" or "refund_refused" with nothing changed when an
+    invoice is gone or the invoices cannot take it (with the invoice's own refusal when it
+    names a way out, a period lock over the date), "released" when the payment is no longer
+    linked to Stripe: the refund stays recorded as it is, and a person records any change
+    on the invoice by hand."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
-    row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
-    if row is None or row.entity_type != "doc":
-        raise UnmatchedRefused("missing")
-    pieces = await _person_refund_pieces(session, company_id, row, kept, transition)
+    pieces = await _person_refund_pieces(session, company_id, kept, transition, first)
     if pieces is None:
-        log.error("Invoice %s cannot take kept refund %s (%s) from the parts of its payment it holds",
-                  entity_id, kept.refund_id, transition)
+        log.error("The invoices holding the payment of kept refund %s cannot take it (%s)", kept.refund_id, transition)
         raise UnmatchedRefused("refund_refused")
+    rows = await lock_projections(session, company_id, sorted({entity_id for entity_id, _a, _m in pieces}))
+    if any(rows.get(e) is None or rows[e].entity_type != "doc" for e, _a, _m in pieces):
+        raise UnmatchedRefused("missing")
     try:
         async with session.begin_nested():
-            for allocation, amount_minor in pieces:
+            for entity_id, allocation, amount_minor in pieces:
+                row = rows[entity_id]
                 await record_stripe_refund(
                     session, company_id, row, refund_id=_person_refund_id(kept.refund_id, kept.applications, allocation),
                     cycle=kept.cycle, transition=transition, reference=kept.reference,
@@ -2336,7 +2349,7 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     except HTTPException as exc:
         if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
             raise
-        log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
+        log.error("An invoice refused kept refund %s (%s): %s", kept.refund_id, transition, exc.detail)
         released = getattr(exc.detail, "key", None) == "pay.err_refund_not_linked_to_stripe"
         raise UnmatchedRefused("released" if released else "refund_refused", named_refusal(exc)) from None
 
@@ -2372,7 +2385,7 @@ async def _apply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRefu
     if kept.applied_document is not None:
         await _unapply_kept_refund(session, company_id, kept)
     kept.applications += 1
-    await _person_refund(session, company_id, kept, entity_id, "applied", kept.occurred_at)
+    await _person_refund(session, company_id, kept, "applied", kept.occurred_at, first=entity_id)
     kept.applied_document, kept.applied_company = entity_id, str(company_id)
     await session.flush()
 
@@ -2393,7 +2406,7 @@ async def _unapply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRe
     if kept.applied_document is None:
         return
     reversal = await _waiting_reversal(session, kept)
-    await _person_refund(session, company_id, kept, kept.applied_document, "reversed",
+    await _person_refund(session, company_id, kept, "reversed",
                          (reversal and reversal.occurred_at) or datetime.now(timezone.utc))
     if reversal is not None:
         await _close_refund_cycle(session, kept.refund_id, kept.cycle)
