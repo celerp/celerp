@@ -336,3 +336,45 @@ async def test_a_batch_import_judges_a_sell_unit_change_as_every_door(client, au
     assert r.json()["updated"] == 1 and len(r.json()["errors"]) == 1, r.text
     assert await _shown(session, auth, carat) == ("gram", 10, 10, "gram")
     assert (await _shown(session, auth, piece))[:2] == ("piece", 3)
+
+
+@pytest.mark.parametrize("where", ["top", "attributes"])
+async def test_a_legacy_weight_g_is_judged_as_the_weight_it_lands(client, auth, session, where):
+    """A weight written under the old preset key weight_g lands on the item's weight
+    (projections._fold_legacy_category_fields). On a weight-sold item it is judged as that
+    weight, whatever its number: one that is not the quantity is refused naming the key, one
+    that is lands in the sell unit; a piece-sold item keeps it as the gram weight it gives."""
+    def body(sku, qty, weight_g, sell_by="carat"):
+        given = {"weight_g": weight_g} if where == "top" else {"attributes": {"weight_g": weight_g}}
+        return {"sku": sku, "name": sku, "quantity": qty, "sell_by": sell_by, "category": "colored_stone",
+                "status": "available", **given}
+
+    r = await client.post("/items", headers=auth["headers"], json=body(f"WG-NO-{where}", 10, 2))
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "inventory.err_weight_is_quantity"
+    assert r.json()["detail"]["params"]["field"] == "weight_g"
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "item"))).scalars().all()
+    assert not [p for p in rows if p.state.get("sku") == f"WG-NO-{where}"]
+
+    r = await client.post("/items", headers=auth["headers"], json=body(f"WG-OK-{where}", 10, 10))
+    assert r.status_code == 200, r.text
+    agreed = await _state(session, auth, r.json()["id"])
+    assert (agreed["quantity"], agreed["weight"], agreed["weight_unit"]) == (10, 10, "carat")
+    assert "weight_g" not in (agreed.get("attributes") or {})
+
+    r = await client.post("/items", headers=auth["headers"], json=body(f"WG-PC-{where}", 3, 2, "piece"))
+    assert r.status_code == 200, r.text
+    assert await _shown(session, auth, r.json()["id"]) == ("piece", 3, 2, "gram")
+
+    item = await _create(client, auth, f"WG-EDIT-{where}", 10)
+    edits = {"weight_g": {"new": 2}} if where == "top" else {"attributes": {"new": {"weight_g": 2}}}
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": edits})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["params"]["field"] == "weight_g"
+    assert await _shown(session, auth, item) == ("carat", 10, 10, "carat")
+    edits = {"weight_g": {"new": 7}, "quantity": {"new": 7}} if where == "top" else {
+        "attributes": {"new": {"weight_g": 7}}, "quantity": {"new": 7}}
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": edits})
+    assert r.status_code == 200, r.text
+    assert await _shown(session, auth, item) == ("carat", 7, 7, "carat")

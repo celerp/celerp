@@ -52,3 +52,23 @@ async def test_a_patch_giving_a_gram_weight_to_a_carat_item_is_refused_and_the_i
     assert "inventory.err_weight_is_quantity" in r.text, r.json()
     state = await _state(session, auth, eid)
     assert (float(state["quantity"]), float(state["weight"]), state["weight_unit"]) == (10.0, 10.0, "carat")
+
+
+async def test_a_legacy_weight_g_row_is_judged_as_the_weight_it_lands(client, auth, session):
+    """The old preset key weight_g lands on the weight (projections._fold_legacy_category_fields),
+    so a row giving it reaches the event writer's judgement (engine._seal_net_weight): one that
+    is not the quantity is refused naming the key, one that is lands in the sell unit."""
+    refused, agreed = "item:cif-wg-no", "item:cif-wg-ok"
+    row = {"name": "Ruby", "sell_by": "carat", "quantity": 10, "status": "available"}
+    r = await _post(client, auth, refused, "item.snapshot", {**row, "sku": "CIF-WG-NO", "weight_g": 2}, "cif:wg-no")
+    assert r.json()["created"] == 0, r.text
+    assert "weight_g" in r.text and "inventory.err_weight_is_quantity" in r.text, r.json()
+    assert await _state(session, auth, refused) is None
+    r = await _post(client, auth, agreed, "item.snapshot", {**row, "sku": "CIF-WG-OK", "weight_g": 10}, "cif:wg-ok")
+    assert r.json()["created"] == 1, r.text
+    state = await _state(session, auth, agreed)
+    assert (float(state["weight"]), state["weight_unit"]) == (10.0, "carat")
+    r = await _post(client, auth, agreed, "item.patched", {"attributes": {"weight_g": 3}}, "cif:wg-p")
+    assert "inventory.err_weight_is_quantity" in r.text, r.json()
+    state = await _state(session, auth, agreed)
+    assert (float(state["weight"]), state["weight_unit"]) == (10.0, "carat")
