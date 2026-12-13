@@ -834,7 +834,7 @@ async def _put_disputes(session, cid: uuid.UUID, reference: str, prefer: str | N
     until then, as a step that arrives while the payment is unmatched does (receive_dispute).
     Their postings stay where they were made."""
     from celerp.services.company_lock import lock_projections
-    places = await _dispute_places(session, cid, prefer, reference, parts)
+    places = _dispute_places(cid, prefer, reference, parts, await receipt_holdings(session, reference, cid))
     held = _first_holding(places, await lock_projections(session, cid, {d for d, _ in places}))
     if held is not None:
         _holder, row, payment = held
@@ -1259,17 +1259,17 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
     the documents, in every payment writer's order."""
     from celerp.services.company_lock import lock_projections
     await _lock_receipt(session, reference)
-    places = await _dispute_places(session, cid, doc_id, reference, parts)
+    places = _dispute_places(cid, doc_id, reference, parts, await receipt_holdings(session, reference, cid))
     return _first_holding(places, await lock_projections(session, cid, sorted({d for d, _ in places})))
 
 
-async def _dispute_places(session, cid: uuid.UUID, doc_id: str, reference: str,
-                          parts: list[tuple[str, int]]) -> list[tuple[str, str]]:
-    """The (invoice, allocation) places of the split payment *reference* in *cid* in the order
+def _dispute_places(cid: uuid.UUID, doc_id: str, reference: str, parts: list[tuple[str, int]],
+                    holdings: dict[str, Holding]) -> list[tuple[str, str]]:
+    """The (invoice, allocation) places in *cid* of the split payment *reference*, from where
+    its parts are now (*holdings*, read by the caller through receipt_holdings), in the order
     a dispute of it looks for its holder (_split_dispute_holder)."""
     order = {_share_key(reference, i): n for n, (i, _) in enumerate(parts)}
-    return sorted(((h.document, key) for key, h in (await receipt_holdings(session, reference, cid)).items()
-                   if h.company == cid and h.document),
+    return sorted(((h.document, key) for key, h in holdings.items() if h.company == cid and h.document),
                   key=lambda p: (p[0] != doc_id, order.get(p[1], len(order)), p[1]))
 
 
