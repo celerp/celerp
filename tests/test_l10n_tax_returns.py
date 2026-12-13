@@ -500,6 +500,68 @@ async def test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_
     assert await _by_quarter(client, auth, box, role) == [(105.0, 105.0, 0), (-105.0, -105.0, 0)]
 
 
+async def _twins(client, auth, side: str, rate: float, category: str) -> tuple[str, str]:
+    """A cash-basis code and the same code without cash basis on ``side`` of the company's tax
+    list, both reported in the side's 303 box; their ids (cash basis first)."""
+    path = "/companies/me/taxes" if side == "sales" else "/companies/me/purchasing-taxes"
+    tag = "es_303_03" if side == "sales" else "es_303_28"
+    listed = ok(await client.get(path, headers=auth["headers"]))
+    made = await codes(client, auth, [*listed, *(code(f"Twin {cash}", rate, side, category, cash_basis=cash, report_tags=[tag])
+                                                 for cash in (True, False))], side)
+    return made["Twin True"]["id"], made["Twin False"]["id"]
+
+
+async def _doc_box(client, auth, per: str, box: str, doc_id: str) -> tuple[float, float]:
+    """The base and tax ``box`` of the 303 return of ``per`` lists for one document."""
+    lines = [r for r in (await _return(client, auth, "303", per, box=box))["lines"] if r["doc_id"] == doc_id]
+    return round(sum(r["base"] for r in lines), 2), round(sum(r["tax"] for r in lines), 2)
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+async def test_a_zero_rated_cash_basis_line_lists_its_base_on_its_tax_day(client, session, zz_modules, side):
+    """A cash-basis code at 0% puts no tax pending, so nothing of it waits for a payment: an
+    invoice (or bill) of 1000 issued and paid last quarter lists its base of 1000 in last quarter's
+    box, as the same code without cash basis does, and nothing this quarter."""
+    auth, _ = await _es(client, session)
+    cash, _accrual = await _twins(client, auth, side, 0, "zero")
+    box = "03" if side == "sales" else "28"
+    doc = await _issued(client, auth, "invoice" if side == "sales" else "bill", [line(1000.0, cash)], day(-1, 5))
+    ok(await pay(client, auth, doc["id"], 1000.0, date=day(-1, 20)))
+    assert [_box(await _prepare(client, auth, "303", period("zzES", n)), box)[0] for n in (-1, 0)] == [1000.0, 0.0]
+
+
+@pytest.mark.parametrize("history", ["unpaid", "part-paid", "paid", "voided-after-lock"])
+@pytest.mark.parametrize("rate,price", [(0, 1000.0), (1, 0.4), (21, 1000.0)], ids=["zero", "rounds-to-zero", "rated"])
+async def test_a_cash_basis_code_lists_each_base_and_tax_in_one_period(client, session, zz_modules, rate, price, history):
+    """One invoice on a cash-basis code and its twin on the same code without cash basis, each
+    issued last quarter and taken through ``history`` (unpaid; half paid; paid in full; paid, then
+    last quarter locked and the payment and the invoice voided this quarter). In each quarter the
+    box lists the tax the ledger moved there, nothing is left to classify or outside the boxes, and
+    the cash-basis invoice's base is where its tax is: a code that put no tax pending (0%, or a rate
+    whose tax rounds to nothing) lists its base on the tax day exactly as its twin does, and a rated
+    code lists the base of the tax that fell due."""
+    auth, _ = await _es(client, session)
+    twins = await _twins(client, auth, "sales", rate, "zero" if rate == 0 else "standard")
+    docs = [await _issued(client, auth, "invoice", [line(price, c)], day(-1, 5)) for c in twins]
+    for d in docs:
+        if history != "unpaid":
+            ok(await pay(client, auth, d["id"], d["total"] / (2 if history == "part-paid" else 1), date=day(-1, 20)))
+    if history == "voided-after-lock":
+        ok(await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": end(-1)}))
+        for d in docs:
+            ok(await post(client, auth, f"/docs/{d['id']}/void-payment", {"payment_index": 0}))
+            ok(await post(client, auth, f"/docs/{d['id']}/void", {}))
+    rets = [await _prepare(client, auth, "303", period("zzES", n)) for n in (-1, 0)]
+    assert [(_box(r, "03")[1], len(r["unclassified"]), len(r["unboxed"])) for r in rets] == [
+        (r["reconciliation"]["tax_output"]["ledger"], 0, 0) for r in rets]
+    cash, accrual = [[await _doc_box(client, auth, period("zzES", n), "03", d["id"]) for n in (-1, 0)] for d in docs]
+    if rate == 21:
+        assert [round(base * rate / 100, 2) for base, _ in cash] == [tax for _, tax in cash]
+    else:
+        assert cash == accrual
+        assert sum(base for base, _ in cash) == (0.0 if history == "voided-after-lock" else price)
+
+
 async def test_return_takes_back_cash_basis_tax_of_a_credit_application_voided_later(client, session, zz_modules):
     """A cash-basis invoice of 1000 at 21% and 1000 at 10%, half paid and its 10% line credited last
     quarter, the credit's application voided this quarter with no date given: its entry comes off in
