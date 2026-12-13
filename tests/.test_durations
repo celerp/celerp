@@ -38895,5 +38895,9 @@
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-1440]": 0.6561656976118684,
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-390]": 0.5745343021117151,
     "tests/test_browser/test_scan_fills_starter_row.py::test_long_scan_refusal_fits_phone[chromium]": 1.5633264039643109,
-    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 2.797734993044287
+    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 2.797734993044287,
+    "tests/test_split_payment_import.py::test_a_refund_larger_than_each_invoice_share_is_applied_across_the_invoices_holding_it[400 of 600]": 1.6498516667634249,
+    "tests/test_split_payment_import.py::test_a_refund_larger_than_each_invoice_share_is_applied_across_the_invoices_holding_it[whole 600]": 1.087873846758157,
+    "tests/test_split_payment_import.py::test_a_refund_larger_than_the_invoices_holding_its_payment_names_the_way_to_book_the_rest": 0.625685375649482,
+    "tests/test_split_payment_import.py::test_stripe_moving_off_a_share_an_application_gave_back_from_undoes_the_whole_application": 0.7893546400591731
 }
