@@ -567,7 +567,9 @@ async def test_a_cash_basis_code_lists_each_base_and_tax_in_one_period(client, s
     rets = [await _prepare(client, auth, "303", period("zzES", n)) for n in (-1, 0)]
     assert [(_box(r, box)[1], len(r["unclassified"]), len(r["unboxed"])) for r in rets] == [
         (r["reconciliation"][role]["ledger"], 0, 0) for r in rets]
-    cash, accrual = [[await _doc_box(client, auth, period("zzES", n), box, d["id"]) for n in (-1, 0)] for d in docs]
+    cash, accrual = [], []
+    for d, listed in zip(docs, (cash, accrual)):
+        listed.extend([await _doc_box(client, auth, period("zzES", n), box, d["id"]) for n in (-1, 0)])
     if rate == 21:
         assert [round(base * rate / 100, 2) for base, _ in cash] == [tax for _, tax in cash]
         assert round(sum(base for base, _ in cash), 2) == round(accrual[0][0] * paid, 2)
