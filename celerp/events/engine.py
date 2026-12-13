@@ -502,18 +502,27 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
         return
     from celerp.services.company_lock import held_company
     from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-    from celerp.services.units import build_unit_map, net_weight_fields, net_weight_refusal, units_of
+    from celerp.services.units import WEIGHT_FIELDS, build_unit_map, net_weight_fields, net_weight_refusal, units_of
 
     unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
     given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
              if event_type == "item.updated" else kwargs["data"])
     # The weight fields a writer passes are replaced below, so only the quantity is judged, and
     # a weight the item takes from an old preset key (weight_g, which the projection lands on
-    # the weight: LEGACY_CATEGORY_FIELDS) is judged as the weight it lands, naming that key.
-    landed = ({"weight": after.get("weight")} if event_type in NET_WEIGHT_WRITES and "weight" not in given
-              and after.get("weight") != before.get("weight") else {})
+    # the weight: LEGACY_CATEGORY_FIELDS) is judged as the weight it lands, naming that key. A
+    # writer that also passes the weight it derives from the quantity (an item write's resolved
+    # amounts) does not hide the key: it is judged as it lands without the writer's weight.
     legacy = next(old for old, core in LEGACY_CATEGORY_FIELDS.items() if core == "weight")
-    if refused := net_weight_refusal({"quantity": given.get("quantity"), **landed}, after, unit_map,
+    lands = after
+    if event_type in NET_WEIGHT_WRITES and "weight" in given and legacy in {
+            **given, **(given.get("attributes") if isinstance(given.get("attributes"), dict) else {})}:
+        unweighed = {k: v for k, v in (kwargs["data"]["fields_changed"] if event_type == "item.updated"
+                                       else kwargs["data"]).items() if k not in WEIGHT_FIELDS}
+        lands = ProjectionEngine._apply(before, event_type, {**kwargs["data"], "fields_changed": unweighed}
+                                        if event_type == "item.updated" else unweighed)
+    landed = ({"weight": lands.get("weight")} if event_type in NET_WEIGHT_WRITES and (
+        lands is not after or "weight" not in given) and lands.get("weight") != before.get("weight") else {})
+    if refused := net_weight_refusal({"quantity": given.get("quantity"), **landed}, lands, unit_map,
                                      lambda key: legacy if key in landed else key, before=previous_state):
         raise HTTPException(status_code=422, detail=refused)
     # A merged lot is born keeping what its sources kept: a weight they all hold in one other

@@ -14,7 +14,6 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
     finite_float,
@@ -22,19 +21,11 @@ from ui.routes.csv_import import (
     CsvImportSpec,
     discard_import_csv,
     resolve_import_csv,
-    _rows_to_csv,
-    stash_import_csv,
-    apply_column_mapping,
-    apply_fixes_to_rows,
-    column_mapping_form,
     error_report_response,
-    import_back_link,
+    import_upload_page,
+    serve_mapped_import_steps,
     import_result_panel,
-    stage_tabular_upload,
-    upload_form,
     validate_cell,
-    validate_column_mapping,
-    validation_result,
 )
 from ui.i18n import t, get_lang
 
@@ -61,25 +52,10 @@ def setup_routes(app):
 
     @app.get("/subscriptions/import")
     async def subs_import_page(request: Request):
-        token = _token(request)
-        if not token:
+        if not _token(request):
             return RedirectResponse("/login", status_code=302)
-        return await base_shell(
-            page_header(
-                t("subscriptions_import.hdr_import"),
-                import_back_link("/subscriptions"),
-                A(t("btn.download_template"), href="/subscriptions/import/template", cls="btn btn--secondary"),
-            ),
-            upload_form(
-                cols=_SUB_IMPORT_SPEC.cols,
-                template_href="/subscriptions/import/template",
-                preview_action="/subscriptions/import/preview",
-                has_mapping=True,
-            ),
-            title=page_title("subscriptions_import.hdr_import"),
-            nav_active="subscriptions",
-            request=request,
-        )
+        return await import_upload_page(
+            request, "subscriptions_import.hdr_import", "/subscriptions", _SUB_IMPORT_SPEC, "subscriptions")
 
     @app.get("/subscriptions/import/template")
     async def subs_import_template(request: Request):
@@ -108,145 +84,9 @@ def setup_routes(app):
             headers={"Content-Disposition": "attachment; filename=subscriptions_template.csv"},
         )
 
-    @app.post("/subscriptions/import/preview")
-    async def subs_import_preview(request: Request):
-        """Step 1: Upload CSV -> show column mapping form."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows, csv_ref, err = await stage_tabular_upload(token, form)
-        if err:
-            return await base_shell(
-                page_header(t("subscriptions_import.hdr_import")),
-                upload_form(
-                    cols=_SUB_IMPORT_SPEC.cols,
-                    template_href="/subscriptions/import/template",
-                    preview_action="/subscriptions/import/preview",
-                    has_mapping=True,
-                    error=err,
-                ),
-                title=page_title("subscriptions_import.hdr_import"),
-                nav_active="subscriptions",
-                request=request,
-            )
-        cols = list(rows[0].keys()) if rows else []
-        return await base_shell(
-            page_header(t("subscriptions_import.hdr_import")),
-            column_mapping_form(
-                csv_cols=cols,
-                target_cols=_SUB_IMPORT_SPEC.cols,
-                csv_ref=csv_ref,
-                sample_rows=rows,
-                confirm_action="/subscriptions/import/mapped",
-                back_href="/subscriptions/import",
-                required_targets=_SUB_IMPORT_SPEC.required,
-            ),
-            title=page_title("subscriptions_import.hdr_import"),
-            nav_active="subscriptions",
-            request=request,
-        )
-
-    @app.post("/subscriptions/import/mapped")
-    async def subs_import_mapped(request: Request):
-        """Step 2: Apply column mapping -> validate -> show preview."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_text = await resolve_import_csv(token, form)
-        if not csv_text:
-            return await base_shell(
-                page_header(t("subscriptions_import.hdr_import")),
-                upload_form(
-                    cols=_SUB_IMPORT_SPEC.cols,
-                    template_href="/subscriptions/import/template",
-                    preview_action="/subscriptions/import/preview",
-                    has_mapping=True,
-                    error=t("inventory.csv_expired"),
-                ),
-                title=page_title("subscriptions_import.hdr_import"),
-                nav_active="subscriptions",
-                request=request,
-            )
-
-        original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_SUB_IMPORT_SPEC.cols), required_targets=_SUB_IMPORT_SPEC.required)
-        if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
-            rows = list(csv.DictReader(io.StringIO(csv_text)))
-            return await base_shell(
-                page_header(t("subscriptions_import.hdr_import")),
-                column_mapping_form(
-                    csv_cols=original_cols,
-                    target_cols=_SUB_IMPORT_SPEC.cols,
-                    csv_ref=csv_ref,
-                    sample_rows=rows,
-                    confirm_action="/subscriptions/import/mapped",
-                    back_href="/subscriptions/import",
-                    required_targets=_SUB_IMPORT_SPEC.required,
-                    errors=mapping_errors,
-                    form_values=dict(form),
-                ),
-                title=page_title("subscriptions_import.hdr_import"),
-                nav_active="subscriptions",
-                request=request,
-            )
-
-        remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
-        rows = list(csv.DictReader(io.StringIO(remapped_csv)))
-        cols = remapped_cols or (list(rows[0].keys()) if rows else _SUB_IMPORT_SPEC.cols)
-
-        return await base_shell(
-            page_header(t("subscriptions_import.hdr_import")),
-            validation_result(
-                csv_ref=csv_ref,
-                rows=rows,
-                cols=cols,
-                validate=lambda c, v, r: validate_cell(_SUB_IMPORT_SPEC, c, v),
-                confirm_action="/subscriptions/import/confirm",
-                error_report_action="/subscriptions/import/errors",
-                back_href="/subscriptions/import",
-                revalidate_action="/subscriptions/import/revalidate",
-                has_mapping=True,
-                upsert_label=t("subscriptions_import.upsert_label"),
-            ),
-            title=page_title("subscriptions_import.hdr_import"),
-            nav_active="subscriptions",
-            request=request,
-        )
-
-    @app.post("/subscriptions/import/revalidate")
-    async def subs_import_revalidate(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return upload_form(
-                cols=_SUB_IMPORT_SPEC.cols,
-                template_href="/subscriptions/import/template",
-                preview_action="/subscriptions/import/preview",
-                has_mapping=True,
-                error=t("inventory.csv_expired"),
-            )
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _SUB_IMPORT_SPEC.cols
-        rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
-        return validation_result(
-            csv_ref=csv_ref,
-            rows=rows, cols=cols,
-            validate=lambda c, v, r: validate_cell(_SUB_IMPORT_SPEC, c, v),
-            confirm_action="/subscriptions/import/confirm",
-            error_report_action="/subscriptions/import/errors",
-            back_href="/subscriptions/import",
-            revalidate_action="/subscriptions/import/revalidate",
-            has_mapping=True,
-            upsert_label=t("subscriptions_import.upsert_label"),
-        )
+    serve_mapped_import_steps(app, home="/subscriptions", title_key="subscriptions_import.hdr_import",
+                              spec=_SUB_IMPORT_SPEC, nav_active="subscriptions",
+                              upsert_key="subscriptions_import.upsert_label")
 
     @app.post("/subscriptions/import/errors")
     async def subs_import_errors(request: Request):

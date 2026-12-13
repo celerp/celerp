@@ -317,10 +317,11 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
     except InvalidOperation:  # more digits than a quantity holds at these decimals (or not finite)
         raise HTTPException(status_code=422, detail=catalog_refusal("quantity.too_large", qty=f"{qty:g}"))
     if finer:
-        rule = f"{qty:g} is more precise than this unit allows (at most {decimals} decimal places)."
-        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=f"{qty:g}", decimals=decimals)
+        typed = f"{to_decimal(qty).normalize():f}"  # every digit given, never cut to 6 figures
+        rule = f"{typed} is more precise than this unit allows (at most {decimals} decimal places)."
+        detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=typed, decimals=decimals)
                   if label else
-                  refusal("quantity.precision_plain", rule, qty=f"{qty:g}", decimals=decimals))
+                  refusal("quantity.precision_plain", rule, qty=typed, decimals=decimals))
         raise HTTPException(status_code=422, detail=detail)
 
 

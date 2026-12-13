@@ -823,4 +823,8 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         current["preview_image_id"] = hero["id"] if hero else None
     else:
         raise ValueError(f"Unsupported item event: {event_type}")
+    # The lots a merged lot came from are its merge event's metadata, never item state.
+    current.pop("merged_from", None)
+    if isinstance(current.get("attributes"), dict):
+        current["attributes"].pop("merged_from", None)
     return current

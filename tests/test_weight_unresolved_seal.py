@@ -342,3 +342,34 @@ async def test_the_event_writer_judges_a_sell_unit_change_without_its_quantity(c
 
     assert await _emit(session, auth, item, "item.updated", {"fields_changed": {"weight": {"old": 10, "new": 3}}})
     assert _measures(await _state(session, auth, item)) == (10, 10, "carat")
+
+
+@pytest.mark.parametrize("changes, refused, way_out, after", [
+    # The weight cell saved unchanged: 2 is the gram weight shown, so nothing moves.
+    ({"weight": {"old": 2, "new": 2}}, None, None, (10, 2, "gram")),
+    # 3 typed there is 3 gram, never 3 carat: refused naming the unit the weight is the quantity in,
+    # and setting that unit resolves the lot as test_setting_the_weight_unit_to_the_sell_unit_resolves_it does.
+    ({"weight": {"old": 2, "new": 3}}, ("inventory.err_weight_is_quantity", "weight_unit"),
+     {"weight_unit": {"old": "gram", "new": "carat"}}, (10, 10, "carat")),
+    # Corrected to gram with no amount: the 10 would replace the 2 gram recorded, so the weight in
+    # gram is asked for, and given with the change it lands as the lot's quantity.
+    ({"sell_by": {"old": "carat", "new": "gram"}}, ("inventory.err_switch_needs_weight", None),
+     {"sell_by": {"old": "carat", "new": "gram"}, "weight": {"old": 2, "new": 2}}, (2, 2, "gram")),
+], ids=["weight_sent_back", "new_weight", "unit_onto_the_kept_weight"])
+async def test_a_weight_kept_in_another_unit_is_never_read_as_the_quantity(
+        client, auth, session, changes, refused, way_out, after):
+    item = await _legacy(client, auth, session, f"UNR-K{uuid.uuid4().hex[:4]}")
+    before = _measures(await _state(session, auth, item))
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": changes})
+    if refused is None:
+        assert r.status_code == 200, r.text
+    else:
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert detail["message_key"] == refused[0], detail
+        # The field is named by its label (Net Weight Unit).
+        assert refused[1] is None or refused[1] in detail["params"]["field"].lower().replace(" ", "_"), detail
+        assert _measures(await _state(session, auth, item)) == before
+        r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": way_out})
+        assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, item)) == after

@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
-from celerp.events.engine import NET_WEIGHT_KEYS, HeldLotCarve, emit_event, find_event_by_idempotency
+from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
 from celerp.importers.tabular import HEADER_SEARCH_LINES, MAX_CELLS, MAX_ROWS
 from celerp.inventory_codes import (
@@ -59,6 +59,9 @@ from .services import (
     import_items,
     lot_fields,
     import_preview_hash,
+    amounts_to_write,
+    check_amount,
+    resolve_item_amounts,
     is_item_field_key,
     item_price_mutex_groups,
     normalize_sku,
@@ -108,7 +111,7 @@ from celerp.services.pricing import (
 )
 from ui.components.table import display_unit
 from ui.i18n import category_label, field_label, item_status_label, price_list_label, t
-from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, quantity_in_unit, settings_units, LANDED_COST_KINDS
+from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
@@ -2318,18 +2321,6 @@ def _field_name(key: str, price_lists: list[dict] = ()) -> str:
     return key
 
 
-def _check_amount(key: str, value, *, required: bool = False) -> None:
-    """An amount field (quantity, weight, pieces, gross weight) is a finite number of zero or
-    more; refused naming the field otherwise. ``required``: it cannot be cleared either."""
-    if value is None and not required:
-        return
-    number = to_float(value, tolerant=True)
-    if number is None:
-        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number", field=_field_name(key)))
-    if number < 0:
-        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(key)))
-
-
 def _validate_sku(sku: str | None) -> None:
     """Friendly-422 wrapper over the canonical event-boundary rule (celerp.events.schemas), so an
     interactive route surfaces a clear message instead of the raw write-time rejection."""
@@ -2443,9 +2434,14 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     if payload.sell_by not in unit_map:
         raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_unit_unknown", unit=payload.sell_by))
 
-    # Validate quantity precision
-    unit_cfg = unit_map[payload.sell_by]
-    validate_quantity(payload.quantity, unit_cfg["decimals"])
+    # The quantity is held to the unit's precision, and an item sold by weight takes its
+    # weight and weight unit from the quantity and the sell unit (resolve_item_amounts).
+    _sent = payload.model_dump(exclude_none=True)
+    # The model's default quantity is not a sent one: the resolver gives a new item its quantity.
+    if "quantity" not in payload.model_fields_set:
+        _sent.pop("quantity")
+    amounts = resolve_item_amounts(
+        {}, {k: _sent[k] for k in ("quantity", "sell_by", "weight", "weight_unit", "pieces") if k in _sent}, unit_map, _field_name)
 
     # Validate barcode format (digits only)
     if payload.barcode is not None and not payload.barcode.isdigit():
@@ -2499,7 +2495,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # (checked at the event boundary, 409 on conflict) and the immutable `entity_id`.
 
     entity_id = f"item:{uuid.uuid4()}"
-    data = payload.model_dump(exclude_none=True)
+    data = {**payload.model_dump(exclude_none=True), **amounts}
     data.pop("auto_barcode", None)  # request-only signal; never persisted onto the item
     if payload.location_id is not None:
         data["location_id"] = str(payload.location_id)
@@ -2508,7 +2504,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # weight/pieces/gross_weight are otherwise unvalidated. Creation is not gated by
     # edit_inventory_amounts (a create defines the item, not a hand-edit); value only.
     for _amt in AMOUNT_ITEM_KEYS & set(data):
-        _check_amount(_amt, data.get(_amt))
+        check_amount(_amt, data.get(_amt), _field_name)
     weight_refusal = net_weight_refusal(data, data, unit_map, _field_name)
     if weight_refusal:
         raise HTTPException(status_code=422, detail=weight_refusal)
@@ -2760,54 +2756,9 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         else:
             check_sell_qty_fits_unit(current.get("default_sell_qty"), sell_by, unit_map)
 
-    # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
-    # quantity always means "how many sell_by units" — so switching piece→carat sets
-    # quantity = the weight the item holds in carats (units.quantity_in_unit), and switching
-    # to pieces sets it to the pieces it holds; never a weight held in another unit or the
-    # old count. With none, the change needs its quantity (units.net_weight_refusal below).
-    # weight and pieces are independent fields and must never be overwritten here. A quantity
-    # given with the new unit stands as given. Runs before the amount checks below, so a
-    # derived quantity is checked exactly as a typed one (finite, not negative, no finer
-    # than the new unit allows) and a malformed stored weight or count is refused, not written.
-    if "sell_by" in changed_keys and "quantity" not in changed_keys:
-        new_sell_by = (payload.fields_changed["sell_by"] or {}).get("new")
-        if new_sell_by and new_sell_by != _proj.state.get("sell_by"):
-            _sync_unit_map = build_unit_map(await _get_company_units(session, company_id))
-            if is_weight_unit(new_sell_by, _sync_unit_map):
-                new_qty = quantity_in_unit(_proj.state, new_sell_by, _sync_unit_map)
-            elif is_pieces_unit(new_sell_by, _sync_unit_map):
-                new_qty = (_proj.state.get("attributes") or {}).get("pieces")
-            else:
-                new_qty = None
-            if new_qty is not None:
-                payload.fields_changed["quantity"] = {"old": _proj.state.get("quantity"), "new": new_qty}
-                changed_keys.add("quantity")
-
     # Amount fields are numbers of zero or more; a quantity is never cleared.
     for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
-        _check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), required=_amt == "quantity")
-
-    # Validate quantity change against current sell_by unit. If sell_by is a pieces unit,
-    # pieces tracks it (the event writer keeps a weight-sold item's weight with it).
-    if "quantity" in changed_keys:
-        new_qty_raw = (payload.fields_changed["quantity"] or {}).get("new")
-        if new_qty_raw is not None:
-            row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-            if row:
-                # The unit the quantity is in after this edit (a sell_by changed with it).
-                current_sell_by = ((payload.fields_changed.get("sell_by") or {}).get("new")
-                                   or row.state.get("sell_by"))
-                units = await _get_company_units(session, company_id)
-                unit_map = {u["name"]: u for u in units}
-                if current_sell_by and current_sell_by in unit_map:
-                    validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"], label=_field_name("quantity"))
-                    new_qty = float(new_qty_raw)
-                    if is_pieces_unit(current_sell_by, unit_map):
-                        old_pieces = (row.state.get("attributes") or {}).get("pieces")
-                        payload.fields_changed["pieces"] = {
-                            "old": old_pieces,
-                            "new": int(round(new_qty)),
-                        }
+        check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), _field_name, required=_amt == "quantity")
 
     # SKU uniqueness is intentionally NOT enforced on patch: `sku` is a product-type
     # that may repeat across physical lots (barcode/entity_id carry lot identity).
@@ -2845,16 +2796,14 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         if new_kind is not None and new_kind not in LANDED_COST_KINDS:
             raise HTTPException(status_code=422, detail=_landed_cost_kind_refused())
 
-    # A weight or weight unit typed against a weight-sold item is refused, naming it: the
-    # item stores its sell unit and quantity there; so is a sell unit change that would
-    # carry the quantity across units unconverted (units.net_weight_refusal).
-    if changed_keys & NET_WEIGHT_KEYS:
-        _given = {k: (c or {}).get("new") for k, c in payload.fields_changed.items()}
-        _after = {**_proj.state, **_given}
-        weight_refusal = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)),
-                                            _field_name, before=_proj.state)
-        if weight_refusal:
-            raise HTTPException(status_code=422, detail=weight_refusal)
+    # The sell unit and quantity this edit leaves the item with, resolved once from the stored
+    # item and the fields sent; weight, weight_unit and pieces follow from them.
+    _stored = _proj.state or {}
+    _unit_map = {u["name"]: u for u in await _get_company_units(session, company_id)}
+    _sent = {k: (fc or {}).get("new") for k, fc in payload.fields_changed.items()}
+    for _f, _new in amounts_to_write(_stored, _sent, resolve_item_amounts(_stored, _sent, _unit_map, _field_name)).items():
+        _old = (_stored.get("attributes") or {}).get("pieces") if _f == "pieces" else _stored.get(_f)
+        payload.fields_changed[_f] = {"old": _old, "new": _new}
 
     if "sku" in changed_keys:
         from celerp_inventory.services import stamp_catalog_family_members
@@ -3842,8 +3791,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     stored_weight = _read_float(parent.state, "weight")
     stored_pieces = _read_pieces(parent.state)
     # The quantity of a lot sold by a measure is that measure, so a stored figure that has
-    # drifted from it (an import, an older receipt) is carved from the quantity instead.
-    parent_weight = parent_qty if weight_type and stored_weight is not None else stored_weight
+    # drifted from it, or is missing (an import, an older receipt), is carved from the quantity.
+    parent_weight = parent_qty if weight_type else stored_weight
     parent_pieces = parent_qty if pieces_type and stored_pieces is not None else stored_pieces
     if sell_by in unit_map and exceeds_precision(child_qty, int(unit_map[sell_by].get("decimals") or 0)):
         raise Refused("inventory.split_too_precise", qty=f"{child_qty:g}", unit=sell_by)
@@ -4690,11 +4639,15 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     # Apply user overrides.
     resulting_qty = payload.resulting_quantity if payload.resulting_quantity is not None else total_qty
     # Truncate float-summation noise to the sell unit's precision (e.g. 0.1 + 0.2 -> 0.3, not
-    # 0.30000000000000004). All sources share one sell_by (validated above).
+    # 0.30000000000000004). All sources share one sell_by (validated above). A quantity typed
+    # finer than the unit allows is refused, never rounded.
     _common_sell_by = next(iter(sell_units), "") or str(target_proj.state.get("sell_by") or "")
-    _qty_dp = {u["name"]: u for u in await _get_company_units(session, company_id)}.get(_common_sell_by, {}).get("decimals")
+    _qty_dp = unit_map.get(_common_sell_by, {}).get("decimals")
     if _qty_dp is not None:
-        resulting_qty = round(float(resulting_qty), _qty_dp)
+        if payload.resulting_quantity is None:
+            resulting_qty = round(float(resulting_qty), _qty_dp)
+        else:
+            validate_quantity(float(resulting_qty), _qty_dp)
     # A hand-set resulting_quantity that diverges from the natural summed total is a
     # gated amount edit (edit_inventory_amounts); a natural merge (no override, or an
     # override equal to the total) stays on edit_inventory.

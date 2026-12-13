@@ -2578,6 +2578,40 @@ async def test_sell_by_change_weight_to_piece_pulls_pieces_into_qty(client):
 
 
 @pytest.mark.asyncio
+async def test_sell_by_change_piece_to_weight_with_no_weight_is_refused_until_the_weight_is_given(client):
+    """Switching sell_by from piece to carat with no weight stored or sent leaves the quantity
+    unknown: the switch is refused and the item kept as it was; given the carats, it lands."""
+    import time as _t
+    _ts = str(int(_t.time() * 1000))[-6:]
+    token = await _token(client)
+    h = {"Authorization": f"Bearer {token}"}
+    r = await client.post("/items", json={
+        "status": "available", "sku": f"SBPN-{_ts}", "name": "Unweighed Stone", "quantity": 5.0,
+        "sell_by": "piece",
+    }, headers=h)
+    assert r.status_code == 200, r.text
+    item_id = r.json()["id"]
+    before = (await client.get(f"/items/{item_id}", headers=h)).json()
+
+    pr = await client.patch(f"/items/{item_id}", json={
+        "fields_changed": {"sell_by": {"old": "piece", "new": "carat"}},
+    }, headers=h)
+    assert pr.status_code == 422, pr.text
+    assert pr.json()["detail"]["message_key"] == "inventory.err_switch_needs_weight"
+    item = (await client.get(f"/items/{item_id}", headers=h)).json()
+    assert (item["sell_by"], item["quantity"], item.get("weight")) == (
+        before["sell_by"], before["quantity"], before.get("weight")), item
+
+    pr = await client.patch(f"/items/{item_id}", json={
+        "fields_changed": {"sell_by": {"old": "piece", "new": "carat"}, "weight": {"old": None, "new": 1.25}},
+    }, headers=h)
+    assert pr.status_code == 200, pr.text
+    item = (await client.get(f"/items/{item_id}", headers=h)).json()
+    assert (item["sell_by"], item["quantity"], item["weight"], item["weight_unit"]) == (
+        "carat", 1.25, 1.25, "carat"), item
+
+
+@pytest.mark.asyncio
 async def test_cost_price_edit_after_cost_total_edit(client):
     """Editing cost_price (unit cost) after cost_total was set must persist.
 

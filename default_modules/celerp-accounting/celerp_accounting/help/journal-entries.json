@@ -6,7 +6,7 @@
   "routes": ["/accounting", "/accounting/journal/new"],
   "permission": "manage_accounting",
   "order": 1,
-  "checked": "5c1fd785f0075683dd674c75aeece02058cea936e452db60e440898b467b32ba",
+  "checked": "7ab241720340ff9de1d6a9aba4a0aa5c525732e4db5b3aecbc06ab261e55cb23",
   "steps": [
     {
       "text": "Open {acct} from the sidebar to see every posted entry for the period.",
