@@ -186,12 +186,20 @@ def quantity_in_unit(item: dict, unit: str, unit_map: dict[str, dict]):
 
 def sell_unit_needs_quantity(given: dict, before: dict | None, item: dict, unit_map: dict[str, dict]) -> bool:
     """True when a write moves an item (``before``, ``item`` the state after) onto another sell
-    unit, one of them a weight unit, and gives (``given``) no quantity: kept under the new unit
-    the quantity would carry a weight across units unconverted (2 gram read as 2 carat, 1 piece
-    as 1 carat, 10 carat as 10 pieces). The quantity in the new unit has to come with the change."""
+    unit and gives (``given``) no quantity, where keeping the numbers would misstate them: a
+    move between a weight unit and any other unit (1 piece kept as 1 carat, 10 carat as 10
+    pieces), or between two weight units on an item whose weight is held in another unit than
+    its quantity (net_weight_in_other_unit: the two figures differ, so one of them would be
+    lost). A move between two weight units otherwise is a unit correction, not a conversion:
+    the quantity, weight, cost and prices stay as they are. Else the quantity in the new unit
+    has to come with the change."""
     old, new = (before or {}).get("sell_by"), item.get("sell_by")
-    return bool(before) and new != old and given.get("quantity") in (None, "") and (
-        is_weight_unit(old, unit_map) or is_weight_unit(new, unit_map))
+    if not before or new == old or given.get("quantity") not in (None, ""):
+        return False
+    old_weight, new_weight = is_weight_unit(old, unit_map), is_weight_unit(new, unit_map)
+    if old_weight and new_weight:
+        return net_weight_in_other_unit(before, unit_map)
+    return old_weight or new_weight
 
 
 def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
@@ -229,10 +237,12 @@ def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label
                        before: dict | None = None):
     """The refusal naming net_weight_conflict's field (``label`` names it for the message)
     and the value the item stores there, or asking for the quantity in the new sell unit;
-    nothing when there is no conflict."""
+    nothing when there is no conflict. A move onto no sell unit at all asks for the unit."""
     key = net_weight_conflict(given, item, unit_map, before)
     if key is None:
         return
+    if key == "quantity" and not item.get("sell_by"):
+        return catalog_refusal("inventory.err_sell_by_required")
     if key == "quantity":
         return catalog_refusal("inventory.err_sell_unit_needs_quantity",
                                item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))

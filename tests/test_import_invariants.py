@@ -637,7 +637,7 @@ _PARITY_CASES = [
     ("sku_barcode_conflict", [{"name": "A", "sku": "CX-A", "barcode": "1111", "sell_by": "piece", "quantity": "1"}, {"name": "B", "sku": "CX-B", "barcode": "2222", "sell_by": "piece", "quantity": "1"}],
      [{"name": "Mixed", "sku": "CX-A", "barcode": "2222", "sell_by": "piece"}], True, "admin_h", [(1, "sku", "sku_barcode_conflict")]),
     ("sell_by_change_without_quantity", [{"name": "A", "sku": "SC-1", "sell_by": "piece", "quantity": "1"}],
-     [{"name": "A", "sku": "SC-1", "sell_by": "gram"}], True, "admin_h", [(1, "sell_by", "switch_needs_weight")]),
+     [{"name": "A", "sku": "SC-1", "sell_by": "gram"}], True, "admin_h", [(1, "quantity", "weight_is_quantity")]),
     ("price_total_derivation", None, [{"name": "Widget", "sell_by": "piece", "pieces": "4", "retail_price_total": "100"}], False, "admin_h", []),
 ]
 
@@ -844,9 +844,15 @@ class TestPreviewCommitInvariant:
     # INV-IMPORT-02: one logical import is semantically built once ------------
 
     @pytest.mark.asyncio
-    @pytest.mark.timeout(120)  # 1001 rows in three chunks; slower than the suite guard allows on a shared runner
     async def test_inv_import_02_large_import_is_built_once_and_written_in_bounded_chunks(self, client, session, perm, monkeypatch):
+        """An import larger than one chunk is planned once and written in chunks of IMPORT_CHUNK
+        records: the chunk is lowered to 4 so nine rows span three chunks (4, 4, 1), the same
+        shape as 1001 rows at the real chunk of 500 without their run time."""
         import celerp_inventory.services as svc
+        # The real chunk is a whole batch the writer accepts.
+        assert svc.IMPORT_CHUNK <= next(m.max_length for m in svc.BatchImportRequest.model_fields["records"].metadata
+                                        if hasattr(m, "max_length"))
+        monkeypatch.setattr(svc, "IMPORT_CHUNK", 4)
         events: list[tuple] = []
         real_build, real_write = svc.build_import_records, svc.write_import_batch
 
@@ -858,14 +864,14 @@ class TestPreviewCommitInvariant:
             events.append(("write", len(body.records)))
             return await real_write(session, company_id, user, role, settings, body, **kwargs)
 
-        # Rows 1 and 1001 share a SKU no existing item carries, under update-existing.
-        # Resolved once against the pre-commit state, both are creates. Were row 1001
+        # Rows 1 and 9 share a SKU no existing item carries, under update-existing.
+        # Resolved once against the pre-commit state, both are creates. Were row 9
         # resolved after the first chunk's writes, it would find row 1's item as its
         # unique SKU match and patch it instead.
         rows = [{"name": "Shared first", "sku": "INV02-SHARED", "sell_by": "piece", "quantity": "1"}]
-        rows += [{"name": f"Item {i}", "sell_by": "piece", "quantity": "1"} for i in range(2, 1001)]
+        rows += [{"name": f"Item {i}", "sell_by": "piece", "quantity": "1"} for i in range(2, 9)]
         rows.append({"name": "Shared last", "sku": "INV02-SHARED", "sell_by": "piece", "quantity": "2"})
-        assert len(rows) == 1001
+        assert len(rows) == 9
         preview = await _rows_preview(client, perm["admin_h"], rows, upsert=True, key="big", decisions=_lots(rows))
         assert preview["errors"] == []
         monkeypatch.setattr(svc, "build_import_records", build_spy)
@@ -874,10 +880,10 @@ class TestPreviewCommitInvariant:
                                decisions=_lots(rows))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert (body["created"], body["updated"], body["errors"]) == (1001, 0, [])
-        assert events == [("build", 1001), ("write", 500), ("write", 500), ("write", 1)]
+        assert (body["created"], body["updated"], body["errors"]) == (9, 0, [])
+        assert events == [("build", 9), ("write", 4), ("write", 4), ("write", 1)]
         states = await _item_states(session, perm["company_id"])
-        assert len([s for s in states if s["name"].startswith(("Item ", "Shared "))]) == 1001
+        assert len([s for s in states if s["name"].startswith(("Item ", "Shared "))]) == 9
         shared = sorted((s["name"], float(s["quantity"])) for s in states if s.get("sku") == "INV02-SHARED")
         assert shared == [("Shared first", 1.0), ("Shared last", 2.0)]
 

@@ -3693,7 +3693,6 @@ async def build_import_records(
             continue
 
         current = target.state or {}
-
         # Blank cells are non-destructive during upsert. This keeps a narrow CSV
         # from clearing fields it never intended to manage. Explicit clearing stays
         # on the normal item edit API where validation and audit semantics exist.
@@ -3718,7 +3717,9 @@ async def build_import_records(
         if "default_sell_qty" in row:
             patch["default_sell_qty"] = sell_qty
         # The stored item is the write's before: a weight it holds in another weight unit and
-        # the row resends as it is stays (units.net_weight_fields), never refused.
+        # the row resends as it is stays (units.net_weight_fields), never refused; a sell unit
+        # change the row makes without an amount is judged as every door judges it
+        # (units.sell_unit_needs_quantity).
         if field := net_weight_conflict(patch, {**current, **patch}, unit_map, current):
             errors.append({"row": i + 1, "field": field, "code": "weight_is_quantity",
                            **net_weight_refusal(patch, {**current, **patch}, unit_map, before=current)})

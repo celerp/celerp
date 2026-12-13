@@ -2395,6 +2395,19 @@ async def test_a_store_sync_keeps_a_weight_sell_unit_takes_the_price_and_asks_a_
 
 
 @pytest.mark.asyncio
+async def test_a_store_sync_moving_a_weight_item_to_another_weight_unit_is_a_unit_correction(use_test_session):
+    """A move between two weight units needs no quantity (units.sell_unit_needs_quantity): the
+    store's unit is taken with the numbers kept, and nothing waits on a person."""
+    session = use_test_session
+    cid = await _seed_company(session, "StoreGram")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=120.0, sell_by="gram")
+    st = await _item(session, cid, eid)
+    assert (errors, pending) == ([], {})
+    assert (st["sell_by"], float(st["quantity"]), float(st["weight"]), st["weight_unit"]) == ("gram", 2.5, 2.5, "gram")
+
+
+@pytest.mark.asyncio
 async def test_keeping_celerps_sell_unit_is_not_asked_again(use_test_session):
     from celerp.services.field_fingerprints import LINK_KEY, fingerprint
     from celerp_inventory.services import set_external_link_state

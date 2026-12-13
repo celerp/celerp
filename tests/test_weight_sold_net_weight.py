@@ -53,16 +53,14 @@ async def _merge(client, auth, ids: list[str]):
 
 
 async def test_changing_the_sell_unit_then_the_quantity_stores_the_new_unit(client, auth, session):
-    """Case 1 of the issue: a gram item changed to carat. The change alone corrects the unit
-    (the number stays, nothing is converted), and a quantity sent after it is stored as the
-    carat weight."""
+    """Case 1 of the issue: a gram item changed to carat. The change alone is a unit
+    correction (owner contract): the 200 stay 200, now in carat. A quantity given with the
+    change, or after it, is the carat weight the item stores."""
     item = await _create(client, auth, "STONE-A", 200, "gram", status="draft")
     assert await _weight(session, auth, item) == (200, "gram")
-    r = await client.patch(f"/items/{item}", headers=auth["headers"],
-                           json={"fields_changed": {"sell_by": {"new": "carat"}}})
-    assert r.status_code == 200, r.text
+    await _patch(client, auth, item, sell_by="carat")
     assert await _weight(session, auth, item) == (200, "carat")
-    await _patch(client, auth, item, sell_by="carat", quantity=1000)
+    await _patch(client, auth, item, quantity=1000)
     assert await _weight(session, auth, item) == (1000, "carat")
     await _make_available(client, auth, item)
 
