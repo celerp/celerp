@@ -38088,7 +38088,6 @@
     "tests/test_l10n_tax_returns.py::test_return_takes_back_cash_basis_tax_a_credit_note_voided_later_had_made_due[void]": 1.509627533145249,
     "tests/test_l10n_tax_returns.py::test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_in_this_quarter[purchase]": 2.283848636317998,
     "tests/test_l10n_tax_returns.py::test_a_document_voided_after_its_quarter_is_locked_takes_its_tax_back_in_this_quarter[sales]": 1.9666841183789074,
-    "tests/test_tax_cash_basis.py::test_what_an_issue_put_pending_is_read_from_its_latest_life": 0.00506714778020978,
     "tests/test_l10n_tax_returns.py::test_a_cash_basis_code_lists_each_base_and_tax_in_one_period[rated-bill-voided-after-lock]": 1.7743258872069418,
     "tests/test_l10n_tax_returns.py::test_a_cash_basis_code_lists_each_base_and_tax_in_one_period[rated-credit_note-voided-after-lock]": 0.6053092195652425,
     "tests/test_l10n_tax_returns.py::test_a_cash_basis_code_lists_each_base_and_tax_in_one_period[rated-invoice-paid]": 0.648030866868794,
@@ -38116,5 +38115,9 @@
     "tests/test_l10n_tax_returns.py::test_a_zero_rated_cash_basis_line_lists_its_base_on_its_tax_day[sales]": 0.4121858119033277,
     "tests/test_l10n_tax_returns.py::test_goods_of_an_accrual_line_sent_back_later_are_listed_on_that_line_beside_a_cash_basis_line[rated]": 0.6839899062179029,
     "tests/test_l10n_tax_returns.py::test_goods_of_an_accrual_line_sent_back_later_are_listed_on_that_line_beside_a_cash_basis_line[zero]": 0.6872435039840639,
-    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved": 1.3891036710701883
+    "tests/test_l10n_tax_returns.py::test_a_cash_basis_supplier_credit_note_applied_to_its_bill_lists_what_its_application_made_due": 1.0831413799896836,
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[all-open]": 0.5269941887818277,
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[all-used]": 0.4164064642973244,
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[half-used]": 0.4449120908975601,
+    "tests/test_l10n_tax_returns.py::test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved[quarter-used]": 0.4750656452961266
 }
