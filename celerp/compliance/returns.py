@@ -430,7 +430,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []
-    side, sign = doc_side(doc.get("doc_type")), Decimal(doc_sign(doc.get("doc_type")))
+    side, sign = doc_side(doc.get("doc_type")), doc_sign(doc.get("doc_type"))
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
     for index, source, source_base, taxes in _sources(doc, dcur):
         mark = marks.get(f"{doc_id}:{index}")
