@@ -387,7 +387,7 @@ def test_moving_a_lot_off_its_weight_unit_asks_for_its_quantity_in_the_new_unit(
         _pick_sell_unit(page, "piece")
         qty = page.locator(f'{EDITING}[data-col="quantity"] input[name=value]')
         qty.wait_for(state="visible", timeout=6000)
-        expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("quantity in piece")
+        expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("give its quantity with the change of unit")
         assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
         if typed is None:
             qty.press("Escape")
