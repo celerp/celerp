@@ -575,3 +575,33 @@
     if (ev.target.closest && ev.target.closest('#bulk-clear-btn, .bulk-clear')) setTimeout(refresh, 0);
   });
 })();
+
+// ---------------------------------------------------------------- document More menu (GEN-064)
+// The header's More (<details class="doc-more">): one open at a time, closed by a click outside it
+// or by Escape (which hands focus back to its button). On open, a menu that would run past the
+// window's right edge lines up with the button's right edge instead.
+(function () {
+  function close(d, focus) {
+    d.open = false;
+    var s = focus && d.querySelector(':scope > summary');
+    if (s) s.focus();
+  }
+  // toggle does not bubble: listen in the capture phase.
+  document.addEventListener('toggle', function (ev) {
+    var d = ev.target;
+    if (!d.classList || !d.classList.contains('doc-more') || !d.open) return;
+    document.querySelectorAll('.doc-more[open]').forEach(function (o) { if (o !== d) close(o); });
+    var menu = d.querySelector(':scope > .doc-more-menu');
+    if (!menu) return;
+    menu.classList.remove('doc-more-menu--end');
+    if (menu.getBoundingClientRect().right > document.documentElement.clientWidth) menu.classList.add('doc-more-menu--end');
+  }, true);
+  document.addEventListener('click', function (ev) {
+    document.querySelectorAll('.doc-more[open]').forEach(function (d) { if (!d.contains(ev.target)) close(d); });
+  });
+  document.addEventListener('keydown', function (ev) {
+    // A dialog opened from the menu takes Escape first.
+    if (ev.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    document.querySelectorAll('.doc-more[open]').forEach(function (d) { close(d, true); });
+  });
+})();

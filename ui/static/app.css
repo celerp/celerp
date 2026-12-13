@@ -3794,7 +3794,7 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .import-arrow-pulse { animation: import-arrow-pulse 1.4s ease-in-out infinite; }
 @keyframes import-arrow-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes import-arrow-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(14,165,122,.45); } 50% { box-shadow: 0 0 0 6px rgba(14,165,122,0); } }
-@media (prefers-reduced-motion: reduce) { .import-arrow, .import-arrow-pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .import-arrow, .import-arrow-pulse, .doc-more[open] > .doc-more-menu { animation: none; } }
 /* Doctor: a failed step's error is shown whole, wrapped, never cut off. */
 .doctor-failures dt { font-weight: 600; margin-top: 8px; }
 .doctor-failures { margin: 0 0 12px; }
@@ -3915,6 +3915,10 @@ img.receipt-thumb { height: 48px; width: auto; border-radius: 4px; }
 .doc-more > summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; }
 .doc-more > summary::-webkit-details-marker { display: none; }
 .doc-more-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; min-width: 220px; display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius); }
+/* celerp-page.js adds --end when the menu would run past the window's right edge. */
+.doc-more-menu--end { left: auto; right: 0; }
+.doc-more[open] > .doc-more-menu { transform-origin: top; animation: doc-more-in 120ms ease-out; }
+@keyframes doc-more-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .doc-more-menu > .btn, .doc-more-menu > form > .btn, .doc-more-menu > details > summary.btn { width: 100%; justify-content: flex-start; }
 .doc-more-divider { border: 0; border-top: 1px solid var(--c-border); margin: 4px 0; }
 
