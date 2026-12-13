@@ -268,10 +268,12 @@ def _family(prefix: str, row: Projection) -> str:
 def _latest_lives(prefix: str, rows: list[Projection]) -> set[str]:
     """The ids of the latest life of each entry family among ``rows``: a revert to draft starts a
     new cycle (fin, fin:1, ...) and a restore a new copy of one (fin:unvoid:1, ...), so the
-    latest is the one with the highest cycle, then copy; only a posted or voided entry lives."""
+    latest is the one with the highest cycle, then copy; only an entry the ledger reads, voided
+    or not (ledger_rows.entry_rows), lives."""
+    from celerp.services.ledger_rows import entry_rows
     latest: dict[str, tuple[list[int], str]] = {}
     for row in rows:
-        if (row.state or {}).get("status") not in ("posted", "void"):
+        if not entry_rows(row.entity_id, row.state or {}, include_void=True):
             continue
         suffix = row.entity_id[len(prefix):]
         key = [int(n) if n.isdigit() else 0 for n in suffix.split(":")[1:]]
