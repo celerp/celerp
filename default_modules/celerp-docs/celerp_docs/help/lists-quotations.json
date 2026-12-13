@@ -6,7 +6,7 @@
   "routes": ["/lists", "/lists?type=quotation", "/lists?type=shipping_doc", "/lists?type=transfer", "/lists?type=writeoff", "/lists/{entity_id}", "/lists/import"],
   "permission": "view_documents",
   "order": 3,
-  "checked": "0383dbde9d1f6ef17bc84b42ca31ab29482bcf743d7e5b53490444d918a79adc",
+  "checked": "14e496ae1c0439bd59a8fdbd06cec16e9b88b2d4d34b4db4b4e566693a3bf2de",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
@@ -15,7 +15,7 @@
       "capture": {"route": "/lists", "selector": "main", "actions": []}
     },
     {
-      "text": "Click a list or quotation to open it, add or change its lines and see its total.",
+      "text": "Click a list or quotation to open it, add or change its lines and see its total. A transfer shows a summary strip instead: its reference, issue date, the location its items were moved to and how many items it holds.",
       "labels": {},
       "image": null,
       "capture": {"route": "/lists", "selector": "main", "actions": []}
