@@ -498,14 +498,19 @@
       wrap.scrollTop = scrolled;
     });
   }
-  // The journal entry just posted (ACC-013) can sit deep in its page. Its fragment scrolls the
-  // window before the box is capped, and never the box itself: once sized, bring the row into
-  // view in both. Once only: a later refit keeps the box's scroll, so the row stays in view
-  // until the reader scrolls away.
-  var postedShown = false;
+  // The journal entry just posted (ACC-013) can sit deep in its page, or be its very last row when
+  // a back-dated entry widened the range. Its fragment scrolls the window before the box is
+  // capped, and never the box itself. Keeping the box's scroll keeps its top edge, not the row:
+  // a shrink can cut the row off, and a window too short for the box hands the scrolling back to
+  // the page. So after every refit, bring the row into view in whichever of them scrolls now,
+  // until the reader scrolls themselves. Only their own input lets it go: a scroll event cannot
+  // tell theirs from one the resize or the refit caused.
+  var anchored = true;
+  ['wheel', 'touchmove', 'keydown', 'pointerdown'].forEach(function (type) {
+    window.addEventListener(type, function () { anchored = false; }, {capture: true, passive: true});
+  });
   function showPosted() {
-    if (postedShown) return;
-    postedShown = true;
+    if (!anchored) return;
     var row = document.getElementById('journal-posted-entry');
     if (row) row.scrollIntoView({block: 'center'});
   }
