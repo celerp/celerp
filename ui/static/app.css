@@ -61,6 +61,8 @@
   --bar-h: 44px;
   --c-row-h: 32px;
   --detail-max: 1040px;
+  /* The ink of shadows and scroll shades, as r,g,b for rgba(var(--shadow-rgb), alpha). */
+  --shadow-rgb: 26,29,46;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   /* The printed reports repeat this stack in report_kit.PRINT_CSS: change both together. */
   --font-mono: "SF Mono", "Fira Code", "Cascadia Code", monospace;
@@ -372,7 +374,7 @@ a:hover { text-decoration: underline; }
 /* A notice with more after it keeps clear of it. */
 .flash:not(:last-child) { margin-bottom: 12px; }
 .flash--error { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: var(--c-red); }
-.flash--warning { background: rgba(234,179,8,0.15); border: 1px solid rgba(234,179,8,0.3); color: #92710a; }
+.flash--warning { background: rgba(234,179,8,0.15); border: 1px solid rgba(234,179,8,0.3); color: var(--c-yellow-dark); }
 .flash--success { background: rgba(34,197,94,0.12); border: 1px solid rgba(34,197,94,0.3); color: var(--c-green); }
 .flash--muted { background: var(--c-bg3); border: 1px solid var(--c-border); color: var(--c-text2); }
 .flash--info {background: var(--c-blue-light); border: 1px solid var(--c-blue-border); color: var(--c-text); }
@@ -399,8 +401,8 @@ a:hover { text-decoration: underline; }
 .scroll-more-left::before, .scroll-more-right::after {
   --scroll-x: inherit; content: ""; position: absolute; top: 0; bottom: 0; width: 20px; z-index: 4; pointer-events: none;
 }
-.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(26,29,46,0.3), transparent); }
-.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(26,29,46,0.3), transparent); }
+.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.3), transparent); }
+.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.3), transparent); }
 @media print { .scroll-more-left::before, .scroll-more-right::after { content: none; } }
 /* An empty table's message wraps within the width its scroll box shows, and stays in view,
    rather than running on under the columns scrolled out of sight on a narrow screen. Only an
@@ -533,7 +535,7 @@ th.cell--number { font-family: inherit; }
 .cell-edit-actions {
   position: absolute; top: 100%; left: 0; z-index: 20; display: flex; gap: var(--spacing-xs);
   padding: var(--spacing-xs); background: var(--c-bg2); border: 1px solid var(--c-border);
-  border-radius: var(--radius); box-shadow: 0 4px 12px rgba(26,29,46,0.1);
+  border-radius: var(--radius); box-shadow: 0 4px 12px rgba(var(--shadow-rgb), 0.1);
 }
 /* A card clips its corners, which would also cut off the box under its last row: while a cell is
    being edited the card lets it show. */
