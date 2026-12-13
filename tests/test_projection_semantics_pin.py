@@ -25,7 +25,7 @@ from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 
 from shipped_sources import CORE_ROOT, MODULE_ROOT, REPO as ROOT, shipped_sources
 
-PINNED_SEMANTICS = 5
+PINNED_SEMANTICS = 6
 PINNED = {
     "celerp/__init__.py": "16cb0fa737b72fb5",
     "celerp/accounting_roles.py": "d375cf12395b4e91",
@@ -84,7 +84,7 @@ PINNED = {
     "celerp/embedded_pg.py": "4b9f881ab12b52cd",
     "celerp/error_body.py": "a6efa39235c939ee",
     "celerp/events/__init__.py": "3543b4693a36a109",
-    "celerp/events/engine.py": "4c58f5ea466a9ac0",
+    "celerp/events/engine.py": "04cedbadbd8efd98",
     "celerp/events/schemas.py": "32f1df009db8d238",
     "celerp/events/types.py": "87e7c24b48b55aa9",
     "celerp/gateway/__init__.py": "8d4946b2f29e3f22",
@@ -253,7 +253,7 @@ PINNED = {
     "celerp/services/csv_export.py": "d649676167eb110c",
     "celerp/services/currencies.py": "65d34194207e027c",
     "celerp/services/demo.py": "3828bd1e5a568875",
-    "celerp/services/dev_release_guard.py": "9208c2be72566c1e",
+    "celerp/services/dev_release_guard.py": "ea9f5eeacf7f45b0",
     "celerp/services/doc_asset_lines.py": "618b841254b0d281",
     "celerp/services/doc_balance.py": "6c2ba85f309f3ede",
     "celerp/services/doc_posting_dependents.py": "8754a8e32c3b906b",
@@ -261,7 +261,7 @@ PINNED = {
     "celerp/services/email.py": "f956027aadd3cd54",
     "celerp/services/email_codes.py": "6f764a1061e88de4",
     "celerp/services/field_fingerprints.py": "68d3e1651c36d59e",
-    "celerp/services/field_schema.py": "17ca9b65023c2bfc",
+    "celerp/services/field_schema.py": "9e9c4bc1576b337b",
     "celerp/services/firm_view.py": "b24296c18b0a69ea",
     "celerp/services/fulfill.py": "ad71719203a94978",
     "celerp/services/goods_cost.py": "3170fc8144e50ffb",
@@ -375,7 +375,7 @@ PINNED = {
     "default_modules/celerp-inventory/celerp_inventory/__init__.py": "5c04595997820c90",
     "default_modules/celerp-inventory/celerp_inventory/migration_sink.py": "dc0a9da1070006e5",
     "default_modules/celerp-inventory/celerp_inventory/models_import_batch.py": "bcbf7a92a4a33878",
-    "default_modules/celerp-inventory/celerp_inventory/projections.py": "4f756aa5420ea02c",
+    "default_modules/celerp-inventory/celerp_inventory/projections.py": "01f64dfbd9a2c73e",
     "default_modules/celerp-inventory/celerp_inventory/routes.py": "914cbe81e2a8345a",
     "default_modules/celerp-inventory/celerp_inventory/routes_attachments.py": "73d8245ee18503cf",
     "default_modules/celerp-inventory/celerp_inventory/search.py": "7a4c4f7f0c6151d8",

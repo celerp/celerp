@@ -38,7 +38,7 @@ AMOUNT_ITEM_KEYS: frozenset[str] = frozenset({"quantity", "weight", "pieces", "g
 # import or an edit may set cost_total and the prices (permission-gated), never these.
 SYSTEM_ITEM_KEYS: frozenset[str] = COST_DERIVED_ITEM_KEYS | {
     "entity_id", "company_id", "reserved_quantity", "quantity_fulfilled",
-    "children", "child_skus", "merged_into", "split_from", "transformed_from", "returned_from", "transformed_into",
+    "children", "child_skus", "merged_into", "merged_from", "split_from", "transformed_from", "returned_from", "transformed_into",
     "fulfilled_for_docs", "status_doc_id", "status_doc_number", "status_line_entity_id",
     "manufacturing_order_id", "files", "attachments", "preview_image_id",
     LOT_ACCOUNT_FIELD, CONSIGNOR_PAYABLE_FIELD, CONSIGNOR_FIELD, ON_BOOKS_FIELD, "consignment_flag", "is_expired", "_catalog_sku_aliases",

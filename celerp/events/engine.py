@@ -503,8 +503,8 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
         return
     from celerp.services.company_lock import held_company
     from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-    from celerp.services.units import (SEALED_NET_WEIGHT, build_unit_map, net_weight_fields, net_weight_refusal,
-                                       units_of)
+    from celerp.services.units import (SEALED_NET_WEIGHT, WEIGHT_FIELDS, build_unit_map, net_weight_fields,
+                                       net_weight_refusal, units_of)
 
     unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
     given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
@@ -519,7 +519,7 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     if event_type in NET_WEIGHT_WRITES and "weight" in given and legacy in {
             **given, **(given.get("attributes") if isinstance(given.get("attributes"), dict) else {})}:
         unweighed = {k: v for k, v in (kwargs["data"]["fields_changed"] if event_type == "item.updated"
-                                       else kwargs["data"]).items() if k not in ("weight", "weight_unit")}
+                                       else kwargs["data"]).items() if k not in WEIGHT_FIELDS}
         lands = ProjectionEngine._apply(before, event_type, {**kwargs["data"], "fields_changed": unweighed}
                                         if event_type == "item.updated" else unweighed)
     landed = ({"weight": lands.get("weight")} if event_type in NET_WEIGHT_WRITES and (
