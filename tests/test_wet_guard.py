@@ -1019,6 +1019,37 @@ def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path
     assert time.monotonic() - started < 20
 
 
+def _git_started(monkeypatch) -> list[str]:
+    """The git subcommands every process started from here on runs, in order."""
+    started = []
+
+    class Counted(subprocess.Popen):
+        def __init__(self, args, *rest, **kw):
+            if list(args[:1]) == ["git"]:
+                started.append(args[1])
+            super().__init__(args, *rest, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", Counted)
+    return started
+
+
+def test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_reads(repo, monkeypatch):
+    base = _git(repo, "rev-parse", "main")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", _commit(repo, {"split.py": _SPLIT}))
+    _git(repo, "checkout", "-q", "work")
+    _commit(repo, {"routes.py": _edit_b(ROUTES), "other.py": "def unrelated(x):\n    return x\n"})
+    assert _git(repo, "merge-base", "origin/main", "HEAD") == base
+    cfg = load_config(repo)
+    wet_guard.file_problems(cfg, "routes.py")[0].cache.save()
+    started = _git_started(monkeypatch)
+    _, problems, _ = wet_guard.file_problems(cfg, "routes.py")
+    assert "routes.py::b is a baselined copy of routes.py::a: patching a copy is refused" in problems[0]
+    # merge-base, ls-files, diff, one git grep for the names the edit adds, and one cat-file for every object
+    # read and ref looked up, however many files the check reads at the base and at main.
+    assert sorted(started) == ["cat-file", "diff", "grep", "ls-files", "merge-base"], started
+
+
 def test_excluded_paths_and_other_files_are_not_read():
     assert CFG.covers("celerp/services/money.py")
     assert not CFG.covers("celerp/tests/test_x.py")
