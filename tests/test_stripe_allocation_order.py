@@ -412,3 +412,18 @@ async def test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twic
     docs = {k: await doc_of(co, k) for k in TOTAL}
     assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == {"in_a": 0.0, "in_b": 300.0}
     assert [k for k, d in docs.items() if _dispute_of(d)] == ["in_a"]
+
+
+async def test_disputes_with_no_holder_refuse_naming_the_payment(stripe_company):
+    """Disputes moved off a share when neither an invoice nor a part kept unmatched holds the
+    payment are never dropped: the delivery is refused, naming the payment, and nothing is
+    recorded, so Cloud delivers it again."""
+    import uuid
+
+    from celerp.services.payments import _put_disputes
+
+    co = stripe_company
+    async with maker(co.engine)() as s:
+        with pytest.raises(RuntimeError, match="No invoice or unmatched payment holds payment pi_nowhere"):
+            await _put_disputes(s, uuid.UUID(co.cid), "pi_nowhere", None, "in_a", [],
+                                [("dp_1", {"status": "needs_response"})])
