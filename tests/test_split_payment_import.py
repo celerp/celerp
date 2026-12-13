@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from company_backup_support import _data_dir  # noqa: F401  (fixture)
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
     doc_of, invoice, ledger_count, stripe_company, stripe_relay, sync, turned_on,
@@ -1082,6 +1083,29 @@ async def test_a_refund_a_person_applied_waits_again_once_its_company_is_deleted
 
     assert await receive_refund(_reversal(co)) is True
     assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+async def test_a_refund_a_person_applied_follows_a_restored_copy_once_its_company_is_deleted(
+        stripe_company, _data_dir, monkeypatch):
+    """A copy restored as a new company holds the invoice a person applied the kept refund to.
+    Once the original company is deleted, the refund is named applied there, so applying it
+    again in the copy gives nothing back a second time."""
+    from celerp.services.payments import receive_payment, receive_refund
+    from company_backup_support import released_backup, restore_as_new, work_in
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    copy = await restore_as_new(co, await released_backup(co))
+
+    await _reset(co, monkeypatch)
+    assert await _kept_refund_rows(co) == [("applied", "doc:stripe:invoice:in_a", False)]
+
+    await work_in(co, copy)
+    held = [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")]
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == held
 
 
 async def _second_company(co):
