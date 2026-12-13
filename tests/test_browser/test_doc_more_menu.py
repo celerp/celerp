@@ -47,3 +47,45 @@ def test_more_menu_on_a_phone(page, ui_server, api, doc_type):
     page.keyboard.press("Escape")
     assert not more.evaluate("d => d.open")
     assert more.evaluate("d => document.activeElement === d.querySelector(':scope > summary')")
+
+
+def _issued_invoice(api) -> str:
+    doc_id = _doc(api, "invoice")
+    r = api.post(f"/docs/{doc_id}/finalize")
+    assert r.status_code in {200, 201}, r.text
+    return doc_id
+
+
+def test_escape_in_a_reason_field_backs_out_of_that_step_only(page, ui_server, api):
+    """Escape in the Void reason field closes the Void step and leaves More open; a second
+    Escape closes More and hands focus back to its button."""
+    page.goto(f"{ui_server}/docs/{_issued_invoice(api)}", wait_until="domcontentloaded")
+    page.locator("h1.page-title").wait_for(timeout=10000)
+    more, menu = _open(page)
+    void = menu.locator("details.void-section").filter(has=page.locator("input[name=reason]")).first
+    void.locator(":scope > summary").click()
+    void.locator("input[name=reason]").focus()
+    page.keyboard.press("Escape")
+    assert not void.evaluate("d => d.open")
+    assert more.evaluate("d => d.open")
+
+    page.keyboard.press("Escape")
+    assert not more.evaluate("d => d.open")
+    assert more.evaluate("d => document.activeElement === d.querySelector(':scope > summary')")
+
+
+def test_reopened_more_starts_with_its_steps_collapsed(page, ui_server, api):
+    """A confirmation opened inside More (Delete) is folded again when More closes, so the
+    menu reopens on its list of actions rather than on a stale confirmation."""
+    page.goto(f"{ui_server}/docs/{_doc(api, 'invoice')}", wait_until="domcontentloaded")
+    page.locator("h1.page-title").wait_for(timeout=10000)
+    more, menu = _open(page)
+    delete = menu.locator("details.void-section").first
+    delete.locator(":scope > summary").click()
+    assert delete.evaluate("d => d.open")
+    page.keyboard.press("Escape")
+    assert not more.evaluate("d => d.open")
+
+    _open(page)
+    assert not delete.evaluate("d => d.open")
+    assert delete.locator(":scope > summary").is_visible()

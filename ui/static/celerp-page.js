@@ -588,6 +588,8 @@
 (function () {
   function close(d, focus) {
     d.open = false;
+    // A step opened inside the menu (Void, Delete) folds with it: reopened, More lists its actions.
+    d.querySelectorAll('details[open]').forEach(function (n) { n.open = false; });
     var s = focus && d.querySelector(':scope > summary');
     if (s) s.focus();
   }
@@ -605,8 +607,9 @@
     document.querySelectorAll('.doc-more[open]').forEach(function (d) { if (!d.contains(ev.target)) close(d); });
   });
   document.addEventListener('keydown', function (ev) {
-    // A dialog opened from the menu takes Escape first.
-    if (ev.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    // A dialog opened from the menu takes Escape first, and so does a field that handles it
+    // itself (a reason field backs out of its own step only).
+    if (ev.key !== 'Escape' || ev.defaultPrevented || document.querySelector('dialog[open]')) return;
     document.querySelectorAll('.doc-more[open]').forEach(function (d) { close(d, true); });
   });
 })();
