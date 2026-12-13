@@ -3633,7 +3633,7 @@ async def build_import_records(
         except HTTPException as exc:
             code = exc.detail["message_key"].rsplit(".", 1)[-1].removeprefix("err_")
             field = "sell_by" if code.startswith("switch_needs") else (exc.detail.get("params") or {}).get("field", "weight")
-            errors.append({"row": i + 1, "field": field, "code": code, "message": exc.detail["message"]})
+            errors.append({"row": i + 1, "field": field, "code": code, **exc.detail})
             continue
         amounts = amounts_to_write(stored, sent, amounts)
         data.update(amounts)

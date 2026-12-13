@@ -152,7 +152,7 @@ async def test_unit_and_quantity_together_keep_both_requested_values(client, ses
 async def test_precision_is_checked_against_the_unit_the_item_ends_with(client, session, auth):
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Stone", "quantity": 5, "sell_by": "piece",
-        "weight": 2.5, "status": "available"})
+        "weight": 2.5, "weight_unit": "carat", "status": "available"})
     assert r.status_code == 200, r.text
     stone = r.json()["id"]
     await _patch(client, auth, stone, sell_by="carat", quantity=2.75)
@@ -849,15 +849,17 @@ async def test_a_switch_to_a_weight_unit_reuses_only_a_weight_held_in_that_unit(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stored, unit", [
-    ({"sell_by": "piece", "weight": 2, "weight_unit": "gram"}, "carat"),   # inventory.err_switch_needs_weight
-    ({"sell_by": "piece"}, "carat"),                                         # inventory.err_switch_needs_weight
-    ({"sell_by": "carat", "quantity": 2.5}, "piece"),                        # inventory.err_switch_needs_pieces
+@pytest.mark.parametrize("stored, unit, lands", [
+    ({"sell_by": "piece", "weight": 2, "weight_unit": "gram"}, "carat", False),   # inventory.err_switch_needs_weight
+    ({"sell_by": "piece"}, "carat", True),                                         # inventory.err_switch_needs_weight
+    ({"sell_by": "carat", "quantity": 2.5}, "piece", True),                        # inventory.err_switch_needs_pieces
 ], ids=["weight_in_other_unit", "no_weight", "no_pieces"])
 async def test_a_switch_refused_in_the_qty_cell_asks_for_the_quantity_it_names(
-        client, session, auth, monkeypatch, stored, unit):
+        client, session, auth, monkeypatch, stored, unit, lands):
     # The refusal tells the person to give the quantity in the new unit with the change, so the
     # cell that shows it is the quantity box carrying that unit, and what they give there lands.
+    # A weight the lot records in another weight unit is never replaced by that quantity
+    # (units.net_weight_refusal): the quantity cell then names the weight unit and nothing moves.
     import html as html_
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"WU-{uuid.uuid4().hex[:6]}", "name": "Rubies", "status": "available", "quantity": 10, **stored})
@@ -868,9 +870,14 @@ async def test_a_switch_refused_in_the_qty_cell_asks_for_the_quantity_it_names(
         shown = html_.unescape(r.text)
         assert f'hx-patch="/api/items/{item}/field/quantity"' in shown and f'"sell_by": "{unit}"' in shown, shown[:600]
         assert "cell-error" in shown
+        session.expire_all()
+        before = await _state(session, auth, item)
         r = await ui.patch(f"/api/items/{item}/field/quantity", data={"value": "3", "sell_by": unit},
                            headers={"HX-Request": "true"})
-        assert r.status_code == 200 and "cell-error" not in r.text, r.text[:300]
+        assert r.status_code == 200 and ("cell-error" not in r.text) == lands, r.text[:300]
     session.expire_all()
     s = await _state(session, auth, item)
-    assert (s["sell_by"], s["quantity"]) == (unit, 3), s
+    if lands:
+        assert (s["sell_by"], s["quantity"]) == (unit, 3), s
+    else:
+        assert "Net Weight Unit" in html_.unescape(r.text) and s == before, s
