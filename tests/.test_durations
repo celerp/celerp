@@ -37999,5 +37999,6 @@
     "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part1-True]": 1.103846339508891,
     "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part2-False]": 1.1581521746702492,
     "tests/test_return_scenarios.py::test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo[part3-True]": 1.0483284783549607,
-    "tests/test_stripe_allocation_order.py::test_disputes_with_no_holder_refuse_naming_the_payment": 0.15498124063014984
+    "tests/test_stripe_allocation_order.py::test_disputes_with_no_holder_refuse_naming_the_payment": 0.15498124063014984,
+    "tests/test_return_scenarios.py::test_an_undone_receipt_booked_past_its_sale_names_the_rest_on_its_credit_note": 1.1151874945499003
 }
