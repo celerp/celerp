@@ -116,8 +116,13 @@ def settings_units(settings: dict | None) -> list[dict]:
     return (settings or {}).get("units") or DEFAULT_UNITS
 
 
-# The weight fields engine._seal_net_weight records on an item event whose data the item does
-# not take as its fields (a sale, an adjustment): the projection stores them as given.
+# Item events whose data the item takes as its fields: engine._seal_net_weight writes its weight
+# fields there.
+NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+# The weight fields engine._seal_net_weight records on any other item event (a sale, an
+# adjustment). Set by Celerp alone: item data from outside never names it
+# (field_schema.SYSTEM_ITEM_KEYS), emit_event drops a writer's copy before anything reads the
+# event, and the projection lands only its WEIGHT_FIELDS, only on those events.
 SEALED_NET_WEIGHT = "sealed_net_weight"
 # The fields that record a lot's weight: how much, and in which unit.
 WEIGHT_FIELDS = ("weight", "weight_unit")

@@ -493,3 +493,122 @@ async def test_a_legacy_weight_g_is_judged_as_the_weight_it_lands(client, auth, 
     r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": edits})
     assert r.status_code == 200, r.text
     assert await _shown(session, auth, item) == ("carat", 7, 7, "carat")
+
+
+# The net-weight record (units.SEALED_NET_WEIGHT) is set by Celerp alone: item data from outside
+# is refused when it names it, a direct writer's copy is dropped before anything reads the event,
+# and the projection lands the writer's record only on the weight fields of the events it seals.
+_OUTSIDE = {"quantity": 500, "status": "sold", "notes": "outside"}
+
+
+async def _ledger_rows(session, auth, item_id: str) -> int:
+    from sqlalchemy import func
+    from celerp.models.ledger import LedgerEntry
+
+    return (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == item_id))).scalar_one()
+
+
+@pytest.mark.parametrize("door", ["create", "create-attributes", "edit", "edit-attributes", "import", "import-upsert"])
+async def test_the_net_weight_record_is_refused_at_every_item_door(client, auth, session, door):
+    from celerp.services.units import SEALED_NET_WEIGHT
+
+    def record(entity_id, data, key):
+        return {"entity_id": entity_id, "event_type": "item.created", "data": data, "source": "csv",
+                "idempotency_key": key}
+
+    if door == "import-upsert":
+        item = key = f"item:wb-seal-{uuid.uuid4().hex[:8]}"
+        r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [
+            record(item, {"sku": item, "name": "WB-SEAL", "sell_by": "piece", "quantity": 2}, key)]})
+        assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    else:
+        item = await _create(client, auth, f"WB-SEAL-{door}", 2, sell_by="piece")
+    before, rows = await _state(session, auth, item), await _ledger_rows(session, auth, item)
+    target = item
+    if door.startswith("create"):
+        target = f"item:wb-seal-{uuid.uuid4().hex[:8]}"
+        body = {"sku": target, "name": target, "quantity": 2, "sell_by": "piece", "status": "available"}
+        body.update({"attributes": {SEALED_NET_WEIGHT: _OUTSIDE}} if door.endswith("attributes")
+                    else {SEALED_NET_WEIGHT: _OUTSIDE})
+        r = await client.post("/items", headers=auth["headers"], json=body)
+    elif door.startswith("edit"):
+        changed = ({"attributes": {"new": {**before.get("attributes", {}), SEALED_NET_WEIGHT: _OUTSIDE}}}
+                   if door.endswith("attributes") else {SEALED_NET_WEIGHT: {"new": _OUTSIDE}})
+        r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": changed})
+    else:
+        upsert = door.endswith("upsert")
+        target = item if upsert else f"item:wb-seal-{uuid.uuid4().hex[:8]}"
+        data = {"sku": target, "name": "WB-SEAL", "sell_by": "piece", "quantity": 2, SEALED_NET_WEIGHT: _OUTSIDE}
+        r = await client.post("/items/import/batch", headers=auth["headers"], json={"upsert": upsert, "records": [
+            record(target, data, target)]})
+        assert r.status_code == 200 and len(r.json()["errors"]) == 1, r.text
+        assert SEALED_NET_WEIGHT in str(r.json()["errors"]), r.text
+    if not door.startswith("import"):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["message_key"] == "item.app_owned_fields", r.text
+        assert SEALED_NET_WEIGHT in r.json()["detail"]["message"], r.text
+    assert await _state(session, auth, item) == before
+    assert await _ledger_rows(session, auth, item) == rows
+    if target != item:
+        assert await _ledger_rows(session, auth, target) == 0
+        session.expire_all()
+        assert await session.get(Projection, (auth["company_id"], target)) is None
+
+
+@pytest.mark.parametrize(("sell_by", "event_type", "data"), [
+    ("piece", "item.quantity.adjusted", {"new_qty": 1}),  # nothing to seal: the writer adds no record
+    ("carat", "item.quantity.adjusted", {"new_qty": 8}),  # the writer seals its own record
+    ("carat", "item.patched", {"notes": "edited"}),       # an event whose fields the item takes
+])
+async def test_a_writer_never_controls_the_net_weight_record(client, auth, session, sell_by, event_type, data):
+    """Whatever record a writer hands emit_event, only the event writer's own fill lands, and the
+    ledger keeps no copy of the writer's."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services.units import SEALED_NET_WEIGHT
+
+    item = await _create(client, auth, f"WB-OWN-{sell_by}-{event_type}", 10, sell_by=sell_by)
+    await _emit(session, auth, item, event_type, {**data, SEALED_NET_WEIGHT: _OUTSIDE})
+    clean = await _create(client, auth, f"WB-CLN-{sell_by}-{event_type}", 10, sell_by=sell_by)
+    await _emit(session, auth, clean, event_type, data)
+    forged, plain = await _state(session, auth, item), await _state(session, auth, clean)
+    ignored = {"sku", "name", "id", "entity_id", "created_at", "updated_at"}
+    assert {k: v for k, v in forged.items() if k not in ignored} == {
+        k: v for k, v in plain.items() if k not in ignored}
+    assert forged.get("status") == "available" and forged.get("notes") != "outside"
+    recorded = (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == item)
+        .order_by(LedgerEntry.id.desc()).limit(1))).scalar_one()
+    assert (recorded.get(SEALED_NET_WEIGHT) or {}).keys() <= {"weight", "weight_unit"}
+    assert "notes" not in (recorded.get(SEALED_NET_WEIGHT) or {})
+
+
+@pytest.mark.parametrize("event_type", ["item.quantity.adjusted", "item.created", "item.patched", "item.updated"])
+async def test_the_projection_lands_the_net_weight_record_only_on_the_weight_fields(event_type):
+    """A recorded net-weight record carrying any other key changes no other field, and only the
+    events the writer seals that way (no item fields of their own) take it at all."""
+    from celerp.services.units import NET_WEIGHT_WRITES, SEALED_NET_WEIGHT
+    from celerp_inventory.projections import apply_item_event
+
+    state = {"sku": "S", "quantity": 4, "sell_by": "carat", "weight": 4, "weight_unit": "carat",
+             "status": "available", "cost_base": 10}
+    record = {"weight": 3, "weight_unit": "carat", "quantity": 500, "status": "sold", "cost_base": 99999}
+    data = {"item.updated": {"fields_changed": {}}, "item.quantity.adjusted": {"new_qty": 4}}.get(event_type, {})
+    plain = apply_item_event(dict(state), event_type, dict(data))
+    after = apply_item_event(dict(state), event_type, {**data, SEALED_NET_WEIGHT: record})
+    expected = plain if event_type in NET_WEIGHT_WRITES else {**plain, "weight": 3, "weight_unit": "carat"}
+    assert after == expected
+
+
+async def test_a_recorded_net_weight_replays_to_the_state_the_write_stored(client, auth, session):
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    item = await _create(client, auth, "WB-REPLAY", 10)
+    await _emit(session, auth, item, "item.quantity.adjusted", {"new_qty": 7})
+    live = await _state(session, auth, item)
+    assert (live["quantity"], live["weight"], live["weight_unit"]) == (7, 7, "carat")
+    await lock_company(session, auth["company_id"])
+    await ProjectionEngine.rebuild(session, auth["company_id"])
+    await session.commit()
+    assert await _state(session, auth, item) == live
