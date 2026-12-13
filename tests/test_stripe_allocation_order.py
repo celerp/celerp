@@ -329,3 +329,30 @@ async def test_an_invoice_whose_period_is_locked_keeps_the_share_until_the_move_
     await _period_lock(co, None)
     assert await receive_payment(move) is True
     assert (await _books(co))[0] == {"in_a": 600.0, "in_b": 0.0}
+
+
+@pytest.mark.parametrize("move", ["unchanged", "off-in_a", "in_a-100", "detached"])
+@pytest.mark.parametrize("order", ["dispute-first", "move-first"])
+async def test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order(stripe_company, order, move):
+    """pi_split (1000.00 over in_a 600 and in_b 300) is disputed and Stripe changes its allocation, in either
+    order. The dispute is counted exactly once: on one invoice, kept with the unmatched payment, or (when it
+    arrives after Stripe detached the payment) waiting at the relay, never twice and never nowhere, so money
+    Stripe took always reaches the books."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = {"unchanged": [("in_a", 60000), ("in_b", 30000)], "off-in_a": [("in_b", 30000)],
+              "in_a-100": [("in_a", 10000), ("in_b", 30000)], "detached": []}[move]
+    assert await receive_payment(_split(co)) is True
+    if order == "dispute-first":
+        assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
+        assert await receive_payment(_split(co, shares=shares)) is True
+        waits = False
+    else:
+        assert await receive_payment(_split(co, shares=shares)) is True
+        waits = not await receive_dispute(_dispute(co, "funds_withdrawn", shares=shares))
+    assert waits == (order == "move-first" and move == "detached")  # nothing to put it on: the relay keeps it
+    docs = {k: await doc_of(co, k) for k in TOTAL}
+    on_invoices = [k for k, d in docs.items() if _dispute_of(d)]
+    kept = [p["reference"] for p in (await _unmatched(co))["items"] if "dp_split" in (p.get("disputes") or {})]
+    assert len(on_invoices) + len(kept) + waits == 1, (on_invoices, kept, waits)
