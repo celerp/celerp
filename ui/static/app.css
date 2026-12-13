@@ -1348,6 +1348,7 @@ input[type="number"] { text-align: right; }
   border: 1px solid var(--c-border); border-radius: 50%; cursor: pointer;
 }
 .global-search-help:hover, .global-search-help:focus { color: var(--c-text); border-color: var(--c-accent); outline: none; }
+.global-search-help:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .global-search-help-panel, .help-panel {
   display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 90;
   width: 320px; padding: 12px 14px; font-size: 12px; color: var(--c-text);
@@ -1366,6 +1367,7 @@ input[type="number"] { text-align: right; }
 .topbar-help { position: relative; }
 .topbar-help__btn { font-size: 12px; padding: 0.2rem 0.6rem; color: var(--c-text2); background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); cursor: pointer; }
 .topbar-help__btn:hover, .topbar-help__btn:focus { color: var(--c-text); border-color: var(--c-accent); outline: none; }
+.topbar-help__btn:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .help-panel__title { font-weight: 600; margin-bottom: 6px; }
 .help-panel__none { color: var(--c-text2); margin: 0 0 8px; }
 .help-panel__actions { display: flex; gap: 0.5rem; border-top: 1px solid var(--c-border); padding-top: 8px; }
