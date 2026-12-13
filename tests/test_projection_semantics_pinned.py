@@ -56,6 +56,13 @@ _SWITCHED = [
     ("item.created", {"sku": "M4", "quantity": 10, "sell_by": "carat", "weight": 10, "weight_unit": "carat"}),
     ("item.updated", {"fields_changed": {"sell_by": {"old": "carat", "new": "piece"}}}),
 ]
+# A lot whose item data named the lots a merge came from, as a release before that name was
+# kept to the merge event's metadata recorded it: the name never lands in the lot's state.
+_LINEAGE = [
+    ("item.created", {"sku": "M5", "quantity": 1, "sell_by": "piece", "merged_from": ["item:x"]}),
+    ("item.updated", {"fields_changed": {"attributes": {"old": {}, "new": {"merged_from": ["item:y"]}}}}),
+    ("item.updated", {"fields_changed": {"merged_from": {"old": None, "new": ["item:z"]}}}),
+]
 
 
 def _ledgers() -> dict[str, list[tuple]]:
@@ -63,7 +70,8 @@ def _ledgers() -> dict[str, list[tuple]]:
     out: dict[str, list[tuple]] = {"money": [("item:m1", "item", e, d, {}) for e, d in _MONEY]
                                    + [("item:m2", "item", e, d, {}) for e, d in _LEGACY]
                                    + [("item:m3", "item", e, d, {}) for e, d in _BY_WEIGHT]
-                                   + [("item:m4", "item", e, d, {}) for e, d in _SWITCHED]}
+                                   + [("item:m4", "item", e, d, {}) for e, d in _SWITCHED]
+                                   + [("item:m5", "item", e, d, {}) for e, d in _LINEAGE]}
     for path in LEDGERS:
         for name, company in json.loads(path.read_text())["companies"].items():
             out[f"{path.stem}/{name}"] = [(e["entity_id"], e["entity_type"], e["event_type"], e["data"],
