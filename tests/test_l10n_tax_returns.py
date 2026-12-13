@@ -359,6 +359,32 @@ async def test_return_makes_cash_basis_tax_due_on_what_a_credit_note_of_its_own_
 
     assert {n: await listed(n) for n in placed} == placed
 
+
+@pytest.mark.parametrize("paid, placed", [
+    (1210.0, {-1: (210.0, 0.0), 0: (-210.0, 0.0)}),
+    (1000.0, {-1: (210.0, -36.45), 0: (-173.55, 0.0)}),
+], ids=["paid", "part-paid"])
+async def test_return_takes_back_the_whole_payment_a_void_undoes_under_a_note_issued_after_it(
+        client, session, zz_modules, paid, placed):
+    """A credit note of 500 + 105 issued against a cash-basis invoice (1000 at 21%, 1210) after it
+    was paid settles only what the invoice still owed: nothing once paid in full, 210 once paid
+    1000, using 105 x 210 / 605 = 36.45 of the note's tax. Voiding the payment in the next quarter
+    takes back there all the tax the payment made due (210 x 1000 / 1210 = 173.55 of a payment of
+    1000), so over both quarters nothing is declared: nothing was received and the note's set-off
+    nets to no tax."""
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
+    ok(await pay(client, auth, inv["id"], paid, date=day(-1, 6)))
+    note = await _issued(client, auth, "credit_note", [line(500.0, c["caja"])], day(-1, 7), original_doc_id=inv["id"])
+    ok(await post(client, auth, f"/docs/{inv['id']}/void-payment", {"payment_index": 0}))
+
+    async def listed(n: int) -> tuple[float, float]:
+        await _prepare(client, auth, "303", period("zzES", n))
+        rows = (await _return(client, auth, "303", period("zzES", n), box="03"))["lines"]
+        return tuple(round(sum(r["tax"] for r in rows if r["doc_id"] == d), 2) for d in (inv["id"], note["id"]))
+
+    assert {n: await listed(n) for n in placed} == placed
+
 async def test_return_places_cash_basis_tax_by_rate_on_a_part_paid_invoice_through_a_replay(client, session, zz_modules):
     """Two cash-basis rates due on the output tax account, the invoice (2310) half paid in one
     quarter and its 10% line wholly credited in the next: the first quarter takes half of each

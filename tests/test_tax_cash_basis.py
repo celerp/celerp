@@ -327,6 +327,53 @@ async def test_cash_basis_credit_moves_only_the_tax_the_note_carries(client, ses
     assert await split(auth, "purchase") == (114.98, 95.02)
 
 
+@pytest.mark.parametrize("undo", ["void", "refund"])
+@pytest.mark.parametrize("paid, credited, issued_split", [
+    (1210.0, 0.0, (105.0, -210.0)),
+    (1000.0, 210.0, (68.55, -173.55)),
+], ids=["paid", "part-paid"])
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+async def test_cash_basis_note_against_a_paid_document_takes_off_only_what_it_settled(
+        client, session, side, paid, credited, issued_split, undo):
+    """A credit note issued against a cash-basis document takes off it only what it settled there:
+    the credit it applied to the document and the same share of its own tax, never its whole total.
+    On a document of 1000 at 21% (1210) paid in full, a note of 500 + 105 issued against it settles
+    nothing (the note keeps all 605 open); paid 1000, it settles the 210 still owed and keeps 395,
+    so 105 x 210 / 605 = 36.45 of its tax is used and 68.55 stays pending on it. Once the payment is
+    voided or refunded nothing is received net and the note's set-off nets to no tax, so no tax is
+    due and the net pending is the document's 210 less the note's 105. A supplier credit note on a
+    bill does the same with input tax. Voiding the note on the paid document leaves all 210 pending."""
+    auth, caja = await _cash_company(client, session, side)
+    kind, note_kind, pending, due = (("invoice", "credit_note", "tax_output_pending", "tax_output") if side == "sales"
+                                     else ("bill", "debit_note", "tax_input_pending", "tax_input"))
+    sign = 1 if side == "sales" else -1
+
+    async def split():
+        books = await roles(session, auth)
+        return pytest.approx((books.get(pending, 0), books.get(due, 0)), abs=0.005)
+
+    async def owed():
+        return [(await get(client, auth, d))["amount_outstanding"] for d in (target["id"], note["id"])]
+
+    target = await finalized(client, auth, await doc(client, auth, kind, [line(1000.0, caja)]))
+    ok(await pay(client, auth, target["id"], paid))
+    note = await finalized(client, auth, await doc(client, auth, note_kind, [line(500.0, caja)],
+                                                   original_doc_id=target["id"]))
+    assert await owed() == [0.0, 605.0 - credited]
+    assert await split() == (sign * issued_split[0], sign * issued_split[1])
+    if undo == "void":
+        ok(await post(client, auth, f"/docs/{target['id']}/void-payment", {"payment_index": 0}))
+    else:
+        ok(await post(client, auth, f"/docs/{target['id']}/refund", {
+            "payment_index": 0, "amount": paid, "payment_date": "2026-10-25", "idempotency_key": uuid.uuid4().hex}))
+    assert await owed() == [1210.0 - credited, 605.0 - credited]
+    assert await split() == (sign * -105.0, 0.0)
+    if not credited and undo == "void":
+        ok(await post(client, auth, f"/docs/{note['id']}/void"))
+        assert await split() == (sign * -210.0, 0.0)
+    assert await unbalanced_entries(session, auth) == []
+
+
 @pytest.mark.parametrize("own", [True, False], ids=["own-account", "one-account"])
 async def test_cash_basis_credit_moves_the_tax_on_the_account_of_its_own_rate(client, session, own):
     """With two cash-basis rates on one invoice, the 10% one posting to its own account or to the
