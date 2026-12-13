@@ -273,6 +273,9 @@ class _Moved(Exception):
 
 _MOVED_ATTEMPTS = 3
 
+# The notice param naming the invoice a payments notice is about.
+_NOTICE_DOCUMENT = "document"
+
 
 def _again_when_moved(receive):
     """Take a delivery again at once, re-read under its locks, when a person moved its
@@ -797,11 +800,12 @@ async def _move_dispute(session, cid: uuid.UUID, row, payment: dict, dispute_id:
     *payment* of the locked invoice *row*, going with the share Stripe moved or with the
     unmatched payment a person recorded."""
     from celerp.events.engine import emit_event
+    from celerp.events.schemas import DocPaymentDisputeMoved
     from celerp_docs.routes_payments import _company_owner_id
     await emit_event(
         session, company_id=cid, entity_id=row.entity_id, entity_type="doc", event_type="doc.payment.dispute_moved",
-        data={"payment_index": payment["index"], "reference": payment["reference"], "dispute_id": dispute_id,
-              "dispute": dispute, "document": came_from},
+        data=DocPaymentDisputeMoved(payment_index=payment["index"], reference=payment["reference"],
+                                    dispute_id=dispute_id, dispute=dispute, document=came_from).model_dump(),
         actor_id=await _company_owner_id(session, cid), location_id=None, source=STRIPE,
         idempotency_key=f"{dispute_step_key(dispute_id, 'moved')}:{row.entity_id}:{payment['index']}:"
                         f"{'in' if dispute is not None else 'out'}")
@@ -867,9 +871,10 @@ async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document
         keyed = {"message": message, "message_key": key, "params": reason_params}
     else:
         message = keyed = str(detail)
-    params = {"reference": reference, "document": document, "reason": message}
+    from celerp.services.posting_readiness import NOTICE_CATEGORY
+    params = {"reference": reference, _NOTICE_DOCUMENT: document, "reason": message}
     await notification_service.notify_once(
-        session, cid, "accounting", t("notice.payment_share_not_moved.title", "en", **params),
+        session, cid, NOTICE_CATEGORY, t("notice.payment_share_not_moved.title", "en", **params),
         t("notice.payment_share_not_moved.body", "en", **params), action_url=f"/docs/{doc_id}",
         i18n={"title": "notice.payment_share_not_moved.title", "body": "notice.payment_share_not_moved.body",
               "params": {**params, "reason": keyed}})
@@ -879,7 +884,7 @@ async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: s
     """Tell the company once that an online payment it was sent is kept among the unmatched
     payments, so a person records it on an invoice."""
     from celerp.notifications import service as notification_service
-    params = {"reference": reference, "amount": amount, "document": document}
+    params = {"reference": reference, "amount": amount, _NOTICE_DOCUMENT: document}
     await notification_service.notify_once(
         session, cid, "accounting", t("notice.payment_unmatched.title", "en", **params),
         t("notice.payment_unmatched.body", "en", **params), action_url="/settings/payments",
@@ -1019,7 +1024,7 @@ async def _fee_recorded(session, cid, doc_id: str, document: str, fees: dict, ac
     key = "notice.online_fee_recorded" if fees["total_minor"] > 0 else "notice.online_fee_returned"
     await notification_service.create_keyed(
         session, cid, "accounting", key,
-        {"amount": _fee_amount(fees), "document": document,
+        {"amount": _fee_amount(fees), _NOTICE_DOCUMENT: document,
          "account": f"{account} {name}" if name else account},
         action_url=f"/docs/{doc_id}")
 
@@ -1037,7 +1042,7 @@ async def _fee_not_recorded(cid, doc_id: str | None, document: str, fees: dict, 
 
     reason = f"notice.online_fee_failed.{problem}"
     reason_params = {"reference": reference} if problem == "unmatched" else {}
-    params = {"amount": _fee_amount(fees), "document": document, "transaction": fees["transaction_id"],
+    params = {"amount": _fee_amount(fees), _NOTICE_DOCUMENT: document, "transaction": fees["transaction_id"],
               "reason": t(reason, "en", **reason_params)}
     keyed = {**params, "reason": {"message": params["reason"], "message_key": reason, "params": reason_params}}
     try:
@@ -1219,7 +1224,7 @@ async def receive_dispute(payload: dict) -> bool:
         from celerp.notifications import service as notification_service
         # The step is in the notice, so each step of a dispute that cannot be recorded is told.
         status = dispute_status_key({"state": state, "outcome": outcome})
-        params = {"document": document, "reference": reference, "dispute": dispute_id,
+        params = {_NOTICE_DOCUMENT: document, "reference": reference, "dispute": dispute_id,
                   "amount": dispute_amount(amount_minor, currency), "status": t(status, "en")}
         keyed = {**params, "status": {"message": params["status"], "message_key": status}}
         if problem == "unmatched":
@@ -1539,7 +1544,7 @@ async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_Tak
         UnmatchedRefund.reference == reference, UnmatchedRefund.applied_company == str(cid),
         UnmatchedRefund.applied_document == row.entity_id, UnmatchedRefund.transition == "applied",
         REFUND_OPEN).order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle))).all()]
-    currency = str(row.state.get("currency") or "USD").upper()
+    currency = str(row.state.get(CURRENCY) or "USD").upper()
     refund_ids = (await session.scalars(select(LedgerEntry.data["refund_id"].as_string()).distinct().where(
         LedgerEntry.company_id == cid, LedgerEntry.entity_id == row.entity_id,
         LedgerEntry.event_type == "doc.payment.refunded",
@@ -1573,7 +1578,7 @@ async def _take_back_refunds(session, cid: uuid.UUID, row, key: str, refunds: li
     (record_stripe_refund "moved") and waits kept."""
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
     reference = receipt_of(key)
-    currency = str(row.state.get("currency") or "USD").upper()
+    currency = str(row.state.get(CURRENCY) or "USD").upper()
     for refund in refunds:
         if refund.person:  # its kept row is locked already (_lock_kept_refunds)
             await _unapply_kept_refund(session, cid, await unmatched_refund(session, cid, refund.refund_id, refund.cycle))
@@ -1836,7 +1841,7 @@ async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict, *, mov
               "amount": dispute_amount(refund["amount_minor"], refund[CURRENCY])}
     body = "notice.refund_unmatched.body"
     if moved_off is not None:
-        params["document"], body = moved_off, "notice.refund_moved.body"
+        params[_NOTICE_DOCUMENT], body = moved_off, "notice.refund_moved.body"
     await notification_service.notify_once(
         session, cid, NOTICE_CATEGORY, t("notice.refund_unmatched.title", "en", **params),
         t(body, "en", **params), action_url="/settings/payments",
