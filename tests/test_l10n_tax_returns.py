@@ -1531,12 +1531,15 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
         assert ok(await client.get(path, headers=auth["headers"]))["authority"]["state"] == "accepted"
 
 
+@pytest.mark.parametrize("outstanding", [56.0, 42.0, 28.0, 0.0], ids=["all-open", "quarter-used", "half-used", "all-used"])
 async def test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_listed_as_its_entries_moved(
-        client, session, zz_modules):
-    """A cash-basis invoice voided, then a credit note imported against it carrying the invoice's
-    tax as stored: the note's issue puts its tax pending and the release of its open credit takes
-    that back, so nothing of it falls due. Each quarter's return computes, its box lists what the
-    ledger moved on the output tax account (nothing) and nothing is left to classify by hand."""
+        client, session, zz_modules, outstanding):
+    """A cash-basis invoice voided, then a credit note of 50 + 6 tax imported against it with
+    ``outstanding`` of its 56 still open: the note's issue puts its 6 pending and the release of
+    its open credit takes back the open part's share of it, while the used part's stays pending
+    as the import found it paid out (as with none of it open), so none of it falls due. Each
+    quarter's box lists exactly what the ledger moved on the output tax account (nothing) and
+    nothing is left to classify by hand."""
     from sqlalchemy import select
 
     from celerp.models.projections import Projection
@@ -1553,8 +1556,7 @@ async def test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_liste
         "entity_id": f"doc:CNV-{uuid.uuid4().hex[:12]}", "event_type": "doc.created", "source": "csv",
         "idempotency_key": uuid.uuid4().hex,
         "data": {"doc_type": "credit_note", "status": "final", "original_doc_id": gone["id"], "issue_date": day(-1, 20),
-                 "subtotal": 50.0, "tax": 6.0, "total": 56.0, "amount_outstanding": 56.0,
+                 "subtotal": 50.0, "tax": 6.0, "total": 56.0, "amount_outstanding": outstanding,
                  "line_items": [{"name": "Credit", "quantity": 1, "unit_price": 50.0, "line_total": 50.0,
                                  "taxes": [tax]}]}}))
-    # Its issue put the 6 pending and the release took it back: none of it ever fell due.
     assert await _by_quarter(client, auth, "03", "tax_output") == [(0.0, 0.0, 0), (0.0, 0.0, 0)]
