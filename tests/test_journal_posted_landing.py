@@ -5,11 +5,15 @@ and marked, whether the form was opened from the journal (carrying its range) or
 and however far back the entry's date is."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
+from ui.api_client import _flatten_company
+from ui.routes.reports import _resolve_preset
 
 pytestmark = pytest.mark.asyncio
 
@@ -43,6 +47,17 @@ async def test_a_prior_year_entry_posted_from_the_form_opened_directly_is_on_scr
     query, body = await _post_and_follow(owner_ui, _form(ts, "Prior year adjustment"))
     assert "Prior year adjustment" in _posted_row(body)
     assert query["from"] <= ts <= query["to"] and query.get("entry"), query
+
+
+async def test_an_entry_dated_this_fiscal_year_lands_on_the_journal_default_view(owner_ui):
+    """Opened directly with an entry inside This FY, the journal's own default already holds it:
+    the redirect names no range, so the reader lands on This FY, the entry's row marked."""
+    company = _flatten_company((await owner_ui.api.get("/companies/me")).json())
+    fy_from, fy_to = _resolve_preset("this_fy", company)
+    query, body = await _post_and_follow(owner_ui, _form(fy_from, "This year adjustment"))
+    assert "from" not in query and "to" not in query and query.get("entry"), query
+    assert re.search(r'<a href="/accounting\?preset=this_fy[^"]*" class="preset-btn preset-btn--active', body)
+    assert "This year adjustment" in _posted_row(body)
 
 
 async def test_an_entry_posted_from_the_journal_keeps_its_range_widened_to_the_date(owner_ui):
