@@ -2587,6 +2587,12 @@ th.cell--right { text-align: right !important; }
    bottom of the window and only the thread scrolls. */
 .ai-chat { display: flex; flex: 1; height: var(--ai-chat-h, calc(100vh - var(--bar-h) - 48px)); overflow: hidden; }
 @media (max-width: 768px) { .ai-chat { height: var(--ai-chat-h, calc(100vh - var(--bar-h) - 32px)); } }
+/* The dynamic height leaves out a phone browser's own bars. Behind @supports: a value with var() is
+   checked only when used, so a browser without dvh would drop it to auto instead of keeping 100vh. */
+@supports (height: 100dvh) {
+  .ai-chat { height: var(--ai-chat-h, calc(100dvh - var(--bar-h) - 48px)); }
+  @media (max-width: 768px) { .ai-chat { height: var(--ai-chat-h, calc(100dvh - var(--bar-h) - 32px)); } }
+}
 .ai-sidebar { width: 220px; flex-shrink: 0; background: var(--c-bg2); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: 0.75rem 0.75rem 1rem; gap: 0.5rem; overflow-y: auto; overflow-x: hidden; transition: width 0.2s ease, padding 0.2s ease; }
 .ai-sidebar--collapsed { width: 48px; padding: 0.75rem 0.5rem 1rem; overflow-y: hidden; }
 .ai-sidebar__toggle { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius); background: transparent; border: 1px solid var(--c-border); color: var(--c-text2); cursor: pointer; font-size: 1rem; flex-shrink: 0; align-self: flex-end; transition: background 0.1s; margin-bottom: 0.25rem; }
