@@ -32615,7 +32615,6 @@
     "tests/test_weight_unresolved_seal.py::test_every_item_event_passes_the_seal[item.written_off]": 0.39225075184367597,
     "tests/test_weight_unresolved_seal.py::test_setting_the_weight_unit_to_the_sell_unit_resolves_it": 0.24783369968645275,
     "tests/test_weight_unresolved_seal.py::test_the_census_finds_every_quantity_event": 0.011819513980299234,
-    "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_onto_another_weight_unit_asks_for_its_quantity_in_that_unit[chromium]": 13.926641484955326,
     "default_modules/celerp-fixed-assets/tests/test_files_tags.py::test_a_problem_report_from_someone_not_holding_the_asset_leaves_nothing[custody_moved_during_upload]": 2.4000305968802422,
     "default_modules/celerp-fixed-assets/tests/test_files_tags.py::test_a_problem_report_from_someone_not_holding_the_asset_leaves_nothing[stranger]": 0.8582257120870054,
     "tests/test_bulk_upload_limits.py::test_a_first_run_upload_with_the_setup_code_passes_its_sender_check[/setup/migrate/check]": 0.04308655275963247,
@@ -37566,5 +37565,9 @@
     "tests/test_weight_sold_boundary.py::test_a_weight_item_moved_to_another_weight_unit_alone_keeps_its_numbers": 0.34922198206186295,
     "tests/test_weight_sold_boundary.py::test_a_weight_unit_correction_on_an_item_holding_another_weight_needs_its_quantity": 0.25261182663962245,
     "tests/test_weight_sold_boundary.py::test_import_judges_a_row_moving_the_sell_unit_without_its_quantity": 0.2838526167906821,
-    "tests/test_weight_unresolved_seal.py::test_the_event_writer_judges_a_sell_unit_change_without_its_quantity": 0.3274951004423201
+    "tests/test_weight_unresolved_seal.py::test_the_event_writer_judges_a_sell_unit_change_without_its_quantity": 0.3274951004423201,
+    "tests/test_weight_sold_boundary.py::test_clearing_the_sell_unit_of_a_weight_item_asks_for_a_unit[None]": 0.6673788903281093,
+    "tests/test_weight_sold_boundary.py::test_clearing_the_sell_unit_of_a_weight_item_asks_for_a_unit[]": 0.11372600914910436,
+    "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_off_its_weight_unit_asks_for_its_quantity_in_the_new_unit[chromium]": 10.448173749726266,
+    "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_onto_another_weight_unit_keeps_its_numbers[chromium]": 1.7783735510893166
 }
