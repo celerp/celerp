@@ -512,13 +512,15 @@ def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> 
 def to_document(invoice: Invoice) -> dict:
     """The document a checked received invoice files as, in the shape a shared document has: the
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
-    price per one unit (BT-146 over BT-149) with its allowance (BG-27) as the line discount, the
+    price per one unit (BT-146 over BT-149), its net (BT-131) as the line amount and its allowance
+    (BG-27) shown as the line discount, the
     document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
     amount the seller states as paid (BT-113) as ``stated_paid``, and a payable rounding amount
     (BT-114) as a last line with no tax, so the document owes what the seller asks (BT-115). Each line and the shipping keep
     their VAT group, a 0% group with its category too. The shipping takes the group of its
     charges; charges with no rate beside a rated one are its untaxed share (base_fraction), as
-    from_document splits a shipping taxed on a share. Amounts are recomputed from this by whoever stores it, and
+    from_document splits a shipping taxed on a share. Each line amount is the net the file states,
+    never re-derived from the discount; the other amounts are recomputed from this by whoever stores it, and
     check_recomputed refuses a file whose groups the document cannot carry (charges at two rates,
     allowances not spread over the lines)."""
     lines = []
@@ -528,11 +530,11 @@ def to_document(invoice: Invoice) -> dict:
         lines.append({
             "name": line.name, "quantity": float(line.quantity), "unit_price": to_float(price),
             "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
-            "taxes": _tax(line.category, line.rate),
+            "line_total": to_float(line.net), "taxes": _tax(line.category, line.rate),
         })
     if invoice.rounding:
         lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": to_float(invoice.rounding),
-                      "discount_pct": 0.0, "taxes": []})
+                      "discount_pct": 0.0, "line_total": to_float(invoice.rounding), "taxes": []})
     charges: dict[tuple[str, Decimal], Decimal] = {}
     for a in invoice.allowances:
         if a.charge:

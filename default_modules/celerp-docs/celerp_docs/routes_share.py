@@ -883,6 +883,25 @@ def _purchase_codes(document: dict, company_settings: dict) -> None:
                 taxes[i] = {**line_tax(match, day, "purchase"), "amount": tax.get("amount")}
 
 
+def einvoice_document(invoice) -> dict:
+    """The document a received e-invoice files as: its terms checked (en16931.check), then the
+    shared-bundle allowlist and money, except that each line keeps the net the file states (BT-131,
+    already bound by the check), so the bill owes what the supplier asks; a shared bundle's lines
+    are recomputed, an e-invoice's are not. Each rate keeps the tax the file states within the
+    check's tolerance. Raises en16931.Unreadable naming the term a file fails."""
+    from celerp.exchange import en16931
+
+    en16931.check(invoice)
+    issued = en16931.to_document(invoice)
+    document = _sanitize_bundle_doc(issued)
+    for line, stated in zip(document["line_items"], issued["line_items"], strict=True):
+        line["line_total"] = stated["line_total"]
+    en16931.check_recomputed(invoice, document)
+    document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
+    document.update(document_money(document, document["line_items"], document["currency"], keep_unrated_tax=False))
+    return document
+
+
 @public_router.post("/docs/import-einvoice", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs/received"}, summary="Import an e-invoice file a supplier sent (UBL or CII) and file it under Received.")
 async def import_einvoice(
     request: Request,
@@ -906,14 +925,9 @@ async def import_einvoice(
         filename = (upload.filename or "e-invoice.xml")[:_MAX_STR]
     try:
         invoice = read(raw)
-        en16931.check(invoice)
-        document = _sanitize_bundle_doc(en16931.to_document(invoice))
-        en16931.check_recomputed(invoice, document)
+        document = einvoice_document(invoice)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
-    # Within the check's tolerance, each rate keeps the tax the file states.
-    document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
-    document.update(document_money(document, document["line_items"], document["currency"], keep_unrated_tax=False))
     _purchase_codes(document, company_settings)
     seller = invoice.seller
     bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,
