@@ -3805,10 +3805,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .import-arrow-pulse { animation: import-arrow-pulse 1.4s ease-in-out infinite; }
 @keyframes import-arrow-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes import-arrow-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(14,165,122,.45); } 50% { box-shadow: 0 0 0 6px rgba(14,165,122,0); } }
-@media (prefers-reduced-motion: reduce) {
-  .import-arrow, .import-arrow-pulse, .doc-more[open] > .doc-more-menu { animation: none; }
-  .section-chevron, .sidebar-group-arrow { transition: none; }
-}
 /* Doctor: a failed step's error is shown whole, wrapped, never cut off. */
 .doctor-failures dt { font-weight: 600; margin-top: 8px; }
 .doctor-failures { margin: 0 0 12px; }
@@ -4011,3 +4007,9 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
   .table-scroll-wrap.rows-scroll > .data-table.sticky-head > thead > tr > th { position: sticky !important; top: 0; z-index: 5; background: var(--c-bg3); }
 }
 .section-summary { text-transform: none; letter-spacing: 0; font-weight: 400; }
+/* Reduced motion: last in the file, so it outlasts every rule that sets the motion it removes
+   (the same selectors, or ones as specific, earlier on). */
+@media (prefers-reduced-motion: reduce) {
+  .import-arrow, .import-arrow-pulse, .doc-more[open] > .doc-more-menu { animation: none; }
+  .section-chevron, .sidebar-group-arrow { transition: none; }
+}
