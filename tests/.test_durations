@@ -37572,5 +37572,9 @@
     "tests/test_browser/test_default_sell_qty_browser.py::test_moving_a_lot_onto_another_weight_unit_keeps_its_numbers[chromium]": 1.7783735510893166,
     "tests/test_import_batch_weight.py::test_a_legacy_weight_g_row_is_judged_as_the_weight_it_lands": 0.9794264552183449,
     "tests/test_weight_sold_boundary.py::test_a_legacy_weight_g_is_judged_as_the_weight_it_lands[attributes]": 0.3553292788565159,
-    "tests/test_weight_sold_boundary.py::test_a_legacy_weight_g_is_judged_as_the_weight_it_lands[top]": 0.35794652067124844
+    "tests/test_weight_sold_boundary.py::test_a_legacy_weight_g_is_judged_as_the_weight_it_lands[top]": 0.35794652067124844,
+    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[api]": 7.043877927120775,
+    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[batch]": 3.6887556295841932,
+    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[csv]": 3.0703477524220943,
+    "tests/test_weight_sold_boundary.py::test_a_weight_held_in_another_unit_is_kept_or_refused_at_every_door[engine]": 3.203959922771901
 }
