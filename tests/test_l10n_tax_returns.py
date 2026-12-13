@@ -640,6 +640,38 @@ async def test_return_takes_back_cash_basis_tax_of_a_credit_application_voided_l
     assert await _declared(client, session, auth, "03", "tax_output") == ([155.0, 0.0], 155.0)
 
 
+async def test_a_credit_application_with_no_entry_of_its_own_moves_its_cash_basis_tax_on_the_void_day(
+        client, session, zz_modules):
+    """A credit note applied twice to a cash-basis invoice, the first application's entry kept
+    under the pair's shared id (as entries were written before ids carried the application),
+    while the second application is still active: voiding the first leaves the shared entry
+    standing, so the cash-basis tax the application had made due goes back pending on the day
+    the void gives."""
+    from sqlalchemy import select, update
+
+    from celerp.models.projections import Projection
+    from celerp.services.ledger_rows import entry_rows
+
+    auth, c = await _es(client, session)
+    inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(0, 0))
+    note = await _issued(client, auth, "credit_note", [line(200.0, c["caja"])], day(0, 0))
+    for _ in range(2):
+        ok(await post(client, auth, f"/docs/{note['id']}/apply-to-invoice", {
+            "target_doc_id": inv["id"], "amount": 121.0, "idempotency_key": uuid.uuid4().hex, "date": day(0, 1)}))
+    prefix = f"je:auto:{inv['id']}:"
+    await session.execute(update(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == f"{prefix}cnapply:{note['id']}:0",
+    ).values(entity_id=f"{prefix}cnapply:{note['id']}"))
+    await session.commit()
+    ok(await post(client, auth, f"/docs/{inv['id']}/void-payment", {"payment_index": 0, "refund_date": day(0, 2)}))
+    moves = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.startswith(f"{prefix}cashbasis:")))).scalars()
+    assert sorted((on, round(sum((e.get("debit") or 0) - (e.get("credit") or 0) for e in entry.get("entries") or []
+                                 if e.get("account") == entry["entries"][0].get("account")), 2))
+                  for row in moves for _, entry, on in entry_rows(row.entity_id, row.state)) == [
+        (day(0, 1), 21.0), (day(0, 1), 21.0), (day(0, 2), -21.0)]
+
+
 async def test_a_cash_basis_move_with_no_day_is_refused(client, session, zz_modules):
     """Every move of cash-basis tax is dated, so the tax it moves lands in a return period: the
     posting primitive refuses one with no day before anything is written."""
