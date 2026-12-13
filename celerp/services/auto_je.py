@@ -1641,11 +1641,12 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
         elif held and len(roles) == 1 and code == await resolve(session, company_id, roles[0]):
             # A line booked for a role (tax, expense, an asset) goes back off the accounts the
             # bill holds that role on, never where the role maps to now: a line the bill credited
-            # (withheld tax payable, self-assessed output tax) off the accounts it credited.
+            # (withheld tax payable, self-assessed output tax) off the accounts it credited. A
+            # pending tax line keeps the code it holds tax for (due_tags), as the bill's does.
             role = AccountRole(roles[0])
             credited = bool(to_decimal(back["debit"]))
             side = "debit" if credited else "credit"
-            parts = [_origin_line(settings, code, role, **{side: to_stored_float(part)})
+            parts = [{**_origin_line(settings, code, role, **{side: to_stored_float(part)}), **due_tags(held_for(e))}
                      for code, part in split_on_weights(
                          await booked_role_weights(session, company_id, held, role, credit=credited),
                          back[side], base_currency)]

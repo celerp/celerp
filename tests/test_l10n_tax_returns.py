@@ -1560,3 +1560,20 @@ async def test_a_credit_note_imported_against_a_void_cash_basis_invoice_is_liste
                  "line_items": [{"name": "Credit", "quantity": 1, "unit_price": 50.0, "line_total": 50.0,
                                  "taxes": [tax]}]}}))
     assert await _by_quarter(client, auth, "03", "tax_output") == [(0.0, 0.0, 0), (0.0, 0.0, 0)]
+
+
+
+async def test_a_cash_basis_supplier_credit_note_applied_to_its_bill_lists_what_its_application_made_due(
+        client, session, zz_modules):
+    """A cash-basis bill of 1000 and a supplier credit note of 100 against it, both at 12%: the
+    note is applied to the bill on its issue, which makes 12 of the bill's input tax due and takes
+    the note's 12 back, so the quarter's box 28 lists what the ledger moved on the input tax
+    account (nothing) and nothing is left to classify by hand."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    vat = (await codes(client, auth, [code("Input VAT 12", 12, "purchase", cash_basis=True,
+                                           report_tags=["es_303_28"])], "purchase"))["Input VAT 12"]["id"]
+    bill = await _issued(client, auth, "bill", [line(1000.0, vat)], day(-1, 5))
+    await _issued(client, auth, "debit_note", [line(100.0, vat)], day(-1, 6), original_doc_id=bill["id"])
+    ret = await _prepare(client, auth, "303", period("zzES"))
+    assert ret["unclassified"] == []
+    assert _box(ret, "28")[1] == ret["reconciliation"]["tax_input"]["ledger"] == 0.0
