@@ -494,11 +494,21 @@
       wrap.classList.add('rows-scroll');
     });
   }
+  // The journal entry just posted (ACC-013) can sit deep in its page. Its fragment scrolls the
+  // window before the box is capped, and never the box itself: once sized, bring the row into
+  // view in both. Once only, so a later resize or swap leaves the reader where they scrolled.
+  var postedShown = false;
+  function showPosted() {
+    if (postedShown) return;
+    postedShown = true;
+    var row = document.getElementById('journal-posted-entry');
+    if (row) row.scrollIntoView({block: 'center'});
+  }
   var queued = false;
   function later() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(function () { queued = false; fit(); });
+    requestAnimationFrame(function () { queued = false; fit(); showPosted(); });
   }
   document.addEventListener('DOMContentLoaded', later);
   window.addEventListener('resize', later);

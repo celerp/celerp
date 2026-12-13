@@ -336,21 +336,22 @@ def test_journal_bulk_void_confirms_then_posts(page, ui_server, api, two_posted_
         assert voided[je_id].get("void_reason") == "Duplicate batch", voided[je_id]
 
 
-def test_a_back_dated_entry_is_on_screen_after_it_is_posted(page, ui_server, own_books, fresh_company):
-    """ACC-013: the journal opens on its newest page. With a full page of newer entries, an entry
-    posted with an earlier date belongs pages back; posting it lands on the page that holds it,
-    with its row marked as the one just posted."""
-    for n in range(51):
-        r = fresh_company.post("/accounting/journal-entries", json={
-            "ts": "2026-06-20", "memo": f"Newer entry {n}",
+def _post_entries(company, ts: str, memo: str, n: int) -> None:
+    for i in range(n):
+        r = company.post("/accounting/journal-entries", json={
+            "ts": ts, "memo": f"{memo} {i}",
             "entries": [{"account": "6200", "debit": 1.0, "credit": 0},
                         {"account": "1111", "debit": 0, "credit": 1.0}],
             "idempotency_token": uuid.uuid4().hex})
         assert r.status_code == 200, r.text
+
+
+def _post_through_the_form(page, ui_server, ts: str, memo: str) -> None:
+    """Post a balanced entry through the form opened directly, and wait for the journal."""
     page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
     page.wait_for_selector("#je-lines", timeout=10000)
-    page.fill('input[name="ts"]', "2026-01-05")
-    page.fill('input[name="memo"]', "Back-dated adjustment")
+    page.fill('input[name="ts"]', ts)
+    page.fill('input[name="memo"]', memo)
     _pick_account(page, 0, "6200")
     page.fill('#je-lines [name="debit_0"]', "7.00")
     _pick_account(page, 1, "1111")
@@ -359,9 +360,41 @@ def test_a_back_dated_entry_is_on_screen_after_it_is_posted(page, ui_server, own
         "document.getElementById('je-balance-chip').className === 'val-chip'", timeout=3000)
     page.click('button[type="submit"]')
     page.wait_for_url("**/accounting?*", timeout=10000)
+
+
+def test_a_back_dated_entry_is_on_screen_after_it_is_posted(page, ui_server, own_books, fresh_company):
+    """ACC-013: the journal opens on its newest page. With a full page of newer entries, an entry
+    posted with an earlier date belongs pages back; posting it lands on the page that holds it,
+    with its row marked as the one just posted."""
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 51)
+    _post_through_the_form(page, ui_server, "2026-01-05", "Back-dated adjustment")
     row = page.locator("#journal-table tr", has_text="Back-dated adjustment")
     expect(row).to_have_count(1)
     expect(row).to_have_class(css_class("journal-row--posted"))
     expect(row).to_be_in_viewport()
     # It is the older page, not the newest one with the back-dated row added on top.
     expect(page.locator("#journal-table tr", has_text="Newer entry 50")).to_have_count(0)
+
+
+_ROW_IN_VIEW = """() => {
+    const row = document.getElementById('journal-posted-entry');
+    const wrap = row && row.closest('.table-scroll-wrap');
+    if (!wrap) return false;
+    const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight && r.top >= w.top && r.bottom <= w.bottom;
+}"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+def test_a_back_dated_entry_deep_in_its_page_is_scrolled_into_view(page, ui_server, own_books,
+                                                                   fresh_company, width, height):
+    """ACC-013: the entry just posted can sit deep in its page. On a roomy window only the rows
+    scroll, inside the table's own box, which the page's fragment does not scroll: the row is
+    brought into that box and the window alike. On a phone the page itself scrolls to it."""
+    page.set_viewport_size({"width": width, "height": height})
+    _post_entries(fresh_company, "2026-01-01", "Older entry", 25)
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 25)
+    _post_through_the_form(page, ui_server, "2026-03-15", "Mid-page adjustment")
+    row = page.locator("#journal-posted-entry")
+    expect(row).to_contain_text("Mid-page adjustment")
+    page.wait_for_function(_ROW_IN_VIEW, timeout=5000)
