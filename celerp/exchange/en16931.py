@@ -495,12 +495,12 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
     ``booked`` holds the document the import files, its stated nets and tax bound, to the file
     exactly: each line's net (BT-131), each rate's tax (BT-117), the taxable amounts over all rates
     (BT-109), the tax (BT-110) and the total (BT-112). A rate's taxable amount (BT-116), both as read
-    back and, at a rate above 0, as the bases its stored tax entries record (the figure a tax return
-    reads), keeps the tolerance, as the document spreads a document allowance over the lines pro rata."""
+    back and, at a rate above 0, as the bases its stored tax entries record over every tax list the
+    document holds (doc_tax_lists, the figure a tax return reads), keeps the tolerance, as the document spreads a document allowance over the lines pro rata."""
     from celerp.services.money import currency_dp
-    from celerp.tax_regimes import tax_entries
+    from celerp.tax_regimes import doc_tax_lists, tax_entries
 
-    tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
+    tolerance =Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
     exact = ZERO if booked else tolerance
     recomputed = from_document(document)
     if booked:
@@ -518,8 +518,8 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
         _close("BT-109", invoice.tax_exclusive, money_total(taxable for taxable, _ in booked_groups.values()), ZERO,
                _what("taxable"))
         bases: dict[Decimal, Decimal] = {}
-        for li in [*(document.get("line_items") or []), {"taxes": document.get("shipping_taxes")}]:
-            for tax in tax_entries(li.get("taxes")):
+        for taxes in doc_tax_lists(document):
+            for tax in tax_entries(taxes):
                 rate = to_decimal(tax.get("rate") or 0)
                 bases[rate] = money_total((bases.get(rate, ZERO), to_decimal(tax.get("base") or 0)))
         for rate, (taxable, _) in sorted(stated.items()):
