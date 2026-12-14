@@ -38198,5 +38198,6 @@
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file[line-nets-shifted]": 0.010280410293489695,
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file[tax-off]": 0.015311105642467737,
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file[total-off]": 0.012678741477429867,
-    "tests/test_einvoice_door_exit.py::test_the_read_back_of_a_stored_total_of_zero_is_zero": 0.006686781067401171
+    "tests/test_einvoice_door_exit.py::test_the_read_back_of_a_stored_total_of_zero_is_zero": 0.006686781067401171,
+    "tests/test_einvoice_door_exit.py::test_the_exit_check_reads_the_bases_of_every_tax_list_the_document_holds": 0.03588635986670852
 }
