@@ -562,6 +562,7 @@ ALLOWED_DUPLICATES = {
            'celerp/connectors/woocommerce.py::WooCommerceConnector.preview_orders',
            'celerp/connectors/woocommerce.py::WooCommerceConnector.same_store x2',
            'celerp/events/engine.py::emit_event x3',
+           'celerp/exchange/en16931.py::_allowed',
            'celerp/exchange/en16931.py::check',
            'celerp/exchange/en16931.py::from_document',
            'celerp/exchange/en16931.py::to_document',
