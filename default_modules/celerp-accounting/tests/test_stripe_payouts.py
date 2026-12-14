@@ -935,6 +935,33 @@ async def test_balance_moves_stay_listed_until_their_source_posts_on_the_bank(
     assert (await _balance(co, stripe_bank), await _balance(co, operating)) == (0, 0)
 
 
+async def test_a_manual_payments_free_text_reference_is_not_the_charges_posting(
+        stripe_company, accounting_running, monkeypatch):
+    """A cash payment whose free-text reference reads pi_9 is not the Stripe payment pi_9:
+    the charge move of pi_9 has no posting here and stays listed for a person."""
+    from celerp.db import SessionLocal
+    from celerp_accounting.stripe_payouts import _source_entries
+
+    co = stripe_company
+    _stripe_bank, operating = await _setup(co, monkeypatch)
+    body = {"doc_type": "invoice", "contact_id": "contact:1", "issue_date": "2026-03-05",
+            "line_items": [{"name": "Work", "quantity": 1, "unit_price": 10.0, "line_total": 10.0}],
+            "subtotal": 10.0, "tax": 0.0, "total": 10.0}
+    r = await co.api.post("/docs", json=body, headers=co.headers)
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    assert (await co.api.post(f"/docs/{doc_id}/finalize", json={}, headers=co.headers)).status_code == 200
+    r = await co.api.post(f"/docs/{doc_id}/payment", headers=co.headers, json={
+        "amount": 10.0, "method": "cash", "payment_date": "2026-03-05",
+        "bank_account": operating["chart_account_code"], "reference": "pi_9"})
+    assert r.status_code == 200, r.text
+    move = {**_move("txn_c", 1000, "charge", "ch_9"), "payment_intent": "pi_9"}
+    async with SessionLocal() as session:
+        assert await _source_entries(session, co.cid, move) is None
+    co.relay.balance_transactions = [move]
+    assert len(await _listed(co)) == 1
+
+
 async def test_balance_move_not_posted_is_listed_until_marked(stripe_company, accounting_running, monkeypatch):
     from datetime import timedelta
     co = stripe_company
