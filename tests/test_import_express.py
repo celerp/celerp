@@ -1059,3 +1059,32 @@ def test_express_record_without_its_code_refused(tmp_path, table, field):
     tables[table].records.append({**tables[table].records[0], field: ""})
     assert _refused(_book, tmp_path, build.backup(tables)) == t(
         "migration.err_express_key_blank", table=table, field=field)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before", "after"])
+def test_express_stock_location_row_repeated_refused(tmp_path, first):
+    """STLOC keeps one row per item and location. PEN-BL holds 200 at WH2; a second WH2 row of
+    30 (value 150) would keep the item's total while moving stock between locations, whichever
+    row came last, so the backup is refused naming the item and location."""
+    row = {"STKCOD": "PEN-BL", "LOCCOD": "WH2", "LOCBAL": Decimal(30), "LOCVAL": Decimal(150)}
+    assert _refused(_book, tmp_path, build.backup(_twice("STLOC", row, first))) == t(
+        "migration.err_express_key_repeated", table="STLOC", key="STKCOD PEN-BL, LOCCOD WH2")
+
+
+@pytest.mark.parametrize("field", ["STKCOD", "LOCCOD"])
+def test_express_stock_location_row_without_its_code_refused(tmp_path, field):
+    """A stock row with no item or no location says nothing of where its stock is: refused."""
+    tables = build.company()
+    tables["STLOC"].records.append({**tables["STLOC"].records[-1], field: "", "LOCBAL": Decimal(5)})
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_key_blank", table="STLOC", field=field)
+
+
+def test_express_item_code_naming_a_held_location_refused(tmp_path):
+    """Stock away from the main location is kept as the item's code, a bar and the location
+    (PEN-BL|WH2): an item whose own code is that would have its stock taken for the other's, so the
+    backup is refused naming both."""
+    tables = build.company()
+    tables["STMAS"].records.append({"STKCOD": "PEN-BL|WH2", "STKDES": "Pen set", "SELLPR1": Decimal(9), "STATUS": " "})
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_item_code_holding", code="PEN-BL|WH2", item="PEN-BL", location="WH2")
