@@ -1260,6 +1260,37 @@ async def test_takeover_confirm_refuses_terms_changed_after_its_preview(stripe_c
     assert not _until(await agreement_of(co, "sub_1"))
 
 
+# A value Stripe gives each billing behaviour when it is set (Subscription object: pause_collection,
+# billing_thresholds, pending_invoice_item_interval).
+_BEHAVIOUR_SET = {"pause_collection": {"behavior": "keep_as_draft", "resumes_at": None},
+                  "billing_thresholds": {"amount_gte": 10000, "reset_billing_cycle_anchor": False},
+                  "pending_invoice_item_interval": {"interval": "week", "interval_count": 1}}
+
+
+@pytest.mark.parametrize("field", sorted(_BEHAVIOUR_SET))
+async def test_takeover_refuses_a_billing_behaviour_stripe_holds_before_and_after_its_preview(
+        stripe_company, subscriptions_running, monkeypatch, field):
+    """Stripe pauses collection, invoices at a usage threshold or invoices pending items on an
+    interval of its own: billing in Celerp would not do the same, so the preview refuses by name,
+    and a confirm after a preview taken before Stripe set it refuses too, nothing asked of Stripe."""
+    from celerp_subscriptions.stripe_link import BILLING_BEHAVIOURS
+    from celerp_subscriptions.takeover import _TERMS_DIFFER
+
+    assert set(_BEHAVIOUR_SET) == set(BILLING_BEHAVIOURS)
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    co.relay.objects["sub_1"][field] = _BEHAVIOUR_SET[field]
+    co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert r.status_code == 409 and _code(r) == _TERMS_DIFFER[field], r.text
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+    assert r.status_code == 409 and _code(r) == _TERMS_DIFFER[field], r.text
+    assert co.relay.writes() == []
+    assert not _until(await agreement_of(co, "sub_1"))
+
+
 async def test_takeover_refuses_a_schedule_stripe_changed(stripe_company, subscriptions_running, monkeypatch):
     """Stripe now bills weekly: the agreement does not follow a schedule change, so the takeover
     refuses by name with the way out and the sync leaves the agreement's schedule as it was."""
