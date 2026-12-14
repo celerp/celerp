@@ -1,0 +1,117 @@
+"""A received e-invoice is filed at the money its file states, or refused naming the term.
+
+The import door (routes_share.einvoice_document) ends by holding the document it returns, the one the
+booking stores, to the file: every line's net (BT-131), each rate's tax (BT-117), the tax total (BT-110)
+and the total (BT-112, with the rounding amount BT-114 booked as its own line). Oracle: the file's own
+terms. Shapes crossed here: a stated line net a minor unit from quantity x price less its allowance,
+beside a group tax on the group's sum that differs from the sum of the per-line taxes, in a currency
+with no minor unit and one with two; and an untaxed negative invoice, which the document cannot carry
+(its money clamps a negative subtotal to a total of 0), so it is refused naming BT-112, never filed at 0.
+"""
+from decimal import Decimal as D
+
+import pytest
+
+
+def _parties():
+    from celerp.exchange.en16931 import Party
+    return Party("Supplier", "X1"), Party("Buyer")
+
+
+def _combined(currency, scale, off_by_unit, group_tax):
+    from celerp.exchange.en16931 import Invoice, Line, TaxSubtotal
+    s = D(scale)
+    # Line 1: 0.5 x 215 = 107.5, stated gross 108 (the supplier rounds half up), allowance 36, stated net 72
+    # where the re-derived net is 71.5.
+    l1 = (Line("1", D("0.5"), 72 * s, "a", "S", D("5.5"), 215 * s, allowance=36 * s) if off_by_unit
+          else Line("1", D(1), 72 * s, "a", "S", D("5.5"), 108 * s, allowance=36 * s))
+    l2 = Line("2", D(1), 100 * s, "b", "S", D("5.5"), 100 * s)
+    net = 172 * s
+    tax = (9 if group_tax else 10) * s  # 172 x 5.5% = 9.46, so 9 on the group; per line 3.96 -> 4 and 5.5 -> 6
+    seller, buyer = _parties()
+    return Invoice(number="SUP-R", issue_date="2026-11-01", type_code="380", currency=currency, seller=seller,
+                   buyer=buyer, lines=(l1, l2), tax_subtotals=(TaxSubtotal("S", D("5.5"), net, tax),), line_total=net,
+                   tax_exclusive=net, tax_total=tax, total=net + tax, payable=net + tax)
+
+
+def _negative(extra):
+    from celerp.exchange.en16931 import Invoice, Line, TaxSubtotal
+    lines = [Line("1", D(-1), D("-45.00"), "returned goods", "Z", D(0), D("45.00"))]
+    if extra:
+        lines.append(Line("2", D(1), D("10.00"), "fee", "Z", D(0), D("10.00")))
+    net = sum(line.net for line in lines)
+    seller, buyer = _parties()
+    return Invoice(number="SUP-N", issue_date="2026-11-01", type_code="380", currency="EUR", seller=seller,
+                   buyer=buyer, lines=tuple(lines), tax_subtotals=(TaxSubtotal("Z", D(0), net, D(0)),), line_total=net,
+                   tax_exclusive=net, tax_total=D(0), total=net, payable=net)
+
+
+def _door(fmt, invoice):
+    from celerp.exchange import cii, ubl
+    from celerp_docs.routes_share import einvoice_document
+    wire = {"ubl": ubl, "cii": cii}[fmt]
+    parsed = wire.read(wire.write(invoice))
+    return parsed, einvoice_document(parsed)
+
+
+def _as_booked(invoice, document):
+    """The returned document's figures against the file's, and the figures the booking stores (the
+    returned document's money computed again, as received.book does) against the same terms."""
+    from celerp_docs.doc_money import document_money
+    again = document_money(document, document["line_items"], document["currency"], keep_unrated_tax=False)
+    nets = [D(str(li["line_total"])) for li in document["line_items"]][:len(invoice.lines)]
+    return {"BT-131": nets == [line.net for line in invoice.lines],
+            "BT-110": D(str(document["tax"])) == invoice.tax_total,
+            "BT-112": D(str(document["total"])) == invoice.total,
+            "booked": (D(str(again["tax"])), D(str(again["total"]))) == (invoice.tax_total, invoice.total)}
+
+
+SHAPES = [(off, grp) for off in (False, True) for grp in (False, True)]
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize(("currency", "scale"), [("JPY", "1"), ("EUR", "0.01")])
+@pytest.mark.parametrize(("off_by_unit", "group_tax"), SHAPES, ids=["own", "group-tax", "net-off", "net-off+group-tax"])
+def test_a_valid_file_is_filed_exactly_as_stated(fmt, currency, scale, off_by_unit, group_tax):
+    invoice, document = _door(fmt, _combined(currency, scale, off_by_unit, group_tax))  # valid: never refused
+    got = _as_booked(invoice, document)
+    assert all(got.values()), (got, document["tax"], document["total"])
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("extra", [False, True], ids=["alone", "with-fee"])
+def test_an_untaxed_negative_file_is_refused_naming_its_total_not_filed_at_zero(fmt, extra):
+    from celerp.exchange import en16931
+    with pytest.raises(en16931.Unreadable, match="BT-112") as refused:
+        _door(fmt, _negative(extra))
+    invoice = _negative(extra)
+    assert str(invoice.total) in str(refused.value), refused.value
+
+
+def test_the_read_back_of_a_stored_total_of_zero_is_zero():
+    """from_document states the stored total, a stored 0 included; it falls back to the lines only
+    when no total is stored."""
+    from celerp.exchange.en16931 import _tax, from_document
+    line = {"name": "returned goods", "quantity": -1.0, "unit_price": 45.0, "line_total": -45.0,
+            "taxes": _tax("Z", D(0))}
+    doc = {"doc_type": "invoice", "currency": "EUR", "line_items": [line], "tax": 0.0}
+    assert from_document({**doc, "total": 0.0}).total == 0
+    assert from_document(doc).total == D("-45.00")
+
+
+@pytest.mark.parametrize(("term", "corrupt"), [
+    ("BT-131", lambda doc, unit: (doc["line_items"][0].update(line_total=doc["line_items"][0]["line_total"] + unit),
+                                  doc["line_items"][1].update(line_total=doc["line_items"][1]["line_total"] - unit))),
+    ("BT-117", lambda doc, unit: doc["line_items"][0]["taxes"][0].update(
+        amount=doc["line_items"][0]["taxes"][0]["amount"] + unit)),
+    ("BT-112", lambda doc, unit: doc.update(total=doc["total"] + unit)),
+], ids=["line-nets-shifted", "tax-off", "total-off"])
+def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corrupt):
+    """The exit check compares exactly: a returned document one minor unit from the file on any term
+    is refused naming that term, even where the per-line tolerance of the recompute check allows it."""
+    from celerp.exchange import en16931
+    invoice, document = _door("ubl", _combined("EUR", "0.01", True, True))
+    en16931.check_recomputed(invoice, document, booked=True)
+    corrupt(document, 0.01)
+    with pytest.raises(en16931.Unreadable, match=term):
+        en16931.check_recomputed(invoice, document, booked=True)
