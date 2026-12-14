@@ -882,31 +882,34 @@ def _invoice_row(tables: dict, number: str) -> dict:
     return row
 
 
-@pytest.mark.parametrize("change, number, figure, stated, source, computed", [
+def _figures(number: str, figure: str, stated: str, source: str, computed: str) -> str:
+    return t("migration.err_express_document_figures", number=number, figure=figure, stated=stated, source=source,
+             computed=computed)
+
+
+@pytest.mark.parametrize("change, refusal", [
     # The subtotal no longer adds up with the VAT to the total; the ledger and stock cards unchanged.
     (lambda tb: _invoice_row(tb, "IV6902").update(TOTAL=Decimal(1999)),
-     "IV6902", "ARTRN.NETAMT", "2,140", "ARTRN.TOTAL + ARTRN.VATAMT", "2,139"),
+     lambda: _figures("IV6902", "ARTRN.NETAMT", "2,140", "ARTRN.TOTAL + ARTRN.VATAMT", "2,139")),
     # The VAT register states 139 of VAT on the invoice the document says carries 140.
     (lambda tb: tb["ISVAT"].records[2].update(VAT01=Decimal(139)),
-     "IV6902", "ISVAT.VAT01", "139", "ARTRN.VATAMT", "140"),
+     lambda: _figures("IV6902", "ISVAT.VAT01", "139", "ARTRN.VATAMT", "140")),
     (lambda tb: tb["ISVAT"].records[1].update(AMT01=Decimal(4999)),
-     "RR6901", "ISVAT.AMT01", "4,999", "APTRN.TOTAL", "5,000"),
-    # A line whose value is not its quantity times its price.
-    (lambda tb: tb["STCRD"].records[0].update(UNITPR=Decimal(79)),
-     "IV6901 line 1", "STCRD.TRNVAL", "8,000", "STCRD.TRNQTY × STCRD.UNITPR − STCRD.DISCAMT", "7,900"),
+     lambda: _figures("RR6901", "ISVAT.AMT01", "4,999", "APTRN.TOTAL", "5,000")),
     # Lines that add up to less than the subtotal.
     (lambda tb: tb["STCRD"].records[1].update(TRNQTY=Decimal(399), TRNVAL=Decimal(1995)),
-     "IV6901", "ARTRN.TOTAL", "10,000", "STCRD.TRNVAL", "9,995"),
-])
-def test_express_document_figures_that_disagree_refused(tmp_path, change, number, figure, stated, source, computed):
+     lambda: _figures("IV6901", "ARTRN.TOTAL", "10,000", "STCRD.TRNVAL", "9,995")),
+    # A line whose value is not its quantity times its price, less its discount.
+    (lambda tb: tb["STCRD"].records[0].update(UNITPR=Decimal(79)),
+     lambda: t("migration.err_express_line_value", number="IV6901", line="1", stated="8,000", computed="7,900")),
+], ids=["total", "register-vat", "register-amount", "lines", "line-value"])
+def test_express_document_figures_that_disagree_refused(tmp_path, change, refusal):
     """Express states a document's subtotal, VAT and total on it, its lines on the stock cards
     and its VAT in the VAT register. Where one figure does not follow from the others, the
     backup is refused naming the document and both figures, never read from one of them."""
     tables = build.company()
     change(tables)
-    assert _refused(_book, tmp_path, build.backup(tables)) == t(
-        "migration.err_express_document_figures", number=number, figure=figure, stated=stated, source=source,
-        computed=computed)
+    assert _refused(_book, tmp_path, build.backup(tables)) == refusal()
 
 
 def test_express_vat_register_rows_of_one_document_add_up(tmp_path):
