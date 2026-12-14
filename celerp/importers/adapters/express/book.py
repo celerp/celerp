@@ -257,6 +257,17 @@ class _Reader:
         """Each receipt or payment journal settling the invoices or bills its lines name, by the
         amount each line received or paid."""
         for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
+            # One receipt or payment journal posts to one party: lines naming documents of more
+            # than one would leave whose money it was to the order of the rows.
+            parties: dict[str, set[str]] = defaultdict(set)
+            for r in self.rows(table):
+                doc = _paid(self.book, letter, r)
+                if doc is not None:
+                    parties[r["RCPNUM"]].add(doc.contact)
+            for voucher, contacts in sorted(parties.items()):
+                if len(contacts) > 1:
+                    raise ScanError(t("migration.err_express_receipt_parties", voucher=voucher,
+                                      contacts=", ".join(sorted(contacts))))
             for r in self.rows(table):
                 doc = _paid(self.book, letter, r)
                 j = journals.get(r["RCPNUM"])
