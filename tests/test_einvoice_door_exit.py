@@ -172,3 +172,16 @@ def test_the_door_holds_the_document_to_the_file_after_the_purchase_codes(monkey
     monkeypatch.setattr(routes_share, "_purchase_codes", other_rate)
     with pytest.raises(en16931.Unreadable, match="BT-116"):
         _door("ubl", _combined("EUR", "0.01", True, True))
+
+
+def test_the_exit_check_reads_the_bases_of_every_tax_list_the_document_holds():
+    """The taxable amount a rate's stored tax entries record is read over every tax list the document
+    holds (tax_regimes.doc_tax_lists: each line's, the shipping's and the document's), the lists a tax
+    return reads: a document tax at a stated rate adds its base there, so a returned document carrying
+    one is refused naming that rate's taxable amount (BT-116), not filed with a base the file never states."""
+    from celerp.exchange import en16931
+    invoice, document = _door("ubl", _combined("EUR", "0.01", True, True))
+    en16931.check_recomputed(invoice, document, booked=True)
+    document["doc_taxes"] = [{"code": "S", "rate": 5.5, "category": "standard", "base": 50.0, "amount": 0.0}]
+    with pytest.raises(en16931.Unreadable, match="BT-116"):
+        en16931.check_recomputed(invoice, document, booked=True)
