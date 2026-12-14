@@ -23,7 +23,8 @@ from decimal import Decimal
 
 from sqlalchemy import case, delete, func, select, update
 
-from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
+from celerp.models.payment_closure import (REFUND_OPEN, PaymentClosure, PaymentRecovery, ReceiptAllocation,
+                                           UnmatchedPayment, UnmatchedRefund)
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
 from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
 from celerp.services.money import CURRENCY, figure_text, money_total, round_money, to_decimal
@@ -346,6 +347,8 @@ async def receive_payment(payload: dict) -> bool:
             return True
         # A reset waits for this lock; once it has deleted the company, the payment is unmatched.
         live = bool(cid) and await _lock_company_of(session, cid)
+        if not await _admit_allocation(session, reference, payload):
+            return True
         row = await session.get(Projection, (cid, entity_id)) if live and entity_id else None
         document = ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number")) if row is not None else None
         if row is not None:
@@ -377,6 +380,8 @@ async def receive_payment(payload: dict) -> bool:
                 await session.rollback()
                 log.error("Invoice %s refused online payment %s: %s", entity_id, reference, exc.detail)
                 live = await _lock_company_of(session, cid)  # the rollback let the company lock go
+                if not await _admit_allocation(session, reference, payload):  # and the payment's order
+                    return True
         await _allocate(session, await _lock_receipt(session, reference), reference, company_id, amount_minor,
                         currency, paid_at, home=cid if live else None, posting=[], kept=[],
                         rest=(reference, entity_id or None))
@@ -509,6 +514,25 @@ def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
     return bool(allocation) and any(
         p.get("method") == STRIPE and allocation_of(p) == allocation and p.get("status") != DELETED
         for p in doc_state.get("payments", []))
+
+
+async def _admit_allocation(session, receipt: str, payload: dict) -> bool:
+    """Whether the delivery *payload* of the provider payment *receipt* carries an
+    allocation no older than the newest one applied, by the order the relay read them from
+    Stripe (allocation_seq); taken under the company in every payment delivery's transaction
+    that allocates, it locks the payment's order until the transaction ends and records this
+    one as the newest. An
+    older delivery, sent again after its lease ran out or retried, is False: the newer
+    allocation already holds, so it changes nothing and is acknowledged. The same delivery
+    again, or a newer one (a return to an earlier allocation is a newer delivery), is True.
+    A delivery with no order (a relay version before it) is True and records none."""
+    from sqlalchemy.dialects.postgresql import insert
+    seq = payload.get("allocation_seq")
+    if not (_counted(seq) or (type(seq) is int and seq == 0)):
+        return True
+    return (await session.execute(insert(ReceiptAllocation).values(reference=receipt, seq=seq).on_conflict_do_update(
+        index_elements=[ReceiptAllocation.reference], set_={"seq": seq}, where=ReceiptAllocation.seq <= seq,
+    ).returning(ReceiptAllocation.seq))).first() is not None
 
 
 async def _lock_receipt(session, receipt: str) -> dict:
@@ -709,6 +733,8 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     while True:
         async with _own_session() as session:
             live = bool(cid) and await _lock_company_of(session, cid)
+            if not await _admit_allocation(session, reference, payload):
+                return True
             rows = await _lock_receipt(session, reference)
             if not live:
                 await _allocate(session, rows, reference, former, amount_minor, currency, paid_at,

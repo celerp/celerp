@@ -94,6 +94,9 @@ RANKS: dict[str, int] = {
     # Peer links between companies, after the company's own identity rows.
     "row:company_peer_grants": 45, "row:company_peer_accounts": 46, "row:company_peer_deliveries": 47,
     "row:company_peer_attention": 48,
+    # An online payment's allocation order (payments._admit_allocation): the first row a payment
+    # delivery takes under its company, before the chart and its unmatched payments.
+    "row:receipt_allocations": 49,
     # Chart and posting (R3a).
     "row:accounts": 51, "row:bank_accounts": 52, "row:reconciliation_sessions": 53,
     "row:bank_statement_lines": 54, "row:unmatched_payments": 55, "row:reconciliation_rules": 56,
@@ -1334,7 +1337,7 @@ def _has_company(table: str) -> bool:
 INSTALLATION_TABLES = frozenset({
     "migration_batch_files", "migration_templates", "password_reset_notices", "password_resets",
     "payment_closures", "payment_recoveries", "supporter_badges", "system_runtime_state",
-    "unmatched_payments", "unmatched_refunds", "user_auth_state", "users"})
+    "unmatched_payments", "unmatched_refunds", "receipt_allocations", "user_auth_state", "users"})
 
 
 @functools.lru_cache(maxsize=None)

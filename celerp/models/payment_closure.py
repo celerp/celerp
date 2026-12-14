@@ -94,6 +94,19 @@ class UnmatchedPayment(Base):
     disputes: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
 
+class ReceiptAllocation(Base):
+    """The newest allocation of an online payment the installation applied, by the order
+    the relay read it from Stripe (the delivery's allocation_seq): a delivery of an older
+    allocation that arrives later, after its lease ran out or on a retry, changes nothing.
+    Kept by the payment's reference, not company data, like the unmatched payments: it
+    holds while the payment is posted, unmatched, moved or its company is gone."""
+
+    __tablename__ = "receipt_allocations"
+
+    reference: Mapped[str] = mapped_column(sa.String(255), primary_key=True)
+    seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+
+
 class UnmatchedRefund(Base):
     """A change to a Stripe refund of an online payment, delivered by Celerp Connect, that
     could not be applied to the payment yet: the payment is among the unmatched

@@ -427,3 +427,28 @@ async def test_disputes_with_no_holder_refuse_naming_the_payment(stripe_company)
         with pytest.raises(RuntimeError, match="No invoice or unmatched payment holds payment pi_nowhere"):
             await _put_disputes(s, uuid.UUID(co.cid), "pi_nowhere", None, "in_a", [],
                                 [("dp_1", {"status": "needs_response"})])
+
+
+@pytest.mark.parametrize("history,newest", [
+    ([(1, "off"), (0, "split")], "off"),                       # the older one's lease ran out: it lands last
+    ([(0, "split"), (1, "off"), (0, "split")], "off"),         # the older one retried
+    ([(0, "split"), (1, "off"), (2, "split")], "split"),       # Stripe returned to the first allocation
+    ([(0, "split"), (1, "off"), (2, "split"), (1, "off")], "split"),
+    ([(0, "split"), (1, "off"), (1, "off")], "off"),           # the newest retried
+], ids=["stale-late", "lease-retry", "return", "stale-after-return", "newest-retried"])
+async def test_an_older_allocation_delivered_late_never_overwrites_a_newer_one(stripe_company, history, newest):
+    """The relay numbers each allocation of pi_split in the order it read them from Stripe
+    (allocation_seq). One delivered after a newer one changes nothing; the same one again
+    changes nothing; a return to an earlier allocation is a newer number and applies. What
+    is posted plus what is kept unmatched stays the 1000.00 received."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = {"split": (("in_a", 60000), ("in_b", 30000)), "off": (("in_b", 30000),)}
+    for seq, allocation in history:
+        assert await receive_payment({**_split(co, shares=shares[allocation]), "allocation_seq": seq}) is True
+    held = dict(shares[newest])
+    for invoice_id, total in (("in_a", 600.0), ("in_b", 300.0)):
+        assert float((await doc_of(co, invoice_id))["amount_outstanding"]) == total - held.get(invoice_id, 0) / 100
+    kept = sum(float(p["amount"]) for p in (await _unmatched(co))["items"] if p["reference"].startswith("pi_split"))
+    assert kept == 1000.0 - sum(held.values()) / 100
