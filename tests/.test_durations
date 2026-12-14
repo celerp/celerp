@@ -39142,5 +39142,8 @@
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file[charge-added]": 0.00903207715600729,
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_allowance_a_minor_unit_from_the_file": 0.008937038481235504,
     "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[allowance-on-one-rate]": 0.07152997143566608,
-    "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[charges-at-two-rates]": 0.08024590648710728
+    "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[charges-at-two-rates]": 0.08024590648710728,
+    "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[amendment]": 1.7858477104455233,
+    "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[posting refused]": 0.7917668190784752,
+    "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[unanswered]": 0.7220467389561236
 }
