@@ -919,3 +919,35 @@ def test_express_vat_register_rows_of_one_document_add_up(tmp_path):
     tables["ISVAT"].records[2:] = [{**third, "AMT01": Decimal(1500), "VAT01": Decimal(105)},
                                    {**third, "AMT01": Decimal(500), "VAT01": Decimal(35)}]
     assert _book(tmp_path, build.backup(tables)) == _book(tmp_path)
+
+
+def test_express_receivable_or_payable_record_of_another_kind_carrying_money_refused(tmp_path):
+    """CN6903 is a receivable record of a kind the importer does not read (RECTYP 9 here, as a
+    credit note might be): it credits C002 107 that the ledger also posts, and 107 of it is still
+    open. Carrying only its journal would drop what C002 may still apply or have refunded, so the
+    backup is refused naming the record; so is a settled payable record of another kind. A record
+    of another kind that carries no money is counted in the coverage, as before."""
+    from celerp.importers.adapters.express import mapping
+
+    tables = build.company()
+    tables["ARTRN"].records.append({"RECTYP": "9", "DOCNUM": "CN6903", "DOCDAT": date(2026, 2, 20), "CUSCOD": "C002",
+                                    "YOUREF": "", "DUEDAT": None, "TOTAL": Decimal(100), "VATAMT": Decimal(7),
+                                    "NETAMT": Decimal(107), "REMAMT": Decimal(107), "DOCSTAT": " "})
+    tables["GLJNL"].records.append(_journal_header("CN6903", date(2026, 2, 20)))
+    tables["GLJNLIT"].records += build._lines("CN6903", ("4100", 100, "", ""), ("2120", 7, "", ""),
+                                              ("1130", -107, "", ""))
+    build.close(tables)
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_record_kind", number="CN6903", table="ARTRN", kind="9")
+
+    tables = build.company()
+    tables["APTRN"].records.append({**tables["APTRN"].records[0], "RECTYP": "7", "DOCNUM": "PV6901",
+                                    "REMAMT": Decimal(0)})
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_record_kind", number="PV6901", table="APTRN", kind="7")
+
+    tables = build.company()
+    tables["APTRN"].records.append({**tables["APTRN"].records[0], "RECTYP": "7", "DOCNUM": "PV6901",
+                                    **dict.fromkeys(("TOTAL", "VATAMT", "NETAMT", "REMAMT"), Decimal(0))})
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup(tables))], FULL)
+    assert {r.source_type: r.count for r in manifest.coverage}.get(mapping.OTHER_RECORD) == 1
