@@ -662,15 +662,17 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
                                                 place=catalog_refusal("page.period_lock")))
 
 
-def _refuse_unfileable(ret: Return, figures: dict) -> None:
-    """409 while the figures cannot be filed: an invoice of the period sent to the tax authority
-    and not in the books (the figures leave it out and the filing would lock its day), a line left
-    unclassified, boxes that do not add up to the tax accounts (_unreconciled) or a line that
-    reaches no box (_unboxed), naming each record whose tax reaches no box and its way out."""
+def _unfileable(ret: Return, figures: dict) -> dict | None:
+    """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
+    evaluation the return's readiness (``_view``) and its submission (``_refuse_unfileable``) read:
+    an invoice of the period sent to the tax authority and not in the books (the figures leave it
+    out and the filing would lock its day), a line left unclassified, boxes that do not add up to
+    the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
+    whose tax reaches no box and its way out."""
     if figures["in_flight"]:
-        refuse(409, "err_in_flight", refs=", ".join(figures["in_flight"]))
+        return catalog_refusal("tax_return.err_in_flight", refs=", ".join(figures["in_flight"]))
     if figures["unclassified"]:
-        refuse(409, "err_unclassified", refs=", ".join(dict.fromkeys(
+        return catalog_refusal("tax_return.err_unclassified", refs=", ".join(dict.fromkeys(
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
     gap = _unreconciled(figures)
     steps: dict[str, list[str]] = {}
@@ -680,10 +682,18 @@ def _refuse_unfileable(ret: Return, figures: dict) -> None:
     if gap:
         details.insert(0, catalog_refusal("tax_return.err_unreconciled",
                                           **{k: fmt_money(v, ret.currency) for k, v in gap.items()}))
-    if details:
-        detail = details[0]
-        if details[1:]:
-            detail["also"] = details[1:]
+    if not details:
+        return None
+    detail = details[0]
+    if details[1:]:
+        detail["also"] = details[1:]
+    return detail
+
+
+def _refuse_unfileable(ret: Return, figures: dict) -> None:
+    """409 while the figures cannot be filed or amended (``_unfileable``)."""
+    detail = _unfileable(ret, figures)
+    if detail is not None:
         raise HTTPException(status_code=409, detail=detail)
 
 
@@ -711,10 +721,8 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
                 "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [], "reconciliation": None,
                 "unreconciled": None}
-    gap = _unreconciled(figures)
-    fileable = (ret.end < today.isoformat() and not figures["unclassified"] and not gap
-                and not figures["unboxed"] and not ret.submitted)
-    return {**base, **figures, "fileable": fileable, "unreconciled": gap, "boxes": _figures(figures)}
+    fileable = ret.end < today.isoformat() and not ret.submitted and _unfileable(ret, figures) is None
+    return {**base, **figures, "fileable": fileable, "unreconciled": _unreconciled(figures), "boxes": _figures(figures)}
 
 
 async def read(session, company, rtype: str, period: str, box: str | None = None) -> dict:

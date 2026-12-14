@@ -552,3 +552,48 @@ async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, se
     assert (await get(client, auth, doc_id))["status"] != "draft"
     prepared = ok(await post(client, auth, f"{path}/prepare"))
     assert ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))["status"] == "filed"
+
+
+@pytest.mark.parametrize("journey", ["unanswered", "posting refused", "amendment"])
+async def test_a_return_is_shown_fileable_only_when_its_submission_is_allowed(client, session, zz_modules, data_dir,
+                                                                            _authority, journey):
+    """What a return shows agrees with what its submission does: while an invoice of the period
+    is with the tax authority, or accepted and not in the books, the return is not shown as ready
+    to file, its page names the invoice and the way out, and Mark filed (or Amend, once filed) is
+    refused naming the same invoice. Once the invoice posts, the page says Mark filed (or Amend)
+    and the submission goes through."""
+    from ui.i18n import t
+    auth, _g, loc = await _setup(client, session)
+    path, page_path = "/tax-returns/2550Q/2026-Q3", "/reports/tax-returns/2550Q/2026-Q3"
+    action = "amend" if journey == "amendment" else "file"
+    body = {"reason": "A late invoice"} if action == "amend" else {}
+    if action == "amend":
+        prepared = ok(await post(client, auth, f"{path}/prepare"))
+        ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
+        await _lock(client, auth, None)
+    doc_id = await _draft(client, auth, loc, issue_date="2026-09-10")
+    await _issue(client, auth, doc_id)
+    if journey == "posting refused":
+        await _lock(client, auth, "2026-09-30")
+        await _run()
+    number = (await get(client, auth, doc_id))["legal_facts"]["number"]
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    page = (await ui(auth, "GET", page_path)).text
+    refused = await post(client, auth, f"{path}/{action}", {"idempotency_key": uuid.uuid4().hex, **body,
+                                                           "digest": prepared["digest"]})
+    assert refused.status_code == 409 and refused.json()["detail"]["message_key"] == "tax_return.err_in_flight", refused.text
+    assert prepared["fileable"] is False and number in prepared["in_flight"], prepared
+    step = t(f"tax_return.next_in_flight{'_amend' if action == 'amend' else ''}", refs=number)
+    assert step in page and t("tax_return.next_file", end="2026-09-30") not in page and t("tax_return.next_amend") not in page
+    if journey == "posting refused":
+        await _lock(client, auth, None)
+        assert (await post(client, auth, f"/docs/{doc_id}/finalize")).status_code == 200
+    else:
+        await _run()
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    page = (await ui(auth, "GET", page_path)).text
+    assert prepared["fileable"] is (action == "file") and prepared["in_flight"] == [], prepared
+    assert t("tax_return.next_amend" if action == "amend" else "tax_return.next_file", end="2026-09-30") in page, page
+    done = await post(client, auth, f"{path}/{action}", {"idempotency_key": uuid.uuid4().hex, **body,
+                                                        "digest": prepared["digest"]})
+    assert done.status_code == 200, done.text

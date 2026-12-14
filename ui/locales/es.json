@@ -9676,6 +9676,8 @@
   "tax_return.next_classify_amend": "Siguiente: clasifique o excluya todas las líneas sin clasificar y después use Rectificar indicando el motivo.",
   "tax_return.next_wait": "Siguiente: márquela como presentada una vez finalizado el período el {end}.",
   "tax_return.next_file": "Siguiente: «Marcar como presentada» registra estos importes y bloquea los libros hasta el {end}.",
+  "tax_return.next_in_flight": "Siguiente: estas facturas del periodo se enviaron a la autoridad tributaria y aún no están contabilizadas: {refs}. Abra cada una para ver su estado: espere la respuesta de la autoridad o, si ya fue aceptada, seleccione «Finalizar» para contabilizarla. Luego Preparar y Marcar como presentada.",
+  "tax_return.next_in_flight_amend": "Siguiente: estas facturas del periodo se enviaron a la autoridad tributaria y aún no están contabilizadas: {refs}. Abra cada una para ver su estado: espere la respuesta de la autoridad o, si ya fue aceptada, seleccione «Finalizar» para contabilizarla. Luego Preparar y Rectificar indicando el motivo.",
   "tax_return.next_amend": "Presentada. Para corregirla, vuelva a prepararla después del cambio y luego rectifíquela indicando el motivo. Los importes presentados permanecen registrados.",
   "tax_return.unclassified_title": "Líneas sin clasificar",
   "tax_return.unclassified_hint": "Estas líneas contienen impuestos sin código tributario. Asigne un código a cada una o exclúyala indicando el motivo; los documentos no se modifican.",

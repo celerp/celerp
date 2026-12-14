@@ -9676,6 +9676,8 @@
   "tax_return.next_classify_amend": "Berikutnya: klasifikasikan atau kecualikan semua baris yang belum diklasifikasikan, lalu pilih Buat pembetulan dengan alasannya.",
   "tax_return.next_wait": "Berikutnya: tandai sudah dilaporkan setelah periode berakhir pada {end}.",
   "tax_return.next_file": "Berikutnya: Tandai sudah dilaporkan untuk mencatat angka-angka ini dan mengunci pembukuan sampai {end}.",
+  "tax_return.next_in_flight": "Berikutnya: faktur-faktur periode ini sudah dikirim ke otoritas pajak dan belum dibukukan: {refs}. Buka setiap faktur untuk melihat statusnya: tunggu jawaban otoritas, atau pilih Finalisasi pada faktur yang sudah diterima untuk membukukannya. Lalu Siapkan dan Tandai sudah dilaporkan.",
+  "tax_return.next_in_flight_amend": "Berikutnya: faktur-faktur periode ini sudah dikirim ke otoritas pajak dan belum dibukukan: {refs}. Buka setiap faktur untuk melihat statusnya: tunggu jawaban otoritas, atau pilih Finalisasi pada faktur yang sudah diterima untuk membukukannya. Lalu Siapkan dan Buat pembetulan dengan alasan.",
   "tax_return.next_amend": "Sudah dilaporkan. Untuk memperbaikinya, siapkan ulang setelah perubahan, lalu buat pembetulan dengan alasan. Angka yang sebelumnya dilaporkan tetap tersimpan.",
   "tax_return.unclassified_title": "Baris belum diklasifikasikan",
   "tax_return.unclassified_hint": "Baris-baris ini memuat pajak tanpa kode. Klasifikasikan masing-masing dengan kode pajak atau kecualikan dengan alasan; dokumen asal tidak berubah.",

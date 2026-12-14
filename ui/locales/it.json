@@ -9676,6 +9676,8 @@
   "tax_return.next_classify_amend": "Passo successivo: classifica o escludi tutte le righe non classificate, poi usa Rettifica indicando il motivo.",
   "tax_return.next_wait": "Passo successivo: segna come presentata dopo la fine del periodo, il {end}.",
   "tax_return.next_file": "Passo successivo: «Segna come presentata» registra questi importi e blocca la contabilità fino al {end}.",
+  "tax_return.next_in_flight": "Avanti: queste fatture del periodo sono state inviate all'autorità fiscale e non sono ancora contabilizzate: {refs}. Apri ciascuna per vedere a che punto è: attendi la risposta dell'autorità oppure, se è stata accettata, scegli «Finalizza» per contabilizzarla. Poi Prepara e Segna come presentata.",
+  "tax_return.next_in_flight_amend": "Avanti: queste fatture del periodo sono state inviate all'autorità fiscale e non sono ancora contabilizzate: {refs}. Apri ciascuna per vedere a che punto è: attendi la risposta dell'autorità oppure, se è stata accettata, scegli «Finalizza» per contabilizzarla. Poi Prepara e Rettifica indicando il motivo.",
   "tax_return.next_amend": "Presentata. Per correggerla, preparala nuovamente dopo la modifica e poi rettificala indicando il motivo. Gli importi presentati restano registrati.",
   "tax_return.unclassified_title": "Righe non classificate",
   "tax_return.unclassified_hint": "Queste righe contengono imposte senza codice fiscale. Associa a ciascuna un codice fiscale oppure escludila con una motivazione; i documenti non vengono modificati.",

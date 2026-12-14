@@ -9712,6 +9712,8 @@
   "tax_return.next_classify_amend": "Next: classify or exclude every unclassified line, then Amend with the reason.",
   "tax_return.next_wait": "Next: Mark filed once the period has ended on {end}.",
   "tax_return.next_file": "Next: Mark filed records these figures and locks the books through {end}.",
+  "tax_return.next_in_flight": "Next: these invoices of the period are with the tax authority and not in the books yet: {refs}. Open each one to see where it stands: wait for the authority's answer, or Finalize an accepted one to post it. Then Prepare and Mark filed.",
+  "tax_return.next_in_flight_amend": "Next: these invoices of the period are with the tax authority and not in the books yet: {refs}. Open each one to see where it stands: wait for the authority's answer, or Finalize an accepted one to post it. Then Prepare and Amend with the reason.",
   "tax_return.next_amend": "Filed. To correct it, Prepare after the change, then Amend with the reason. The filed figures stay on record.",
   "tax_return.unclassified_title": "Unclassified lines",
   "tax_return.unclassified_hint": "These lines carry tax with no code. Classify each with a tax code, or exclude it with a reason; the documents are not changed.",
