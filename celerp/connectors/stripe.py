@@ -349,11 +349,17 @@ def _admitted() -> str:
 
 
 async def bound_account(company_id) -> str | None:
-    """The Stripe account the company's connection is bound to (ownership.bound_store): the
-    account its work outside a connector execution runs against. None before one is bound."""
+    """The Stripe account a call for the company is made on: inside the company's connector
+    execution the account it admitted (its context's store_handle, checked against the binding
+    when it was admitted; no second database connection is opened while it holds one), else the
+    account the company's connection is bound to (ownership.bound_store). None before one is bound."""
+    from celerp.connectors.execution import current
     from celerp.connectors.ownership import bound_store
     from celerp.db import get_session_ctx
 
+    ex = current()
+    if ex is not None and ex.ctx is not None and ex.ctx.store_handle and str(ex.ctx.company_id) == str(company_id):
+        return ex.ctx.store_handle
     async with get_session_ctx() as session:
         return await bound_store(session, company_id, STRIPE)
 

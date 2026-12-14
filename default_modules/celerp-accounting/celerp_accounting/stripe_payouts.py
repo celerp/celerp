@@ -377,7 +377,8 @@ async def stripe_opening_balance(company_id: str) -> dict:
     import httpx
 
     from celerp.connectors.relay_token import RelayUnavailable, account_context, account_shared, import_not_before
-    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at, bound_account
+    from celerp.connectors.ownership import bound_store
+    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     import sqlalchemy as sa
@@ -393,7 +394,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
         settings = (await session.get(Company, cid)).settings or {}
         if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
-        bound = await bound_account(cid)
+        bound = await bound_store(session, cid, STRIPE)
         try:
             account = await account_context(STRIPE) or {}
         except (httpx.HTTPError, RelayUnavailable):
