@@ -38904,5 +38904,7 @@
     "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_never_holds_a_stripe_payment": 1.4026423362083733,
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_held_whole_at_an_earlier_amount_is_asked_about": 0.750209751073271,
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[split-none]": 0.9476885958574712,
-    "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[whole-whole on the balance]": 0.8330793776549399
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[whole-whole on the balance]": 0.8330793776549399,
+    "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_is_no_part_of_the_receipt": 2.2517286972142756,
+    "tests/test_stripe_reallocation_oracle.py::test_a_part_a_person_recorded_elsewhere_never_holds_another_invoices_share": 1.2547127036377788
 }
