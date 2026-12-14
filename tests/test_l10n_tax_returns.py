@@ -1032,6 +1032,28 @@ async def test_return_overlap_refused(client, session, zz_modules):
     assert len(await _events(session, auth, "tax_return.filed")) == 1
 
 
+async def test_a_return_inside_a_filed_one_is_not_shown_ready_to_file(client, session, zz_modules, monkeypatch):
+    """After a change of filing frequency, a return whose dates fall inside an already filed one
+    is shown as not ready, its page names the filed return and the way out, and Mark filed is
+    refused the same way: what the page shows agrees with what filing does."""
+    from celerp_l10n_zzph.compliance import Vat2550Q
+
+    auth, c = await _ph(client, session)
+    per, last = period("zzPH"), end()
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ok(await _file(client, auth, "2550Q", per, (await _prepare(client, auth, "2550Q", per))["digest"]))
+    month = {"period": last[:7], "start": last[:8] + "01", "end": last}
+    monkeypatch.setattr(Vat2550Q, "periods", staticmethod(lambda return_type, today: [month]))
+    ready = await _prepare(client, auth, "2550Q", month["period"])
+    page = (await ui(auth, "GET", f"/reports/tax-returns/2550Q/{month['period']}")).text
+    r = await _file(client, auth, "2550Q", month["period"], ready["digest"])
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "tax_return.err_overlap", r.text
+    assert ready["fileable"] is False and ready["overlap"] == per, ready
+    assert t("tax_return.next_overlap", type="2550Q", period=per) in page, page
+    assert t("tax_return.next_file", end=last) not in page
+    assert len(await _events(session, auth, "tax_return.filed")) == 1
+
+
 async def test_return_export_through_module(client, session, zz_modules):
     from celerp.modules import slots
 

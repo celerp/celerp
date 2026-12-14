@@ -9675,6 +9675,7 @@
   "tax_return.next_classify": "Próximo: classifique ou exclua todas as linhas não classificadas e, depois, marque como apresentada.",
   "tax_return.next_classify_amend": "Próximo: classifique ou exclua todas as linhas não classificadas e, depois, use Retificar informando o motivo.",
   "tax_return.next_wait": "Próximo: marque como apresentada após o encerramento do período em {end}.",
+  "tax_return.next_overlap": "Próximo: a declaração {type} do período {period} já foi apresentada e abrange essas datas. Para alterar esses valores, abra essa declaração e retifique-a.",
   "tax_return.next_file": "Próximo: \"Marcar como apresentada\" registra esses valores e bloqueia a escrituração até {end}.",
   "tax_return.next_in_flight": "Próximo: estas faturas do período foram enviadas à autoridade tributária e ainda não estão contabilizadas: {refs}. Abra cada uma para ver a situação: aguarde a resposta da autoridade ou, se já foi aceita, selecione «Finalizar» para contabilizá-la. Depois Preparar e Marcar como apresentada.",
   "tax_return.next_in_flight_amend": "Próximo: estas faturas do período foram enviadas à autoridade tributária e ainda não estão contabilizadas: {refs}. Abra cada uma para ver a situação: aguarde a resposta da autoridade ou, se já foi aceita, selecione «Finalizar» para contabilizá-la. Depois Preparar e Retificar informando o motivo.",

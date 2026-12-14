@@ -9675,6 +9675,7 @@
   "tax_return.next_classify": "Tiếp theo: phân loại hoặc loại trừ tất cả các dòng chưa phân loại, sau đó đánh dấu đã nộp.",
   "tax_return.next_classify_amend": "Tiếp theo: phân loại hoặc loại trừ tất cả các dòng chưa phân loại, sau đó chọn Khai bổ sung kèm lý do.",
   "tax_return.next_wait": "Tiếp theo: đánh dấu đã nộp sau khi kỳ kết thúc vào {end}.",
+  "tax_return.next_overlap": "Tiếp theo: tờ khai {type} cho kỳ {period} đã được nộp và bao gồm những ngày này. Để thay đổi các số liệu đó, hãy mở tờ khai đó và khai bổ sung.",
   "tax_return.next_file": "Tiếp theo: chọn Đánh dấu đã nộp để ghi nhận các số liệu này và khóa sổ đến {end}.",
   "tax_return.next_in_flight": "Tiếp theo: các hóa đơn sau của kỳ này đã được gửi đến cơ quan thuế và chưa được ghi sổ: {refs}. Mở từng hóa đơn để xem tình trạng: chờ phản hồi của cơ quan thuế, hoặc chọn Hoàn tất để ghi sổ hóa đơn đã được chấp nhận. Sau đó Lập tờ khai rồi Đánh dấu đã nộp.",
   "tax_return.next_in_flight_amend": "Tiếp theo: các hóa đơn sau của kỳ này đã được gửi đến cơ quan thuế và chưa được ghi sổ: {refs}. Mở từng hóa đơn để xem tình trạng: chờ phản hồi của cơ quan thuế, hoặc chọn Hoàn tất để ghi sổ hóa đơn đã được chấp nhận. Sau đó Lập tờ khai rồi Khai bổ sung kèm lý do.",

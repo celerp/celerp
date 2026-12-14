@@ -107,6 +107,8 @@ def _list_content(listing: dict, rows: list[dict]) -> FT:
 
 def _next_line(ret: dict) -> str:
     filed = ret.get("submitted")
+    if ret.get("overlap") and not filed:
+        return t("tax_return.next_overlap", type=ret["type"], period=ret["overlap"])
     if ret.get("in_flight"):
         return t("tax_return.next_in_flight_amend" if filed else "tax_return.next_in_flight", refs=", ".join(ret["in_flight"]))
     if ret.get("unclassified"):

@@ -276,7 +276,8 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
 async def _compute(session, company_id, ret: Return) -> dict:
     """The return's figures as the books stand: placed tax rows, box totals, unclassified and
     excluded lines, missing withholding certificates, the reconciliation to the tax accounts
-    and the digest of them all with the period's dates and the module's box definitions.
+    and the digest of them all with the period's dates and the module's box definitions;
+    ``overlap``, the period of a submitted return of the type whose dates meet this one's.
 
     The tax figures come from the posted tax lines of the period (_movement), never beside them:
     what a return document's entries moved on a tax role is spread over its rows there
@@ -357,7 +358,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
             row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded, "unboxed": unboxed,
             "certificates_missing": certificates, "in_flight": in_flight, "reconciliation": reconciliation,
-            "digest": digest}
+            "digest": digest, "overlap": await _overlap(session, company_id, ret)}
 
 
 def _unboxed(rows: list[dict], reconciliation: dict, docs: dict[str, dict], tz: str | None) -> list[dict]:
@@ -681,8 +682,7 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 def _unfileable(ret: Return, figures: dict) -> dict | None:
     """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
-    evaluation the return's readiness (``_view``) and its submission (``_refuse_unfileable``) read:
-    an invoice of the period sent to the tax authority and not in the books (the figures leave it
+    evaluation a filing (``_filing_refused``) and an amendment read: an invoice of the period sent to the tax authority and not in the books (the figures leave it
     out and the filing would lock its day), a line left unclassified, boxes that do not add up to
     the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
     whose tax reaches no box and its way out."""
@@ -707,9 +707,20 @@ def _unfileable(ret: Return, figures: dict) -> dict | None:
     return detail
 
 
-def _refuse_unfileable(ret: Return, figures: dict) -> None:
-    """409 while the figures cannot be filed or amended (``_unfileable``)."""
-    detail = _unfileable(ret, figures)
+def _filing_refused(ret: Return, figures: dict, today) -> dict | None:
+    """Why the return cannot be filed, as the refusal's detail; None when it can. The one
+    evaluation its readiness (``_view``) and its filing read: the period has not ended, a submitted
+    return of the type covers its dates (``overlap``: it is amended there, never filed again), or
+    the figures cannot be submitted (``_unfileable``)."""
+    if ret.end >= today.isoformat():
+        return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
+    if figures["overlap"]:
+        return catalog_refusal("tax_return.err_overlap", type=ret.type, period=figures["overlap"])
+    return _unfileable(ret, figures)
+
+
+def _refuse_unfileable(detail: dict | None) -> None:
+    """409 with the detail of ``_filing_refused`` or ``_unfileable``, when there is one."""
     if detail is not None:
         raise HTTPException(status_code=409, detail=detail)
 
@@ -738,8 +749,8 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
         boxes = (_submission(stored) or stored).get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
                 "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [], "reconciliation": None,
-                "unreconciled": None}
-    fileable = ret.end < today.isoformat() and not ret.submitted and _unfileable(ret, figures) is None
+                "unreconciled": None, "overlap": None}
+    fileable = not ret.submitted and _filing_refused(ret, figures, today) is None
     return {**base, **figures, "fileable": fileable, "unreconciled": _unreconciled(figures), "boxes": _figures(figures)}
 
 
@@ -866,13 +877,8 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
     if answer is not None:
         return answer
     today = business_today(ret.settings.get("timezone"))
-    if ret.end >= today.isoformat():
-        refuse(409, "err_not_ended", period=period, end=ret.end)
-    filed = await _overlap(session, company.id, ret)
-    if filed:
-        refuse(409, "err_overlap", type=rtype, period=filed)
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(ret, figures)
+    _refuse_unfileable(_filing_refused(ret, figures, today))
     _current(ret, figures, digest)
     module = _module(ret)
     rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
@@ -910,7 +916,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     if not ret.submitted:
         refuse(409, "err_nothing_filed")
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(ret, figures)
+    _refuse_unfileable(_unfileable(ret, figures))
     _current(ret, figures, digest)
     if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
         refuse(409, "err_unanswered")

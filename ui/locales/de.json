@@ -9675,6 +9675,7 @@
   "tax_return.next_classify": "Nächster Schritt: Alle unklassifizierten Positionen zuordnen oder ausschließen und anschließend als eingereicht markieren.",
   "tax_return.next_classify_amend": "Nächster Schritt: Alle unklassifizierten Positionen zuordnen oder ausschließen und anschließend mit Angabe des Grundes Berichtigen.",
   "tax_return.next_wait": "Nächster Schritt: Nach Ablauf des Zeitraums am {end} als eingereicht markieren.",
+  "tax_return.next_overlap": "Nächster Schritt: Die Steuererklärung {type} für {period} wurde bereits eingereicht und deckt diese Daten ab. Um diese Zahlen zu ändern, öffnen Sie diese Steuererklärung und berichtigen Sie sie.",
   "tax_return.next_file": "Nächster Schritt: „Als eingereicht markieren“ speichert diese Zahlen und sperrt die Buchführung bis {end}.",
   "tax_return.next_in_flight": "Weiter: Diese Rechnungen des Zeitraums wurden an die Steuerbehörde gesendet und sind noch nicht verbucht: {refs}. Öffnen Sie jede Rechnung, um ihren Stand zu sehen: Warten Sie auf die Antwort der Behörde oder wählen Sie bei einer akzeptierten Rechnung „Abschließen“, um sie zu buchen. Dann Vorbereiten und Als eingereicht markieren.",
   "tax_return.next_in_flight_amend": "Weiter: Diese Rechnungen des Zeitraums wurden an die Steuerbehörde gesendet und sind noch nicht verbucht: {refs}. Öffnen Sie jede Rechnung, um ihren Stand zu sehen: Warten Sie auf die Antwort der Behörde oder wählen Sie bei einer akzeptierten Rechnung „Abschließen“, um sie zu buchen. Dann Vorbereiten und mit einer Begründung Berichtigen.",

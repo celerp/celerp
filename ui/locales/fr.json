@@ -9675,6 +9675,7 @@
   "tax_return.next_classify": "Étape suivante : classez ou excluez chaque ligne non classée, puis marquez la déclaration comme déposée.",
   "tax_return.next_classify_amend": "Étape suivante : classez ou excluez chaque ligne non classée, puis cliquez sur Rectifier en indiquant le motif.",
   "tax_return.next_wait": "Étape suivante : marquez la déclaration comme déposée une fois la période terminée le {end}.",
+  "tax_return.next_overlap": "Étape suivante : la déclaration {type} pour {period} est déjà déposée et couvre ces dates. Pour modifier ces montants, ouvrez cette déclaration et rectifiez-la.",
   "tax_return.next_file": "Étape suivante : « Marquer comme déposée » enregistre ces montants et verrouille les écritures jusqu'au {end}.",
   "tax_return.next_in_flight": "Ensuite : ces factures de la période ont été envoyées à l'administration fiscale et ne sont pas encore comptabilisées : {refs}. Ouvrez chacune pour voir où elle en est : attendez la réponse de l'administration, ou cliquez sur « Finaliser » pour comptabiliser une facture acceptée. Puis Préparer et Marquer comme déposée.",
   "tax_return.next_in_flight_amend": "Ensuite : ces factures de la période ont été envoyées à l'administration fiscale et ne sont pas encore comptabilisées : {refs}. Ouvrez chacune pour voir où elle en est : attendez la réponse de l'administration, ou cliquez sur « Finaliser » pour comptabiliser une facture acceptée. Puis Préparer et Rectifier en indiquant le motif.",
