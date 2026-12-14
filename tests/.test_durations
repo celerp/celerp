@@ -38918,5 +38918,10 @@
     "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_moving_past_stripes_key_window_is_never_written_to_stripe_again[False]": 2.280584987718612,
     "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_moving_past_stripes_key_window_is_never_written_to_stripe_again[True]": 1.4282088936306536,
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_a_manual_payments_free_text_reference_is_not_the_charges_posting": 2.007796609774232,
-    "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_is_no_allocation_of_a_stripe_payment": 0.027812839951366186
+    "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_is_no_allocation_of_a_stripe_payment": 0.027812839951366186,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_confirmed_after_another_stripe_account_was_connected_changes_neither_account": 2.0476950565353036,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_refuses_a_billing_behaviour_stripe_holds_before_and_after_its_preview[billing_thresholds]": 1.352463492192328,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_refuses_a_billing_behaviour_stripe_holds_before_and_after_its_preview[pause_collection]": 1.3455529706552625,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_refuses_a_billing_behaviour_stripe_holds_before_and_after_its_preview[pending_invoice_item_interval]": 1.4705979633145034,
+    "tests/test_split_payment_import.py::test_deleting_a_cash_payment_whose_reference_reads_a_recorded_share_puts_nothing_back": 1.1973163643851876
 }
