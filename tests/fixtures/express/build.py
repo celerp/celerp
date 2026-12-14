@@ -271,6 +271,7 @@ def company() -> dict[str, Table]:
              "REMAMT": Decimal(5350), "DOCSTAT": " "}]),
         _t("ARRCPIT", "RCPNUM:C12 DOCNUM:C12 RECTYP:C1 RCVAMT:B8.2", [
             {"RCPNUM": "RE6901", "DOCNUM": "IV6901", "RECTYP": "3", "RCVAMT": Decimal(10700)}]),
+        _t("APRCPIT", "RCPNUM:C12 DOCNUM:C12 RECTYP:C1 PAYAMT:B8.2", []),
         _t("STCRD", "STKCOD:C20 LOCCOD:C4 DOCNUM:C12 SEQNUM:C3 TRNQTY:B8.4 UNITPR:B8.4 DISCAMT:B8.2 TRNVAL:B8.2 STKDES:C50", [
             {"STKCOD": s, "LOCCOD": "MAIN", "DOCNUM": d, "SEQNUM": q, "TRNQTY": Decimal(n), "UNITPR": Decimal(p),
              "DISCAMT": Decimal(disc), "TRNVAL": Decimal(val), "STKDES": desc}

@@ -67,6 +67,13 @@ def _book(tmp_path, data: bytes | None = None, name: str = BACKUP):
     return read_express(_tables(tmp_path, build.backup() if data is None else data, name))
 
 
+def _empty(**tables) -> dict:
+    """Every table the mapping reads, present and empty but for `tables`."""
+    from celerp.importers.adapters.express import mapping
+
+    return {**dict.fromkeys(mapping.FIELDS, []), **tables}
+
+
 def _refused(call, *args) -> str:
     """What a read refuses with: a named refusal, never another error."""
     with pytest.raises(ScanError) as refused:
@@ -363,15 +370,15 @@ def test_express_company_vat_rate_is_its_tax_code(rate, codes):
     without VAT has none."""
     from celerp.importers.adapters.express.book import read_express
 
-    assert set(read_express({"ISINFO": [{"THINAM": "X", "VATRAT": rate}]}).tax_codes) == codes
+    assert set(read_express(_empty(ISINFO=[{"THINAM": "X", "VATRAT": rate}])).tax_codes) == codes
 
 
 def test_express_account_group_unknown_refused():
     """An account in a group Express does not define refuses the books, naming the account and group."""
     from celerp.importers.adapters.express.book import read_express
 
-    tables = {"ISINFO": [{"THINAM": "X", "VATRAT": Decimal("7")}],
-              "GLACC": [{"ACCNUM": "9100", "ACCNAM": "Odd", "GROUP": "9", "STATUS": ""}]}
+    tables = _empty(ISINFO=[{"THINAM": "X", "VATRAT": Decimal("7")}],
+                    GLACC=[{"ACCNUM": "9100", "ACCNAM": "Odd", "GROUP": "9", "STATUS": ""}])
     with pytest.raises(ScanError) as refused:
         read_express(tables)
     assert str(refused.value) == t("migration.err_express_account_group", account="9100", group="9")
@@ -965,3 +972,22 @@ def test_express_receipt_settling_two_customers_refused(tmp_path, order):
     assert _refused(_book, tmp_path, build.backup(tables)) == t(
         "migration.err_express_receipt_parties", voucher="RE6901",
         contacts=", ".join(sorted((names["S:IV6901"], names["S:IV6902"]))))
+
+
+def test_express_backup_missing_a_financial_table_refused(tmp_path):
+    """A backup without STLOC holds no word on what stock is where; one without ARTRN or GLBAL none
+    on what customers owe or what the ledger stated. Absent is not empty: each is refused naming
+    the missing tables, while a present but empty STLOC reads as a company holding no stock."""
+    tables = build.company()
+    del tables["STLOC"]
+    assert _refused(_book, tmp_path, build.backup(tables)) == t("migration.err_express_tables_missing", tables="STLOC")
+
+    tables = build.company()
+    del tables["ARTRN"], tables["GLBAL"]
+    assert _refused(_book, tmp_path, build.backup(tables)) == t("migration.err_express_tables_missing",
+                                                               tables="ARTRN, GLBAL")
+
+    tables = build.company()
+    tables["STLOC"].records = []
+    book = _book(tmp_path, build.backup(tables))
+    assert not book.holdings and not book.locations
