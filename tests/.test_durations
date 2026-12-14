@@ -38906,5 +38906,13 @@
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[split-none]": 0.9476885958574712,
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[whole-whole on the balance]": 0.8330793776549399,
     "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_is_no_part_of_the_receipt": 2.2517286972142756,
-    "tests/test_stripe_reallocation_oracle.py::test_a_part_a_person_recorded_elsewhere_never_holds_another_invoices_share": 1.2547127036377788
+    "tests/test_stripe_reallocation_oracle.py::test_a_part_a_person_recorded_elsewhere_never_holds_another_invoices_share": 1.2547127036377788,
+    "tests/test_auto_stamp.py::test_every_schema_change_in_a_revision_is_read_by_the_walker[i2e4f6a8b0c3_receipt_allocation_order]": 0.04972382867708802,
+    "tests/test_migrations/test_restamp_runs_nothing_twice.py::test_a_revision_missing_any_of_its_changes_is_not_held[i2e4f6a8b0c3-create_table-receipt_allocations-]": 3.1805475018918514,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/i2e4f6a8b0c3_receipt_allocation_order.py]": 0.005642038770020008,
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[lease-retry]": 1.6014508339576423,
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[newest-retried]": 1.0603857720270753,
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[return]": 0.958239265717566,
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[stale-after-return]": 1.0022561205551028,
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[stale-late]": 0.8196153733879328
 }
