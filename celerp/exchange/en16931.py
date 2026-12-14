@@ -239,21 +239,6 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     return invoice
 
 
-def _received_discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str) -> list[Decimal]:
-    """Each line's share of a received document's header discount as the document books it
-    (document_money): pro rata over every line with a tax, a line that takes money off taking a
-    negative share, so each VAT group keeps the allowance its own lines net to. The payable
-    rounding amount (the one received line with no tax) is in no VAT group and takes none."""
-    weights = [amount if li.get("taxes") else ZERO for li, amount in zip(items, gross)]
-    over = sum(weights, ZERO)
-    if discount <= 0 or over <= 0:
-        return [ZERO] * len(items)
-    plus, minus = [max(w, ZERO) for w in weights], [max(-w, ZERO) for w in weights]
-    taken = round_money(discount * sum(plus, ZERO) / over, currency)
-    given = allocate_pro_rata(taken - discount, minus, currency) if any(minus) else [ZERO] * len(items)
-    return [p - g for p, g in zip(allocate_pro_rata(taken, plus, currency), given, strict=True)]
-
-
 def from_document(doc: dict, *, received: bool = False) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
@@ -268,7 +253,8 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     itself (doc_taxes) states the category of every line and of the shipping as one on their own
     taxes does; a tax the document charges there belongs to no line, so the breakdown does not add
     up to the document's tax and ``exported`` refuses the file. ``received`` reads a received
-    document's groups back as the supplier's file states them (_category), for check_recomputed."""
+    document's groups back as the supplier's file states them (_category), each line's discount the
+    one its stored tax base records, for check_recomputed."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import document_line_amount, round_money
@@ -284,7 +270,10 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     gross = [money(document_line_amount(li, currency) or 0) for li in items]
     discount = money(doc.get("discount_amount"))
     if received:
-        shares = _received_discount_shares(discount, items, gross, currency)
+        # As the document books it: each line's amount less the base its tax records
+        # (document_money's spread), a line whose money is not computed, or with no tax, none.
+        shares = [money_net(amount, money(taxes[0].get("base"))) if (taxes := tax_entries(li.get("taxes")))
+                  and taxes[0].get("base") is not None else ZERO for li, amount in zip(items, gross)]
     else:
         # A line that takes money off (a received rounding amount below zero) carries none of the discount.
         carrying = [max(amount, ZERO) for amount in gross]
@@ -534,31 +523,12 @@ def _spread(allowances, charge: bool) -> dict[tuple[str, Decimal], Decimal]:
     return out
 
 
-def _allowed(document: dict) -> dict[tuple[str, Decimal], Decimal]:
-    """The header discount each VAT group of a received document takes as stored: per (category,
-    rate), its lines' amounts less the bases their taxes record (document_money's spread, rounded
-    as each base is), the groups it leaves at 0 left out."""
-    from celerp.services.money import document_line_amount
-    from celerp.tax_regimes import tax_entries
-
-    currency = document.get("currency") or "USD"
-    out: dict[tuple[str, Decimal], Decimal] = {}
-    for li in document.get("line_items") or []:
-        taxes = tax_entries(li.get("taxes")) if isinstance(li, dict) else []
-        if taxes and taxes[0].get("base") is not None:  # a document whose money is not computed records no base
-            key = (_category(taxes[0], received=True), to_decimal(taxes[0].get("rate") or 0))
-            taken = money_net(round_money(to_decimal(document_line_amount(li, currency) or 0), currency),
-                              to_decimal(taxes[0].get("base") or 0))
-            out[key] = money_total((out.get(key, ZERO), taken))
-    return {key: round_money(amount, currency) for key, amount in out.items() if amount}
-
-
 def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed, read back as received: from_document), each VAT group keyed by its category and
     rate, so no group is booked under another category or rate; Unreadable naming the term
     otherwise. First the document allowances (BG-20) must fall in exactly the groups the document
-    spreads them over (its lines' amounts less their stored bases, _allowed) and the charges (BG-21) in exactly the
+    spreads them over (its lines' amounts less their stored bases, read back) and the charges (BG-21) in exactly the
     shipping's groups: a group on one side only moves taxable amount from one category or rate to
     another, so it is refused at any amount. Then each group's taxable amount (BT-116), within one
     minor unit per line (the pro rata rounding) when the group is on both sides and exactly when
@@ -584,7 +554,7 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
             _close("BT-131", line.net, net, ZERO, _what("line_net", line=line.id))
     for charge, term in ((False, "BG-20"), (True, "BG-21")):
         stated_spread = _spread(invoice.allowances, charge)
-        booked_spread = _spread(recomputed.allowances, True) if charge else _allowed(document)
+        booked_spread = _spread(recomputed.allowances, charge)
         for category, rate in sorted(stated_spread.keys() ^ booked_spread.keys()):
             raise Unreadable("mismatch", term=term, stated=number(stated_spread.get((category, rate), ZERO)),
                              what=_what("spread", category=category, rate=number(rate)),

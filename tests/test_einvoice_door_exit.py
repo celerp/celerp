@@ -147,10 +147,10 @@ def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corr
         en16931.check_recomputed(invoice, document, booked=True)
 
 
-def test_the_exit_check_refuses_a_document_allowance_a_minor_unit_from_the_file():
-    """A document allowance one minor unit larger in the group the file states it in: that group's
-    taxable amount stays inside its per-line tolerance, the stored tax, bases and total are unchanged,
-    so only the taxable total over all groups (BT-109) tells."""
+def test_the_exit_check_refuses_a_stored_base_a_minor_unit_from_the_file():
+    """A line's stored tax base (the figure a tax return reads) one minor unit off the file: its
+    group's taxable amount stays inside the per-line tolerance and the stored tax is unchanged, so
+    only the taxable total over all groups (BT-109) tells."""
     from celerp.exchange import en16931
     from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, TaxSubtotal
     seller, buyer = _parties()
@@ -161,7 +161,8 @@ def test_the_exit_check_refuses_a_document_allowance_a_minor_unit_from_the_file(
                       payable=D("99.00"), allowance_total=D("10.00"), allowances=(AllowanceCharge(False, D("10.00"), "S", D(10)),))
     parsed, document = _door("ubl", invoice)
     en16931.check_recomputed(parsed, document, booked=True)
-    document.update(discount=document["discount"] + 0.01, discount_amount=document["discount_amount"] + 0.01)
+    tax = document["line_items"][0]["taxes"][0]
+    tax["base"] = round(tax["base"] + 0.01, 2)
     with pytest.raises(en16931.Unreadable, match="BT-109"):
         en16931.check_recomputed(parsed, document, booked=True)
 
