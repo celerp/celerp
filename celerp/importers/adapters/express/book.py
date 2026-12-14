@@ -116,6 +116,22 @@ class _Reader:
     def rows(self, table: str) -> list[dict]:
         return self.tables.get(table, [])
 
+    def keyed(self, table: str, fields: tuple[str, ...], required: tuple[str, ...] | None = None) -> list[dict]:
+        """The records of `table`, refused unless each has its own key: the `fields` together
+        unique, and those of them in `required` (all, by default) not blank. A code two records
+        share, or that a record lacks, names no one record for the rows that refer to it."""
+        seen: set[tuple] = set()
+        for r in self.rows(table):
+            for f in fields if required is None else required:
+                if not r[f]:
+                    raise ScanError(t("migration.err_express_key_blank", table=table, field=f))
+            key = tuple(r[f] for f in fields)
+            if key in seen:
+                raise ScanError(t("migration.err_express_key_repeated", table=table,
+                                  key=", ".join(f"{f} {r[f]}" for f in fields if r[f])))
+            seen.add(key)
+        return self.rows(table)
+
     def _tax_code(self) -> str:
         name = tax_code_name(self.rate)
         self.book.tax_codes.setdefault(name, TaxCode(name, self.rate))
@@ -123,7 +139,7 @@ class _Reader:
 
     def read_lists(self) -> None:
         book = self.book
-        for r in self.rows("GLACC"):
+        for r in self.keyed("GLACC", ("ACCNUM",)):
             kind = mapping.ACCOUNT_TYPES.get(r["GROUP"])
             if kind is None:
                 raise ScanError(t("migration.err_express_account_group", account=r["ACCNUM"], group=r["GROUP"]))
@@ -138,7 +154,7 @@ class _Reader:
         named: dict[str, list[tuple[str, str, str]]] = defaultdict(list)   # name -> (table, code, tax ID)
         for table, code, name, role in (("ARMAS", "CUSCOD", "CUSNAM", "customer"),
                                         ("APMAS", "SUPCOD", "SUPNAM", "supplier")):
-            for r in self.rows(table):
+            for r in self.keyed(table, (code,)):
                 label = f"{r['PRENAM']} {r[name]}".strip()
                 tax_id = r.get("TAXID") or ""
                 for other_table, other_code, other_tax_id in named[label]:
@@ -151,7 +167,7 @@ class _Reader:
                     book.contacts[label].roles.add(role)
                 else:
                     book.contacts[label] = _contact(r, label, role)
-        for r in self.rows("STMAS"):
+        for r in self.keyed("STMAS", ("STKCOD",)):
             book.items[r["STKCOD"]] = Item(r["STKCOD"], r["STKDES"], price=r["SELLPR1"] or None,
                                            active=r["STATUS"] != mapping.INACTIVE)
 
@@ -174,7 +190,8 @@ class _Reader:
     def read_journals(self) -> dict[str, GLJournal]:
         """Every journal with its lines, by voucher."""
         book = self.book
-        departments = {r["TYPCOD"]: r["TYPDES"] for r in self.rows("ISTAB") if r["TABTYP"] == mapping.DEPARTMENTS}
+        departments = {r["TYPCOD"]: r["TYPDES"] for r in self.keyed("ISTAB", ("TABTYP", "TYPCOD"), ())
+                       if r["TABTYP"] == mapping.DEPARTMENTS}
         lines: dict[str, list[GLLine]] = defaultdict(list)
         for r in self.rows("GLJNLIT"):
             tracking = {}
@@ -341,7 +358,7 @@ class _Reader:
         opened = first - timedelta(days=1)
         opening: dict[str, Decimal] = defaultdict(lambda: ZERO)
         moved: dict[int, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
-        for r in self.rows("GLBAL"):
+        for r in self.keyed("GLBAL", ("ACCNUM", "DEPCOD", "JOBCOD"), ("ACCNUM",)):
             acc = r["ACCNUM"]
             opening[acc] += (r["BEGLY"] or ZERO) + (r["DEBITCLS"] or ZERO) - (r["CREDITCLS"] or ZERO) + sum(
                 ((r[f"DEBIT{n}LY"] or ZERO) - (r[f"CREDIT{n}LY"] or ZERO) for n in mapping.PERIODS), ZERO)
