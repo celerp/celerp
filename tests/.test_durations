@@ -38914,5 +38914,7 @@
     "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[newest-retried]": 1.0603857720270753,
     "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[return]": 0.958239265717566,
     "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[stale-after-return]": 1.0022561205551028,
-    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[stale-late]": 0.8196153733879328
+    "tests/test_stripe_allocation_order.py::test_an_older_allocation_delivered_late_never_overwrites_a_newer_one[stale-late]": 0.8196153733879328,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_moving_past_stripes_key_window_is_never_written_to_stripe_again[False]": 2.280584987718612,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_moving_past_stripes_key_window_is_never_written_to_stripe_again[True]": 1.4282088936306536
 }
