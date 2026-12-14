@@ -7205,6 +7205,7 @@
   "subscriptions.stripe_notice_stops": "Stripe deja de facturar el acuerdo {label} el {ends} y Celerp no lo factura después de ese día. Para seguir facturándolo, use «Facturar desde Celerp en su lugar».",
   "subscriptions.err_stripe_change_not_applied": "Stripe no aplicó este cambio, así que no se modificó nada. Revise la nueva vista previa y vuelva a confirmar.",
   "subscriptions.err_stripe_undo_expired": "Stripe aún mantiene este cambio, que se solicitó hace más de un día, por lo que Celerp no lo deshará en Stripe por su cuenta. Revisa la suscripción en Stripe y luego indica quién factura este acuerdo.",
+  "subscriptions.err_stripe_changed_outside": "Esta suscripción ahora está configurada en Stripe para terminar en una fecha propia, algo que este cambio no pidió, por lo que Celerp no completará ni deshará el cambio por su cuenta. Revisa la suscripción en Stripe y luego indica quién factura este acuerdo.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ya ha facturado un período que Stripe volvería a facturar. Anule esa factura y vuelva a abrir el período antes de devolver la facturación a Stripe.",
   "subscriptions.err_takeover_made": "Celerp ya tiene previsto asumir la facturación al finalizar el período actual de Stripe.",
   "subscriptions.err_billing_owner_moving": "Un cambio de quién factura este acuerdo aún se está confirmando con Stripe. Celerp lo resuelve en la próxima sincronización con Stripe; después puede volver a intentarlo.",

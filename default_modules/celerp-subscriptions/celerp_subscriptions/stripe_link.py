@@ -107,14 +107,19 @@ BILLING_BEHAVIOURS = ("pause_collection", "billing_thresholds", "pending_invoice
 BILLING_STATUSES = frozenset({"active", "past_due", "trialing"})
 
 
+def custom_cancel(sub: dict) -> bool:
+    """Whether Stripe ends ``sub`` on a day of its own rather than at the end of the current
+    period: the end-of-period cancel a takeover writes makes Stripe hold cancel_at at that end,
+    as an item or the relay's answer names it, which is not one."""
+    ends = {sub.get("current_period_end"), *(i.get("current_period_end") for i in (sub.get("items") or {}).get("data") or [])}
+    return bool(sub.get("cancel_at")) and not (sub.get("cancel_at_period_end") and sub["cancel_at"] in ends)
+
+
 def _billing(sub: dict) -> list[str]:
     """What changes when or whether Stripe bills ``sub``'s periods, by name: a status it does
-    not bill under ("status"), a cancellation on a day of its own rather than at the end of
-    the current period ("cancel_at": the end-of-period cancel a takeover writes makes Stripe
-    hold cancel_at at that end, as an item or the relay's answer names it, which is not one), then each billing behaviour it holds."""
-    ends = {sub.get("current_period_end"), *(i.get("current_period_end") for i in (sub.get("items") or {}).get("data") or [])}
-    custom = bool(sub.get("cancel_at")) and not (sub.get("cancel_at_period_end") and sub["cancel_at"] in ends)
-    return ([*(["status"] if sub.get("status") not in BILLING_STATUSES else []), *(["cancel_at"] if custom else []),
+    not bill under ("status"), a cancellation on a day of its own (custom_cancel: "cancel_at"),
+    then each billing behaviour it holds."""
+    return ([*(["status"] if sub.get("status") not in BILLING_STATUSES else []), *(["cancel_at"] if custom_cancel(sub) else []),
              *(f for f in BILLING_BEHAVIOURS if sub.get(f))])
 
 

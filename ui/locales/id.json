@@ -7205,6 +7205,7 @@
   "subscriptions.stripe_notice_stops": "Stripe berhenti menagih perjanjian {label} pada {ends} dan Celerp tidak menagihnya setelah hari itu. Untuk terus menagihnya, gunakan “Alihkan penagihan ke Celerp”.",
   "subscriptions.err_stripe_change_not_applied": "Stripe tidak menerapkan perubahan ini, jadi tidak ada yang berubah. Periksa pratinjau baru, lalu konfirmasi lagi.",
   "subscriptions.err_stripe_undo_expired": "Stripe masih menyimpan perubahan ini, yang diminta lebih dari sehari yang lalu, sehingga Celerp tidak akan membatalkannya sendiri di Stripe. Periksa langganan di Stripe, lalu tentukan siapa yang menagih perjanjian ini.",
+  "subscriptions.err_stripe_changed_outside": "Langganan ini sekarang diatur di Stripe untuk berakhir pada tanggalnya sendiri, yang tidak diminta oleh perubahan ini, sehingga Celerp tidak akan menyelesaikan atau membatalkan perubahan itu sendiri. Periksa langganan di Stripe, lalu tentukan siapa yang menagih perjanjian ini.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp sudah menagih satu periode yang akan ditagih lagi oleh Stripe. Batalkan faktur tersebut dan buka kembali periodenya, lalu kembalikan penagihan ke Stripe.",
   "subscriptions.err_takeover_made": "Celerp sudah dijadwalkan mengambil alih penagihan setelah periode Stripe saat ini berakhir.",
   "subscriptions.err_billing_owner_moving": "Perubahan pihak yang menagih perjanjian ini masih dikonfirmasi dengan Stripe. Celerp menyelesaikannya pada sinkronisasi Stripe berikutnya, lalu Anda dapat mencoba lagi.",

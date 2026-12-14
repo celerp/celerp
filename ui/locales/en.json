@@ -7205,6 +7205,7 @@
   "subscriptions.stripe_notice_stops": "Stripe stops billing agreement {label} on {ends} and Celerp does not bill it after that day. To keep billing it, use Bill from Celerp instead.",
   "subscriptions.err_stripe_change_not_applied": "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again.",
   "subscriptions.err_stripe_undo_expired": "Stripe still holds this change, which was asked for more than a day ago, so Celerp will not undo it in Stripe on its own. Check the subscription in Stripe, then say who bills this agreement.",
+  "subscriptions.err_stripe_changed_outside": "This subscription is now set in Stripe to end on a date of its own, which this change did not ask for, so Celerp will not settle or undo the change on its own. Check the subscription in Stripe, then say who bills this agreement.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp has already billed a period that Stripe would bill again. Void that bill and reopen its period, then hand billing back.",
   "subscriptions.err_takeover_made": "Celerp already takes billing over from the end of Stripe's current period.",
   "subscriptions.err_billing_owner_moving": "A change of who bills this agreement is still being confirmed with Stripe. Celerp settles it on the next Stripe sync, then you can try again.",

@@ -7205,6 +7205,7 @@
   "subscriptions.stripe_notice_stops": "Stripe ngừng xuất hóa đơn cho thỏa thuận {label} vào {ends} và Celerp không xuất hóa đơn sau ngày đó. Để tiếp tục xuất hóa đơn, hãy chọn “Chuyển sang xuất hóa đơn bằng Celerp”.",
   "subscriptions.err_stripe_change_not_applied": "Stripe chưa áp dụng thay đổi này nên không có gì thay đổi. Hãy kiểm tra bản xem trước mới rồi xác nhận lại.",
   "subscriptions.err_stripe_undo_expired": "Stripe vẫn giữ thay đổi này, được yêu cầu cách đây hơn một ngày, nên Celerp sẽ không tự hoàn tác nó trong Stripe. Hãy kiểm tra gói đăng ký trong Stripe, rồi cho biết ai lập hóa đơn cho thỏa thuận này.",
+  "subscriptions.err_stripe_changed_outside": "Gói đăng ký này hiện được đặt trong Stripe để kết thúc vào một ngày riêng, điều mà thay đổi này không yêu cầu, nên Celerp sẽ không tự hoàn tất hay hoàn tác thay đổi. Hãy kiểm tra gói đăng ký trong Stripe, rồi cho biết ai sẽ lập hóa đơn cho thỏa thuận này.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp đã xuất hóa đơn cho một kỳ mà Stripe sẽ xuất hóa đơn lần nữa. Hãy hủy hóa đơn đó và mở lại kỳ tương ứng, sau đó chuyển việc xuất hóa đơn về Stripe.",
   "subscriptions.err_takeover_made": "Celerp đã được thiết lập để tiếp quản việc xuất hóa đơn khi kỳ Stripe hiện tại kết thúc.",
   "subscriptions.err_billing_owner_moving": "Việc thay đổi bên lập hóa đơn cho thỏa thuận này vẫn đang được xác nhận với Stripe. Celerp sẽ hoàn tất ở lần đồng bộ Stripe tiếp theo, sau đó bạn có thể thử lại.",

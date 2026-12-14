@@ -462,6 +462,34 @@ async def test_a_change_moving_past_stripes_key_window_is_never_written_to_strip
     assert len(co.relay.writes()) == 1
 
 
+@pytest.mark.parametrize("hours", [1, 25])
+async def test_a_cancellation_date_set_in_stripe_during_a_takeover_is_never_overwritten(
+        stripe_company, subscriptions_running, monkeypatch, hours):
+    """After a takeover's write landed someone set the subscription in Stripe to end on a date of
+    its own. Stripe cannot say who, and an undo would clear the date: inside or past the key window
+    nothing is written, the change stays moving with why, and a person says who bills it."""
+    from celerp_subscriptions import billing, takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
+    custom = {"cancel_at": epoch("2026-03-25T00:00:00"), "cancel_at_period_end": False}
+    co.relay.objects["sub_1"].update(custom)
+    wall = billing.now
+    monkeypatch.setattr(billing, "now", lambda: wall() + timedelta(hours=hours))
+    sent = len(co.relay.writes())
+
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    await takeover.settle_moving(uuid.UUID(co.cid))
+
+    ag = await agreement_of(co, "sub_1")
+    assert _owner_of(ag) == "moving" and ag["billing_owner"]["refused"]["key"] == "subscriptions.err_stripe_changed_outside"
+    assert len(co.relay.writes()) == sent and custom.items() <= co.relay.objects["sub_1"].items()
+    r = await _settle(co, eid, decided="stripe")
+    assert r.status_code == 200 and _owner_of(await agreement_of(co, "sub_1")) == "stripe", r.text
+    assert len(co.relay.writes()) == sent
+
+
 # When Stripe's billing stopped, against the takeover's approved day 2026-04-01 (UTC company).
 ENDED_AT = {"mid_period": epoch("2026-03-20"), "at_boundary": epoch("2026-04-01"),
             "after_renewal": epoch("2026-04-20"), "not_named": None}
