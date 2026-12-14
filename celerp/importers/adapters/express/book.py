@@ -217,6 +217,11 @@ class _Reader:
             for r in self.rows(table):
                 found = mapping.DOC_TYPES.get((table, r["RECTYP"]))
                 if found is None:
+                    # A record of a kind not read (a credit note, a deposit) that carries money would
+                    # leave what it credits or still owes out of the import while its journal posts.
+                    if any(r[f] for f in ("TOTAL", "VATAMT", "NETAMT", "REMAMT")):
+                        raise ScanError(t("migration.err_express_record_kind", number=r["DOCNUM"], table=table,
+                                          kind=r["RECTYP"]))
                     continue
                 doc_type, source = found
                 if numbers[r["DOCNUM"]] > 1:
