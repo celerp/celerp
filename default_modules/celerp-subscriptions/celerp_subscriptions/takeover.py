@@ -194,7 +194,10 @@ _TERMS_DIFFER = {"schedule": "subscriptions.err_takeover_schedule_differs",
                  "tax": "subscriptions.err_takeover_tax",
                  "trial": "subscriptions.err_takeover_trial",
                  "pending_update": "subscriptions.err_takeover_pending_update",
-                 "stripe_schedule": "subscriptions.err_takeover_stripe_schedule"}
+                 "stripe_schedule": "subscriptions.err_takeover_stripe_schedule",
+                 "pause_collection": "subscriptions.err_takeover_pause_collection",
+                 "billing_thresholds": "subscriptions.err_takeover_billing_thresholds",
+                 "pending_invoice_item_interval": "subscriptions.err_takeover_pending_invoice_items"}
 
 
 def _stripe_terms(state: dict, held: dict, tz) -> dict:

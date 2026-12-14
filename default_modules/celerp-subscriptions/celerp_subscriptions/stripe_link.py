@@ -98,18 +98,23 @@ def _modifiers(sub: dict) -> list[str]:
 
 # Every commercial modifier Stripe can apply to a subscription (_modifiers). Celerp mirrors none.
 MODIFIERS = ("discount", "tax", "trial", "pending_update", "stripe_schedule")
+# The subscription fields that change when or whether Stripe bills its periods, whatever their
+# lines charge: collection paused (any behaviour), invoicing early at a usage threshold, and
+# invoicing pending items on an interval of their own. Celerp mirrors none.
+BILLING_BEHAVIOURS = ("pause_collection", "billing_thresholds", "pending_invoice_item_interval")
 
 
 def stripe_terms(sub: dict) -> dict:
     """The terms Celerp bills an imported subscription on, as Stripe holds them: its schedule
-    (the frequency fields), its currency, its lines and the commercial modifiers Stripe applies
-    to them (_modifiers). StripeListed when they cannot be read."""
+    (the frequency fields), its currency, its lines, the commercial modifiers Stripe applies
+    to them (_modifiers) and the billing behaviours it holds (BILLING_BEHAVIOURS). StripeListed
+    when they cannot be read."""
     from celerp_docs.doc_service import _stripe_currency, _stripe_refusals_listed
 
     with _stripe_refusals_listed():
         code = _stripe_currency(sub, "subscription")
         return {"schedule": _schedule_terms(sub), CURRENCY: code, "line_items": _lines(sub, code),
-                "modifiers": _modifiers(sub)}
+                "modifiers": _modifiers(sub), "billing": [f for f in BILLING_BEHAVIOURS if sub.get(f)]}
 
 
 def priced(lines) -> list[list[float]]:
@@ -120,13 +125,14 @@ def priced(lines) -> list[list[float]]:
 
 def terms_differ(state: dict, terms: dict) -> str | None:
     """Where the agreement's terms are not Stripe's ``terms`` (stripe_terms): "schedule" (its
-    frequency fields or currency), "lines" (what a line charges), the first commercial modifier
-    Stripe applies (MODIFIERS: an agreement holds none), or None when they are the same."""
+    frequency fields or currency), "lines" (what a line charges), the first billing behaviour
+    (BILLING_BEHAVIOURS) or commercial modifier (MODIFIERS) Stripe applies (an agreement holds
+    none), or None when they are the same."""
     if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get(CURRENCY) != terms[CURRENCY]:
         return "schedule"
     if priced(state.get("line_items")) != priced(terms["line_items"]):
         return "lines"
-    return next(iter(terms["modifiers"]), None)
+    return next(iter([*terms["billing"], *terms["modifiers"]]), None)
 
 
 def _ends(sub: dict, tz, today: date) -> date | None:
