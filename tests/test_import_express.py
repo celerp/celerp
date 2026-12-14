@@ -798,3 +798,25 @@ def test_module_api_reexports_every_book_field_type():
     for tp in seen:
         assert getattr(api, tp.__name__, None) is tp, tp.__name__
     assert api.one_tax is book_records.one_tax
+
+
+# ── Every source fact has a disposition ──────────────────────────────────────
+
+def _journal_header(voucher: str, day: date) -> dict:
+    return {"JNLTYP": "JV", "VOUDAT": day, "VOUCHER": voucher, "DESCRP": "", "DOCSTAT": " "}
+
+
+def test_express_journal_lines_without_their_journal_refused(tmp_path):
+    """Two January journals that cancel out (cash to sales and back) leave every balance as it
+    was. With their GLJNL headers gone and their GLJNLIT lines left, the lines belong to no
+    journal: the backup is refused naming the vouchers, never read with the lines dropped."""
+    tables = build.company()
+    tables["GLJNL"].records += [_journal_header(v, date(2026, 1, 20)) for v in ("JX1", "JX2")]
+    tables["GLJNLIT"].records += (build._lines("JX1", ("1110", 100, "", ""), ("4100", -100, "", ""))
+                                  + build._lines("JX2", ("4100", 100, "", ""), ("1110", -100, "", "")))
+    build.close(tables)
+    whole = _book(tmp_path, build.backup(tables))
+    assert {"J:JX1", "J:JX2"} <= {j.key for j in whole.journals}
+    tables["GLJNL"].records = [r for r in tables["GLJNL"].records if r["VOUCHER"] not in ("JX1", "JX2")]
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_journal_lines_orphan", vouchers="JX1, JX2")
