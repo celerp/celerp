@@ -419,6 +419,17 @@ def _line_amount(line: dict, currency: str) -> Decimal:
     return document_line_amount(line, currency) or to_decimal(0)
 
 
+def discounted_line_amounts(lines: list, discount_amount, currency: str) -> list[Decimal]:
+    """Each line's amount less its share of the header discount ``discount_amount``: every line by
+    the same ratio of the discount to the subtotal, unrounded (a tax rounds the base it takes). The
+    one spread of the header discount over the lines (document_money; the e-invoice states each
+    VAT group's allowance from it); an entry that is no line is 0."""
+    amounts = [_line_amount(line, currency) if isinstance(line, dict) else to_decimal(0) for line in lines]
+    subtotal = round_money(money_total(amounts), currency)
+    ratio = (subtotal - to_decimal(discount_amount)) / subtotal if subtotal > 0 else to_decimal(1)
+    return [amount * ratio for amount in amounts]
+
+
 def _has_rate(state: dict) -> bool:
     """Whether a document's tax comes from a rate: a line's ``taxes`` or ``tax_rate``, a
     document tax, a shipping tax or a header ``tax_rate``."""
@@ -696,15 +707,13 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         discount_amount = discount
     discount_amount = round_money(min(max(discount_amount, to_decimal(0)), subtotal), currency)
     taxable = subtotal - discount_amount
-    ratio = taxable / subtotal if subtotal > 0 else to_decimal(1)
 
     line_tax_total = to_decimal(0)
     withheld = to_decimal(0)
     has_line_tax = False
-    for line in lines:
+    for line, base in zip(lines, discounted_line_amounts(lines, discount_amount, currency), strict=True):
         if not isinstance(line, dict):
             continue
-        base = _line_amount(line, currency) * ratio
         line_taxes, rate = line_tax_definition(line)
         if line_taxes:
             resolved, amount, kept = _recompute_tax_applications(line_taxes, base, currency, inclusive)
