@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "O arquivo desta importação mudou depois de ser verificado. Descarte esta importação e envie o arquivo novamente.",
   "migration.err_verification_stale": "A verificação não corresponde mais ao arquivo importado. Clique em Verificar novamente para repeti-la.",
   "migration.err_unmeasured": "{n} verificação(ões) não podem ser medidas com confiabilidade.",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "Não foi possível importar {n} registros, por isso este lote não foi salvo. {reasons}",
   "migration.batch_not_saved_one": "Não foi possível importar 1 registro, por isso este lote não foi salvo. {reasons}",
   "migration.batch_more": "E mais {n}.",

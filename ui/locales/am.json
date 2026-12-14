@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "የዚህ ማስገባት ፋይል ከተፈተሸ በኋላ ተቀይሯል። ይህን ማስገባት ሰርዘው ፋይሉን እንደገና ይስቀሉ።",
   "migration.err_verification_stale": "ፍተሻው ከገባው ፋይል ጋር ከእንግዲህ አይዛመድም። እንደገና ለማሄድ እንደገና ፈትሽ የሚለውን ይጫኑ።",
   "migration.err_unmeasured": "{n} የማረጋገጫ ፍተሻ(ዎች) በአስተማማኝ ሁኔታ ሊለኩ አይችሉም።",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "{n} መዝገቦችን ማስገባት አልተቻለም፣ ስለዚህ ይህ ስብስብ አልተቀመጠም። {reasons}",
   "migration.batch_not_saved_one": "1 መዝገብ ማስገባት አልተቻለም፣ ስለዚህ ይህ ስብስብ አልተቀመጠም። {reasons}",
   "migration.batch_more": "እና ሌሎች {n}።",

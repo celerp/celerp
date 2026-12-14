@@ -13,6 +13,12 @@
     "vi"
   ],
   "keys": {
+    "migration.err_differences_not_exact": {
+      "en": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "n"
+      ]
+    },
     "migration.err_document_unposted": {
       "en": "Invoice or bill {number} is posted in these books, but Celerp found no journal that posts it to the ledger, so it cannot be carried exactly. Nothing was imported. In the program you are moving from, check that {number} is posted to the ledger, then make a new export or backup and upload it. If it is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
       "params": [

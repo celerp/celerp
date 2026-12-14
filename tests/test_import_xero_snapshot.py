@@ -1792,7 +1792,7 @@ def test_an_account_xeros_trial_balance_leaves_out_is_a_named_difference_left_fo
     """Xero lists only the accounts with a balance, so an account its trial balance leaves out
     while the ledger carries a balance in it is read, never refused and never adjusted: no
     journal moves any account that day, the coverage names the account with the ledger's
-    balance, and its check is a measured difference finishing accepts only on review."""
+    balance, and its check is a measured difference, which no review accepts."""
     from celerp.importers.adapters.base import MigrationDecisions
     from celerp.importers.adapters.exports.adapter import XeroAdapter
     from celerp.importers.adapters.exports.xero import UNSTATED, UNSTATED_NOTE, read_xero
@@ -1813,7 +1813,7 @@ def test_an_account_xeros_trial_balance_leaves_out_is_a_named_difference_left_fo
                  if e.measure == M.TRIAL_BALANCE_AT and e.key == f"{code}@{on.isoformat()}")
     assert check.expected == 0
     failed = _row(check, held[code])
-    assert failed["result"] == "fail" and _reviewable(failed)
+    assert failed["result"] == "fail" and not _reviewable(failed)
 
 
 def test_fx_revaluation_adjusts_exact_lines(tmp_path):

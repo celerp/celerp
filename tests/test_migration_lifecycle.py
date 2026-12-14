@@ -657,12 +657,12 @@ async def test_reconciliation_provider_failure_blocks_finalize(real_engine, migr
     assert await inactive(company_id)
     sink.reconcile_error = None
 
-    # A measured difference remains reviewable and shows the differing row.
+    # A measured difference fails verification and shows the differing row.
     run_id, company_id, _ = await staged_run(real_engine, spec=fake_spec(expected_locations=4),
                                              email="diff@example.com")
     await migrations.run_migration(run_id)
     run = await load_run(real_engine, run_id)
-    assert run.status == "ready_to_finalize" and run.reconciliation["blockers"] == 1
+    assert run.status == "failed" and run.reconciliation["blockers"] == 1
     row = next(r for r in run.reconciliation["rows"] if r["key"] == "Location")
     assert (row["source"], row["celerp"], row["difference"], row["result"]) == ("4", "3", "-1", "fail")
     assert await inactive(company_id)

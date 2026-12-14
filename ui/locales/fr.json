@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "Le fichier de cet import a changé après sa vérification. Abandonnez cet import et envoyez à nouveau le fichier.",
   "migration.err_verification_stale": "Le contrôle ne correspond plus au fichier importé. Cliquez sur Vérifier à nouveau pour le relancer.",
   "migration.err_unmeasured": "{n} contrôle(s) ne peuvent pas être mesurés de façon fiable.",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "{n} enregistrements n'ont pas pu être importés, ce lot n'a donc pas été enregistré. {reasons}",
   "migration.batch_not_saved_one": "1 enregistrement n'a pas pu être importé, ce lot n'a donc pas été enregistré. {reasons}",
   "migration.batch_more": "Et {n} de plus.",

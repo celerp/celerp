@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "File untuk impor ini berubah setelah diperiksa. Buang impor ini lalu unggah file lagi.",
   "migration.err_verification_stale": "Pemeriksaan tidak lagi cocok dengan file yang diimpor. Klik Periksa lagi untuk menjalankannya lagi.",
   "migration.err_unmeasured": "{n} pemeriksaan tidak dapat diukur dengan andal.",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "{n} catatan tidak dapat diimpor, jadi kelompok ini tidak disimpan. {reasons}",
   "migration.batch_not_saved_one": "1 catatan tidak dapat diimpor, jadi kelompok ini tidak disimpan. {reasons}",
   "migration.batch_more": "Dan {n} lainnya.",

@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "ไฟล์ของการนำเข้านี้เปลี่ยนไปหลังจากตรวจสอบแล้ว ยกเลิกการนำเข้านี้แล้วอัปโหลดไฟล์อีกครั้ง",
   "migration.err_verification_stale": "ผลการตรวจสอบไม่ตรงกับไฟล์ที่นำเข้าแล้ว คลิก ตรวจสอบอีกครั้ง เพื่อตรวจสอบใหม่",
   "migration.err_unmeasured": "การตรวจสอบ {n} รายการไม่สามารถวัดผลได้อย่างน่าเชื่อถือ",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "นำเข้าไม่ได้ {n} รายการ จึงไม่ได้บันทึกชุดนี้ {reasons}",
   "migration.batch_not_saved_one": "นำเข้าไม่ได้ 1 รายการ จึงไม่ได้บันทึกชุดนี้ {reasons}",
   "migration.batch_more": "และอีก {n} รายการ",

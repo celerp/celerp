@@ -992,15 +992,16 @@ def _unread_row(name: str, count: int | None) -> dict:
 
 
 def _reviewable(row: dict) -> bool:
-    """A failed check that may be accepted on review: a measured mismatch, or history the
-    source could not give, accepted as incomplete."""
-    return row.get("check") == HISTORY_CHECK or _measured(row)
+    """A failed check that may be accepted on review: history the source could not give,
+    accepted as incomplete. A measured mismatch is money or stock Celerp holds differently from
+    the source, which an import carries exactly or not at all, so no review accepts one."""
+    return row.get("check") == HISTORY_CHECK
 
 
 def reviewable_differences(report: dict) -> bool:
-    """Only measured mismatches and incomplete history may be accepted after explicit review.
+    """Only incomplete history may be accepted after explicit review.
 
-    Missing measurements or corrupt rows cannot be waived by a checkbox.
+    Measured mismatches, missing measurements or corrupt rows cannot be waived by a checkbox.
     """
     failures = [row for row in report.get("rows", []) if row.get("result") == "fail"]
     return bool(failures) and len(failures) == report.get("blockers") and all(map(_reviewable, failures))
@@ -1076,11 +1077,14 @@ async def _reconcile_run(maker, run_id: uuid.UUID, state: dict, expected: list[t
         run.phase_state = dict(state)
         run.reconciliation = report
         run.current_phase = (_P.READY_TO_FINALIZE if ready else _P.RECONCILIATION).value
+        # A check that could not be measured is named first: until it is, the differences found
+        # are not the whole story.
+        failed = [row for row in report.get("rows", []) if row.get("result") == "fail" and not _reviewable(row)]
+        unmeasured = sum(1 for row in failed if not _measured(row))
         run.error_summary = {} if ready else {
             "phase": _P.RECONCILIATION.value, "batch_cursor": 0, "error_class": "Mismatch",
-            "message_key": "migration.err_unmeasured",
-            "params": {"n": report["blockers"] - sum(1 for row in report.get("rows", [])
-                                                     if row.get("result") == "fail" and _reviewable(row))},
+            **({"message_key": "migration.err_unmeasured", "params": {"n": unmeasured}} if unmeasured else
+               {"message_key": "migration.err_differences_not_exact", "params": {"n": len(failed)}}),
         }
         await _set_status(s, run, _S.READY_TO_FINALIZE if ready else _S.FAILED)
         await s.commit()
@@ -1104,8 +1108,9 @@ async def finalize(session: AsyncSession, run: MigrationRun, posting_accounts: d
     lock date and activate the company in one commit, so the company never becomes normal
     without its lock or the accounts its workflows post to. Migrated stock recording no
     inventory account is placed in the same commit (lot_origin.place_company_stock).
-    Measured differences finish only with ``reviewed_by``, whose name and the time are kept
-    in the verification report and the pack. The accounts chosen are saved for the
+    History the source could not give finishes only with ``reviewed_by``, whose name and the
+    time are kept in the verification report and the pack; a measured money or stock
+    difference never finishes (``reviewable_differences``). The accounts chosen are saved for the
     creator's next client from the same source (``migration_templates.remember``)."""
     await _lock_run(session, run)
     if run.status != _S.READY_TO_FINALIZE:

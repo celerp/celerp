@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "このインポートのファイルは確認後に変更されました。このインポートを破棄して、ファイルをもう一度アップロードしてください。",
   "migration.err_verification_stale": "検証結果がインポートしたファイルと一致しなくなりました。「もう一度検証する」をクリックして再実行してください。",
   "migration.err_unmeasured": "{n} 件の検証項目を正しく測定できません。",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "{n} 件のレコードをインポートできなかったため、このバッチは保存されませんでした。{reasons}",
   "migration.batch_not_saved_one": "1 件のレコードをインポートできなかったため、このバッチは保存されませんでした。{reasons}",
   "migration.batch_more": "ほか {n} 件。",

@@ -4086,6 +4086,7 @@
   "migration.err_source_changed": "Tệp của lần nhập này đã thay đổi sau khi được kiểm tra. Hãy hủy lần nhập này và tải tệp lên lại.",
   "migration.err_verification_stale": "Kết quả kiểm tra không còn khớp với tệp đã nhập. Hãy bấm Kiểm tra lại để chạy lại.",
   "migration.err_unmeasured": "{n} mục kiểm tra không thể đo lường đáng tin cậy.",
+  "migration.err_differences_not_exact": "{n} figure(s) Celerp holds after the import do not match the books you are moving from. Celerp imports money and stock exactly or not at all, so this import cannot be finished. Discard it, correct the books in the program you are moving from, and import them again. If the figures are right there, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.batch_not_saved": "Không thể nhập {n} bản ghi, nên lô này chưa được lưu. {reasons}",
   "migration.batch_not_saved_one": "Không thể nhập 1 bản ghi, nên lô này chưa được lưu. {reasons}",
   "migration.batch_more": "Và {n} bản ghi khác.",
