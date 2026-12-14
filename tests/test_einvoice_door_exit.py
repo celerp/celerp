@@ -78,6 +78,32 @@ def test_a_valid_file_is_filed_exactly_as_stated(fmt, currency, scale, off_by_un
     assert all(got.values()), (got, document["tax"], document["total"])
 
 
+def _charged(currency, scale):
+    from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, TaxSubtotal
+    s = D(scale)
+    # A line of 752 and a charge of 2038 at 7%: per item 52.64 -> 53 and 142.66 -> 143, on the group's sum
+    # 2790 x 7% = 195.3 -> 195, so the stated tax the charge takes is not its rate of its whole amount.
+    line, charge = 752 * s, 2038 * s
+    net, tax = line + charge, 195 * s
+    seller, buyer = _parties()
+    return Invoice(number="SUP-C", issue_date="2026-11-01", type_code="380", currency=currency, seller=seller,
+                   buyer=buyer, lines=(Line("1", D(1), line, "a", "S", D(7), line),),
+                   tax_subtotals=(TaxSubtotal("S", D(7), net, tax),), line_total=line, tax_exclusive=net,
+                   tax_total=tax, total=net + tax, payable=net + tax, charge_total=charge,
+                   allowances=(AllowanceCharge(True, charge, "S", D(7)),))
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize(("currency", "scale"), [("JPY", "1"), ("EUR", "0.01")])
+def test_a_charge_taking_part_of_a_group_tax_is_filed_whole_at_its_rate(fmt, currency, scale):
+    """A document charge whose share of the group's stated tax is not its rate of its whole amount is
+    still taxed whole at that rate: the filed document reads back as the file's one group (BT-116,
+    BT-117), with no part of the charge moved to a 0% group."""
+    invoice, document = _door(fmt, _charged(currency, scale))  # valid: never refused
+    got = _as_booked(invoice, document)
+    assert all(got.values()), (got, document["tax"], document["total"])
+
+
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])
 @pytest.mark.parametrize("extra", [False, True], ids=["alone", "with-fee"])
 def test_an_untaxed_negative_file_is_refused_naming_its_total_not_filed_at_zero(fmt, extra):

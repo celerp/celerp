@@ -297,7 +297,10 @@ def from_document(doc: dict) -> Invoice:
         category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed], shipping,
                                             money, "O" if out_of_scope else "Z")
         key = (category, rate)
-        taxed = _fitted(_taxed_part(shipping, fraction, currency), shipping, rate, tax, money)
+        # As on a line, only a tax on a share of the shipping is fitted to its stored amount: a tax
+        # on the whole shipping keeps it whole at its rate (a received group tax it takes part of).
+        taxed = shipping if fraction == 1 else _fitted(_taxed_part(shipping, fraction, currency), shipping, rate,
+                                                       tax, money)
         for part_key, part, part_tax in ((key, taxed, tax), (("Z", ZERO), shipping - taxed, ZERO)):
             if part:
                 allowances.append(AllowanceCharge(True, part, *part_key))
