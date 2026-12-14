@@ -816,10 +816,30 @@ async def run_migration(run_id: uuid.UUID) -> None:
             return
         try:
             await _run_locked(run_id)
+        except Exception as exc:
+            # Every step records its own failure; this is the one place an error none of them
+            # caught ends the run, so it is never left running or verifying with nothing behind it.
+            logger.exception("Migration runner stopped: %s", type(exc).__name__)
+            await _fail_if_working(run_id, exc)
         finally:
             await _clean_run_attachments(run_id)
             await holder.execute(text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": _lock_key(run_id)})
             await holder.commit()
+
+
+async def _fail_if_working(run_id: uuid.UUID, exc: Exception) -> None:
+    """Fail a run still marked running or verifying at the step it was on, from the cursor its
+    last commit confirmed, so starting it again resumes there."""
+    maker = _maker()
+    async with maker() as s:
+        run = await s.get(MigrationRun, run_id)
+        if run is None or run.status not in (_S.RUNNING, _S.RECONCILING):
+            return
+        state = dict(run.phase_state)
+        phase = MigrationPhase(run.current_phase) if run.current_phase else next(
+            (p for p in IMPORT_PHASES if _phase_entry(state, p)["status"] != "done"), _P.RECONCILIATION)
+        cursor = _phase_entry(state, phase)["cursor"]
+    await _fail(maker, run_id, phase, cursor, exc)
 
 
 async def _run_locked(run_id: uuid.UUID) -> None:

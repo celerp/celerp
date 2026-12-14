@@ -745,6 +745,27 @@ async def test_measured_difference_cannot_finish_even_when_reviewed(real_engine,
 
 
 @pytest.mark.asyncio
+async def test_an_unexpected_error_while_judging_verification_fails_the_run_instead_of_leaving_it_verifying(
+        real_engine, migration_env, monkeypatch):
+    """Any error the runner meets after the figures are measured (here while judging a measured
+    difference) ends the run as failed at the verification step, so the page shows a failed run the user can retry or discard, never one
+    left verifying with nothing still working on it."""
+    from celerp.services import migrations
+
+    run_id, _, _ = await staged_run(real_engine, spec=fake_spec(expected_locations=4), email="judging@example.com")
+
+    def broken(report):
+        raise RuntimeError("judging failed")
+
+    monkeypatch.setattr(migrations, "reviewable_differences", broken)
+    await migrations.run_migration(run_id)
+    run = await load_run(real_engine, run_id)
+    assert run.status == "failed"
+    assert run.error_summary["phase"] == run.current_phase == "reconciliation"
+    assert run.phase_state["reconciliation"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_unread_history_fails_verification_and_finishes_only_when_accepted(real_engine, migration_env):
     """Every figure ties, yet part of the source was not read: the report fails a history check
     for it, finishing needs the explicit review, and the pack records it as incomplete."""
