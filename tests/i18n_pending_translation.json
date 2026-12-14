@@ -13,6 +13,12 @@
     "vi"
   ],
   "keys": {
+    "migration.err_document_unposted": {
+      "en": "Invoice or bill {number} is posted in these books, but Celerp found no journal that posts it to the ledger, so it cannot be carried exactly. Nothing was imported. In the program you are moving from, check that {number} is posted to the ledger, then make a new export or backup and upload it. If it is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "number"
+      ]
+    },
     "migration.err_express_contact_name_shared": {
       "en": "Celerp could not read this Express backup: {codes} have the same name, {name}, and Celerp keeps customers and suppliers apart by name, so what each owes would be booked to one. Nothing was imported. In Express, give each its own name, then make a new backup and upload it. If they are one company, give them the same tax ID.",
       "params": [

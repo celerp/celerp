@@ -454,6 +454,12 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         # A note applies only to documents that post.
         doc.applications = {k: a for k, a in doc.applications.items()
                             if doc.journal and book.documents[k].journal}
+    # A posted document is carried by the journal that posts it, or not at all: one without a
+    # journal it could be matched to would leave the import, its coverage and every check made of
+    # it as if the source never held it.
+    for doc in sorted(book.documents.values(), key=lambda d: (d.date, d.key)):
+        if doc.status == "posted" and not doc.journal:
+            raise ScanError(t("migration.err_document_unposted", number=doc.number))
     _latest_rates(book)
     posted = [d.key for d in sorted(book.documents.values(), key=lambda d: (d.date, d.key)) if d.journal]
     owing = {k: book.documents[k].total - book.documents[k].withheld_total for k in posted}
