@@ -1110,3 +1110,25 @@ def test_express_zip_of_tables_from_two_folders_refused(tmp_path):
 
     for entries in ({"company-a/" + n: d for n, d in tables.items()}, {**tables, "notes/readme.txt": b"backup of March"}):
         assert _book(tmp_path, _zip(entries), "One.zip") == _book(tmp_path)
+
+
+def test_express_run_started_before_line_discounts_were_carried_as_percentages_does_not_resume(tmp_path, monkeypatch):
+    """IV6902's line discount is now carried as the percentage that gives back its amount, so the
+    pinned fixture's import differs from what an earlier importer wrote. A run that importer started
+    has cursors over a different step list: resuming it under this importer is refused, while a run
+    this importer started resumes."""
+    import json
+    from types import SimpleNamespace
+
+    from celerp.services.migrations import MIGRATION_CIF_VERSION, IncompatibleImporterVersion, _require_same_importer
+    from test_adapter_output_pins import CASES, PINS, output_hash
+    adapter = _adapter()
+    artifacts, decisions = CASES["express"](tmp_path, monkeypatch)
+    built = output_hash(adapter, artifacts, decisions)
+    earlier = [v for v, pinned in json.loads(PINS.read_text())["express"].items() if pinned != built]
+    assert earlier
+    for version in earlier:
+        with pytest.raises(IncompatibleImporterVersion):
+            _require_same_importer(SimpleNamespace(adapter_version=version, cif_version=MIGRATION_CIF_VERSION), adapter)
+    _require_same_importer(SimpleNamespace(adapter_version=adapter.adapter_version, cif_version=MIGRATION_CIF_VERSION),
+                           adapter)
