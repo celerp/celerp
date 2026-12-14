@@ -38937,5 +38937,19 @@
     "tests/test_migrations/test_restamp_runs_nothing_twice.py::test_a_revision_missing_any_of_its_changes_is_not_held[j3f5a7c9d1e4-drop_column-unmatched_payments-disputes]": 0.024623851757496595,
     "tests/test_migrations/test_restamp_runs_nothing_twice.py::test_a_revision_whose_changes_cannot_be_read_is_not_held[h1d3e5f7a9b2]": 0.028210775461047888,
     "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/j3f5a7c9d1e4_receipt_lifecycle.py]": 0.0035414919257164,
-    "tests/test_stripe_connector_sync.py::test_a_refused_payment_stripe_lists_again_is_offered_once_per_sync": 0.5855159098282456
+    "tests/test_stripe_connector_sync.py::test_a_refused_payment_stripe_lists_again_is_offered_once_per_sync": 0.5855159098282456,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[collection.attempt-not recorded]": 0.023279127664864063,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[collection.attempt-recorded]": 0.003037305548787117,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[collection.binding-not recorded]": 0.0027802404947578907,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[collection.binding-recorded]": 0.0027366983704268932,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.dispute-not recorded]": 0.0026945481076836586,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.dispute-recorded]": 0.0026934887282550335,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.fees-not recorded]": 0.002663650084286928,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.fees-recorded]": 0.0027289479039609432,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment-not recorded]": 0.0027350708842277527,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment-recorded]": 0.0027474183589220047,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment_release-not recorded]": 0.0026893094182014465,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment_release-recorded]": 0.0026983818970620632,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.refund-not recorded]": 0.0028892490081489086,
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.refund-recorded]": 0.0027250321581959724
 }
