@@ -698,3 +698,20 @@ def test_balance_evidence_that_leaves_out_a_carried_account_is_refused_with_that
     book.trial_balances.clear()
     expected = expectations_from(book, build_ledger(book, FULL)).expectations
     assert {e.expected for e in expected if e.measure == M.TRIAL_BALANCE} <= {None}
+
+
+def test_a_posted_credit_note_without_its_journal_is_refused_as_what_it_is(tmp_path, monkeypatch):
+    """build_ledger refuses a posted document no journal posts, for every kind of document the
+    shared reader carries. The refusal names the document, never calling a credit note an
+    invoice or a bill, so the user looks for the right record in the source."""
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    book = _read_book("xero", tmp_path, monkeypatch)
+    build_ledger(book, FULL)
+    note = next(d for d in book.documents.values() if d.doc_type == "credit_note" and d.journal)
+    book.journals = [j for j in book.journals if j.key != note.journal]
+    with pytest.raises(ScanError) as refused:
+        build_ledger(book, FULL)
+    message = str(refused.value)
+    assert message == t("migration.err_document_unposted", number=note.number)
+    assert not any(t(f"enum.doc_type.{kind}").lower() in message.lower().split(note.number)[0]
+                   for kind in ("invoice", "bill"))
