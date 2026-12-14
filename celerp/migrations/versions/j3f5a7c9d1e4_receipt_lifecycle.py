@@ -23,6 +23,7 @@ import json
 import sqlalchemy as sa
 from alembic import op
 
+from celerp.json_text import dump_json
 from celerp.migrations._locks import lock_tables
 
 revision = "j3f5a7c9d1e4"
@@ -46,7 +47,7 @@ def upgrade() -> None:
         bind.execute(sa.text(
             "INSERT INTO receipt_allocations (reference, disputes) VALUES (:r, CAST(:d AS JSON)) "
             "ON CONFLICT (reference) DO UPDATE SET disputes = EXCLUDED.disputes"),
-            {"r": receipt, "d": json.dumps(disputes)})
+            {"r": receipt, "d": dump_json(disputes)})
     op.drop_column("unmatched_payments", "disputes")
 
 

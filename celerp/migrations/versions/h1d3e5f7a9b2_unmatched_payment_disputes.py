@@ -33,7 +33,11 @@ def upgrade() -> None:
 
 
 def downgrade_refusal(bind) -> str | None:
-    """Any unmatched payment holding a dispute stops the downgrade before the schema changes, naming it."""
+    """Any unmatched payment holding a dispute stops the downgrade before the schema changes, naming it.
+    Asked from above a revision that moved the column's disputes off (j3f5a7c9d1e4), the column is not
+    there yet: that revision refuses while it keeps any and gives the column back empty, so none is held."""
+    if "disputes" not in {c["name"] for c in sa.inspect(bind).get_columns("unmatched_payments")}:
+        return None
     held = bind.execute(sa.text(
         "SELECT reference FROM unmatched_payments WHERE disputes IS NOT NULL ORDER BY reference")).scalars().all()
     if not held:
