@@ -129,6 +129,25 @@ async def _sent_by(real_engine, company_id) -> int:
                                 {"c": company_id})).scalar_one()
 
 
+async def test_restored_invoice_the_backup_left_unanswered_is_not_sent_again(real_engine, real_client, zz_modules,
+                                                                             data_dir):
+    """Disaster recovery of the same taxpayer: an invoice was sent and the authority accepted it,
+    but the backup was taken before the answer came. The restored copy, with the taxpayer's
+    credential and its series confirmed, does not send that sale to the authority again while
+    nothing says whether the authority holds it."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id = await _sending(real_client, auth)
+    backup = await download(real_client, auth["tok"])
+    await _run()
+    assert (await get(real_client, auth, doc_id))["status"] != "draft"
+
+    copy = await _copy(real_engine, real_client, auth, backup)
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True})
+    assert r.status_code == 200, r.text
+    await post(real_client, copy, f"/docs/{doc_id}/finalize")
+    assert await _sent_by(real_engine, copy["company_id"]) == 0
+
+
 async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
                                                                          data_dir):
     """An invoice the authority accepted, in a backup restored as a new company: the copy holds
