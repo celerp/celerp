@@ -83,6 +83,13 @@ def discount_amount(line: DocLine) -> Decimal:
     return round_money(line.quantity * line.unit_price * line.discount / 100, BASE) if line.discount else ZERO
 
 
+def _agree(number: str, figure: str, stated: Decimal, source: str, computed: Decimal) -> None:
+    """Two figures the backup states for one thing of document `number`: equal, or refused."""
+    if stated != computed:
+        raise ScanError(t("migration.err_express_document_figures", number=number, figure=figure,
+                          stated=_figure(stated), source=source, computed=_figure(computed)))
+
+
 def _sequence(card: dict) -> str:
     """A stock card line's place in its document: SEQNUM in number order, padded or not."""
     return card["SEQNUM"].strip().rjust(3)
@@ -201,6 +208,11 @@ class _Reader:
         # A document's journal (its voucher) and stock card lines name it by number alone, so a
         # number two receivable or payable records share cannot say whose they are.
         numbers = Counter(r["DOCNUM"] for table in ("ARTRN", "APTRN") for r in self.rows(table))
+        # The VAT register's figures for each document, over all its rows.
+        registered: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+        for r in self.rows("ISVAT"):
+            registered[r["DOCNUM"]][0] += r["AMT01"] or ZERO
+            registered[r["DOCNUM"]][1] += r["VAT01"] or ZERO
         for table, code, letter, parties in (("ARTRN", "CUSCOD", "S", "ARMAS"), ("APTRN", "SUPCOD", "P", "APMAS")):
             for r in self.rows(table):
                 found = mapping.DOC_TYPES.get((table, r["RECTYP"]))
@@ -214,12 +226,21 @@ class _Reader:
                 book.contact(contact).roles.add("customer" if letter == "S" else "supplier")
                 key, number = f"{letter}:{r['DOCNUM']}", r["DOCNUM"]
                 total, tax, due = r["NETAMT"] or ZERO, r["VATAMT"] or ZERO, r["REMAMT"] or ZERO
+                # Express states the subtotal, the VAT and the total on the document, the VAT again
+                # in the register and the lines on the stock cards: each must follow from the others.
+                subtotal = r["TOTAL"] or ZERO
+                _agree(number, f"{table}.NETAMT", total, f"{table}.TOTAL + {table}.VATAMT", subtotal + tax)
+                if number in registered:
+                    _agree(number, "ISVAT.AMT01", registered[number][0], f"{table}.TOTAL", subtotal)
+                    _agree(number, "ISVAT.VAT01", registered[number][1], f"{table}.VATAMT", tax)
                 j = journals.get(number)
                 if j is not None:
                     self.controls(j, doc_type, total, tax)
                     j.kind, j.invoice, j.contact, j.document = KINDS[doc_type], number, contact, key
                 account = self.line_account(j) if cards.get(number) else ""
                 lines = [self.line(number, c, account) for c in sorted(cards.get(number, []), key=_sequence)]
+                if lines:
+                    _agree(number, f"{table}.TOTAL", subtotal, "STCRD.TRNVAL", sum((ln.net for ln in lines), ZERO))
                 steps.spread_taxes(lines, {self._tax_code(): tax} if tax else {}, BASE)
                 book.documents[key] = Document(
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
@@ -283,8 +304,13 @@ class _Reader:
 
     def line(self, number: str, card: dict, account: str) -> DocLine:
         """Line `card` of document `number`, on `account`, its discount as a percentage."""
-        return DocLine(card["STKCOD"] or None, card["STKDES"], card["TRNQTY"] or ZERO, card["UNITPR"] or ZERO,
-                       discount_percent(number, card), card["TRNVAL"] or ZERO, [], account)
+        quantity, price, value = card["TRNQTY"] or ZERO, card["UNITPR"] or ZERO, card["TRNVAL"] or ZERO
+        discount = discount_percent(number, card)
+        computed = round_money(quantity * price - (card["DISCAMT"] or ZERO), BASE)
+        if computed != value:
+            raise ScanError(t("migration.err_express_line_value", number=number, line=card["SEQNUM"].strip(),
+                              stated=_figure(value), computed=_figure(computed)))
+        return DocLine(card["STKCOD"] or None, card["STKDES"], quantity, price, discount, value, [], account)
 
     def read_balances(self) -> None:
         """Each account's balance the day before the first period (the year's opening: last year's

@@ -20,6 +20,16 @@
         "name"
       ]
     },
+    "migration.err_express_document_figures": {
+      "en": "Celerp could not read this Express backup: for {number}, {figure} is {stated} but {source} comes to {computed}, so the backup states two different figures for the same thing. Nothing was imported. In Express, check that document, then make a new backup and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "computed",
+        "figure",
+        "number",
+        "source",
+        "stated"
+      ]
+    },
     "migration.err_express_journal_lines_orphan": {
       "en": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
       "params": [
@@ -33,6 +43,15 @@
         "gross",
         "line",
         "number"
+      ]
+    },
+    "migration.err_express_line_value": {
+      "en": "Celerp could not read this Express backup: line {line} of {number} states a value (STCRD.TRNVAL) of {stated}, but its quantity times its unit price, less its discount, comes to {computed}. Nothing was imported. In Express, check that line, then make a new backup and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "computed",
+        "line",
+        "number",
+        "stated"
       ]
     }
   },
