@@ -37,6 +37,7 @@ from celerp.importers.adapters.exports.book import (
 )
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.express import mapping
+from celerp.services.money import round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
@@ -51,6 +52,35 @@ Tables = dict[str, list[dict]]
 
 def tax_code_name(rate: Decimal) -> str:
     return f"VAT {rate.normalize():f}%"
+
+
+# A line discount carried as a percentage, to this many places: Express states it as an amount.
+DISCOUNT_PLACES = Decimal("0.0001")
+
+
+def _figure(value: Decimal) -> str:
+    """An amount as a refusal names it: grouped, without trailing zeros."""
+    return f"{value.normalize():,f}"
+
+
+def discount_percent(number: str, card: dict) -> Decimal | None:
+    """The percentage of quantity x unit price that a stock card line's discount amount
+    (DISCAMT) takes off, which Celerp's line carries: one that gives back the same amount to the
+    satang, or the line is refused. A line with no discount has none."""
+    amount = card["DISCAMT"] or ZERO
+    if not amount:
+        return None
+    gross = (card["TRNQTY"] or ZERO) * (card["UNITPR"] or ZERO)
+    percent = (amount * 100 / gross).quantize(DISCOUNT_PLACES) if gross else None
+    if percent is None or not 0 < percent <= 100 or round_money(gross * percent / 100, BASE) != amount:
+        raise ScanError(t("migration.err_express_line_discount", number=number, line=card["SEQNUM"].strip(),
+                          discount=_figure(amount), gross=_figure(gross)))
+    return percent.normalize()
+
+
+def discount_amount(line: DocLine) -> Decimal:
+    """The amount a line's percentage takes off its quantity x unit price, as Express states it."""
+    return round_money(line.quantity * line.unit_price * line.discount / 100, BASE) if line.discount else ZERO
 
 
 def _sequence(card: dict) -> str:
@@ -189,7 +219,7 @@ class _Reader:
                     self.controls(j, doc_type, total, tax)
                     j.kind, j.invoice, j.contact, j.document = KINDS[doc_type], number, contact, key
                 account = self.line_account(j) if cards.get(number) else ""
-                lines = [self.line(c, account) for c in sorted(cards.get(number, []), key=_sequence)]
+                lines = [self.line(number, c, account) for c in sorted(cards.get(number, []), key=_sequence)]
                 steps.spread_taxes(lines, {self._tax_code(): tax} if tax else {}, BASE)
                 book.documents[key] = Document(
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
@@ -251,11 +281,10 @@ class _Reader:
             self.book.skipped[mapping.LINE_ACCOUNT_UNSTATED] += 1
         return max(posted, key=lambda ln: abs(ln.amount)).account if posted else ""
 
-    def line(self, card: dict, account: str) -> DocLine:
-        """A stock card line, on `account`."""
-        discount = card["DISCAMT"] or None
+    def line(self, number: str, card: dict, account: str) -> DocLine:
+        """Line `card` of document `number`, on `account`, its discount as a percentage."""
         return DocLine(card["STKCOD"] or None, card["STKDES"], card["TRNQTY"] or ZERO, card["UNITPR"] or ZERO,
-                       discount, card["TRNVAL"] or ZERO, [], account)
+                       discount_percent(number, card), card["TRNVAL"] or ZERO, [], account)
 
     def read_balances(self) -> None:
         """Each account's balance the day before the first period (the year's opening: last year's
@@ -439,7 +468,7 @@ def write_tables(book: Book) -> Tables:
                                NETAMT=doc.total, REMAMT=doc.amount_due))
         charged = [ln for ln in doc.lines if ln.item is not None or ln.quantity or ln.net]
         out["STCRD"] += [_row("STCRD", STKCOD=ln.item or "", LOCCOD=home, DOCNUM=doc.number, SEQNUM=str(n),
-                              TRNQTY=ln.quantity, UNITPR=ln.unit_price, DISCAMT=ln.discount or ZERO, TRNVAL=ln.net,
+                              TRNQTY=ln.quantity, UNITPR=ln.unit_price, DISCAMT=discount_amount(ln), TRNVAL=ln.net,
                               STKDES=ln.description)
                          for n, ln in enumerate(charged, 1)]
     for table, (letter, field, kind) in mapping.SETTLEMENTS.items():

@@ -25,6 +25,15 @@
       "params": [
         "vouchers"
       ]
+    },
+    "migration.err_express_line_discount": {
+      "en": "Celerp could not read this Express backup: line {line} of {number} takes {discount} off {gross}, which Celerp cannot carry as a percentage that gives back the same amount. Nothing was imported. In Express, check the discount on that line, then make a new backup and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "discount",
+        "gross",
+        "line",
+        "number"
+      ]
     }
   },
   "modules": {

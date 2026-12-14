@@ -22,7 +22,7 @@ from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.express import build
 from fixtures.manager_io.support import artifact
 from migration_support import assert_rebuilds_from_ledger, maker, posting_choices_from, real_engine  # noqa: F401 - fixture
-from test_migration_e2e import _passing, migrate
+from test_migration_e2e import _maps, _passing, _projections, migrate
 from ui.i18n import refusal_text, t
 
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
@@ -424,7 +424,7 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
         ("PEN-BL", Decimal("400"), Decimal("5"), Decimal("2000"))]
     assert {(t.code, t.amount) for ln in first.lines for t in ln.taxes} == {
         ("VAT 7%", Decimal("560")), ("VAT 7%", Decimal("140"))}
-    assert [(ln.discount, ln.net) for ln in docs["S:IV6902"].lines] == [(Decimal("500"), Decimal("2000"))]
+    assert [(ln.discount, ln.net) for ln in docs["S:IV6902"].lines] == [(Decimal("20"), Decimal("2000"))]
 
     assert _nonzero(book.trial_balances[build.OPENED]) == OPENING
     assert {d: _nonzero(tb) for d, tb in book.trial_balances.items() if d != build.OPENED} == CLOSING
@@ -450,6 +450,11 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
     _passing(run)
     keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
     assert {"1120@2026-02-28", "4100@2026-02-28", "5100@2026-02-28"} <= keys
+    # IV6902's 500 off 2,500 lands as the 20% Celerp's line keeps, its total the 2,000 Express states.
+    maps = {m.source_external_id: m.target_entity_id for m in await _maps(real_engine, run)
+            if m.target_entity_type == "doc"}
+    [pens] = (await _projections(real_engine, run, "doc"))[maps["S:IV6902"]]["line_items"]
+    assert (pens["quantity"], pens["unit_price"], pens["discount_pct"], pens["line_total"]) == (500, 5, 20, 2000)
     await assert_rebuilds_from_ledger(real_engine, run.company_id)
 
 

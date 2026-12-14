@@ -86,6 +86,7 @@ class ExpressAdapter(BookSourceAdapter):
     damaged_refusal = express.DAMAGED
     currency_refusal = SOURCE_CURRENCY
     accepts_key = "migration.express_accepts"
+    adapter_version = "3"   # 3: a line's discount amount is carried as its percentage
     artifact_specs = (ArtifactSpec("backup", "Express backup or company folder zip", (".5", ".zip"),
                                    export_files.LIMITS.file_bytes),)
 
