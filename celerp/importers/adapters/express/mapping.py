@@ -67,6 +67,10 @@ DEPARTMENT, JOB = "Department", "Job"           # tracking category names
 OTHER_FILE = "Report form or index file"
 UNMATCHED_VAT = "VAT register entry matching no document"
 UNKNOWN_ITEM_STOCK = "Stock of an item not in the stock list"
+# The tables every Express company folder keeps, each the only word on its part of the books: one
+# that is absent says nothing, which is not the same as one that is present and empty. ISTAB only
+# names departments.
+REQUIRED = tuple(name for name in FIELDS if name != "ISTAB")
 OTHER_RECORD = "Receivable or payable record of another kind"
 UNMATCHED_SETTLEMENT = "Receipt or payment line matching no invoice or bill"
 # Express states no account per stock card line: when a document's journal books its sale or

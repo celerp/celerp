@@ -68,6 +68,12 @@
         "number",
         "table"
       ]
+    },
+    "migration.err_express_tables_missing": {
+      "en": "Celerp could not read this Express backup: it does not hold the tables {tables}, which every Express company keeps, so Celerp cannot tell what they would have said. Nothing was imported. In Express, make a new backup of the whole company and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "tables"
+      ]
     }
   },
   "modules": {

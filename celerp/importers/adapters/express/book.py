@@ -47,6 +47,7 @@ BASE = "THB"
 KINDS = {"invoice": "receivable invoice", "bill": "payable invoice"}
 RECORDS = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}   # document type -> (table, RECTYP)
 
+VAT_TYPES = {"ARTRN": "1", "APTRN": "2"}   # the VAT register's kind: output on sales, input on purchases
 Tables = dict[str, list[dict]]
 
 
@@ -360,6 +361,8 @@ class _Reader:
 
 def read_express(tables: Tables) -> Book:
     """The books the Express tables hold, by table name to its live records."""
+    if missing := [name for name in mapping.REQUIRED if name not in tables]:
+        raise ScanError(t("migration.err_express_tables_missing", tables=", ".join(sorted(missing))))
     reader = _Reader(tables)
     book = reader.book
     reader.read_lists()
@@ -513,6 +516,9 @@ def write_tables(book: Book) -> Tables:
                               TRNQTY=ln.quantity, UNITPR=ln.unit_price, DISCAMT=discount_amount(ln), TRNVAL=ln.net,
                               STKDES=ln.description)
                          for n, ln in enumerate(charged, 1)]
+    out["ISVAT"] = [_row("ISVAT", VATTYP=VAT_TYPES[RECORDS[doc.doc_type][0]], DOCDAT=doc.date, DOCNUM=doc.number,
+                         AMT01=doc.total - doc.tax_total, VAT01=doc.tax_total)
+                    for doc in book.documents.values() if doc.tax_total]
     for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
         out[table] = [_row(table, RCPNUM=j.number, DOCNUM=book.documents[key].number,
                            RECTYP=RECORDS[book.documents[key].doc_type][1], **{field: amount})
