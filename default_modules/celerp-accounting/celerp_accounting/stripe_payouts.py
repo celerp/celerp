@@ -145,7 +145,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
     from celerp.models.projections import Projection
     from celerp.services.je_keys import je_idempotency_key
-    from celerp.services.payments import refund_postings
+    from celerp.services.payments import records_receipt, refund_postings
     from celerp_accounting.routes import posted_transfer
 
     kind, source = move.get("type"), str(move.get("source") or "")
@@ -163,7 +163,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
             entries += [f"{PREFIX}{doc_id}:pay:{p['index']}"
                         for p in ((row.state or {}) if row else {}).get("payments", [])
-                        if p.get("reference") == reference and p.get("status") == "active"]
+                        if records_receipt(p, reference) and p.get("status") == "active"]
         return entries or None
     if not source:
         return None

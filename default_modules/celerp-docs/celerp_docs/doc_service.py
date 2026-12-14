@@ -1778,19 +1778,33 @@ def _stripe_payments_applied(invoice: dict) -> dict[str, int] | None:
     return applied
 
 
-def _stripe_share_moved(state: dict, invoice: dict, applied: dict[str, int] | None) -> bool:
-    """Whether the imported invoice *state* holds a share of a split Stripe payment that
-    Stripe no longer applies to *invoice* in that amount (*applied*, _stripe_payments_applied):
-    Stripe detached it, or attached it again for another amount. Stripe sends an event for
-    that invoice alone, so asking about it is how the relay delivers the change."""
+def _stripe_allocation_unheld(state: dict, invoice_id: str, applied: dict[str, int] | None,
+                              recorded: set[str]) -> bool:
+    """Whether the imported invoice *state* differs from Stripe's current allocation to
+    *invoice_id* (*applied*, _stripe_payments_applied; None while unknown), so the relay is
+    asked to deliver it. It differs when an entry Stripe placed on it (a share of a split
+    payment, or an adopted payment) is not applied in that amount, and, once *applied* is
+    known, when a payment Stripe applies is held by no live Stripe entry of that receipt at
+    the amount applied: a deleted entry, a manual payment's free-text reference or an
+    earlier amount never holds it (allocation_of). A part a person recorded (*recorded*,
+    recorded_homes keys) is theirs and never asked about."""
     from celerp.services.payments import allocation_of, to_stripe_amount
 
-    return any(
-        p.get("method") == STRIPE and p.get("status") == "active"
-        and allocation_of(p) == f"{p.get('reference')}:{invoice['id']}"
-        and (applied is None or to_stripe_amount(p["amount"], p.get(CURRENCY) or "USD")
-             != applied.get(p["reference"], 0))
-        for p in state.get("payments") or [])
+    def minor(p: dict) -> int:
+        return to_stripe_amount(p["amount"], p.get(CURRENCY) or "USD")
+
+    entries = [p for p in state.get("payments") or []
+               if p.get("method") == STRIPE and p.get("status") == "active"]
+    for p in entries:
+        key, receipt = allocation_of(p), p.get("reference")
+        placed = key == f"{receipt}:{invoice_id}" or (key == receipt and p.get("stripe_managed"))
+        if placed and key not in recorded and (applied is None or minor(p) != applied.get(receipt, 0)):
+            return True
+    return applied is not None and any(
+        not ({receipt, f"{receipt}:{invoice_id}"} & recorded)
+        and not any(p.get("reference") == receipt and allocation_of(p) in (receipt, f"{receipt}:{invoice_id}")
+                    and minor(p) == amount for p in entries)
+        for receipt, amount in applied.items())
 
 
 def _settled_in_celerp(state: dict) -> bool:
@@ -1823,10 +1837,10 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
 
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
-    imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
-    it (credit settled it, or it is open or uncollectible with nothing paid) and it holds no share of a split
-    payment Stripe has since moved (_stripe_share_moved), it is not a live imported invoice, every payment of it is already on
-    it or recorded on an invoice by a person, or (paid outside Stripe) the invoice needs nothing
+    imported Stripe invoice, or None when there is nothing to record: it is not a live imported
+    invoice, or it holds Stripe's allocation to it as it stands (_stripe_allocation_unheld) and
+    either Stripe has no payment on it (credit settled it, or it is open or uncollectible with
+    nothing paid), or Stripe applies a payment to it, or (paid outside Stripe) it needs nothing
     more in Celerp (_settled_in_celerp). An invoice that embeds only the first page of its
     payments is always asked about: the relay reads its whole list. The books are the
     invoice's own (payment_books); a refusal raises StripeListed."""
@@ -1835,7 +1849,7 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     from celerp.connectors.stripe import ISSUED_INVOICE_STATES
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
-    from celerp.services.payments import recorded_on
+    from celerp.services.payments import recorded_homes
     from celerp_docs.routes_payments import payment_books
 
     status = invoice.get("status")
@@ -1854,14 +1868,14 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             if not state.get("finalized") or state.get("status") == "void":
                 return None
             applied = _stripe_payments_applied(invoice)
-            if not _stripe_share_moved(state, invoice, applied):
+            receipts = set(applied or ()) | {p.get("reference") for p in state.get("payments") or []
+                                             if p.get("method") == STRIPE}
+            recorded = {key for r in receipts if r for key in await recorded_homes(session, r)}
+            if not _stripe_allocation_unheld(state, invoice["id"], applied, recorded):
                 if not pays:
                     return None
-                if applied is not None:
-                    on_doc = {p.get("reference") for p in state.get("payments") or []}
-                    waiting = [r for r in applied if r not in on_doc and await recorded_on(session, r) is None]
-                    if (applied and not waiting) or (not applied and _settled_in_celerp(state)):
-                        return None
+                if applied is not None and (applied or _settled_in_celerp(state)):
+                    return None
             return entity_id, await payment_books(session, cid, state)
 
 

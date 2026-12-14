@@ -63,7 +63,9 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
-from celerp.services.payments import DELETED, REFUND_EVENTS, STRIPE, allocation_of, holds_allocation, refundable
+from celerp.services.payments import (
+    DELETED, REFUND_EVENTS, STRIPE, allocation_of, holds_allocation, records_receipt, refundable,
+)
 from celerp.services.recognition import PREFIX
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
@@ -4552,9 +4554,7 @@ def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
     its provider's charge id, never the free text a manual payment carries. A deleted
     payment does not hold it: deleting a mistaken payment frees its charge to be recorded
     again."""
-    return bool(reference) and any(
-        p.get("method") == STRIPE and p.get("reference") == reference and p.get("status") != DELETED
-        for p in doc_state.get("payments", []))
+    return any(records_receipt(p, reference) and p.get("status") != DELETED for p in doc_state.get("payments", []))
 
 
 async def apply_doc_payment(session, company_id, entity_id: str, body: dict,

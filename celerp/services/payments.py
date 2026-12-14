@@ -476,6 +476,13 @@ async def stripe_refund_landing(session, company_id, refund_id: str, cycle: int)
             return landed
 
 
+def records_receipt(payment: dict, receipt: str | None) -> bool:
+    """Whether the payment entry *payment* records part of the provider receipt *receipt*
+    (its PaymentIntent or charge id): an online payment entry carrying that id. A payment's
+    identity is its provider's id, never the free text a manual payment's reference holds."""
+    return bool(receipt) and payment.get("method") == STRIPE and payment.get("reference") == receipt
+
+
 def allocation_of(payment: dict) -> str | None:
     """The part of its online payment a payment entry on a document records: a share of
     a split payment, or an unmatched payment a person recorded, under its key
@@ -533,7 +540,7 @@ async def _receipt_entries(session, home: uuid.UUID | None, receipt: str) -> lis
             ledger_field(PAYMENT_REFERENCE) == receipt).order_by(LedgerEntry.entity_id))).scalars():
         row = await session.get(Projection, (home, doc_id))
         entries += [(doc_id, p) for p in ((row.state or {}) if row is not None else {}).get("payments") or []
-                    if p.get("reference") == receipt]
+                    if records_receipt(p, receipt)]
     return entries
 
 
@@ -947,8 +954,7 @@ async def receive_fees(payload: dict) -> bool:
             Projection.entity_type == "doc",
         ).with_for_update())).scalar_one_or_none()
         state = (row.state or {}) if row is not None else {}
-        entries = [p for p in state.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == STRIPE]
+        entries = [p for p in state.get("payments", []) if records_receipt(p, reference)]
         payment = next((p for p in entries if p.get("status") != "deleted"), None)
         # No invoice named (adopted without one) reads like an invoice not holding it yet.
         named_unheld = (row is not None or not target_doc) and not entries
@@ -1190,7 +1196,7 @@ async def receive_dispute(payload: dict) -> bool:
                 Projection.company_id == cid, Projection.entity_id == target_doc,
                 Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
-                       if p.get("reference") == reference and p.get("method") == STRIPE]
+                       if records_receipt(p, reference)]
             payment = next((p for p in entries if p.get("status") == "active"), None)
             # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
             # a part of it is kept unmatched (whether or not the invoice it was delivered for is
@@ -2277,7 +2283,7 @@ async def _person_refund_pieces(session, company_id, kept: UnmatchedRefund, tran
     left, pieces = from_stripe_amount(kept.amount_minor, kept.currency), []
     for entity_id in [first] + sorted(set(holders) - {first}):
         held = [p for p in (holders[entity_id].state or {}).get("payments", [])
-                if p.get("reference") == kept.reference and p.get("method") == STRIPE and p.get("status") != DELETED]
+                if records_receipt(p, kept.reference) and p.get("status") != DELETED]
         for allocation in dict.fromkeys(allocation_of(p) for p in held):
             part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
             room = min(left, refundable(part, kept.currency)) if part is not None and left > 0 else 0

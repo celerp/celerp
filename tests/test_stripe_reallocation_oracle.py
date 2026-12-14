@@ -343,3 +343,47 @@ async def test_the_invoice_stripe_takes_the_payment_off_is_asked_about_until_the
     await _deliver(co, "B")
     assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 0)) is None
     assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_b", 30000)) is None
+
+
+@pytest.mark.parametrize("scenario,off", [("split", "none"), ("whole", "whole on the balance")])
+async def test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry(stripe_company, scenario, off):
+    """Stripe applies pi_split to in_a, takes it off and applies it again (A to unallocated
+    to A): the entry in_a kept of the first application is deleted, so it never satisfies the
+    current one; in_a is asked about until the payment is on it again, then no longer."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    co = stripe_company
+    await _two_open_invoices(co)
+    first = SCENARIOS[scenario][0]
+    await _deliver(co, first)
+    await _deliver(co, off)
+    assert await _held(co) == {"in_a": 0.0, "in_b": 0.0}
+    asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000))
+    assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked
+    await _deliver(co, first)
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
+
+
+async def test_a_payment_held_whole_at_an_earlier_amount_is_asked_about(stripe_company):
+    """pi_split paid in_a whole (60000); Stripe now applies 40000 of it to in_a: the entry
+    holding 600.00 is an earlier allocation, not the current one."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "whole")
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 40000)) is not None
+
+
+async def test_a_manual_payments_free_text_reference_never_holds_a_stripe_payment(stripe_company):
+    """A cash payment whose reference reads pi_split pays in_a; Stripe applies pi_split to
+    in_a: the free text is not the receipt, so in_a is asked about and the Stripe payment is
+    recorded beside it."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    co = stripe_company
+    await _two_open_invoices(co)
+    resp = await co.api.post("/docs/doc:stripe:invoice:in_a/payment", headers=co.headers, json={
+        "amount": 100.0, "method": "cash", "payment_date": "2026-01-05", "bank_account": "1111",
+        "reference": "pi_split"})
+    assert resp.status_code == 200, resp.text
+    asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000))
+    assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked

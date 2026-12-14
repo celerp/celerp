@@ -257,9 +257,9 @@ def _online_payment(state: dict, reference: str, allocation: str | None, *, live
     holding its *allocation* (``allocation_of``: the whole payment, or one share of a
     split payment) when named, else the first holding any part of it; active or, with
     *live* off, any not deleted. None when the document holds none."""
-    from celerp.services.payments import allocation_of
+    from celerp.services.payments import allocation_of, records_receipt
     return next((p for p in state.get("payments", [])
-                 if p.get("reference") == reference and allocation in (None, allocation_of(p))
+                 if records_receipt(p, reference) and allocation in (None, allocation_of(p))
                  and (p.get("status") == "active" if live else p.get("status") != DELETED)), None)
 
 
