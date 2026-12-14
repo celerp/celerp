@@ -307,7 +307,7 @@ async def upgrade_company(session, company_id) -> dict:
 
 # The projection rules (dev_release_guard.PROJECTION_SEMANTICS) of the first Celerp holding tax
 # codes and identity rows: a company backup recorded under older rules holds the earlier shape.
-TAX_CODES_RULES = 4
+TAX_CODES_RULES = 7
 
 
 async def upgrade_restored(session, company_id, rules: int) -> bool:
