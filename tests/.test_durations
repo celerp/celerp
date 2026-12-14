@@ -10172,6 +10172,7 @@
     "tests/test_inventory_search_grammar.py::test_weight_does_not_coerce_text_identifier_fields": 0.003,
     "tests/test_inventory_search_grammar.py::test_weight_scope_malformed_value": 0.003,
     "tests/test_inventory_search_identifiers.py::test_best_tier_wins_across_matching_groups": 0.004,
+    "tests/test_inventory_search_identifiers.py::test_fefo_ties_order_the_same_whatever_the_input_order": 0.002,
     "tests/test_inventory_search_identifiers.py::test_csv_export_matches_list_for_scan": 0.739,
     "tests/test_inventory_search_identifiers.py::test_exact_row_keeps_tint_and_names_reason_in_the_icon": 0.812,
     "tests/test_inventory_search_identifiers.py::test_exact_tier_from_every_matching_group_in_any_order": 0.003,
