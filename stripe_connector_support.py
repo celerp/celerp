@@ -419,9 +419,16 @@ async def stripe_company(real_engine, real_client, connector_modules_running, st
 
 async def turned_on(co, directions: dict | None = None) -> None:
     """Stripe sync is on for the company, importing from IMPORT_FROM, its first sync finished."""
+    from celerp import connectors
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.ownership import ensure_store_bound
+
     await connected(co.cid, "stripe", directions or {"invoices": "inbound", "subscriptions": "inbound",
                                                      "payouts": "inbound"}, first_sync="completed",
                     orders_from=IMPORT_FROM)
+    # A finished first sync bound the connection to the account it imported from.
+    await ensure_store_bound(co.cid, connectors.get("stripe"),
+                             ConnectorContext(company_id=co.cid, access_token="", store_handle=ACCOUNT))
 
 
 async def sync(co, entity: str = "orders"):
