@@ -318,7 +318,8 @@ class StripeRelay:
         start = sub["items"]["data"][0]["current_period_start"]
         cust = sub["customer"] if isinstance(sub.get("customer"), dict) else {"id": sub.get("customer")}
         modifiers = {f: sub.get(f) for f in ("discounts", "discount", "default_tax_rates", "automatic_tax",
-                                             "trial_end", "pending_update", "schedule")}
+                                             "trial_end", "pending_update", "schedule", "pause_collection",
+                                             "billing_thresholds", "pending_invoice_item_interval")}
         return httpx.Response(200, json={"current_period_start": start, "current_period_end": end,
                                          "status": sub["status"], **modifiers,
                                          "customer": {"id": cust.get("id"), "discount": cust.get("discount")},
