@@ -388,7 +388,8 @@ def check(invoice: Invoice) -> None:
     """The V7 rules of a received invoice's terms, each failure raising Unreadable naming the
     term: field lengths and formats, the type code, the currency, every line's amount, and the
     document totals (BG-22) and tax breakdown (BG-23) against the lines, within one minor unit
-    per line. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
+    per line, and the amount due (BT-115) exactly BT-112 - BT-113 + BT-114, as all three are the
+    file's own and nothing is recomputed from them. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
     each line, allowance and charge of the group, as a sender may round the tax of each on its
     own, and always under one whole currency unit from that rate rounded to two decimals (the
     slack BR-CO-17 is validated with)."""
@@ -453,7 +454,7 @@ def check(invoice: Invoice) -> None:
     _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), tolerance,
            _what("breakdown"))
     _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, _what("formula", formula="BT-109 + BT-110"))
-    _close("BT-115", invoice.payable, invoice.total - invoice.prepaid + invoice.rounding, tolerance,
+    _close("BT-115", invoice.payable, invoice.total - invoice.prepaid + invoice.rounding, ZERO,
            _what("formula", formula="BT-112 - BT-113 + BT-114"))
 
 
