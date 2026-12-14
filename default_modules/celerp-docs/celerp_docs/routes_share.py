@@ -53,10 +53,11 @@ from celerp.output.doc_print import (
 )
 from celerp.output.share_render import _not_found_page
 from celerp.output.document_context import letterhead_fields, prepare_document_output
-from celerp.tax_regimes import line_tax_unset, tax_text, unreadable_tax
+from celerp.tax_regimes import doc_tax_lists, line_tax_unset, tax_text, unreadable_tax
 from celerp_docs import received
 from celerp_docs.doc_constants import SHAREABLE_DOC_TYPES, is_shareable, share_doc_type
-from celerp_docs.doc_money import STATED_TAXES_FIELD, UnratedTaxError, computable_tax, document_money, stated_tax_groups
+from celerp_docs.doc_money import (STATED_TAXES_FIELD, UnratedTaxError, code_claims, computable_tax, document_money,
+                                   stated_tax_groups)
 from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp.services.currencies import CURRENCY_CODES
 from ui.i18n import t
@@ -268,13 +269,26 @@ def _public_bundle_doc(doc: dict) -> dict:
     return out
 
 
+def _refuse_code_claims(doc: dict) -> None:
+    """Refuse (documents.err_tax_needs_code) a bundle tax, on a line, the shipping or the document,
+    that sets a field only a company tax code decides (code_claims), whether or not it names a
+    code id: a sender's code id is never one of this company's, so a shared tax is its name and
+    rate, and a claim the allowlist would drop is refused rather than ignored."""
+    for value in doc_tax_lists(doc):
+        for tax in value if isinstance(value, list) else [value]:
+            if isinstance(tax, dict) and code_claims(tax):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "documents.err_tax_needs_code", name=tax_text(tax)))
+
+
 def _sanitize_bundle_doc(doc: dict, *, stated_nets: bool = False) -> dict:
     """Rebuild a doc from an allowlist and recompute every monetary value locally.
 
     Nothing from the sender's bundle is trusted for money or status: line totals
     are derived here from quantity × price, and the discount, taxes and totals
     from the same calculation every document uses, so a tampered bundle can
-    never misstate the figures the recipient sees. ``stated_nets`` takes each
+    never misstate the figures the recipient sees; a tax claiming what only a
+    company tax code decides is refused (_refuse_code_claims). ``stated_nets`` takes each
     line's amount as the line states it instead (an e-invoice's BT-131, which
     en16931.check has already bound), so the one calculation runs on them.
     """
@@ -284,6 +298,7 @@ def _sanitize_bundle_doc(doc: dict, *, stated_nets: bool = False) -> dict:
     if doc_type not in SHAREABLE_DOC_TYPES:
         raise HTTPException(status_code=422, detail=t("documents.err_share_type_unsupported"))
 
+    _refuse_code_claims(doc)
     public = _public_bundle_doc(doc)
     currency = public.get("currency")
     if currency not in CURRENCY_CODES:
@@ -865,23 +880,25 @@ async def import_bundle_upload(
 
 
 def _purchase_codes(document: dict, company_settings: dict) -> None:
-    """Give each received line tax the company's purchase tax code that charges the same tax
-    on the issue date: the same rate under the VAT category the file states (matching_tax,
-    en16931.categories_of), so the bill books under that code. A tax no purchase code charges
-    that way keeps its plain rate and no code, for the user to pick one: VAT the supplier
-    charged is never booked under a reverse charge code at the same rate. Only a code whose rate
-    applies to the whole amount on that date matches: a received line's rate already applies to
-    all of it (a share is its own line)."""
+    """Give each received tax, on a line, the shipping or the document (doc_tax_lists), the
+    company's one purchase tax code that charges the same tax on the issue date: the same rate,
+    a 0% rate too, under the VAT category the file states, on the same share of the amount
+    (matching_tax, en16931.categories_of), so the bill books under that code. A tax no purchase
+    code charges that way, or several do, keeps the supplier's category as its code and no code
+    id, for the user to pick one: VAT the supplier charged is never booked under a reverse charge
+    code at the same rate, nor a tax on part of the shipping under a code on all of it."""
     from celerp.exchange.en16931 import categories_of
+    from celerp.localization.taxcodes import tax_share
     from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for
 
     day = tax_day(document, company_settings.get("timezone"))
     codes = taxes_for(side_taxes(company_settings, "bill"), "bill")
-    for line in document.get("line_items") or []:
-        taxes = line.get("taxes") or []
-        for i, tax in enumerate(taxes):
+    for taxes in doc_tax_lists(document):
+        for i, tax in enumerate(taxes if isinstance(taxes, list) else []):
+            if not isinstance(tax, dict):
+                continue
             match = matching_tax(codes, "", float(tax.get("rate") or 0), day,
-                                 categories_of(str(tax.get("code") or "")))
+                                 categories_of(str(tax.get("code") or "")), tax_share(tax.get("base_fraction")))
             if match is not None:
                 taxes[i] = line_tax(match, day, "purchase")
 
@@ -934,7 +951,7 @@ async def import_einvoice(
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
     seller = invoice.seller
-    bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,
+    bundle = {"source": {"installation": received.EINVOICE_INSTALLATION, "company": seller.tax_id or seller.name,
                          "document": invoice.number}}
     async with storing(session, company_id) as store:
         # Stored as plain text: the bytes are kept exactly, and never served as markup.
@@ -959,9 +976,13 @@ async def _import_bundle(
     session: AsyncSession,
     link: str | None,
 ) -> Response:
-    """File a .celerp bundle in Received. Returns a redirect to the Received entry."""
+    """File a .celerp bundle in Received. Returns a redirect to the Received entry. A bundle
+    whose source names the e-invoice installation is refused: it would land on, and revise, a
+    received e-invoice with a document no e-invoice check has passed."""
     if not isinstance(bundle, dict):
         raise HTTPException(status_code=422, detail=t("documents.err_share_damaged"))
+    if received.source_identity(bundle, link, "").installation == received.EINVOICE_INSTALLATION:
+        raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_share_einvoice_source"))
     doc = bundle.get("doc") or {}
     if not isinstance(doc, dict) or not doc:
         raise HTTPException(status_code=422, detail=t("documents.err_share_empty"))

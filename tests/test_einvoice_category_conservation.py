@@ -74,6 +74,9 @@ CASES = {
         _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "Z", 0))), "kept"),
     "shipping partly taxed, the rest exempt": (
         _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "E", 0))), ("mismatch", {"E", "Z"})),
+    "a small allowance of one category over many lines": (
+        _invoice(tuple(("10.00", c, 0) for c in "EZ" for _ in range(10)), allowances=(("0.05", "E", 0),)),
+        ("mismatch", {"E", "Z"})),
     "unknown category": (_invoice((("100.00", "XX", 0),)), ("category", {"XX"})),
     "category with no local equivalent": (_invoice((("100.00", "G", 0),)), ("category", {"G"})),
 }
@@ -137,28 +140,6 @@ def _uncoded_claim_nothing(document: dict) -> None:
                 assert not any(tax.get(field) for field in CODE_ONLY_FIELDS), tax
 
 
-@pytest.mark.parametrize("fmt", ["ubl", "cii"])
-@pytest.mark.parametrize("case", list(CASES))
-def test_every_vat_group_of_a_received_file_is_booked_as_stated_or_refused(fmt, case):
-    """The document a received file books as (einvoice_document, with no company code to match)
-    holds every (category, rate) group of the file at its taxable amount and tax, each tax the
-    supplier's category as its code and nothing a code decides; a group it cannot carry refuses
-    the file naming the group's category."""
-    from celerp.exchange import read
-    from celerp.exchange.en16931 import Unreadable
-    from celerp_docs.routes_share import einvoice_document
-
-    invoice, expected = CASES[case]
-    if expected == "kept":
-        document = einvoice_document(read(_written(fmt, invoice)), {"timezone": "UTC"})
-        assert _booked_groups(document) == _source_groups(invoice)
-        _uncoded_claim_nothing(document)
-    else:
-        with pytest.raises(Unreadable) as refused:
-            einvoice_document(read(_written(fmt, invoice)), {"timezone": "UTC"})
-        _assert_refused(refused.value.refusal, *expected)
-
-
 _MIXED = _invoice((S21, ("100.00", "E", 0), ("50.00", "Z", 0)), charges=(("10.00", "E", 0),))
 
 
@@ -181,6 +162,36 @@ async def _book(client, auth, rid: str) -> dict:
 
 async def _received(client, auth) -> list[dict]:
     return ok(await client.get("/docs/received", headers=auth["headers"]))["items"]
+
+
+async def _stored(client, auth, rid: str) -> dict:
+    return ok(await client.get(f"/docs/received/{rid}", headers=auth["headers"]))
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("case", list(CASES))
+async def test_every_vat_group_of_a_received_file_is_booked_as_stated_or_refused(client, session, fmt, case):
+    """Imported through the app with no company code to match, a file's every (category, rate)
+    group is held at its taxable amount and tax by the received document as stored and by the bill
+    booking it makes, each tax the supplier's category as its code and nothing a code decides; a
+    group the document cannot carry refuses the file naming the group's category, and nothing is
+    filed."""
+    from test_l10n_exchange import _refused_with_keyed_reason
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    invoice, expected = CASES[case]
+    if expected == "kept":
+        rid = await _imported(client, auth, _written(fmt, invoice))
+        stored = (await _stored(client, auth, rid))["document"]
+        bill = await _book(client, auth, rid)
+        for document in (stored, bill):
+            assert _booked_groups(document) == _source_groups(invoice)
+            _uncoded_claim_nothing(document)
+    else:
+        r = await _import(client, auth, _written(fmt, invoice))
+        assert _refused_with_keyed_reason(r) == f"exchange.unreadable.{expected[0]}"
+        _assert_refused(r.json()["detail"]["params"]["reason"], *expected)
+        assert await _received(client, auth) == []
 
 
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])
@@ -263,28 +274,96 @@ async def test_a_revision_of_a_received_file_keeps_its_categories_or_is_refused(
     assert _booked_groups(bill) == _source_groups(zero)
 
 
-async def test_a_shared_document_claiming_what_only_a_code_decides_is_refused(client, session):
-    """A shared document whose tax has no company code but states a category (or any other field
-    only a code decides) is refused, as the document API refuses it, and nothing is filed: a sender
-    never decides how the recipient's books classify a tax."""
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+async def test_a_received_tax_on_a_share_never_takes_a_code_on_the_whole_amount(client, session, fmt):
+    """Shipping taxed on 60% at 7%, the rest zero-rated, keeps its share against a company whose
+    only 7% purchase code charges the whole amount: the shipping tax keeps no code (the user picks
+    one) and the bill holds the file's groups; the line at 7% takes the code."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    saved = await codes(client, auth, [code("IVA 7", 7, "purchase")], "purchase")
+    invoice = _invoice((("100.00", "S", 7),), charges=(("6.00", "S", 7), ("4.00", "Z", 0)))
+    bill = await _book(client, auth, await _imported(client, auth, _written(fmt, invoice)))
+    assert [t.get("code_id") for li in bill["line_items"] for t in li["taxes"]] == [saved["IVA 7"]["id"]]
+    assert [(t.get("code_id"), t["code"]) for t in bill["shipping_taxes"]] == [(None, "S")]
+    assert _booked_groups(bill) == _source_groups(invoice)
+    assert D(str(bill["total"])) == invoice.payable
+
+
+async def _original(client, session, auth, rid: str) -> dict | None:
+    """The file a received record keeps as its original (its stored state)."""
+    import uuid
+
+    from celerp.models.projections import Projection
+
+    company_id = uuid.UUID(ok(await client.get("/companies/me", headers=auth["headers"]))["id"])
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": rid}, populate_existing=True)
+    return (row.state or {}).get("original")
+
+
+async def test_a_shared_document_cannot_revise_a_received_e_invoice(client, session):
+    """A shared document whose source names a received e-invoice (the e-invoice installation, the
+    seller and the invoice number) is refused before anything is kept: an e-invoice record is
+    revised only by a file the e-invoice checks pass, so its document and original stay as filed."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    rid = await _imported(client, auth, _written("ubl", _MIXED))
+    before, original = await _stored(client, auth, rid), await _original(client, session, auth, rid)
+    bundle = {"version": 1,
+              "source": {"installation": "en16931", "company": "ESB12345678", "document": _MIXED.number},
+              "doc": {"doc_type": "invoice", "ref_id": _MIXED.number, "company_name": "Proveedor Fixture SL",
+                      "currency": "EUR", "issue_date": "2026-10-05",
+                      "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1.0}]}}
+    r = await client.post("/docs/import-bundle", json=bundle, headers=auth["headers"], follow_redirects=False)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_share_einvoice_source", r.text
+    after = await _stored(client, auth, rid)
+    assert (after["document"], after["revisions"], after["revision_count"]) == (
+        before["document"], before["revisions"], before["revision_count"])
+    assert await _original(client, session, auth, rid) == original
+    assert original
+
+
+# A value for each field only a company tax code sets: a claim a sender or writer may not make.
+_CLAIMS = {"category": "exempt", "component": "state", "report_tags": ["es_303_28"], "version_from": "2026-01-01",
+           "withholding_point": "payment", "cash_basis": True, "account": "4720"}
+
+
+def _claims():
     from celerp_docs.doc_money import CODE_ONLY_FIELDS
 
+    assert set(_CLAIMS) == set(CODE_ONLY_FIELDS), "every field only a code sets has a claim to refuse"
+    return list(CODE_ONLY_FIELDS)
+
+
+def _bundle_with(holder: str, tax: dict, ref: str) -> dict:
+    line = {"description": "Widget", "quantity": 1, "unit_price": 100.0}
+    doc = {"doc_type": "invoice", "ref_id": ref, "company_name": "Sender Ltd", "currency": "EUR",
+           "issue_date": "2026-10-05", "line_items": [line]}
+    if holder == "line":
+        line["taxes"] = [tax]
+    else:
+        doc.update({"shipping": 10.0} if holder == "shipping_taxes" else {}, **{holder: [tax]})
+    return {"version": 1, "source": {"installation": "inst-x", "document": ref, "revision": 1}, "doc": doc}
+
+
+@pytest.mark.parametrize("field", _claims())
+async def test_a_shared_document_claiming_what_only_a_code_decides_is_refused(client, session, field):
+    """A shared document whose tax, on a line, the shipping or the document, sets a field only a
+    company code decides is refused, whether or not it names a code id (a sender's code id is
+    never one of this company's), as the document API refuses a tax with no code setting it, and
+    nothing is filed: a sender never decides how the recipient's books classify a tax."""
     auth = await zz_company(client, session, "zzES", "EUR")
-    claims = {"category": "exempt", "report_tags": ["es_303_28"], "cash_basis": True, "account": "4720"}
-    assert set(claims) <= set(CODE_ONLY_FIELDS)
-    for field, value in claims.items():
-        taxes = [{"code": "E", "rate": 0, field: value}]
-        bundle = {"version": 1, "source": {"installation": "inst-x", "document": f"doc:{field}", "revision": 1},
-                  "doc": {"doc_type": "invoice", "ref_id": f"S-{field}", "company_name": "Sender Ltd",
-                          "currency": "EUR", "issue_date": "2026-10-05",
-                          "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 100.0,
-                                          "taxes": taxes}]}}
-        r = await client.post("/docs/import-bundle", json=bundle, headers=auth["headers"], follow_redirects=False)
-        assert r.status_code == 422, (field, r.text)
-        assert r.json()["detail"]["message_key"] == "documents.err_tax_needs_code", (field, r.text)
-        api = await client.post("/docs", headers=auth["headers"], json={
-            "doc_type": "invoice", "issue_date": "2026-10-05",
-            "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 100.0, "taxes": taxes}]})
-        assert api.status_code == 422, (field, api.text)
-        assert api.json()["detail"]["message_key"] == "documents.err_tax_needs_code", (field, api.text)
+    claim = {field: _CLAIMS[field]}
+    for holder in ("line", "shipping_taxes", "doc_taxes"):
+        for code_id in ({}, {"code_id": "sender-code"}):
+            tax = {"code": "E", "rate": 0, **code_id, **claim}
+            r = await client.post("/docs/import-bundle", json=_bundle_with(holder, tax, f"S-{holder}"),
+                                  headers=auth["headers"], follow_redirects=False)
+            assert r.status_code == 422, (holder, code_id, r.text)
+            assert r.json()["detail"]["message_key"] == "documents.err_tax_needs_code", (holder, code_id, r.text)
+    api = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "invoice", "issue_date": "2026-10-05",
+        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 100.0,
+                        "taxes": [{"code": "E", "rate": 0, **claim}]}]})
+    assert api.status_code == 422, api.text
+    assert api.json()["detail"]["message_key"] == "documents.err_tax_needs_code", api.text
     assert await _received(client, auth) == []

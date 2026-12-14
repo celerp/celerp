@@ -131,6 +131,12 @@ CODE_ONLY_FIELDS = ("category", "component", "report_tags", "version_from", "wit
                     "account")
 
 
+def code_claims(tax: dict) -> dict:
+    """The fields only a code decides (CODE_ONLY_FIELDS) a tax sets: a field left empty (no report
+    tags, no cash basis) sets nothing."""
+    return {field: tax[field] for field in CODE_ONLY_FIELDS if tax.get(field)}
+
+
 def _side_codes(settings: dict, doc_type: str | None) -> dict[str, dict]:
     """The company tax codes a document of this type can carry (taxes_for), by id."""
     from celerp.tax_regimes import side_taxes, taxes_for
@@ -179,7 +185,7 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     stored = {line["line_id"]: line for line in stored_lines or [] if isinstance(line, dict) and line.get("line_id")}
 
     def _uncoded_as_stored(entry: dict, line: dict) -> bool:
-        claimed = {field: entry[field] for field in CODE_ONLY_FIELDS if entry.get(field)}
+        claimed = code_claims(entry)
         return not claimed or any(
             not tax.get("code_id") and tax.get("code") == entry.get("code")
             and all(tax.get(field) == value for field, value in claimed.items())

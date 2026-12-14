@@ -909,16 +909,17 @@ async def test_a_taxed_share_exports_the_base_its_rate_turns_into_the_stored_tax
         assert _tax_by_rate(booked) == _tax_by_rate(issued), shipping
 
 
-@pytest.mark.parametrize("file", [
+@pytest.mark.parametrize("file, term", [
     # Two charges at their own rates: one shipping amount cannot carry both.
-    ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), charges=(("0.20", 21), ("0.10", 10))),
+    (ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), charges=(("0.20", 21), ("0.10", 10))), "BG-21"),
     # An allowance on the 21% group only: the discount a document spreads over every line cannot carry it.
-    ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), allowance="0.30"),
+    (ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), allowance="0.30"), "BG-20"),
 ], ids=["charges-at-two-rates", "allowance-on-one-rate"])
-async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_rate(client, session, file):
-    """Each VAT group of the file must come back at its own rate: a file whose totals agree within
-    rounding but whose groups the document would book at another rate is refused naming the
-    group's rate, and nothing is filed."""
+async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group(client, session, file, term):
+    """Each VAT group of the file must come back in its own category and rate: a file whose totals
+    agree within rounding but whose charges or allowances the document would book in other groups
+    is refused, at any amount, naming the charges or allowances (BG-21, BG-20) and a group they
+    would move to, and nothing is filed."""
     from celerp.exchange import ubl as ubl_io
     from celerp.exchange.en16931 import check
 
@@ -926,7 +927,8 @@ async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the
     auth = await company(session)
     r = await _import(client, auth, file)
     assert _refused_with_keyed_reason(r) == "exchange.unreadable.mismatch"
-    assert r.json()["detail"]["params"]["reason"]["params"]["term"] == "BT-116"
+    reason = r.json()["detail"]["params"]["reason"]["params"]
+    assert (reason["term"], reason["what"]["message_key"]) == (term, "exchange.unreadable.what.spread"), reason
     assert await _received(client, auth) == []
 
 
@@ -941,7 +943,8 @@ def _zero_codes() -> list[str]:
 async def test_a_charge_at_0_percent_books_in_its_own_group_with_its_category(client, session, vat):
     """A supplier's file with a 21% line and a document charge at 0% (zero-rated, exempt, out of
     scope, reverse charge or import postage) is valid: it imports and books as stated, the charge
-    as shipping in its own 0% group that keeps its category, never in the line's group."""
+    as shipping in its own 0% group that keeps the file's category as its code (claiming no
+    category of its own, which only a company code sets), never in the line's group."""
     from celerp.exchange import ubl as ubl_io
     from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, Party, TaxSubtotal, check, to_document
 
@@ -953,11 +956,11 @@ async def test_a_charge_at_0_percent_books_in_its_own_group_with_its_category(cl
                       allowance_total=d(0), charge_total=d("10.00"), allowances=(AllowanceCharge(True, d("10.00"), vat, d(0)),))
     check(invoice)
     [read] = to_document(ubl_io.read(ubl_io.write(invoice)))["shipping_taxes"]
-    assert (read["rate"], read["category"]) == (0, _CATEGORY_NAMES[vat])
+    assert (read["rate"], read["code"], read.get("category")) == (0, vat, None)
     auth = await company(session)
     booked = await _book(client, auth, await _imported(client, auth, ubl_io.write(invoice)))
     assert (booked["tax"], booked["total"]) == (21.0, 131.0)
-    assert [tx["rate"] for tx in booked["shipping_taxes"]] == [0]
+    assert [(tx["rate"], tx["code"], tx.get("code_id")) for tx in booked["shipping_taxes"]] == [(0, vat, None)]
 
 
 _CATEGORY_NAMES = {"Z": "zero", "E": "exempt", "O": "out_of_scope", "AE": "reverse_charge", "K": "self_assessed_import"}

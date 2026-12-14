@@ -25,8 +25,8 @@ _PRICE_PLACES = 6
 # A tax snapshot's category as its VAT category code (UNCL 5305, BT-151).
 _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", "out_of_scope": "O",
                    "reverse_charge": "AE", "self_assessed_import": "K"}
-# A VAT category code as the tax snapshot's category a received document keeps (S as standard).
-_CATEGORY_NAMES = {code: name for name, code in reversed(_CATEGORY_CODES.items())}
+# The VAT category codes a document can book: a received file stating any other is refused.
+_BOOKABLE = frozenset(_CATEGORY_CODES.values())
 
 
 def categories_of(code: str) -> frozenset[str]:
@@ -140,8 +140,17 @@ class Invoice:
     customization: str = CUSTOMIZATION  # BT-24
 
 
-def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
-         line: int | None = None) -> tuple[str, Decimal, Decimal, Decimal]:
+def _category(tax: dict, received: bool = False) -> str:
+    """The VAT category code a tax snapshot books under: its company code's category (standard
+    when it states none). On a ``received`` document a tax no company code charges states the
+    category of the supplier's file as its ``code`` (to_document), and that is the one it holds."""
+    if received and not tax.get("code_id") and not tax.get("category"):
+        return str(tax.get("code") or "")
+    return _CATEGORY_CODES.get(tax.get("category") or "standard", "S")
+
+
+def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z", line: int | None = None,
+         received: bool = False) -> tuple[str, Decimal, Decimal, Decimal]:
     """A line's VAT group from its tax snapshots: category, rate, charged amount and the share of
     its amount the rate applies to (tax_share). Every charged tax counts, withholding aside: their
     rates and amounts add up into one group, as EN 16931 gives a line one VAT category and rate. A
@@ -151,14 +160,14 @@ def _vat(taxes, taxable: Decimal, money, untaxed: str = "Z",
     rate only when their summed rate of ``taxable`` (its share, rounded by ``money``) is exactly
     their summed amount, as the file would otherwise state a rate no tax charged (taxes rounded
     one by one, or one compounding on another): _Unstated naming the ``line`` (the shipping when
-    None)."""
+    None). Each tax's category is _category (``received`` as there)."""
     from celerp.localization.taxcodes import tax_share
     from celerp.tax_regimes import charged, tax_entries
 
     taxes = [tx for tx in tax_entries(taxes) if tx.get("category") not in ("withholding", "perception")]
     if not taxes:
         return untaxed, ZERO, ZERO, Decimal(1)
-    code = lambda tx: _CATEGORY_CODES.get(tx.get("category") or "standard", "S")  # noqa: E731
+    code = lambda tx: _category(tx, received)  # noqa: E731
     billed = [tx for tx in taxes if charged(tx)]
     if not billed:
         return code(taxes[0]), ZERO, ZERO, Decimal(1)
@@ -230,7 +239,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     return invoice
 
 
-def from_document(doc: dict) -> Invoice:
+def from_document(doc: dict, *, received: bool = False) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
     shipping as document allowances and charge, the tax per category and rate, and the stored
@@ -243,7 +252,8 @@ def from_document(doc: dict) -> Invoice:
     the base whose rate gives the stored tax (_fitted). A self-assessed tax held on the document
     itself (doc_taxes) states the category of every line and of the shipping as one on their own
     taxes does; a tax the document charges there belongs to no line, so the breakdown does not add
-    up to the document's tax and ``exported`` refuses the file."""
+    up to the document's tax and ``exported`` refuses the file. ``received`` reads a received
+    document's groups back as the supplier's file states them (_category), for check_recomputed."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import document_line_amount, round_money
@@ -271,7 +281,8 @@ def from_document(doc: dict) -> Invoice:
             # charge on it, and its taxable share is the discounted gross less what they did charge.
             net = net_of_included(amount, included, currency)
             taxable = money_net(taxable, money_total(to_decimal(tx.get("amount") or 0) for tx in included if charged(tx)))
-        category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], taxable, money, line=n)
+        category, rate, tax, fraction = _vat([*tax_entries(li.get("taxes")), *self_assessed], taxable, money, line=n,
+                                             received=received)
         parts = [(category, rate, tax, net, taxable)]
         if fraction != 1:
             taxed_net, taxed = _taxed_part(net, fraction, currency), _taxed_part(taxable, fraction, currency)
@@ -295,7 +306,7 @@ def from_document(doc: dict) -> Invoice:
         # scope, as an invoice with an O group has no other (BR-O-11).
         out_of_scope = bool(groups) and all(c == "O" for c, _ in groups)
         category, rate, tax, fraction = _vat([*tax_entries(doc.get("shipping_taxes")), *self_assessed], shipping,
-                                            money, "O" if out_of_scope else "Z")
+                                            money, "O" if out_of_scope else "Z", received=received)
         key = (category, rate)
         # As on a line, only a tax on a share of the shipping is fitted to its stored amount: a tax
         # on the whole shipping keeps it whole at its rate (a received group tax it takes part of).
@@ -367,7 +378,7 @@ def number(value: Decimal) -> str:
 
 # Received files: the V7 term rules, then the document the file books as.
 
-_MAX_NUMBER, _MAX_PARTY, _MAX_SELLER_ID, _MAX_LINE_NAME = 64, 500, 100, 2000
+_MAX_NUMBER, _MAX_PARTY, _MAX_SELLER_ID, _MAX_LINE_NAME, _MAX_CATEGORY = 64, 500, 100, 2000, 16
 _HUNDRED = Decimal(100)
 _CENT = Decimal("0.01")  # BR-CO-17 is validated on the rate rounded to two decimals, whatever the currency
 
@@ -396,7 +407,9 @@ def check(invoice: Invoice) -> None:
     file's own and nothing is recomputed from them. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
     each line, allowance and charge of the group, as a sender may round the tax of each on its
     own, and always under one whole currency unit from that rate rounded to two decimals (the
-    slack BR-CO-17 is validated with)."""
+    slack BR-CO-17 is validated with). A VAT category (BT-151, BT-95, BT-102, BT-118) other than
+    the ones a document books (_CATEGORY_CODES) is refused naming it: nothing is booked under
+    another category in its place."""
     from celerp.services.currencies import CURRENCY_CODES
     from celerp.services.money import currency_dp
 
@@ -415,6 +428,12 @@ def check(invoice: Invoice) -> None:
     seller_id = invoice.seller.tax_id
     if seller_id is not None and (len(seller_id) > _MAX_SELLER_ID or any(ord(c) < 32 for c in seller_id)):
         raise Unreadable("seller_id", max=_MAX_SELLER_ID)
+    stated = [("BT-151", line.category) for line in invoice.lines]
+    stated += [("BT-102" if a.charge else "BT-95", a.category) for a in invoice.allowances]
+    stated += [("BT-118", sub.category) for sub in invoice.tax_subtotals]
+    for term, category in stated:
+        if category not in _BOOKABLE:
+            raise Unreadable("category", term=term, category=category[:_MAX_CATEGORY])
 
     unit = Decimal(1).scaleb(-currency_dp(invoice.currency))
     taxable: dict[tuple[str, Decimal], Decimal] = {}
@@ -462,21 +481,25 @@ def check(invoice: Invoice) -> None:
            _what("formula", formula="BT-112 - BT-113 + BT-114"))
 
 
-def _by_rate(subtotals) -> dict[Decimal, list[Decimal]]:
-    """The VAT groups' taxable amount and tax summed per rate."""
-    out: dict[Decimal, list[Decimal]] = {}
+def _groups(subtotals) -> dict[tuple[str, Decimal], list[Decimal]]:
+    """The VAT groups' taxable amount and tax summed per (category, rate)."""
+    out: dict[tuple[str, Decimal], list[Decimal]] = {}
     for sub in subtotals:
-        group = out.setdefault(sub.rate, [ZERO, ZERO])
+        group = out.setdefault((sub.category, sub.rate), [ZERO, ZERO])
         group[0] = money_total((group[0], sub.taxable))
         group[1] = money_total((group[1], sub.tax))
     return out
 
 
 def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
-    """The tax (BT-117) the invoice states for each rate. Once check_recomputed has accepted it,
-    the received document keeps it (an inclusive price's tax can be a cent off its rate on the
-    net, and the issuer's figure is the one charged)."""
-    return {rate: tax for rate, (_, tax) in _by_rate(invoice.tax_subtotals).items()}
+    """The tax (BT-117) the invoice states for each rate, over its groups (_groups). Once
+    check_recomputed has accepted it, the received document keeps it (an inclusive price's tax
+    can be a cent off its rate on the net, and the issuer's figure is the one charged); above 0%
+    a document books only category S, so a rate is one group."""
+    out: dict[Decimal, Decimal] = {}
+    for (_, rate), (_, tax) in _groups(invoice.tax_subtotals).items():
+        out[rate] = money_total((out.get(rate, ZERO), tax))
+    return out
 
 
 # The name of the line a received payable rounding amount (BT-114) is booked as, in the words
@@ -484,58 +507,86 @@ def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
 ROUNDING_LINE = "Rounding amount"
 
 
+def _spread(allowances, charge: bool) -> dict[tuple[str, Decimal], Decimal]:
+    """The document allowances (or with ``charge`` the charges) summed per (category, rate)."""
+    out: dict[tuple[str, Decimal], Decimal] = {}
+    for a in allowances:
+        if a.charge == charge and a.amount:
+            out[(a.category, a.rate)] = money_total((out.get((a.category, a.rate), ZERO), a.amount))
+    return out
+
+
 def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
-    recomputed), within one minor unit per line: each VAT rate's taxable amount (BT-116) and tax
-    (BT-117), so no group is booked at another rate, then the tax (BT-110) and total (BT-112);
-    Unreadable naming the term otherwise. A payable rounding amount (BT-114) is booked as a line
-    with no tax (to_document), which the invoice's own amounts do not hold: it comes off the 0%
-    taxable amount and the total before they are compared.
+    recomputed, read back as received: from_document), each VAT group keyed by its category and
+    rate, so no group is booked under another category or rate; Unreadable naming the term
+    otherwise. First the document allowances (BG-20) must fall in exactly the groups the document
+    spreads them over (the groups of its lines with an amount, pro rata) and the charges (BG-21) in exactly the
+    shipping's groups: a group on one side only moves taxable amount from one category or rate to
+    another, so it is refused at any amount. Then each group's taxable amount (BT-116), within one
+    minor unit per line (the pro rata rounding) when the group is on both sides and exactly when
+    it is on one only, and its tax (BT-117), then the tax (BT-110) and total (BT-112). A payable
+    rounding amount (BT-114) is booked as a line with no tax (to_document), which the invoice's own
+    amounts do not hold: it comes off the zero-rated taxable amount and the total before they are
+    compared.
 
     ``booked`` holds the document the import files, its stated nets and tax bound, to the file
-    exactly: each line's net (BT-131), each rate's tax (BT-117), the taxable amounts over all rates
-    (BT-109), the tax (BT-110) and the total (BT-112). A rate's taxable amount (BT-116), both as read
-    back and, at a rate above 0, as the bases its stored tax entries record over every tax list the
-    document holds (doc_tax_lists, the figure a tax return reads), keeps the tolerance, as the document spreads a document allowance over the lines pro rata."""
+    exactly: each line's net (BT-131), each group's tax (BT-117), the taxable amounts over all
+    groups (BT-109), the tax (BT-110) and the total (BT-112). A group's taxable amount (BT-116), both
+    as read back and, at a rate above 0, as the bases its stored tax entries record over every tax
+    list the document holds (doc_tax_lists, the figure a tax return reads), keeps the tolerance."""
     from celerp.services.money import currency_dp
     from celerp.tax_regimes import doc_tax_lists, tax_entries
 
-    tolerance =Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
+    tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
     exact = ZERO if booked else tolerance
-    recomputed = from_document(document)
+    recomputed = from_document(document, received=True)
     if booked:
         for line, net in zip(invoice.lines, (line.net for line in recomputed.lines), strict=False):
             _close("BT-131", line.net, net, ZERO, _what("line_net", line=line.id))
-    stated, booked_groups = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
+    # The document spreads its allowances over every line with an amount: their groups are the lines'.
+    spread_over = {(line.category, line.rate): ZERO for line in invoice.lines if line.net > 0}
+    for charge, term in ((False, "BG-20"), (True, "BG-21")):
+        stated_spread = _spread(invoice.allowances, charge)
+        booked_spread = _spread(recomputed.allowances, True) if charge else (spread_over if stated_spread else {})
+        for category, rate in sorted(stated_spread.keys() ^ booked_spread.keys()):
+            raise Unreadable("mismatch", term=term, stated=number(stated_spread.get((category, rate), ZERO)),
+                             what=_what("spread", category=category, rate=number(rate)),
+                             computed=number(booked_spread.get((category, rate), ZERO)))
+    stated, booked_groups = _groups(invoice.tax_subtotals), _groups(recomputed.tax_subtotals)
     if invoice.rounding:
-        zero = booked_groups.setdefault(ZERO, [ZERO, ZERO])
+        zero = booked_groups.setdefault(("Z", ZERO), [ZERO, ZERO])
         zero[0] = money_net(zero[0], invoice.rounding)
-    for rate in sorted(stated.keys() | booked_groups.keys()):
-        (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked_groups.get(rate, (ZERO, ZERO))
-        _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))
-        _close("BT-117", tax, booked_tax, exact, _what("rate_vat", rate=number(rate)))
+    for key in sorted(stated.keys() | booked_groups.keys()):
+        (taxable, tax), (booked_taxable, booked_tax) = stated.get(key, (ZERO, ZERO)), booked_groups.get(key, (ZERO, ZERO))
+        group = {"category": key[0], "rate": number(key[1])}
+        both = key in stated and key in booked_groups
+        _close("BT-116", taxable, booked_taxable, tolerance if both else ZERO, _what("category_amount", **group))
+        _close("BT-117", tax, booked_tax, exact, _what("category_vat", **group))
     if booked:
         _close("BT-109", invoice.tax_exclusive, money_total(taxable for taxable, _ in booked_groups.values()), ZERO,
                _what("taxable"))
-        bases: dict[Decimal, Decimal] = {}
+        bases: dict[tuple[str, Decimal], Decimal] = {}
         for taxes in doc_tax_lists(document):
             for tax in tax_entries(taxes):
-                rate = to_decimal(tax.get("rate") or 0)
-                bases[rate] = money_total((bases.get(rate, ZERO), to_decimal(tax.get("base") or 0)))
-        for rate, (taxable, _) in sorted(stated.items()):
+                key = (_category(tax, received=True), to_decimal(tax.get("rate") or 0))
+                bases[key] = money_total((bases.get(key, ZERO), to_decimal(tax.get("base") or 0)))
+        for (category, rate), (taxable, _) in sorted(stated.items()):
             if not rate:  # a 0% share has no tax entry of its own (a shipping taxed on a share)
                 continue
-            _close("BT-116", taxable, bases.get(rate, ZERO), tolerance, _what("rate_amount", rate=number(rate)))
+            _close("BT-116", taxable, bases.get((category, rate), ZERO), tolerance,
+                   _what("category_amount", category=category, rate=number(rate)))
     _close("BT-110", invoice.tax_total, recomputed.tax_total, exact, _what("lines_vat"))
     _close("BT-112", invoice.total, recomputed.total - invoice.rounding, exact, _what("document"))
 
 
 def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> list[dict]:
-    """The tax snapshot of a received VAT group: its rate and its category, a 0% group too, so
-    the document books each group as stated (from_document reads the same group back)."""
+    """The tax snapshot of a received VAT group: its rate, and the supplier's VAT category code
+    as its ``code``, a 0% group too. It claims no category of its own: only a company tax code
+    decides how a tax books (the purchase code a received tax is given, if one), and the
+    supplier's category is the code check_recomputed reads the group back by (_category)."""
     share = {} if base_fraction is None else {"base_fraction": float(base_fraction)}
-    named = {"category": _CATEGORY_NAMES[category]} if category in _CATEGORY_NAMES else {}
-    return [{"code": category, "rate": float(rate), **named, **share}]
+    return [{"code": category, "rate": float(rate), **share}]
 
 
 def to_document(invoice: Invoice) -> dict:
@@ -546,12 +597,12 @@ def to_document(invoice: Invoice) -> dict:
     document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
     amount the seller states as paid (BT-113) as ``stated_paid``, and a payable rounding amount
     (BT-114) as a last line with no tax, so the document owes what the seller asks (BT-115). Each line and the shipping keep
-    their VAT group, a 0% group with its category too. The shipping takes the group of its
+    their VAT group (_tax), a 0% group too. The shipping takes the group of its
     charges; charges with no rate beside a rated one are its untaxed share (base_fraction), as
     from_document splits a shipping taxed on a share. Each line amount is the net the file states,
     never re-derived from the discount; the other amounts are recomputed from this by whoever stores it, and
-    check_recomputed refuses a file whose groups the document cannot carry (charges at two rates,
-    allowances not spread over the lines)."""
+    check_recomputed refuses a file whose groups the document cannot carry (charges in two groups
+    besides a zero-rated untaxed share, allowances not in the groups of the lines they spread over)."""
     lines = []
     for line in invoice.lines:
         price = line.price / line.base_quantity

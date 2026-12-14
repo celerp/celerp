@@ -82,6 +82,11 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 # Identity and revision
 # ---------------------------------------------------------------------------
 
+# The installation a received e-invoice's source names: only the e-invoice import files under
+# it, so a record that holds an e-invoice is revised only by a file the e-invoice checks pass.
+EINVOICE_INSTALLATION = "en16931"
+
+
 class SourceIdentity(NamedTuple):
     installation: str
     company: str

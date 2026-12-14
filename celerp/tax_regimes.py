@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 from collections.abc import Callable, Collection
+from decimal import Decimal
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
@@ -313,29 +314,37 @@ def item_line_taxes(item: dict, taxes: list[dict], doc_type: str | None, day: dt
 
 
 def matching_tax(taxes: list[dict], code: str, rate: float, day: dt.date,
-                 categories: Collection[str] | None = None) -> dict | None:
+                 categories: Collection[str] | None = None, share: Decimal = Decimal(1)) -> dict | None:
     """The company tax a line charging *rate* under *code* is: the first in *taxes* whose rate in
     force on *day* is *rate* named *code*, or with no code the first at that rate that charges the
-    same tax. That is a rate that is not zero, charged on the whole amount by the version in force
-    (no base fraction below 1: a line with only a rate charges it on all of its amount, so a tax
-    on part of it is another tax), under one of *categories* where the line states its category,
-    else under any category charged on the document (charged): a rate alone is never a tax the
-    buyer accounts for itself or one kept back from what is owed."""
+    same tax: a rate that is not zero under any category charged on the document (charged), on the
+    whole amount by the version in force (no base fraction below 1: a line with only a rate
+    charges it on all of its amount, so a tax on part of it is another tax). A rate alone is never
+    a tax the buyer accounts for itself or one kept back from what is owed.
+
+    With *categories* (a received tax, which states its category) it is the one tax at *rate*, a
+    zero rate too, under one of them, charging *share* of the amount (its base fraction, None as
+    the whole) by the version in force; None when no tax or several do, so nothing picks one
+    classification among others for the user."""
+    if categories is not None:
+        found = [tax for tax in taxes_on(taxes, day)
+                 if tax["rate"] == rate and tax.get("category") in categories and _share_on(tax, day) == share]
+        return found[0] if len(found) == 1 else None
+
     def same_tax(tax: dict) -> bool:
         if code:
             return tax.get("name", "") == code
-        kind = tax.get("category") in categories if categories is not None else charged(tax)
-        return rate != 0 and kind and _on_whole_amount(tax, day)
+        return rate != 0 and charged(tax) and _share_on(tax, day) == 1
 
     return next((tax for tax in taxes_on(taxes, day) if tax["rate"] == rate and same_tax(tax)), None)
 
 
-def _on_whole_amount(row: dict, day: dt.date) -> bool:
-    """Whether the version of a stored tax list row in force on ``day`` charges its rate on the
-    whole amount: its base fraction is None or 1."""
+def _share_on(row: dict, day: dt.date) -> Decimal:
+    """The share of the amount the version of a stored tax list row in force on ``day`` charges
+    its rate on: its base fraction, 1 when None."""
     from celerp.localization.taxcodes import tax_share, version_on
     code = _tax_code(row)
-    return tax_share(code.versions[version_on(code, day)].base_fraction) == 1
+    return tax_share(code.versions[version_on(code, day)].base_fraction)
 
 
 def legacy_line_taxes(line: dict, taxes: list[dict], doc_type: str | None, day: dt.date) -> list[dict] | None:
