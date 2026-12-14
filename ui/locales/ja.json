@@ -4240,6 +4240,7 @@
   "migration.err_express_member_too_large": "ZIP内のファイル{name}は、解凍後のサイズが圧縮後に比べて極端に大きく、Celerpの1回のアップロードで処理できる上限を超えています。会社フォルダーを再度ZIPに圧縮してアップロードしてください。",
   "migration.express_detail_note": "Expressでは、これらの取引も総勘定元帳の仕訳として記帳されます。その仕訳はインポートされますが、元の明細レコードはインポートされません。",
   "migration.err_express_account_group": "Expressの勘定科目{account}は、Celerpが読み取れないグループ{group}に属しています。勘定科目はグループ1〜5（資産、負債、純資産、収益、費用）に属する必要があります。",
+  "migration.err_express_journal_lines_orphan": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.odoo_accepts": "Odoo 13 から 17 のデータベースマネージャーのバックアップを 1 つアップロードしてください: Backup で zip 形式 (filestore を含む) を選び、その zip をそのままアップロードします。",
   "migration.err_odoo_not_backup": "これは Odoo のバックアップではありません。Odoo のデータベースマネージャーが作成する zip (Backup、filestore を含む zip 形式) をそのままアップロードしてください。",
   "migration.err_odoo_version": "このバックアップは Odoo {version} のものです。Celerp が読み込めるのは Odoo 13 から 17 のバックアップです。何もインポートされていません。",

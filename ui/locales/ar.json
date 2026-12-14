@@ -4240,6 +4240,7 @@
   "migration.err_express_member_too_large": "يزداد حجم الملف {name} داخل ملف ZIP هذا كثيرًا عند فك الضغط مقارنةً بحجمه المضغوط، ويتجاوز الحد الذي يستطيع Celerp معالجته في رفع واحد. أعد ضغط مجلد الشركة وارفعه.",
   "migration.express_detail_note": "يسجل Express هذه العمليات أيضًا في قيود دفتر الأستاذ العام، وهي قيود يتم استيرادها. أما سجلات التفاصيل الأصلية فلا تُستورد.",
   "migration.err_express_account_group": "ينتمي حساب Express المسمى {account} إلى المجموعة {group} التي لا يدعمها Celerp. يجب أن تنتمي الحسابات إلى المجموعات من 1 إلى 5 (الأصول، الالتزامات، حقوق الملكية، الإيرادات أو المصروفات).",
+  "migration.err_express_journal_lines_orphan": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.odoo_accepts": "من Odoo 13 إلى 17، ارفع نسخة احتياطية واحدة من مدير قواعد البيانات: اختر Backup بتنسيق zip (يتضمن filestore) وارفع ملف zip كما هو.",
   "migration.err_odoo_not_backup": "هذا الملف ليس نسخة احتياطية من Odoo. ارفع ملف zip الذي ينشئه مدير قواعد بيانات Odoo (Backup، بتنسيق zip مع filestore) كما هو.",
   "migration.err_odoo_version": "هذه النسخة الاحتياطية من Odoo {version}. يقرأ Celerp النسخ الاحتياطية من Odoo 13 إلى 17. لم يتم استيراد أي شيء.",

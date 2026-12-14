@@ -4240,6 +4240,7 @@
   "migration.err_express_member_too_large": "Khi giải nén, tệp {name} trong ZIP này có kích thước lớn hơn rất nhiều so với khi nén và vượt quá giới hạn Celerp đọc được trong một lần tải lên. Hãy nén lại thư mục công ty và tải lên.",
   "migration.express_detail_note": "Express cũng ghi nhận các giao dịch này vào bút toán sổ cái tổng hợp, và các bút toán đó được nhập. Các bản ghi chi tiết gốc thì không.",
   "migration.err_express_account_group": "Tài khoản {account} trong Express thuộc nhóm {group} mà Celerp không hỗ trợ. Tài khoản phải thuộc nhóm 1 đến 5 (tài sản, nợ phải trả, vốn chủ sở hữu, doanh thu hoặc chi phí).",
+  "migration.err_express_journal_lines_orphan": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.odoo_accepts": "Từ Odoo 13 đến 17, hãy tải lên một bản sao lưu từ trình quản lý cơ sở dữ liệu: chọn Backup với định dạng zip (kèm filestore) và tải nguyên tệp zip đó lên.",
   "migration.err_odoo_not_backup": "Đây không phải là bản sao lưu Odoo. Hãy tải nguyên tệp zip do trình quản lý cơ sở dữ liệu của Odoo tạo ra (Backup, định dạng zip kèm filestore).",
   "migration.err_odoo_version": "Bản sao lưu này từ Odoo {version}. Celerp đọc bản sao lưu từ Odoo 13 đến 17. Không có gì được nhập.",

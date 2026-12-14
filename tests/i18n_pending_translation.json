@@ -12,7 +12,14 @@
     "th",
     "vi"
   ],
-  "keys": {},
+  "keys": {
+    "migration.err_express_journal_lines_orphan": {
+      "en": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "vouchers"
+      ]
+    }
+  },
   "modules": {
     "celerp-fixed-assets": {},
     "celerp-labels": {}

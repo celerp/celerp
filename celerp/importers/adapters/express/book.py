@@ -147,6 +147,10 @@ class _Reader:
                           BASE, lines.get(r["VOUCHER"], []))
             book.journals.append(j)
             out[r["VOUCHER"]] = j
+        # A line names its journal by voucher alone: lines whose voucher has no journal would
+        # post nothing, and balances that net to the same figure cannot show them gone.
+        if orphans := sorted(set(lines) - set(out)):
+            raise ScanError(t("migration.err_express_journal_lines_orphan", vouchers=", ".join(orphans)))
         return out
 
     def read_documents(self, journals: dict[str, GLJournal]) -> None:
