@@ -21,7 +21,7 @@ from celerp.services.business_time import business_today
 from company_backup_support import download, read, restore
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
+from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
 from tax_money_support import doc, get, line, post
 from test_l10n_c_issuance import _authority, _run  # noqa: F401 (autouse fixture)
 from test_l10n_country_update import _apply_country
@@ -591,3 +591,58 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
     assert [o.operation_id for o in sent] == [*carried, r.json()["operation_id"]], "the copy sends the one submission made from it"
     submission = operations.submission_of(sent[-1])
     assert (submission["amendment"], submission["previous"], submission["accepted"]) == expected, submission
+
+
+@pytest.mark.parametrize("kind", ["invoice", "void"])
+async def test_installation_recovery_sends_nothing_the_backup_held_unsent(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, kind):
+    """System Recovery from a backup taken while an issue or a cancellation waited to be sent:
+    the installation sent it after the backup and the authority answered, but the recovered
+    database holds it unsent again. The authority may hold it, so the recovered installation
+    neither sends it again nor numbers anything for it: it waits with no answer until an admin
+    records the authority's answer, which settles it as any answer. An operation the backup
+    holds as sent is still queried under its own identity."""
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    _set_enabled(["celerp-inventory"])
+    (tmp_path / "installation").mkdir()
+    _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client)
+    _authority.SCRIPT.update({"send": "timeout", "query": "timeout"})
+    asked = await _sending(real_client, auth)
+    await _run()
+    asked_op = (await get(real_client, auth, asked))["legal_facts"]["issuing"]
+    _authority.SCRIPT.clear()
+    if kind == "invoice":
+        doc_id = await _sending(real_client, auth)
+        op = (await get(real_client, auth, doc_id))["legal_facts"]["issuing"]
+    else:
+        doc_id, op = await _in_flight(real_client, auth, "void")
+        _authority.SCRIPT["cancel"] = "cancelled"
+    held = await get(real_client, auth, doc_id)
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            await _run()
+            assert [c[1] for c in _authority.CALLS if c[1] == op] == [op], "the source sent it after the backup"
+            result = await backup_import.run_recovery(source)
+        finally:
+            source.unlink(missing_ok=True)
+    assert result.ok is True, result.error
+    calls = len(_authority.CALLS)
+
+    await _run(operations.RETRY_MINUTES[0] + 1)
+    assert [c[1] for c in _authority.CALLS[calls:]] == [asked_op], "only the operation the backup held as sent is queried"
+    async with maker(real_engine)() as s:
+        assert (await operations.newest(s, uuid.UUID(str(auth["company_id"])), op)).state == "outcome_unknown"
+    owner = await _as(real_engine, auth, auth["company_id"])
+    recovered = await get(real_client, owner, doc_id)
+    assert (recovered["status"], recovered["legal_facts"]["number"]) == (held["status"], held["legal_facts"]["number"]), recovered
+    assert recovered["legal_facts"].get("outcome_unknown") is True, recovered
+    r = await post(real_client, owner, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    answered = await get(real_client, owner, doc_id)
+    assert answered["status"] == ("void" if kind == "void" else answered["status"]) and answered["status"] != "draft", answered
+    assert answered["legal_facts"].get("outcome_unknown") is None, answered
