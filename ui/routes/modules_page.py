@@ -206,7 +206,7 @@ class _CatalogView:
                 and version_tuple(newer) > version_tuple(installed)):
             return ""
         notes = entry.get("release_notes")
-        return Div(Span(t("modules.update_available", lang, version=newer), cls="badge badge--info"),
+        return Div(Span(t("modules.update_available", lang, version=newer), cls="badge badge--update-available"),
                    Details(Summary(t("modules.release_notes", lang)), P(notes, cls="small"))
                    if notes else "")
 

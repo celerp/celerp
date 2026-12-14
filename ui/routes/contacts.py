@@ -318,7 +318,7 @@ def _tax_ids_section(contact: dict, settings: dict, *, read_only: bool = False, 
              for f in _TAX_ID_FIELDS],
            Td("" if read_only else Button(
                t("btn.remove"), hx_post=f"/contacts/{cid}/tax-ids/{i}/remove", hx_include="#tax-ids-fingerprint",
-               hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--small btn--secondary")))
+               hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--sm btn--secondary")))
         for i, row in enumerate(rows)
     ]
     if adding and not read_only:
@@ -334,7 +334,7 @@ def _tax_ids_section(contact: dict, settings: dict, *, read_only: bool = False, 
               Tbody(*body), cls="data-table"),
         "" if read_only or adding else Button(
             t("contacts.tax_ids_add"), hx_get=f"/contacts/{cid}/tax-ids/_section?adding=1",
-            hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--secondary btn--small"),
+            hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--secondary btn--sm"),
         cls="detail-card section-card", id="tax-ids-section",
     )
 
