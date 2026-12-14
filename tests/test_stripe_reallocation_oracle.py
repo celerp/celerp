@@ -441,3 +441,14 @@ async def test_a_part_a_person_recorded_elsewhere_never_holds_another_invoices_s
     assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
     assert [float(p["amount"]) for p in (await doc_of(co, "in_c")).get("payments") or []
             if p.get("status") != "deleted"] == [100.0]
+
+
+async def test_a_manual_payments_free_text_reference_is_no_allocation_of_a_stripe_payment():
+    """allocation_of names a Stripe payment's part only for a Stripe entry: a cash payment
+    whose reference reads pi_x is no part of pi_x, so deleting it puts nothing back with
+    the unmatched payments and no unmatched payment counts it as recorded."""
+    from celerp.services.payments import STRIPE, allocation_of
+    assert allocation_of({"method": "cash", "reference": "pi_x", "status": "active"}) is None
+    assert allocation_of({"method": "cash", "allocation": "pi_x:in_a", "reference": "pi_x"}) is None
+    assert allocation_of({"method": STRIPE, "reference": "pi_x"}) == "pi_x"
+    assert allocation_of({"method": STRIPE, "allocation": "pi_x:in_a", "reference": "pi_x"}) == "pi_x:in_a"

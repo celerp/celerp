@@ -491,7 +491,10 @@ def records_receipt(payment: dict, receipt: str | None) -> bool:
 def allocation_of(payment: dict) -> str | None:
     """The part of its online payment a payment entry on a document records: a share of
     a split payment, or an unmatched payment a person recorded, under its key
-    (``allocation``), otherwise the whole payment, its reference."""
+    (``allocation``), otherwise the whole payment, its reference. None for an entry of any
+    other method: its free-text reference is never part of an online payment."""
+    if payment.get("method") != STRIPE:
+        return None
     return payment.get("allocation") or payment.get("reference")
 
 
