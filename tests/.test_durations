@@ -38900,5 +38900,9 @@
     "tests/test_split_payment_import.py::test_a_refund_larger_than_each_invoice_share_is_applied_across_the_invoices_holding_it[whole 600]": 1.087873846758157,
     "tests/test_split_payment_import.py::test_a_refund_larger_than_the_invoices_holding_its_payment_names_the_way_to_book_the_rest": 0.625685375649482,
     "tests/test_split_payment_import.py::test_stripe_moving_off_a_share_an_application_gave_back_from_undoes_the_whole_application": 0.7893546400591731,
-    "tests/test_split_payment_import.py::test_a_refund_a_person_applied_follows_a_restored_copy_once_its_company_is_deleted": 3.2763462183065712
+    "tests/test_split_payment_import.py::test_a_refund_a_person_applied_follows_a_restored_copy_once_its_company_is_deleted": 3.2763462183065712,
+    "tests/test_stripe_reallocation_oracle.py::test_a_manual_payments_free_text_reference_never_holds_a_stripe_payment": 1.4026423362083733,
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_held_whole_at_an_earlier_amount_is_asked_about": 0.750209751073271,
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[split-none]": 0.9476885958574712,
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_entry[whole-whole on the balance]": 0.8330793776549399
 }
