@@ -223,21 +223,24 @@ _TERMS_DIFFER = {"schedule": "subscriptions.err_takeover_schedule_differs",
                  "cancel_at": "subscriptions.err_takeover_cancel_schedule"}
 
 
-def _stripe_terms(state: dict, held: dict, tz) -> dict:
+def _stripe_terms(state: dict, held: dict, tz, today: date) -> dict:
     """The terms Stripe holds for the agreement, read afresh with the relay's answer (its
     currency, every item, its current period and the commercial modifiers it applies, a coupon on
     its customer too), as the preview shows and binds them: refused (409 naming the difference and the way out) unless
     Celerp would bill the next period at exactly what Stripe charges, from exactly the day
-    Stripe's period ends, so no day is billed twice or left unbilled."""
+    Stripe's period ends, so no day is billed twice or left unbilled. A period-end cancellation
+    Stripe holds is kept: the day Stripe's billing stops (``ends``) and the agreement's last
+    period it keeps (stripe_link.last_period, as the sync carries it), synced or not."""
     from celerp_docs.doc_service import StripeListed
-    from celerp_subscriptions.stripe_link import priced, stripe_terms, terms_differ
+    from celerp_subscriptions.stripe_link import _ends, last_period, priced, stripe_terms, terms_differ
 
     if (not isinstance(held.get("items"), list) or type(held.get("current_period_start")) is not int
             or not isinstance(held.get("customer"), dict) or not {"status", "cancel_at"} <= held.keys()):
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
             "the answer holds no subscription items, period, customer, status or cancellation date")))
+    sub = {**held, "items": {"data": held["items"], "has_more": False}}
     try:
-        terms = stripe_terms({**held, "items": {"data": held["items"], "has_more": False}})
+        terms = stripe_terms(sub)
     except StripeListed as exc:
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER["schedule"])) from exc
     if (differ := terms_differ(state, terms)) is not None:
@@ -249,24 +252,29 @@ def _stripe_terms(state: dict, held: dict, tz) -> dict:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_anchor_differs",
                                                       stripe_end=end.isoformat(),
                                                       celerp_start=celerp_start.isoformat()))
+    ends = _ends(sub, tz, today)
     return {**terms["schedule"], CURRENCY: terms[CURRENCY], "lines": priced(terms["line_items"]),
-            "period": {"start": start.isoformat(), "end": end.isoformat()}}
+            "period": {"start": start.isoformat(), "end": end.isoformat()},
+            "ends": ends.isoformat() if ends else None, "last_period": last_period(schedule, sub, ends)}
 
 
 async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None,
                    terms: dict | None) -> dict:
     """What the confirm writes: the day Celerp bills from and the lines (each with its amount),
     tax and total of the first period it bills in the agreement's currency (none when handing
-    back), with Stripe's terms they were checked against (_stripe_terms), bound with the shared
-    preview digest."""
+    back, which says whether Stripe is asked to end the subscription at its period end, or when the end Stripe holds keeps no period from that day: terms["ends"] says when
+    the agreement ends), with Stripe's terms they were checked against (_stripe_terms), bound
+    with the shared preview digest."""
     from celerp_docs import routes as docs_routes
 
+    state = proj.state
     shown = {"owner": owner, "mode": mode, "stop_date": stop_date.isoformat() if stop_date else None,
-             "first_period": None, "lines": [], "tax": None, "total": None, CURRENCY: None, "terms": terms}
-    if stop_date is not None:
-        state = proj.state
-        schedule = Schedule.from_state(state)
-        k = billing.first_celerp_period(schedule, stop_date)
+             "stripe_cancel": _target(state, owner), "first_period": None, "lines": [], "tax": None, "total": None,
+             CURRENCY: None, "terms": terms}
+    schedule = Schedule.from_state(state)
+    k = billing.first_celerp_period(schedule, stop_date) if stop_date is not None else None
+    last = (terms or {}).get("last_period")
+    if k is not None and (last is None or k <= last):
         company = await locked_company(session, company_id)
         currency = billing.agreement_currency(state, company)
         lines = billing.period_lines(state, schedule, k, currency)
@@ -381,6 +389,14 @@ def _unchanged_key(key: str) -> str:
     return f"{key}:unchanged"
 
 
+def _target(state: dict, owner: str) -> bool:
+    """Whether a change to ``owner`` asks Stripe to end the subscription at its period end: a
+    takeover does; a hand-back writes back what Stripe held before the takeover (its
+    ``held_cancel``, kept with who bills: _settlement_fields), so a cancellation the customer made
+    in Stripe survives the round trip."""
+    return owner == CELERP or bool((state.get("billing_owner") or {}).get("held_cancel"))
+
+
 def _approved(shown: dict) -> dict:
     """The preview as the move keeps it: what the confirm showed, without its binding (the
     agreement's version moves with the move's own write), as stored."""
@@ -392,16 +408,15 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     end it asked for, and for a takeover the same period end day and the same preview (Stripe's
     terms and the agreement's first Celerp bill) as the one confirmed. Never the current period
     end in place of the approved one."""
-    cancel = move["to"] == CELERP
-    if bool(held.get("cancel_at_period_end")) != cancel:
+    if bool(held.get("cancel_at_period_end")) != move["cancel"]:
         return HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
-    if not cancel:
+    if move["to"] != CELERP:
         return None
-    until = date.fromisoformat(move["until"])
-    if _stripe_day(held["current_period_end"], await company_timezone(session, company_id), "period_end") != until:
+    until, tz = date.fromisoformat(move["until"]), await company_timezone(session, company_id)
+    if _stripe_day(held["current_period_end"], tz, "period_end") != until:
         return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
     try:
-        terms = _stripe_terms(proj.state, held, await company_timezone(session, company_id))
+        terms = _stripe_terms(proj.state, held, tz, await company_today(session, company_id))
     except HTTPException as exc:
         return exc
     shown = await _preview(session, company_id, proj, CELERP, move["mode"], until, terms)
@@ -430,12 +445,14 @@ async def _write_made(session, company_id, entity_id: str, move: dict, actor_id,
 
 
 def _settlement_fields(move: dict, *, made: bool) -> dict:
-    """The fields a settlement of the move writes: made, who bills next and its mode; else who
-    billed before it."""
+    """The fields a settlement of the move writes: made, who bills next and its mode (a takeover
+    also the last period the end Stripe held keeps, as approved, and what Stripe held before it,
+    which a hand-back writes back: _target); else who billed before it."""
     if not made:
         return {"billing_owner": billing.origin(move)}
     if move["to"] == CELERP:
-        return {"billing_owner": {"owner": CELERP, "until": move["until"]}, "generation_mode": move["mode"]}
+        return {"billing_owner": {"owner": CELERP, "until": move["until"], "held_cancel": move["held_cancel"]},
+                "generation_mode": move["mode"], "cancel_at_period_end": move["approved"]["terms"]["last_period"]}
     return {"billing_owner": {"owner": STRIPE}, "generation_mode": "manual_due"}
 
 
@@ -446,7 +463,7 @@ async def _write_unchanged(session, company_id, entity_id: str, move: dict, acto
     before = fields["billing_owner"]
     await billing.write_agreement(session, company_id, entity_id, fields, actor_id,
                                   key=_unchanged_key(move["key"]),
-                                  metadata={"cancel": move["to"] == CELERP, "held_cancel": move["held_cancel"],
+                                  metadata={"cancel": move["cancel"], "held_cancel": move["held_cancel"],
                                             "request": move["request"], **(metadata or {})})
     return {"owner": before["owner"], "stripe_until": before.get("until")}
 
@@ -521,7 +538,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     approver confirmed, written as theirs whoever settles it (a decision as the decider's). Commits."""
     actor_id = uuid.UUID(move["by"])
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
-    sub_id, cancel = proj.state["stripe_subscription_id"], move["to"] == CELERP
+    sub_id, cancel = proj.state["stripe_subscription_id"], move["cancel"]
     if decided is not None:
         result = await _write_decided(session, company_id, entity_id, move, decided, actor)
         await session.commit()
@@ -545,7 +562,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
                 await session.commit()
                 raise failure or HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
         if isinstance(held, SubscriptionEnded):
-            reason = None if cancel and await _ended_by(session, company_id, held, move) else HTTPException(
+            reason = None if move["to"] == CELERP and await _ended_by(session, company_id, held, move) else HTTPException(
                 status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
         elif _cancelled_outside(held):
             # Neither the move's write nor what Stripe held before it explains the date, and Stripe
@@ -687,16 +704,16 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
                                       replay=not dry_run)
         if prior is not None:
             return prior
-        sub_id, cancel = proj.state["stripe_subscription_id"], owner == CELERP
+        sub_id, cancel, takeover = proj.state["stripe_subscription_id"], _target(proj.state, owner), owner == CELERP
         tz = await company_timezone(session, company_id)
         await _unlocked(session, company_id, actor)
         held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key, preview=True)
-        stop = _stripe_day(held["current_period_end"], tz, "period_end") if cancel else None
+        stop = _stripe_day(held["current_period_end"], tz, "period_end") if takeover else None
         proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
-        if not cancel:
+        if not takeover:
             stop = billing.ownership(proj.state).until
-        terms = _stripe_terms(proj.state, held, tz) if cancel else None
-        shown = await _preview(session, company_id, proj, owner, mode, stop if cancel else None, terms)
+        terms = _stripe_terms(proj.state, held, tz, await company_today(session, company_id)) if takeover else None
+        shown = await _preview(session, company_id, proj, owner, mode, stop if takeover else None, terms)
         if dry_run:
             return shown
         if not binding:
@@ -704,7 +721,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         if binding != shown[BINDING]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
         move = {"owner": MOVING, "to": owner, "until": stop.isoformat(), "approved": _approved(shown),
-                "mode": mode, "key": key, "request_key": request_key,
+                "mode": mode, "key": key, "request_key": request_key, "cancel": cancel,
                 "request": request_fingerprint(_request(owner, mode)), "by": str(actor.id),
                 "held_cancel": bool(held.get("cancel_at_period_end")), "started": billing.now_stamp()}
         await billing.write_agreement(session, company_id, entity_id, {"billing_owner": move}, actor.id)

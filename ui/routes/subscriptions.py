@@ -1082,11 +1082,15 @@ def _decide_panel(entity_id: str, owner: str, day: str, shown: str) -> FT:
 
 
 def _owner_preview(preview: dict) -> list:
-    """What confirming the change writes: handing back, or the day Celerp bills from with the
+    """What confirming the change writes: handing back (keeping a cancellation Stripe held), the
+    end Stripe already holds when Celerp makes no bill, or the day Celerp bills from with the
     period, lines with their prices and amounts, tax and total of the first bill it makes; then
     the preview's binding."""
     if preview["owner"] == STRIPE:
-        shown = [P(t("subscriptions.hand_back_preview"))]
+        shown = [P(t("subscriptions.hand_back_preview_cancelled") if preview["stripe_cancel"]
+                   else t("subscriptions.hand_back_preview"))]
+    elif preview["first_period"] is None:
+        shown = [P(sentence("subscriptions.takeover_preview_ends", date=preview["terms"]["ends"]))]
     else:
         first, currency = preview["first_period"], preview[CURRENCY]
 

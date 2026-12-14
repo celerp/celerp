@@ -171,6 +171,16 @@ def _ends(sub: dict, tz, today: date) -> date | None:
     return None
 
 
+def last_period(schedule: Schedule, sub: dict, ends: date | None) -> int | None:
+    """The agreement's last period as Stripe's end keeps it: the period holding the day before
+    ``ends`` (_ends), the day Stripe's billing stops; None while Stripe bills on, or once the
+    subscription ended (its status says so). The sync (_follow) and a takeover (_stripe_terms)
+    both carry this one value."""
+    if ends is None or sub.get("status") == "canceled":
+        return None
+    return schedule.current(ends - timedelta(days=1))
+
+
 async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str, str | None]:
     """Import one Stripe subscription as the agreement Stripe bills, or keep the one imported
     in step, as (outcome, notice): a notice is a line a person should read (a cancel inside a
@@ -312,9 +322,8 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
     if owner == CELERP:
         return await _overlap_notice(session, cid, row, ends, today)
     schedule = Schedule.from_state(state)
-    last, notice = None, None
-    if ends is not None and sub.get("status") != "canceled":
-        last = schedule.current(ends - timedelta(days=1))
+    notice = None
+    if (last := last_period(schedule, sub, ends)) is not None:
         inside = schedule.start(schedule.current(ends)) != ends
         notice = catalog_refusal(_STRIPE_ENDS[inside], label=label, ends=ends)
     changes = {"status": _status(sub), "cancel_at_period_end": last}

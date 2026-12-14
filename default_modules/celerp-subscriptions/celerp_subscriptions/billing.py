@@ -147,8 +147,10 @@ def decision_shown(move: dict) -> str:
 
 
 def origin(move: dict) -> dict:
-    """The ``billing_owner`` record a change of who bills moves from: who billed before it."""
-    return {"owner": STRIPE} if move["to"] == CELERP else {"owner": CELERP, "until": move["until"]}
+    """The ``billing_owner`` record a change of who bills moves from: who billed before it (a
+    hand-back's ``cancel`` is the held_cancel of the takeover it undoes)."""
+    return {"owner": STRIPE} if move["to"] == CELERP else \
+        {"owner": CELERP, "until": move["until"], "held_cancel": move["cancel"]}
 
 
 def first_celerp_period(schedule: Schedule, day: date) -> int:
