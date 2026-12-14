@@ -240,18 +240,26 @@ def exported(doc: dict, doc_id: str) -> Invoice:
 
 
 def _received_discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str) -> list[Decimal]:
-    """Each line's share of a received document's header discount as the document books it
-    (document_money): pro rata over every line with a tax, a line that takes money off taking a
-    negative share, so each VAT group keeps the allowance its own lines net to. The payable
-    rounding amount (the one received line with no tax) is in no VAT group and takes none."""
-    weights = [amount if li.get("taxes") else ZERO for li, amount in zip(items, gross)]
-    over = money_total(weights)
-    if discount <= 0 or over <= 0:
-        return [ZERO] * len(items)
-    plus, minus = [max(w, ZERO) for w in weights], [max(-w, ZERO) for w in weights]
-    taken = round_money(discount * money_total(plus) / over, currency)
-    given = allocate_pro_rata(taken - discount, minus, currency) if any(minus) else [ZERO] * len(items)
-    return [p - g for p, g in zip(allocate_pro_rata(taken, plus, currency), given, strict=True)]
+    """Each line's share of a received document's header discount, so each VAT group keeps the
+    allowance its own lines net to as the document books it (document_money): the discount over
+    the groups by what their lines add up to (a line that takes money off lowering its group's),
+    then each group's share over its lines that add money. The payable rounding amount (the one
+    received line with no tax) is in no VAT group and takes none."""
+    from celerp.tax_regimes import tax_entries
+
+    groups: dict[tuple[str, Decimal], list[int]] = {}
+    for n, li in enumerate(items):
+        if taxes := tax_entries(li.get("taxes")):
+            groups.setdefault((_category(taxes[0], received=True), to_decimal(taxes[0].get("rate") or 0)), []).append(n)
+    weights = [max(money_total(gross[n] for n in lines), ZERO) for lines in groups.values()]
+    shares = [ZERO] * len(items)
+    if discount <= 0 or not any(weights):
+        return shares
+    for lines, weight, share in zip(groups.values(), weights, allocate_pro_rata(discount, weights, currency), strict=True):
+        if weight:
+            for n, part in zip(lines, allocate_pro_rata(share, [max(gross[n], ZERO) for n in lines], currency), strict=True):
+                shares[n] = part
+    return shares
 
 
 def from_document(doc: dict, *, received: bool = False) -> Invoice:
