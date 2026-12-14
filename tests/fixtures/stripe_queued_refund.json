@@ -85,7 +85,8 @@
               "amount_minor": 30000
             }
           ],
-          "stripe_invoice": "in_b"
+          "stripe_invoice": "in_b",
+          "delivery_revision": 1
         }
       }
     ]
@@ -176,7 +177,8 @@
               "amount_minor": 30000
             }
           ],
-          "stripe_invoice": null
+          "stripe_invoice": null,
+          "delivery_revision": 1
         }
       }
     ]
