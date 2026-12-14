@@ -142,7 +142,7 @@ def _rules_of(data: bytes, rules) -> bytes:
     """The backup with its manifest's projection rules set to ``rules`` (None: unrecorded)."""
     parts = members(data)
     meta = json.loads(parts["manifest.json"])
-    meta.pop("projection_semantics")
+    meta.pop("projection_semantics", None)
     if rules is not None:
         meta["projection_semantics"] = rules
     parts["manifest.json"] = json.dumps(meta).encode()
@@ -285,11 +285,19 @@ _OLD_TAXES = {"tax_id": "123456789",
                                     "description": ""}]}
 
 
-async def test_a_released_backup_restores_with_its_taxes_upgraded(real_engine, real_client, tmp_path, monkeypatch):
+# The projection rules of the last build before tax codes: development builds ran rules 4 to 6
+# without them, so a backup recorded under any of those holds the older shape.
+_LAST_RULES_WITHOUT_TAX_CODES = 6
+
+
+@pytest.mark.parametrize("rules", ["released", _LAST_RULES_WITHOUT_TAX_CODES])
+async def test_a_released_backup_restores_with_its_taxes_upgraded(real_engine, real_client, tmp_path, monkeypatch,
+                                                                  rules):
     """A backup a released Celerp made holds tax codes and the company's tax number in the shape
     that release kept; restored at head they go through the same upgrade the database migrations
     run (code ids, rate versions, a negative purchase rate as withholding, the tax number as an
-    identity row). A backup this Celerp made is restored as it is, never upgraded again."""
+    identity row). So does one a later build without tax codes recorded under its own projection
+    rules. A backup this Celerp made is restored as it is, never upgraded again."""
     import celerp
     from packaging.version import Version
 
@@ -298,8 +306,10 @@ async def test_a_released_backup_restores_with_its_taxes_upgraded(real_engine, r
     monkeypatch.setattr(celerp, "__version__", f"{made_by.major}.{made_by.minor}.{made_by.micro + 1}")
     _r_env(tmp_path, monkeypatch)
     _, source, tok = await _r_source(real_engine)
-    body = _r_created(await restore(real_client, tok, _with_settings(path.read_bytes(), **_OLD_TAXES),
-                                    mode="new_company"))
+    backup = _with_settings(path.read_bytes(), **_OLD_TAXES)
+    if rules != "released":
+        backup = _rules_of(backup, rules)
+    body = _r_created(await restore(real_client, tok, backup, mode="new_company"))
     settings = await _settings_of(real_engine, body["company_id"])
     assert [(c["name"], bool(c["id"]), c["versions"][-1]["rate"]) for c in settings["taxes"]] == [("VAT 7%", True, 7.0)]
     (wht,) = settings["purchasing_taxes"]
