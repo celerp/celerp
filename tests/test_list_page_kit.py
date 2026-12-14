@@ -11,10 +11,12 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
 from bs4 import BeautifulSoup
-from fasthtml.common import A, Input, to_xml
+from fasthtml.common import A, Div, Input, to_xml
 
 from ui.components.list_page import (
     date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field,
@@ -48,6 +50,15 @@ def test_page_header_without_summary_is_unchanged():
     assert to_xml(list_page_header("Lists", A("New", href="/new"))) == expected
 
 
+def test_page_header_takes_its_actions_positionally_as_published_modules_call_it():
+    # The module template builds its pages with page_header(title, *actions); that published form is
+    # the one form, so the actions land in the slot in order and there is no actions= second name.
+    soup = _soup(page_header("Maintenance", A("Calendar", href="/cal"), A("New", href="/new")))
+    assert [a["href"] for a in soup.select(".page-header > .page-actions > a")] == ["/cal", "/new"]
+    with pytest.raises(TypeError):
+        page_header("Maintenance", actions=[A("New", href="/new")])
+
+
 def test_header_summary_sits_under_the_title_and_keeps_the_actions():
     soup = _soup(list_page_header("Invoices", A("New", href="/new"), summary="12 invoices in this period"))
     heading = soup.select_one(".page-header > .page-heading")
@@ -73,6 +84,10 @@ def test_filter_field_label_is_tied_to_its_control():
 def test_filter_field_keeps_a_control_id_it_already_has():
     soup = _soup(filter_field("Search", Input(name="q", id="search-input"), field_id="search-input"))
     _assert_labels_tied(soup)
+    # A control wrapped with extras (search box and help button) keeps the id on its input, once.
+    wrapped = to_xml(filter_field("Search", Div(Input(name="q", id="search-input"), cls="page-search-wrap"),
+                                  field_id="search-input"))
+    assert wrapped.count('id="search-input"') == 1
 
 
 def test_select_field_submits_on_change_and_marks_the_value():
@@ -163,13 +178,16 @@ def test_date_range_select_carries_extra_params_but_not_dates():
 
 # ── CSS and locales ──────────────────────────────────────────────────────────
 
-def test_new_css_is_scoped_to_the_list_page():
+def test_list_page_css_holds_only_page_layout_and_the_cards_fill_the_width():
+    # The header layout stays under .list-page; the status cards and the filter panel are styled
+    # by their own classes (tests/test_ui_kit_scope.py), so they look the same on any page.
     css = (ROOT / "ui" / "static" / "app.css").read_text()
     block = css[css.index("List page layout (GEN-012)"):]
     block = block[block.index("*/") + 2:block.index("/* ───", block.index("*/"))]
     selectors = [s.strip() for rule in re.findall(r"([^{}]+)\{", block) for s in rule.split(",")]
     assert selectors and all(s.startswith(".list-page ") for s in selectors), selectors
-    assert "repeat(auto-fit, minmax(120px, 1fr))" in block
+    cards = re.search(r"^\.status-cards\s*\{([^}]*)\}", css, re.M).group(1)
+    assert "repeat(auto-fit, minmax(120px, 1fr))" in cards
 
 
 def test_new_keys_follow_date_range_in_every_locale():

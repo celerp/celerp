@@ -314,3 +314,41 @@ async def test_peer_product_real_importer_preserves_catalog_without_creating_sto
     assert row.state["name"] == "Renamed in source"
     assert row.state.get("description") is None
     assert not (row.state.get("quantity") or 0)
+
+
+@pytest.mark.asyncio
+async def test_peer_product_sell_unit_switch_refusal_reaches_the_sender(client, session):
+    """A product revision that switches the sell unit to a weight without a quantity is
+    refused by the item's own rule, and that refusal (its key and unit) is what the
+    peer door returns, not a fixed generic text."""
+    from types import SimpleNamespace
+    from celerp.models.accounting import UserCompany
+    from celerp.models.company import User
+    from celerp.services.peer_identity import receive_product, new_target_identity
+
+    company_id, source, owner = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    session.add(User(id=owner, email=f"peer-{owner.hex[:8]}@example.test", name="Owner"))
+    await session.flush()
+    session.add(Company(id=company_id, name="Product receiver",
+                        slug=f"receiver-{company_id.hex[:8]}", settings={}))
+    await session.flush()
+    session.add(UserCompany(company_id=company_id, user_id=owner, role="owner", is_active=True))
+    await session.commit()
+
+    grant = SimpleNamespace(company_id=company_id, source_company_id=source)
+    item = {"name": "Switched catalog", "sku": f"PEER-{source.hex[:10]}", "sell_by": "piece"}
+    assert await receive_product(session, grant=grant, source_entity_id="item:switch",
+                                 source_revision=1, data=item) == "created"
+    await session.commit()
+    with pytest.raises(HTTPException) as exc:
+        await receive_product(session, grant=grant, source_entity_id="item:switch",
+                              source_revision=2, data={**item, "sell_by": "carat"})
+    assert exc.value.status_code == 409
+    detail = exc.value.detail
+    assert isinstance(detail, dict)
+    assert detail["message_key"] == "inventory.err_switch_needs_weight"
+    assert detail["params"]["unit"] == "carat"
+    await session.rollback()
+    row = await session.get(Projection, (company_id, new_target_identity(source, "item", "item:switch")),
+                            populate_existing=True)
+    assert row.state["sell_by"] == "piece"

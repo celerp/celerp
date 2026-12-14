@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from test_helpers import patch_item_reads
 from celerp.tax_regimes import get_regime
 from test_helpers import line_snapshot
 from test_ui import _authed, _mock_get_company, _mock_get_modules, ui_client  # noqa: F401  (fixtures)
@@ -36,7 +37,7 @@ async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=No
                 component=None):
     ui_client.cookies.update(_authed())
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
+        patch_item_reads(AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "piece", "decimals": 0}])),
         patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "USD"})),
         patch("ui.api_client.get_document_taxes", new=taxes),
@@ -67,7 +68,7 @@ async def test_a_new_invoice_from_items_starts_with_the_default_line_tax(ui_clie
     taxes = _taxes(country)
     create = AsyncMock(return_value={"id": "list:L-1"})
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
+        patch_item_reads(AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_document_taxes", new=taxes),
         patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
         patch("ui.api_client.create_list", new=create),
@@ -407,7 +408,8 @@ async def test_a_line_field_edit_saves_against_the_version_it_read(ui_client):
 
 async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_read():
     """A UI route that reads a document and saves its line_items back from that read passes the
-    version it read, as the list paths do. The editor's own save forwards the version the page read
+    version it read, as the list paths do (the CSV import writes through the resource's own patch,
+    `write`). The editor's own save forwards the version the page read
     (tests/test_doc_line_save_version.py), and Use the rate in force, which saves the tax lists it
     rebuilds, is checked by its own test below."""
     import re
@@ -415,7 +417,7 @@ async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_
 
     root = Path(__file__).resolve().parent.parent / "ui"
     calls = [m.group(0) for p in root.rglob("*.py")
-             for m in re.finditer(r'api\.patch_doc\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
+             for m in re.finditer(r'(?:api\.patch_doc|\bawait write)\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
     assert len(calls) == 6 and all("expected_version=" in call for call in calls), calls
 
 

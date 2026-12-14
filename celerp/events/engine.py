@@ -39,6 +39,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.business_time import business_date_of
 from celerp.services.money import to_float
+from celerp.services.units import NET_WEIGHT_WRITES, SEALED_NET_WEIGHT
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -475,6 +476,75 @@ def _record_consignor_payable(kwargs: dict, previous_state: dict | None) -> None
 _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated", "item.inventory_on_books.recorded"})
 
 
+NET_WEIGHT_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
+
+
+async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -> None:
+    """An item sold by a weight unit stores that unit as its weight unit and its quantity as
+    its weight (units.net_weight_fields), whatever its writer passes and whichever event
+    writes it: a create or edit that leaves it otherwise (a copied mother or template, a
+    category default, a changed sell unit) and every event that changes its quantity or weight
+    (a sale, return, split, adjustment, consumption or production). An item that keeps, as it
+    was, a weight an earlier release stored in another weight unit keeps it: neither figure
+    can be read as the other (units.net_weight_in_other_unit), so only a person resolves it; so
+    does a lot a merge creates from sources that all keep one (its metadata names them).
+    Recorded in the event (an edit's fields_changed, a create's fields, any other event's
+    units.SEALED_NET_WEIGHT, which the projection applies), so a replay stores what the write
+    stored. The item (``previous_state``) and the units are read under the company lock
+    emit_event already holds, as its last holder committed them (company_lock.held_company),
+    so the engine takes no lock of its own. A change of sell unit without the quantity in the
+    new unit is refused (units.net_weight_refusal), never stored as the old number under the
+    new unit; so is a weight given under the old preset key weight_g that is not the quantity,
+    judged as the weight the projection lands from it."""
+    event_type = kwargs["event_type"]
+    before = previous_state or {}
+    after = ProjectionEngine._apply(before, event_type, kwargs["data"])
+    if event_type not in NET_WEIGHT_WRITES and all(after.get(k) == before.get(k) for k in NET_WEIGHT_KEYS):
+        return
+    from celerp.services.company_lock import held_company
+    from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
+    from celerp.services.units import WEIGHT_FIELDS, build_unit_map, net_weight_fields, net_weight_refusal, units_of
+
+    unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
+    given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
+             if event_type == "item.updated" else kwargs["data"])
+    # The weight fields a writer passes are replaced below, so only the quantity is judged, and
+    # a weight the item takes from an old preset key (weight_g, which the projection lands on
+    # the weight: LEGACY_CATEGORY_FIELDS) is judged as the weight it lands, naming that key. A
+    # writer that also passes the weight it derives from the quantity (an item write's resolved
+    # amounts) does not hide the key: it is judged as it lands without the writer's weight.
+    legacy = next(old for old, core in LEGACY_CATEGORY_FIELDS.items() if core == "weight")
+    lands = after
+    if event_type in NET_WEIGHT_WRITES and "weight" in given and legacy in {
+            **given, **(given.get("attributes") if isinstance(given.get("attributes"), dict) else {})}:
+        unweighed = {k: v for k, v in (kwargs["data"]["fields_changed"] if event_type == "item.updated"
+                                       else kwargs["data"]).items() if k not in WEIGHT_FIELDS}
+        lands = ProjectionEngine._apply(before, event_type, {**kwargs["data"], "fields_changed": unweighed}
+                                        if event_type == "item.updated" else unweighed)
+    landed = ({"weight": lands.get("weight")} if event_type in NET_WEIGHT_WRITES and (
+        lands is not after or "weight" not in given) and lands.get("weight") != before.get("weight") else {})
+    if refused := net_weight_refusal({"quantity": given.get("quantity"), **landed}, lands, unit_map,
+                                     lambda key: legacy if key in landed else key, before=previous_state):
+        raise HTTPException(status_code=422, detail=refused)
+    # A merged lot is born keeping what its sources kept: a weight they all hold in one other
+    # weight unit, summed (celerp_inventory _plan_merge), is kept as an edit keeps the item's own.
+    kept = after if previous_state is None and (kwargs.get("metadata_") or {}).get("merged_from") else previous_state
+    # A landed weight is recorded with the sell unit even when its number is the quantity: the
+    # event then writes the weight itself, so the old key no longer lands it in grams.
+    fill = {k: v for k, v in net_weight_fields(after, unit_map, kept).items() if after.get(k) != v or k in landed}
+    if not fill:
+        return
+    data = dict(kwargs["data"])
+    if event_type == "item.updated":
+        data["fields_changed"] = {**data["fields_changed"],
+                                  **{k: {"old": before.get(k), "new": v} for k, v in fill.items()}}
+    elif event_type in NET_WEIGHT_WRITES:
+        data.update(fill)
+    else:
+        data[SEALED_NET_WEIGHT] = fill
+    kwargs["data"] = data
+
+
 def _guard_on_books(kwargs: dict) -> None:
     """Whether retired stock stays on the books follows from the action that retired it
     (projections._keep_on_books); nothing may enter it, an import or a field edit least
@@ -780,6 +850,9 @@ async def emit_event(
     from celerp.services.company_lock import judge_module_writes
     await judge_module_writes(session, kwargs["company_id"])
 
+    # The net-weight record is the seal's own (_seal_net_weight): one a writer hands in is dropped
+    # before anything reads the event, so only the seal's fill is judged, applied and stored.
+    kwargs["data"].pop(SEALED_NET_WEIGHT, None)
     schema = EVENT_SCHEMA_MAP.get(kwargs["event_type"])
     if schema is None:
         raise ValueError(f"Unknown event_type: {kwargs['event_type']}")
@@ -1109,7 +1182,13 @@ async def emit_event(
         from celerp.services.journal_accounts import held_fund_ledger
 
         await held_fund_ledger(session, kwargs["company_id"])
+        # The item as the last holder of the company lock committed it: a writer that changed
+        # it while this one waited for the lock is what the seals below are judged against.
+        previous = await session.get(Projection, key, populate_existing=True)
+        previous_item_state = (deepcopy(previous.state or {})
+                               if previous is not None and previous.entity_type == "item" else None)
         _guard_on_books(kwargs)
+        await _seal_net_weight(session, kwargs, previous_item_state)
         await _record_lot_account(session, kwargs, previous_item_state)
         _record_consignor_payable(kwargs, previous_item_state)
 

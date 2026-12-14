@@ -39,7 +39,7 @@ from ui.routes.inventory import _IMPORT_SPEC
 from ui.components.shell import _CLIENT_JS
 from ui.i18n import refusal_text, t
 from celerp.services.permissions import missing_permission_text
-from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background, with_versions
+from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background, patch_item_reads, with_versions
 from ui.config import API_BASE as _API_BASE
 
 
@@ -7043,6 +7043,56 @@ class TestCompanyFilesAggregation:
             r = await ui_client.post("/finance/company-files", data={})
         assert r.status_code == 400 and "files-section-" not in r.text
 
+    @pytest.mark.asyncio
+    async def test_an_upload_by_a_signed_in_user_is_stored_with_their_session(self, ui_client):
+        """The file reaches storage on the company's own contact under the uploader's session,
+        and the reply is the refreshed section read with that same session."""
+        cookies = _authed()
+        ui_client.cookies.update(cookies)
+        store = AsyncMock(return_value={})
+        company = AsyncMock(return_value={"settings": {"self_contact_id": "c-self"}, "current_role": "admin"})
+        with self._patches(upload_contact_file=store, get_company=company):
+            r = await ui_client.post("/finance/company-files", data={"description": "deed", "document_tag": "other"},
+                                     files={"file": ("deed.pdf", b"%PDF-1", "application/pdf")})
+        assert r.status_code == 200 and "files-section-" in r.text, r.text
+        store.assert_awaited_once()
+        assert store.await_args.args == (cookies["celerp_token"], "c-self", b"%PDF-1", "deed.pdf", "application/pdf",
+                                         "deed", "other")
+        assert company.await_args_list and all(c.args[0] == cookies["celerp_token"] for c in company.await_args_list)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("caller", ["expired session", "manager"])
+    async def test_an_upload_refused_in_the_route_gets_the_answer_of_the_check_before_its_body(self, ui_client, caller):
+        """The upload route judges its caller by the check named for it before the body is read
+        (ui.security.attachment_sender), so the route itself, reached without the middleware,
+        answers a refused caller exactly as that check does."""
+        from starlette.requests import Request
+        from ui.api_client import APIError
+        from ui.app import app as ui_app
+        from ui.security import upload_sender_of
+        company = {"settings": {"self_contact_id": "c-self"}, "current_role": "manager"}
+        over = ({"get_company": AsyncMock(side_effect=APIError(401, "Not authenticated"))}
+                if caller == "expired session" else {"get_company": AsyncMock(return_value=company)})
+        # (no cookie at all never reaches the route: the app's sign-in guard answers it first)
+        cookie = f"celerp_token={_authed(role='manager')['celerp_token']}".encode()
+
+        def request() -> Request:
+            return Request({"type": "http", "method": "POST", "path": "/finance/company-files", "query_string": b"",
+                            "headers": [(b"cookie", cookie)]}, receive)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        route = next(r for r in ui_app.routes
+                     if getattr(r, "path", None) == "/finance/company-files" and "POST" in (r.methods or ()))
+        upload = AsyncMock()
+        with self._patches(upload_contact_file=upload, **over):
+            expected = await upload_sender_of("/finance/company-files")(request())
+            answer = await route.endpoint(request())
+        assert expected is not None
+        assert (answer.status_code, answer.headers.get("location"), answer.body) == (
+            expected.status_code, expected.headers.get("location"), expected.body)
+        upload.assert_not_awaited()
+
 
     @pytest.mark.asyncio
     async def test_a_failed_contact_documents_tab_read_is_an_error_not_an_empty_tab(self, ui_client):
@@ -7175,14 +7225,14 @@ class TestAttachmentRoutes:
 
     @pytest.mark.asyncio
     async def test_upload_attachment_unauthenticated(self, ui_client):
-        """POST without auth redirects to /login."""
+        """POST without auth answers the files section's sign-in notice, not a page redirect."""
         import io
         r = await ui_client.post(
             "/items/gc:123/files",
             files={"file": ("photo.jpg", io.BytesIO(b"data"), "image/jpeg")},
         )
-        assert r.status_code == 302
-        assert "/login" in r.headers.get("location", "")
+        assert r.status_code == 401
+        assert t("error.session_expired") in r.text and "/login?reason=expired" in r.text
 
     @pytest.mark.asyncio
     async def test_upload_attachment_api_error_shown(self, ui_client):
@@ -8079,7 +8129,7 @@ class TestBulkSelectionClear:
         ]
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(side_effect=items_data)),
+            patch_item_reads(AsyncMock(side_effect=items_data)),
             patch("ui.api_client.merge_items", new=AsyncMock(return_value=merge_result)),
         ):
             r = await ui_client.post(
@@ -12157,7 +12207,10 @@ class TestAuditColumnAlignment:
             tds = re.findall(r'<td[^>]*class="[^"]*?(col-[\w-]+)', row)
             assert tds == headers              # every row aligns cell-for-cell with the header
         assert "col-unit\"" not in body         # no stray Unit column on an audit
-        assert "carat" not in body              # unit label never leaks into the manifest
+        # The unit label never shows in the manifest: a carat line's quantity IS its weight, so
+        # its weight field (which knows the line's unit) stays hidden.
+        visible = re.sub(r'<span class="measure-weight" style="display:none">.*?</span></span>', "", body, flags=re.S)
+        assert "carat" not in visible
 
     @pytest.mark.asyncio
     async def test_draft_audit_shows_add_item_but_counting_hides_it(self, ui_client):
@@ -13202,6 +13255,96 @@ class TestInventoryItemDetailFixes:
         assert "<input" in html
 
     @pytest.mark.asyncio
+    async def test_a_sell_unit_pick_that_needs_a_quantity_asks_for_it_in_the_new_unit(self, ui_client):
+        """A sell unit the API refuses for want of the quantity in it reopens the Qty cell as a
+        quantity box that saves the picked unit with it: the advice is one the cell can follow."""
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        refusal = {"message": "give its quantity in gram", "message_key": "inventory.err_sell_unit_needs_quantity",
+                   "params": {"item": "Ruby", "unit": "gram"}}
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        with (
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.patch_item", new=AsyncMock(side_effect=APIError(422, refusal_text(refusal), data=refusal))),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/sell_by", data={"value": "gram"})
+        assert r.status_code == 200
+        html_ = html.unescape(r.content.decode())
+        assert 'hx-patch="/api/items/gc:123/field/quantity"' in html_
+        assert '"sell_by": "gram"' in html_ and 'name="value"' in html_
+        assert refusal_text(refusal) in html_ and "cell--error" in html_
+        assert "/api/items/gc:123/field/quantity/paired-display" in html_  # Esc keeps both as they were
+
+    @pytest.mark.asyncio
+    async def test_a_quantity_given_with_a_picked_sell_unit_saves_both_together(self, ui_client):
+        ui_client.cookies.update(_authed())
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        patch_item = AsyncMock(return_value={})
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.patch_item", new=patch_item),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/quantity", data={"value": "0.5", "sell_by": "gram"})
+        assert r.status_code == 200
+        assert patch_item.await_args.args[2] == {"quantity": {"old": 2.5, "new": 0.5},
+                                                 "sell_by": {"old": "carat", "new": "gram"}}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value, refused", [("notanumber", None), ("0.5", "Too many decimals for gram")])
+    async def test_a_quantity_with_a_picked_sell_unit_refused_reopens_with_the_unit(self, ui_client, value, refused):
+        """A quantity typed with a picked sell unit that is not a number, or that the API refuses,
+        reopens the quantity box that still carries the picked unit, with the reason."""
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.patch_item", new=AsyncMock(side_effect=APIError(422, refused or ""))),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/quantity", data={"value": value, "sell_by": "gram"})
+        assert r.status_code == 200
+        html_ = html.unescape(r.content.decode())
+        assert 'hx-patch="/api/items/gc:123/field/quantity"' in html_ and '"sell_by": "gram"' in html_
+        assert "cell--error" in html_ and f'value="{value}"' in html_
+        if refused:
+            assert refused in html_
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("data", [{"value": "gram"}, {"value": "0.5", "sell_by": "gram"}])
+    async def test_a_sell_unit_change_redraws_the_weight_and_pieces_cells(self, ui_client, data):
+        """Changing the sell unit, alone or with its quantity, redraws the cells that follow it."""
+        ui_client.cookies.update(_authed())
+        before = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        after = {**_ITEM, "sell_by": "gram", "quantity": 0.5}
+        field = "sell_by" if "sell_by" not in data else "quantity"
+        units = [{"name": "carat", "unit_type": "weight", "decimals": 2},
+                 {"name": "gram", "unit_type": "weight", "decimals": 2}]
+        schema = [*_SCHEMA,
+                  {"key": "quantity", "label": "Qty", "type": "number", "editable": True},
+                  {"key": "sell_by", "label": "Sell Unit", "type": "select", "editable": True},
+                  {"key": "weight", "label": "Weight", "type": "number", "editable": True},
+                  {"key": "weight_unit", "label": "Weight Unit", "type": "select", "editable": True},
+                  {"key": "pieces", "label": "Pieces", "type": "number", "editable": True}]
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=schema)),
+            patch("ui.api_client.get_item", new=AsyncMock(side_effect=[before, after, after, after])),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_units", new=AsyncMock(return_value=units)),
+            patch("ui.api_client.patch_item", new=AsyncMock(return_value={})),
+        ):
+            r = await ui_client.patch(f"/api/items/gc:123/field/{field}", data=data)
+        assert r.status_code == 200
+        html_ = r.content.decode()
+        assert 'id="cell-gc-123-weight"' in html_ and 'hx-swap-oob="true"' in html_
+
+    @pytest.mark.asyncio
     async def test_patch_price_invalid_returns_editable_td_with_error_class(self, ui_client):
         """PATCH a price field with non-numeric value must return editable <td cell--error>."""
         ui_client.cookies.update(_authed())
@@ -13392,7 +13535,7 @@ class TestBulkActionsPhase6SendTo:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13423,7 +13566,7 @@ class TestBulkActionsPhase6SendTo:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13449,7 +13592,7 @@ class TestBulkActionsPhase6SendTo:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13469,7 +13612,7 @@ class TestBulkActionsPhase6SendTo:
         existing_doc = {"line_items": [{"description": "Old line", "quantity": 1, "unit_price": 100}]}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing_doc)),
             patch("ui.api_client.patch_doc", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
         ):
@@ -13513,7 +13656,7 @@ class TestBulkActionsPhase6SendTo:
         mock_create = AsyncMock(return_value={"id": "list:L-001"})
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_list", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13529,7 +13672,7 @@ class TestBulkActionsPhase6SendTo:
         existing_list = {"line_items": [{"description": "Old", "quantity": 1, "unit_price": 50}], "version": 7}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.get_list", new=AsyncMock(return_value=existing_list)),
             patch("ui.api_client.patch_list", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
         ):
@@ -13693,7 +13836,7 @@ class TestReorderPurchaseLineConversion:
             return {"reorder_point": 7, "reorder_qty": 24}
 
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(side_effect=_get_item)),
+            patch_item_reads(AsyncMock(side_effect=_get_item)),
             patch("ui.api_client.get_reorder_suggestion", new=AsyncMock(side_effect=_get_sugg)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])),
         ):
@@ -13915,7 +14058,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13947,7 +14090,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13967,7 +14110,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing)),
             patch("ui.api_client.patch_doc", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
@@ -14015,7 +14158,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -14073,7 +14216,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -14109,7 +14252,7 @@ class TestSendToPurchaseOrder:
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -14140,7 +14283,7 @@ class TestSendToExistingList:
         mock_patch = AsyncMock(return_value={"event_id": "e1"})
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._ITEM)),
             patch("ui.api_client.get_list", new=AsyncMock(return_value=existing)),
             patch("ui.api_client.patch_list", new=mock_patch),
         ):
@@ -15993,7 +16136,7 @@ class TestPriceLists:
         item = {"entity_id": "item:1", "sku": "TEST", "name": "Widget",
                 "retail_price": 100, "wholesale_price": 65, "cost_price": 40,
                 "sell_by": "piece", "quantity": 5}
-        with patch("ui.api_client.get_item", new=AsyncMock(return_value=item)):
+        with patch_item_reads(AsyncMock(return_value=item)):
             lines = await _line_items_from_inventory("tok", ["item:1"], price_list="Wholesale")
         assert len(lines) == 1
         assert lines[0]["unit_price"] == 65.0
@@ -16005,7 +16148,7 @@ class TestPriceLists:
         from ui.routes.documents import _line_items_from_inventory
         item = {"entity_id": "item:1", "sku": "TEST", "name": "Widget",
                 "retail_price": 100, "sell_by": "piece", "quantity": 1}
-        with patch("ui.api_client.get_item", new=AsyncMock(return_value=item)):
+        with patch_item_reads(AsyncMock(return_value=item)):
             lines = await _line_items_from_inventory("tok", ["item:1"], price_list="VIP")
         assert lines[0]["unit_price"] == 0.0
 
@@ -18616,6 +18759,44 @@ class TestItemRowColumnParity:
     }
 
     @pytest.mark.asyncio
+    @pytest.mark.asyncio
+    async def test_a_save_on_the_item_page_swaps_only_cells_that_page_shows(self, ui_client):
+        """A quantity or price save from the item page swaps only cells the page renders, so htmx
+        never reports an out-of-band target it cannot find (the page shows no total columns)."""
+        from bs4 import BeautifulSoup
+        schema = [*self._SCHEMA,
+                  {"key": "weight", "label": "Weight", "type": "number", "editable": True, "paired_with": "weight_unit"},
+                  {"key": "weight_unit", "label": "Weight unit", "type": "text", "editable": True}]
+        item = {**self._ITEM, "sell_by": "carat", "weight": 5.0, "weight_unit": "carat"}
+        units = [{"name": "carat", "unit_type": "weight", "decimals": 2}]
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=schema)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.patch_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "USD", "current_role": "owner"})),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_company_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.list_import_batches", new=AsyncMock(return_value={"batches": []})),
+            patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_units", new=AsyncMock(return_value=units)),
+        ):
+            page = await ui_client.get("/inventory/item:1")
+            r = await ui_client.patch("/api/items/item:1/field/quantity", data={"value": "5"},
+                                      headers={"HX-Current-URL": "http://x/inventory/item:1"})
+            price = await ui_client.patch("/api/items/item:1/field/cost_price", data={"value": "10"},
+                                          headers={"HX-Current-URL": "http://x/inventory/item:1"})
+        assert page.status_code == 200 and r.status_code == 200, (page.text[:300], r.text[:300])
+        assert price.status_code == 200, price.text[:300]
+        on_page = {el["id"] for el in BeautifulSoup(page.text, "html.parser").find_all(id=True)}
+
+        def swapped(resp):
+            return {el["id"] for el in BeautifulSoup(resp.text, "html.parser").find_all(attrs={"hx-swap-oob": True})}
+        assert swapped(r) and swapped(r) <= on_page, sorted(swapped(r) - on_page)
+        assert swapped(price) <= on_page, sorted(swapped(price) - on_page)
+
     async def test_item_row_col_count_matches_data_table(self, ui_client):
         """GET /api/items/{id}/row must return same number of data-col tds as data_table."""
         from fasthtml.common import to_xml

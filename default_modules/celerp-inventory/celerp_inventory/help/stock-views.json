@@ -6,7 +6,7 @@
   "routes": ["/inventory", "/lists?type=audit", "/lists/new-audit"],
   "permission": "view_inventory",
   "order": 3,
-  "checked": "a0b505de51a7ca365059a1a9954eea0cbc269604ebf97c61bc2f47c38abd7171",
+  "checked": "32d23e7c50c407d2fe8a5b0bc264790bd32b86c6c295f80e1b16fc7a3b4ec32f",
   "steps": [
     {
       "text": "The sidebar also lists {sold}, {arch} and {disp}: the same inventory screen filtered to that status.",

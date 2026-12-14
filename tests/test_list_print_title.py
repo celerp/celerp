@@ -140,3 +140,26 @@ def test_a_document_prints_under_its_print_title_in_the_document_language(doc_ty
     from ui.i18n import doc_type_label, t
     assert doc_title({"doc_type": doc_type, "document_language": "es"}) == t(DOC_TITLE_KEYS[doc_type], lang="es")
     assert doc_title({"doc_type": doc_type}) != doc_type_label(doc_type, lang="en")  # the print name, not the list name
+
+
+@pytest.mark.asyncio
+async def test_large_list_print_reads_its_items_in_one_bulk_call_not_one_per_line(ui_client):
+    """#436: a 500-line quotation printed one GET /items/{id} per line, all at once, and starved
+    other requests. The print reads every line's item through the bulk metadata read, once,
+    with each item asked for only once."""
+    lines = [{"description": f"Ruby {n}", "quantity": 1, "unit_price": 10.0, "item_id": f"item:{n % 250}"}
+             for n in range(500)]
+    stored = {k: v for k, v in _list("quotation", line_items=lines).items() if k != "doc_type"}
+    items = {f"item:{n}": {"entity_id": f"item:{n}", "sku": f"SKU-{n}"} for n in range(250)}
+    per_item = AsyncMock(side_effect=lambda _t, eid: items[eid])
+    bulk = AsyncMock(return_value=items)
+    ui_client.cookies.update({"celerp_token": make_test_token(role="owner")})
+    with patch("ui.api_client.get_list", new=AsyncMock(return_value=stored)), \
+         patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Test Corp", "settings": {}})), \
+         patch("ui.api_client.get_item", new=per_item), \
+         patch("ui.api_client.get_items_metadata", new=bulk):
+        r = await ui_client.get("/lists/list:L-001/print")
+    assert r.status_code == 200, r.text
+    assert per_item.await_count == 0
+    assert bulk.await_count == 1
+    assert set(bulk.await_args.args[1]) == set(items)  # get_items_metadata deduplicates and batches

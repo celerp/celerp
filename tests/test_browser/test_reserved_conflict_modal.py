@@ -280,7 +280,7 @@ def test_scan_refuses_reserved_lot_naming_holder(page, ui_server, api):
     scan.press("Enter")
     page.locator("#scan-bar-add").click()
     page.wait_for_function(
-        "() => (document.querySelector('.scan-bar-status')?.textContent || '').includes('\u2717')",
+        "() => document.querySelector('.scan-bar-status svg[data-status-icon=\"x\"]') !== null",
         timeout=8000)
     assert owner_number in page.locator(".scan-bar-status").inner_text()
     assert sku in page.locator("#scan-bar-input").input_value()

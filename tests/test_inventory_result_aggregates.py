@@ -369,6 +369,37 @@ async def test_ui_chip_bar_single_unit_and_no_pieces(monkeypatch):
     assert chips == ["Items: 2", "Quantity (piece): 5", "Retail: $750.00"]
 
 
+async def test_weight_totals_read_each_rows_net_weight():
+    """A weight-sold row counts its net weight (units.item_net_weight: its quantity in its sell
+    unit), not a weight an earlier release left stale; any other row counts the weight it records,
+    including a weight recorded on a custom unit that is not a weight unit."""
+    from celerp.services.units import DEFAULT_UNITS, build_unit_map
+    from celerp_inventory.routes import result_aggregates
+
+    units = build_unit_map([*DEFAULT_UNITS, {"name": "ct", "label": "Count", "decimals": 0, "unit_type": "pieces"}])
+    rows = [
+        {"sku": "STALE", "sell_by": "carat", "quantity": 1.5, "weight": 2, "weight_unit": "carat"},
+        {"sku": "RING", "sell_by": "piece", "quantity": 1, "weight": 3.25, "weight_unit": "gram"},
+        {"sku": "COUNT", "sell_by": "ct", "quantity": 4, "weight": 2, "weight_unit": "ct"},
+    ]
+    agg = result_aggregates(rows, [], True, "USD", units)
+    assert agg["weight_by_unit"] == {"carat": 1.5, "gram": 3.25, "ct": 2}
+
+
+async def test_weight_totals_count_a_weight_kept_in_another_unit_as_its_row_shows():
+    """An item sold by the carat that keeps 2 gram (a weight in another unit, left as recorded for
+    a person to check) shows 2 gram on its row, so the footer adds 2 gram, never 1.5 carat."""
+    from celerp.services.units import DEFAULT_UNITS, build_unit_map
+    from celerp_inventory.routes import flatten_item, result_aggregates
+
+    units = build_unit_map(DEFAULT_UNITS)
+    state = {"sku": "REL-OTHER", "sell_by": "carat", "quantity": 1.5, "weight": 2, "weight_unit": "gram"}
+    row = flatten_item(dict(state), "e1", unit_map=units)
+    assert (row["weight"], row["weight_unit"]) == (2, "gram")
+    assert result_aggregates([row], [], True, "USD", units)["weight_by_unit"] == {"gram": 2}
+    assert result_aggregates([dict(state)], [], True, "USD", units)["weight_by_unit"] == {"gram": 2}
+
+
 async def test_units_are_reported_in_one_order_whatever_order_the_rows_come_in():
     # The rows reach the totals in storage order, which an edit to any item changes; the chips
     # must not swap places when it does.
