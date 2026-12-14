@@ -991,3 +991,22 @@ def test_express_backup_missing_a_financial_table_refused(tmp_path):
     tables["STLOC"].records = []
     book = _book(tmp_path, build.backup(tables))
     assert not book.holdings and not book.locations
+
+
+def test_express_posted_invoice_without_its_journal_refused(tmp_path):
+    """IV6901 is posted and paid (10,700, nothing open), but its journal and its receipt's are gone
+    and no receipt line names it. Carried without a journal it would leave the import, its
+    coverage and every check made of it, as if Express never held it: the import is refused naming
+    it, in full history and at a cutover alike."""
+    from celerp.importers.schema import CIFMode
+
+    tables = build.company()
+    for name in ("GLJNL", "GLJNLIT"):
+        tables[name].records = [r for r in tables[name].records if r["VOUCHER"] not in ("IV6901", "RE6901")]
+    tables["ARRCPIT"].records = []
+    build.close(tables)
+    data = build.backup(tables)
+    assert _book(tmp_path, data).documents["S:IV6901"].amount_due == 0
+    for decisions in (FULL, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=date(2026, 3, 31))):
+        assert _refused(_adapter().build_manifest, [_artifact(tmp_path, data)], decisions) == t(
+            "migration.err_document_unposted", number="IV6901")
