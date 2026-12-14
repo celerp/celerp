@@ -38152,5 +38152,21 @@
     "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[JPY-0.5-263-5-cii]": 0.004405417945235968,
     "tests/test_einvoice_line_net.py::test_own_export_lines_import_at_the_stated_net[JPY-0.5-263-5-ubl]": 0.004369706846773624,
     "tests/test_einvoice_line_net.py::test_supplier_allowance_amount_books_as_stated[cii]": 0.0040503134950995445,
-    "tests/test_einvoice_line_net.py::test_supplier_allowance_amount_books_as_stated[ubl]": 0.004150064662098885
+    "tests/test_einvoice_line_net.py::test_supplier_allowance_amount_books_as_stated[ubl]": 0.004150064662098885,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[2--0.01-0-0-cii]": 0.032910493202507496,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[2--0.01-0-0-ubl]": 0.0038449857383966446,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[2-0.01-0-0-cii]": 0.004228298086673021,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[2-0.01-0-0-ubl]": 0.003465775866061449,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[3-0.01-50.00-0.02-cii]": 0.003415280021727085,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[3-0.01-50.00-0.02-ubl]": 0.0033812508918344975,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[30-0.30-0-0-cii]": 0.005076219327747822,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_off_its_formula_is_refused[30-0.30-0-0-ubl]": 0.004744407255202532,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[0--0.02-cii]": 0.00389073695987463,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[0--0.02-ubl]": 0.003809533081948757,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[0-0-cii]": 0.0038115037605166435,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[0-0-ubl]": 0.0037291161715984344,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[50.00-0-cii]": 0.0038228025659918785,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[50.00-0-ubl]": 0.0038933437317609787,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[50.00-0.03-cii]": 0.0042600869201123714,
+    "tests/test_einvoice_payable_formula.py::test_amount_due_on_its_formula_books[50.00-0.03-ubl]": 0.004043949767947197
 }
