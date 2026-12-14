@@ -34,6 +34,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
+from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, module_version, rule_version, serving
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.projections import Projection
@@ -181,7 +182,7 @@ async def end_unsent(session, company) -> None:
     for entity, state in rows:
         submissions = [s for s in (state.get("filed") or {}, *(state.get("amendments") or [])) if s.get("operation_id")]
         for s in submissions:
-            if (s.get("authority") or {}).get("state") in ("accepted", "rejected"):
+            if (s.get("authority") or {}).get("state") in SUBMITTED:
                 continue
             operation = await operations.carry_operation(
                 session, company.id, document_id=entity, kind="return", series=f"return:{state['type']}",
