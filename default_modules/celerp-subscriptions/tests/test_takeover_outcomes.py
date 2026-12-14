@@ -11,7 +11,7 @@ import asyncio
 import json
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -425,6 +425,41 @@ async def test_a_moving_change_nobody_retries_is_settled_by_an_incremental_sync_
         return
     assert [w["undo"] for w in co.relay.writes()] == [False, True]
     _left_as(before, ag, "stripe")
+
+
+@pytest.mark.parametrize("rolled_over", [False, True])
+async def test_a_change_moving_past_stripes_key_window_is_never_written_to_stripe_again(
+        stripe_company, subscriptions_running, monkeypatch, rolled_over):
+    """Stripe keeps a request key at least 24 hours, then runs a reused one as a new request. A
+    takeover cut off and recovered a day later never sends the undo (it re-sends the takeover's
+    write under its key first): one that never reached Stripe settles back to Stripe from what
+    Stripe holds; one Stripe applied whose period rolled over since stays moving, its reason
+    recorded, until a person says who bills it, Stripe not asked."""
+    from celerp_subscriptions import billing, takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    await _left_moving(co, monkeypatch, eid, applied=rolled_over, owner="celerp", mode="manual_due")
+    if rolled_over:
+        co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+    wall = billing.now
+    monkeypatch.setattr(billing, "now", lambda: wall() + timedelta(hours=25))
+    co.relay.cancel_keys.clear()  # Stripe removed the keys: a reused one is a new request
+
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    await takeover.settle_moving(uuid.UUID(co.cid))
+
+    assert [w["undo"] for w in co.relay.writes()] == [False]
+    ag = await agreement_of(co, "sub_1")
+    if not rolled_over:
+        _left_as(before, ag, "stripe")
+        assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+        return
+    assert _owner_of(ag) == "moving" and ag["billing_owner"]["refused"]["key"] == "subscriptions.err_stripe_undo_expired"
+    r = await _settle(co, eid, decided="stripe")
+    assert r.status_code == 200 and _owner_of(await agreement_of(co, "sub_1")) == "stripe", r.text
+    assert len(co.relay.writes()) == 1
 
 
 # When Stripe's billing stopped, against the takeover's approved day 2026-04-01 (UTC company).
