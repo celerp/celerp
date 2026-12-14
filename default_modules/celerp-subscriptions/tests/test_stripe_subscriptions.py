@@ -1291,6 +1291,22 @@ async def test_takeover_refuses_a_billing_behaviour_stripe_holds_before_and_afte
     assert not _until(await agreement_of(co, "sub_1"))
 
 
+async def test_takeover_confirmed_after_another_stripe_account_was_connected_changes_neither_account(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Another Stripe account is connected between the preview and the confirm: the confirm asks
+    only the account the company's connection is bound to, is refused before Stripe changes
+    anything, and the agreement stays billed by Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    co.relay.context = {**co.relay.context, "store_handle": "acct_1OtherAccount", "display_name": "Other"}
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+    assert r.status_code == 409 and _code(r) == "connectors.fail_store_changed", r.text
+    assert co.relay.writes() == []
+    assert not _until(await agreement_of(co, "sub_1"))
+
+
 async def test_takeover_refuses_a_schedule_stripe_changed(stripe_company, subscriptions_running, monkeypatch):
     """Stripe now bills weekly: the agreement does not follow a schedule change, so the takeover
     refuses by name with the way out and the sync leaves the agreement's schedule as it was."""
