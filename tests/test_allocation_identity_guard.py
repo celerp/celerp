@@ -17,7 +17,7 @@ _PAYMENTS = REPO_ROOT / "celerp" / "services" / "payments.py"
 _FOLLOWERS = {"_apply_release": 3, "_apply_parked_refunds": 3, "_apply_refund": 4}
 # Later deliveries of a split payment that find its parts; receipt_holdings is the one
 # reader of where they are.
-_SPLIT_FOLLOW_ONS = {"_release_split", "_split_dispute_holder", "_put_disputes"}
+_SPLIT_FOLLOW_ONS = {"_release_split", "_split_dispute_holder", "_put_disputes", "_place_receipt_disputes"}
 _OTHER_READERS = {"recorded_homes", "recorded_on"}
 
 
