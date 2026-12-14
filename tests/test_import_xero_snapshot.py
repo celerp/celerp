@@ -3779,15 +3779,15 @@ async def test_transfers_whose_trial_balance_is_missing_fail_the_verification_un
 
 
 @pytest.mark.timeout(240)
-async def test_a_currency_gain_no_record_explains_imports_and_finishes_once_reviewed(real_engine, monkeypatch,
-                                                                                    tmp_path):
+async def test_a_currency_gain_no_record_explains_fails_verification_and_cannot_finish(real_engine, monkeypatch,
+                                                                                       tmp_path):
     """Books whose trial balance carries a currency gain Xero booked against a bank account, on a
-    day a customer account holds a foreign balance: the import is not refused. It stops ready to
-    finish with one failed history check, for the day the gain arose, which the person may accept.
-    Nothing is adjusted to hide the gain: the bank and gains accounts alone differ from Xero's,
-    on that day and on every later one, while the revaluation of the customers' balances at the
-    next year end is adjusted, so the receivable account equals Xero's throughout. The import
-    finishes once they have reviewed the differences."""
+    day a customer account holds a foreign balance: the import is not refused, and it fails one
+    history check, for the day the gain arose. Nothing is adjusted to hide the gain: the bank and
+    gains accounts alone differ from Xero's, on that day and on every later one, while the
+    revaluation of the customers' balances at the next year end is adjusted, so the receivable
+    account equals Xero's throughout. Those are money that differs from Xero's, so the run fails
+    verification and cannot be finished on review."""
     from celerp.importers.adapters.exports.book import UNEXPLAINED_DAY
     from celerp.services import migrations
     books = build.simulate(transfers=False)
@@ -3799,13 +3799,18 @@ async def test_a_currency_gain_no_record_explains_imports_and_finishes_once_revi
                if r["params"]["date"] >= on.isoformat()]
     run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
     assert _history_days(run, UNEXPLAINED_DAY) == {on.isoformat(): "fail"} and len(carried) > 1
-    assert run.status == "ready_to_finalize" and migrations.reviewable_differences(run.reconciliation)
     failed = {(r["check"], r["key"]) for r in run.reconciliation["rows"]
               if r["result"] != "pass" and r["check"] != "history_complete"}
     assert failed == ({("trial_balance", "090"), ("trial_balance", "499"), ("bank_cash", "090")}
                       | {("trial_balance_at", f"{code}@{day}") for code in ("090", "499") for day in carried})
-    finished = await _accept_incomplete(real_engine, run)
-    assert finished.status == "completed" and finished.reconciliation["reviewed_differences"]
+    assert run.status == "failed" and not migrations.reviewable_differences(run.reconciliation)
+    assert run.error_summary["message_key"] == "migration.err_differences_not_exact"
+    assert run.error_summary["params"] == {"n": sum(1 for r in run.reconciliation["rows"]
+                                                    if r["result"] == "fail" and r["check"] != "history_complete")}
+    with pytest.raises(migrations.MigrationError):
+        await _accept_incomplete(real_engine, run)
+    from migration_support import load_run
+    assert (await load_run(real_engine, run.id)).status == "failed"
 
 
 @pytest.mark.timeout(240)

@@ -710,46 +710,38 @@ async def test_reconciliation_provider_failure_blocks_finalize(real_engine, migr
 
 
 @pytest.mark.asyncio
-async def test_reviewed_differences_can_finish_but_unreviewed_cannot(real_engine, migration_env):
+async def test_measured_difference_cannot_finish_even_when_reviewed(real_engine, migration_env):
+    """The source states 4 stock locations and Celerp holds 3: a measured difference in what was
+    imported. Celerp imports money and stock exactly or not at all, so the run fails verification
+    naming how many figures differ, and a reviewer cannot finish it and activate the company."""
     from celerp.models.company import Company, User
     from celerp.services import migrations
     from celerp.services.migrations import MigrationError
+    from migration_support import posting_choices_from
+    from celerp.services.posting_readiness import readiness
 
     run_id, company_id, _ = await staged_run(
         real_engine, spec=fake_spec(expected_locations=4), email="reviewed@example.com",
     )
     await migrations.run_migration(run_id)
-    report = (await load_run(real_engine, run_id)).reconciliation
-    assert report["blockers"] == 1 and migrations.reviewable_differences(report)
-
-    with pytest.raises(MigrationError) as denied:
-        await _finalize(real_engine, run_id)
-    assert (denied.value.status_code, denied.value.detail) == (
-        409, t("migration.err_review_differences", "en"),
-    )
-    assert (await load_run(real_engine, run_id)).status == "ready_to_finalize"
-
-    from migration_support import posting_choices_from
-    from celerp.services.posting_readiness import readiness
+    run = await load_run(real_engine, run_id)
+    assert run.status == "failed" and run.reconciliation["blockers"] == 1
+    assert not migrations.reviewable_differences(run.reconciliation)
+    async with maker(real_engine)() as s:
+        message = (await migrations.run_view(s, await s.get(type(run), run_id)))["error"]["message"]
+    assert message == t("migration.err_differences_not_exact", "en", n=1)
 
     async with maker(real_engine)() as s:
         choices = posting_choices_from(await readiness(s, company_id) or [])
         run = await creator_run(s, run_id)
-        reviewer = await s.get(User, run.created_by_user_id)
-        await migrations.finalize(s, run, choices, reviewed_by=reviewer)
+        with pytest.raises(MigrationError) as denied:
+            await migrations.finalize(s, run, choices, reviewed_by=await s.get(User, run.created_by_user_id))
+    assert denied.value.status_code == 409
     finished = await load_run(real_engine, run_id)
-    assert finished.status == "completed"
-    review = finished.reconciliation["reviewed_differences"]
-    assert review["by"] == "Owner"
-    reviewed_at = datetime.fromisoformat(review["at"])
-    assert abs(datetime.now(timezone.utc) - reviewed_at) < timedelta(minutes=5)
-    pack = migrations.reconciliation_pack_csv(finished)
-    assert "Differences reviewed by,Owner" in pack
-    assert f"Reviewed at,{review['at']}" in pack
-    assert "Differences reviewed,Yes" not in pack
+    assert finished.status == "failed" and "reviewed_differences" not in finished.reconciliation
     async with maker(real_engine)() as s:
         company = await s.get(Company, company_id)
-        assert company.is_active is True and company.is_migration_staged is False
+        assert company.is_active is False and company.is_migration_staged is True
 
 
 @pytest.mark.asyncio
