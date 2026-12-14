@@ -22,6 +22,7 @@ from celerp.json_text import dump_json
 from celerp.models.company import Company
 from celerp.models.compliance import StatutoryOperationRow as Row
 from celerp.modules.slots import fire_lifecycle
+from celerp.services import backup_state
 from celerp.services.company_lock import locked_company
 
 log = logging.getLogger(__name__)
@@ -86,9 +87,52 @@ async def record_outcome(session, operation_id: str, company_id, state: str, *, 
     await operations.append_state(
         session, company_id, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
         authority_ref=dump_json(authority_ids) if authority_ids is not None else None)
+    return await _announce(session, operation_id, company_id, actor)
+
+
+async def _announce(session, operation_id: str, company_id, actor=None) -> list:
+    """The operation's newest state kept on the tax return it answers and told to the
+    ``statutory_outcome`` hooks; their failures."""
     await returns.answered(session, await session.get(Company, company_id), operation_id, actor)
     return await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
                                 company_id=company_id, actor_id=actor)
+
+
+async def hold_unsent(session) -> None:
+    """System Recovery: an operation the restored database holds as waiting to be sent
+    (``pending``, ``cancel_pending``) may have reached the authority after the backup was
+    taken, so it is never sent again: it waits with no answer (``outcome_unknown``) under its
+    own identity, keeping its number, until an admin records the authority's answer, which
+    settles it as any answer. One held as ``sent`` is still queried. Writes only operation
+    rows (writes are paused); ``announce_unanswered`` tells the documents afterwards."""
+    held = (await session.execute(operations.newest_rows().where(
+        Row.state.in_(("pending", "cancel_pending"))).order_by(Row.id))).scalars().all()
+    for row in held:
+        await operations.append_state(session, row.company_id, row.operation_id, "outcome_unknown")
+
+
+async def announce_unanswered() -> None:
+    """Tell every operation with no answer to its document and tax return again (the hooks are
+    idempotent): an operation ``hold_unsent`` held while writes were paused is shown as
+    waiting for its answer, not as being sent. Never raises: what it cannot show stays as it was."""
+    try:
+        async with get_session_ctx() as session:
+            ids = [(row.company_id, row.operation_id) for row in (await session.execute(operations.newest_rows().where(
+                Row.state == "outcome_unknown").order_by(Row.id))).scalars().all()]
+            await session.rollback()
+    except Exception:
+        log.exception("Statutory operations with no answer could not be read")
+        return
+    for company_id, operation_id in ids:
+        try:
+            async with get_session_ctx() as session:
+                await locked_company(session, company_id)
+                if await _announce(session, operation_id, company_id):
+                    await session.rollback()
+                else:
+                    await session.commit()
+        except Exception:  # one operation's failure never stops the others
+            log.exception("Statutory operation %s could not be shown as unanswered", operation_id)
 
 
 async def _settle(operation_id: str, company_id, sent_seq: int, state: str, answer: dict | None,
@@ -160,7 +204,8 @@ async def send_due(now: datetime) -> int:
     call while another run of this process is under way returns 0 at once (that run covers
     what is due); runs of separate processes are kept apart by the row lock."""
     global _running
-    if _running:
+    # A System Recovery pauses writes: what it restores is held (``hold_unsent``) before anything is sent.
+    if _running or backup_state.is_active():
         return 0
     _running = True
     try:
@@ -181,7 +226,10 @@ async def send_due(now: datetime) -> int:
 
 
 async def statutory_loop() -> None:
-    """Background loop started from the API lifespan: ``send_due`` every 30 seconds."""
+    """Background loop started from the API lifespan: ``announce_unanswered`` once (a System
+    Recovery finished at start held operations before the modules loaded), then ``send_due``
+    every 30 seconds."""
+    await announce_unanswered()
     while True:
         try:
             await send_due(datetime.now(timezone.utc))

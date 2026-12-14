@@ -870,7 +870,8 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     """Replace the database, file roots and enabled modules with *prepared*'s.
 
     Clears the restored connectors, records the restore for Celerp Connect
-    (``payments.record_recovery``) and ends every session. Returns the enabled
+    (``payments.record_recovery``), holds the statutory operations the backup left waiting
+    to be sent (``scheduler.hold_unsent``) and ends every session. Returns the enabled
     modules and whether a restart was scheduled. The caller holds the recovery locks and the recovery marker.
     """
     import asyncio
@@ -879,6 +880,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.db import get_session_ctx
     from celerp.models.company import Company
     from celerp.modules.registry import load_set
+    from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
 
     await _dispose_engine()
@@ -895,6 +897,10 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         # No session from before the replacement stays valid; this also
         # commits the recorded restore (the connector cleanup committed on its own).
         await session_tracker.end_all_sessions(session)
+    async with get_session_ctx() as session:
+        # What the backup held waiting to be sent may have reached the authority since.
+        await scheduler.hold_unsent(session)
+        await session.commit()
     await asyncio.to_thread(_swap_roots, prepared)
     return modules, _apply_modules(modules)
 
@@ -1013,12 +1019,15 @@ def _start_failed(prepared: PreparedRecovery, exc: Exception):
 
 @asynccontextmanager
 async def _recovery_locks():
-    """Exclude connector work, then pause writes, for a coherent safety archive and restore."""
+    """Exclude connector work, then pause writes, for a coherent safety archive and restore;
+    once writes resume, the statutory operations the restore held are shown as unanswered."""
+    from celerp.compliance.scheduler import announce_unanswered
     from celerp.connectors.ownership import connector_maintenance_guard
     from celerp.services.backup_state import writes_paused
     async with connector_maintenance_guard():
         with writes_paused():
             yield
+        await announce_unanswered()
 
 
 @asynccontextmanager

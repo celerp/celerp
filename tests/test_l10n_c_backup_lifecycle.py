@@ -646,3 +646,18 @@ async def test_installation_recovery_sends_nothing_the_backup_held_unsent(
     answered = await get(real_client, owner, doc_id)
     assert answered["status"] == ("void" if kind == "void" else answered["status"]) and answered["status"] != "draft", answered
     assert answered["legal_facts"].get("outcome_unknown") is None, answered
+
+
+async def test_nothing_is_sent_while_a_recovery_pauses_writes(real_engine, real_client, zz_modules, data_dir, _authority):
+    """While System Recovery pauses writes the scheduler sends nothing: what the recovery
+    restores waiting to be sent is held first (``hold_unsent``), never sent from the old
+    database or the new one mid-replacement. Once writes resume it is sent as before."""
+    from celerp.services.backup_state import writes_paused
+
+    auth = await _governed_company(real_engine, real_client)
+    await _sending(real_client, auth)
+    calls = len(_authority.CALLS)
+    with writes_paused():
+        assert await _run() == 0
+    assert len(_authority.CALLS) == calls, "nothing is sent while writes are paused"
+    assert await _run() == 1
