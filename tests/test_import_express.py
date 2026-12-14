@@ -845,3 +845,28 @@ def test_express_two_customers_of_one_name_refused(tmp_path):
     book = _book(tmp_path, build.backup(tables))
     assert book.contacts[name].roles == {"customer", "supplier"}
     assert (book.documents["S:IV6901"].contact, book.documents["P:RR6901"].contact) == (name, name)
+
+
+def test_express_line_discount_amount_imports_as_its_percentage(tmp_path):
+    """IV6902 sells 500 pens at 5 with 500 off (STCRD.DISCAMT, an amount): 20% of the 2,500
+    they come to, leaving 2,000. The line carries 20 as its percentage, never 500; writing the
+    books back gives Express its 500 again. An amount no percentage gives back to the satang is
+    refused, as is an amount off a line of no value."""
+    from celerp.importers.adapters.express.book import read_express, write_tables
+
+    book = _book(tmp_path)
+    assert [(ln.discount, ln.net) for ln in book.documents["S:IV6902"].lines] == [(Decimal("20"), Decimal("2000"))]
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup())], FULL)
+    [doc] = [d for d in manifest.bundle.documents if d.ref == "IV6902"]
+    assert [(ln.discount_percent, ln.total_price) for ln in doc.line_items] == [(Decimal("20"), Decimal("2000"))]
+    [card] = [r for r in write_tables(book)["STCRD"] if r["DOCNUM"] == "IV6902"]
+    assert (card["DISCAMT"], card["TRNVAL"]) == (Decimal("500"), Decimal("2000"))
+    assert read_express(write_tables(book)) == book
+
+    for quantity, price, discount, value in ((1, 30_000_000, 10_000_000, 20_000_000), (0, 0, 10, -10)):
+        tables = build.company()
+        [pens] = [r for r in tables["STCRD"].records if r["DOCNUM"] == "IV6902"]
+        pens.update(TRNQTY=Decimal(quantity), UNITPR=Decimal(price), DISCAMT=Decimal(discount), TRNVAL=Decimal(value))
+        assert _refused(_book, tmp_path, build.backup(tables)) == t(
+            "migration.err_express_line_discount", number="IV6902", line="1", discount=f"{discount:,}",
+            gross=f"{quantity * price:,}"), (quantity, price)
