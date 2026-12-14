@@ -554,9 +554,11 @@ class StripeConnector(ConnectorBase):
 
     async def same_store(self, ctx: ConnectorContext, records: list[dict]) -> bool:
         """Stripe ids are unique across all accounts, so a sampled record counts when the
-        account still has the Stripe object it was imported from (_stripe_object)."""
+        account still has the Stripe object it was imported from (_stripe_object), asked of the
+        account being proven (``ctx``)."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-            matches = [(found := _stripe_object(r)) is not None and await self._get(client, *found) is not None
+            matches = [(found := _stripe_object(r)) is not None
+                       and await self._get(client, *found, account=ctx.store_handle) is not None
                        for r in records]
         return store_holds_records(matches)
 
@@ -577,9 +579,11 @@ class StripeConnector(ConnectorBase):
                 return page.get("data") or [], _next_query(q, page)
             return await follow_pages(ask, query)
 
-    async def _get(self, client: RateLimitedClient, resource: str, object_id: str) -> dict[str, Any] | None:
-        """One Stripe object's current state, or None when Stripe no longer has it."""
-        resp = await client.get(f"{_api_base()}/{resource}/{object_id}", headers=_headers())
+    async def _get(self, client: RateLimitedClient, resource: str, object_id: str,
+                   account: str | None = None) -> dict[str, Any] | None:
+        """One Stripe object's current state on ``account`` (_headers), or None when Stripe no
+        longer has it."""
+        resp = await client.get(f"{_api_base()}/{resource}/{object_id}", headers=_headers(account))
         if resp.status_code == 404 and _object_missing(resp):
             return None
         resp.raise_for_status()
