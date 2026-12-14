@@ -961,6 +961,27 @@ async def test_deleting_a_share_a_person_recorded_puts_that_share_back_and_nothi
     assert sum(b) + sum(c) + 700 == 1300
 
 
+async def test_deleting_a_cash_payment_whose_reference_reads_a_recorded_share_puts_nothing_back(stripe_company):
+    """in_a's 700.00 share recorded on in_c, then a cash payment on in_c whose free-text
+    reference reads that share, deleted: the cash payment is no part of the Stripe payment, so
+    the share stays recorded on in_c and nothing goes back with the unmatched payments."""
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    r = await co.api.post("/docs/doc:stripe:invoice:in_c/payment", headers=co.headers, json={
+        "amount": 1.0, "method": "cash", "payment_date": "2026-03-06", "bank_account": "1111",
+        "reference": "pi_split:in_a"})
+    assert r.status_code == 200, r.text
+    cash = next(p for p in (await doc_of(co, "in_c"))["payments"] if p.get("method") == "cash")
+
+    r = await co.api.delete(f"/docs/doc:stripe:invoice:in_c/payments/{cash['index']}", headers=co.headers)
+
+    assert r.status_code == 200, r.text
+    assert (await _unmatched(co))["items"] == []
+    b, c = _held(await doc_of(co, "in_b")), _held(await doc_of(co, "in_c"))
+    assert (b, sorted(c)) == ([300.0], [300.0, 700.0])
+
+
 async def test_a_ledger_rebuild_gives_back_every_split_payment_record_as_stored(stripe_company):
     """Shares posted on two invoices, one recorded by a person beside another invoice's own share,
     refunds off two shares and the release: replaying the ledger rebuilds every record exactly as
