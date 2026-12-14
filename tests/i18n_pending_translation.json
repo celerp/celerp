@@ -36,6 +36,14 @@
         "stated"
       ]
     },
+    "migration.err_express_item_code_holding": {
+      "en": "Celerp could not read this Express backup: item {code} has the code Celerp gives the stock of item {item} at location {location}, so the two would be mixed up. Nothing was imported. In Express, give item {code} another code, then make a new backup and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+      "params": [
+        "code",
+        "item",
+        "location"
+      ]
+    },
     "migration.err_express_journal_lines_orphan": {
       "en": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
       "params": [

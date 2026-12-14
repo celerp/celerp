@@ -173,15 +173,20 @@ class _Reader:
 
     def read_stock(self) -> None:
         book = self.book
-        rows = [r for r in self.rows("STLOC") if r["STKCOD"] in book.items]
+        rows = [r for r in self.keyed("STLOC", ("STKCOD", "LOCCOD")) if r["STKCOD"] in book.items]
         book.locations = sorted({r["LOCCOD"] for r in rows})
         totals: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
         for r in rows:
             quantity, value = r["LOCBAL"] or ZERO, r["LOCVAL"] or ZERO
             totals[r["STKCOD"]][0] += quantity
             totals[r["STKCOD"]][1] += value
+            key = f"{r['STKCOD']}|{r['LOCCOD']}"
+            # Stock held away from the main location is kept under this key beside the items' own
+            # codes: an item coded the same would have the one's stock taken for the other's.
+            if key in book.items:
+                raise ScanError(t("migration.err_express_item_code_holding", code=key, item=r["STKCOD"],
+                                  location=r["LOCCOD"]))
             if r["LOCCOD"] != book.locations[0] and (quantity or value):
-                key = f"{r['STKCOD']}|{r['LOCCOD']}"
                 book.holdings[key] = StockHolding(key, r["STKCOD"], r["LOCCOD"])
                 book.stock[key] = (quantity, value)
         for item, (quantity, value) in totals.items():
