@@ -9893,7 +9893,7 @@
   "exchange.unreadable.not_date": "{term} は日付（YYYY-MM-DD）ではありません。",
   "exchange.unreadable.mismatch": "{term} は {stated} ですが、{what} {computed} です。",
   "exchange.unreadable.too_long": "{term} が {max} 文字を超えています。",
-  "exchange.unreadable.type_code": "BT-3 は {code} です。取り込めるのは請求書 (380) またはクレジットノート (381)のみです。",
+  "exchange.unreadable.type_code": "BT-3 は {code} です。取り込めるのは請求書 (380) またはクレジットメモ (381) のみです。",
   "exchange.unreadable.currency": "BT-5 の {currency} は、このアプリが認識する通貨コードではありません。",
   "exchange.unreadable.seller_id": "BT-31 は制御文字を含まず、1～{max} 文字でなければなりません。",
   "exchange.unreadable.line_too_long": "明細行 {line} の {term} が {max} 文字を超えています。",

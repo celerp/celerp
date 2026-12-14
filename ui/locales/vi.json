@@ -9893,7 +9893,7 @@
   "exchange.unreadable.not_date": "{term} không phải là ngày (YYYY-MM-DD).",
   "exchange.unreadable.mismatch": "{term} có giá trị {stated}, nhưng {what} {computed}.",
   "exchange.unreadable.too_long": "{term} dài hơn {max} ký tự.",
-  "exchange.unreadable.type_code": "BT-3 là {code}: chỉ nhập hóa đơn (380) hoặc chứng từ ghi có (381).",
+  "exchange.unreadable.type_code": "BT-3 là {code}: chỉ nhập hóa đơn (380) hoặc phiếu ghi có (381).",
   "exchange.unreadable.currency": "BT-5 {currency} không phải là mã tiền tệ mà ứng dụng nhận diện.",
   "exchange.unreadable.seller_id": "BT-31 phải dài từ 1 đến {max} ký tự và không chứa ký tự điều khiển.",
   "exchange.unreadable.line_too_long": "{term} của dòng {line} dài hơn {max} ký tự.",
