@@ -32902,7 +32902,6 @@
     "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:doc.converted_to_bill]": 3.9437948071863502,
     "default_modules/celerp-subscriptions/tests/test_schedule_terms_table.py::test_a_hostile_term_through_any_door_is_refused_or_stored_readable[event:doc.finalized]": 1.8368955238256603,
     "tests/test_l10n_c_backup_lifecycle.py::test_replace_and_reset_refused_once_anything_was_sent": 3.1368700629100204,
-    "tests/test_l10n_c_backup_lifecycle.py::test_restored_invoice_caught_mid_send_comes_back_as_never_sent": 2.3928704978898168,
     "tests/test_l10n_c_outcome_grid.py::test_a_voided_document_keeps_no_refusal_to_resolve[refusal0]": 0.0040391599759459496,
     "tests/test_l10n_c_outcome_grid.py::test_a_voided_document_keeps_no_refusal_to_resolve[refusal1]": 0.002974384929984808,
     "tests/test_l10n_c_slots.py::test_a_module_that_needs_no_pack_is_admitted_with_no_pack_loaded": 0.0027164979837834835,
@@ -39145,5 +39144,14 @@
     "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[charges-at-two-rates]": 0.08024590648710728,
     "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[amendment]": 1.7858477104455233,
     "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[posting refused]": 0.7917668190784752,
-    "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[unanswered]": 0.7220467389561236
+    "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[unanswered]": 0.7220467389561236,
+    "tests/test_l10n_c_backup_lifecycle.py::test_installation_recovery_sends_nothing_the_backup_held_unsent[invoice]": 3.0566284097731113,
+    "tests/test_l10n_c_backup_lifecycle.py::test_installation_recovery_sends_nothing_the_backup_held_unsent[void]": 2.2750914013013244,
+    "tests/test_l10n_c_backup_lifecycle.py::test_nothing_is_sent_while_a_recovery_pauses_writes": 0.6691379533149302,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[delivery-accepted]": 2.48193560866639,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[delivery-rejected]": 2.6306923567317426,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[invoice-accepted]": 2.6596148652024567,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[invoice-rejected]": 2.4949415270239115,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[void-accepted]": 2.918236266821623,
+    "tests/test_l10n_c_backup_lifecycle.py::test_restored_operation_the_backup_left_unanswered_is_not_sent_again[void-rejected]": 2.3442835323512554
 }
