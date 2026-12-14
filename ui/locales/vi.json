@@ -9917,6 +9917,8 @@
   "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
   "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
+  "exchange.unreadable.what.line_net": "line {line} is booked at",
+  "exchange.unreadable.what.taxable": "the document's taxable amounts add up to",
   "tool.add_branch_compliance_branches_post": "Thêm chi nhánh hoặc điểm bán hàng tại một địa điểm của công ty, kèm giấy phép do cơ quan thuế cấp.",
   "tool.change_branch_compliance_branches__branch_id__patch": "Thay đổi điểm bán hàng hoặc giấy phép của chi nhánh, chẳng hạn kết thúc giấy phép vào một ngày.",
   "tool.delete_credential_compliance_credentials__handle__delete": "Xóa thông tin xác thực đã lưu của cơ quan thuế; bị từ chối khi còn thao tác đang mở sử dụng nó.",

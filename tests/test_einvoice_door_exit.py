@@ -51,7 +51,7 @@ def _door(fmt, invoice):
     from celerp_docs.routes_share import einvoice_document
     wire = {"ubl": ubl, "cii": cii}[fmt]
     parsed = wire.read(wire.write(invoice))
-    return parsed, einvoice_document(parsed)
+    return parsed, einvoice_document(parsed, {})
 
 
 def _as_booked(invoice, document):
@@ -115,3 +115,34 @@ def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corr
     corrupt(document, 0.01)
     with pytest.raises(en16931.Unreadable, match=term):
         en16931.check_recomputed(invoice, document, booked=True)
+
+
+def test_an_own_document_stored_at_a_total_its_lines_do_not_reach_is_refused_at_export_naming_its_total():
+    """An own invoice whose negative subtotal the document money stores as a total of 0 is never sent
+    at another total: the export reads the stored 0 (from_document) and refuses it naming BT-112."""
+    from celerp.exchange.en16931 import Unexportable, _tax, exported
+    line = {"name": "returned goods", "quantity": -1.0, "unit_price": 45.0, "line_total": -45.0,
+            "taxes": _tax("Z", D(0))}
+    doc = {"doc_type": "invoice", "ref_id": "INV-1", "issue_date": "2026-11-01", "currency": "EUR",
+           "company_name": "Seller", "contact_company_name": "Buyer", "line_items": [line], "tax": 0.0,
+           "total": 0.0}
+    with pytest.raises(Unexportable) as refused:
+        exported(doc, "d1")
+    assert "BT-112" in str(refused.value.params), refused.value.params
+
+
+def test_the_door_holds_the_document_to_the_file_after_the_purchase_codes(monkeypatch):
+    """The exit check runs on the document the import files, after each line tax takes the company's
+    purchase code: a code that would book a line at another rate is refused naming the taxable amount
+    the rate loses (BT-116), never filed."""
+    from celerp.exchange import en16931
+    from celerp_docs import routes_share
+    real = routes_share._purchase_codes
+
+    def other_rate(document, settings):
+        real(document, settings)
+        document["line_items"][0]["taxes"][0]["rate"] = 10.0
+
+    monkeypatch.setattr(routes_share, "_purchase_codes", other_rate)
+    with pytest.raises(en16931.Unreadable, match="BT-116"):
+        _door("ubl", _combined("EUR", "0.01", True, True))

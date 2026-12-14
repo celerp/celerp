@@ -308,7 +308,8 @@ def from_document(doc: dict) -> Invoice:
     line_total = money_total(line.net for line in lines)
     tax_exclusive = line_total - discount + shipping
     tax_total = money(doc_tax(doc))
-    total = money(doc_value(doc, "total") or 0) or tax_exclusive + tax_total
+    stored = doc_value(doc, "total")
+    total = tax_exclusive + tax_total if stored in (None, "") else money(stored)
     type_code = TYPE_CODES[doc["doc_type"]]
     return Invoice(
         number=str(doc.get("ref_id") or doc.get("doc_number") or ""),
@@ -480,26 +481,50 @@ def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
 ROUNDING_LINE = "Rounding amount"
 
 
-def check_recomputed(invoice: Invoice, document: dict) -> None:
+def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed), within one minor unit per line: each VAT rate's taxable amount (BT-116) and tax
     (BT-117), so no group is booked at another rate, then the tax (BT-110) and total (BT-112);
     Unreadable naming the term otherwise. A payable rounding amount (BT-114) is booked as a line
     with no tax (to_document), which the invoice's own amounts do not hold: it comes off the 0%
-    taxable amount and the total before they are compared."""
+    taxable amount and the total before they are compared.
+
+    ``booked`` holds the document the import files, its stated nets and tax bound, to the file
+    exactly: each line's net (BT-131), each rate's tax (BT-117), the taxable amounts over all rates
+    (BT-109), the tax (BT-110) and the total (BT-112). A rate's taxable amount (BT-116), both as read
+    back and, at a rate above 0, as the bases its stored tax entries record (the figure a tax return
+    reads), keeps the tolerance, as the document spreads a document allowance over the lines pro rata."""
     from celerp.services.money import currency_dp
+    from celerp.tax_regimes import tax_entries
 
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
+    exact = ZERO if booked else tolerance
     recomputed = from_document(document)
-    stated, booked = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
+    if booked:
+        for line, net in zip(invoice.lines, (line.net for line in recomputed.lines), strict=False):
+            _close("BT-131", line.net, net, ZERO, _what("line_net", line=line.id))
+    stated, booked_groups = _by_rate(invoice.tax_subtotals), _by_rate(recomputed.tax_subtotals)
     if invoice.rounding:
-        booked.setdefault(ZERO, [ZERO, ZERO])[0] = money_net(booked.setdefault(ZERO, [ZERO, ZERO])[0], invoice.rounding)
-    for rate in sorted(stated.keys() | booked.keys()):
-        (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked.get(rate, (ZERO, ZERO))
+        zero = booked_groups.setdefault(ZERO, [ZERO, ZERO])
+        zero[0] = money_net(zero[0], invoice.rounding)
+    for rate in sorted(stated.keys() | booked_groups.keys()):
+        (taxable, tax), (booked_taxable, booked_tax) = stated.get(rate, (ZERO, ZERO)), booked_groups.get(rate, (ZERO, ZERO))
         _close("BT-116", taxable, booked_taxable, tolerance, _what("rate_amount", rate=number(rate)))
-        _close("BT-117", tax, booked_tax, tolerance, _what("rate_vat", rate=number(rate)))
-    _close("BT-110", invoice.tax_total, recomputed.tax_total, tolerance, _what("lines_vat"))
-    _close("BT-112", invoice.total, recomputed.total - invoice.rounding, tolerance, _what("document"))
+        _close("BT-117", tax, booked_tax, exact, _what("rate_vat", rate=number(rate)))
+    if booked:
+        _close("BT-109", invoice.tax_exclusive, money_total(taxable for taxable, _ in booked_groups.values()), ZERO,
+               _what("taxable"))
+        bases: dict[Decimal, Decimal] = {}
+        for li in [*(document.get("line_items") or []), {"taxes": document.get("shipping_taxes")}]:
+            for tax in tax_entries(li.get("taxes")):
+                rate = to_decimal(tax.get("rate") or 0)
+                bases[rate] = money_total((bases.get(rate, ZERO), to_decimal(tax.get("base") or 0)))
+        for rate, (taxable, _) in sorted(stated.items()):
+            if not rate:  # a 0% share has no tax entry of its own (a shipping taxed on a share)
+                continue
+            _close("BT-116", taxable, bases.get(rate, ZERO), tolerance, _what("rate_amount", rate=number(rate)))
+    _close("BT-110", invoice.tax_total, recomputed.tax_total, exact, _what("lines_vat"))
+    _close("BT-112", invoice.total, recomputed.total - invoice.rounding, exact, _what("document"))
 
 
 def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> list[dict]:

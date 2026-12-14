@@ -268,13 +268,15 @@ def _public_bundle_doc(doc: dict) -> dict:
     return out
 
 
-def _sanitize_bundle_doc(doc: dict) -> dict:
+def _sanitize_bundle_doc(doc: dict, *, stated_nets: bool = False) -> dict:
     """Rebuild a doc from an allowlist and recompute every monetary value locally.
 
     Nothing from the sender's bundle is trusted for money or status: line totals
     are derived here from quantity × price, and the discount, taxes and totals
     from the same calculation every document uses, so a tampered bundle can
-    never misstate the figures the recipient sees.
+    never misstate the figures the recipient sees. ``stated_nets`` takes each
+    line's amount as the line states it instead (an e-invoice's BT-131, which
+    en16931.check has already bound), so the one calculation runs on them.
     """
     if not isinstance(doc, dict):
         raise HTTPException(status_code=422, detail=t("documents.err_share_damaged"))
@@ -301,7 +303,7 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     lines: list[dict] = []
     for raw in public.get("line_items") or []:
         line: dict = {k: v for k, v in raw.items() if k in _LINE_STR_FIELDS or k in _LINE_NUM_FIELDS}
-        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0),
+        line["line_total"] = to_stored_float(document_line_amount(raw if stated_nets else line, currency) or to_decimal(0),
                                              what="received.th_line_total")
         taxes = _sanitize_taxes(raw.get("taxes"))
         if taxes:
@@ -880,25 +882,27 @@ def _purchase_codes(document: dict, company_settings: dict) -> None:
             match = matching_tax(codes, "", float(tax.get("rate") or 0), day,
                                  categories_of(str(tax.get("code") or "")))
             if match is not None:
-                taxes[i] = {**line_tax(match, day, "purchase"), "amount": tax.get("amount")}
+                taxes[i] = line_tax(match, day, "purchase")
 
 
-def einvoice_document(invoice) -> dict:
+def einvoice_document(invoice, company_settings: dict) -> dict:
     """The document a received e-invoice files as: its terms checked (en16931.check), then the
-    shared-bundle allowlist and money, except that each line keeps the net the file states (BT-131,
+    shared-bundle allowlist and money computed once from the net each line states (BT-131,
     already bound by the check), so the bill owes what the supplier asks; a shared bundle's lines
-    are recomputed, an e-invoice's are not. Each rate keeps the tax the file states within the
-    check's tolerance. Raises en16931.Unreadable naming the term a file fails."""
+    are recomputed, an e-invoice's are not. The recompute is held to the file within the check's
+    tolerance; then each rate takes the tax the file states, each line tax the company's purchase
+    code (_purchase_codes), and the money is computed as the booking computes it. The document
+    returned is held to the file exactly (check_recomputed booked). Raises en16931.Unreadable
+    naming the term a file fails."""
     from celerp.exchange import en16931
 
     en16931.check(invoice)
-    issued = en16931.to_document(invoice)
-    document = _sanitize_bundle_doc(issued)
-    for line, stated in zip(document["line_items"], issued["line_items"], strict=True):
-        line["line_total"] = stated["line_total"]
+    document = _sanitize_bundle_doc(en16931.to_document(invoice), stated_nets=True)
     en16931.check_recomputed(invoice, document)
     document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
-    document.update(document_money(document, document["line_items"], document["currency"], keep_unrated_tax=False))
+    _purchase_codes(document, company_settings)
+    document.update(document_money(document, document["line_items"], invoice.currency, keep_unrated_tax=False))
+    en16931.check_recomputed(invoice, document, booked=True)
     return document
 
 
@@ -925,10 +929,9 @@ async def import_einvoice(
         filename = (upload.filename or "e-invoice.xml")[:_MAX_STR]
     try:
         invoice = read(raw)
-        document = einvoice_document(invoice)
+        document = einvoice_document(invoice, company_settings)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
-    _purchase_codes(document, company_settings)
     seller = invoice.seller
     bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,
                          "document": invoice.number}}

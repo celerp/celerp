@@ -9646,6 +9646,8 @@
   "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
   "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
+  "exchange.unreadable.what.line_net": "line {line} is booked at",
+  "exchange.unreadable.what.taxable": "the document's taxable amounts add up to",
   "received.th_stated_paid": "Paid, as the sender states",
   "tax_return.no_module": "This company's country has no tax returns yet. Install its compliance module to prepare and file them.",
   "tax_return.err_types_failed": "The compliance module {module} could not list return types",

@@ -9917,6 +9917,8 @@
   "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
   "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
+  "exchange.unreadable.what.line_net": "line {line} is booked at",
+  "exchange.unreadable.what.taxable": "the document's taxable amounts add up to",
   "tool.add_branch_compliance_branches_post": "Ajouter un établissement ou un point de vente sur un site de l'entreprise, avec l'autorisation donnée par l'administration fiscale.",
   "tool.change_branch_compliance_branches__branch_id__patch": "Modifier le point de vente ou l'autorisation d'un établissement, par exemple mettre fin à l'autorisation à une date.",
   "tool.delete_credential_compliance_credentials__handle__delete": "Supprimer des identifiants enregistrés de l'administration fiscale ; refusé tant qu'une opération qui les utilise est ouverte.",

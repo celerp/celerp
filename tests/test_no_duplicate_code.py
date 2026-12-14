@@ -811,7 +811,6 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes_share.py::<module>',
            'default_modules/celerp-docs/celerp_docs/routes_share.py::_sanitize_bundle_doc x2',
            'default_modules/celerp-docs/celerp_docs/routes_share.py::download_share_bundle x3',
-           'default_modules/celerp-docs/celerp_docs/routes_share.py::import_einvoice',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/demo.py::seed_demo_assets',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/disposal.py::_plan_asset',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/disposal.py::record x2',

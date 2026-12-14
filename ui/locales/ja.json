@@ -9917,6 +9917,8 @@
   "exchange.unreadable.what.rate_amount": "the document's taxable amount at {rate}% recomputes to",
   "exchange.unreadable.what.rate_vat": "the document's VAT at {rate}% recomputes to",
   "exchange.unreadable.what.document": "the document recomputes to",
+  "exchange.unreadable.what.line_net": "line {line} is booked at",
+  "exchange.unreadable.what.taxable": "the document's taxable amounts add up to",
   "tool.add_branch_compliance_branches_post": "会社の拠点に支店または販売拠点を追加し、税務当局から受けた許可を登録します。",
   "tool.change_branch_compliance_branches__branch_id__patch": "支店の販売拠点または許可を変更します。例えば、ある日付で許可を終了します。",
   "tool.delete_credential_compliance_credentials__handle__delete": "保存された税務当局の認証情報を削除します。それを使う処理が未完了の間は拒否されます。",
