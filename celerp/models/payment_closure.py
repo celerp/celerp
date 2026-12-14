@@ -87,11 +87,6 @@ class UnmatchedPayment(Base):
     # and its release goes there. None while it is unmatched.
     recorded_company: Mapped[str | None] = mapped_column(sa.String(64), nullable=True, index=True)
     recorded_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
-    # The card disputes recorded on a share Stripe then moved here, keyed by dispute, in the
-    # shape a payment entry holds them (``disputes``): they go on the invoice a person records
-    # the payment on, or the invoice Stripe gives it to (``payments._put_disputes``). None when
-    # it holds none.
-    disputes: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
 
 class ReceiptAllocation(Base):
@@ -99,12 +94,25 @@ class ReceiptAllocation(Base):
     the relay read it from Stripe (the delivery's allocation_seq): a delivery of an older
     allocation that arrives later, after its lease ran out or on a retry, changes nothing.
     Kept by the payment's reference, not company data, like the unmatched payments: it
-    holds while the payment is posted, unmatched, moved or its company is gone."""
+    holds while the payment is posted, unmatched, moved or its company is gone.
+
+    It also keeps what follows on the payment as a whole, so no allocation change drops it:
+    when Stripe released it, and the card disputes of it no invoice holds."""
 
     __tablename__ = "receipt_allocations"
 
     reference: Mapped[str] = mapped_column(sa.String(255), primary_key=True)
-    seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    # None while no allocation was applied: a release or dispute step arrived first.
+    seq: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    # When Stripe released the payment (Stripe was disconnected); every part of it written
+    # from then on is released with it (``payments._allocate``). None while it is linked.
+    released_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # The card disputes of the payment no invoice holds, keyed by dispute: one taken off the
+    # share Stripe moved, in the shape a payment entry holds it, and the steps not recorded
+    # on any invoice yet (``pending``: a step that arrived while the payment was unmatched or
+    # its company gone, or the steps of a company that was reset). They go on the invoice
+    # that holds the payment next (``payments._place_receipt_disputes``). None when none.
+    disputes: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
 
 class UnmatchedRefund(Base):

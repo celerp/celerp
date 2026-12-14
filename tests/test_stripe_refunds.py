@@ -628,18 +628,16 @@ async def test_a_refund_stripe_reports_for_a_released_payment_is_kept_not_posted
     assert await _kept_refunds(real_engine) == [("re_1", 1, "applied", "pi_1", 20000, str(a), invoice)]
 
 
-async def test_a_release_for_a_payment_not_recorded_yet_waits_for_it(real_engine, real_client, monkeypatch):
+async def test_a_release_for_a_payment_not_recorded_yet_is_kept_for_it(real_engine, real_client, monkeypatch):
     boss, a, b = await _harbor(real_engine)
     invoice = await _invoice(real_client, real_engine, boss, a)
     cloud = _RefundCloud(monkeypatch, real_engine)
     cloud.release(a, invoice, RELEASED_AT)
     await cloud.deliver()
-    assert [d["acked"] for d in cloud.deliveries] == [False]
+    assert [d["acked"] for d in cloud.deliveries] == [True]  # kept on the payment
 
     cloud.pay(a, invoice, "pi_1", paid_at=PAID_AT, books=BOOKS)
-    await cloud.deliver()  # the payment lands; the release is still waiting
-    assert [d["acked"] for d in cloud.deliveries] == [False, True]
-    await cloud.deliver()
+    await cloud.deliver()  # the payment lands, released with it
 
     assert all(d["acked"] for d in cloud.deliveries)
     assert _payment(await _doc(real_engine, invoice))["stripe_released_at"] == RELEASED_AT.isoformat()

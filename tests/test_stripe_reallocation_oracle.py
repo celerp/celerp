@@ -202,25 +202,27 @@ async def test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored(stripe_c
         await _rebuilds_as_stored(co)
 
 
-async def test_a_dispute_while_the_payment_holds_no_invoice_waits_with_the_kept_payment(stripe_company):
+async def test_a_dispute_while_the_payment_holds_no_invoice_is_kept_with_the_payment(stripe_company):
     """O7: Stripe moves pi_split onto the customer's balance and the relay sends the dispute
-    with that allocation (shares []). It is not acknowledged and no invoice records it; once
-    Stripe attaches the payment again the dispute is recorded once, on the share delivered."""
+    with that allocation (shares []). The payment keeps it and no invoice records it; once
+    Stripe attaches the payment again the dispute is recorded once, on the share delivered,
+    and delivered again it changes nothing."""
     from celerp.services.payments import receive_dispute
     from test_split_payment_import import _dispute, _dispute_of
     co = stripe_company
     await _two_open_invoices(co)
     for stage in ("A", "none"):
         await _deliver(co, stage)
-    assert await receive_dispute(_dispute(co, "funds_withdrawn", shares=())) is False
+    assert await receive_dispute(_dispute(co, "funds_withdrawn", shares=())) is True
     for invoice in TOTALS:
         assert _dispute_of(await doc_of(co, invoice)) is None, invoice
     await _reconciled(co, "none")
     await _rebuilds_as_stored(co)
     await _deliver(co, "A again")
-    assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
-    recorded = [i for i in TOTALS if _dispute_of(await doc_of(co, i))]
-    assert len(recorded) == 1, recorded
+    for _ in range(2):  # recorded with the payment, then delivered again: no change
+        recorded = [i for i in TOTALS if _dispute_of(await doc_of(co, i))]
+        assert len(recorded) == 1, recorded
+        assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
     await invariants(co, 1000.0)
     await _rebuilds_as_stored(co)
 

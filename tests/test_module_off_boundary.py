@@ -947,7 +947,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
     **{("celerp/services/payments.py", name): _PAYMENT_STEP for name in (
         "_apply_refund", "_apply_release", "record_unmatched_payment", "_receive_split",
         "_person_refund", "_person_refund_pieces", "_move_dispute", "_refunds_on_share",
-        "_take_back_refunds", "_apply_kept_refund")},
+        "_take_back_refunds", "_apply_kept_refund", "_take_off_leaving", "_record_dispute_step")},
     ("celerp/services/peer_documents.py", "receive_document"): _PEER,
     ("celerp/services/peer_documents.py", "_choose_funds"): _PEER,
     ("celerp/services/peer_lines.py", "outside_waiting"):

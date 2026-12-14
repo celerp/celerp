@@ -50,7 +50,7 @@ async def test_before_the_payment_arrives_only_a_refund_is_kept(client, session,
     from celerp.services.payments import receive_dispute, receive_fees, receive_refund, receive_release
     tok = await _register(client)
     cid = _company_id(tok)
-    assert await receive_release(_release(cid)) is False
+    assert await receive_release(_release(cid)) is True  # kept on the payment
     assert await receive_dispute(_dispute(cid)) is False
     assert await receive_fees(_fees(cid)) is False
     assert await receive_refund(_refund(cid, "re_early")) is True
@@ -65,8 +65,8 @@ async def test_each_later_delivery_is_kept_with_the_unmatched_payment(client, se
     cid = _company_id(tok)
     assert await receive_payment(_payment(cid)) is True
     assert await receive_refund(_refund(cid, "re_kept")) is True
-    # A dispute stays with Cloud until a person records the payment (then it lands there).
-    assert await receive_dispute(_dispute(cid)) is False
+    # The payment keeps a dispute until a person records it (then it lands there).
+    assert await receive_dispute(_dispute(cid)) is True
     assert await receive_fees(_fees(cid)) is True
     assert await receive_release(_release(cid)) is True
     body = (await client.get("/payments/unmatched", headers=_h(tok))).json()

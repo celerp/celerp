@@ -123,6 +123,7 @@ INFRASTRUCTURE: dict[str, str] = {
     "payment_recoveries": "a System Recovery restore of the install, for Celerp Connect: services/payments.py",
     "unmatched_payments": "payments received for no company the install holds: services/payments.py",
     "unmatched_refunds": "refunds received for no company the install holds: services/payments.py",
+    "receipt_allocations": "each online payment's order, release and disputes no invoice holds: services/payments.py",
 }
 
 # The writes a request may make after judging its authority again without the company

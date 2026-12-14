@@ -150,9 +150,9 @@ async def test_a_disputed_share_follows_stripe_when_the_dispute_arrived_first(st
 async def test_a_dispute_on_a_payment_stripe_detached_is_recorded_once_wherever_it_lands(stripe_company, order,
                                                                                            settled):
     """pi_split pays 600.00 on in_a; the customer disputes it (funds withdrawn) and Stripe detaches it from
-    every invoice, in either order. While it is unmatched no invoice holds the dispute and each later step
-    waits; then a person records it on in_a, or Stripe gives it back to in_a, and the dispute closes
-    lost. Whichever order, the dispute is on in_a's payment once, each step is posted once, and the
+    every invoice, in either order. While it is unmatched no invoice holds the dispute and the payment
+    keeps each later step; then a person records it on in_a, or Stripe gives it back to in_a, with the
+    dispute closed lost. Whichever order, the dispute is on in_a's payment once, each step is posted once, and the
     accounts are the same."""
     from celerp.services.payments import receive_dispute, receive_payment
     co = stripe_company
@@ -166,30 +166,30 @@ async def test_a_dispute_on_a_payment_stripe_detached_is_recorded_once_wherever_
     if order == "dispute-first":
         assert await receive_dispute(step("funds_withdrawn", on_a)) is True
         assert await receive_payment(_split(co, 60000, shares=off)) is True
-        waiting = []
+        steps = []
     else:
         assert await receive_payment(_split(co, 60000, shares=off)) is True
-        assert await receive_dispute(step("funds_withdrawn", off)) is False  # waits at the relay
-        waiting = [step("funds_withdrawn", off)]
-    assert await receive_dispute(step("closed", off, "lost")) is False
-    waiting.append(step("closed", off, "lost"))
+        assert await receive_dispute(step("funds_withdrawn", off)) is True  # kept on the payment
+        steps = [step("funds_withdrawn", off)]
+    assert await receive_dispute(step("closed", off, "lost")) is True
+    steps.append(step("closed", off, "lost"))
     docs = {k: await doc_of(co, k) for k in TOTAL}
     assert [k for k, d in docs.items() if _dispute_of(d)] == []
     assert {k: float(d["amount_outstanding"]) for k, d in docs.items()} == TOTAL
     kept = {p["reference"]: sorted(p["disputes"]) for p in (await _unmatched(co))["items"]}
-    assert kept == {"pi_split:balance": ["dp_split"] if order == "dispute-first" else []}
+    assert kept == {"pi_split:balance": ["dp_split"]}
     if settled == "recorded by a person":
         r = await co.api.post("/payments/unmatched/record", headers=co.headers,
                               json={"reference": "pi_split:balance", "entity_id": "doc:stripe:invoice:in_a"})
         assert r.status_code == 200, r.text
     else:
         assert await receive_payment(_split(co, 60000, shares=on_a)) is True
-    for _ in range(2):  # the relay delivers what waited, then again: nothing new
-        for payload in waiting:
+    for _ in range(2):  # the relay delivers each step again: nothing new
+        for payload in steps:
             assert await receive_dispute(payload) is True
     assert (await _unmatched(co))["items"] == []
-    async with maker(co.engine)() as s:  # nothing left for a downgrade to refuse over (h1d3e5f7a9b2)
-        assert await s.scalar(text("SELECT count(*) FROM unmatched_payments WHERE disputes IS NOT NULL")) == 0
+    async with maker(co.engine)() as s:  # no dispute left on the payment for a downgrade to refuse over (j3f5a7c9d1e4)
+        assert await s.scalar(text("SELECT count(*) FROM receipt_allocations WHERE disputes IS NOT NULL")) == 0
     docs = {k: await doc_of(co, k) for k in TOTAL}
     assert {k: _dispute_of(d)["steps"] for k, d in docs.items() if _dispute_of(d)} == {
         "in_a": ["funds_withdrawn", "closed"]}
@@ -340,9 +340,9 @@ async def test_an_invoice_whose_period_is_locked_keeps_the_share_until_the_move_
 @pytest.mark.parametrize("order", ["dispute-first", "move-first"])
 async def test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order(stripe_company, order, move):
     """pi_split (1000.00 over in_a 600 and in_b 300) is disputed and Stripe changes its allocation, in either
-    order. The dispute is counted exactly once: on one invoice, kept with the unmatched payment, or (when it
-    arrives after Stripe detached the payment) waiting at the relay, never twice and never nowhere, so money
-    Stripe took always reaches the books."""
+    order. The dispute is counted exactly once: on one invoice or kept with the payment (also when it arrives
+    after Stripe detached the payment), never twice and never nowhere, so money Stripe took always reaches
+    the books."""
     from celerp.services.payments import receive_dispute, receive_payment
     co = stripe_company
     await _two_open_invoices(co)
@@ -352,15 +352,13 @@ async def test_a_dispute_of_a_split_payment_is_counted_once_whatever_the_order(s
     if order == "dispute-first":
         assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
         assert await receive_payment(_split(co, shares=shares)) is True
-        waits = False
     else:
         assert await receive_payment(_split(co, shares=shares)) is True
-        waits = not await receive_dispute(_dispute(co, "funds_withdrawn", shares=shares))
-    assert waits == (order == "move-first" and move == "detached")  # nothing to put it on: the relay keeps it
+        assert await receive_dispute(_dispute(co, "funds_withdrawn", shares=shares)) is True
     docs = {k: await doc_of(co, k) for k in TOTAL}
     on_invoices = [k for k, d in docs.items() if _dispute_of(d)]
     kept = [p["reference"] for p in (await _unmatched(co))["items"] if "dp_split" in (p.get("disputes") or {})]
-    assert len(on_invoices) + len(kept) + waits == 1, (on_invoices, kept, waits)
+    assert len(on_invoices) + len(kept) == 1, (on_invoices, kept)
 
 
 async def test_a_refusal_without_a_catalog_key_reaches_the_company_in_its_own_words(stripe_company, monkeypatch):
@@ -414,19 +412,21 @@ async def test_a_share_its_invoice_still_holds_a_dispute_on_is_never_booked_twic
     assert [k for k, d in docs.items() if _dispute_of(d)] == ["in_a"]
 
 
-async def test_disputes_with_no_holder_refuse_naming_the_payment(stripe_company):
+async def test_disputes_with_no_holder_are_kept_on_the_payment(stripe_company):
     """Disputes moved off a share when neither an invoice nor a part kept unmatched holds the
-    payment are never dropped: the delivery is refused, naming the payment, and nothing is
-    recorded, so Cloud delivers it again."""
+    payment are never dropped: the payment keeps them until a part of it is held."""
     import uuid
 
+    from celerp.models.payment_closure import ReceiptAllocation
     from celerp.services.payments import _put_disputes
 
     co = stripe_company
     async with maker(co.engine)() as s:
-        with pytest.raises(RuntimeError, match="No invoice or unmatched payment holds payment pi_nowhere"):
-            await _put_disputes(s, uuid.UUID(co.cid), "pi_nowhere", None, "in_a", [],
-                                [("dp_1", {"status": "needs_response"})])
+        await _put_disputes(s, uuid.UUID(co.cid), "pi_nowhere", None, "in_a", [],
+                            [("dp_1", {"status": "needs_response"})])
+        await s.commit()
+        kept = await s.get(ReceiptAllocation, "pi_nowhere")
+        assert kept.disputes == {"dp_1": {"status": "needs_response"}}
 
 
 @pytest.mark.parametrize("history,newest", [
