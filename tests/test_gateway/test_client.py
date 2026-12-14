@@ -1184,3 +1184,43 @@ async def test_every_declared_delivery_type_reaches_its_handler(client, monkeypa
         await client._dispatch({"type": kind, "payload": {"reference": kind}})
     await asyncio.sleep(0)
     assert sorted(seen) == [(k, k) for k in sorted(client._DELIVERIES)]
+
+
+_RECEIVERS = {
+    "invoice.payment": "celerp.services.payments.receive_payment",
+    "invoice.payment_release": "celerp.services.payments.receive_release",
+    "invoice.refund": "celerp.services.payments.receive_refund",
+    "invoice.fees": "celerp.services.payments.receive_fees",
+    "invoice.dispute": "celerp.services.payments.receive_dispute",
+    "collection.attempt": "celerp.services.collection.receive_attempt",
+    "collection.binding": "celerp.services.collection.receive_binding",
+}
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "not recorded"])
+@pytest.mark.parametrize("kind", sorted(_RECEIVERS))
+async def test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it(client, monkeypatch, kind, recorded):
+    """Every delivery type goes through its own intake; the relay is told only when the intake reports it
+    recorded, and the acknowledgement names the revision that was handed in, so a newer revision of the
+    same delivery is still sent."""
+    import asyncio
+    assert set(_RECEIVERS) == set(client._DELIVERIES)
+    received, sent = [], []
+
+    async def receive(payload):
+        received.append(payload)
+        return recorded
+
+    async def send(ws, message):
+        sent.append(message)
+    monkeypatch.setattr(_RECEIVERS[kind], receive)
+    monkeypatch.setattr(client, "_send", send)
+    client._ws = object()
+    payload = {"delivery_id": "d1", "delivery_revision": 2, "reference": "pi_1", "entity_id": "e1"}
+
+    await client._dispatch({"type": kind, "payload": payload})
+    await asyncio.gather(*client._bg_tasks)
+
+    assert received == [payload]
+    assert [m["payload"] for m in sent if m["type"] == "event.ack"] == (
+        [{"delivery_id": "d1", "delivery_revision": 2}] if recorded else [])
