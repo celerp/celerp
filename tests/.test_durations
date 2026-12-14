@@ -32976,7 +32976,6 @@
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_out_of_scope_mixed-settings1]": 0.005523692816495895,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_out_of_scope_mixed-settings2]": 0.006174504291266203,
     "tests/test_request_transaction_scope.py::test_a_job_task_cancelled_mid_statement_leaves_the_test_connection_usable": 0.3292152078356594,
-    "tests/test_company_backup_integrity.py::test_a_released_backup_restores_with_its_taxes_upgraded": 3.206821619067341,
     "tests/test_l10n_c_issuance.py::test_module_off_while_pending_keeps_it_pending_then_sends": 1.0272420302499086,
     "tests/test_l10n_country_update.py::test_localization_undo_refuses_removing_a_code_in_use": 0.23432202520780265,
     "tests/test_l10n_tax_returns.py::test_return_places_shipping_and_document_tax": 0.5725074007641524,
@@ -39096,5 +39095,7 @@
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-1440]": 0.6561656976118684,
     "tests/test_browser/test_remote_access_spacing.py::test_remote_access_reassurance_margin[chromium-390]": 0.5745343021117151,
     "tests/test_browser/test_scan_fills_starter_row.py::test_long_scan_refusal_fits_phone[chromium]": 1.5633264039643109,
-    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 2.797734993044287
+    "tests/test_browser/test_scan_fills_starter_row.py::test_scan_status_icons_keep_the_response_message[chromium]": 2.797734993044287,
+    "tests/test_company_backup_integrity.py::test_a_released_backup_restores_with_its_taxes_upgraded[6]": 3.746281733736396,
+    "tests/test_company_backup_integrity.py::test_a_released_backup_restores_with_its_taxes_upgraded[released]": 4.094668003730476
 }
