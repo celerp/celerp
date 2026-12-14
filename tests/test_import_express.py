@@ -1088,3 +1088,25 @@ def test_express_item_code_naming_a_held_location_refused(tmp_path):
     tables["STMAS"].records.append({"STKCOD": "PEN-BL|WH2", "STKDES": "Pen set", "SELLPR1": Decimal(9), "STATUS": " "})
     assert _refused(_book, tmp_path, build.backup(tables)) == t(
         "migration.err_express_item_code_holding", code="PEN-BL|WH2", item="PEN-BL", location="WH2")
+
+
+def _zip(entries: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_express_zip_of_tables_from_two_folders_refused(tmp_path):
+    """The chart and company record from one folder with the journals and the rest from another are
+    two companies' files in one zip, each named once: refused as not one company folder. The same
+    tables under one folder, or at the top of the zip with a note beside them in another folder,
+    read as before."""
+    tables = {n: d for n, d in build.members().items() if n.endswith(".DBF")}
+    mixed = _zip({("company-a/" if n in ("GLACC.DBF", "ISINFO.DBF") else "company-b/") + n: d for n, d in tables.items()})
+    assert _refused(_tables, tmp_path, mixed, "Mixed.zip") == t("migration.err_express_not_folder")
+    assert not _adapter().detect([_artifact(tmp_path, mixed, "Mixed.zip")]).matched
+
+    for entries in ({"company-a/" + n: d for n, d in tables.items()}, {**tables, "notes/readme.txt": b"backup of March"}):
+        assert _book(tmp_path, _zip(entries), "One.zip") == _book(tmp_path)
