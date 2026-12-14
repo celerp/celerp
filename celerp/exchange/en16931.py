@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
-from celerp.services.money import allocate_pro_rata, money_net, money_total, round_places, to_decimal, to_float
+from celerp.services.money import allocate_pro_rata, money_net, money_total, round_money, round_places, to_decimal, to_float
 
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
 INVOICE, CREDIT_NOTE = "380", "381"
@@ -239,6 +239,21 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     return invoice
 
 
+def _received_discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str) -> list[Decimal]:
+    """Each line's share of a received document's header discount as the document books it
+    (document_money): pro rata over every line with a tax, a line that takes money off taking a
+    negative share, so each VAT group keeps the allowance its own lines net to. The payable
+    rounding amount (the one received line with no tax) is in no VAT group and takes none."""
+    weights = [amount if li.get("taxes") else ZERO for li, amount in zip(items, gross)]
+    over = sum(weights, ZERO)
+    if discount <= 0 or over <= 0:
+        return [ZERO] * len(items)
+    plus, minus = [max(w, ZERO) for w in weights], [max(-w, ZERO) for w in weights]
+    taken = round_money(discount * sum(plus, ZERO) / over, currency)
+    given = allocate_pro_rata(taken - discount, minus, currency) if any(minus) else [ZERO] * len(items)
+    return [p - g for p, g in zip(allocate_pro_rata(taken, plus, currency), given, strict=True)]
+
+
 def from_document(doc: dict, *, received: bool = False) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
@@ -268,9 +283,12 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     self_assessed = [tx for tx in tax_entries(doc.get("doc_taxes")) if not charged(tx)]
     gross = [money(document_line_amount(li, currency) or 0) for li in items]
     discount = money(doc.get("discount_amount"))
-    # A line that takes money off (a received rounding amount below zero) carries none of the discount.
-    carrying = [max(amount, ZERO) for amount in gross]
-    shares = allocate_pro_rata(discount, carrying, currency) if discount > 0 and any(carrying) else [ZERO] * len(items)
+    if received:
+        shares = _received_discount_shares(discount, items, gross, currency)
+    else:
+        # A line that takes money off (a received rounding amount below zero) carries none of the discount.
+        carrying = [max(amount, ZERO) for amount in gross]
+        shares = allocate_pro_rata(discount, carrying, currency) if discount > 0 and any(carrying) else [ZERO] * len(items)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
@@ -516,27 +534,47 @@ def _spread(allowances, charge: bool) -> dict[tuple[str, Decimal], Decimal]:
     return out
 
 
+def _allowed(document: dict) -> dict[tuple[str, Decimal], Decimal]:
+    """The header discount each VAT group of a received document takes as stored: per (category,
+    rate), its lines' amounts less the bases their taxes record (document_money's spread, rounded
+    as each base is), the groups it leaves at 0 left out."""
+    from celerp.services.money import document_line_amount
+    from celerp.tax_regimes import tax_entries
+
+    currency = document.get("currency") or "USD"
+    out: dict[tuple[str, Decimal], Decimal] = {}
+    for li in document.get("line_items") or []:
+        taxes = tax_entries(li.get("taxes")) if isinstance(li, dict) else []
+        if taxes and taxes[0].get("base") is not None:  # a document whose money is not computed records no base
+            key = (_category(taxes[0], received=True), to_decimal(taxes[0].get("rate") or 0))
+            taken = money_net(round_money(to_decimal(document_line_amount(li, currency) or 0), currency),
+                              to_decimal(taxes[0].get("base") or 0))
+            out[key] = money_total((out.get(key, ZERO), taken))
+    return {key: round_money(amount, currency) for key, amount in out.items() if amount}
+
+
 def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) -> None:
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed, read back as received: from_document), each VAT group keyed by its category and
     rate, so no group is booked under another category or rate; Unreadable naming the term
     otherwise. First the document allowances (BG-20) must fall in exactly the groups the document
-    spreads them over (the groups of its lines with an amount, pro rata) and the charges (BG-21) in exactly the
+    spreads them over (its lines' amounts less their stored bases, _allowed) and the charges (BG-21) in exactly the
     shipping's groups: a group on one side only moves taxable amount from one category or rate to
     another, so it is refused at any amount. Then each group's taxable amount (BT-116), within one
     minor unit per line (the pro rata rounding) when the group is on both sides and exactly when
     it is on one only, and its tax (BT-117), then the tax (BT-110) and total (BT-112). A payable
     rounding amount (BT-114) is booked as a line with no tax (to_document), which the invoice's own
     amounts do not hold: it comes off the zero-rated taxable amount and the total before they are
-    compared.
+    compared, that group being on both sides.
 
     ``booked`` holds the document the import files, its stated nets and tax bound, to the file
     exactly: each line's net (BT-131), each group's tax (BT-117), the taxable amounts over all
     groups (BT-109), the tax (BT-110) and the total (BT-112). A group's taxable amount (BT-116), both
-    as read back and, at a rate above 0, as the bases its stored tax entries record over every tax
-    list the document holds (doc_tax_lists, the figure a tax return reads), keeps the tolerance."""
+    as read back and as the bases its stored tax entries record over every tax list the document
+    holds (doc_tax_holders, the figure a tax return reads; a shipping share no entry covers as its
+    charge), keeps the tolerance."""
     from celerp.services.money import currency_dp
-    from celerp.tax_regimes import doc_tax_lists, tax_entries
+    from celerp.tax_regimes import doc_tax_holders, tax_entries
 
     tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
     exact = ZERO if booked else tolerance
@@ -544,17 +582,17 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
     if booked:
         for line, net in zip(invoice.lines, (line.net for line in recomputed.lines), strict=False):
             _close("BT-131", line.net, net, ZERO, _what("line_net", line=line.id))
-    # The document spreads its allowances over every line with an amount: their groups are the lines'.
-    spread_over = {(line.category, line.rate): ZERO for line in invoice.lines if line.net > 0}
     for charge, term in ((False, "BG-20"), (True, "BG-21")):
         stated_spread = _spread(invoice.allowances, charge)
-        booked_spread = _spread(recomputed.allowances, True) if charge else (spread_over if stated_spread else {})
+        booked_spread = _spread(recomputed.allowances, True) if charge else _allowed(document)
         for category, rate in sorted(stated_spread.keys() ^ booked_spread.keys()):
             raise Unreadable("mismatch", term=term, stated=number(stated_spread.get((category, rate), ZERO)),
                              what=_what("spread", category=category, rate=number(rate)),
                              computed=number(booked_spread.get((category, rate), ZERO)))
     stated, booked_groups = _groups(invoice.tax_subtotals), _groups(recomputed.tax_subtotals)
     if invoice.rounding:
+        # The rounding line is a zero-rated group on the document's side, so that group is on both.
+        stated.setdefault(("Z", ZERO), [ZERO, ZERO])
         zero = booked_groups.setdefault(("Z", ZERO), [ZERO, ZERO])
         zero[0] = money_net(zero[0], invoice.rounding)
     for key in sorted(stated.keys() | booked_groups.keys()):
@@ -567,13 +605,19 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
         _close("BT-109", invoice.tax_exclusive, money_total(taxable for taxable, _ in booked_groups.values()), ZERO,
                _what("taxable"))
         bases: dict[tuple[str, Decimal], Decimal] = {}
-        for taxes in doc_tax_lists(document):
+        shipped: dict[tuple[str, Decimal], Decimal] = {}
+        for holder, taxes in doc_tax_holders(document):
             for tax in tax_entries(taxes):
                 key = (_category(tax, received=True), to_decimal(tax.get("rate") or 0))
-                bases[key] = money_total((bases.get(key, ZERO), to_decimal(tax.get("base") or 0)))
+                held = shipped if holder == "shipping_taxes" else bases
+                held[key] = money_total((held.get(key, ZERO), to_decimal(tax.get("base") or 0)))
+        # A shipping share no tax entry covers (the rest of a shipping taxed on a share) is held as
+        # the charge the document reads back for its group.
+        for key, charged in _spread(recomputed.allowances, True).items():
+            shipped.setdefault(key, charged)
+        for key, amount in shipped.items():
+            bases[key] = money_total((bases.get(key, ZERO), amount))
         for (category, rate), (taxable, _) in sorted(stated.items()):
-            if not rate:  # a 0% share has no tax entry of its own (a shipping taxed on a share)
-                continue
             _close("BT-116", taxable, bases.get((category, rate), ZERO), tolerance,
                    _what("category_amount", category=category, rate=number(rate)))
     _close("BT-110", invoice.tax_total, recomputed.tax_total, exact, _what("lines_vat"))

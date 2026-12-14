@@ -131,12 +131,11 @@ def test_the_read_back_of_a_stored_total_of_zero_is_zero():
     ("BT-117", lambda doc, unit: doc["line_items"][0]["taxes"][0].update(
         amount=doc["line_items"][0]["taxes"][0]["amount"] + unit)),
     ("BT-112", lambda doc, unit: doc.update(total=doc["total"] + unit)),
-    # A charge of one minor unit: each rate's taxable amount stays inside its per-line tolerance, the
-    # tax and the stored total are unchanged, so only the taxable total over all rates tells.
-    ("BT-109", lambda doc, unit: doc.update(shipping=unit)),
+    # A charge of one minor unit the file does not have: a charge group on the document's side only.
+    ("BG-21", lambda doc, unit: doc.update(shipping=unit)),
     # The stored tax a minor unit off while every rate's tax agrees with the file.
     ("BT-110", lambda doc, unit: doc.update(tax=doc["tax"] + unit)),
-], ids=["line-nets-shifted", "tax-off", "total-off", "taxable-total-off", "tax-total-off"])
+], ids=["line-nets-shifted", "tax-off", "total-off", "charge-added", "tax-total-off"])
 def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corrupt):
     """The exit check compares exactly: a returned document one minor unit from the file on any term
     is refused naming that term, even where the per-line tolerance of the recompute check allows it."""
@@ -146,6 +145,25 @@ def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corr
     corrupt(document, 0.01)
     with pytest.raises(en16931.Unreadable, match=term):
         en16931.check_recomputed(invoice, document, booked=True)
+
+
+def test_the_exit_check_refuses_a_document_allowance_a_minor_unit_from_the_file():
+    """A document allowance one minor unit larger in the group the file states it in: that group's
+    taxable amount stays inside its per-line tolerance, the stored tax, bases and total are unchanged,
+    so only the taxable total over all groups (BT-109) tells."""
+    from celerp.exchange import en16931
+    from celerp.exchange.en16931 import AllowanceCharge, Invoice, Line, TaxSubtotal
+    seller, buyer = _parties()
+    lines = (Line("1", D(1), D("60.00"), "a", "S", D(10), D("60.00")), Line("2", D(1), D("40.00"), "b", "S", D(10), D("40.00")))
+    invoice = Invoice(number="SUP-A", issue_date="2026-11-01", type_code="380", currency="EUR", seller=seller,
+                      buyer=buyer, lines=lines, tax_subtotals=(TaxSubtotal("S", D(10), D("90.00"), D("9.00")),),
+                      line_total=D("100.00"), tax_exclusive=D("90.00"), tax_total=D("9.00"), total=D("99.00"),
+                      payable=D("99.00"), allowance_total=D("10.00"), allowances=(AllowanceCharge(False, D("10.00"), "S", D(10)),))
+    parsed, document = _door("ubl", invoice)
+    en16931.check_recomputed(parsed, document, booked=True)
+    document.update(discount=document["discount"] + 0.01, discount_amount=document["discount_amount"] + 0.01)
+    with pytest.raises(en16931.Unreadable, match="BT-109"):
+        en16931.check_recomputed(parsed, document, booked=True)
 
 
 def test_an_own_document_stored_at_a_total_its_lines_do_not_reach_is_refused_at_export_naming_its_total():
