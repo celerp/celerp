@@ -387,3 +387,57 @@ async def test_a_manual_payments_free_text_reference_never_holds_a_stripe_paymen
     assert resp.status_code == 200, resp.text
     asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000))
     assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked
+
+
+async def test_a_manual_payments_free_text_reference_is_no_part_of_the_receipt(stripe_company):
+    """A cash payment of 100.00 whose reference reads pi_split pays a third invoice, in_c;
+    Stripe then moves pi_split through every stage. Receipt conservation counts only the
+    payment's own entries: every delivery is recorded, the Stripe entries hold Stripe's
+    allocation and the cash payment stays as it was."""
+    from stripe_connector_support import invoice
+    co = stripe_company
+    co.relay.add(invoice("in_c", number="EX-C", status="open", amount=20000))
+    await _two_open_invoices(co)
+    resp = await co.api.post("/docs/doc:stripe:invoice:in_c/payment", headers=co.headers, json={
+        "amount": 100.0, "method": "cash", "payment_date": "2026-01-05", "bank_account": "1111",
+        "reference": "pi_split"})
+    assert resp.status_code == 200, resp.text
+    for stage in STAGES:
+        await _deliver(co, stage)
+        stripe_held = dict.fromkeys(TOTALS, 0.0)
+        cash = []
+        for inv in (*TOTALS, "in_c"):
+            for p in (await doc_of(co, inv)).get("payments") or []:
+                if p.get("status") == "deleted":
+                    continue
+                if p.get("method") == "stripe":
+                    stripe_held[inv] = round(stripe_held.get(inv, 0.0) + float(p["amount"]), 2)
+                else:
+                    cash.append((inv, float(p["amount"])))
+        assert stripe_held == {i: _shares(stage).get(i, 0.0) for i in TOTALS}, (stage, stripe_held)
+        assert cash == [("in_c", 100.0)], (stage, cash)
+        _, kept = await _kept_and_posted(co, co.cid)
+        received = _delivery(co, stage)["amount_minor"] / 100
+        assert round(sum(stripe_held.values()) + sum(a for _, a in kept) / 100, 2) == received, (stage, kept)
+
+
+async def test_a_part_a_person_recorded_elsewhere_never_holds_another_invoices_share(stripe_company):
+    """pi_split pays in_a 600.00 and in_b 300.00 and keeps 100.00 unmatched; a person records
+    that 100.00 on in_c. Stripe takes the payment off both invoices, then applies 600.00 of it
+    to in_a again: the person's part was never in_a's share, so in_a is asked about until the
+    payment is on it again, and the person's part stays on in_c."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    from stripe_connector_support import invoice
+    from test_receipt_lifecycle_oracle import _record
+    co = stripe_company
+    co.relay.add(invoice("in_c", number="EX-C", status="open", amount=20000))
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_c")
+    await _deliver(co, "none")
+    asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000))
+    assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked
+    await _deliver(co, "A again")
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
+    assert [float(p["amount"]) for p in (await doc_of(co, "in_c")).get("payments") or []
+            if p.get("status") != "deleted"] == [100.0]
