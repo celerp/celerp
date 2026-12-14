@@ -1425,6 +1425,33 @@ async def test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_
     assert co.relay.adopted[0]["context"]["base_currency"] == "USD"
 
 
+async def test_a_refused_payment_stripe_lists_again_is_offered_once_per_sync(stripe_company, monkeypatch):
+    """A payment the books refused stays listed for the next sync to try again. When Stripe
+    lists it in that sync as well, the sync offers it to the relay once, not once for the
+    listing and again for the line it carried."""
+    from celerp.accounting_roles import Refused
+    from celerp.connectors import upsert
+    co = stripe_company
+    await turned_on(co)
+    pay = {"id": "pi_twice", "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    books = upsert.stripe_payment_books
+
+    async def refused(company_id, currency):
+        raise Refused("error.rate_required", currency=currency.upper(), base="THB")
+    monkeypatch.setattr(upsert, "stripe_payment_books", refused)
+    first = await sync(co)
+    assert first.ok and [a["id"] for a in first.attention] == ["pi_twice"], first.attention
+    monkeypatch.setattr(upsert, "stripe_payment_books", books)
+    # The relay names it again inside this run's window as well as the line carried over.
+    co.relay.unlinked = [{**pay, "settled": int(datetime.now(timezone.utc).timestamp()) + 3600}]
+    taken = await sync(co)
+    assert taken.ok and not taken.attention, taken.attention
+    assert [a["object_id"] for a in co.relay.adopted] == ["pi_twice"]
+
+
 async def test_unmatched_document_nullable_migration(real_engine):
     import sqlalchemy as sa
     async with real_engine.connect() as conn:
