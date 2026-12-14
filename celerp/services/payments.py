@@ -702,8 +702,8 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     """Record a payment Stripe split over several invoices (and the customer's balance):
     each share on the imported invoice it pays, under the payment's reference, once per
     share (``record_stripe_payment`` with the share's key as its allocation), with the
-    refunds kept for that invoice applied after it, and Stripe's release, made while the share was
-    kept unmatched, recorded on it (_apply_release). A share whose invoice is not
+    refunds kept for that invoice applied after it, and Stripe's release of the payment, held by any
+    part of it, recorded on it and on every part kept unmatched in the same transaction (_apply_release). A share whose invoice is not
     imported, a share its invoice refuses, and what Stripe left on the customer's
     balance are kept among the unmatched payments under their own key (_share_key) for
     a person to record (_allocate); the whole payment, less what a person recorded,
@@ -727,7 +727,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_projections
     from celerp_docs.doc_service import stripe_invoice_doc
-    from celerp_docs.routes_payments import _doc_ref, _online_payment, record_stripe_detach, record_stripe_payment
+    from celerp_docs.routes_payments import _doc_ref, record_stripe_detach, record_stripe_payment
     former = str(payload["company_id"])
     refused: set[str] = set()
     while True:
@@ -758,11 +758,21 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
             kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
             leaving = await _detached_shares(session, cid, reference, dict(parts), moved)
+            # Stripe's release is the payment's, not a share's: read off every part of it that
+            # carries it before this allocation takes any part off, and put on every part it
+            # writes in this same transaction, so no commit leaves a part without it.
+            released = min(filter(None, [*(r.released_at for r in rows.values()), *(
+                _instant(p.get("stripe_released_at")) for _, p in await _receipt_entries(session, cid, reference)
+                if p.get("status") == "active")]), default=None)
             allowed, written = await _allocate(
                 session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
                 posting=[(_share_key(reference, i), a, docs[i]) for i, a in todo], kept=kept,
                 rest=(_share_key(reference, "balance"), None), leaving=frozenset(leaving))
             todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
+            if released is not None and written:
+                await session.execute(update(UnmatchedPayment).where(
+                    UnmatchedPayment.reference.in_([k for k, _, _ in written])).values(
+                    released_at=func.coalesce(UnmatchedPayment.released_at, released)))
             for key, amount, document in written:
                 await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
@@ -770,10 +780,6 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                      for key, doc_id in sorted(leaving.items())}
             docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
             names = {d: _doc_ref(docrows[d].state) or d for d in set(leaving.values())}
-            # Stripe's release is the payment's, not a share's: it reaches the new allocation too.
-            released = min(filter(None, [*(r.released_at for r in rows.values()), *(
-                _instant((_online_payment(docrows[d].state, reference, key) or {}).get("stripe_released_at"))
-                for key, d in leaving.items())]), default=None)
             for key, doc_id in sorted(leaving.items()):
                 # What followed on the share goes first, as it would had the move arrived first.
                 try:
@@ -805,11 +811,11 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                     log.error("Invoice %s refused its share of online payment %s: %s", doc_id, reference, exc.detail)
                     refused.add(invoice_id)
                     break
-                # The share follows on under its own key: Stripe's release, made while it was
-                # kept unmatched, and the refunds kept for its invoice.
+                # The share follows on under its own key: the payment's release, and the refunds
+                # kept for its invoice.
                 key = _share_key(reference, invoice_id)
-                if key in rows and rows[key].released_at is not None:
-                    await _apply_release(session, cid, doc_id, key, rows[key].released_at)
+                if released is not None:
+                    await _apply_release(session, cid, doc_id, key, released)
                 else:
                     await _apply_parked_refunds(session, cid, doc_id, key)
             else:
@@ -820,8 +826,6 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                     await _follow_taken_back(session, cid, leaving[key], reference, refunds, names[leaving[key]])
                 await conserve_receipt(session, cid, reference, amount_minor)
                 await session.commit()
-                if released is not None:
-                    await _release_split(cid, reference, released)
                 return True
             await session.rollback()
 
@@ -1202,8 +1206,10 @@ async def receive_dispute(payload: dict) -> bool:
             await _home_uses_documents(session, home)
         cid, target_doc = home or (_company(origin), doc_id)
         if not await _lock_company_of(session, cid):
+            # The payment of a company no longer here is kept unmatched for a person to record
+            # elsewhere: the step stays with Cloud until they do, as for any unmatched payment.
             log.warning("Card dispute %s names a company that is not here", dispute_id)
-            return True
+            return not await _kept_unmatched(session, reference)
         if parts is not None:
             held = await _split_dispute_holder(session, cid, target_doc, reference, parts)
             if held is None:
@@ -1910,15 +1916,18 @@ async def _apply_release(session, cid, entity_id: str, key: str, released_at: da
     return True
 
 
-async def _release_split(cid: uuid.UUID | None, reference: str, released_at: datetime) -> None:
+async def _release_split(cid: uuid.UUID | None, reference: str, released_at: datetime) -> bool:
     """A split payment no longer linked to Stripe: released on every part of it where it is
     now (receipt_holdings): each kept among the unmatched payments, the whole payment kept
     once its company was gone too, and every invoice holding a part, the one Stripe
     delivered it for or the one a person recorded it on, in whichever company they recorded
-    it, one company per transaction."""
-    from sqlalchemy import update
+    it, one company per transaction. False when no part of it is here yet: nothing could
+    hold the release, so the relay delivers it again after the payment."""
     async with _own_session() as session:
-        companies = {h.company for h in (await receipt_holdings(session, reference, cid)).values() if h.company}
+        holdings = await receipt_holdings(session, reference, cid)
+    if not holdings:
+        return False
+    companies = {h.company for h in holdings.values() if h.company}
     for company in sorted(companies | ({cid} if cid else set()), key=str) or [None]:
         async with _own_session() as session:
             if company != cid:
@@ -1933,6 +1942,7 @@ async def _release_split(cid: uuid.UUID | None, reference: str, released_at: dat
                     if h.company == company and h.document:
                         await _apply_release(session, company, h.document, key, released_at, origin=h.origin)
             await session.commit()
+    return True
 
 
 @_on_invoices
@@ -1955,8 +1965,7 @@ async def receive_release(payload: dict) -> bool:
     if "shares" in payload:
         if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
             return False
-        await _release_split(cid, reference, released_at)
-        return True
+        return await _release_split(cid, reference, released_at)
     async with _own_session() as session:
         home = await recorded_on(session, reference)
         if home is not None:
