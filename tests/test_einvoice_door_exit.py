@@ -131,7 +131,12 @@ def test_the_read_back_of_a_stored_total_of_zero_is_zero():
     ("BT-117", lambda doc, unit: doc["line_items"][0]["taxes"][0].update(
         amount=doc["line_items"][0]["taxes"][0]["amount"] + unit)),
     ("BT-112", lambda doc, unit: doc.update(total=doc["total"] + unit)),
-], ids=["line-nets-shifted", "tax-off", "total-off"])
+    # A charge of one minor unit: each rate's taxable amount stays inside its per-line tolerance, the
+    # tax and the stored total are unchanged, so only the taxable total over all rates tells.
+    ("BT-109", lambda doc, unit: doc.update(shipping=unit)),
+    # The stored tax a minor unit off while every rate's tax agrees with the file.
+    ("BT-110", lambda doc, unit: doc.update(tax=doc["tax"] + unit)),
+], ids=["line-nets-shifted", "tax-off", "total-off", "taxable-total-off", "tax-total-off"])
 def test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file(term, corrupt):
     """The exit check compares exactly: a returned document one minor unit from the file on any term
     is refused naming that term, even where the per-line tolerance of the recompute check allows it."""
