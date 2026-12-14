@@ -13,6 +13,13 @@
     "vi"
   ],
   "keys": {
+    "migration.err_express_contact_name_shared": {
+      "en": "Celerp could not read this Express backup: {codes} have the same name, {name}, and Celerp keeps customers and suppliers apart by name, so what each owes would be booked to one. Nothing was imported. In Express, give each its own name, then make a new backup and upload it. If they are one company, give them the same tax ID.",
+      "params": [
+        "codes",
+        "name"
+      ]
+    },
     "migration.err_express_journal_lines_orphan": {
       "en": "Celerp could not read this Express backup: the journal lines (GLJNLIT) of {vouchers} belong to no journal in GLJNL, so what they post cannot be carried or checked. Nothing was imported. Make a new backup of the company in Express and upload it. If the new backup is refused the same way, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
       "params": [

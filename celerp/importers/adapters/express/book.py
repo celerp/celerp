@@ -94,10 +94,20 @@ class _Reader:
         for r in self.rows("BKMAS"):
             if r["ACCNUM"] in book.accounts:
                 book.accounts[r["ACCNUM"]].control = "bank"
+        # Celerp keys a contact by name, so two Express codes of one name are one contact. Only a
+        # customer and a supplier that are the same company may share it: two codes on one side, or
+        # two whose tax IDs differ, are two parties whose balances one contact would merge.
+        named: dict[str, list[tuple[str, str, str]]] = defaultdict(list)   # name -> (table, code, tax ID)
         for table, code, name, role in (("ARMAS", "CUSCOD", "CUSNAM", "customer"),
                                         ("APMAS", "SUPCOD", "SUPNAM", "supplier")):
             for r in self.rows(table):
                 label = f"{r['PRENAM']} {r[name]}".strip()
+                tax_id = r.get("TAXID") or ""
+                for other_table, other_code, other_tax_id in named[label]:
+                    if other_table == table or (tax_id and other_tax_id and tax_id != other_tax_id):
+                        raise ScanError(t("migration.err_express_contact_name_shared", name=label,
+                                          codes=f"{other_code}, {r[code]}"))
+                named[label].append((table, r[code], tax_id))
                 self.parties[table][r[code]] = label
                 if label in book.contacts:
                     book.contacts[label].roles.add(role)
