@@ -1010,3 +1010,52 @@ def test_express_posted_invoice_without_its_journal_refused(tmp_path):
     for decisions in (FULL, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=date(2026, 3, 31))):
         assert _refused(_adapter().build_manifest, [_artifact(tmp_path, data)], decisions) == t(
             "migration.err_document_unposted", number="IV6901")
+
+
+def _twice(table: str, row: dict, first: bool) -> dict:
+    """The company with `row` added to `table`, ahead of its other records or after them."""
+    tables = build.company()
+    records = tables[table].records
+    tables[table].records = [row, *records] if first else [*records, row]
+    return tables
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before", "after"])
+@pytest.mark.parametrize("table, change, key", [
+    ("STMAS", {"STKCOD": "PEN-BL", "STKDES": "Red pen", "SELLPR1": Decimal(20)}, "STKCOD PEN-BL"),
+    ("GLACC", {"ACCNUM": "4100", "ACCNAM": "Service income"}, "ACCNUM 4100"),
+    ("ARMAS", {"CUSCOD": "C002", "CUSNAM": "Bangkok Stationery"}, "CUSCOD C002"),
+    ("APMAS", {"SUPCOD": "S001", "SUPNAM": "Lampang Paper"}, "SUPCOD S001"),
+    ("ISTAB", {"TABTYP": "DP", "TYPCOD": "01", "TYPDES": "Online"}, "TABTYP DP, TYPCOD 01"),
+], ids=["item", "account", "customer", "supplier", "department"])
+def test_express_code_used_by_two_records_refused(tmp_path, first, table, change, key):
+    """Each Express code names one item, account, customer, supplier or department: a second
+    record of the code, whichever comes first, would replace the other or leave its rows on the
+    wrong one, so the backup is refused naming the table and the code."""
+    tables = build.company()
+    row = {**tables[table].records[-1], **change}
+    assert _refused(_book, tmp_path, build.backup(_twice(table, row, first))) == t(
+        "migration.err_express_key_repeated", table=table, key=key)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before", "after"])
+def test_express_balance_row_repeated_refused(tmp_path, first):
+    """GLBAL keeps one row of balances per account, department and job: a second row for 4100
+    and department 01 would add to or stand for the first, so the backup is refused."""
+    tables = build.company()
+    [row] = [r for r in tables["GLBAL"].records if (r["ACCNUM"], r["DEPCOD"]) == ("4100", "01")]
+    records = tables["GLBAL"].records
+    tables["GLBAL"].records = [dict(row), *records] if first else [*records, dict(row)]
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_key_repeated", table="GLBAL", key="ACCNUM 4100, DEPCOD 01")
+
+
+@pytest.mark.parametrize("table, field", [("GLACC", "ACCNUM"), ("STMAS", "STKCOD"), ("ARMAS", "CUSCOD"),
+                                          ("APMAS", "SUPCOD"), ("GLBAL", "ACCNUM")])
+def test_express_record_without_its_code_refused(tmp_path, table, field):
+    """A record whose code is blank names nothing its other rows can refer to: refused, naming
+    the table and the field."""
+    tables = build.company()
+    tables[table].records.append({**tables[table].records[0], field: ""})
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_key_blank", table=table, field=field)
