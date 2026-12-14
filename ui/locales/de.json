@@ -9642,7 +9642,7 @@
   "event.tax_return.filed": "Steuererklärung eingereicht",
   "event.tax_return.amended": "Steuererklärung berichtigt",
   "event.tax_return.answered": "Steuererklärung von der Steuerbehörde beantwortet",
-  "event.tax_return.restored": "Nicht angenommene Einreichung der Steuererklärung bei der Wiederherstellung entfernt",
+  "event.tax_return.restored": "Abgelehnte Steuererklärung bei der Wiederherstellung entfernt",
   "event.tax_return.line_classified": "Position der Steuererklärung klassifiziert",
   "event.tax_return.line_excluded": "Position aus der Steuererklärung ausgeschlossen",
   "event.tax_return.line_unmarked": "Markierung einer Steuererklärungsposition aufgehoben",
@@ -10046,5 +10046,7 @@
   "notice.weight_unit_repair.check_many": "{count} Artikel werden in einer Gewichtseinheit verkauft, speichern ihr Gewicht aber in einer anderen. Celerp kann nicht erkennen, welche Angabe stimmt, und hat nichts geändert: {items}. Prüfen Sie bei jedem Artikel, ob die Menge in der Verkaufseinheit stimmt, und korrigieren Sie sie andernfalls. Jedes gespeicherte Gewicht bleibt unverändert, bis Sie die Gewichtseinheit des Artikels auf seine Verkaufseinheit setzen.",
   "notice.received_legacy.title": "Frühere Importe nach Geteilte Dokumente verschoben",
   "notice.received_legacy.body_one": "Celerp hat {count} Dokument, das ein anderes Unternehmen mit Ihnen geteilt hat, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um es anzusehen.",
-  "notice.received_legacy.body_many": "Celerp hat {count} Dokumente, die andere Unternehmen mit Ihnen geteilt haben, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um sie anzusehen."
+  "notice.received_legacy.body_many": "Celerp hat {count} Dokumente, die andere Unternehmen mit Ihnen geteilt haben, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um sie anzusehen.",
+  "compliance.restored_unanswered": "Dies wurde an die Steuerbehörde gesendet, bevor das Unternehmen aus einer Sicherung wiederhergestellt wurde, und die Sicherung enthält keine Antwort. Suchen Sie den Vorgang {operation} im ursprünglichen Unternehmen oder prüfen Sie das Portal der Steuerbehörde und erfassen Sie die Antwort dann unter „Steuerrechtliche Compliance > Vorgänge“. Bis dahin wird nichts erneut gesendet.",
+  "event.tax_return.carried": "Unbeantwortete Steuererklärung bei der Wiederherstellung beibehalten"
 }

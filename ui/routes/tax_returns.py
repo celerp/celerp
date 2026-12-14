@@ -270,7 +270,8 @@ def _authority(ret: dict) -> FT | str:
         return P(t("compliance.return_amendment_rejected" if ret.get("submitted") else "compliance.return_rejected",
                    message=authority["message"]), cls="badge badge--amber")
     if state == "outcome_unknown":
-        return P(t("compliance.op_no_answer"), cls="badge badge--amber")
+        return P(t("compliance.restored_unanswered", operation=ret["restored_from"]) if ret.get("restored_from")
+                 else t("compliance.op_no_answer"), cls="badge badge--amber")
     return P(t("compliance.issue_sending"), cls="badge badge--amber")
 
 

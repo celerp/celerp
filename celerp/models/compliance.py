@@ -69,7 +69,8 @@ class StatutoryOperationRow(Base):
     holds its idempotency key, what it submits (``request``, frozen, with ``request_digest`` its
     SHA-256) and its link in the company's record chain of the series
     (``prev_hash``, ``record_hash``, ``signature``); each change adds the next ``seq``, and the
-    newest row is the operation's state."""
+    newest row is the operation's state. One a restored copy carries from its backup opens as
+    ``outcome_unknown`` and is no link of the chain (``operations.carry_operation``)."""
 
     __tablename__ = "statutory_operations"
     __table_args__ = (

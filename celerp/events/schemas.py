@@ -1602,6 +1602,12 @@ class TaxReturnRestored(BaseModel):
     date: str
 
 
+class TaxReturnCarried(BaseModel):
+    source: str  # the source company's operation the backup left with no answer
+    operation: str  # the restored company's own operation carrying it
+    date: str
+
+
 class TaxReturnLineClassified(BaseModel):
     doc_id: str
     line_index: int
@@ -1969,6 +1975,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "tax_return.amended": TaxReturnAmended,
     "tax_return.answered": TaxReturnAnswered,
     "tax_return.restored": TaxReturnRestored,
+    "tax_return.carried": TaxReturnCarried,
     "tax_return.line_classified": TaxReturnLineClassified,
     "tax_return.line_excluded": TaxReturnLineExcluded,
     "tax_return.line_unmarked": TaxReturnLineUnmarked,

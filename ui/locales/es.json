@@ -9642,7 +9642,7 @@
   "event.tax_return.filed": "Declaración tributaria presentada",
   "event.tax_return.amended": "Declaración tributaria rectificada",
   "event.tax_return.answered": "Declaración tributaria respondida por la autoridad tributaria",
-  "event.tax_return.restored": "Presentación no aceptada de la declaración tributaria eliminada al restaurar",
+  "event.tax_return.restored": "Presentación de declaración rechazada eliminada al restaurar",
   "event.tax_return.line_classified": "Línea de declaración clasificada",
   "event.tax_return.line_excluded": "Línea excluida de la declaración",
   "event.tax_return.line_unmarked": "Marca de línea de declaración anulada",
@@ -10046,5 +10046,7 @@
   "notice.weight_unit_repair.check_many": "{count} artículos se venden en una unidad de peso pero guardan su peso en otra, así que Celerp no puede saber qué cifra es la correcta y no cambió nada: {items}. Compruebe que cada cantidad es correcta en la unidad de venta del artículo y corríjala si no lo es. Cada peso guardado se conserva tal cual hasta que cambie la unidad de peso del artículo a su unidad de venta.",
   "notice.received_legacy.title": "Importaciones anteriores movidas a Documentos compartidos",
   "notice.received_legacy.body_one": "Celerp movió {count} documento que otra empresa compartió con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlo.",
-  "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos."
+  "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos.",
+  "compliance.restored_unanswered": "Esto se envió a la autoridad tributaria antes de que la empresa se restaurara desde una copia de seguridad, y la copia no contiene ninguna respuesta. Busque la operación {operation} en la empresa original o consulte el portal de la autoridad tributaria y, después, registre la respuesta en Cumplimiento tributario > Operaciones. Hasta entonces no se vuelve a enviar nada.",
+  "event.tax_return.carried": "Presentación de declaración sin respuesta conservada al restaurar"
 }

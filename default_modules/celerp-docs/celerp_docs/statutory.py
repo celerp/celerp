@@ -204,7 +204,8 @@ async def _apply_void(session: AsyncSession, first: Row, newest: Row, facts: dic
         return None
     if newest.state not in (*VOID_DONE, "rejected"):
         return None
-    settled = {k: v for k, v in facts.items() if k not in ("cancelling", "cancel_reason", "outcome_unknown")}
+    settled = {k: v for k, v in facts.items() if k not in ("cancelling", "cancel_reason", "outcome_unknown",
+                                                          "restored_from")}
     if newest.state == "rejected":
         await _record(session, company_id, entity_id, {**settled, "cancel_refused": newest.response or ""}, actor)
         return None
@@ -255,7 +256,7 @@ async def _apply(session: AsyncSession, company_id, operation_id: str) -> dict |
         await _record(session, company_id, entity_id, {**facts, "outcome_unknown": True}, actor)
     elif newest.state == "accepted" and not row.state.get("finalized"):
         if facts.get("issuing"):
-            facts = {k: v for k, v in facts.items() if k not in ("issuing", "outcome_unknown")}
+            facts = {k: v for k, v in facts.items() if k not in ("issuing", "outcome_unknown", "restored_from")}
             facts["authority"] = json.loads(newest.authority_ref or "{}")
             await _record(session, company_id, entity_id, facts, actor)
         try:
@@ -285,29 +286,53 @@ async def apply_outcome(operation_id: str, company_id, session: AsyncSession | N
         return result
 
 
-_SENT_FACTS = ("operation", "cancelling", "cancel_reason", "outcome_unknown", "delivery")
+_SENT_FACTS = ("operation", "issuing", "cancelling", "outcome_unknown", "delivery", "restored_from")
+# The delivery states in which the authority has not answered.
+_DELIVERY_OPEN = ("pending", "sent", "outcome_unknown")
 
 
 async def end_unsent(*, session: AsyncSession, company_id) -> None:
     """on_company_restored: a restored company has sent nothing (its backup carries no
-    statutory operation), so no document of the copy names an operation. An invoice the
-    authority accepted (its facts hold the authority's answer; posted or not) stays the
-    invoice the authority holds: its number, facts and frozen issue are kept, without the
-    operation or anything in flight on it (a cancellation, a delivery), and Finalize posts one
-    not yet posted from its frozen issue, sending nothing. One the authority never accepted
-    (its issue in flight) is undone as a rejection undoes it (legal facts cleared, the frozen
-    number void, the document a draft again)."""
+    statutory operation), and what its backup left with no answer may be held by the
+    authority all the same. Each such operation (an issue, a cancellation, a delivery) is
+    carried as the copy's own operation with no answer (``operations.carry_operation``):
+    the document keeps its number and frozen issue, names the carried operation, so nothing
+    sends, numbers or cancels it again, and names the source company's operation
+    (``restored_from``) where the answer can be looked up; the answer recorded for it is
+    applied as any other (``apply_outcome``). An invoice the authority accepted keeps its
+    number, facts and frozen issue without its issue's operation, and Finalize posts one not
+    yet posted from its frozen issue, sending nothing."""
+    from celerp.compliance.obligation import doc_branch  # noqa: PLC0415
+    from celerp_docs.sequences import series_key  # noqa: PLC0415
+
+    settings = (await session.get(Company, uuid.UUID(str(company_id)))).settings or {}
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         sql("(projections.state::jsonb -> 'legal_facts') ? 'operation'"))
         .order_by(Projection.entity_id))).all()
     for row in rows:
         facts = row.state["legal_facts"]
-        if row.state.get("finalized") or "authority" in facts:
-            await _record(session, company_id, row.entity_id,
-                          {k: v for k, v in facts.items() if k not in _SENT_FACTS}, None)
-        else:
-            await _record(session, company_id, row.entity_id, None, None, void_number=facts.get("number"))
+        kept = {k: v for k, v in facts.items() if k not in _SENT_FACTS}
+        series = series_key(settings, row.state.get("doc_type") or "invoice", doc_branch(settings, row.state))
+
+        async def carry(kind: str, series: str) -> str:
+            return await operations.carry_operation(
+                session, company_id, document_id=row.entity_id, kind=kind, series=series, number=facts["number"],
+                module=facts["module"], module_version=facts["module_version"],
+                submission=row.state.get("statutory_issue"))
+
+        if facts.get("issuing"):
+            operation = await carry("invoice", series)
+            kept |= {"issuing": operation, "operation": operation, "outcome_unknown": True,
+                     "restored_from": facts["issuing"]}
+        elif facts.get("cancelling"):
+            kept |= {"cancelling": await carry("void", series), "outcome_unknown": True,
+                     "restored_from": facts["cancelling"]}
+        delivery = facts.get("delivery") or {}
+        if delivery.get("state") in _DELIVERY_OPEN:
+            kept["delivery"] = {"operation": await carry("delivery", f"delivery:{facts['module']}"),
+                                "state": "outcome_unknown", "restored_from": delivery["operation"]}
+        await _record(session, company_id, row.entity_id, kept, None)
 
 
 def badge(doc: dict):
@@ -316,7 +341,9 @@ def badge(doc: dict):
     from ui.i18n import t
 
     facts = doc.get("legal_facts") or {}
-    if facts.get("outcome_unknown"):
+    if facts.get("restored_from"):
+        text, cls = t("compliance.restored_unanswered", operation=facts["restored_from"]), "badge badge--amber"
+    elif facts.get("outcome_unknown"):
         text, cls = t("compliance.doc_no_answer"), "badge badge--amber"
     elif facts.get("issuing"):
         text, cls = t("compliance.issue_sending"), "badge badge--amber"
@@ -358,6 +385,8 @@ def delivery_badge(doc: dict):
         return Span(t("compliance.delivery_accepted"), cls="badge badge--active")
     if state == "rejected":
         return Span(t("compliance.delivery_refused", message=delivery["message"]), cls="badge badge--amber")
+    if delivery.get("restored_from"):
+        return Span(t("compliance.restored_unanswered", operation=delivery["restored_from"]), cls="badge badge--amber")
     if state == "outcome_unknown":
         return Span(t("compliance.op_no_answer"), cls="badge badge--amber")
     return Span(t("compliance.issue_sending"), cls="badge badge--amber")

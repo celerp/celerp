@@ -9642,7 +9642,7 @@
   "event.tax_return.filed": "税務申告書を提出済みにしました",
   "event.tax_return.amended": "税務申告書を修正しました",
   "event.tax_return.answered": "税務当局が税務申告書に回答しました",
-  "event.tax_return.restored": "受理されていない税務申告書の提出を復元時に削除しました",
+  "event.tax_return.restored": "却下された申告の提出を復元時に削除",
   "event.tax_return.line_classified": "申告書明細を分類しました",
   "event.tax_return.line_excluded": "申告書から明細を除外しました",
   "event.tax_return.line_unmarked": "申告書明細の設定を取り消しました",
@@ -10046,5 +10046,7 @@
   "notice.weight_unit_repair.check_many": "{count} 件の品目は、ある重量単位で販売されていますが、重量は別の単位で保存されています。どちらの数値が正しいか Celerp では判断できないため、何も変更していません: {items}。各品目の販売単位での数量が正しいか確認し、誤っていれば修正してください。保存された各重量は、その品目の重量単位を販売単位に設定するまでそのまま保持されます。",
   "notice.received_legacy.title": "以前の取り込みを共有文書に移動しました",
   "notice.received_legacy.body_one": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。",
-  "notice.received_legacy.body_many": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。"
+  "notice.received_legacy.body_many": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。",
+  "compliance.restored_unanswered": "これは会社をバックアップから復元する前に税務当局へ送信されたもので、バックアップには回答が含まれていません。元の会社で処理 {operation} を確認するか、税務当局のポータルを確認してから、「税務コンプライアンス > 処理」で回答を記録してください。それまでは再送信されません。",
+  "event.tax_return.carried": "回答のない申告の提出を復元時に保持"
 }

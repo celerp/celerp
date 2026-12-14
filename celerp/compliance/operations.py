@@ -78,6 +78,29 @@ async def credential_refusal(session: AsyncSession, company_id, module: str, kin
     return None
 
 
+def _linked():
+    """The opening rows that are links of a record chain: the company's own submissions. An
+    operation a restored copy carries (``carry_operation``) was never submitted by the copy,
+    so it holds no record hash and is no link."""
+    return and_(Row.seq == 1, Row.record_hash.is_not(None))
+
+
+async def _opened(session: AsyncSession, company_id, *, document_id: str, kind: str, number: str, state: str,
+                  request: bytes | None, **row) -> str:
+    """Add the opening row of a new operation of the company in ``state``, with its idempotency
+    key and ``request`` (what it submits, frozen with its digest); its id."""
+    earlier = await session.scalar(select(func.count()).select_from(Row).where(
+        Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
+    key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()
+    operation_id = "op_" + secrets.token_hex(16)
+    session.add(Row(company_id=company_id, operation_id=operation_id, seq=1, document_id=document_id, number=number,
+                    kind=kind, state=state, idempotency_key=key,
+                    request=None if request is None else request.decode(),
+                    request_digest=None if request is None else hashlib.sha256(request).hexdigest(), **row))
+    await session.flush()
+    return operation_id
+
+
 async def open_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
                          number: str, module: str, module_version: str, actor: str | None, submission: dict,
                          hash_input: Callable[[dict], bytes] = default_hash_input,
@@ -91,23 +114,30 @@ async def open_operation(session: AsyncSession, company_id, *, document_id: str,
     (``credential_refusal``) while the module's credential cannot be read, before anything is written."""
     if refused := await credential_refusal(session, company_id, module, kind):
         raise KeyedRefusal.of(refused)
-    earlier = await session.scalar(select(func.count()).select_from(Row).where(
-        Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
-    key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()
     prev = await session.scalar(select(Row.record_hash).where(
-        Row.company_id == company_id, Row.series == series, Row.seq == 1).order_by(Row.id.desc()).limit(1)) or GENESIS
+        Row.company_id == company_id, Row.series == series, _linked()).order_by(Row.id.desc()).limit(1)) or GENESIS
     request = default_hash_input(submission)
     body = hash_input({"document_id": document_id, "kind": kind, "series": series, "number": number,
                        "document": json.loads(request)})
     record_hash = hashlib.sha256(bytes.fromhex(prev) + body).hexdigest()
-    operation_id = "op_" + secrets.token_hex(16)
-    session.add(Row(company_id=company_id, operation_id=operation_id, seq=1, document_id=document_id, series=series,
-                    number=number, kind=kind, state="pending", idempotency_key=key,
-                    request=request.decode(), request_digest=hashlib.sha256(request).hexdigest(), prev_hash=prev, record_hash=record_hash,
-                    signature=sign(bytes.fromhex(record_hash)).hex() if sign else None,
-                    module=module, module_version=module_version, actor=actor))
-    await session.flush()
-    return operation_id
+    return await _opened(session, company_id, document_id=document_id, kind=kind, number=number, state="pending",
+                         request=request, series=series, prev_hash=prev, record_hash=record_hash,
+                         signature=sign(bytes.fromhex(record_hash)).hex() if sign else None,
+                         module=module, module_version=module_version, actor=actor)
+
+
+async def carry_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
+                          number: str, module: str, module_version: str, submission: dict | None) -> str:
+    """The operation a restored copy holds for one its backup left with no answer, its id: the
+    source company sent it, and the copy cannot know whether the authority holds it. It opens
+    as ``outcome_unknown``, so the scheduler never sends or queries it; the only way out is the
+    authority's answer recorded by an admin. ``submission`` is what the backup holds of what
+    was sent (None when it holds nothing). The copy never submitted it, so it is no link of
+    the record chain (no hashes, no signature)."""
+    return await _opened(session, company_id, document_id=document_id, kind=kind, number=number,
+                         state="outcome_unknown",
+                         request=None if submission is None else default_hash_input(submission),
+                         series=series, module=module, module_version=module_version, actor=None)
 
 
 def submission_of(first: Row) -> dict:
@@ -213,7 +243,7 @@ async def chain_breaks(session: AsyncSession, company_id) -> list[dict]:
     """Every record of the company whose previous-record hash is not the record hash before
     it in its series: ``{"series", "seq", "operation_id"}``, ``seq`` its place in the chain."""
     rows = (await session.execute(select(Row.series, Row.operation_id, Row.prev_hash, Row.record_hash).where(
-        Row.company_id == company_id, Row.seq == 1).order_by(Row.series, Row.id))).all()
+        Row.company_id == company_id, _linked()).order_by(Row.series, Row.id))).all()
     breaks, expected, place, series = [], GENESIS, 0, None
     for row in rows:
         if row.series != series:

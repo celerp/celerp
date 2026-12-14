@@ -9,10 +9,9 @@ from copy import deepcopy
 PREFIX = "tax_return."
 
 
-def _accepted(submission: dict) -> bool:
-    """Whether a submission stands in a restored company: it was recorded with no operation
-    (nothing was sent for it), or the tax authority accepted it."""
-    return not submission.get("operation_id") or (submission.get("authority") or {}).get("state") == "accepted"
+def _rejected(submission: dict) -> bool:
+    """Whether the tax authority rejected a submission (a restored company drops it)."""
+    return (submission.get("authority") or {}).get("state") == "rejected"
 
 
 def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
@@ -35,10 +34,16 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
         for submission in (current.get("filed") or {}, *current.get("amendments", [])):
             if submission.get("operation_id") == data["operation"]:
                 submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
+    elif kind == "carried":
+        # A restored company's own operation for a submission its backup left with no answer.
+        for submission in (current.get("filed") or {}, *current.get("amendments", [])):
+            if submission.get("operation_id") == data["source"]:
+                submission.pop("authority", None)
+                submission.update({"operation_id": data["operation"], "restored_from": data["source"]})
     elif kind == "restored":
-        # A restored company holds no operation: only what the authority accepted was ever filed.
-        current["amendments"] = [a for a in current.get("amendments", []) if _accepted(a)]
-        if not _accepted(current.get("filed") or {}):
+        # A restored company: a submission the authority rejected was never filed.
+        current["amendments"] = [a for a in current.get("amendments", []) if not _rejected(a)]
+        if _rejected(current.get("filed") or {}):
             del current["filed"]
         current["status"] = ("amended" if current["amendments"] else "filed") if current.get("filed") else "prepared"
     elif kind == "line_classified":

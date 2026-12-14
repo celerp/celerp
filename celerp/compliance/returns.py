@@ -167,18 +167,34 @@ async def answered(session, company, operation_id: str, actor=None) -> None:
 
 async def end_unsent(session, company) -> None:
     """A restored company has sent nothing (its backup carries no statutory operation). A
-    submission the authority accepted stays as the return holds its answer; one it rejected or
-    never answered comes back as never filed, so it is filed again from the copy."""
+    submission the authority accepted stays as the return holds its answer; one it rejected
+    comes back as never filed, so it is filed again from the copy. One it never answered may be
+    held by the authority all the same: it is carried as the copy's own operation with no answer
+    (``operations.carry_operation``, frozen with the figures the backup holds), which the
+    submission names from then on (``tax_return.carried``, with the source company's operation
+    where the answer can be looked up), so nothing files or amends it again until the answer
+    is recorded."""
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company.id, Projection.entity_type == ENTITY)
         .order_by(Projection.entity_id))).all()
+    today = business_today((company.settings or {}).get("timezone")).isoformat()
     for entity, state in rows:
-        if any(s.get("operation_id") and (s.get("authority") or {}).get("state") != "accepted"
-               for s in (state.get("filed") or {}, *(state.get("amendments") or []))):
+        submissions = [s for s in (state.get("filed") or {}, *(state.get("amendments") or [])) if s.get("operation_id")]
+        for s in submissions:
+            if (s.get("authority") or {}).get("state") in ("accepted", "rejected"):
+                continue
+            operation = await operations.carry_operation(
+                session, company.id, document_id=entity, kind="return", series=f"return:{state['type']}",
+                number=state["period"], module=state["module"], module_version=state["filed"]["module_version"],
+                submission={k: v for k, v in s.items() if k not in ("operation_id", "authority")})
+            await emit_event(session, company_id=company.id, entity_id=entity, entity_type=ENTITY,
+                             event_type="tax_return.carried", actor_id=None, location_id=None, source="restore",
+                             idempotency_key=uuid.uuid4().hex, metadata_={},
+                             data={"source": s["operation_id"], "operation": operation, "date": today})
+        if any((s.get("authority") or {}).get("state") == "rejected" for s in submissions):
             await emit_event(session, company_id=company.id, entity_id=entity, entity_type=ENTITY,
                              event_type="tax_return.restored", actor_id=None, location_id=None, source="restore",
-                             idempotency_key=uuid.uuid4().hex, metadata_={},
-                             data={"date": business_today((company.settings or {}).get("timezone")).isoformat()})
+                             idempotency_key=uuid.uuid4().hex, metadata_={}, data={"date": today})
 
 
 def _cited(sent: dict | None) -> dict | None:
@@ -710,12 +726,13 @@ def _marks(ret: Return) -> list[str]:
 
 def _view(ret: Return, figures: dict | None, today) -> dict:
     """The return as a route answers it: the live figures, else (module not in use) the
-    figures last recorded."""
+    figures last recorded. ``restored_from`` names the source company's operation of a newest
+    submission a restored copy carries with no answer (``end_unsent``)."""
     stored = ret.stored
     base = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end,
             "status": stored.get("status"), "submitted": ret.submitted, "filed": stored.get("filed"),
             "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name"),
-            "authority": ret.authority}
+            "authority": ret.authority, "restored_from": _submission(stored).get("restored_from")}
     if figures is None:
         boxes = (_submission(stored) or stored).get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],

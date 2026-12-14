@@ -9678,7 +9678,7 @@
   "event.tax_return.filed": "Tax return filed",
   "event.tax_return.amended": "Tax return amended",
   "event.tax_return.answered": "Tax return answered by the tax authority",
-  "event.tax_return.restored": "Unaccepted tax return filing removed on restore",
+  "event.tax_return.restored": "Rejected tax return filing removed on restore",
   "event.tax_return.line_classified": "Return line classified",
   "event.tax_return.line_excluded": "Return line excluded",
   "event.tax_return.line_unmarked": "Return line mark undone",
@@ -10046,5 +10046,7 @@
   "notice.weight_unit_repair.check_many": "{count} items are sold by one weight unit but store their weight in another, so Celerp cannot tell which figure is right and changed nothing: {items}. Check that each quantity is right in the unit the item is sold in, and correct it if not. Each stored weight stays as it is until you set that item's weight unit to the unit it is sold in.",
   "notice.received_legacy.title": "Earlier imports moved to Shared Documents",
   "notice.received_legacy.body_one": "Celerp moved {count} document another company shared with you from Documents to Shared Documents, where shared documents now live. Nothing in it has changed. Open Shared Documents to see it.",
-  "notice.received_legacy.body_many": "Celerp moved {count} documents other companies shared with you from Documents to Shared Documents, where shared documents now live. Nothing in them has changed. Open Shared Documents to see them."
+  "notice.received_legacy.body_many": "Celerp moved {count} documents other companies shared with you from Documents to Shared Documents, where shared documents now live. Nothing in them has changed. Open Shared Documents to see them.",
+  "compliance.restored_unanswered": "This was sent to the tax authority before the company was restored from a backup, and the backup holds no answer. Look up operation {operation} in the original company, or check the tax authority's portal, then record the answer in Tax compliance > Operations. Nothing is sent again until then.",
+  "event.tax_return.carried": "Unanswered tax return submission kept on restore"
 }

@@ -9642,7 +9642,7 @@
   "event.tax_return.filed": "Đã nộp tờ khai thuế",
   "event.tax_return.amended": "Đã khai bổ sung tờ khai thuế",
   "event.tax_return.answered": "Cơ quan thuế đã phản hồi tờ khai thuế",
-  "event.tax_return.restored": "Đã gỡ lần nộp tờ khai thuế chưa được chấp nhận khi khôi phục",
+  "event.tax_return.restored": "Xóa lần nộp tờ khai thuế bị từ chối khi khôi phục",
   "event.tax_return.line_classified": "Đã phân loại dòng tờ khai",
   "event.tax_return.line_excluded": "Đã loại trừ dòng khỏi tờ khai",
   "event.tax_return.line_unmarked": "Đã bỏ đánh dấu dòng tờ khai",
@@ -10046,5 +10046,7 @@
   "notice.weight_unit_repair.check_many": "{count} mặt hàng được bán theo một đơn vị trọng lượng nhưng lưu trọng lượng theo đơn vị khác, nên Celerp không thể biết con số nào đúng và đã không thay đổi gì: {items}. Hãy kiểm tra từng số lượng có đúng theo đơn vị bán của mặt hàng không và sửa nếu sai. Mỗi trọng lượng đã lưu được giữ nguyên cho đến khi bạn đặt đơn vị trọng lượng của mặt hàng thành đơn vị bán của nó.",
   "notice.received_legacy.title": "Đã chuyển các tệp nhập trước đây sang Chứng từ chia sẻ",
   "notice.received_legacy.body_one": "Celerp đã chuyển {count} chứng từ mà một công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
-  "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem."
+  "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
+  "compliance.restored_unanswered": "Mục này đã được gửi đến cơ quan thuế trước khi công ty được khôi phục từ bản sao lưu, và bản sao lưu không có câu trả lời. Tra cứu nghiệp vụ {operation} trong công ty gốc hoặc kiểm tra cổng thông tin của cơ quan thuế, sau đó ghi nhận câu trả lời tại Tuân thủ thuế > Nghiệp vụ. Trước đó sẽ không có gì được gửi lại.",
+  "event.tax_return.carried": "Giữ lại lần nộp tờ khai thuế chưa có phản hồi khi khôi phục"
 }
