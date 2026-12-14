@@ -820,3 +820,28 @@ def test_express_journal_lines_without_their_journal_refused(tmp_path):
     tables["GLJNL"].records = [r for r in tables["GLJNL"].records if r["VOUCHER"] not in ("JX1", "JX2")]
     assert _refused(_book, tmp_path, build.backup(tables)) == t(
         "migration.err_express_journal_lines_orphan", vouchers="JX1, JX2")
+
+
+def test_express_two_customers_of_one_name_refused(tmp_path):
+    """C002 given C001's name but its own tax ID is a second customer, still owing 2,140 on
+    IV6902 while C001 owes nothing. Celerp keys a contact by name, so the two cannot be kept
+    apart: the backup is refused naming both codes, never read as one customer owing 2,140.
+    A supplier of that name with another tax ID is refused the same way; one with the same tax
+    ID is the same company both selling and buying, one contact with both roles."""
+    name = "บริษัท ก้าวหน้าการพิมพ์"
+    tables = build.company()
+    second = tables["ARMAS"].records[1]
+    second.update(PRENAM="บริษัท", CUSNAM="ก้าวหน้าการพิมพ์", TAXID="0105560000099")
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_contact_name_shared", name=name, codes="C001, C002")
+
+    tables = build.company()
+    supplier = tables["APMAS"].records[0]
+    supplier.update(PRENAM="บริษัท", SUPNAM="ก้าวหน้าการพิมพ์", TAXID="0105560000099")
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_contact_name_shared", name=name, codes="C001, S001")
+
+    supplier["TAXID"] = "0105560000011"
+    book = _book(tmp_path, build.backup(tables))
+    assert book.contacts[name].roles == {"customer", "supplier"}
+    assert (book.documents["S:IV6901"].contact, book.documents["P:RR6901"].contact) == (name, name)
