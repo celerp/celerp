@@ -407,7 +407,8 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     """Why Stripe does not hold what the move asked, as it was approved; None when it does: the
     end it asked for, and for a takeover the same period end day and the same preview (Stripe's
     terms and the agreement's first Celerp bill) as the one confirmed. Never the current period
-    end in place of the approved one."""
+    end in place of the approved one. Stripe's terms are read as it held them before the move: an
+    end there only by the move's own write (``held_cancel`` false) is not one Stripe held."""
     if bool(held.get("cancel_at_period_end")) != move["cancel"]:
         return HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
     if move["to"] != CELERP:
@@ -415,8 +416,9 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     until, tz = date.fromisoformat(move["until"]), await company_timezone(session, company_id)
     if _stripe_day(held["current_period_end"], tz, "period_end") != until:
         return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
+    before = held if move["held_cancel"] else {**held, "cancel_at_period_end": False, "cancel_at": None}
     try:
-        terms = _stripe_terms(proj.state, held, tz, await company_today(session, company_id))
+        terms = _stripe_terms(proj.state, before, tz, await company_today(session, company_id))
     except HTTPException as exc:
         return exc
     shown = await _preview(session, company_id, proj, CELERP, move["mode"], until, terms)
