@@ -906,15 +906,18 @@ class GatewayClient:
 
     async def _receive_delivery(self, kind: str, receive, payload: dict) -> None:
         """Hand a Celerp Connect delivery to *receive*; acknowledge it once *receive*
-        reports it recorded, so an unrecorded delivery is delivered again."""
+        reports it recorded, so an unrecorded delivery is delivered again. The
+        acknowledgement names the delivery's revision when it carries one, so a delivery
+        rewritten after this one was sent (a payment's newer allocation) is still sent."""
         delivery_id = payload.get("delivery_id")
         entity_id = payload.get("entity_id")
+        ack = {k: payload[k] for k in ("delivery_id", "delivery_revision") if k in payload}
         try:
             if await receive(payload) and delivery_id and self._ws is not None:
                 await self._send(self._ws, {
                     "type": "event.ack",
                     "id": str(uuid.uuid4()),
-                    "payload": {"delivery_id": delivery_id},
+                    "payload": ack,
                 })
         except Exception as exc:
             log.warning("%s handling failed (entity=%s): %s", kind, entity_id, exc)
