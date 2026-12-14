@@ -7202,6 +7202,7 @@
   "subscriptions.stripe_notice_cancel_inside": "Stripe kündigt die Vereinbarung {label} am {ends}, mitten in einem Abrechnungszeitraum.",
   "subscriptions.stripe_notice_stops": "Stripe beendet die Abrechnung der Vereinbarung {label} am {ends}, und Celerp rechnet sie nach diesem Tag nicht ab. Um sie weiter abzurechnen, wählen Sie „Stattdessen über Celerp abrechnen“.",
   "subscriptions.err_stripe_change_not_applied": "Stripe hat diese Änderung nicht übernommen, daher wurde nichts geändert. Prüfen Sie die neue Vorschau und bestätigen Sie erneut.",
+  "subscriptions.err_stripe_undo_expired": "Stripe hält diese Änderung noch, die vor mehr als einem Tag angefordert wurde. Celerp macht sie daher nicht selbst in Stripe rückgängig. Prüfen Sie das Abonnement in Stripe und legen Sie dann fest, wer diese Vereinbarung abrechnet.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp hat bereits einen Zeitraum abgerechnet, den Stripe erneut abrechnen würde. Stornieren Sie die betreffende Rechnung und öffnen Sie den Abrechnungszeitraum erneut, bevor Sie die Abrechnung an Stripe zurückgeben.",
   "subscriptions.err_takeover_made": "Celerp übernimmt die Abrechnung bereits ab dem Ende des aktuellen Stripe-Abrechnungszeitraums.",
   "subscriptions.err_billing_owner_moving": "Ein Wechsel, wer diese Vereinbarung abrechnet, wird noch mit Stripe bestätigt. Celerp schließt ihn bei der nächsten Stripe-Synchronisierung ab, danach können Sie es erneut versuchen.",

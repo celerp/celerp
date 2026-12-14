@@ -7202,6 +7202,7 @@
   "subscriptions.stripe_notice_cancel_inside": "Stripe annulla l'accordo {label} il {ends}, all'interno di un periodo di fatturazione.",
   "subscriptions.stripe_notice_stops": "Stripe smette di fatturare l'accordo {label} il {ends} e Celerp non lo fattura dopo quel giorno. Per continuare a fatturarlo, usa «Fattura invece da Celerp».",
   "subscriptions.err_stripe_change_not_applied": "Stripe non ha applicato questa modifica, quindi non è cambiato nulla. Controlla la nuova anteprima, poi conferma di nuovo.",
+  "subscriptions.err_stripe_undo_expired": "Stripe mantiene ancora questa modifica, richiesta più di un giorno fa, quindi Celerp non la annullerà da solo in Stripe. Controlla l'abbonamento in Stripe, poi indica chi fattura questo accordo.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ha già fatturato un periodo che Stripe fatturerebbe di nuovo. Annulla tale fattura e riapri il relativo periodo, quindi restituisci la fatturazione a Stripe.",
   "subscriptions.err_takeover_made": "Celerp è già impostato per assumere la fatturazione al termine del periodo Stripe attuale.",
   "subscriptions.err_billing_owner_moving": "Un cambio di chi fattura questo accordo è ancora in fase di conferma con Stripe. Celerp lo risolve alla prossima sincronizzazione con Stripe, poi potrai riprovare.",

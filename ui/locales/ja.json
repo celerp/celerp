@@ -7202,6 +7202,7 @@
   "subscriptions.stripe_notice_cancel_inside": "Stripe は契約 {label} を請求期間の途中である {ends} にキャンセルします。",
   "subscriptions.stripe_notice_stops": "Stripe は {ends} に契約 {label} の請求を停止し、その日より後は Celerp も請求しません。請求を続けるには、「Celerpからの請求に切り替える」を選択してください。",
   "subscriptions.err_stripe_change_not_applied": "Stripe はこの変更を適用しなかったため、何も変更されていません。新しいプレビューを確認してから、もう一度確定してください。",
+  "subscriptions.err_stripe_undo_expired": "Stripe はこの変更を保持したままです。変更の依頼から 1 日以上たっているため、Celerp が Stripe で自動的に取り消すことはありません。Stripe でサブスクリプションを確認してから、この契約を誰が請求するかを指定してください。",
   "subscriptions.err_celerp_billed_stripe_period": "Celerpは、Stripeが再度請求することになる期間について、すでに請求書を発行しています。その請求書を無効にして該当期間を再開してから、請求をStripeに戻してください。",
   "subscriptions.err_takeover_made": "現在のStripe請求期間の終了時からCelerpが請求を引き継ぐよう、すでに設定されています。",
   "subscriptions.err_billing_owner_moving": "この契約の請求元の変更は、まだ Stripe で確認中です。Celerp は次回の Stripe 同期で確定します。その後、もう一度お試しください。",

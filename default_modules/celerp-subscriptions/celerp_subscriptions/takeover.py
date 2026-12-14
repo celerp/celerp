@@ -15,7 +15,7 @@ import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 from fastapi import HTTPException
@@ -54,6 +54,20 @@ class SubscriptionEnded(StripeRefused):
     def __init__(self, ended_at, *, status_code: int, detail):
         super().__init__(status_code=status_code, detail=detail)
         self.ended_at = ended_at if isinstance(ended_at, int) and not isinstance(ended_at, bool) else None
+
+
+# Stripe keeps an idempotency key at least 24 hours, names no exact end, and treats a key reused
+# after it removed it as a new request. A move's Stripe write is sent again (the undo re-sends it
+# under its own key first) only this long from the move's start, its earliest possible execution,
+# an hour short of Stripe's least so a difference between the clocks never crosses it.
+STRIPE_KEY_WINDOW = timedelta(hours=23)
+
+
+def _replayable(move: dict) -> bool:
+    """Whether the move's Stripe writes may be sent again under their keys: inside
+    STRIPE_KEY_WINDOW of its start. Past it, or with no start recorded, Stripe may run one as new."""
+    started = billing.stamp_time(move.get("started"))
+    return started is not None and abs(billing.now() - started) < STRIPE_KEY_WINDOW
 
 
 class Bound(BaseModel):
@@ -474,9 +488,11 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     (_differs) makes the change, unless the agreement refuses its write; an ended subscription
     bills no more, so a takeover is made from the boundary day when Stripe's billing stopped by
     then (_ended_by; otherwise it goes back to Stripe, whose end the sync shows with its own day)
-    and a hand-back stays with Celerp. The undo is sent whenever the
-    confirm's write would change Stripe, whatever was read: the relay settles that write under
-    its key first, so one still in flight never lands after it. An undo or read that fails leaves
+    and a hand-back stays with Celerp. Inside STRIPE_KEY_WINDOW of the move's start the undo is
+    sent whenever the confirm's write would change Stripe, whatever was read: the relay settles
+    that write under its key first, so one still in flight never lands after it. Past it the write
+    is never sent again (Stripe may have removed its key): when Stripe holds what it held before the
+    move, it settles back with nothing to undo; otherwise its refusal is recorded and it stays moving. An undo or read that fails leaves
     the agreement moving and raises: the next retry or sync settles it, and a lasting refusal
     (StripeRefused) is recorded on the move. While one is, a person may say who bills it
     instead (``decided``: _write_decided), Stripe not asked. The settlement is the change its
@@ -526,7 +542,14 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             result = landed.metadata_["result"]
             await session.rollback()
             return result
-    if not isinstance(held, SubscriptionEnded) and move["held_cancel"] != cancel:
+    if not isinstance(held, SubscriptionEnded) and move["held_cancel"] != cancel and not _replayable(move):
+        if not isinstance(held, dict) or bool(held.get("cancel_at_period_end")) != move["held_cancel"]:
+            # Only an undo would settle it, and past the window its re-send of the write could run
+            # anew: kept moving with why, for a person to say who bills it (_write_decided).
+            await _record_refusal(session, company_id, entity_id, move, StripeRefused(
+                status_code=409, detail=t("subscriptions.err_stripe_undo_expired")))
+            raise (failure or reason) from None
+    elif not isinstance(held, SubscriptionEnded) and move["held_cancel"] != cancel:
         await _unlocked(session, company_id, actor)
         try:
             await _stripe(company_id, sub_id, generation, cancel=not cancel, request_key=move["request_key"],
