@@ -1203,7 +1203,6 @@ async def test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_r
     """Every delivery type goes through its own intake; the relay is told only when the intake reports it
     recorded, and the acknowledgement names the revision that was handed in, so a newer revision of the
     same delivery is still sent."""
-    import asyncio
     assert set(_RECEIVERS) == set(client._DELIVERIES)
     received, sent = [], []
 
@@ -1219,7 +1218,8 @@ async def test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_r
     payload = {"delivery_id": "d1", "delivery_revision": 2, "reference": "pi_1", "entity_id": "e1"}
 
     await client._dispatch({"type": kind, "payload": payload})
-    await asyncio.gather(*client._bg_tasks)
+    for task in list(client._bg_tasks):
+        await task
 
     assert received == [payload]
     assert [m["payload"] for m in sent if m["type"] == "event.ack"] == (
