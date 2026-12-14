@@ -3268,7 +3268,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/csv_import.py::serve_mapped_import_steps.import_mapped',
            'ui/routes/csv_import.py::serve_mapped_import_steps.import_preview',
            'ui/routes/csv_import.py::serve_mapped_import_steps.import_revalidate',
-           'ui/routes/dashboard.py::setup_routes.dashboard x2',
+           'ui/routes/dashboard.py::setup_routes.dashboard',
            'ui/routes/dashboard.py::setup_routes.dismiss_finish_setup',
            'ui/routes/dashboard.py::setup_routes.dismiss_getting_started',
            'ui/routes/dashboard.py::setup_routes.dismiss_older_stock',
