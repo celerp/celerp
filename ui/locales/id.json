@@ -7188,6 +7188,8 @@
   "subscriptions.err_takeover_stripe_schedule": "Langganan ini mengikuti jadwal langganan di Stripe, yang bisa mengubah harga atau tanggalnya nanti. Lepaskan jadwal di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
   "subscriptions.err_takeover_pause_collection": "Penagihan langganan ini dijeda di Stripe, jadi Stripe tidak menagih periodenya seperti biasa. Lanjutkan penagihan di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
   "subscriptions.err_takeover_billing_thresholds": "Langganan ini memiliki ambang penagihan di Stripe, yang menagihnya lebih awal begitu pemakaian mencapai jumlah tertentu. Hapus ambang itu di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
+  "subscriptions.err_takeover_status": "Langganan ini tidak aktif di Stripe (dijeda, belum dibayar, atau belum dimulai), sehingga Stripe tidak menagih periodenya seperti biasa. Aktifkan di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
+  "subscriptions.err_takeover_cancel_schedule": "Langganan ini diatur di Stripe untuk berakhir pada tanggalnya sendiri, bukan pada akhir periode penagihan. Hapus tanggal pembatalan di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
   "subscriptions.err_takeover_pending_invoice_items": "Stripe menagih item tertunda langganan ini dengan jadwal tersendiri, di antara periodenya. Matikan itu di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
   "subscriptions.err_stripe_subscription_ended": "Langganan Stripe ini sudah berakhir; tidak ada penagihan yang perlu diambil alih.",
   "subscriptions.err_stripe_period_ends_differ": "Item dalam langganan Stripe ini diperpanjang pada tanggal berbeda. Samakan tanggal perpanjangannya di Stripe, lalu coba lagi.",

@@ -218,7 +218,9 @@ _TERMS_DIFFER = {"schedule": "subscriptions.err_takeover_schedule_differs",
                  "stripe_schedule": "subscriptions.err_takeover_stripe_schedule",
                  "pause_collection": "subscriptions.err_takeover_pause_collection",
                  "billing_thresholds": "subscriptions.err_takeover_billing_thresholds",
-                 "pending_invoice_item_interval": "subscriptions.err_takeover_pending_invoice_items"}
+                 "pending_invoice_item_interval": "subscriptions.err_takeover_pending_invoice_items",
+                 "status": "subscriptions.err_takeover_status",
+                 "cancel_at": "subscriptions.err_takeover_cancel_schedule"}
 
 
 def _stripe_terms(state: dict, held: dict, tz) -> dict:
@@ -231,9 +233,9 @@ def _stripe_terms(state: dict, held: dict, tz) -> dict:
     from celerp_subscriptions.stripe_link import priced, stripe_terms, terms_differ
 
     if (not isinstance(held.get("items"), list) or type(held.get("current_period_start")) is not int
-            or not isinstance(held.get("customer"), dict)):
-        raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
-                                                      detail="the answer holds no subscription items, period or customer"))
+            or not isinstance(held.get("customer"), dict) or not {"status", "cancel_at"} <= held.keys()):
+        raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
+            "the answer holds no subscription items, period, customer, status or cancellation date")))
     try:
         terms = stripe_terms({**held, "items": {"data": held["items"], "has_more": False}})
     except StripeListed as exc:

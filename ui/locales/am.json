@@ -7188,6 +7188,8 @@
   "subscriptions.err_takeover_stripe_schedule": "ይህ ምዝገባ በStripe የምዝገባ መርሐግብርን ይከተላል፣ ይህም በኋላ ዋጋውን ወይም ቀኖቹን ሊቀይር ይችላል። በStripe መርሐግብሩን ይልቀቁና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በStripe ማስከፈሉን ይቀጥሉ።",
   "subscriptions.err_takeover_pause_collection": "የዚህ ምዝገባ ክፍያ መሰብሰብ በ Stripe ላይ ለጊዜው ቆሟል፣ ስለዚህ Stripe ጊዜያቱን እንደተለመደው አያስከፍልም። በ Stripe ላይ መሰብሰብን ይቀጥሉ እና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በ Stripe ላይ ማስከፈልዎን ይቀጥሉ።",
   "subscriptions.err_takeover_billing_thresholds": "ይህ ምዝገባ በ Stripe ላይ የክፍያ ገደብ አለው፣ አጠቃቀሙ የተወሰነ መጠን ሲደርስ ቀድሞ ደረሰኝ ያወጣል። ገደቡን በ Stripe ላይ ያስወግዱ እና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በ Stripe ላይ ማስከፈልዎን ይቀጥሉ።",
+  "subscriptions.err_takeover_status": "ይህ ምዝገባ በ Stripe ውስጥ ንቁ አይደለም (ቆሟል፣ አልተከፈለም ወይም ገና አልጀመረም)፣ ስለዚህ Stripe ጊዜያቶቹን እንደተለመደው አያስከፍልም። በ Stripe ውስጥ ያንቁት እና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በ Stripe ውስጥ ማስከፈሉን ይቀጥሉ።",
+  "subscriptions.err_takeover_cancel_schedule": "ይህ ምዝገባ በ Stripe ውስጥ በክፍያ ጊዜ መጨረሻ ሳይሆን በራሱ ቀን እንዲያበቃ ተቀናብሯል። የመሰረዣ ቀኑን በ Stripe ውስጥ ያስወግዱ እና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በ Stripe ውስጥ ማስከፈሉን ይቀጥሉ።",
   "subscriptions.err_takeover_pending_invoice_items": "Stripe የዚህን ምዝገባ በመጠባበቅ ላይ ያሉ ንጥሎች በጊዜያቱ መካከል በራሳቸው መርሐግብር ያስከፍላል። ይህን በ Stripe ላይ ያጥፉ እና ቅድመ እይታውን እንደገና ይክፈቱ፣ ወይም በ Stripe ላይ ማስከፈልዎን ይቀጥሉ።",
   "subscriptions.err_stripe_subscription_ended": "ይህ የStripe የደንበኝነት ምዝገባ አስቀድሞ ተጠናቋል፤ ሊረከቡት የሚችሉት የክፍያ ጥያቄ ሂደት የለም።",
   "subscriptions.err_stripe_period_ends_differ": "የዚህ የStripe የደንበኝነት ምዝገባ ንጥሎች በተለያዩ ቀናት ይታደሳሉ። በStripe ውስጥ የእድሳት ቀኖቻቸውን አንድ ያድርጉና እንደገና ይሞክሩ።",

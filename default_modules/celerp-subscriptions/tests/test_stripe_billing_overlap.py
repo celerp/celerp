@@ -94,7 +94,7 @@ async def test_stripe_billing_past_the_day_before_it_names_steps_that_work(
     if celerp_billed:
         assert (await bill_early(co.api, co.headers, eid, str(uuid.uuid4()))).status_code == 200
     _on_day(monkeypatch, "2026-03-16")
-    _stripe(co, cancel_at_period_end=False)
+    _stripe(co, cancel_at_period_end=False, cancel_at=None)
     [n] = await _notices(co, ref)
     assert f"after {UNTIL_READ}" in n and f"set the subscription to end on {UNTIL_READ} in Stripe" in n, n
     await _check(co, eid, [n])

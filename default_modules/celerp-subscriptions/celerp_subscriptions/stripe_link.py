@@ -102,19 +102,33 @@ MODIFIERS = ("discount", "tax", "trial", "pending_update", "stripe_schedule")
 # lines charge: collection paused (any behaviour), invoicing early at a usage threshold, and
 # invoicing pending items on an interval of their own. Celerp mirrors none.
 BILLING_BEHAVIOURS = ("pause_collection", "billing_thresholds", "pending_invoice_item_interval")
+# The subscription statuses under which Stripe charges its periods (a trial is a modifier of
+# its own). Any other (paused, unpaid, incomplete) bills nothing as usual: "status".
+BILLING_STATUSES = frozenset({"active", "past_due", "trialing"})
+
+
+def _billing(sub: dict) -> list[str]:
+    """What changes when or whether Stripe bills ``sub``'s periods, by name: a status it does
+    not bill under ("status"), a cancellation on a day of its own rather than at the end of
+    the current period ("cancel_at": the end-of-period cancel a takeover writes makes Stripe
+    hold cancel_at at that end, as an item or the relay's answer names it, which is not one), then each billing behaviour it holds."""
+    ends = {sub.get("current_period_end"), *(i.get("current_period_end") for i in (sub.get("items") or {}).get("data") or [])}
+    custom = bool(sub.get("cancel_at")) and not (sub.get("cancel_at_period_end") and sub["cancel_at"] in ends)
+    return ([*(["status"] if sub.get("status") not in BILLING_STATUSES else []), *(["cancel_at"] if custom else []),
+             *(f for f in BILLING_BEHAVIOURS if sub.get(f))])
 
 
 def stripe_terms(sub: dict) -> dict:
     """The terms Celerp bills an imported subscription on, as Stripe holds them: its schedule
     (the frequency fields), its currency, its lines, the commercial modifiers Stripe applies
-    to them (_modifiers) and the billing behaviours it holds (BILLING_BEHAVIOURS). StripeListed
+    to them (_modifiers) and what changes when or whether it bills (_billing). StripeListed
     when they cannot be read."""
     from celerp_docs.doc_service import _stripe_currency, _stripe_refusals_listed
 
     with _stripe_refusals_listed():
         code = _stripe_currency(sub, "subscription")
         return {"schedule": _schedule_terms(sub), CURRENCY: code, "line_items": _lines(sub, code),
-                "modifiers": _modifiers(sub), "billing": [f for f in BILLING_BEHAVIOURS if sub.get(f)]}
+                "modifiers": _modifiers(sub), "billing": _billing(sub)}
 
 
 def priced(lines) -> list[list[float]]:
@@ -125,8 +139,8 @@ def priced(lines) -> list[list[float]]:
 
 def terms_differ(state: dict, terms: dict) -> str | None:
     """Where the agreement's terms are not Stripe's ``terms`` (stripe_terms): "schedule" (its
-    frequency fields or currency), "lines" (what a line charges), the first billing behaviour
-    (BILLING_BEHAVIOURS) or commercial modifier (MODIFIERS) Stripe applies (an agreement holds
+    frequency fields or currency), "lines" (what a line charges), the first of _billing
+    or commercial modifier (MODIFIERS) Stripe applies (an agreement holds
     none), or None when they are the same."""
     if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get(CURRENCY) != terms[CURRENCY]:
         return "schedule"

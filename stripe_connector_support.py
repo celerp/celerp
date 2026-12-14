@@ -329,7 +329,10 @@ class StripeRelay:
             for cancel, request_key in writes:
                 if (sub_id, cancel, request_key) not in self.cancel_keys:
                     self.cancel_keys.add((sub_id, cancel, request_key))
+                    # Stripe holds an end-of-period cancel as cancel_at that end, and clears
+                    # any cancellation date when told not to cancel at the period's end.
                     sub["cancel_at_period_end"] = cancel
+                    sub["cancel_at"] = end if cancel else None
             if sub["cancel_at_period_end"] != bool(body["cancel"]):
                 return httpx.Response(502, json={"detail": {
                     "code": "change_not_applied",
@@ -340,7 +343,7 @@ class StripeRelay:
                                              "trial_end", "pending_update", "schedule", "pause_collection",
                                              "billing_thresholds", "pending_invoice_item_interval")}
         return httpx.Response(200, json={"current_period_start": start, "current_period_end": end,
-                                         "status": sub["status"], **modifiers,
+                                         "status": sub["status"], "cancel_at": sub.get("cancel_at"), **modifiers,
                                          "customer": {"id": cust.get("id"), "discount": cust.get("discount")},
                                          "currency": sub["currency"], "items": sub["items"]["data"],
                                          "cancel_at_period_end": bool(body["cancel"])

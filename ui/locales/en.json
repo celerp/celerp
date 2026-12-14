@@ -7188,6 +7188,8 @@
   "subscriptions.err_takeover_stripe_schedule": "This subscription follows a subscription schedule in Stripe, which can change its price or dates later. Release the schedule in Stripe and open the preview again, or keep billing it in Stripe.",
   "subscriptions.err_takeover_pause_collection": "Collection is paused on this subscription in Stripe, so Stripe does not charge its periods as usual. Resume collection in Stripe and open the preview again, or keep billing it in Stripe.",
   "subscriptions.err_takeover_billing_thresholds": "This subscription has a billing threshold in Stripe, which invoices it early once usage reaches a set amount. Remove the threshold in Stripe and open the preview again, or keep billing it in Stripe.",
+  "subscriptions.err_takeover_status": "This subscription is not active in Stripe (it is paused, unpaid or not yet started), so Stripe does not charge its periods as usual. Make it active in Stripe and open the preview again, or keep billing it in Stripe.",
+  "subscriptions.err_takeover_cancel_schedule": "This subscription is set in Stripe to end on a date of its own, not at the end of a billing period. Remove the cancellation date in Stripe and open the preview again, or keep billing it in Stripe.",
   "subscriptions.err_takeover_pending_invoice_items": "Stripe invoices pending items on this subscription on a schedule of their own, between its periods. Turn that off in Stripe and open the preview again, or keep billing it in Stripe.",
   "subscriptions.err_stripe_subscription_ended": "This Stripe subscription has already ended; there is nothing to take over.",
   "subscriptions.err_stripe_period_ends_differ": "The items of this Stripe subscription renew on different dates. Align them in Stripe, then try again.",

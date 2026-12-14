@@ -968,7 +968,8 @@ async def test_stripe_billing_resumed_in_stripe_after_a_takeover_is_listed(strip
     eid = (await _imported(co))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
     assert not [a for a in (await sync(co, "subscriptions")).attention if "both would bill it" in reason_text(a)]
-    co.relay.change("customer.subscription.updated", {**co.relay.objects["sub_1"], "cancel_at_period_end": False})
+    co.relay.change("customer.subscription.updated", {**co.relay.objects["sub_1"], "cancel_at_period_end": False,
+                                                            "cancel_at": None})
     result = await sync(co, "subscriptions")
     ag = await agreement_of(co, "sub_1")
     assert _until(ag) == "2026-04-01"
