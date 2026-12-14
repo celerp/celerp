@@ -42,10 +42,13 @@ def _backup_files(artifact: Artifact, holding: tabular.Holding) -> dict[str, byt
 
 def _folder_names(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     """Each file of the zip by its name in upper case, without its folder. Refuses a zip that is
-    not one company folder: two files of one name, or no chart or company record."""
+    not one company folder: two files of one name, tables in more than one folder, or no chart or
+    company record."""
     infos = [i for i in archive.infolist() if not i.is_dir()]
     names = {PurePosixPath(i.filename).name.upper(): i for i in infos}
     if len(names) != len(infos):
+        raise ScanError(t(NOT_FOLDER))
+    if len({PurePosixPath(i.filename).parent for i in infos if i.filename.upper().endswith(TABLE)}) > 1:
         raise ScanError(t(NOT_FOLDER))
     _required(names, NOT_FOLDER)
     return names
