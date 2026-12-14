@@ -951,3 +951,17 @@ def test_express_receivable_or_payable_record_of_another_kind_carrying_money_ref
                                     **dict.fromkeys(("TOTAL", "VATAMT", "NETAMT", "REMAMT"), Decimal(0))})
     manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup(tables))], FULL)
     assert {r.source_type: r.count for r in manifest.coverage}.get(mapping.OTHER_RECORD) == 1
+
+
+@pytest.mark.parametrize("order", [("IV6901", "IV6902"), ("IV6902", "IV6901")], ids=["first", "second"])
+def test_express_receipt_settling_two_customers_refused(tmp_path, order):
+    """RE6901 receives 10,700 and its lines name IV6901 of one customer and IV6902 of another. One
+    receipt journal posts to one party, so whichever line came last would decide whose money it
+    was: the backup is refused naming the receipt and both customers, in either row order."""
+    names = {k: d.contact for k, d in _book(tmp_path).documents.items()}
+    tables = build.company()
+    amounts = {"IV6901": Decimal(10000), "IV6902": Decimal(700)}
+    tables["ARRCPIT"].records = [{"RCPNUM": "RE6901", "DOCNUM": n, "RECTYP": "3", "RCVAMT": amounts[n]} for n in order]
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_express_receipt_parties", voucher="RE6901",
+        contacts=", ".join(sorted((names["S:IV6901"], names["S:IV6902"]))))
