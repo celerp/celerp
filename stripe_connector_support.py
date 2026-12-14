@@ -190,7 +190,24 @@ class StripeRelay:
                 if "created[gte]" in r.url.params]
 
     # -- the routes -----------------------------------------------------------
+    def _admitted(self, request: httpx.Request) -> httpx.Response | None:
+        """The relay's account check: a Stripe call names the account it was admitted for, and
+        is refused before Stripe is asked while another account is connected."""
+        from celerp.connectors.stripe import ACCOUNT_HEADER
+
+        named = request.headers.get(ACCOUNT_HEADER)
+        if "/tokens/" in request.url.path or self.context is None:
+            return None
+        if not named:
+            return httpx.Response(400, json={"detail": "Name the Stripe account this call was admitted for."})
+        if named != self.context["store_handle"]:
+            return httpx.Response(409, json={"detail": {"code": "account_changed",
+                                                        "message": "Another Stripe account is connected."}})
+        return None
+
     def _forced(self, request: httpx.Request) -> httpx.Response | None:
+        if refused := self._admitted(request):
+            return refused
         for part, response in self.answer.items():
             if part in request.url.path:
                 return response
@@ -294,6 +311,8 @@ class StripeRelay:
     def _cancel(self, request, sub_id: str):
         self.requests.append(request)
         body = json.loads(request.content)
+        if refused := self._admitted(request):
+            return refused
         self.cancels.append({"sub_id": sub_id, **body})
         if self.cancel_answer is not None:
             return self.cancel_answer

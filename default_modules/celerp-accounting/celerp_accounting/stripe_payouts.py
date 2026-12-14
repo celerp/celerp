@@ -367,7 +367,8 @@ async def stripe_opening_balance(company_id: str) -> dict:
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
     when an entry's amount in its currency is unknown) and amount: the opening figure that
     makes the books equal Stripe from that date on, counting what the bank already holds
-    (None when books is). ``balances`` is None when Stripe cannot say, with the ``reason``
+    (None when books is). ``balances`` is None when Stripe cannot say (also while the account
+    connected is not the one the connection is bound to), with the ``reason``
     (balance_reading) when Stripe's history back to that date is still being read, and with
     the ``reason`` (relay_token.account_shared) while card payments for another company go
     to the account; with no opening balance date there is nothing to compare, so none."""
@@ -376,7 +377,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
     import httpx
 
     from celerp.connectors.relay_token import RelayUnavailable, account_context, account_shared, import_not_before
-    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
+    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at, bound_account
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     import sqlalchemy as sa
@@ -392,10 +393,13 @@ async def stripe_opening_balance(company_id: str) -> dict:
         settings = (await session.get(Company, cid)).settings or {}
         if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
+        bound = await bound_account(cid)
         try:
             account = await account_context(STRIPE) or {}
         except (httpx.HTTPError, RelayUnavailable):
             account = None
+        if bound is None or (account or {}).get("store_handle") != bound:
+            account = None  # only the account the connection is bound to is read
         # The figure holds what Stripe settled before settled_from, so each settled amount is
         # counted once: in the figure, or as a record. On an opening balance date set after the
         # connection imported, the records already in the books up to it are taken off below.
@@ -412,7 +416,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
         if (shared := await account_shared(str(cid), STRIPE, account)) is not None:
             return {"date": day, "balances": None, "reason": shared}
         try:
-            held = await balance_at(start)
+            held = await balance_at(start, bound)
         except (httpx.HTTPError, RelayUnavailable):
             return {"date": day, "balances": None}
         except BalanceReadUnfinished as e:

@@ -327,12 +327,38 @@ def _detail(resp: httpx.Response) -> dict[str, Any]:
     return detail if isinstance(detail, dict) else {}
 
 
-def _headers() -> dict[str, str]:
+# Names the Stripe account a relay call was admitted for; the relay refuses the call before
+# asking Stripe (409 account_changed) while another account is connected.
+ACCOUNT_HEADER = "X-Celerp-Stripe-Account"
+
+
+def _headers(account: str | None = None) -> dict[str, str]:
+    """The headers of a relay call made for ``account``, by default the account the running
+    connector execution admitted (its context's store_handle)."""
     from celerp.gateway.state import relay_session_headers
-    return {**relay_session_headers(), "Accept": "application/json"}
+    return {**relay_session_headers(), "Accept": "application/json", ACCOUNT_HEADER: account or _admitted()}
 
 
-async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool, request_key: str,
+def _admitted() -> str:
+    from celerp.connectors.execution import current
+
+    ex = current()
+    if ex is None or ex.ctx is None or not ex.ctx.store_handle:
+        raise RuntimeError("a Stripe call outside a connector execution must name its account")
+    return ex.ctx.store_handle
+
+
+async def bound_account(company_id) -> str | None:
+    """The Stripe account the company's connection is bound to (ownership.bound_store): the
+    account its work outside a connector execution runs against. None before one is bound."""
+    from celerp.connectors.ownership import bound_store
+    from celerp.db import get_session_ctx
+
+    async with get_session_ctx() as session:
+        return await bound_store(session, company_id, STRIPE)
+
+
+async def set_cancel_at_period_end(sub_id: str, *, account: str, company_id: str, cancel: bool, request_key: str,
                                    preview: bool, undo: bool, generation: int) -> httpx.Response:
     """The relay's answer to setting whether a Stripe subscription ends at its current period
     end, the one write Celerp makes in Stripe (a person taking billing over, or handing it
@@ -340,9 +366,9 @@ async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool
     a repeated ``request_key`` once. An ``undo`` takes back the write made under ``request_key``:
     the relay settles that write under its own key first, so no try of it can land after the
     undo. It carries the company and the installation's payment ``generation``
-    (checkout_generation), admitted as every payment is."""
+    (checkout_generation), admitted as every payment is, and is asked of ``account`` only."""
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
-        return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(),
+        return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(account),
                                  json={"cancel": cancel, "request_key": request_key, "preview": preview, "undo": undo,
                                        "company_id": company_id, "generation": generation})
 
@@ -401,14 +427,15 @@ def _newer_than(head: list[tuple[str, str, int]], page: list[tuple[str, str, int
     return page[:start] if rest == head[:len(rest)] else None
 
 
-async def balance_at(instant: datetime) -> dict[str, int]:
+async def balance_at(instant: datetime, account: str) -> dict[str, int]:
     """What the Stripe balance held at ``instant``, per currency (upper case) in Stripe's minor
     units: the balance now (available plus pending) less the net of every balance movement
     made since. Each ask reads for at most _BALANCE_READ_S; a history longer than that raises
     BalanceReadUnfinished and the next ask carries on where it stopped. A finished read is
-    kept, so a later ask reads only the movements made since it. Raises httpx.HTTPError when
+    kept per account, so a later ask reads only the movements made since it. Only ``account`` is
+    read (the relay refuses while another is connected). Raises httpx.HTTPError when
     the relay or Stripe cannot say (the read so far is dropped)."""
-    key = (_api_base(), int(instant.timestamp()))
+    key = (account, int(instant.timestamp()))
     try:
         async with asyncio.timeout(_BALANCE_READ_S), _BALANCE_LOCK:
             return await _read_balance_at(key)
@@ -420,13 +447,13 @@ async def balance_at(instant: datetime) -> dict[str, int]:
         raise
 
 
-async def _balance_with_page(client, first: dict[str, Any]) -> tuple[dict[str, int], dict[str, Any]]:
+async def _balance_with_page(client, first: dict[str, Any], account: str) -> tuple[dict[str, int], dict[str, Any]]:
     """The balance now (available plus pending, per currency) and the newest page of movements
     it holds, read as one: the page is read before and after the balance, and only when both
     carry the same newest movement does the balance hold exactly that page and what came
     before it. A movement made between the reads asks for all three again."""
     async def page() -> dict[str, Any]:
-        resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=first)
+        resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(account), params=first)
         resp.raise_for_status()
         return resp.json()
 
@@ -435,7 +462,7 @@ async def _balance_with_page(client, first: dict[str, Any]) -> tuple[dict[str, i
 
     before = await page()
     while True:
-        resp = await client.get(f"{_api_base()}/balance", headers=_headers())
+        resp = await client.get(f"{_api_base()}/balance", headers=_headers(account))
         resp.raise_for_status()
         balance = resp.json()
         after = await page()
@@ -450,7 +477,7 @@ async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
         if state is None or state.query is None:
             first = {"limit": _PAGE_SIZE, "created[gte]": key[1]}
-            now, page = await _balance_with_page(client, first)
+            now, page = await _balance_with_page(client, first, key[0])
             marks = [_move_mark(m) for m in page.get("data") or []]
             if state is not None:
                 newer = _newer_than(state.head, marks)
@@ -460,7 +487,7 @@ async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
                                  read=len(marks))
             _BALANCE_READS[key] = state
         while state.query is not None:
-            resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=state.query)
+            resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(key[0]), params=state.query)
             resp.raise_for_status()
             page = resp.json()
             marks = [_move_mark(m) for m in page.get("data") or []]
@@ -530,15 +557,15 @@ class StripeConnector(ConnectorBase):
     # -- Internal helpers ------------------------------------------------------
 
     async def _list(self, resource: str, since: datetime | None = None,
-                    params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                    params: dict[str, Any] | None = None, account: str | None = None) -> list[dict[str, Any]]:
         """Every object of a Stripe list created on or after ``since``, page by page
-        (_next_query)."""
+        (_next_query), each page asked of ``account`` (_headers)."""
         query: dict[str, Any] = {"limit": _PAGE_SIZE, **(params or {})}
         if since is not None:
             query["created[gte]"] = int(since.timestamp())
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             async def ask(q: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
-                resp = await client.get(f"{_api_base()}/{resource}", headers=_headers(), params=q)
+                resp = await client.get(f"{_api_base()}/{resource}", headers=_headers(account), params=q)
                 resp.raise_for_status()
                 page = resp.json()
                 return page.get("data") or [], _next_query(q, page)
@@ -920,7 +947,8 @@ class StripeConnector(ConnectorBase):
             id=str(inv["id"]), number=str(inv.get("number") or inv["id"]), status=str(inv.get("status")),
             created=created(inv), total=total(inv), currency=str(inv.get(CURRENCY) or "").upper() or None,
             posts=True,
-        ) for inv in await self._list("invoices", orders_from) if inv.get("status") in ISSUED_INVOICE_STATES]
+        ) for inv in await self._list("invoices", orders_from, account=ctx.store_handle)
+            if inv.get("status") in ISSUED_INVOICE_STATES]
 
     async def sync_journals(self, ctx: ConnectorContext, since: datetime | None = None,
                             orders_from: datetime | None = None,

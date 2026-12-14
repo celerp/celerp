@@ -104,14 +104,19 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     ends there. Any other answer, or none, raises the HTTPException naming its cause (409 while
     payments wait for a System Recovery restore). A relay that cannot ask Stripe for this
     installation (signed out of Celerp Connect, no Stripe account connected or access to it
-    lost) refuses as Stripe does (StripeRefused)."""
+    lost) refuses as Stripe does (StripeRefused). It asks only the account the company's
+    connection is bound to: none bound, or another account connected now, is refused before
+    Stripe is asked."""
     from celerp.connectors.stripe import (
-        RELAY_REFUSED, _body, _detail, _object_missing, set_cancel_at_period_end,
+        RELAY_REFUSED, _body, _detail, _object_missing, bound_account, set_cancel_at_period_end,
     )
     from celerp.services.payments import CHECKOUT_PAUSED_CODES
 
+    account = await bound_account(company_id)
+    if account is None:
+        raise StripeRefused(status_code=409, detail=t("connectors.fail_not_connected", service="Stripe"))
     try:
-        resp = await set_cancel_at_period_end(sub_id, company_id=str(company_id), cancel=cancel,
+        resp = await set_cancel_at_period_end(sub_id, account=account, company_id=str(company_id), cancel=cancel,
                                               request_key=request_key, preview=preview, undo=undo,
                                               generation=await generation())
     except httpx.HTTPError as exc:
@@ -129,6 +134,8 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
                             if _object_missing(resp) else t("connectors.fail_not_connected", service="Stripe"))
     if resp.status_code == 402:
         raise StripeRefused(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
+    if resp.status_code == 409 and detail.get("code") == "account_changed":
+        raise StripeRefused(status_code=409, detail=t("connectors.fail_store_changed", service="Stripe"))
     if resp.status_code == 409 and detail.get("code") in CHECKOUT_PAUSED_CODES:
         raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_paused"))
     if resp.status_code == 409 and detail.get("code") == "subscription_ended":

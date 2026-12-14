@@ -542,7 +542,7 @@ async def test_opening_balance_still_reading_says_so_and_sets_nothing(stripe_com
     stripe_bank, _operating = await _held_balance(co, monkeypatch)
     url, vals = _action(await _card(co), SET_OPENING)
 
-    async def reading(_instant):
+    async def reading(_instant, _account):
         raise BalanceReadUnfinished(4200)
     monkeypatch.setattr("celerp.connectors.stripe.balance_at", reading)
     from celerp.accounting_roles import catalog_refusal
@@ -1186,7 +1186,7 @@ async def test_opening_figure_answers_each_case_against_the_stripe_oracle(
     elif case == "balance_down":
         co.relay.balance = None
     elif case == "reading":
-        async def reading(_instant):
+        async def reading(_instant, _account):
             raise BalanceReadUnfinished(7)
         monkeypatch.setattr("celerp.connectors.stripe.balance_at", reading)
 

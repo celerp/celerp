@@ -1234,7 +1234,6 @@ async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(strip
     invoice is paid, the next run drops it without asking the relay anything about it, whether
     Stripe lists the invoice again or the run reads only what changed since its watermark."""
     from celerp.accounting_roles import refusal
-    from celerp.connectors.base import ConnectorContext
     from celerp.connectors.stripe import StripeConnector
 
     co = stripe_company
@@ -1252,8 +1251,9 @@ async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(strip
     co.relay.requests.clear()
     carried = [{"id": "in_outside", "label": "EX-0301", "reason": refusal(kind, "listed")}]
     since = None if listed else datetime.now(timezone.utc)
-    result = await StripeConnector().sync_orders(ConnectorContext(company_id=co.cid, access_token=""),
-                                                 since=since, attention=carried)
+    from celerp.connectors.execution import connector_execution
+    async with connector_execution(co.cid, "stripe", "manual_sync", ["orders"]) as ex:
+        result = await StripeConnector().sync_orders(ex.ctx, since=since, attention=carried)
     assert result.ok and not [a for a in result.attention if a["id"] == "in_outside"], result.attention
     assert not [q for q in co.relay.requests if "in_outside" in str(q.url) or q.url.path.endswith("/adopt")]
 
@@ -1491,7 +1491,7 @@ async def test_stripe_balance_at_keeps_each_currency_apart(stripe_relay):
                                          balance_txn("txn_2", 2000, "2026-02-02T00:00:00", currency="eur"),
                                          balance_txn("txn_0", 700, "2025-12-31T00:00:00", currency="usd")]
     # Only the movements since the instant are taken off (Stripe's created[gte]).
-    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000, "EUR": 4000}
+    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc), ACCOUNT) == {"USD": 17000, "EUR": 4000}
 
 
 async def test_stripe_balance_at_reads_again_when_a_move_lands_between_the_balance_and_its_page(stripe_relay, monkeypatch):
@@ -1514,7 +1514,7 @@ async def test_stripe_balance_at_reads_again_when_a_move_lands_between_the_balan
         return response
     monkeypatch.setattr(stripe_relay, "_one", lands_after_the_first_balance)
 
-    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000}
+    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc), ACCOUNT) == {"USD": 17000}
     balances = len(stripe_relay.asked("/api/balance")) - len(stripe_relay.asked("/api/balance_transactions"))
     assert balances == 2
 
@@ -1544,7 +1544,7 @@ async def _ask_until_read(instant: datetime, asks: int = 30) -> tuple[dict, list
     unfinished = []
     for _ in range(asks):
         try:
-            return await balance_at(instant), unfinished
+            return await balance_at(instant, ACCOUNT), unfinished
         except BalanceReadUnfinished as e:
             unfinished.append(e.read)
     raise AssertionError(f"never finished: {unfinished}")
@@ -1593,10 +1593,10 @@ async def test_stripe_balance_at_drops_a_read_stripe_breaks_off(stripe_relay, mo
     _slow_balance_history(stripe_relay, monkeypatch, moves=40)
     instant = datetime(2026, 2, 1, tzinfo=timezone.utc)
     with pytest.raises(BalanceReadUnfinished):
-        await balance_at(instant)
+        await balance_at(instant, ACCOUNT)
     stripe_relay.answer["/api/balance_transactions"] = httpx.Response(400)
     with pytest.raises(httpx.HTTPError):
-        await balance_at(instant)
+        await balance_at(instant, ACCOUNT)
     assert connector._BALANCE_READS == {}
     del stripe_relay.answer["/api/balance_transactions"]
     assert (await _ask_until_read(instant))[0] == {"USD": 96000}
