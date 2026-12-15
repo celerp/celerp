@@ -1002,21 +1002,24 @@ def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
 
 
 def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path, monkeypatch):
+    # The guard's own work is timed in CPU seconds of this process: the git processes it starts are bounded by count
+    # (test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_reads), and their wall time follows the
+    # disk and the machine's load, not the guard.
     wet_guard.file_problems(CFG, "celerp/services/money.py")[0].cache.save()  # warm as a CLI run does (it saves the cache on exit)
-    started = time.monotonic()
+    started = time.process_time()
     wet_guard.file_problems(CFG, "celerp/services/money.py")
-    assert time.monotonic() - started < 3
+    assert time.process_time() - started < 3
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "wet_guard.toml").write_text(TOML)
     (tmp_path / "many.py").write_text("".join(_ROUTE.format(name=f"r{i}", field="note", call="add_note", kind=str(i))
                                               for i in range(1500)))
     cfg = load_config(tmp_path)
-    started = time.monotonic()
+    started = time.process_time()
     _, problems, _ = wet_guard.file_problems(cfg, "many.py")
     assert len(problems) == 1 and len(problems[0]) < 1000
     assert problems[0].endswith("and 1490 more are copies of each other: keep many.py::r0, make the others only call it")
     assert len(wet_guard.scan(cfg).groups) == 1
-    assert time.monotonic() - started < 20
+    assert time.process_time() - started < 20
 
 
 def _git_started(monkeypatch) -> list[str]:
