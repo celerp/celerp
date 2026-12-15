@@ -52,6 +52,9 @@ FACTS = (
     Fact("fee/dispute", "I3 a payment-level step posts once, on the books that first posted it", "posting_home",
          frozenset({"online_fees_key", "dispute_step_key", "create_for_online_fees", "record_stripe_dispute"}),
          {"ask_about_fee": "asks whether this company already booked the fee; posts nothing",
+          "_place_receipt_disputes": "records a step kept while no invoice held the payment through "
+                                     "_record_dispute_step on the invoice holding it now, unless posting_home's own "
+                                     "ledger read (_first_posting, over every company) finds it already posted",
           "_move_dispute": "moves a recorded dispute with the share Stripe moved, under its own 'moved' key; "
                            "posts nothing, its postings stay on the books that first posted them",
           "record_stripe_balance_move": "payout reconciliation reads the fee entry by its key in the payout's "

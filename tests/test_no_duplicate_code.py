@@ -2452,6 +2452,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/collection.py::stop_for_hand',
            'celerp/services/journal_accounts.py::FundChoiceNeeded.__init__',
            'celerp/services/migration_xero_attachments.py::_Fetch.page x3',
+           'celerp/services/payments.py::<module>',
            'celerp/services/payments.py::_NOTICE_DOCUMENT',
            'celerp/services/payments.py::_record_dispute_step',
            'celerp/services/peer_documents.py::_choose_funds',

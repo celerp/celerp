@@ -1048,7 +1048,6 @@ async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefe
     held = _first_holding(places, await lock_projections(session, cid, {d for d, _ in places}))
     if held is None:
         return
-    from celerp.models.ledger import LedgerEntry
     document, row, payment = held
     waiting: dict[str, dict] = {}
     for dispute_id, dispute in sorted(kept.disputes.items()):
@@ -1060,8 +1059,7 @@ async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefe
             step = pending[0]
             # A step whose posting another company's books still hold (a copy restored from
             # a backup) is recorded there: posting it again would count it twice.
-            if await session.scalar(select(LedgerEntry.id).where(
-                    LedgerEntry.idempotency_key == dispute_step_key(dispute_id, step["state"])).limit(1)) is None:
+            if await _first_posting(session, [dispute_step_key(dispute_id, step["state"])]) is None:
                 await session.refresh(row)
                 payment = _first_holding([(document, allocation_of(payment))], {document: row})[2]
                 if await _record_dispute_step(session, cid, row, payment, document, reference, dispute_id,
@@ -1340,7 +1338,7 @@ def dispute_amount(amount_minor: int, currency: str) -> str:
 # Why _record_dispute_step did not record a step: kept until an invoice holds the payment,
 # or never recorded (the company is told).
 _NO_HOLDER = ("document", "payment")
-_NEVER_RECORDED = ("currency", "amount")
+_NEVER_RECORDED = (CURRENCY, "amount")
 
 
 @_on_invoices
@@ -1424,18 +1422,17 @@ async def receive_dispute(payload: dict) -> bool:
             # it, its payment is not here yet.
             left = payment is None and (row is None and bool(target_doc) or bool(entries))
         try:
-            if ((kept.disputes or {}).get(dispute_id) or {}).get("pending"):
-                # An earlier step of it is kept: this one goes after it, in order.
-                await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
-                if payment is not None:
-                    await _place_receipt_disputes(session, cid, reference, target_doc, parts or [])
-            elif await _record_dispute_step(session, cid, row, payment, target_doc, reference, dispute_id,
-                                            step) in _NO_HOLDER:
+            # An earlier step of it is kept: this one goes after it, in order.
+            after_kept = bool(((kept.disputes or {}).get(dispute_id) or {}).get("pending"))
+            if after_kept or await _record_dispute_step(session, cid, row, payment, target_doc, reference,
+                                                        dispute_id, step) in _NO_HOLDER:
                 # Kept on the payment until an invoice holds it, a person recording it or
                 # Stripe giving it to one (_place_receipt_disputes): no journal entry until
-                # then. The company is told while a person can place it.
+                # then. The company is told of each step while a person can place it.
                 await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
-                if await _kept_unmatched(session, reference):
+                if after_kept and payment is not None:
+                    await _place_receipt_disputes(session, cid, reference, target_doc, parts or [])
+                elif await _kept_unmatched(session, reference):
                     await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, "unmatched")
                 elif left:
                     await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, "waiting")
@@ -1607,6 +1604,18 @@ def dispute_step_key(dispute_id: str, state: str) -> str:
     return f"stripe-dispute:{dispute_id}:{state}"
 
 
+async def _first_posting(session, keys: list[str], companies: set[uuid.UUID] | None = None):
+    """The first ledger entry (company, entity type and id, data) that posted any of *keys*,
+    the names a payment-level step writes, in *companies*, or in any company when None; None
+    while none is posted."""
+    from celerp.models.ledger import LedgerEntry
+    query = select(LedgerEntry.company_id, LedgerEntry.entity_type, LedgerEntry.entity_id, LedgerEntry.data).where(
+        LedgerEntry.idempotency_key.in_(keys))
+    if companies is not None:
+        query = query.where(LedgerEntry.company_id.in_(companies))
+    return (await session.execute(query.order_by(LedgerEntry.id).limit(1))).first()
+
+
 async def posting_home(session, receipt: str, origin: uuid.UUID | None,
                        keys: list[str]) -> tuple[uuid.UUID, str] | None:
     """The company and document a payment-level step of the provider payment *receipt* (a
@@ -1618,13 +1627,9 @@ async def posting_home(session, receipt: str, origin: uuid.UUID | None,
     the first part by its key a person of a company other than *origin* recorded (a part
     kept unmatched is recorded in another company only once the company it was made to
     is gone). None when the payment is where Stripe delivered it."""
-    from celerp.models.ledger import LedgerEntry
     holdings = await receipt_holdings(session, receipt, origin)
     companies = {h.company for h in holdings.values() if h.company is not None} | {origin} - {None}
-    owner = (await session.execute(
-        select(LedgerEntry.company_id, LedgerEntry.entity_type, LedgerEntry.entity_id, LedgerEntry.data)
-        .where(LedgerEntry.company_id.in_(companies), LedgerEntry.idempotency_key.in_(keys))
-        .order_by(LedgerEntry.id).limit(1))).first() if companies else None
+    owner = await _first_posting(session, keys, companies) if companies else None
     if owner is not None:
         return owner.company_id, (owner.entity_id if owner.entity_type == "doc"
                                   else (owner.data or {}).get("record_id") or "")
