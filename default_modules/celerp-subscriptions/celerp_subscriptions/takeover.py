@@ -97,7 +97,7 @@ class _Generation:
 
 
 async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: bool, request_key: str,
-                  preview: bool, undo: bool = False) -> dict:
+                  preview: bool, undo: bool = False, since: int | None = None) -> dict:
     """Ask the relay to set whether the Stripe subscription ends at its current period end (a
     preview only reads), admitted as every payment of the company is; what Stripe holds after
     it, read afresh by the relay: the end of the current period (epoch seconds) and whether it
@@ -118,7 +118,7 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     try:
         resp = await set_cancel_at_period_end(sub_id, account=account, company_id=str(company_id), cancel=cancel,
                                               request_key=request_key, preview=preview, undo=undo,
-                                              generation=await generation())
+                                              generation=await generation(), since=since)
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
                                                       detail=type(exc).__name__)) from exc
@@ -426,14 +426,26 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
         HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
 
 
-def _cancelled_outside(held: dict) -> bool:
-    """Whether Stripe's answer holds a cancellation on a day of its own (custom_cancel). A move
-    writes only the end-of-period cancel or its absence, and a takeover is never confirmed over
-    a custom date (_stripe_terms), so one there was set in Stripe by someone else."""
+def _changed_outside(held: dict, move: dict, *, read: bool) -> bool:
+    """Whether what Stripe holds (*held*) may be someone else's change, not the *move*'s. Stripe
+    holding a cancellation on a day of its own (custom_cancel) always is: a move writes only the
+    end-of-period cancel or its absence, and a takeover is never confirmed over a custom date
+    (_stripe_terms). When *held* was read afresh (not the answer to the move's own write) and the
+    move changes when Stripe ends the subscription, it is when Stripe's events name the move's
+    own keyed write (made_by_key) and another request changed when it ends after it
+    (changed_by_other, unknown counting as changed), or name no such write while Stripe holds
+    what the write would make: a state that matches the write proves nothing about who made it.
+    Stripe still holding what it held before the move is no one's change (an undo keeps it)."""
     from celerp_subscriptions.stripe_link import custom_cancel
 
     items = held.get("items") if isinstance(held.get("items"), list) else []
-    return custom_cancel({**held, "items": {"data": items}})
+    if custom_cancel({**held, "items": {"data": items}}):
+        return True
+    if not read or move["held_cancel"] == move["cancel"]:
+        return False
+    if held.get("made_by_key") is True:
+        return held.get("changed_by_other") is not False
+    return bool(held.get("cancel_at_period_end")) == move["cancel"]
 
 
 async def _write_made(session, company_id, entity_id: str, move: dict, actor_id, metadata: dict | None = None) -> dict:
@@ -530,9 +542,10 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     sent whenever the confirm's write would change Stripe, whatever was read: the relay settles
     that write under its key first, so one still in flight never lands after it. Past it the write
     is never sent again (Stripe may have removed its key): when Stripe holds what it held before the
-    move, it settles back with nothing to undo; otherwise its refusal is recorded and it stays moving. Stripe
-    ending the subscription on a day of its own (_cancelled_outside) is a change outside the move whose
-    author Stripe does not name: nothing is settled or written, its reason is recorded and it stays moving
+    move, it settles back with nothing to undo; otherwise its refusal is recorded and it stays moving. What
+    Stripe holds that may be a change outside the move (_changed_outside: a day of its own, or, read afresh,
+    the move's change with no event of Stripe naming the move's keyed write as its author, or another
+    request's change since): nothing is settled or written, its reason is recorded and it stays moving
     for a person to decide, inside the window or past it. An undo or read that fails leaves
     the agreement moving and raises: the next retry or sync settles it, and a lasting refusal
     (StripeRefused) is recorded on the move. While one is, a person may say who bills it
@@ -548,11 +561,13 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     if isinstance(failure, StripeRefused):
         reason = failure
     else:
-        if held is None:
+        read = held is None
+        if read:
             await _unlocked(session, company_id, actor)
+            started = billing.stamp_time(move.get("started"))
             try:
                 held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=move["request_key"],
-                                     preview=True)
+                                     preview=True, since=int(started.timestamp()) if started else None)
             except SubscriptionEnded as exc:
                 held = exc
             except StripeRefused as exc:
@@ -566,9 +581,9 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
         if isinstance(held, SubscriptionEnded):
             reason = None if move["to"] == CELERP and await _ended_by(session, company_id, held, move) else HTTPException(
                 status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
-        elif _cancelled_outside(held):
-            # Neither the move's write nor what Stripe held before it explains the date, and Stripe
-            # cannot say who set it: settling on it or undoing (which clears it) would decide for them.
+        elif _changed_outside(held, move, read=read):
+            # Stripe does not name the move's own write as what it holds: settling on it or undoing
+            # (which overwrites it) would decide for whoever changed it.
             outside = StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_changed_outside"))
             await _record_refusal(session, company_id, entity_id, move, outside)
             raise failure or outside

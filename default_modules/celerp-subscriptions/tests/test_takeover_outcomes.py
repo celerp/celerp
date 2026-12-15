@@ -921,3 +921,35 @@ async def test_a_decision_is_written_as_the_person_deciding_under_their_permissi
     events = await _owner_events(co, eid)
     assert events[-1]["actor"] == decider == events[-1]["metadata"]["decided"]["by"]
     assert events[-2]["actor"] != decider  # the confirm was another person's
+
+
+@pytest.mark.parametrize("hours", [1, 25])
+@pytest.mark.parametrize("own_write_landed", [False, True])
+async def test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_as_it(
+        stripe_company, subscriptions_running, monkeypatch, own_write_landed, hours):
+    """A takeover's write is cut off before it reaches Stripe, and the customer then cancels at
+    the period end in Stripe: Stripe holds exactly what the write would make, but none of its
+    events names the takeover's keyed write. Recovery, inside the key window or past it, keeps
+    the agreement moving with the reason recorded and writes nothing to Stripe, so Celerp never
+    bills a customer who cancelled. A takeover whose own write landed still settles by itself."""
+    from celerp_subscriptions import billing, takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=own_write_landed, owner="celerp", mode="manual_due")
+    sub = co.relay.objects["sub_1"]
+    if not own_write_landed:
+        assert sub["cancel_at_period_end"] is False
+        end = co.relay.subscription_period_end.get("sub_1", sub["items"]["data"][0]["current_period_end"])
+        sub.update(cancel_at_period_end=True, cancel_at=end)  # the customer's own cancellation
+    wall = billing.now
+    monkeypatch.setattr(billing, "now", lambda: wall() + timedelta(hours=hours))
+    sent = len(co.relay.writes())
+    for _ in range(2):
+        await takeover.settle_moving(uuid.UUID(co.cid))
+    ag = await agreement_of(co, "sub_1")
+    if own_write_landed:
+        assert _owner_of(ag) == "celerp"
+        return
+    assert co.relay.writes()[sent:] == [] and sub["cancel_at_period_end"] is True
+    assert _owner_of(ag) == "moving" and (ag.get("billing_owner") or {}).get("refused")

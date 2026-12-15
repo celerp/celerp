@@ -156,6 +156,8 @@ class StripeRelay:
         self.pending: list[dict] = []
         self.cancels: list[dict] = []
         self.cancel_keys: set[tuple] = set()
+        # Each keyed write that changed when a subscription ends: (request key, flag, cancel_at).
+        self.cancel_changes: dict[str, list[tuple]] = {}
         self.cancel_answer: httpx.Response | None = None
         self.subscription_period_end: dict[str, int] = {}
         self.company_id: str | None = None
@@ -331,8 +333,11 @@ class StripeRelay:
                     self.cancel_keys.add((sub_id, cancel, request_key))
                     # Stripe holds an end-of-period cancel as cancel_at that end, and clears
                     # any cancellation date when told not to cancel at the period's end.
-                    sub["cancel_at_period_end"] = cancel
-                    sub["cancel_at"] = end if cancel else None
+                    after = (cancel, end if cancel else None)
+                    if after != (sub["cancel_at_period_end"], sub.get("cancel_at")):
+                        # Stripe's customer.subscription.updated event, naming the request's key.
+                        self.cancel_changes.setdefault(sub_id, []).append((request_key, *after))
+                    sub["cancel_at_period_end"], sub["cancel_at"] = after
             if sub["cancel_at_period_end"] != bool(body["cancel"]):
                 return httpx.Response(502, json={"detail": {
                     "code": "change_not_applied",
@@ -342,12 +347,25 @@ class StripeRelay:
         modifiers = {f: sub.get(f) for f in ("discounts", "discount", "default_tax_rates", "automatic_tax",
                                              "trial_end", "pending_update", "schedule", "pause_collection",
                                              "billing_thresholds", "pending_invoice_item_interval")}
+        attribution = {}
+        if body.get("preview") and body.get("since") is not None:
+            # The changes after the move's own write, in order. A change to the subscription
+            # made outside the keyed writes (a test editing it) is another request's.
+            changes = self.cancel_changes.get(sub_id, [])
+            made = next((i for i, (k, c, _) in enumerate(changes)
+                         if k == body["request_key"] and c == bool(body["cancel"])), None)
+            later = changes[made + 1:] if made is not None else []
+            own = {body["request_key"], body["request_key"] + ":undo"}
+            attribution = {"made_by_key": made is not None, "changed_by_other": made is not None and (
+                any(k not in own for k, _, _ in later)
+                or (sub["cancel_at_period_end"], sub.get("cancel_at")) != changes[-1][1:])}
         return httpx.Response(200, json={"current_period_start": start, "current_period_end": end,
                                          "status": sub["status"], "cancel_at": sub.get("cancel_at"), **modifiers,
                                          "customer": {"id": cust.get("id"), "discount": cust.get("discount")},
                                          "currency": sub["currency"], "items": sub["items"]["data"],
                                          "cancel_at_period_end": bool(body["cancel"])
-                                         if not body.get("preview") else sub["cancel_at_period_end"]})
+                                         if not body.get("preview") else sub["cancel_at_period_end"],
+                                         **attribution})
 
     def writes(self) -> list[dict]:
         return [c for c in self.cancels if not c.get("preview")]
