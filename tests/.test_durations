@@ -39158,5 +39158,10 @@
     "tests/test_l10n_tax_returns.py::test_a_return_inside_a_filed_one_is_not_shown_ready_to_file": 1.397415304556489,
     "tests/test_einvoice_own_export.py::test_every_generated_discounted_document_round_trips_through_our_own_import[29]": 1.46,
     "tests/test_einvoice_own_export.py::test_every_generated_discounted_document_round_trips_through_our_own_import[11]": 1.45,
-    "tests/test_einvoice_own_export.py::test_every_generated_discounted_document_round_trips_through_our_own_import[3]": 1.43
+    "tests/test_einvoice_own_export.py::test_every_generated_discounted_document_round_trips_through_our_own_import[3]": 1.43,
+    "tests/test_einvoice_own_export.py::test_a_file_our_import_would_refuse_is_never_exported": 0.05630447901785374,
+    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[0.01 off 9.99 and 33.33]": 0.01605528313666582,
+    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[0.01 off a 21% and an exempt line]": 0.016621913760900497,
+    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[10% off two groups]": 0.015820853877812624,
+    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[5.00 off three groups]": 0.01902636233717203
 }
