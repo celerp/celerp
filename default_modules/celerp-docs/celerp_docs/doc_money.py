@@ -172,7 +172,7 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     ``label`` are the writer's; the amount and base are computed from the line (document_money); a
     sent base is dropped and a sent amount only has its sign checked. A tax with no ``code_id`` is kept as sent. Refused (422): a code_id the
     document's tax list does not hold, a code with no rate in force on the day, a sent
-    snapshot field, ``inclusive`` or amount sign that differs from what the code gives, and a tax
+    snapshot field, ``inclusive`` or amount sign that differs from what the code gives on the line, and a tax
     with no ``code_id`` setting a field only a code decides (CODE_ONLY_FIELDS) other than as the
     same line already stored it for that name. A field left empty (no report tags, no cash basis)
     sets nothing, so a company tax without a code id, as a page sends it (line_tax), is kept."""
@@ -217,7 +217,8 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
                 merged = LineTaxSnapshot.model_validate({**ref, **sent}).model_dump(mode="json")
             except ValueError:
                 raise unreadable_tax_refusal(tax_text(entry)) from None
-            sign = merged["amount"] * ref["rate"]
+            # The code gives a line below 0 (an allowance as its own line) a tax below 0 at a rate above it.
+            sign = to_decimal(merged["amount"]) * to_decimal(ref["rate"]) * _line_amount(line, doc.get("currency") or "USD")
             if (any(field in sent and merged[field] != ref[field] for field in _FROM_CODE_FIELDS)
                     or ("inclusive" in sent and merged["inclusive"] != bool(doc.get("prices_include_tax")))
                     or sign < 0):

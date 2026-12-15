@@ -3238,11 +3238,15 @@ def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> 
     the lines in proportion to their amounts, as the bill's entry books it
     (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
     computed on its total is shared over the lines in proportion to what they cost after
-    the discount. With ``kept`` the tax is only what the charged codes it keeps charge (such as
+    the discount. A line below 0 (a document allowance stated as its own line, in its VAT group)
+    is part of the discount and keeps no tax: what its taxes take off goes to the lines charging
+    the same tax (code and rate), in proportion to what that tax charges them, so each tax's sum
+    stays and no line's tax goes below 0. With ``kept`` the tax is only what the charged codes it keeps charge (such as
     cash_basis_charged: the part the bill booked as pending, _tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
-    gross = [max(require_line_amount(li, currency), _Dec(0)) for li in items]
+    amounts = [require_line_amount(li, currency) for li in items]
+    gross = [max(amount, _Dec(0)) for amount in amounts]
     goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)
     discount = (goods + tax + round_money(doc.get("shipping", 0) or 0, currency)
@@ -3255,8 +3259,22 @@ def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> 
     if kept is not None and items:
         tax = round_money(money_total(t.get("amount") or 0 for taxes in doc_tax_lists(doc)
                                       for t in tax_entries(taxes) if counted(t)), currency)
-    taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes")) if counted(t)), currency)
-             for li in items]
+    held: list[dict[tuple, _Dec]] = []
+    for li in items:
+        by_tax: dict[tuple, _Dec] = {}
+        for t in tax_entries(li.get("taxes")):
+            if counted(t):
+                key = (t.get("code_id") or t.get("code"), to_decimal(t.get("rate") or 0))
+                by_tax[key] = money_total((by_tax.get(key, _Dec(0)), to_decimal(t.get("amount") or 0)))
+        held.append(by_tax)
+    for n, amount in enumerate(amounts):
+        for key, tax_off in (held[n].items() if amount < 0 else ()):
+            into = [m for m in range(len(items)) if gross[m] > 0 and held[m].get(key)]
+            if into:
+                for m, share in zip(into, allocate_pro_rata(tax_off, [abs(held[m][key]) for m in into], currency)):
+                    held[m][key] = money_total((held[m][key], share))
+                held[n][key] = _Dec(0)
+    taxes = [round_money(money_total(by_tax.values()), currency) for by_tax in held]
     net = [g - d for g, d in zip(gross, discounts)]
     rest = tax - money_total(taxes)
     if rest and money_total(net) > 0:

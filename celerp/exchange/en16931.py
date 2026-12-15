@@ -542,6 +542,8 @@ def stated_tax(invoice: Invoice) -> dict[Decimal, Decimal]:
 # The name of the line a received payable rounding amount (BT-114) is booked as, in the words
 # EN 16931 gives the term.
 ROUNDING_LINE = "Rounding amount"
+# The name of the line each received document allowance (BG-20) is booked as, likewise.
+ALLOWANCE_LINE = "Document level allowance"
 
 
 def _spread(allowances, charge: bool) -> dict[tuple[str, Decimal], Decimal]:
@@ -557,10 +559,10 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
     """The invoice against the document recomputed from it locally (to_document, then its money
     recomputed, read back as received: from_document), each VAT group keyed by its category and
     rate, so no group is booked under another category or rate; Unreadable naming the term
-    otherwise. First the document allowances (BG-20) must fall in exactly the groups the document
-    spreads them over (_discount_shares, the spread the export states) and the charges (BG-21) in exactly the
-    shipping's groups: a group on one side only moves taxable amount from one category or rate to
-    another, so it is refused at any amount. Then each group's taxable amount (BT-116), within one
+    otherwise. First each group's document allowances (BG-20) must be the document's allowance
+    lines in that group (to_document puts them right after the file's lines, in the file's order)
+    and its charges (BG-21) the shipping's part in that group, to the cent: an amount booked in
+    another group moves taxable amount from one category or rate to another. Then each group's taxable amount (BT-116), within one
     minor unit per line (the pro rata rounding) when the group is on both sides and exactly when
     it is on one only, and its tax (BT-117), then the tax (BT-110) and total (BT-112). A payable
     rounding amount (BT-114) is booked as a line with no tax (to_document), which the invoice's own
@@ -582,13 +584,17 @@ def check_recomputed(invoice: Invoice, document: dict, *, booked: bool = False) 
     if booked:
         for line, net in zip(invoice.lines, (line.net for line in recomputed.lines), strict=False):
             _close("BT-131", line.net, net, ZERO, _what("line_net", line=line.id))
+    first = len(invoice.lines)
+    entries = recomputed.lines[first:first + sum(1 for a in invoice.allowances if not a.charge)]
+    held = (*recomputed.allowances, *(AllowanceCharge(False, -line.net, line.category, line.rate) for line in entries))
     for charge, term in ((False, "BG-20"), (True, "BG-21")):
-        stated_spread = _spread(invoice.allowances, charge)
-        booked_spread = _spread(recomputed.allowances, charge)
-        for category, rate in sorted(stated_spread.keys() ^ booked_spread.keys()):
-            raise Unreadable("mismatch", term=term, stated=number(stated_spread.get((category, rate), ZERO)),
-                             what=_what("spread", category=category, rate=number(rate)),
-                             computed=number(booked_spread.get((category, rate), ZERO)))
+        stated_spread, booked_spread = _spread(invoice.allowances, charge), _spread(held, charge)
+        for category, rate in sorted(stated_spread.keys() | booked_spread.keys()):
+            stated_amount = stated_spread.get((category, rate), ZERO)
+            booked_amount = booked_spread.get((category, rate), ZERO)
+            if stated_amount != booked_amount:
+                raise Unreadable("mismatch", term=term, stated=number(stated_amount), computed=number(booked_amount),
+                                 what=_what("spread", category=category, rate=number(rate)))
     stated, booked_groups = _groups(invoice.tax_subtotals), _groups(recomputed.tax_subtotals)
     if invoice.rounding:
         # The rounding line is a zero-rated group on the document's side, so that group is on both.
@@ -637,16 +643,17 @@ def to_document(invoice: Invoice) -> dict:
     """The document a checked received invoice files as, in the shape a shared document has: the
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
     price per one unit (BT-146 over BT-149), its net (BT-131) as the line amount and its allowance
-    (BG-27) shown as the line discount, the
-    document allowances (BG-20) as the flat discount, the charges (BG-21) as the shipping, and the
+    (BG-27) shown as the line discount, each document allowance (BG-20) as a line of its own after
+    them (ALLOWANCE_LINE, below 0, in the VAT group the file states it in, so no spread of ours moves
+    it to another group), the charges (BG-21) as the shipping, and the
     amount the seller states as paid (BT-113) as ``stated_paid``, and a payable rounding amount
     (BT-114) as a last line with no tax, so the document owes what the seller asks (BT-115). Each line and the shipping keep
     their VAT group (_tax), a 0% group too. The shipping takes the group of its
     charges; charges with no rate beside a rated one are its untaxed share (base_fraction), as
     from_document splits a shipping taxed on a share. Each line amount is the net the file states,
-    never re-derived from the discount; the other amounts are recomputed from this by whoever stores it, and
+    never re-derived; the other amounts are recomputed from this by whoever stores it, and
     check_recomputed refuses a file whose groups the document cannot carry (charges in two groups
-    besides a zero-rated untaxed share, allowances not in the groups of the lines they spread over)."""
+    besides a zero-rated untaxed share)."""
     lines = []
     for line in invoice.lines:
         price = line.price / line.base_quantity
@@ -656,6 +663,10 @@ def to_document(invoice: Invoice) -> dict:
             "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
             "line_total": to_float(line.net), "taxes": _tax(line.category, line.rate),
         })
+    for a in invoice.allowances:
+        if not a.charge:
+            lines.append({"name": ALLOWANCE_LINE, "quantity": 1.0, "unit_price": to_float(-a.amount),
+                          "discount_pct": 0.0, "line_total": to_float(-a.amount), "taxes": _tax(a.category, a.rate)})
     if invoice.rounding:
         lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": to_float(invoice.rounding),
                       "discount_pct": 0.0, "line_total": to_float(invoice.rounding), "taxes": []})
@@ -672,8 +683,7 @@ def to_document(invoice: Invoice) -> dict:
         "ref_id": invoice.number, "issue_date": invoice.issue_date, "due_date": invoice.due_date,
         "currency": invoice.currency, "company_name": invoice.seller.name,
         "company_tax_id": invoice.seller.tax_id, "contact_company_name": invoice.buyer.name,
-        "line_items": lines, "discount_type": "flat",
-        "discount": to_float(invoice.allowance_total), "shipping": to_float(invoice.charge_total),
+        "line_items": lines, "discount_type": "flat", "discount": 0.0, "shipping": to_float(invoice.charge_total),
         "shipping_taxes": shipping_taxes,
         "stated_paid": to_float(invoice.prepaid),
     }

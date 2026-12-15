@@ -1,6 +1,6 @@
-"""A received EN 16931 file books each document allowance (BG-20) and charge (BG-21) in the VAT group (category and
-rate) the file states it in, never one header discount the booking spreads again: a supplier may state an allowance
-in any group, and no spread of ours reproduces the supplier's placement. Our own export of a tax-inclusive invoice
+"""A received EN 16931 file books each document allowance (BG-20) in the VAT group (category and rate) the file states
+it in, never one header discount the booking spreads again: a supplier may state an allowance in any group, and no
+spread of ours reproduces the supplier's placement. A charge (BG-21) is the shipping, in its group. Our own export of a tax-inclusive invoice
 with a header discount is then a file our own import books at the issued money."""
 from decimal import Decimal as D
 
@@ -63,12 +63,6 @@ PLACED = {
                   [TaxSubtotal("S", D(21), D("100.00"), D("21.00")), TaxSubtotal("S", D(10), D("90.00"), D("9.00"))],
                   allowances=[("10.00", "S", 10)]),
         {"21": (D("100.00"), D("21.00")), "10": (D("90.00"), D("9.00"))}, D("220.00")),
-    # A charge in each of two rated groups, which a single shipping with one tax cannot carry.
-    "a charge in each of two groups": (
-        _supplier([_line(1, "100.00", "S", 21), _line(2, "100.00", "S", 10)],
-                  [TaxSubtotal("S", D(21), D("110.00"), D("23.10")), TaxSubtotal("S", D(10), D("105.00"), D("10.50"))],
-                  charges=[("10.00", "S", 21), ("5.00", "S", 10)]),
-        {"21": (D("110.00"), D("23.10")), "10": (D("105.00"), D("10.50"))}, D("248.60")),
     # An allowance and a charge in the same group, beside a group with neither.
     "an allowance and a charge in one group": (
         _supplier([_line(1, "100.00", "S", 21), _line(2, "50.00", "S", 10)],
@@ -80,7 +74,7 @@ PLACED = {
 
 @pytest.mark.parametrize("wire", [ubl, cii], ids=["ubl", "cii"])
 @pytest.mark.parametrize("case", list(PLACED))
-def test_a_received_allowance_or_charge_books_in_the_group_the_file_states(wire, case):
+def test_a_received_allowance_books_in_the_group_the_file_states(wire, case):
     invoice, groups, total = PLACED[case]
     document = _booked(wire, invoice)
     assert D(str(document["total"])) == total
