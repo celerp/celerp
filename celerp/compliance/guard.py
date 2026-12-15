@@ -261,10 +261,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         return refused
     if gate.STARTUP:
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
-    if refused := operations.transport_refusal(module):
-        return _reasoned(refused, "transport")
-    if refused := await operations.credential_refusal(session, company.id, module):
-        return _reasoned(refused, "credential")
+    if refused := await operations.submission_refusal(session, company.id, module):
+        return _reasoned(refused, refused["message_key"].removeprefix("compliance.issue_"))
     if refused := _snapshot_refusal(settings, state, day, entity_id):
         return refused
     if refused := _module_refusal(settings, state, module, entity_id):

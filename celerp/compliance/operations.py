@@ -68,10 +68,14 @@ def awaits_transport(module: str, kind: str) -> bool:
     return transport is not None and (kind != "void" or callable(getattr(transport, "cancel", None)))
 
 
-async def credential_refusal(session: AsyncSession, company_id, module: str, kind: str | None = None) -> dict | None:
+async def submission_refusal(session: AsyncSession, company_id, module: str, kind: str | None = None) -> dict | None:
     """The refusal holding what ``module`` would send to the authority (an operation of
-    ``kind``; with None, anything it has a transport for) while the company has no credential
-    of the module the scheduler can read: nothing it opened could ever be sent. None otherwise."""
+    ``kind``; with None, anything it has a transport for): its transport is not running
+    (``transport_refusal``), or the company has no credential of the module the scheduler can
+    read, so nothing it opened could ever be sent. The one check opening an operation refuses
+    on and every readiness reads; None otherwise."""
+    if refused := transport_refusal(module, kind):
+        return refused
     sends = awaits_transport(module, kind) if kind else bool(entries.keys_of(module, "authority_transport"))
     if sends and await credentials.readable_handle(session, company_id, module) is None:
         return catalog_refusal("compliance.issue_credential", module=module)
@@ -111,8 +115,9 @@ async def open_operation(session: AsyncSession, company_id, *, document_id: str,
     previous record of (company, ``series``) with ``hash_input`` of the record holding the
     submission (the module's ``record_chain`` bytes, else ``default_hash_input``); ``sign`` turns
     that hash into the stored signature. An operation the scheduler sends is refused
-    (``credential_refusal``) while the module's credential cannot be read, before anything is written."""
-    if refused := await credential_refusal(session, company_id, module, kind):
+    (``submission_refusal``) while its transport is not running or the module's credential cannot be
+    read, before anything is written."""
+    if refused := await submission_refusal(session, company_id, module, kind):
         raise KeyedRefusal.of(refused)
     prev = await session.scalar(select(Row.record_hash).where(
         Row.company_id == company_id, Row.series == series, _linked()).order_by(Row.id.desc()).limit(1)) or GENESIS

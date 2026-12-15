@@ -21,7 +21,7 @@ from ui.components.shell import base_shell, no_access_banner, page_header, page_
 from ui.components.table import (EMPTY, breadcrumbs, bulk_toolbar, display_enum, format_value, searchable_select,
                                  select_all_th)
 from ui.config import get_token as _token
-from ui.i18n import get_lang, t
+from ui.i18n import get_lang, refusal_text, t
 
 _ROUTE = LIST + RETURN_ROUTE
 _STATUSES = ("prepared", "filed", "amended")
@@ -115,6 +115,9 @@ def _next_line(ret: dict) -> str:
         return t("tax_return.next_classify_amend" if filed else "tax_return.next_classify")
     if ret.get("unreconciled") or ret.get("unboxed"):
         return t("tax_return.next_reconcile_amend" if filed else "tax_return.next_reconcile")
+    refused = ret.get("refusal")
+    if refused and refused.get("message_key") != "tax_return.err_not_ended":
+        return refusal_text(refused)
     if filed:
         return t("tax_return.next_amend")
     if not ret.get("status"):

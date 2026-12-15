@@ -663,7 +663,7 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
     from celerp.accounting_roles import chart_from_elsewhere
     from celerp.models.company import Company
     from celerp.services import backup_export, backup_import
-    from celerp.services.company_backup import NUMBERING_CONFIRMED
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
     from celerp.services.company_lock import locked_company
 
     async def settings(company_id) -> dict:

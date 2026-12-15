@@ -19,7 +19,7 @@ from celerp.models.projections import (
     KEY_NUMBER, NUMBER_KEPT, NUMBER_KEYED, NUMBER_SHOWN, Projection, canonical_number, strip_number,
 )
 from celerp.services.business_time import business_today
-from celerp.services.company_backup import NUMBERING_CONFIRMED as CONFIRMED
+from celerp.services.company_settings import NUMBERING_CONFIRMED as CONFIRMED
 from celerp.services.company_lock import lock_company
 from celerp.services.periods import CalendarError, financial_year
 

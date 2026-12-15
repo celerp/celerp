@@ -74,7 +74,7 @@ from celerp.modules.loader import module_label, modules_holding_events, unidenti
 from celerp.modules.registry import commit_with_load_set, company_modules, hold_module_state, set_enabled
 from celerp.services import attachments, bootstrap, company_lifecycle, location_default_notice, payments
 from celerp.services.auth import HAS_COMPANY, hold_companyless_login, password_attempts
-from celerp.services.company_settings import SET_BY_KEYS
+from celerp.services.company_settings import NUMBERING_CONFIRMED, SET_BY_KEYS
 from celerp.services import company_backup_files as files
 from celerp.services.company_backup_files import private_file
 from celerp.services.company_lock import hold_company, lock_company, lock_company_for_deletion, locked_company
@@ -134,13 +134,6 @@ EXCLUDED_TABLES = {
     "migration_cleanup_tasks": "migration cleanup state",
     "session_registry": "sign-in sessions issued by this installation",
 }
-
-# The governed numbering series (document type, or <type>@<branch_id>) a person has confirmed
-# against the tax authority's record in a company whose data was written from a copy (a company
-# backup, a recovered installation), in its own setting, which no backup carries: every such
-# write starts it empty (series_from_copy), so the copy's counters give no number under a tax
-# authority until a person confirms the series (celerp_docs.sequences._confirmation).
-NUMBERING_CONFIRMED = "numbering_confirmed"
 
 
 def series_from_copy(settings: dict) -> dict:

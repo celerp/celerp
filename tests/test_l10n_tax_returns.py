@@ -1012,7 +1012,7 @@ async def test_return_filing_refused_with_unclassified(client, session, zz_modul
     ok(await post(client, auth, _path("303", per, "lines/exclude"),
                   {"doc_id": old, "line_index": 0, "reason": "Carried from the old books", "digest": ret["digest"]}))
     ready = await _prepare(client, auth, "303", per)
-    assert ready["fileable"] is True
+    assert ready["fileable"] is True, ready["refusal"]
     await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day(days=30))
     r = await _file(client, auth, "303", per, ready["digest"])
     assert r.status_code == 409 and "prepare again" in r.text, r.text
@@ -1713,16 +1713,18 @@ def test_sale_tax_over_cash_basis_codes_splits_the_converted_whole_at_every_rate
     assert wrong == [], f"{len(wrong)} rates, first {wrong[:5]}"
 
 
-@pytest.mark.parametrize("action", ["file", "amend"])
-@pytest.mark.parametrize("held", ["credential_missing", "transport_absent", "both_present"])
+@pytest.mark.parametrize("action", ["file", "amend", "refile"])
+@pytest.mark.parametrize("held", ["credential_missing", "transport_absent", "module_off", "both_present"])
 async def test_return_readiness_reads_submission_preconditions(client, session, zz_modules, data_dir, _authority,
                                                                monkeypatch, held, action):
-    """A return reads ready to file (or to amend, once filed) exactly when Mark filed (or Amend)
-    goes through. With the module's credential missing or its return transport not running, the
+    """A return reads ready to file (or to amend, once filed; or to file again, once the
+    authority rejected its filing) exactly when Mark filed (or Amend) goes through. With the
+    module's credential missing, its return transport not running or the module not in use, the
     return is not shown ready, the action is refused before any operation is opened, and the
     page names that refusal and its way out instead of a generic next step."""
     from html import escape
 
+    import celerp_l10n_zzes.compliance as script
     from celerp.compliance import credentials, operations
     from celerp.modules import slots
     from test_l10n_c_issuance import _op_state
@@ -1730,11 +1732,15 @@ async def test_return_readiness_reads_submission_preconditions(client, session, 
     zzes = COUNTRY_MODULE["zzES"]
     auth, g, _loc = await _setup(client, session, "zzES")
     path, page_path, document = "/tax-returns/303/2026-3T", "/reports/tax-returns/303/2026-3T", "tax_return:303:2026-3T"
-    if action == "amend":
+    if action != "file":
         prepared = ok(await post(client, auth, f"{path}/prepare"))
+        script.SCRIPT["send"] = "rejected" if action == "refile" else "accepted"
         filed = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex,
                                                               "digest": prepared["digest"]}))
-        assert await _run() == 1 and await _op_state(session, filed["operation_id"]) == "accepted"
+        assert await _run() == 1 and await _op_state(session, filed["operation_id"]) == script.SCRIPT["send"]
+        script.SCRIPT.clear()
+    elif held == "module_off":
+        prepared = ok(await post(client, auth, f"{path}/prepare"))
     if held == "credential_missing":
         await credentials.end(session, await credentials.get(session, auth["company_id"], g["handle"]))
         await session.commit()
@@ -1742,20 +1748,28 @@ async def test_return_readiness_reads_submission_preconditions(client, session, 
         slots.unregister_module(zzes)
         next(admit(monkeypatch, zzes, handlers={
             ("authority_transport", "return"): "test_l10n_c_issuance:NoSuchTransport"}))
+    elif held == "module_off":
+        slots.unregister_module(zzes)
 
-    prepared = ok(await post(client, auth, f"{path}/prepare"))
-    ready = prepared.get("fileable" if action == "file" else "amendable")
+    if held == "module_off":  # read only: prepare, like every action, is refused
+        digest = prepared["digest"]
+        prepared = ok(await client.get(path, headers=auth["headers"]))
+        prepared["digest"] = digest
+    else:
+        prepared = ok(await post(client, auth, f"{path}/prepare"))
+    ready = prepared.get("amendable" if action == "amend" else "fileable")
     page = (await ui(auth, "GET", page_path)).text
     session.expire_all()
     opened = await operations.for_document(session, auth["company_id"], document)
     body = {"reason": "Corrected"} if action == "amend" else {}
-    r = await post(client, auth, f"{path}/{action}", {"idempotency_key": uuid.uuid4().hex, **body,
+    r = await post(client, auth, f"{path}/{action.removeprefix('re')}", {"idempotency_key": uuid.uuid4().hex, **body,
                                                      "digest": prepared["digest"]})
     assert ready is (r.status_code == 200), (ready, r.status_code, r.text[:300])
     if held == "both_present":
         assert r.status_code == 200, r.text
         return
-    key = "compliance.issue_credential" if held == "credential_missing" else "compliance.issue_transport"
+    key = {"credential_missing": "compliance.issue_credential", "transport_absent": "compliance.issue_transport",
+           "module_off": "tax_return.err_module_off"}[held]
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == key, r.text
     session.expire_all()
     assert await operations.for_document(session, auth["company_id"], document) == opened

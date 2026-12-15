@@ -204,6 +204,11 @@ def _cited(sent: dict | None) -> dict | None:
     return sent and {"operation_id": sent["operation"], "state": sent["state"], "authority_ids": sent["ids"]}
 
 
+def _module_off(rtype: str, stored: dict) -> dict:
+    """The refusal of a return whose module is not in use: it can only be read."""
+    return catalog_refusal("tax_return.err_module_off", module=stored.get("module_name") or stored.get("module") or rtype)
+
+
 async def resolve(session, company, rtype: str, period: str, *, live: bool = True) -> Return:
     """The return of ``rtype`` for ``period``. With ``live`` its module must be in use (409
     naming the stored module otherwise); without, a stored return reads with no module."""
@@ -215,7 +220,7 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
         if not stored:
             refuse(422, "err_type", type=rtype)
         if live:
-            refuse(409, "err_module_off", module=stored.get("module_name") or stored.get("module") or rtype)
+            raise HTTPException(status_code=409, detail=_module_off(rtype, stored))
         return Return(rtype, period, stored.get("start", ""), stored.get("end", ""), [], settings, stored, currency,
                       authority)
     row = next((p for p in periods(settings, rtype, business_today(settings.get("timezone")))
@@ -682,7 +687,7 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 def _unfileable(ret: Return, figures: dict) -> dict | None:
     """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
-    evaluation a filing (``_filing_refused``) and an amendment read: an invoice of the period sent to the tax authority and not in the books (the figures leave it
+    evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the tax authority and not in the books (the figures leave it
     out and the filing would lock its day), a line left unclassified, boxes that do not add up to
     the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
     whose tax reaches no box and its way out."""
@@ -707,20 +712,28 @@ def _unfileable(ret: Return, figures: dict) -> dict | None:
     return detail
 
 
-def _filing_refused(ret: Return, figures: dict, today) -> dict | None:
-    """Why the return cannot be filed, as the refusal's detail; None when it can. The one
-    evaluation its readiness (``_view``) and its filing read: the period has not ended, a submitted
-    return of the type covers its dates (``overlap``: it is amended there, never filed again), or
-    the figures cannot be submitted (``_unfileable``)."""
-    if ret.end >= today.isoformat():
+async def _filing_refused(session, company_id, ret: Return, figures: dict, today, action: str) -> dict | None:
+    """Why the return cannot be filed (``action`` "file") or amended ("amend"), as the refusal's
+    detail; None when it can. The one evaluation its readiness (``_view``), its filing and its
+    amendment read. A filing: the period has not ended, or a submitted return of the type covers
+    its dates (``overlap``: it is amended there, never filed again). An amendment: the authority
+    has not answered the newest submission. Both: the figures cannot be submitted
+    (``_unfileable``), or what the return's module would send could not be sent
+    (``operations.submission_refusal``: its return transport not running, no readable credential)."""
+    if action == "file" and ret.end >= today.isoformat():
         return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
-    if figures["overlap"]:
+    if action == "file" and figures["overlap"]:
         return catalog_refusal("tax_return.err_overlap", type=ret.type, period=figures["overlap"])
-    return _unfileable(ret, figures)
+    if action == "amend" and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
+        return catalog_refusal("tax_return.err_unanswered")
+    if refused := _unfileable(ret, figures):
+        return refused
+    module = _module(ret)["module"]
+    return await operations.submission_refusal(session, company_id, module, "return") if module else None
 
 
 def _refuse_unfileable(detail: dict | None) -> None:
-    """409 with the detail of ``_filing_refused`` or ``_unfileable``, when there is one."""
+    """409 with the detail of ``_filing_refused``, when there is one."""
     if detail is not None:
         raise HTTPException(status_code=409, detail=detail)
 
@@ -736,22 +749,27 @@ def _marks(ret: Return) -> list[str]:
     return sorted(ret.stored.get("marks") or {})
 
 
-def _view(ret: Return, figures: dict | None, today) -> dict:
+async def _view(session, company_id, ret: Return, figures: dict | None, today) -> dict:
     """The return as a route answers it: the live figures, else (module not in use) the
-    figures last recorded. ``restored_from`` names the source company's operation of a newest
-    submission a restored copy carries with no answer (``end_unsent``)."""
+    figures last recorded. ``fileable`` (before it stands as submitted) and ``amendable`` (after)
+    are true exactly when that action would go through; ``refusal`` is why it would not
+    (``_filing_refused``, or ``_module_off``). ``restored_from`` names the source company's
+    operation of a newest submission a restored copy carries with no answer (``end_unsent``)."""
     stored = ret.stored
     base = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end,
             "status": stored.get("status"), "submitted": ret.submitted, "filed": stored.get("filed"),
             "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name"),
             "authority": ret.authority, "restored_from": _submission(stored).get("restored_from")}
     if figures is None:
-        boxes = (_submission(stored) or stored).get("boxes") or []
-        return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],
-                "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [], "reconciliation": None,
-                "unreconciled": None, "overlap": None}
-    fileable = not ret.submitted and _filing_refused(ret, figures, today) is None
-    return {**base, **figures, "fileable": fileable, "unreconciled": _unreconciled(figures), "boxes": _figures(figures)}
+        refused = _module_off(ret.type, stored)
+        shown = {"digest": stored.get("digest"), "boxes": (_submission(stored) or stored).get("boxes") or [],
+                 "unclassified": [], "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [],
+                 "reconciliation": None, "unreconciled": None, "overlap": None}
+    else:
+        refused = await _filing_refused(session, company_id, ret, figures, today, "amend" if ret.submitted else "file")
+        shown = {**figures, "unreconciled": _unreconciled(figures), "boxes": _figures(figures)}
+    return {**base, **shown, "fileable": not ret.submitted and refused is None,
+            "amendable": ret.submitted and refused is None, "refusal": refused}
 
 
 async def read(session, company, rtype: str, period: str, box: str | None = None) -> dict:
@@ -760,7 +778,7 @@ async def read(session, company, rtype: str, period: str, box: str | None = None
     today = business_today(ret.settings.get("timezone"))
     figures = await _compute(session, company.id, ret) if ret.boxes else None
     if box is None:
-        return _view(ret, figures, today)
+        return await _view(session, company.id, ret, figures, today)
     found = next((b for b in (figures or {}).get("boxes") or [] if b["box"] == box), None)
     if found is None:
         refuse(422, "err_box", box=box, type=rtype)
@@ -804,7 +822,7 @@ async def prepare(session, company, user_id, rtype: str, period: str) -> dict:
             "boxes": _figures(figures), **_module(ret)})
         await session.commit()
         ret = await resolve(session, company, rtype, period)
-    return _view(ret, figures, business_today(ret.settings.get("timezone")))
+    return await _view(session, company.id, ret, figures, business_today(ret.settings.get("timezone")))
 
 
 def _current(ret: Return, figures: dict, digest: str) -> None:
@@ -863,7 +881,7 @@ async def _submitted(session, company, ret: Return, event: str, idempotency_key:
     if stored is None:
         return identity, None
     figures = await _compute(session, company.id, ret) if ret.boxes else None
-    return identity, {**_view(ret, figures, business_today(ret.settings.get("timezone"))),
+    return identity, {**await _view(session, company.id, ret, figures, business_today(ret.settings.get("timezone"))),
                       "operation_id": stored.data.get("operation_id")}
 
 
@@ -878,7 +896,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
         return answer
     today = business_today(ret.settings.get("timezone"))
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(_filing_refused(ret, figures, today))
+    _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "file"))
     _current(ret, figures, digest)
     module = _module(ret)
     rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
@@ -889,7 +907,8 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
     if not lock or ret.end > lock:
         write_period_lock(company, ret.end, user_id)
     await session.commit()
-    return {**_view(await resolve(session, company, rtype, period), figures, today), "operation_id": operation_id}
+    return {**await _view(session, company.id, await resolve(session, company, rtype, period), figures, today),
+            "operation_id": operation_id}
 
 
 def _reason(reason: str | None) -> str:
@@ -916,21 +935,21 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     if not ret.submitted:
         refuse(409, "err_nothing_filed")
     figures = await _compute(session, company.id, ret)
-    _refuse_unfileable(_unfileable(ret, figures))
+    today = business_today(ret.settings.get("timezone"))
+    _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "amend"))
     _current(ret, figures, digest)
-    if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
-        refuse(409, "err_unanswered")
     operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, figures, digest,
                                  **identity)
     await session.commit()
-    return {**_view(await resolve(session, company, rtype, period), figures,
-                    business_today(ret.settings.get("timezone"))), "operation_id": operation_id}
+    return {**await _view(session, company.id, await resolve(session, company, rtype, period), figures, today),
+            "operation_id": operation_id}
 
 
 async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]:
     """The module's file of the return (bytes and media type); nothing is recorded."""
     ret = await resolve(session, company, rtype, period)
-    view = _view(ret, await _compute(session, company.id, ret), business_today(ret.settings.get("timezone")))
+    view = await _view(session, company.id, ret, await _compute(session, company.id, ret),
+                       business_today(ret.settings.get("timezone")))
     answer = ask("return_exporter", rtype, ret.settings, None, view)
     if answer is None or answer is NOT_CHECKED:
         _module_failed(rtype, ret.settings)
@@ -978,7 +997,8 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
     await _record(session, company, user_id, ret, event, {"doc_id": doc_id, "line_index": line_index, **data})
     await session.commit()
     ret = await resolve(session, company, rtype, period)
-    return _view(ret, await _compute(session, company.id, ret), business_today(ret.settings.get("timezone")))
+    return await _view(session, company.id, ret, await _compute(session, company.id, ret),
+                       business_today(ret.settings.get("timezone")))
 
 
 def _classified(ret: Return, doc: dict, code_id: str | None) -> dict:
