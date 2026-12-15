@@ -366,6 +366,37 @@ async def test_restored_copy_issues_no_governed_number_until_its_series_is_confi
     assert r.status_code == 200 and r.json().get("issuing"), r.text
 
 
+async def test_company_replaced_from_its_backup_issues_no_governed_number_until_confirmed(
+        real_engine, real_client, zz_modules, data_dir):
+    """A company that has sent nothing, whose next governed invoice number a person set, replaced by
+    its own backup: its series now comes from a copy, so it gives no governed number until a person
+    confirms it; once confirmed it continues from the number the series carries."""
+    auth = await _governed_company(real_engine, real_client)
+    r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"next": 7, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    preview = await read(real_client, auth["tok"], await download(real_client, auth["tok"]))
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    r = await real_client.post("/company-backups/replace", headers=auth["headers"], json={
+        "upload_token": body["upload_token"], "mode": "settings", "plan_fingerprint": body["plan_fingerprint"],
+        "company_name": "InvariantCo"})
+    assert r.status_code == 200 and r.json()["outcome"] == "replaced", r.text
+    replaced = await _as(real_engine, auth, r.json()["company_id"])
+    assert (await store_credential(real_client, replaced, COUNTRY_MODULE["zzPH"])).status_code == 200
+
+    draft, r = await _issue(real_client, replaced)
+    assert _unconfirmed(r), r.text
+    quote = await doc(real_client, replaced, "quotation", [line(100.0)])
+    assert (await get(real_client, replaced, quote)).get("ref_id"), "a series no authority governs numbers on"
+    dated = (await get(real_client, replaced, draft))["issue_date"]
+    r = await real_client.patch("/docs/sequences/invoice", headers=replaced["headers"],
+                                json={"confirm": True, "day": dated})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, replaced, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    assert (await get(real_client, replaced, draft))["legal_facts"]["number"].endswith("-0007")
+
+
 # The confirmation grid: before and after a series is confirmed (on CONFIRM_DAY, 2026-12-15), every
 # period a document can be dated in: one the series carries a counter for, an older one it does not,
 # the confirmation's own and a later one; for the type's series and a branch's own series.
