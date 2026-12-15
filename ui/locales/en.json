@@ -9834,6 +9834,7 @@
   "compliance.issue_permit": "Permit {permit} is not valid on {date}, the document's date. Update the permit in Tax compliance, then issue the document again.",
   "compliance.issue_not_approved": "No approved version of {module} is recorded for this company. Record the tax authority's approval in Tax compliance > Approval before issuing.",
   "compliance.issue_approved_version": "{module} {version} is running, but the approved version is {approved} and {version} has not been cleared for this company. Record its classification and submissions in Tax compliance > Approval, or go back to {approved}.",
+  "compliance.issue_approved_package": "The {module} {version} files running now are not the ones approved for this company: the package was replaced or changed after the approval. Record a new approval and authorization in Tax compliance > Approval before issuing.",
   "compliance.issue_startup_check": "The start-up check found compliance module results that differ from what they should be ({failures}), so documents under the tax authority obligation cannot be issued. Open Tax compliance to see what to do.",
   "compliance.issue_authorization": "This company has not authorized {module} {version}. Record the authorization in Tax compliance > Approval, then issue the document again.",
   "compliance.issue_credential": "{module} sends documents to the tax authority, but it has no credential that can be read. Add or re-enter one in Tax compliance > Credentials.",

@@ -102,7 +102,7 @@ async def evaluate(session, answers: dict, packages: dict | None = None, taxpaye
     """Compare ``answers`` ({module: fixtures list | exception}) with the baseline of every
     approved taxpayer whose approval names the module, appending one ``evidence`` record per
     taxpayer, naming the package in ``packages`` ({module: (version, content digest)}; else
-    the approved version), for ``taxpayer`` alone when one is given. Held when any
+    the approved package, by the approval's version and digest), for ``taxpayer`` alone when one is given. Held when any
     taxpayer's outputs differ or could not be compared; ``differences`` lists the differing
     fixture names, or ``[COULD_NOT_COMPARE]``."""
     from celerp.compliance import records
@@ -117,9 +117,8 @@ async def evaluate(session, answers: dict, packages: dict | None = None, taxpaye
     for company_id, approval in named.items():
         diff = compare(answers[approval.module], json.loads(approval.body).get("baseline_digests") or {})
         body = {"differences": diff, "approval": str(approval.id)}
-        version = approval.module_version
-        if approval.module in (packages or {}):
-            version, body["module_digest"] = packages[approval.module]
+        version, body["module_digest"] = (packages or {}).get(
+            approval.module, (approval.module_version, json.loads(approval.body).get("module_digest") or ""))
         await records.append(session, company_id, kind="evidence", module=approval.module, module_version=version,
                              body=body)
         if diff:

@@ -115,16 +115,25 @@ def _refuse(key: str, /, reason: str, **params) -> dict:
     return _reasoned(catalog_refusal(key, **params), reason)
 
 
-async def version_refusal(session: AsyncSession, company_id, module: str, version: str,
-                           found: list) -> dict | None:
-    """The running module refused unless it is the approved baseline or a later version
-    cleared for this taxpayer."""
+async def version_refusal(session: AsyncSession, company_id, module: str, version: str) -> dict | None:
+    """The running package of ``module`` (``version`` and its files' content) refused unless
+    it is the approved baseline, or a later version cleared for this taxpayer, and this
+    taxpayer authorized it. Only records naming the running contents count
+    (records.of_package), so a package stored again under the approved version, or files
+    changed in place, need a new approval. An approval naming no contents never matches."""
     base = await records.approved(session, company_id)
     if base is None or base["module"] != module:
         return _refuse("compliance.issue_not_approved", "approved_version", module=module)
-    if version != base["module_version"] and not records.cleared(found, version):
+    digest = records.running_digest(module)
+    found = records.of_package(await records.rows(session, company_id, module), version, digest)
+    if version == base["module_version"]:
+        if not digest or base["body"].get("module_digest") != digest:
+            return _refuse("compliance.issue_approved_package", "approved_package", module=module, version=version)
+    elif not records.cleared(found, version):
         return _refuse("compliance.issue_approved_version", "approved_version", module=module, version=version,
                        approved=base["module_version"])
+    if not records.has_authorization(found, version):
+        return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
     return None
 
 
@@ -225,8 +234,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
                             branch_numbered: bool = False) -> dict | None:
     """The refusal holding the governed issue of ``state`` on ``day`` (its tax point), each
     naming its reason and next step, in order: the obligation's module running, the branch
-    permit valid that day, the module on the approved version, the start-up fixture check
-    passed, express authorization of that version, a credential the scheduler can read when the module
+    permit valid that day, the module's running package approved, or cleared, and authorized
+    (version_refusal), the start-up fixture check passed, a credential the scheduler can read when the module
     sends to the authority, every tax the document holds (each line, the shipping and the document taxes) in
     force that day, the module's legal fields and the files the document is submitted as, then
     every refusal the posting could still meet (period lock, the pack's calendar, ``later``
@@ -248,13 +257,10 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         permit = branch["permit"]
         if day < date.fromisoformat(permit["from"]) or (permit["to"] and day > date.fromisoformat(permit["to"])):
             return _refuse("compliance.issue_permit", "permit", permit=permit["reference"], date=day)
-    found = await records.rows(session, company.id, module)
-    if refused := await version_refusal(session, company.id, module, version, found):
+    if refused := await version_refusal(session, company.id, module, version):
         return refused
     if gate.STARTUP:
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
-    if not records.has_authorization(found, version):
-        return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
     if refused := operations.transport_refusal(module):
         return _reasoned(refused, "transport")
     if refused := await operations.credential_refusal(session, company.id, module):

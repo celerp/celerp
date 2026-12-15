@@ -12,7 +12,7 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH, credentials, entries, gate, obligation, records
+from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH, credentials, entries, gate, obligation
 from celerp.compliance.guard import version_refusal
 from celerp.models.company import Company
 from celerp.modules.boundary import is_running
@@ -37,9 +37,7 @@ async def _credential(session: AsyncSession, company_id, module: str) -> dict:
 
 
 async def _approval(session: AsyncSession, company_id, module: str, version: str) -> dict:
-    found = await records.rows(session, company_id, module)
-    if version and await version_refusal(session, company_id, module, version, found) is None \
-            and records.has_authorization(found, version):
+    if version and await version_refusal(session, company_id, module, version) is None:
         return _item("approval", None, APPROVAL_PATH)
     return _item("approval", t("compliance.check_approval", module=module, version=version or "--"), APPROVAL_PATH)
 

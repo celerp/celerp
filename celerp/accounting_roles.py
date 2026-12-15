@@ -420,7 +420,7 @@ REFUSAL_FIXES = {
         (("obligation", "serializer", "not_checked", "transport"), ("/modules", "nav.modules", "manage_company_settings")),
         (("permit", "startup_check", "branch_missing"),
          (compliance.SETTINGS_PATH, "page.tax_compliance", "manage_company_settings")),
-        (("not_approved", "approved_version", "authorization"),
+        (("not_approved", "approved_version", "approved_package", "authorization"),
          (compliance.APPROVAL_PATH, "page.tax_compliance_approval", "manage_company_settings")),
         (("credential",), (compliance.CREDENTIALS_PATH, "page.tax_compliance_credentials", "manage_company_settings")),
         (("snapshot", "legal_fields"), _OPEN_DOCUMENT),

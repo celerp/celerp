@@ -627,7 +627,7 @@ def _waits(client, session, monkeypatch, module_dir):
         await governed(client, auth, "zzPH")
         return auth
 
-    for _ in admit(monkeypatch, ZZPH):
+    for _ in admit(monkeypatch, ZZPH, root=module_dir):
         yield taxpayer
 
 

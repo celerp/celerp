@@ -9798,6 +9798,7 @@
   "compliance.issue_permit": "Izin {permit} tidak berlaku pada tanggal dokumen {date}. Perbarui izin di Kepatuhan pajak, lalu terbitkan kembali dokumen.",
   "compliance.issue_not_approved": "Tidak ada versi {module} yang disetujui dan tercatat untuk perusahaan ini. Catat persetujuan otoritas pajak di Kepatuhan pajak > Persetujuan sebelum penerbitan.",
   "compliance.issue_approved_version": "{module} {version} sedang berjalan, tetapi versi yang disetujui adalah {approved}, dan {version} belum mendapat izin untuk perusahaan ini. Catat klasifikasi dan pengajuannya di Kepatuhan pajak > Persetujuan atau kembali ke {approved}.",
+  "compliance.issue_approved_package": "File {module} {version} yang berjalan sekarang bukan file yang disetujui untuk perusahaan ini: paketnya diganti atau diubah setelah persetujuan. Catat persetujuan dan otorisasi baru di Kepatuhan pajak > Persetujuan sebelum menerbitkan.",
   "compliance.issue_startup_check": "Pemeriksaan saat mulai menemukan keluaran modul kepatuhan yang tidak sesuai ({failures}), sehingga dokumen yang tunduk pada kewajiban otoritas pajak tidak dapat diterbitkan. Buka Kepatuhan pajak untuk petunjuk.",
   "compliance.issue_authorization": "Perusahaan ini belum mengotorisasi {module} {version}. Catat otorisasi di Kepatuhan pajak > Persetujuan, lalu terbitkan dokumen kembali.",
   "compliance.issue_credential": "{module} mengirim dokumen ke otoritas pajak, tetapi tidak memiliki kredensial yang dapat dibaca. Tambahkan atau masukkan ulang di Kepatuhan pajak > Kredensial.",

@@ -102,6 +102,15 @@ def package_path(module: str) -> Path | None:
     return Path(locations[0]) if locations else None
 
 
+def running_digest(module: str) -> str:
+    """The content digest of ``module``'s files as they are now, empty when it is not installed.
+    Read at every check, so files changed in place no longer match the package approved."""
+    from celerp.modules.loader import module_content_digest
+
+    path = package_path(module)
+    return (module_content_digest(path) if path else None) or ""
+
+
 def fixture_digests(fixtures: list[dict]) -> dict:
     return {f["name"]: f["expected_digest"] for f in fixtures}
 
@@ -112,18 +121,16 @@ async def baseline(session: AsyncSession, company_id) -> dict:
     output (obligation with branches, tax rules, tax identities), of the country pack it
     depends on, and the fiscal fixture digests the module answers now. A module whose fixtures
     cannot be read gives none."""
-    from celerp.modules.loader import module_content_digest
     from celerp.services.update import installed_version
 
     settings = (await session.get(Company, company_id)).settings or {}
     module = (obligation.named(settings) or {}).get("module") or ""
-    path = package_path(module) if module else None
     fixtures = fiscal_fixtures(settings) if module else None
     return {
         "app_build": installed_version(),
         "module": module,
         "module_version": entries.module_version(module) if module else "",
-        "module_digest": (module_content_digest(path) if path else None) or "",
+        "module_digest": running_digest(module) if module else "",
         "config_digest": list_fingerprint({obligation.KEY: obligation.value(settings),
                                            "taxes": settings.get("taxes") or [],
                                            "tax_ids": settings.get("tax_ids") or {}}),
@@ -239,10 +246,10 @@ async def state(session: AsyncSession, company: Company) -> dict:
 async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> dict:
     """Record what a person sends for the company's compliance module (V7): ``approval``
     pins the running install; ``classification``, ``submission`` and ``authorization`` name
-    the approved version or the candidate waiting. A record of the candidate names its
-    package by ``module_digest``, the content digest the approval page read, and is refused
-    when another package waits now; the record keeps the digest, and only records naming the
-    same package count for it. The caller commits, then calls ``activate``."""
+    the approved version or the candidate waiting, and its package by ``module_digest``: the
+    approval's for the approved version, the content digest the approval page read for the
+    candidate, refused when another package waits now. Only records naming the same package
+    count for it. The caller commits, then calls ``activate``."""
     from celerp.compliance import gate
     from celerp.modules import importer
 
@@ -277,15 +284,15 @@ async def submit(session: AsyncSession, company: Company, raw: dict, actor: str 
             _conflict("compliance.err_record_superseded", version=version)
         if not version or version not in {(approved_row or {}).get("module_version"), candidate}:
             _refuse("compliance.err_record_version", "module_version", version=version or "--")
-        package = None
         if version == candidate:
             package = raw.get("module_digest")
             if not package or (version, package) != await gate.candidate_evidence(session, module, company.id):
                 _refuse("compliance.err_record_package", "module_digest", version=version)
-            found = of_package(await rows(session, company.id, module), version, package)
-        body = await _checked(kind, body, reference, version, found, settings, module)
-        if package:
-            body = {**body, "module_digest": package}
+            found = await rows(session, company.id, module)  # with the evidence just recorded
+        else:
+            package = approved_row["body"].get("module_digest") or ""
+        found = of_package(found, version, package)
+        body = {**await _checked(kind, body, reference, version, found, settings, module), "module_digest": package}
     row = await append(session, company.id, kind=kind, module=module, module_version=version, body=body,
                        reference=reference, actor=actor)
     return as_json(row)

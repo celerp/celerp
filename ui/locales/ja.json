@@ -9798,6 +9798,7 @@
   "compliance.issue_permit": "許可 {permit} は書類の日付 {date} に有効ではありません。「税務コンプライアンス」で許可を更新し、書類を再発行してください。",
   "compliance.issue_not_approved": "この会社には {module} の承認済みバージョンが記録されていません。発行前に「税務コンプライアンス > 承認」で税務当局の承認を記録してください。",
   "compliance.issue_approved_version": "{module} {version} が稼働していますが、承認済みバージョンは {approved} であり、{version} はこの会社で許可されていません。「税務コンプライアンス > 承認」で分類と提出を記録するか、{approved} に戻してください。",
+  "compliance.issue_approved_package": "現在実行中の {module} {version} のファイルは、この会社で承認されたものではありません。承認後にパッケージが置き換えられたか変更されています。発行する前に、「税務コンプライアンス > 承認」で新しい承認と認可を記録してください。",
   "compliance.issue_startup_check": "起動時の検証でコンプライアンスモジュールの結果に不一致が見つかりました（{failures}）。そのため、税務当局の義務が適用される書類を発行できません。「税務コンプライアンス」を開いて対処方法を確認してください。",
   "compliance.issue_authorization": "この会社は {module} {version} の使用を許可していません。「税務コンプライアンス > 承認」で使用許可を記録し、書類を再発行してください。",
   "compliance.issue_credential": "{module} は税務当局に書類を送信しますが、読み取れる認証情報がありません。「税務コンプライアンス > 認証情報」で追加するか、再入力してください。",

@@ -9798,6 +9798,7 @@
   "compliance.issue_permit": "Giấy phép {permit} không có hiệu lực vào ngày {date}, ngày của tài liệu. Hãy cập nhật giấy phép trong Tuân thủ thuế rồi phát hành lại.",
   "compliance.issue_not_approved": "Công ty chưa ghi nhận phiên bản {module} nào được phê duyệt. Ghi nhận phê duyệt của cơ quan thuế trong Tuân thủ thuế > Phê duyệt trước khi phát hành.",
   "compliance.issue_approved_version": "{module} {version} đang chạy nhưng phiên bản được phê duyệt là {approved}, còn {version} chưa được chấp thuận cho công ty. Ghi nhận phân loại và hồ sơ nộp trong Tuân thủ thuế > Phê duyệt hoặc trở lại {approved}.",
+  "compliance.issue_approved_package": "Các tệp {module} {version} đang chạy hiện không phải là các tệp đã được phê duyệt cho công ty này: gói đã bị thay thế hoặc thay đổi sau khi phê duyệt. Hãy ghi nhận phê duyệt và ủy quyền mới trong Tuân thủ thuế > Phê duyệt trước khi phát hành.",
   "compliance.issue_startup_check": "Kiểm tra lúc khởi động phát hiện kết quả mô-đun tuân thủ không đúng như mong đợi ({failures}), do đó không thể phát hành tài liệu theo nghĩa vụ thuế. Mở Tuân thủ thuế để xem hướng xử lý.",
   "compliance.issue_authorization": "Công ty chưa cấp quyền cho {module} {version}. Ghi nhận việc cấp quyền trong Tuân thủ thuế > Phê duyệt rồi phát hành lại tài liệu.",
   "compliance.issue_credential": "{module} gửi tài liệu đến cơ quan thuế nhưng không có thông tin xác thực nào đọc được. Hãy thêm hoặc nhập lại trong Tuân thủ thuế > Thông tin xác thực.",
