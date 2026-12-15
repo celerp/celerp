@@ -76,7 +76,7 @@ from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
 )
-from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -1034,20 +1034,31 @@ def has_cash_basis_tax(doc: dict) -> bool:
     return any(cash_basis_charged(tax) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes))
 
 
-def _sale_tax_lines(doc: dict, acc: dict, tax: float, base_currency: str) -> list[tuple[dict, object]]:
-    """Where a sale's tax ``tax`` (its whole charged tax, in the books' currency) is credited, as
-    (credit line, its target): the pending output tax role for each cash-basis code and each
-    account its codes name (_tax_by_target) their converted shares, and the
-    output tax role's account (target None) the rest, so the parts add up to ``tax`` exactly.
-    ``acc`` holds the pending role when has_cash_basis_tax."""
-    rate = require_doc_rate(doc, base_currency)
-    own = [(target, to_decimal(to_base(to_stored_float(a), rate, base_currency)))
-           for target, a in _tax_by_target(doc, R.TAX_OUTPUT_PENDING).items()]
-    rest = to_decimal(tax) - money_total(a for _, a in own)
+def _tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's charged tax ``tax`` (in its own currency) by where it posts: each target of
+    _tax_by_target its codes' tax, and the side's tax role (target None) the rest."""
+    own = _tax_by_target(doc, pending)
+    rest = tax - money_total(own.values())
+    return [*([(None, rest)] if rest else []), *own.items()]
+
+
+def tax_in_base(doc: dict, pending: AccountRole, base_currency: str) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's tax by where it posts (_tax_parts) in the books' currency: the document's tax
+    converted once and split over its parts (split_to_base), so the parts add up to the converted
+    tax at any rate, and a cash-basis code is released by exactly the figure its issue booked."""
+    parts = _tax_parts(doc, pending, round_money(to_decimal(doc.get("tax", 0) or 0), doc.get("currency", "USD")))
+    return list(zip([target for target, _ in parts],
+                    split_to_base([a for _, a in parts], require_doc_rate(doc, base_currency), base_currency)))
+
+
+def _sale_tax_lines(doc: dict, acc: dict, base_currency: str) -> list[tuple[dict, object]]:
+    """Where a sale's tax is credited, as (credit line, its target), at tax_in_base: the pending
+    output tax role for each cash-basis code, each account its codes name, and the output tax
+    role's account (target None) the rest. ``acc`` holds the pending role when has_cash_basis_tax."""
     return [({**_tax_line(acc, *((target.role, acc[target.role]) if isinstance(target, Pending) else
                                 (R.TAX_OUTPUT, target or acc[R.TAX_OUTPUT])), credit=to_stored_float(a)),
               **due_tag(target, acc[R.TAX_OUTPUT])}, target)
-            for target, a in [*([(None, rest)] if rest else []), *own]]
+            for target, a in tax_in_base(doc, R.TAX_OUTPUT_PENDING, base_currency)]
 
 
 def _clearing_bases(doc: dict, allocations: dict | None, clearing: list[dict]) -> list[dict]:
@@ -1107,7 +1118,7 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
     entries = [_line(acc[R.RECEIVABLE], R.RECEIVABLE, debit=to_stored_float(to_decimal(total) - kept)),
                *clearing, *income]
     bases = [CONTROL, *_clearing_bases(doc, allocations, clearing), *behind]
-    for line, target in _sale_tax_lines(doc, acc, tax, base_currency) if tax else []:
+    for line, target in _sale_tax_lines(doc, acc, base_currency) if tax else []:
         entries.append(line)
         bases.append(_line_tax_basis(doc, target))
     if kept:
@@ -1548,7 +1559,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         # where they post (_sale_tax_lines).
         held = (entry_lines(await _doc_auto_jes(session, company_id, doc_id, posted=True)) if releasing and doc_id
                 else await held_legs(session, company_id, original, "credit_note", doc_id) if original else [])
-        for line, target in _sale_tax_lines(doc, acc, tax, base_currency):
+        for line, target in _sale_tax_lines(doc, acc, base_currency):
             if target in (None, acc[R.TAX_OUTPUT]):
                 lines = [_origin_line(settings, on, R.TAX_OUTPUT, **side(to_stored_float(part), True))
                          for on, part in split_on_weights(await booked_role_weights(
@@ -3194,9 +3205,7 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     # account (a perception paid) is debited there (_tax_by_target).
     tax_d = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if doc.get("line_items") else _Dec(0)
     if tax_d > 0:
-        own = _tax_by_target(doc, R.TAX_INPUT_PENDING)
-        rest = tax_d - money_total(own.values())
-        parts += [*([(R.TAX_INPUT, rest)] if rest else []), *own.items()]
+        parts += [(target or R.TAX_INPUT, a) for target, a in _tax_parts(doc, R.TAX_INPUT_PENDING, tax_d)]
     # Doc-level shipping on a bill is inbound freight: debit the freight clearing account.
     shipping_d = round_money(doc.get("shipping", 0) or 0, currency)
     if shipping_d > 0:
@@ -3204,13 +3213,16 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     return parts
 
 
-def _base_debits(parts: list[tuple[object, _Dec]], base_total: float, rate, base_currency: str) -> list[_Dec]:
-    """AP is the bill total in base; the debits are converted one by one, and the unit of
-    rounding that conversion can leave goes to the largest goods line (a line index) so the
-    entry balances. Input VAT and freight are booked exactly as converted: VAT is reclaimed
-    at that figure and freight clearing must empty to the cent. Only a bill with no goods
-    line puts it on its largest debit."""
-    debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
+def _base_debits(doc: dict, parts: list[tuple[object, _Dec]], base_total: float, rate,
+                 base_currency: str) -> list[_Dec]:
+    """AP is the bill total in base. The tax parts are the bill's tax in base (tax_in_base, as
+    its return and a cash-basis release read it); every other debit is converted on its own,
+    and the unit of rounding that leaves goes to the largest goods line (a line index) so the
+    entry balances. Freight is booked exactly as converted, so freight clearing empties to the
+    cent. Only a bill with no goods line puts it on its largest debit."""
+    taxes = {target or R.TAX_INPUT: a for target, a in tax_in_base(doc, R.TAX_INPUT_PENDING, base_currency)}
+    debits = [taxes[part] if not isinstance(part, int) and part in taxes
+              else to_decimal(to_base(to_stored_float(a), rate, base_currency)) for part, a in parts]
     goods = [i for i, (part, _) in enumerate(parts) if isinstance(part, int)] or range(len(debits))
     largest = max(goods, key=lambda i: debits[i])
     debits[largest] = money_total((debits[largest], to_decimal(base_total) - money_total(debits)))
@@ -3226,7 +3238,7 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
     rate = require_doc_rate(doc, base_currency)
     total_d = round_money(doc.get("total", 0) or 0, doc.get("currency", "USD"))
     if money_total(a for _, a in parts) == total_d:
-        debits = _base_debits(parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
+        debits = _base_debits(doc, parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
     else:  # a bill that does not add up is refused at finalize; each line converts on its own
         debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
     return {part: d for (part, _), d in zip(parts, debits) if isinstance(part, int)}
@@ -3971,7 +3983,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
                                                    *([R.TAX_INPUT, R.TAX_OUTPUT] if assessed else []),
                                                    *([R.TAX_WITHHELD_PAYABLE] if kept else [])])
     base_total = to_base(to_stored_float(total_d), rate, base_currency)
-    debits = _base_debits(parts, base_total, rate, base_currency)
+    debits = _base_debits(doc, parts, base_total, rate, base_currency)
     entries = [_bill_debit_line(acc, target, to_stored_float(d)) for (target, _), d in zip(lines, debits)]
     if assessed:
         both = to_decimal(to_base(to_stored_float(assessed), rate, base_currency))

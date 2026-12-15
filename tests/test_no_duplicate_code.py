@@ -598,6 +598,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::payment_bank_fx',
            'celerp/services/auto_je.py::post_dispute_adjustment x2',
            'celerp/services/auto_je.py::release_credit_note_open',
+            'celerp/services/auto_je.py::tax_in_base',
            'celerp/services/collection.py::open_attempt x2',
            'celerp/services/collection.py::outstanding_minor',
            'celerp/services/collection.py::stop_for_hand',

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Cash-basis tax: a code marked cash basis is due as the document is paid.
 
-At issue its tax posts to the pending tax role of the document's side (auto_je._tax_by_target).
+At issue its tax posts to the pending tax role of the document's side (auto_je.tax_in_base).
 After every allocation that changes what the document still owes (a payment, a credit note
 applied, a refund, a void of any of them), ``settle`` moves the pending tax to the side's tax
 role so that what stays pending is the tax share of what is still outstanding. Every pending
@@ -36,8 +36,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
-from celerp.services.money import (SIDES, Booked, booked_shares, money_net, money_total, require_doc_rate, round_money, to_base,
-                                   to_decimal, to_stored_float)
+from celerp.services.money import SIDES, Booked, booked_shares, money_net, money_total, round_money, to_stored_float
 from celerp.services.posting_dates import correction_day
 from celerp.tax_regimes import cash_basis_cutoff, doc_side, doc_sign
 
@@ -244,13 +243,13 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     of ``days``, by what its codes hold it pending for (auto_je.cash_basis_key: the code and the
     account it names, None for the side's tax account): what the document's entries dated then
     moved for that code on the account it is due on (the lines naming it, _due_on), over the tax
-    the code charges on the document (its snapshot, at the document's rate), signed as the
+    the code charges on the document in the books' currency (auto_je.tax_in_base, the figure its issue booked), signed as the
     document's own tax (doc_sign). Every entry counts as the ledger reads it on its day, whatever
     posted it (a settle, a cut-off, a credit note's release, a void's reversal), so the share is
     what the books made due. A code whose charge comes to nothing in the books (a 0% rate, a tax
     that rounds to nothing) defers nothing and is absent from the answer: it is due on its tax
     day, as accrual."""
-    from celerp.services.auto_je import Pending, _doc_auto_jes, _tax_by_target, company_currency
+    from celerp.services.auto_je import Pending, _doc_auto_jes, company_currency, tax_in_base
     from celerp.services.ledger_rows import entry_rows
     due = await _side_due(session, company_id, state)
     # A sale's tax falls due as a credit on the account, a purchase's as a debit; a note's the other way.
@@ -264,10 +263,9 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
                 held = _due_on(settings, state, e, due)
                 if held is not None:
                     moved[held] = money_total((moved.get(held, Decimal(0)), money_net(e.get(gain) or 0, e.get(loss) or 0)))
-    currency = await company_currency(session, company_id)
-    rate = require_doc_rate(state, currency)
-    charges = {(target.code, target.due): to_decimal(to_base(amount, rate, currency))
-               for target, amount in _tax_by_target(state, _roles(state)[0]).items() if isinstance(target, Pending)}
+    charges = {(target.code, target.due): amount
+               for target, amount in tax_in_base(state, _roles(state)[0], await company_currency(session, company_id))
+               if isinstance(target, Pending)}
     return {(code, account): moved.get((code, account or due), Decimal(0)) / charges[code, account]
             for code, account in charges if charges[code, account]}
 

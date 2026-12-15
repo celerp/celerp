@@ -230,11 +230,11 @@ async def test_cash_basis_keeps_each_rate_in_its_fund_on_its_own_account(client,
     assert await cells() == {("2120", "R"): -210.0, ("2121", "U1"): -100.0, ("2120", "U2"): -210.0}
 
 
-async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_the_conversion_cent(client, session):
-    """A bill in another currency with a tax due on issue beside a cash-basis tax books each at its
-    own converted figure (1.23 and 2.59), a cent off the two converted together (3.83). Once all
-    its goods have gone back, accounts payable holds nothing for the bill and that cent is a
-    stock shrinkage loss, never an exchange difference."""
+async def test_cash_basis_bill_in_another_currency_returned_in_full_leaves_nothing(client, session):
+    """A bill in another currency with a tax due on issue beside a cash-basis tax books its tax
+    converted once and split over the two (1.23 and 2.60 of 3.83), so once all its goods have gone
+    back, accounts payable holds nothing for the bill and no cent is left as a stock shrinkage loss
+    or an exchange difference."""
     from test_receipt_accounting import _receive, _return
 
     auth, caja = await _cash_company(client, session, "purchase")
@@ -251,8 +251,7 @@ async def test_cash_basis_bill_in_another_currency_returned_in_full_classifies_t
         ok(await _return(client, auth, bill["id"], lot, quantity))
     after = await roles(session, auth)
     moved = {role: round(after.get(role, 0) - before.get(role, 0), 2) for role in {*before, *after}}
-    assert (moved["payable"], moved["stock_shrinkage"]) == (0.0, 0.01), moved
-    assert not any(amount for role, amount in moved.items() if role.startswith("fx_")), moved
+    assert not any(moved.values()), moved
     assert await unbalanced_entries(session, auth) == []
 
     # Two cash-basis lines (2 and 4 EUR at 21%) book pending tax of 0.52 and 1.04, a cent off the

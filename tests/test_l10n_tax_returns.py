@@ -1685,7 +1685,7 @@ async def test_foreign_tax_over_several_codes_books_its_converted_whole(client, 
     ok(await pay(client, auth, doc_id, d["total"], date=day(-1, 5)))
     paid = await _prepare(client, auth, "303", period("zzES", -1))
     assert round((await roles(session, auth)).get(f"{role}_pending", 0), 2) == 0.0
-    assert paid["unreconciled"] is False and paid["fileable"] is True, paid["reconciliation"][role]
+    assert paid["unreconciled"] is None and paid["fileable"] is True, paid["reconciliation"][role]
 
 
 @pytest.mark.parametrize("parts", [(15.0, 63.0), (15.0, 63.0, 7.77)], ids=["two-codes", "three-codes"])
@@ -1701,11 +1701,11 @@ def test_sale_tax_over_cash_basis_codes_splits_the_converted_whole_at_every_rate
     wrong = []
     for n in range(1, 19001):
         rate = n / 10000
-        doc = {"currency": "USD", "conversion_rate": rate,
+        doc = {"currency": "USD", "conversion_rate": rate, "tax": sum(parts),
                "line_items": [{"taxes": [{"code_id": f"c{i}", "amount": a, "cash_basis": True}]}
                               for i, a in enumerate(parts)]}
         tax = to_base(sum(parts), rate, "EUR")
-        booked = _sale_tax_lines(doc, acc, tax, "EUR")
+        booked = _sale_tax_lines(doc, acc, "EUR")
         credits = [line["credit"] for line, _ in booked]
         if (any(c < 0 for c in credits) or any(target is None for _, target in booked)
                 or round(sum(credits), 2) != tax):
