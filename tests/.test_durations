@@ -39141,7 +39141,6 @@
     "tests/test_einvoice_category_conservation.py::test_every_vat_group_of_a_received_file_is_booked_as_stated_or_refused[zero-rated shipping-ubl]": 0.23658017814159393,
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_a_minor_unit_from_the_file[charge-added]": 0.00903207715600729,
     "tests/test_einvoice_door_exit.py::test_the_exit_check_refuses_a_document_allowance_a_minor_unit_from_the_file": 0.008937038481235504,
-    "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[allowance-on-one-rate]": 0.07152997143566608,
     "tests/test_l10n_exchange.py::test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group[charges-at-two-rates]": 0.08024590648710728,
     "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[amendment]": 1.7858477104455233,
     "tests/test_l10n_c_outcome_grid.py::test_a_return_is_shown_fileable_only_when_its_submission_is_allowed[posting refused]": 0.7917668190784752,
@@ -39173,5 +39172,6 @@
     "tests/test_einvoice_allowance_as_stated.py::test_an_issued_inclusive_invoice_with_a_flat_discount_is_exported_and_booked_at_the_issued_money[exempt]": 0.00834440067410469,
     "tests/test_einvoice_allowance_as_stated.py::test_an_issued_inclusive_invoice_with_a_flat_discount_is_exported_and_booked_at_the_issued_money[reduced]": 0.008130611386150122,
     "tests/test_einvoice_category_conservation.py::test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid[cii]": 1.5405356111004949,
-    "tests/test_einvoice_category_conservation.py::test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid[ubl]": 0.6108048032037914
+    "tests/test_einvoice_category_conservation.py::test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid[ubl]": 0.6108048032037914,
+    "tests/test_l10n_exchange.py::test_an_allowance_the_file_states_on_one_rate_is_booked_on_that_rate": 0.6674403757788241
 }
