@@ -391,10 +391,7 @@ async def receive_payment(payload: dict) -> bool:
                                                 request_key=payload.get("request_key"))
                 await _settle_leaving(session, cid, reference, [], entity_id, off)
                 await conserve_receipt(session, cid, reference, amount_minor)
-                if released is None:
-                    await _apply_parked_refunds(session, cid, entity_id, reference)
-                else:
-                    await _apply_release(session, cid, entity_id, reference, released)
+                await _follow_holding(session, cid, entity_id, reference, released)
                 await session.commit()  # already recorded: only the unmatched row goes
                 return True
             except HTTPException as exc:
@@ -859,11 +856,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                     break
                 # The share follows on under its own key: the payment's release, and the refunds
                 # kept for its invoice.
-                key = _share_key(reference, invoice_id)
-                if released is not None:
-                    await _apply_release(session, cid, doc_id, key, released)
-                else:
-                    await _apply_parked_refunds(session, cid, doc_id, key)
+                await _follow_holding(session, cid, doc_id, _share_key(reference, invoice_id), released)
             else:
                 await _settle_leaving(session, cid, reference, parts, None, off)
                 await conserve_receipt(session, cid, reference, amount_minor)
@@ -1773,10 +1766,12 @@ async def _lock_kept_refunds(session, key: str) -> None:
 
 async def _lock_recorded(session, reference: str, home: tuple[uuid.UUID, str]) -> UnmatchedPayment | None:
     """Lock the company of *home*, then the unmatched payment *reference*, still
-    recorded there, then its kept refunds (_lock_company_of). None when the company is gone; raises _Moved
-    when the payment was moved meanwhile."""
+    recorded there, then its kept refunds (_lock_company_of), with the payment's row between the company and
+    the unmatched payment (_receipt_lifecycle), so a release kept on it meanwhile is read here. None when the
+    company is gone; raises _Moved when the payment was moved meanwhile."""
     if not await _lock_company_of(session, home[0]):
         return None
+    await _receipt_lifecycle(session, receipt_of(reference), lock=True)
     kept = await session.scalar(select(UnmatchedPayment).where(
         UnmatchedPayment.reference == reference).with_for_update(key_share=True))
     if kept is None or (kept.recorded_company, kept.recorded_document) != (str(home[0]), home[1]):
@@ -1789,15 +1784,34 @@ async def _deliver_to_recorded(session, home: tuple[uuid.UUID, str], reference: 
                                origin: tuple[str, str]) -> None:
     """A delivery of a payment (or share, by its allocation key *reference*) a person
     recorded on the invoice *home*: it is already there, so only the refunds kept for
-    it under the *origin* company and document it was delivered for apply, and its
-    release when it has one."""
+    it under the *origin* company and document it was delivered for apply, and the
+    payment's release when it has one (_receipt_released)."""
     kept = await _lock_recorded(session, reference, home)
     if kept is None:
         return
-    if kept.released_at is None:
-        await _apply_parked_refunds(session, home[0], home[1], reference, origin=origin)
+    await _follow_holding(session, home[0], home[1], reference, await _recorded_release(session, kept),
+                          origin=origin)
+
+
+async def _recorded_release(session, kept: UnmatchedPayment) -> datetime | None:
+    """When Stripe released the payment the unmatched payment *kept* is part of
+    (_receipt_released, read under the payment's row, _receipt_lifecycle), kept on it too, in
+    the transaction recording it on an invoice."""
+    kept.released_at = await _receipt_released(session, None, receipt_of(kept.reference), {kept.reference: kept})
+    return kept.released_at
+
+
+async def _follow_holding(session, cid, entity_id: str, key: str, released: datetime | None, *,
+                          origin: tuple[str, str] | None = None) -> None:
+    """What follows a part of a payment (allocation *key*) once the document holds it, in the
+    transaction that wrote or found the holding: the payment's release when Stripe *released*
+    it (read under the payment's row, _receipt_released), with the kept refunds made before
+    it (_apply_release), else its kept refunds (_apply_parked_refunds). Every holding writer
+    ends here, so a holding made after a release was kept is released with it."""
+    if released is None:
+        await _apply_parked_refunds(session, cid, entity_id, key, origin=origin)
     else:
-        await _apply_release(session, home[0], home[1], reference, kept.released_at, origin=origin)
+        await _apply_release(session, cid, entity_id, key, released, origin=origin)
 
 
 class _NoDocument(Exception):
@@ -2259,15 +2273,19 @@ async def _apply_release(session, cid, entity_id: str, key: str, released_at: da
 
 
 async def _release_split(cid: uuid.UUID | None, reference: str, released_at: datetime) -> bool:
-    """A split payment no longer linked to Stripe: released on every part of it where it is
-    now (receipt_holdings): each kept among the unmatched payments, the whole payment kept
-    once its company was gone too, and every invoice holding a part, the one Stripe
-    delivered it for or the one a person recorded it on, in whichever company they recorded
-    it, one company per transaction, after it is kept on the payment (_keep_release), so a
-    part written later, or the payment arriving after it, is released with it."""
+    """A payment no longer linked to Stripe, whole or split: kept on the payment first
+    (_keep_release, the earliest release Stripe reported), so a part written later, or the
+    payment arriving after it, is released with it (_follow_holding); then released, at the
+    date kept, on every part of it where it is now (receipt_holdings): each kept among the
+    unmatched payments, the whole payment kept once its company was gone too, and every
+    invoice holding a part, the one Stripe delivered it for or the one a person recorded it
+    on, in whichever company they recorded it, one company per transaction. Refused, with
+    nothing kept, while a company holding a part has Documents turned off."""
     async with _own_session() as session:
         await _keep_release(session, reference, released_at)
         holdings = await receipt_holdings(session, reference, cid)
+        for company in sorted({h.company for h in holdings.values() if h.company not in (None, cid)}, key=str):
+            await _home_uses_documents(session, (company, ""))
         await session.commit()
     if not holdings:
         return True
@@ -2277,63 +2295,34 @@ async def _release_split(cid: uuid.UUID | None, reference: str, released_at: dat
             if company != cid:
                 await _home_uses_documents(session, (company, ""))
             held = bool(company) and await _lock_company_of(session, company)
+            kept = (await _receipt_lifecycle(session, reference, lock=True)).released_at
             rows = await _lock_receipt(session, reference)
             await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.reference.in_(sorted(rows))).values(
-                released_at=func.coalesce(UnmatchedPayment.released_at, released_at)))
+                released_at=func.least(UnmatchedPayment.released_at, kept)))
             await _lock_kept_refunds(session, reference)
             if held:
                 for key, h in sorted((await receipt_holdings(session, reference, cid)).items()):
                     if h.company == company and h.document:
-                        await _apply_release(session, company, h.document, key, released_at, origin=h.origin)
+                        await _apply_release(session, company, h.document, key, kept, origin=h.origin)
             await session.commit()
     return True
 
 
 @_on_invoices
-@_again_when_moved
 async def receive_release(payload: dict) -> bool:
     """Record that an online payment delivered by Celerp Connect is no longer linked to
-    Stripe (Stripe was disconnected): on its invoice (``record_stripe_release``), or on
-    the payment among the unmatched payments, applied when it is recorded on its
-    invoice (``receive_payment``), and kept on the payment itself (_keep_release), so a
-    release that arrives before its payment, or a part an allocation writes later, is
-    released too. True once recorded (Cloud is then told it arrived); False for a delivery
-    that names no release. Recording it twice changes nothing."""
-    from sqlalchemy import update
+    Stripe (Stripe was disconnected), whole or split, in either form of the delivery
+    (with its shares or without): kept on the payment and released wherever its parts
+    are now (_release_split), never where the delivery's shares put them. True once
+    recorded (Cloud is then told it arrived); False for a delivery that names no
+    release. Recording it twice changes nothing."""
     named = _delivered_for(payload)
     released_at = _instant(payload.get("released_at")) if named else None
     if not (named and released_at):
         return False
-    company_id, entity_id, reference = named
-    cid = _company(company_id)
-    if "shares" in payload:
-        if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
-            return False
-        return await _release_split(cid, reference, released_at)
-    async with _own_session() as session:
-        home = await recorded_on(session, reference)
-        if home is not None:
-            await _home_uses_documents(session, home)
-        held = bool(await _lock_company_of(session, home[0]) if home else cid and await _lock_company_of(session, cid))
-        await _keep_release(session, reference, released_at)
-        # The unmatched payment before the documents, in the same order as the payment intake.
-        kept = (await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.reference == reference)
-                                      .values(released_at=func.coalesce(UnmatchedPayment.released_at, released_at))
-                                      .returning(UnmatchedPayment.recorded_company,
-                                                 UnmatchedPayment.recorded_document))).first()
-        if (kept is not None and kept.recorded_company is not None) != (home is not None) or (
-                home is not None and (kept.recorded_company, kept.recorded_document) != (str(home[0]), home[1])):
-            raise _Moved(reference)
-        await _lock_kept_refunds(session, reference)
-        if home is not None:
-            # Recorded by a person on an invoice: released there too.
-            if held:
-                await _apply_release(session, home[0], home[1], reference, released_at,
-                                     origin=(company_id, entity_id))
-        elif held and entity_id:
-            await _apply_release(session, cid, entity_id, reference, released_at)
-        await session.commit()
-    return True
+    if "shares" in payload and _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
+        return False
+    return await _release_split(_company(named[0]), named[2], released_at)
 
 
 async def unmatched_refunds(session) -> list[UnmatchedRefund]:
@@ -2430,9 +2419,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
                                              unmatched_refusal)
     if not await _lock_company_of(session, company_id):
         raise UnmatchedRefused("gone")
-    # The payment's order before its unmatched payments, as every delivery takes them.
-    await session.execute(select(ReceiptAllocation.reference).where(
-        ReceiptAllocation.reference == receipt_of(reference)).with_for_update())
+    # The payment's row before its unmatched payments, as every delivery takes them: its release is read here.
+    await _receipt_lifecycle(session, receipt_of(reference), lock=True)
     kept = await session.scalar(select(UnmatchedPayment).where(
         UnmatchedPayment.reference == reference).with_for_update())
     if kept is None:
@@ -2470,11 +2458,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     await session.flush()
     # The disputes its payment keeps go on with it; their later steps go on here.
     await _place_receipt_disputes(session, company_id, receipt_of(reference), entity_id, [])
-    origin = (kept.former_company, kept.document)
-    if kept.released_at is None:
-        await _apply_parked_refunds(session, company_id, entity_id, reference, origin=origin)
-    else:
-        await _apply_release(session, company_id, entity_id, reference, kept.released_at, origin=origin)
+    await _follow_holding(session, company_id, entity_id, reference, await _recorded_release(session, kept),
+                          origin=(kept.former_company, kept.document))
 
 
 async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str, paid_on: date | None,
@@ -2911,8 +2896,9 @@ async def relink_restored(session, company_id) -> None:
     """The company was just restored from a backup: each waiting payment a person
     recorded, and each waiting kept refund a person applied, that one of its invoices
     holds is named recorded or applied there (_relink_held), so recording or applying it
-    again never posts it twice and a later delivery or reversal follows it. Its own
-    transaction, committed here, locked in every payment writer's order (the company,
+    again never posts it twice and a later delivery or reversal follows it, released there
+    when Stripe released its payment (_recorded_release). Its own transaction, committed
+    here, locked in every payment writer's order (the company, each payment's row,
     unmatched payments, kept refunds) before anything is read."""
     if not await _lock_company_of(session, company_id):
         return
@@ -2920,6 +2906,8 @@ async def relink_restored(session, company_id) -> None:
         UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN))).all())
     recorded = await _recorded_holders(session, None, [company_id])
     applied = await _applied_holders(session, waiting, [company_id])
+    for receipt in sorted({receipt_of(r) for r in recorded}):
+        await _receipt_lifecycle(session, receipt, lock=True)
     payments = (await session.scalars(select(UnmatchedPayment).where(
         UnmatchedPayment.reference.in_(sorted(recorded)), UnmatchedPayment.recorded_company.is_(None))
         .order_by(UnmatchedPayment.reference).with_for_update())).all() if recorded else []
@@ -2928,6 +2916,10 @@ async def relink_restored(session, company_id) -> None:
         UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN)
         .order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).with_for_update())).all() if applied else []
     await _relink_held(session, payments, kept, recorded, applied)
+    for payment in payments:
+        if payment.recorded_company == str(company_id) and (released := await _recorded_release(session, payment)):
+            await _apply_release(session, company_id, payment.recorded_document, payment.reference, released,
+                                 origin=(payment.former_company, payment.document or ""))
     await session.commit()
 
 
