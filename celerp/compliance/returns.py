@@ -724,10 +724,10 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
         return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
     if action == "file" and figures["overlap"]:
         return catalog_refusal("tax_return.err_overlap", type=ret.type, period=figures["overlap"])
-    if action == "amend" and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
-        return catalog_refusal("tax_return.err_unanswered")
     if refused := _unfileable(ret, figures):
         return refused
+    if action == "amend" and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
+        return catalog_refusal("tax_return.err_unanswered")
     module = _module(ret)["module"]
     return await operations.submission_refusal(session, company_id, module, "return") if module else None
 
@@ -936,8 +936,8 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
         refuse(409, "err_nothing_filed")
     figures = await _compute(session, company.id, ret)
     today = business_today(ret.settings.get("timezone"))
-    _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "amend"))
     _current(ret, figures, digest)
+    _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "amend"))
     operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, figures, digest,
                                  **identity)
     await session.commit()

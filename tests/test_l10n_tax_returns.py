@@ -990,8 +990,9 @@ async def test_return_digest_binds_the_boxes_the_figures_are_filed_in(client, se
     assert amended.status_code == 409 and "tax_return.err_stale" in amended.text, amended.text
 
 
-async def test_return_filing_refused_with_unclassified(client, session, zz_modules):
+async def test_return_filing_refused_with_unclassified(client, session, zz_modules, data_dir):
     auth, c = await _es(client, session)
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
     per = period("zzES")
     old = await _old_invoice(session, auth, day())
     await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
@@ -1077,8 +1078,8 @@ async def test_return_export_through_module(client, session, zz_modules):
     slots.unregister_module(COUNTRY_MODULE["zzPH"])
     assert (await _return(client, auth, "2550Q", per))["status"] == "filed"
     read = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
-    assert read.status_code == 200 and "Filed. To correct it" in read.text, read.text
-    assert "Boxes and tax accounts" not in read.text
+    assert read.status_code == 200 and "can only be read" in read.text and "Modules page" in read.text, read.text
+    assert "Filed. To correct it" not in read.text and "Boxes and tax accounts" not in read.text
     for action, payload in (("prepare", None), ("export", None), ("amend", {"idempotency_key": uuid.uuid4().hex, "reason": "x", "digest": ret["digest"]})):
         r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
              else await post(client, auth, _path("2550Q", per, action), payload))
@@ -1275,7 +1276,8 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     assert 'name="idempotency_key"' in ready.text
     filed = await ui(auth, "POST", f"{page}/file", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(ready)})
     assert 'name="idempotency_key"' in filed.text
-    assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
+    # Until the authority answers, the next step is its answer, as Amend would refuse.
+    assert filed.status_code == 200 and "has not answered the latest submission" in filed.text, filed.text
     assert f'hx-post="{page}/amend"' in filed.text
     # The lines stay on the filed return's page (tax that arrives later is classified there); Mark filed is gone.
     assert "All lines are classified" in filed.text and 'id="tax-return-excluded"' in filed.text
@@ -1284,6 +1286,7 @@ async def test_return_worked_on_the_page(client, session, zz_modules, data_dir):
     # The authority answers the filing; an amendment waits for that.
     assert await _run() == 1
     again = await ui(auth, "POST", f"{page}/prepare")
+    assert "Filed. To correct it" in again.text, again.text
     amended = await ui(auth, "POST", f"{page}/amend", data={"idempotency_key": uuid.uuid4().hex, "digest": _digest(again), "reason": "Corrected sales"})
     assert amended.status_code == 200 and "Amendments" in amended.text and "Corrected sales" in amended.text, amended.text
     assert "Amendments" in (await ui(auth, "GET", page)).text
@@ -1657,7 +1660,8 @@ _CASH_FX = {"sales": ("es_303_03", "tax_output"), "purchase": ("es_303_28", "tax
 
 @pytest.mark.parametrize("rate", [0.1004, 0.1002])
 @pytest.mark.parametrize("doc_type", ["invoice", "credit_note", "bill"])
-async def test_foreign_tax_over_several_codes_books_its_converted_whole(client, session, zz_modules, doc_type, rate):
+async def test_foreign_tax_over_several_codes_books_its_converted_whole(client, session, zz_modules, data_dir,
+                                                                         doc_type, rate):
     """A foreign-currency document whose tax sits on two cash-basis codes books that tax converted
     once and split over the codes, so at any rate it is issued, no line of its entry is below zero,
     the pending tax is exactly the converted tax and nothing is due on the side's tax account
@@ -1668,6 +1672,7 @@ async def test_foreign_tax_over_several_codes_books_its_converted_whole(client, 
     side = "purchase" if doc_type == "bill" else "sales"
     tag, role = _CASH_FX[side]
     auth = await zz_company(client, session, "zzES", "EUR")
+    ok(await store_credential(client, auth, "celerp_l10n_zzes"))
     c = await codes(client, auth, [code("Caja 10", 10, side, cash_basis=True, report_tags=[tag]),
                                    code("Caja 21", 21, side, cash_basis=True, report_tags=[tag])], side)
     doc_id = await doc(client, auth, doc_type, [line(150.0, c["Caja 10"]["id"]), line(300.0, c["Caja 21"]["id"])],
