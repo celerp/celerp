@@ -663,8 +663,8 @@ def to_document(invoice: Invoice) -> dict:
         })
     for a in invoice.allowances:
         if not a.charge:
-            lines.append({"name": ALLOWANCE_LINE, "quantity": 1.0, "unit_price": to_float(-a.amount),
-                          "discount_pct": 0.0, "line_total": to_float(-a.amount), "taxes": _tax(a.category, a.rate)})
+            lines.append({"name": ALLOWANCE_LINE, "quantity": 1.0, "unit_price": -to_float(a.amount),
+                          "discount_pct": 0.0, "line_total": -to_float(a.amount), "taxes": _tax(a.category, a.rate)})
     if invoice.rounding:
         lines.append({"name": ROUNDING_LINE, "quantity": 1.0, "unit_price": to_float(invoice.rounding),
                       "discount_pct": 0.0, "line_total": to_float(invoice.rounding), "taxes": []})
