@@ -221,9 +221,8 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
     the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
     from its rate (BR-CO-17), or any other rule our own import checks (check), as a file our
-    own import refuses is never sent: the file read back is held to our import's own check
-    (routes_share.einvoice_document) before it is returned."""
-    from celerp.exchange import ubl
+    own import refuses is never sent: the invoice is held to our import's own check of the
+    document it would book (routes_share.einvoice_document) before it is returned."""
     from celerp_docs.routes_share import einvoice_document
 
     try:
@@ -236,7 +235,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
         _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), ZERO,
                _what("breakdown"))
         check(invoice)
-        einvoice_document(ubl.read(ubl.write(invoice)), {})
+        einvoice_document(invoice, {})
     except _GroupTaxOverUnit as exc:
         raise Unexportable("err_group_tax_rounding", doc_id=doc_id) from exc
     except Unreadable as exc:
