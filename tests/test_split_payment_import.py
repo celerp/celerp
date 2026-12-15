@@ -1765,6 +1765,36 @@ async def test_a_recorded_share_restored_after_the_release_is_released_where_it_
     assert marks["pi_split:in_a"], "the restored share was relinked without the release Stripe made"
 
 
+async def test_a_release_reaches_the_restored_copy_a_reset_relinks_the_recorded_share_to(
+        stripe_company, monkeypatch, tmp_path):
+    """A person recorded a kept share on in_c, and the company's backup was restored as a new
+    company while the share stayed recorded in the first. Stripe's release arrives, then the
+    first company is reset: the share is relinked to the restored copy's in_c, released there."""
+    from celerp.config import settings
+    from celerp.services.payments import receive_release
+    from company_backup_support import download, restore, token
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    backup = await download(co.api, co.tok)
+    other = await _second_company(co)
+    r = await restore(co.api, other.headers["Authorization"].split()[1], backup, mode="new_company")
+    assert r.status_code == 201 and r.json()["outcome"] == "created", r.text
+    copy = r.json()["company_id"]
+    assert await receive_release({**_split(co, 130000, _SHARES), "released_at": "2026-03-07T10:00:00+00:00"}) is True
+
+    await _reset(co, monkeypatch)
+    headers = {"Authorization": f"Bearer {await token(co.engine, co.user, copy)}"}
+    r = await co.api.get("/docs/doc:stripe:invoice:in_c", headers=headers)
+    assert r.status_code == 200, r.text
+    marks = _released_on(r.json())
+    assert "pi_split:in_a" in marks, marks
+    assert marks["pi_split:in_a"], "the reset relinked the share to the restored copy without the release Stripe made"
+
+
 @pytest.mark.parametrize("order", ["older_first", "newer_first"])
 async def test_refund_routing_follows_the_newer_allocation(stripe_company, order):
     """A refund of a split payment is kept against in_a, then Stripe's routing moves it to in_b (a
