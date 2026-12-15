@@ -564,8 +564,8 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     else:
         read = held is None
         if read:
-            await _unlocked(session, company_id, actor)
             started = billing.stamp_time(move.get("started"))
+            await _unlocked(session, company_id, actor)
             try:
                 held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=move["request_key"],
                                      preview=True, since=int(started.timestamp()) if started else None)
