@@ -22,10 +22,9 @@ def _priced(lines, currency="EUR", **fields):
     return state
 
 
-def _line(quantity, price, category, rate, pct=0, included=False):
+def _line(quantity, price, category, rate, pct=0):
     return {"name": "Item", "quantity": quantity, "unit_price": price, "discount_pct": pct,
-            "taxes": [{"code": category.upper(), "category": category, "rate": rate,
-                       **({"included": True} if included else {})}]}
+            "taxes": [{"code": category.upper(), "category": category, "rate": rate}]}
 
 
 def _round_trips(state) -> list[str]:
@@ -73,15 +72,16 @@ def test_an_exported_discounted_invoice_is_accepted_by_our_import(name):
 def _generated(rng: random.Random, n: int) -> dict:
     currency = rng.choice(list(CURRENCIES))
     unit = float(Decimal(1).scaleb(-CURRENCIES[currency]))
-    included = rng.random() < 0.2
+    inclusive = rng.random() < 0.2
     lines = [_line(rng.choice([1, 2, 3, 0.5, 7, 1.25, 0.333]),
                    rng.choice([9.99, 0.07, 33.33, 100, 1.005, 249.5, 17.49, 263, 1.001]),
-                   *rng.choice(CATEGORIES), pct=rng.choice([0, 0, 10, 15, 33.33]), included=included)
+                   *rng.choice(CATEGORIES), pct=rng.choice([0, 0, 10, 15, 33.33]))
              for _ in range(rng.randint(2, 5))]
+    fields: dict = {"prices_include_tax": True} if inclusive else {}
     if rng.random() < 0.5:
-        fields = {"discount_type": "flat", "discount": rng.choice([unit, 2 * unit, 1.11, 5, 12.34])}
+        fields |= {"discount_type": "flat", "discount": rng.choice([unit, 2 * unit, 1.11, 5, 12.34])}
     else:
-        fields = {"discount_type": "percentage", "discount": rng.choice([10, 2.5, 33.33])}
+        fields |= {"discount_type": "percentage", "discount": rng.choice([10, 2.5, 33.33])}
     if n % 7 == 6:
         fields["doc_type"] = "credit_note"
     return _priced(lines, currency, **fields)
@@ -89,17 +89,24 @@ def _generated(rng: random.Random, n: int) -> dict:
 
 @pytest.mark.parametrize("seed", [3, 11, 29])
 def test_every_generated_discounted_document_round_trips_through_our_own_import(seed):
+    """Prices including tax are an axis the generated documents reach (counted on the priced document), and the only
+    export refused is a group whose line taxes, rounded one by one, leave it a whole unit from its rate (BR-CO-17),
+    which EN 16931 cannot state: never a file our own import would refuse."""
     rng = random.Random(seed)
-    failures, exported = [], 0
+    failures, exported, inclusive = [], 0, 0
     for n in range(300):
         state = _generated(rng, n)
+        inclusive += any(tx.get("inclusive") for li in state["line_items"] for tx in li["taxes"])
         try:
             wrong = _round_trips(state)
-        except en.Unexportable:
+        except en.Unexportable as exc:
+            if exc.key != "err_group_tax_rounding":
+                failures.append((n, state["currency"], state.get("discount_type"), state.get("discount"), str(exc)))
             continue
         exported += 1
         if wrong:
             failures.append((n, state["currency"], state.get("discount_type"), state.get("discount"), wrong[0][:160]))
+    assert inclusive >= 40
     assert exported > 250
     assert failures == []
 

@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """Every VAT group of a received e-invoice (its category, rate, taxable amount and tax) survives
-receipt and booking, in UBL and CII alike; a file whose groups a document cannot carry is refused,
-naming the group, before anything is kept. The supplier's category stays a fact of the file: only
+receipt and booking, in UBL and CII alike, each document allowance and charge in the group the
+file states it in; a file stating a category the product cannot book is refused, naming it, before
+anything is kept. The supplier's category stays a fact of the file: only
 a company tax code decides how a tax books, and a code is picked only when exactly one charges the
 same tax under the category the file states."""
 from __future__ import annotations
@@ -54,7 +55,7 @@ def _invoice(lines: tuple, charges: tuple = (), allowances: tuple = (), number: 
 S21 = ("100.00", "S", 21)
 
 # name: (invoice, expected). Expected is "kept", or the refusal key and the VAT categories it may
-# name: a group the document cannot carry differs on both sides of what it was merged into.
+# name.
 CASES = {
     "exempt shipping": (_invoice((S21,), charges=(("10.00", "E", 0),)), "kept"),
     "zero-rated shipping": (_invoice((S21,), charges=(("10.00", "Z", 0),)), "kept"),
@@ -62,21 +63,20 @@ CASES = {
     "distinct categories at 0% on lines": (
         _invoice((S21, ("100.00", "E", 0), ("50.00", "Z", 0), ("40.00", "AE", 0))), "kept"),
     "distinct categories at 0% on the shipping": (
-        _invoice((S21,), charges=(("10.00", "E", 0), ("5.00", "Z", 0))), ("mismatch", {"E", "Z"})),
+        _invoice((S21,), charges=(("10.00", "E", 0), ("5.00", "Z", 0))), "kept"),
     "shipping taxed at two rates": (
-        _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "S", 10))), ("mismatch", {"S", "Z"})),
+        _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "S", 10))), "kept"),
     "allowances spread as each category's share": (
         _invoice((("100.00", "E", 0), ("100.00", "Z", 0)), allowances=(("10.00", "E", 0), ("10.00", "Z", 0))),
         "kept"),
     "allowance of one category only": (
-        _invoice((("100.00", "E", 0), ("100.00", "Z", 0)), allowances=(("20.00", "E", 0),)), ("mismatch", {"E", "Z"})),
+        _invoice((("100.00", "E", 0), ("100.00", "Z", 0)), allowances=(("20.00", "E", 0),)), "kept"),
     "shipping partly taxed, the rest zero-rated": (
         _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "Z", 0))), "kept"),
     "shipping partly taxed, the rest exempt": (
-        _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "E", 0))), ("mismatch", {"E", "Z"})),
+        _invoice((S21,), charges=(("10.00", "S", 21), ("5.00", "E", 0))), "kept"),
     "a small allowance of one category over many lines": (
-        _invoice(tuple(("10.00", c, 0) for c in "EZ" for _ in range(10)), allowances=(("0.05", "E", 0),)),
-        ("mismatch", {"E", "Z"})),
+        _invoice(tuple(("10.00", c, 0) for c in "EZ" for _ in range(10)), allowances=(("0.05", "E", 0),)), "kept"),
     "unknown category": (_invoice((("100.00", "XX", 0),)), ("category", {"XX"})),
     "category with no local equivalent": (_invoice((("100.00", "G", 0),)), ("category", {"G"})),
 }
@@ -174,8 +174,7 @@ async def test_every_vat_group_of_a_received_file_is_booked_as_stated_or_refused
     """Imported through the app with no company code to match, a file's every (category, rate)
     group is held at its taxable amount and tax by the received document as stored and by the bill
     booking it makes, each tax the supplier's category as its code and nothing a code decides; a
-    group the document cannot carry refuses the file naming the group's category, and nothing is
-    filed."""
+    category the product cannot book refuses the file naming it, and nothing is filed."""
     from test_l10n_exchange import _refused_with_keyed_reason
 
     auth = await zz_company(client, session, "zzES", "EUR")
@@ -208,14 +207,14 @@ async def test_a_booked_bill_keeps_each_category_of_the_file(client, session, fm
 
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])
 async def test_a_refused_file_keeps_nothing(client, session, fmt):
-    """A file whose shipping holds two categories at 0% is refused naming the category it cannot
-    keep, and no received document is filed for it."""
+    """A file stating a category the product cannot book is refused naming it, and no received
+    document is filed for it."""
     from test_l10n_exchange import _refused_with_keyed_reason
 
     auth = await zz_company(client, session, "zzES", "EUR")
-    invoice, expected = CASES["distinct categories at 0% on the shipping"]
+    invoice, expected = CASES["unknown category"]
     r = await _import(client, auth, _written(fmt, invoice))
-    assert _refused_with_keyed_reason(r) == "exchange.unreadable.mismatch"
+    assert _refused_with_keyed_reason(r) == "exchange.unreadable.category"
     _assert_refused(r.json()["detail"]["params"]["reason"], *expected)
     assert await _received(client, auth) == []
 
@@ -256,12 +255,12 @@ async def test_a_received_tax_takes_the_one_company_code_of_its_category(client,
 
 async def test_a_revision_of_a_received_file_keeps_its_categories_or_is_refused(client, session):
     """A later file with the same seller and number is a revision held to the same rule: one that
-    moves the shipping to another category is kept as stated; one whose groups the document cannot
-    carry is refused and leaves the revision kept before it as it was."""
+    moves the charge to another category is kept as stated; one stating a category the product
+    cannot book is refused and leaves the revision kept before it as it was."""
     auth = await zz_company(client, session, "zzES", "EUR")
     rid = await _imported(client, auth, _written("ubl", _invoice((S21,), charges=(("10.00", "E", 0),))))
 
-    unkept, expected = CASES["distinct categories at 0% on the shipping"]
+    unkept, expected = CASES["unknown category"]
     r = await _import(client, auth, _written("ubl", unkept))
     assert r.status_code == 422, r.text
     _assert_refused(r.json()["detail"]["params"]["reason"], *expected)
@@ -276,15 +275,19 @@ async def test_a_revision_of_a_received_file_keeps_its_categories_or_is_refused(
 
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])
 async def test_a_received_tax_on_a_share_never_takes_a_code_on_the_whole_amount(client, session, fmt):
-    """Shipping taxed on 60% at 7%, the rest zero-rated, keeps its share against a company whose
-    only 7% purchase code charges the whole amount: the shipping tax keeps no code (the user picks
-    one) and the bill holds the file's groups; the line at 7% takes the code."""
+    """A charge of 6.00 at 7% beside one of 4.00 zero-rated is two entries of the bill, each in the
+    group the file states it in: the 7% charge is taxed on its whole amount, so like the line at 7%
+    it takes the company's one 7% purchase code, and the zero-rated charge takes none (no code
+    charges 0%). No received tax is on a share of an amount, so none takes a code on the whole."""
     auth = await zz_company(client, session, "zzES", "EUR")
     saved = await codes(client, auth, [code("IVA 7", 7, "purchase")], "purchase")
     invoice = _invoice((("100.00", "S", 7),), charges=(("6.00", "S", 7), ("4.00", "Z", 0)))
     bill = await _book(client, auth, await _imported(client, auth, _written(fmt, invoice)))
-    assert [t.get("code_id") for li in bill["line_items"] for t in li["taxes"]] == [saved["IVA 7"]["id"]]
-    assert [(t.get("code_id"), t["code"]) for t in bill["shipping_taxes"]] == [(None, "S")]
+    assert [(D(str(li["line_total"])), [(t.get("code_id"), t.get("base_fraction")) for t in li["taxes"]])
+            for li in bill["line_items"]] == [(D("100.00"), [(saved["IVA 7"]["id"], None)]),
+                                              (D("6.00"), [(saved["IVA 7"]["id"], None)]),
+                                              (D("4.00"), [(None, None)])]
+    assert not bill.get("shipping_taxes")
     assert _booked_groups(bill) == _source_groups(invoice)
     assert D(str(bill["total"])) == invoice.payable
 
