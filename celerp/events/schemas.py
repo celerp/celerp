@@ -872,6 +872,7 @@ class DocPaymentDisputed(BaseModel):
     amount_minor: int
     currency: str
     occurred_at: str | None = None
+    limit_minor: int | None = None  # the amount, in Stripe's units, the step was checked against
     posted: list[str] = []  # the DISPUTE_STEPS postings this step made
 
 

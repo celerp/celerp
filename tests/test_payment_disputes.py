@@ -193,24 +193,40 @@ async def test_an_inquiry_closed_with_a_warning_posts_nothing(real_engine, real_
     assert len(await _notices(real_engine, a)) == 2
 
 
-async def test_a_dispute_delivered_before_its_payment_waits_for_it(real_engine, real_client, monkeypatch):
-    """A step of a dispute that arrives before the payment it disputes is not taken, so Cloud
-    delivers it again; once the payment is recorded, the step posts and is told once."""
+async def test_a_dispute_delivered_before_its_payment_is_kept_until_it_arrives(real_engine, real_client, monkeypatch):
+    """A step of a dispute that arrives before the payment it disputes is kept on the payment
+    and taken; once the payment is recorded, the step posts on the day Stripe reported it and
+    is told once."""
     boss, a, b = await _harbor(real_engine)
     invoice = await _invoice(real_client, real_engine, boss, a)
     cloud = _DisputeCloud(monkeypatch, real_engine)
     cloud.dispute(a, invoice, "funds_withdrawn", _at(3))
     await cloud.deliver()
-    assert not cloud.deliveries[0]["acked"]
+    assert cloud.deliveries[0]["acked"]
     assert await _dispute_entries(real_engine, invoice) == [] and await _notices(real_engine, a) == []
 
     cloud.pay(a, invoice, "pi_1", paid_at=PAID_AT, books=BOOKS)
-    await cloud.deliver()  # the step waits again, then the payment is recorded
     await cloud.deliver()
     assert all(d["acked"] for d in cloud.deliveries)
     assert await _dispute_entries(real_engine, invoice) == [("funds_withdrawn", "2026-09-04", WITHDRAWN)]
     assert len(await _notices(real_engine, a)) == 1
 
+
+
+async def test_a_dispute_on_an_invoice_that_is_gone_is_kept_and_told_as_waiting(real_engine, real_client,
+                                                                               monkeypatch):
+    """A step of a dispute naming an invoice no longer here is kept on its payment, as
+    reported, and taken: the company is told it waits for an invoice holding the payment,
+    and nothing is posted."""
+    a, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
+    cloud.dispute(a, "doc:gone", "funds_withdrawn", _at(3), reference="pi_gone", dispute_id="dp_gone")
+    await cloud.deliver()
+    assert all(d["acked"] for d in cloud.deliveries)
+    async with maker(real_engine)() as s:
+        kept = await s.scalar(text("SELECT disputes FROM receipt_allocations WHERE reference = 'pi_gone'"))
+    assert [st["state"] for st in kept["dp_gone"]["pending"]] == ["funds_withdrawn"]
+    assert await _dispute_entries(real_engine, "doc:gone") == []
+    assert await _notices(real_engine, a) == ["Card payment dispute dp_gone waiting for its invoice"]
 
 WITHDRAWN = {DISPUTED: Decimal("1070"), BANK: Decimal("-1070")}
 LOST = {LOSSES: Decimal("1070"), DISPUTED: Decimal("-1070")}

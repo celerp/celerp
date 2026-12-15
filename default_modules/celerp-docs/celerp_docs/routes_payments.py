@@ -440,13 +440,14 @@ def _dispute_postings(steps, outcome: str | None, posted) -> list[str]:
 
 async def record_stripe_dispute(session, company_id, row: Projection, payment: dict, *, dispute_id: str,
                                 state: str, outcome: str | None, amount_minor: int, currency: str,
-                                occurred_at: datetime.datetime | None) -> bool:
+                                limit_minor: int, occurred_at: datetime.datetime | None) -> bool:
     """Record one step of a card dispute on the online *payment* of the locked document
     *row*, and post what it adds to the money the dispute has moved (``_dispute_postings``):
     the amount taken is the amount given back or lost, so Disputed payments always clears. The
     payment and the invoice stay as they are. The company is told of each step, once.
     Only ``payments.receive_dispute`` calls it, after checking the dispute belongs to
-    *payment*; the caller commits. False when the step was already recorded."""
+    *payment* (no more than *limit_minor*, kept with the step); the caller commits. False
+    when the step was already recorded."""
     from celerp.events.engine import emit_event
     from celerp.notifications import service as notif_service
     from celerp.services import auto_je
@@ -459,7 +460,8 @@ async def record_stripe_dispute(session, company_id, row: Projection, payment: d
         event_type="doc.payment.disputed",
         data={"payment_index": payment["index"], "reference": payment["reference"], "dispute_id": dispute_id,
               "state": state, "outcome": outcome, "amount_minor": amount_minor, "currency": currency.lower(),
-              "occurred_at": occurred_at.isoformat() if occurred_at else None, "posted": postings},
+              "occurred_at": occurred_at.isoformat() if occurred_at else None, "limit_minor": limit_minor,
+              "posted": postings},
         actor_id=await _company_owner_id(session, company_id), location_id=None, source=STRIPE,
         idempotency_key=pay.dispute_step_key(dispute_id, state))
     if getattr(entry, "was_deduped", False):

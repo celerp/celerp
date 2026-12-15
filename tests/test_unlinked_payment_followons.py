@@ -46,12 +46,19 @@ def _release(cid):
 
 
 @pytest.mark.asyncio
-async def test_before_the_payment_arrives_only_a_refund_is_kept(client, session, payments_on):
+async def test_before_the_payment_arrives_a_refund_and_a_dispute_are_kept(client, session, payments_on):
+    from sqlalchemy import select
+
+    from celerp.models.payment_closure import ReceiptAllocation
     from celerp.services.payments import receive_dispute, receive_fees, receive_refund, receive_release
     tok = await _register(client)
     cid = _company_id(tok)
     assert await receive_release(_release(cid)) is True  # kept on the payment
-    assert await receive_dispute(_dispute(cid)) is False
+    assert await receive_dispute(_dispute(cid)) is True  # kept on the payment, as reported
+    kept = await session.scalar(select(ReceiptAllocation.disputes).where(ReceiptAllocation.reference == "pi_adopted")
+                                .execution_options(populate_existing=True))
+    assert [(s["state"], s["amount_minor"], s["occurred_at"]) for s in kept["dp_adopted"]["pending"]] == [
+        ("created", 5000, LATER)]
     assert await receive_fees(_fees(cid)) is False
     assert await receive_refund(_refund(cid, "re_early")) is True
     body = (await client.get("/payments/unmatched", headers=_h(tok))).json()

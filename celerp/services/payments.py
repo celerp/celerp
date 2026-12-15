@@ -13,6 +13,7 @@ refused before anything is written (``needs_modules``) and not acknowledged.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 from dataclasses import dataclass
@@ -978,8 +979,9 @@ async def _put_disputes(session, cid: uuid.UUID, reference: str, prefer: str | N
 
 async def _keep_dispute_step(session, reference: str, dispute_id: str, step: dict, *, lock: bool) -> None:
     """Keep the step *step* of the card dispute *dispute_id* on the provider payment
-    *reference* while no invoice of a company here holds the payment (it is unmatched, or
-    its company is gone): recorded, once per state, on the invoice that holds it next
+    *reference* while no invoice of a company here holds the payment (it is not here yet,
+    unmatched, or off its invoice, or its company is gone or was reset: keep_company_disputes):
+    recorded, once per state, in the order kept, on the invoice that holds it next
     (_place_receipt_disputes). Where the dispute stands reads as a payment entry's does."""
     row = await _receipt_lifecycle(session, reference, lock=lock)
     dispute = dict((row.disputes or {}).get(dispute_id) or {})
@@ -993,28 +995,41 @@ async def _keep_dispute_step(session, reference: str, dispute_id: str, step: dic
 
 
 async def keep_company_disputes(session, company_id) -> None:
-    """The company is being reset: every card dispute recorded on an online payment of its
-    invoices is kept on its payment (_keep_dispute_step), each step as it was reported, so
-    the invoice that holds the payment next, in any company, records them again: the books
-    that held their postings go with the company. Taken before its unmatched payments
-    (unrecord_company), each payment's row in reference order."""
+    """The company is being reset: every step of a card dispute it recorded on an online
+    payment is kept on its payment (_keep_dispute_step) as Stripe reported it and as it was
+    checked (the ledger's ``doc.payment.disputed`` entries, in the order they were made: state,
+    outcome, amount, currency, when it happened, and the amount it was checked against), so the
+    invoice that holds the payment next, in any company, records it again: the books that held
+    its postings go with the company. What the payment keeps of such a dispute as moved (its
+    recorded steps, _put_disputes) is replaced by those steps. A step recorded before the
+    checked amount was kept reads it from its payment entry when that held the whole payment,
+    else keeps none and is checked again where it is recorded. Taken before its unmatched
+    payments (unrecord_company), each payment's row in reference order."""
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
-    kept: list[tuple[str, str, dict]] = []
-    for doc_id in (await session.execute(select(LedgerEntry.entity_id).distinct().where(
-            LedgerEntry.company_id == company_id, LedgerEntry.event_type.in_(
-                ("doc.payment.disputed", "doc.payment.dispute_moved"))).order_by(LedgerEntry.entity_id))).scalars():
-        row = await session.get(Projection, (company_id, doc_id))
-        for p in ((row.state or {}) if row is not None else {}).get("payments") or []:
-            if p.get("method") != STRIPE or p.get("status") == DELETED:
-                continue
-            for dispute_id, d in sorted((p.get("disputes") or {}).items()):
-                kept.extend((p["reference"], dispute_id, {
-                    "state": state, "outcome": d.get("outcome") if state == "closed" else None,
-                    "amount_minor": d["amount_minor"], CURRENCY: d[CURRENCY], "occurred_at": None,
-                    "limit_minor": None}) for state in d.get("steps") or [])
-    for reference, dispute_id, step in sorted(kept, key=lambda k: k[0]):
-        await _keep_dispute_step(session, reference, dispute_id, step, lock=True)
+    entries = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.payment.disputed")
+        .order_by(LedgerEntry.id))).all()
+    kept: dict[str, list[tuple[str, dict]]] = {}
+    for doc_id, data in entries:
+        limit = data.get("limit_minor")
+        if "limit_minor" not in data:
+            row = await session.get(Projection, (company_id, doc_id))
+            payment = next((p for p in ((row.state or {}) if row is not None else {}).get("payments") or []
+                            if p.get("index") == data["payment_index"]), None)
+            if payment is not None and allocation_of(payment) == data["reference"]:
+                with contextlib.suppress(Refused):  # an amount Stripe never charged keeps none
+                    limit = to_stripe_amount(payment.get("amount") or 0, data[CURRENCY])
+        kept.setdefault(data["reference"], []).append((data["dispute_id"], {
+            "state": data["state"], "outcome": data.get("outcome"), "amount_minor": data["amount_minor"],
+            CURRENCY: data[CURRENCY], "occurred_at": data.get("occurred_at"), "limit_minor": limit}))
+    for reference, steps in sorted(kept.items()):
+        row = await _receipt_lifecycle(session, reference, lock=True)
+        moved = {d for d, _ in steps} & {d for d, v in (row.disputes or {}).items() if v.get("steps")}
+        if moved:
+            row.disputes = {d: v for d, v in row.disputes.items() if d not in moved} or None
+        for dispute_id, step in steps:
+            await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
 
 
 async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefer: str | None,
@@ -1033,16 +1048,29 @@ async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefe
     held = _first_holding(places, await lock_projections(session, cid, {d for d, _ in places}))
     if held is None:
         return
+    from celerp.models.ledger import LedgerEntry
     document, row, payment = held
+    waiting: dict[str, dict] = {}
     for dispute_id, dispute in sorted(kept.disputes.items()):
         if dispute.get("steps"):
             await _move_dispute(session, cid, row, payment, dispute_id,
                                 {k: v for k, v in dispute.items() if k != "pending"}, reference)
-        for step in dispute.get("pending") or []:
-            await session.refresh(row)
-            payment = _first_holding([(document, allocation_of(payment))], {document: row})[2]
-            await _record_dispute_step(session, cid, row, payment, document, reference, dispute_id, step)
-    kept.disputes = None
+        pending = list(dispute.get("pending") or [])
+        while pending:
+            step = pending[0]
+            # A step whose posting another company's books still hold (a copy restored from
+            # a backup) is recorded there: posting it again would count it twice.
+            if await session.scalar(select(LedgerEntry.id).where(
+                    LedgerEntry.idempotency_key == dispute_step_key(dispute_id, step["state"])).limit(1)) is None:
+                await session.refresh(row)
+                payment = _first_holding([(document, allocation_of(payment))], {document: row})[2]
+                if await _record_dispute_step(session, cid, row, payment, document, reference, dispute_id,
+                                              step) is not None:
+                    break  # this step and the ones after it stay kept, in order
+            pending.pop(0)
+        if pending:
+            waiting[dispute_id] = {**{k: v for k, v in dispute.items() if k != "steps"}, "pending": pending}
+    kept.disputes = waiting or None
 
 
 async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document: str, reference: str,
@@ -1309,6 +1337,12 @@ def dispute_amount(amount_minor: int, currency: str) -> str:
     return f"{figure_text(stripe_amount(amount_minor, currency))} {currency.upper()}"
 
 
+# Why _record_dispute_step did not record a step: kept until an invoice holds the payment,
+# or never recorded (the company is told).
+_NO_HOLDER = ("document", "payment")
+_NEVER_RECORDED = ("currency", "amount")
+
+
 @_on_invoices
 async def receive_dispute(payload: dict) -> bool:
     """Record a step of a customer's card dispute on the online payment it disputes
@@ -1318,14 +1352,15 @@ async def receive_dispute(payload: dict) -> bool:
     kept unmatched (_split_dispute_holder), checked against the whole amount the payment
     received; no invoice's balance changes. Once a step of the dispute is recorded, every
     later step goes to the company and invoice that recorded it (posting_home). True once
-    recorded; once kept on the payment (_keep_dispute_step) while no invoice here can hold it,
-    its company being gone or the payment kept among the unmatched payments (the company is
-    told of each step once), recorded on the invoice that holds the payment next
-    (_place_receipt_disputes); or when it can never be: its invoice is gone, does not hold
-    the payment, or names another currency or more than the payment (the company is told of
-    each step, and nothing is written). False for a delivery without its fields, a payment
-    not received yet, or a posting account the company has not chosen (raised in Posting
-    accounts), so Cloud delivers it again."""
+    recorded, or once kept on the payment (_keep_dispute_step) while no invoice here holds it
+    (its payment is not here yet, is kept among the unmatched payments, or Stripe took it off;
+    its invoice is gone or no longer holds it; or its company is gone), recorded, in the order
+    Stripe reported its steps, on the invoice that holds the payment next, in any company
+    (_place_receipt_disputes); the company is told of each kept step a person can place. Also
+    True when it can never be: it names another currency or more than the payment received
+    (the company is told of each step, and nothing is written). False for a delivery without
+    its fields, or a posting account the company has not chosen (raised in Posting accounts),
+    so Cloud delivers it again."""
     from celerp.models.projections import Projection
     from celerp.services.account_roles import PostingRoleError
     from celerp.services.posting_readiness import notify_unmapped
@@ -1370,19 +1405,14 @@ async def receive_dispute(payload: dict) -> bool:
             return True
         # The payment's row before its unmatched payments and documents: a step no invoice
         # holds is kept there.
-        await _receipt_lifecycle(session, reference, lock=True)
+        kept = await _receipt_lifecycle(session, reference, lock=True)
         if parts is not None:
-            held = await _split_dispute_holder(session, cid, target_doc, reference, parts)
-            if held is None:
-                # No invoice holds a share: kept when a part of it is kept unmatched (a share
-                # its invoice refused, or what Stripe left on the customer's balance),
-                # otherwise its shares are not here yet.
-                if not await _kept_unmatched(session, reference):
-                    return False
-                row, payment, parked = None, None, True
-            else:
-                target_doc, row, payment = held
-                parked = False
+            # No invoice holding a share: its shares are not here yet, a part of it is kept
+            # unmatched (a share its invoice refused, or what Stripe left on the balance), or
+            # Stripe moved them off.
+            target_doc, row, payment = (await _split_dispute_holder(session, cid, target_doc, reference, parts)
+                                        or (target_doc, None, None))
+            left = False
         else:
             row = (await session.execute(select(Projection).where(
                 Projection.company_id == cid, Projection.entity_id == target_doc,
@@ -1390,22 +1420,25 @@ async def receive_dispute(payload: dict) -> bool:
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
                        if records_receipt(p, reference)]
             payment = next((p for p in entries if p.get("status") == "active"), None)
-            # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
-            # a part of it is kept unmatched (whether or not the invoice it was delivered for is
-            # here); otherwise, with its invoice here or none named (adopted without one), it is
-            # not here yet.
-            parked = payment is None and await _kept_unmatched(session, reference)
-            if not entries and not parked and (row is not None or not target_doc):
-                return False  # its payment is not here yet
-        if parked:
-            # Kept on the payment, recorded once a person records it or Stripe gives it to an
-            # invoice (_place_receipt_disputes): no journal entry until then.
-            await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
-            await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, "unmatched")
-            await session.commit()
-            return True
+            # Its invoice is gone, or the payment is no longer on it; else, with no entry for
+            # it, its payment is not here yet.
+            left = payment is None and (row is None and bool(target_doc) or bool(entries))
         try:
-            await _record_dispute_step(session, cid, row, payment, target_doc, reference, dispute_id, step)
+            if ((kept.disputes or {}).get(dispute_id) or {}).get("pending"):
+                # An earlier step of it is kept: this one goes after it, in order.
+                await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
+                if payment is not None:
+                    await _place_receipt_disputes(session, cid, reference, target_doc, parts or [])
+            elif await _record_dispute_step(session, cid, row, payment, target_doc, reference, dispute_id,
+                                            step) in _NO_HOLDER:
+                # Kept on the payment until an invoice holds it, a person recording it or
+                # Stripe giving it to one (_place_receipt_disputes): no journal entry until
+                # then. The company is told while a person can place it.
+                await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
+                if await _kept_unmatched(session, reference):
+                    await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, "unmatched")
+                elif left:
+                    await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, "waiting")
         except PostingRoleError as exc:
             await session.rollback()
             await notify_unmapped(session, cid, [p["params"]["role"] for p in exc.detail["params"]["problems"]])
@@ -1416,38 +1449,49 @@ async def receive_dispute(payload: dict) -> bool:
 
 
 async def _record_dispute_step(session, cid: uuid.UUID, row, payment: dict | None, target_doc: str | None,
-                               reference: str, dispute_id: str, step: dict) -> None:
+                               reference: str, dispute_id: str, step: dict) -> str | None:
     """Record the step *step* of the card dispute *dispute_id* (as receive_dispute reads it:
-    state, outcome, amount_minor, currency, occurred_at, and limit_minor, the amount a split
-    payment received) on the online *payment* of the locked invoice *row*
-    (``record_stripe_dispute``), or, when it can never be (the invoice is gone, does not hold
-    the payment, or the step names another currency or more than the payment), tell the
-    company why, writing nothing. The caller commits."""
+    state, outcome, amount_minor, currency, occurred_at, and limit_minor, the amount it is
+    checked against: what the payment received, as Stripe reported it) on the online *payment*
+    of the locked invoice *row* (``record_stripe_dispute``, with the amount it was checked
+    against, so a reset keeps it: keep_company_disputes). None once recorded (or recorded
+    before); else why it is not: "document" or "payment" when the invoice is gone or does not
+    hold the payment (the caller keeps the step), "currency" or "amount" when the step names
+    another currency or more than the payment (the company is told, nothing is written). The
+    caller commits."""
     from celerp_docs.routes_payments import record_stripe_dispute
     currency, amount_minor = step[CURRENCY], step["amount_minor"]
-    limit = (stripe_amount(step["limit_minor"], currency) if step.get("limit_minor") is not None
-             else to_decimal(payment.get("amount") or 0) if payment is not None else None)
     state_of = (row.state or {}) if row is not None else {}
     problem = ("document" if row is None else "payment" if payment is None
                else "currency" if currency.upper() != str(payment.get(CURRENCY) or state_of.get(CURRENCY)
                                                           or "").upper()
-               else "amount" if stripe_amount(amount_minor, currency) > limit
                else None)
-    if problem is not None:
+    limit_minor = step.get("limit_minor")
+    if problem is None and limit_minor is None:
+        try:
+            limit_minor = to_stripe_amount(payment.get("amount") or 0, currency)
+        except Refused:
+            problem = "amount"
+    if problem is None and amount_minor > limit_minor:
+        problem = "amount"
+    if problem in _NEVER_RECORDED:
         await _tell_dispute(session, cid, row, target_doc, reference, dispute_id, step, problem)
-        return
+    if problem is not None:
+        return problem
     occurred_at = _instant(step.get("occurred_at"))
     await record_stripe_dispute(
         session, cid, row, payment, dispute_id=dispute_id, state=step["state"], outcome=step["outcome"],
-        amount_minor=amount_minor, currency=currency,
+        amount_minor=amount_minor, currency=currency, limit_minor=limit_minor,
         occurred_at=occurred_at.astimezone(timezone.utc) if occurred_at else None)
+    return None
 
 
 async def _tell_dispute(session, cid: uuid.UUID, row, target_doc: str | None, reference: str, dispute_id: str,
                         step: dict, problem: str) -> None:
     """Tell the company, once per step, that the step *step* of the card dispute *dispute_id*
     was not recorded: kept until the payment it disputes is on an invoice (*problem*
-    "unmatched"), or never recorded, for *problem* (document, payment, currency, amount)."""
+    "unmatched": a person records it from the unmatched payments; "waiting": its invoice is
+    gone or no longer holds it), or never recorded, for *problem* (currency, amount)."""
     from celerp.notifications import service as notification_service
     state_of = (row.state or {}) if row is not None else {}
     document = state_of.get("ref_id") or state_of.get("doc_number") or target_doc or reference
@@ -1459,6 +1503,8 @@ async def _tell_dispute(session, cid: uuid.UUID, row, target_doc: str | None, re
     keyed = {**params, "status": {"message": params["status"], "message_key": status}}
     if problem == "unmatched":
         notice, action_url = "notice.payment_dispute_unmatched", "/settings/payments"
+    elif problem == "waiting":
+        notice, action_url = "notice.payment_dispute_waiting", None
     else:
         notice, action_url = "notice.payment_dispute_not_recorded", f"/docs/{target_doc}" if row is not None else None
         reason = f"notice.payment_dispute_not_recorded.{problem}"
