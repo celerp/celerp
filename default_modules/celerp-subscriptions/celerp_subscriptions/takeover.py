@@ -30,7 +30,7 @@ from celerp.events.engine import (
 from celerp.models.projections import Projection
 from celerp.services.business_time import company_timezone, company_today
 from celerp.services.company_lock import locked_company
-from celerp.services.money import document_line_amount, to_stored_float, CURRENCY
+from celerp.services.money import document_line_amount, money_display, money_total, to_stored_float, CURRENCY
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_docs.doc_service import _stripe_day
 from celerp_subscriptions import billing
@@ -246,6 +246,8 @@ def _stripe_terms(state: dict, held: dict, tz, today: date) -> dict:
     if (differ := terms_differ(state, terms)) is not None:
         shown = {"trial_end": _stripe_day(held["trial_end"], tz, "trial_end").isoformat()} if differ == "trial" else {}
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER[differ], **shown))
+    if (refused := _renewal_refusal(held.get("renewal"), terms)) is not None:
+        raise refused
     start, end = _stripe_day(held["current_period_start"], tz, "period_start"), _stripe_day(held["current_period_end"], tz, "period_end")
     schedule = Schedule.from_state(state)
     if (celerp_start := schedule.start(billing.first_celerp_period(schedule, end))) != end:
@@ -256,6 +258,28 @@ def _stripe_terms(state: dict, held: dict, tz, today: date) -> dict:
     return {**terms["schedule"], CURRENCY: terms[CURRENCY], "lines": priced(terms["line_items"]),
             "period": {"start": start.isoformat(), "end": end.isoformat()},
             "ends": ends.isoformat() if ends else None, "last_period": last_period(schedule, sub, ends)}
+
+
+def _renewal_refusal(renewal, terms: dict) -> HTTPException | None:
+    """The 409 when what Stripe will invoice for the next period (*renewal*, its own preview of
+    the renewal, as the relay answers it) is not one period of Stripe's *terms* (stripe_terms) as
+    Celerp would bill it, so a charge the lines do not explain (another currency, tiers, usage, a
+    credit) refuses rather than bills other than Stripe does; None when it is. Refused too with
+    no complete preview, and with a proration in it (a change Stripe bills at the renewal)."""
+    from celerp_docs.doc_service import _stripe_money
+
+    if not isinstance(renewal, dict) or type(renewal.get("subtotal")) is not int or renewal.get("lines_in_part"):
+        return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_no_renewal"))
+    if renewal.get("proration"):
+        return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_renewal_proration"))
+    code = terms[CURRENCY]
+    period = money_total((document_line_amount(li, code) for li in terms["line_items"]), code)
+    if str(renewal.get(CURRENCY) or "").upper() != code or _stripe_money(renewal["subtotal"], code) != period:
+        return HTTPException(status_code=409, detail=t(
+            "subscriptions.err_takeover_renewal_differs", currency=code,
+            stripe_total=money_display(_stripe_money(renewal["subtotal"], code), code),
+            celerp_total=money_display(period, code)))
+    return None
 
 
 async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None,

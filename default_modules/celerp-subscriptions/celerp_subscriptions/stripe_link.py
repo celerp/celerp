@@ -23,6 +23,7 @@ from celerp.events.types import EventType
 from celerp_subscriptions.metrics import SALES
 
 UNMAPPABLE = "connectors.stripe_unmappable"
+PRICE_CURRENCY = "connectors.stripe_price_currency"
 
 # Stripe's (interval, interval_count) as an agreement's frequency; a day count is custom.
 _FREQUENCIES = {("month", 1): "monthly", ("month", 3): "quarterly", ("month", 12): "annually",
@@ -55,9 +56,11 @@ def _schedule_terms(sub: dict) -> dict:
 
 
 def _lines(sub: dict, currency: str) -> list[dict]:
-    """One line per item at what Stripe charges for it a period: a package price
-    (``transform_quantity``) charges its unit amount per package of ``divide_by``, rounded as
-    the price says, so the line counts packages. StripeListed for a package Stripe cannot hold."""
+    """One line per item at what Stripe charges for it a period in the subscription's
+    ``currency``: a package price (``transform_quantity``) charges its unit amount per package
+    of ``divide_by``, rounded as the price says, so the line counts packages. StripeListed for a
+    package Stripe cannot hold, and for a price in another currency: its unit amount is not what
+    Stripe bills in this one."""
     from celerp.services.money import to_stored_float
     from celerp_docs.doc_service import StripeListed, _stripe_money
 
@@ -66,6 +69,8 @@ def _lines(sub: dict, currency: str) -> list[dict]:
         price = item.get("price") or {}
         product = price.get("product")
         name = (product.get("name") if isinstance(product, dict) else None) or price.get("nickname") or price.get("id") or ""
+        if str(price.get(CURRENCY) or "").upper() != currency:
+            raise StripeListed(PRICE_CURRENCY)
         qty = item.get("quantity") if item.get("quantity") is not None else 1
         if (pack := price.get("transform_quantity")) is not None:
             size = pack.get("divide_by") if isinstance(pack, dict) else None

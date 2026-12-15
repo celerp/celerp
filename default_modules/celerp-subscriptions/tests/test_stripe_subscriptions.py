@@ -30,7 +30,8 @@ from agreement_kit import bill_early, freeze_instant, generate_due, revoke, sche
 
 from migration_support import maker, real_client, real_engine  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    agreement_of, doc_of, epoch, invoice, reason_text, reasons, stripe_company, stripe_relay, subscription, sync, turned_on,
+    agreement_of, doc_of, epoch, invoice, reason_text, reasons, renewal, stripe_company, stripe_relay, subscription, sync,
+    turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -1342,11 +1343,11 @@ async def test_takeover_refuses_a_schedule_stripe_changed(stripe_company, subscr
 
 # -- What a line charges is what Stripe invoiced ------------------------------------------
 # A subscription is billed in its own currency (Subscription.currency): a price whose default
-# currency is another charges its currency_options entry for it, and Stripe states no amount
-# there otherwise. Tiered prices (billing_scheme tiered, no unit_amount) charge by tier. The
-# oracle is Stripe's own charge (the amount of the subscription's latest recurring invoice, or
-# what the price states in the billed currency), written here from Stripe's rules, or a named
-# refusal; never an amount Stripe does not charge.
+# currency is another charges its currency_options entry for it, which no subscription Celerp
+# reads carries. Tiered prices (billing_scheme tiered, no unit_amount) charge by tier. The
+# oracle is Stripe's own charge for the next period (its preview of the renewal, which the relay
+# stand-in answers as each cell states it, never worked out from the price), or a named refusal;
+# never an amount Stripe does not charge.
 
 REFUSE = "refuse"
 _TIERS = {"billing_scheme": "tiered", "tiers_mode": "graduated", "unit_amount": None,
@@ -1358,15 +1359,15 @@ _SHAPES = {
     "package": ({"unit_amount": 5000, "transform_quantity": {"divide_by": 10, "round": "up"}}, 15, 10000,
                 {100.0}, {100.0}),
     "option": ({"currency": "eur", "currency_options": {"usd": {"unit_amount": 11000}}}, 1, 11000,
-               {110.0, REFUSE}, {110.0, REFUSE}),
+               {REFUSE}, {REFUSE}),
     "no_option": ({"currency": "eur"}, 1, 11000, {REFUSE}, {REFUSE}),
     "tiered": (_TIERS, 15, 14000, {REFUSE}, {REFUSE}),
     # A charge the price alone does not explain (metering, a credit, an axis Celerp does not model):
     # the import mirrors the price; taking over must not bill other than Stripe did.
-    "unmodelled": ({}, 1, 11000, {100.0, REFUSE}, {REFUSE}),
+    "unmodelled": ({}, 1, 11000, {100.0}, {REFUSE}),
 }
 # Shapes the import refuses reach the takeover by a change in Stripe after the same-currency import.
-_EDITED = {"no_option", "tiered"}
+_EDITED = {"option", "no_option", "tiered"}
 
 
 def _shaped(name: str) -> dict:
@@ -1398,6 +1399,7 @@ def _edit_to(co, name: str) -> None:
     item = co.relay.objects["sub_1"]["items"]["data"][0]
     item["price"].update(json.loads(json.dumps(_SHAPES[name][0])))
     item["quantity"] = _SHAPES[name][1]
+    co.relay.renewals["sub_1"] = renewal(_SHAPES[name][2])
     co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
 
 
@@ -1416,6 +1418,7 @@ async def test_line_amount_is_what_stripe_invoiced(stripe_company, subscriptions
                      finalized="2026-03-01T01:00:00")
     await turned_on(co)
     co.relay.add(sub, billed)
+    co.relay.renewals["sub_1"] = renewal(10000 if edited else charge)
     assert (await sync(co, "subscriptions")).ok and (await sync(co, "orders")).ok
     ag = await agreement_of(co, "sub_1")
     if path == "import":
@@ -1450,49 +1453,24 @@ async def test_line_amount_is_what_stripe_invoiced(stripe_company, subscriptions
         assert _owner_of(ag) == "celerp" and _total(ag) == answer, (shape, path, _total(ag))
 
 
-def _taxed(inv: dict, tax: int) -> dict:
-    inv["lines"]["data"][0]["taxes"] = [{"amount": tax, "tax_behavior": "exclusive"}]
-    inv["total"] = inv["amount_due"] = inv["lines"]["data"][0]["amount"] + tax
-    return inv
-
-
-# case: (Stripe's current period, the business day, the subscription's invoices, the takeover's answer)
-_RECURRING = {
-    "manual_only": (MARCH, "2026-03-15", lambda: [invoice("in_mar", subscription="sub_1", period=MARCH,
-                                                          billing_reason="manual")], REFUSE),
-    "create_only": (MARCH, "2026-03-15", lambda: [invoice("in_mar", subscription="sub_1", period=MARCH,
-                                                          billing_reason="subscription_create")], 100.0),
-    "newest_cycle_differs": (APRIL, "2026-04-15", lambda: [
-        invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"),
-        invoice("in_apr", number="EX-0002", subscription="sub_1", period=APRIL, amount=11000,
-                finalized="2026-04-01T01:00:00")], REFUSE),
-    "newest_cycle_matches": (APRIL, "2026-04-15", lambda: [
-        invoice("in_mar", subscription="sub_1", period=MARCH, amount=11000, finalized="2026-03-01T01:00:00"),
-        invoice("in_apr", number="EX-0002", subscription="sub_1", period=APRIL,
-                finalized="2026-04-01T01:00:00")], 100.0),
-    "proration_after_cycle": (MARCH, "2026-03-15", lambda: [
-        invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"),
-        invoice("in_upd", number="EX-0002", subscription="sub_1", period=MARCH, amount=2500,
-                finalized="2026-03-10T01:00:00", billing_reason="subscription_update")], 100.0),
-    "tax_on_top": (MARCH, "2026-03-15", lambda: [_taxed(invoice("in_mar", subscription="sub_1", period=MARCH), 700)],
-                   100.0),
-}
-
-
-@pytest.mark.parametrize("case", list(_RECURRING))
-async def test_takeover_checks_the_subscriptions_latest_recurring_invoice(stripe_company, subscriptions_running,
-                                                                         monkeypatch, case):
-    """The charge a takeover is checked against is the subscription's latest renewal invoice Celerp
-    imported (its first invoice when it has renewed none), before tax Stripe adds on top; a one-off
-    or proration invoice is not a period's charge, and no renewal or first invoice imported is a
-    refusal by name."""
+async def test_resync_of_an_agreement_whose_price_stripe_bills_in_another_currency(stripe_company, subscriptions_running,
+                                                                                  monkeypatch):
+    """An agreement imported while its price was in the subscription's currency, re-synced once
+    Stripe holds the price in another (an agreement imported at that price's amount before Celerp
+    read its currency is the same row): the sync lists it by name and leaves the agreement as it
+    is, and taking its billing over is refused by name with nothing written in Stripe."""
     co = stripe_company
-    period, day, invoices, expected = _RECURRING[case]
-    _on_day(monkeypatch, day)
+    _on_day(monkeypatch, "2026-03-15")
     await turned_on(co)
-    co.relay.add(subscription(period=period), *invoices())
-    assert (await sync(co, "subscriptions")).ok and (await sync(co, "orders")).ok
-    eid = (await agreement_of(co, "sub_1"))["entity_id"]
-    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
-    assert _answer(r) == expected, f"{case}: answered {_answer(r)} ({r.text[:300]})"
+    co.relay.add(subscription(), invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"))
+    assert (await sync(co, "subscriptions")).ok
+    before = await agreement_of(co, "sub_1")
+    co.relay.objects["sub_1"]["items"]["data"][0]["price"]["currency"] = "eur"
+    co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
+    result = await sync(co, "subscriptions")
+    assert reasons(result) == ["A price is not in the subscription's currency"], reasons(result)
+    ag = await agreement_of(co, "sub_1")
+    assert (ag["line_items"], ag["total"], _owner_of(ag)) == (before["line_items"], before["total"], "stripe")
+    r = await _owner(co, ag["entity_id"], dry_run=True, owner="celerp", mode="manual_due")
+    assert _answer(r) == REFUSE, r.text
     assert co.relay.writes() == []

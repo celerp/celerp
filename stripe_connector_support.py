@@ -55,12 +55,9 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
             finalized: str = "2026-03-01T10:00:00", created: str | None = None,
             due: str | None = None, paid_parts: list[tuple[str, int, str]] | None = None,
             subscription: str | None = None, period: tuple[str, str] | None = None,
-            lines: list[dict] | None = None, total: int | None = None,
-            billing_reason: str | None = None) -> dict:
+            lines: list[dict] | None = None, total: int | None = None) -> dict:
     """A finalized invoice of one line. ``paid_parts`` are (payment id, amount, paid at)
-    InvoicePayments; a paid invoice with none is paid by one payment ``pi_<id>``. Its
-    billing_reason is Stripe's: a subscription's renewal (subscription_cycle) unless given, else
-    manual."""
+    InvoicePayments; a paid invoice with none is paid by one payment ``pi_<id>``."""
     cust = cust or customer()
     if paid_parts is None:
         paid_parts = [(f"pi_{iid[3:]}", amount, finalized)] if status == "paid" else []
@@ -75,8 +72,6 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
     paid = sum(p[1] for p in paid_parts)
     return {
         "id": iid, "object": "invoice", "number": number, "status": status, "currency": currency,
-        "billing_reason": billing_reason or ("subscription_cycle" if subscription else "manual"),
-        "subtotal": sum(li["amount"] for li in (lines or [line])),
         "total": amount if total is None else total, "amount_due": amount, "amount_paid": paid,
         "amount_remaining": amount - paid, "created": epoch(created or finalized),
         "due_date": epoch(due) if due else None,
@@ -112,6 +107,26 @@ def subscription(sid: str = "sub_1", *, interval: str = "month", count: int = 1,
             "created": epoch(created), "start_date": epoch(created), "billing_cycle_anchor": epoch(start),
             "cancel_at_period_end": cancel_at_period_end, "cancel_at": epoch(cancel_at) if cancel_at else None,
             "items": {"object": "list", "data": items or [item], "has_more": False}}
+
+
+def renewal(subtotal: int, currency: str = "usd", *, proration: bool = False) -> dict:
+    """The relay's answer of Stripe's preview of a subscription's next invoice."""
+    return {"currency": currency, "subtotal": subtotal, "proration": proration, "lines_in_part": False}
+
+
+def _renewal_of(sub: dict) -> dict | None:
+    """Stripe's next invoice for ``sub`` when each item has a plain price in its currency: the
+    unit amount per unit, or per package of ``transform_quantity``, rounded as the price says.
+    None (no preview) for any other shape: a test of one states Stripe's charge (renewals)."""
+    subtotal = 0
+    for item in sub["items"]["data"]:
+        price, qty = item["price"], item.get("quantity") or 1
+        if price.get("currency") != sub["currency"] or type(price.get("unit_amount")) is not int:
+            return None
+        if pack := price.get("transform_quantity"):
+            qty = -(-qty // pack["divide_by"]) if pack["round"] == "up" else qty // pack["divide_by"]
+        subtotal += price["unit_amount"] * qty
+    return renewal(subtotal, sub["currency"])
 
 
 def payout(pid: str = "po_1", *, amount: int = 5000, currency: str = "usd", arrival: str = "2026-03-12T00:00:00",
@@ -165,6 +180,9 @@ class StripeRelay:
         self.cancel_changes: dict[str, list[tuple]] = {}
         self.cancel_answer: httpx.Response | None = None
         self.subscription_period_end: dict[str, int] = {}
+        # Stripe's preview of a subscription's next invoice (the relay's "renewal"), by id, where a
+        # test states it; else _renewal_of works it out as Stripe would for a plain price.
+        self.renewals: dict[str, dict | None] = {}
         self.company_id: str | None = None
         self.page_size: int | None = None  # list pages as Stripe does: this many, then has_more
         # An invoice's or credit note's every line, where the object embeds only the first.
@@ -368,6 +386,7 @@ class StripeRelay:
                                          "status": sub["status"], "cancel_at": sub.get("cancel_at"), **modifiers,
                                          "customer": {"id": cust.get("id"), "discount": cust.get("discount")},
                                          "currency": sub["currency"], "items": sub["items"]["data"],
+                                         "renewal": self.renewals[sub_id] if sub_id in self.renewals else _renewal_of(sub),
                                          "cancel_at_period_end": bool(body["cancel"])
                                          if not body.get("preview") else sub["cancel_at_period_end"],
                                          **attribution})
