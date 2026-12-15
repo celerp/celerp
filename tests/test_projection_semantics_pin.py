@@ -102,7 +102,7 @@ PINNED = {
     "celerp/events/types.py": "d9512166264b3426",
     "celerp/exchange/__init__.py": "25e30f476d313a66",
     "celerp/exchange/cii.py": "3ba91bcf6e869c70",
-    "celerp/exchange/en16931.py": "d25c130ead6a7614",
+    "celerp/exchange/en16931.py": "6b5a8078fbf1734b",
     "celerp/exchange/ubl.py": "b5de6787427392fa",
     "celerp/gateway/__init__.py": "8d4946b2f29e3f22",
     "celerp/gateway/bootstrap.py": "60516629035ad1ff",

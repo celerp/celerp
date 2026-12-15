@@ -222,11 +222,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
     from its rate (BR-CO-17), or any other rule our own import checks (check), as a file our
     own import refuses is never sent: the invoice is held to our import's own check of the
-    document it would book (routes_share.einvoice_document) before it is returned. Only Documents
-    issues a document, so it refuses (ModuleOff) while Documents has not started."""
-    from celerp.modules.boundary import require_on
-
-    require_on(None, "celerp-docs")
+    document it would book (routes_share.einvoice_document) before it is returned."""
     from celerp_docs.routes_share import einvoice_document
 
     try:
@@ -255,13 +251,9 @@ def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], curre
     discount over the VAT groups by what their lines add up to, and each group's part over its
     lines that add money, so the shares add up to the discount and a group whose lines carry it
     takes its part however the bases round. On a received document the payable rounding amount
-    (its one line with no tax) is in no VAT group and takes none. The spread is Documents' own
-    (doc_money), so it refuses (ModuleOff) while Documents has not started."""
-    from celerp.modules.boundary import require_on
-    from celerp.tax_regimes import tax_entries
-
-    require_on(None, "celerp-docs")
+    (its one line with no tax) is in no VAT group and takes none."""
     from celerp_docs.doc_money import discounted_line_amounts
+    from celerp.tax_regimes import tax_entries
 
     groups: dict[tuple[str, Decimal], list[int]] = {}
     for n, li in enumerate(items):

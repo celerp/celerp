@@ -962,6 +962,14 @@ _REVIEWED: dict[tuple[str, str], str] = {
     **{(_DOCS_UI, name): "builds document lines from selected items; called only from Inventory's "
        "own bulk actions (ui/routes/inventory.py), so it runs only while Inventory runs"
        for name in ("_line_items_from_inventory", "_reorder_po_line")},
+    ("celerp/exchange/en16931.py", "exported"):
+        "states an issued document as an e-invoice; its callers are Documents' own export route and "
+        "issue checks (celerp_docs.routes, celerp_docs.statutory, compliance.guard.pre_issue_refusal, "
+        "called only from Documents' issue route), so it runs only while Documents runs",
+    ("celerp/exchange/en16931.py", "_discount_shares"):
+        "spreads a document's header discount for from_document, whose callers are exported and "
+        "check_recomputed (called only from Documents' share route, celerp_docs.routes_share), "
+        "so it runs only while Documents runs",
     ("celerp/output/doc_print.py", "render_doc_print_html"):
         "its list-totals step runs only for a list; its callers are Documents' share route "
         "(celerp_docs.routes_share) and Documents' own print page, so it runs only while Documents runs",
