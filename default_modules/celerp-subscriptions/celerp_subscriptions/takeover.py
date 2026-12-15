@@ -426,8 +426,9 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
         HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
 
 
-def _changed_outside(held: dict, move: dict, *, read: bool) -> bool:
-    """Whether what Stripe holds (*held*) may be someone else's change, not the *move*'s. Stripe
+def _changed_outside(held: dict, move: dict, *, read: bool) -> str | None:
+    """The message key naming why what Stripe holds (*held*) may be someone else's change, not
+    the *move*'s, or None when it is not. Stripe
     holding a cancellation on a day of its own (custom_cancel) always is: a move writes only the
     end-of-period cancel or its absence, and a takeover is never confirmed over a custom date
     (_stripe_terms). When *held* was read afresh (not the answer to the move's own write) and the
@@ -440,12 +441,14 @@ def _changed_outside(held: dict, move: dict, *, read: bool) -> bool:
 
     items = held.get("items") if isinstance(held.get("items"), list) else []
     if custom_cancel({**held, "items": {"data": items}}):
-        return True
+        return "subscriptions.err_stripe_changed_outside"
     if not read or move["held_cancel"] == move["cancel"]:
-        return False
+        return None
     if held.get("made_by_key") is True:
-        return held.get("changed_by_other") is not False
-    return bool(held.get("cancel_at_period_end")) == move["cancel"]
+        unattributed = held.get("changed_by_other") is not False
+    else:
+        unattributed = bool(held.get("cancel_at_period_end")) == move["cancel"]
+    return "subscriptions.err_stripe_change_unattributed" if unattributed else None
 
 
 async def _write_made(session, company_id, entity_id: str, move: dict, actor_id, metadata: dict | None = None) -> dict:
@@ -581,10 +584,10 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
         if isinstance(held, SubscriptionEnded):
             reason = None if move["to"] == CELERP and await _ended_by(session, company_id, held, move) else HTTPException(
                 status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
-        elif _changed_outside(held, move, read=read):
+        elif outside_key := _changed_outside(held, move, read=read):
             # Stripe does not name the move's own write as what it holds: settling on it or undoing
             # (which overwrites it) would decide for whoever changed it.
-            outside = StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_changed_outside"))
+            outside = StripeRefused(status_code=409, detail=t(outside_key))
             await _record_refusal(session, company_id, entity_id, move, outside)
             raise failure or outside
         else:

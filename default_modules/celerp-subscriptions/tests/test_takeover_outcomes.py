@@ -952,4 +952,5 @@ async def test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_a
         assert _owner_of(ag) == "celerp"
         return
     assert co.relay.writes()[sent:] == [] and sub["cancel_at_period_end"] is True
-    assert _owner_of(ag) == "moving" and (ag.get("billing_owner") or {}).get("refused")
+    assert _owner_of(ag) == "moving" and (ag.get("billing_owner") or {}).get("refused", {}).get(
+        "key") == "subscriptions.err_stripe_change_unattributed"
