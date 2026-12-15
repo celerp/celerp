@@ -22,7 +22,7 @@ from company_backup_support import download, read, restore
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import doc, get, line, post
+from tax_money_support import ISSUE, doc, get, line, post
 from test_l10n_c_issuance import _authority, _run  # noqa: F401 (autouse fixture)
 from test_l10n_country_update import _apply_country
 from test_money_stock_and_contact_invariants import _auth_company, make_authed_token
@@ -709,7 +709,7 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
 
     prefix, _, digits = accepted.rpartition("-")
     r = await real_client.patch("/docs/sequences/invoice", headers=owner["headers"],
-                                json={"confirm": True, "next": int(digits) + 1})
+                                json={"confirm": True, "next": int(digits) + 1, "day": ISSUE})
     assert r.status_code == 200, r.text
     r = await post(real_client, owner, f"/docs/{draft}/finalize")
     assert r.status_code == 200 and r.json().get("issuing"), r.text
