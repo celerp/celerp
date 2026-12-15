@@ -1057,7 +1057,7 @@ async def keep_company_disputes(session, company_id) -> None:
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
     entries = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.event_type == _DISPUTED)
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == EventType.DOC_PAYMENT_DISPUTED)
         .order_by(LedgerEntry.id))).all()
     kept: dict[str, dict[str, list[dict]]] = {}
     derived: dict[tuple[str, str, str], int] = {}
@@ -1416,7 +1416,6 @@ async def tell_stripe_sync_parked(session, company_id) -> None:
 # The steps of a card dispute Celerp Connect delivers, in order, and the decisions a closed
 # one carries.
 DISPUTE_STATES = ("created", "funds_withdrawn", "funds_reinstated", "closed")
-_DISPUTED = "doc.payment.disputed"  # the ledger event recording one step of a card dispute
 DISPUTE_OUTCOMES = ("won", "lost", "warning_closed")
 
 
@@ -1488,7 +1487,7 @@ async def receive_dispute(payload: dict) -> bool:
             "limit_minor": payload["amount_received"] if parts is not None else None}
     async with _own_session() as session:
         home = await posting_home(session, reference, _company(origin),
-                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES], _DISPUTED)
+                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES], EventType.DOC_PAYMENT_DISPUTED)
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home or (_company(origin), doc_id)
@@ -1723,7 +1722,7 @@ async def _dispute_posting(session, receipt: str, dispute_id: str, states=DISPUT
     """The first surviving posting (_first_posting) of any of the steps *states* of the card
     dispute *dispute_id* of the provider payment *receipt*, in *companies* or anywhere."""
     return await _first_posting(session, [dispute_step_key(dispute_id, s) for s in states], companies,
-                                event_type=_DISPUTED, receipt=receipt)
+                                event_type=EventType.DOC_PAYMENT_DISPUTED, receipt=receipt)
 
 
 async def posting_home(session, receipt: str, origin: uuid.UUID | None, keys: list[str],
@@ -2154,8 +2153,9 @@ async def _keep_refund(session, refund: dict, company_id: str, entity_id: str, s
                                           allocation_seq=seq)
     await session.execute(kept.on_conflict_do_update(
         index_elements=[UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition],
-        set_={"former_company": kept.excluded.former_company, "document": kept.excluded.document,
-              "allocation_seq": kept.excluded.allocation_seq},
+        set_={UnmatchedRefund.former_company: kept.excluded.former_company,
+              UnmatchedRefund.document: kept.excluded.document,
+              UnmatchedRefund.allocation_seq: kept.excluded.allocation_seq},
         where=UnmatchedRefund.applied_document.is_(None) & REFUND_OPEN & kept.excluded.allocation_seq.is_not(None)
         & or_(UnmatchedRefund.allocation_seq.is_(None), UnmatchedRefund.allocation_seq < kept.excluded.allocation_seq)))
 
