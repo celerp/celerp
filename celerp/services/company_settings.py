@@ -98,6 +98,7 @@ OWNERS: dict[str, str] = {
     "upgrade_notice": SYSTEM,  # what the tax codes upgrade changed (localization/upgrade.py)
     "upgrade_notice_dismissed": "POST /settings/taxes/upgrade-notice/dismiss",
     "sequences": SYSTEM,  # document numbering, advanced as documents are numbered
+    "numbering_confirmed": SYSTEM,  # governed series confirmed after a write from a copy (company_backup)
     "self_contact_id": SYSTEM,
     "ai_memory": SYSTEM,
     "recognition_lapsed": SYSTEM,  # when the recognition authorizer was found to have lost it

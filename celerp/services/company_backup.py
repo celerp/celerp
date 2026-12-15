@@ -135,20 +135,29 @@ EXCLUDED_TABLES = {
     "session_registry": "sign-in sessions issued by this installation",
 }
 
+# The governed numbering series (document type, or <type>@<branch_id>) a person has confirmed
+# against the tax authority's record in a company whose data was written from a copy (a company
+# backup, a recovered installation), in its own setting, which no backup carries: every such
+# write starts it empty (series_from_copy), so the copy's counters give no number under a tax
+# authority until a person confirms the series (celerp_docs.sequences._confirmation).
+NUMBERING_CONFIRMED = "numbering_confirmed"
+
+
+def series_from_copy(settings: dict) -> dict:
+    """``settings`` of a company whose data was just written from a copy: its governed numbering
+    series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed)."""
+    return {**settings, NUMBERING_CONFIRMED: {}}
+
+
 # Settings that describe this installation or its people, not the business.
 DROPPED_SETTINGS = frozenset({
     "ai_memory", "reorder_alert_email", "column_prefs",
     "pay_tip_shown", "reorder_last_scan_at", "restored_backup", "lineage_id", "firm_locks",
-    "subscription_summary_ack",
+    "subscription_summary_ack", NUMBERING_CONFIRMED,
 }) | SET_BY_KEYS
 
 # The company a restored company descends from, carried in the manifest, never remapped.
 LINEAGE_SETTING = "lineage_id"
-# The governed numbering series (document type, or <type>@<branch_id>) a person has confirmed
-# in a restored company against the tax authority's record, kept in its restored_backup setting:
-# every restore starts it empty, so the backup's counters give no number under a tax authority
-# until a person confirms the series (celerp_docs.sequences._confirmation).
-NUMBERING_CONFIRMED = "numbering_confirmed"
 
 # What role permissions allow is installation policy. A backup carries the company's own
 # customizations, but a restore applies them only to a copy beside the company it came
@@ -2016,8 +2025,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     "restored_at": datetime.now(timezone.utc).isoformat(),
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
-                    NUMBERING_CONFIRMED: {},
                 }
+                settings = series_from_copy(settings)
                 # The carried team keeps what its roles may do in the current company.
                 if grants:
                     settings["role_grants"] = grants

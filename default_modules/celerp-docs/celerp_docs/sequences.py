@@ -75,9 +75,8 @@ def _store(company: Company, writes: dict[str, dict], confirmation: dict | None 
     it. The shared "list" counter keeps the List types it numbers, unless the write names them.
     ``confirmation`` (_confirmation) is saved into a restored company's confirmed series."""
     settings = dict(company.settings or {})
-    restored = settings.get("restored_backup") or {}
-    if confirmation and restored.get(CONFIRMED) is not None:
-        settings["restored_backup"] = {**restored, CONFIRMED: {**restored[CONFIRMED], **confirmation}}
+    if confirmation and settings.get(CONFIRMED) is not None:
+        settings[CONFIRMED] = {**settings[CONFIRMED], **confirmation}
     sequences = dict(settings.get("sequences") or {})
     for counter, seq in writes.items():
         if counter == "list":
@@ -564,10 +563,10 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
     return [_expand_pattern(series.pattern, series.prefix, on, n) for n in range(number, number + count)]
 
 
-# A company restored from a backup holds the backup's counters, while the tax authority may
-# since have accepted later numbers from the same taxpayer. Every restore lists nothing as
-# confirmed (company_backup.NUMBERING_CONFIRMED in the restore's own settings, which no backup
-# carries): {series key: {"on": day, "periods": [period keys]}}. A person confirms a series once,
+# A company restored from a backup (a company restore or System Recovery) holds the backup's
+# counters, while the tax authority may since have accepted later numbers from the same
+# taxpayer. Every such restore lists nothing as confirmed (company_backup.series_from_copy, in
+# a setting no backup carries): {series key: {"on": day, "periods": [period keys]}}. A person confirms a series once,
 # against the authority's record (update_sequence ``confirm``). The confirmation covers every
 # period the series holds a counter for at that moment and the period of the day it is made in,
 # and every period that starts after that day, in which no backup holds a number. Each period
@@ -577,7 +576,7 @@ def _confirmation(settings: dict, series: _Series, period: str) -> dict:
     """The confirmation of ``series`` (saved by _store), adding ``period`` and every period
     its state holds a counter for to an earlier confirmation of it, which keeps its day."""
     today = _numbering_day(settings, series.pattern, None)
-    entry = (((settings.get("restored_backup") or {}).get(CONFIRMED) or {}).get(series.key)
+    entry = ((settings.get(CONFIRMED) or {}).get(series.key)
              or {"on": today.day.isoformat(), "periods": []})
     periods = {*entry["periods"], *(series.state.get("period_counters") or {}), _period(series.pattern, today), period}
     return {series.key: {"on": entry["on"], "periods": sorted(periods)}}
@@ -585,14 +584,14 @@ def _confirmation(settings: dict, series: _Series, period: str) -> dict:
 
 def _confirmed_on(settings: dict, key: str) -> str | None:
     """The day series ``key`` of a restored company was confirmed, None while it is not."""
-    entry = ((settings.get("restored_backup") or {}).get(CONFIRMED) or {}).get(key)
+    entry = (settings.get(CONFIRMED) or {}).get(key)
     return entry["on"] if entry else None
 
 
 def _unconfirmed(settings: dict, key: str, on: date, period: str) -> bool:
     """Whether a restored company's series ``key`` may not give a governed number dated ``on``,
     in ``period``."""
-    confirmed = (settings.get("restored_backup") or {}).get(CONFIRMED)
+    confirmed = settings.get(CONFIRMED)
     if confirmed is None:
         return False
     entry = confirmed.get(key)
@@ -667,7 +666,7 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     """The series a restored company confirms on the governed Numbering row of ``doc_type``:
     the type's own (branch None) and each branch's own, with its pattern and the day it was
     confirmed (None while it is not). None for any other row."""
-    if (settings.get("restored_backup") or {}).get(CONFIRMED) is None or not governed(settings, doc_type):
+    if settings.get(CONFIRMED) is None or not governed(settings, doc_type):
         return None
     branches = ((settings.get("sequences") or {}).get(counter) or {}).get("branch_series") or {}
     return [{"branch": branch, "pattern": (series := _series(settings, counter, branch)).pattern,

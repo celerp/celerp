@@ -382,7 +382,7 @@ def _restored_company():
     return Company(id="c1", settings={
         "sequences": {"invoice": {**counters, "branch_series": {"b1": "{PREFIX}-B1-{YY}{MM}-{####}"}},
                       "invoice@b1": dict(counters)},
-        "restored_backup": {"numbering_confirmed": {}}})
+        "numbering_confirmed": {}})
 
 
 async def _claim(monkeypatch, company, day: dt.date, branch: str | None):
@@ -422,9 +422,9 @@ async def test_a_confirmation_covers_the_counters_the_series_carries_and_every_l
     if period in _REFUSED_AFTER:
         update_sequence(company, "invoice", confirm=True, next_num=4, day=day, branch=branch)
         assert (await _claim(monkeypatch, company, day, branch)).endswith("-0004")
-    # A company that was never restored confirms nothing.
+    # A company whose data was never written from a copy confirms nothing.
     plain = _restored_company()
-    plain.settings = {k: v for k, v in plain.settings.items() if k != "restored_backup"}
+    plain.settings = {k: v for k, v in plain.settings.items() if k != "numbering_confirmed"}
     assert await _claim(monkeypatch, plain, day, branch) != refused
 
 
@@ -654,10 +654,21 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
     recovered installation holds the backup's counters, so like a restored copy it gives no
     governed number until a person confirms the series against the authority's record; once
     confirmed it continues from the confirmed number with no gap and no reuse. A series no
-    authority governs numbers on as before."""
+    authority governs numbers on as before. A confirmation the backup itself holds (the company was
+    restored and confirmed before it was taken) vouched for that earlier state and is not carried.
+    The recovered company is the installation's own, not one brought from elsewhere: its chart and
+    its connectors' directions are read as before."""
     from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
 
+    from celerp.accounting_roles import chart_from_elsewhere
+    from celerp.models.company import Company
     from celerp.services import backup_export, backup_import
+    from celerp.services.company_backup import NUMBERING_CONFIRMED
+    from celerp.services.company_lock import locked_company
+
+    async def settings(company_id) -> dict:
+        async with maker(real_engine)() as s:
+            return dict((await s.get(Company, uuid.UUID(str(company_id)))).settings or {})
 
     _set_enabled(["celerp-inventory"])
     (tmp_path / "installation").mkdir()
@@ -665,6 +676,12 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
     auth = await _governed_company(real_engine, real_client)
     first = await _sending(real_client, auth)
     await _run()
+    async with maker(real_engine)() as s:
+        company = await locked_company(s, auth["company_id"])
+        company.settings = {**company.settings, NUMBERING_CONFIRMED: {}}
+        await s.commit()
+    r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"confirm": True})
+    assert r.status_code == 200, r.text
     with released_migration_history():
         source = await backup_export.export_full()
         try:
@@ -677,6 +694,9 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
     assert result.ok is True, result.error
     owner = await _as(real_engine, auth, auth["company_id"])
     assert (await get(real_client, owner, first))["legal_facts"]["number"] != accepted
+    recovered = await settings(auth["company_id"])
+    assert recovered[NUMBERING_CONFIRMED] == {} and not chart_from_elsewhere(recovered)
+    assert "restored_backup" not in recovered, "connectors take the directions of the company's own"
 
     calls = len(_authority.CALLS)
     draft, r = await _issue(real_client, owner)
@@ -685,7 +705,7 @@ async def test_system_recovery_holds_governed_numbering_until_confirmed(
     assert len(_authority.CALLS) == calls, "nothing is sent for a number the series has not confirmed"
     assert not (await get(real_client, owner, draft)).get("legal_facts")
     quote = await doc(real_client, owner, "quotation", [line(100.0)])
-    assert (await get(real_client, owner, quote)).get("doc_number"), "a series no authority governs numbers on"
+    assert (await get(real_client, owner, quote)).get("ref_id"), "a series no authority governs numbers on"
 
     prefix, _, digits = accepted.rpartition("-")
     r = await real_client.patch("/docs/sequences/invoice", headers=owner["headers"],

@@ -871,7 +871,8 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
 
     Clears the restored connectors, records the restore for Celerp Connect
     (``payments.record_recovery``), holds the statutory operations the backup left waiting
-    to be sent (``scheduler.hold_unsent``) and ends every session. Returns the enabled
+    to be sent (``scheduler.hold_unsent``) and every company's governed numbering until it is
+    confirmed (``company_backup.series_from_copy``), and ends every session. Returns the enabled
     modules and whether a restart was scheduled. The caller holds the recovery locks and the recovery marker.
     """
     import asyncio
@@ -882,6 +883,8 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.modules.registry import load_set
     from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
+    from celerp.services.company_backup import series_from_copy
+    from celerp.services.company_lock import lock_company, locked_company
 
     await _dispose_engine()
     await _run_restore_script(prepared.script, settings.database_url)
@@ -898,7 +901,13 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         # commits the recorded restore (the connector cleanup committed on its own).
         await session_tracker.end_all_sessions(session)
     async with get_session_ctx() as session:
-        # What the backup held waiting to be sent may have reached the authority since.
+        # What the backup held waiting to be sent may have reached the authority since, and so
+        # may later numbers of its governed series: each waits for a person to confirm it.
+        ids = (await session.scalars(sa.select(Company.id))).all()
+        await lock_company(session, *ids)
+        for company_id in ids:
+            company = await locked_company(session, company_id)
+            company.settings = series_from_copy(company.settings or {})
         await scheduler.hold_unsent(session)
         await session.commit()
     await asyncio.to_thread(_swap_roots, prepared)
