@@ -119,10 +119,12 @@ class Ownership:
     is asked of Stripe and not settled yet (``move``: its direction ``to``, the boundary day
     ``until``, the preview it was approved on and who approved it, its request key and when it
     started). Nothing
-    bills a period while it is moving."""
+    bills a period while it is moving. ``held_cancel``: while Celerp bills it, whether Stripe
+    ended the subscription at its period end before the takeover (a hand-back writes it back)."""
     owner: str | None
     until: date | None = None
     move: dict | None = None
+    held_cancel: bool = False
 
     @property
     def celerp_bills(self) -> bool:
@@ -135,7 +137,8 @@ def ownership(state: dict) -> Ownership:
         return Ownership(None)
     record = state.get("billing_owner") or {"owner": STRIPE}
     until = date.fromisoformat(str(record["until"])) if record.get("until") else None
-    return Ownership(record["owner"], until, record if record["owner"] == MOVING else None)
+    return Ownership(record["owner"], until, record if record["owner"] == MOVING else None,
+                     bool(record.get("held_cancel")))
 
 
 def decision_shown(move: dict) -> str:

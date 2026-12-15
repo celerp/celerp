@@ -394,7 +394,7 @@ def _target(state: dict, owner: str) -> bool:
     takeover does; a hand-back writes back what Stripe held before the takeover (its
     ``held_cancel``, kept with who bills: _settlement_fields), so a cancellation the customer made
     in Stripe survives the round trip."""
-    return owner == CELERP or bool((state.get("billing_owner") or {}).get("held_cancel"))
+    return owner == CELERP or billing.ownership(state).held_cancel
 
 
 def _approved(shown: dict) -> dict:
