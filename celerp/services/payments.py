@@ -1888,7 +1888,7 @@ async def receive_refund(payload: dict) -> bool:
     async with _own_session() as session:
         # Booked once, by whichever door booked it first, whatever invoice (or none) a later
         # delivery names (a retry whose answer was lost, a replay after a restore).
-        booked = await refund_applied_on(session, refund_id, cycle, reference, entity_id)
+        booked = await refund_applied_on(session, refund_id, cycle, reference, entity_id, transition)
         if booked is True:
             # The unmatched refunds hold the cycle: followed there, as a delivery naming no invoice.
             entity_id, key, unnamed = "", reference, True
@@ -1903,7 +1903,7 @@ async def receive_refund(payload: dict) -> bool:
             # Read before the locks, which follow from it: a person who applied the kept refund
             # meanwhile (apply_unmatched_refund locks it) sends the delivery round again.
             if booked is False and not unnamed and await refund_applied_on(
-                    session, refund_id, cycle, reference, entity_id) is not False:
+                    session, refund_id, cycle, reference, entity_id, transition) is not False:
                 raise _Moved(reference)
         home = await recorded_on(session, key)
         if home is None and key != reference and (home := await recorded_on(session, reference)) is not None:
@@ -2449,17 +2449,19 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
 
 
 async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
-                            document: str) -> tuple[uuid.UUID, str, str] | bool:
+                            document: str, transition: str) -> tuple[uuid.UUID, str, str] | bool:
     """Where the refund *refund_id* of the payment *reference* in *cycle* is booked, anywhere
-    in the installation, by either door, for a delivery naming *document* ("" for none).
+    in the installation, by either door, for a delivery of *transition* naming *document* ("" for none).
     Applied by Stripe's delivery: (company, document, allocation of the payment entry it gave
     back from), read from the refund event under the ledger name (stripe_refund_key) of the
     landing no Stripe move took back (_landed_refund_id); its
     failure is taken back there, whatever a later delivery names. True when the unmatched
     refunds hold the cycle, so every delivery of it is followed against them
-    (_follow_kept_refund): a person applied it, its cycle is closed, or Stripe's reversal of it
-    is kept under another document than the one named. False when nothing booked it: not yet
-    arrived, or kept and waiting."""
+    (_follow_kept_refund): a person applied it, its cycle is closed, Stripe's reversal of it
+    is kept under another document than the one named, or the delivery is that reversal and the
+    refund is kept, under whatever document (named none, refused, or taken back by a Stripe
+    move): the failure meets it there and closes the cycle. False when nothing booked it: not
+    yet arrived, or a refund kept and waiting that this delivery is not the failure of."""
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
@@ -2484,7 +2486,8 @@ async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
         UnmatchedRefund.reference == reference))).all()
     return any(k.closed_at is not None or k.applied_document is not None
-               or (k.transition == "reversed" and k.document != document) for k in kept)
+               or (k.transition == "reversed" and k.document != document)
+               or (k.transition == "applied" and transition == "reversed") for k in kept)
 
 
 async def _person_refund_pieces(session, company_id, kept: UnmatchedRefund, transition: str,
