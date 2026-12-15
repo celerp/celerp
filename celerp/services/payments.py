@@ -1154,7 +1154,8 @@ async def place_kept_disputes(receipt: str) -> None:
             pending = dispute.get("pending") or []
             posted = pending and await _dispute_posting(session, receipt, dispute_id, [pending[0]["state"]])
             if posted and posted.entity_type == "doc":
-                owners.setdefault(posted.company_id, (posted.entity_id, set()))[1].add(dispute_id)
+                disputes: set[str] = owners.setdefault(posted.company_id, (posted.entity_id, set()))[1]
+                disputes.add(dispute_id)
     for company, (document, disputes) in sorted(owners.items(), key=lambda o: str(o[0])):
         async with _own_session() as session:
             try:

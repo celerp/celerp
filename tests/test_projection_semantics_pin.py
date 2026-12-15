@@ -295,7 +295,7 @@ PINNED = {
     "celerp/services/outbound_url.py": "9bffdfaef211e372",
     "celerp/services/password_reset.py": "fa81ce9498f9aafe",
     "celerp/services/payment_terms.py": "bdb8f9ec739c33a3",
-    "celerp/services/payments.py": "6baf54bcdc50e38f",
+    "celerp/services/payments.py": "3326a142ff22f661",
     "celerp/services/peer_access.py": "bdd1c13e49481512",
     "celerp/services/peer_accounts.py": "5628b7946e8f9b80",
     "celerp/services/peer_attachment_sync.py": "e846c3217ed16895",
