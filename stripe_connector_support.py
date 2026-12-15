@@ -348,17 +348,16 @@ class StripeRelay:
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
             # Stripe applies a request key once; the relay reads the outcome afresh.
-            writes = [(bool(body["cancel"]), body["request_key"])]
-            for cancel, request_key in writes:
-                if (sub_id, cancel, request_key) not in self.cancel_keys:
-                    self.cancel_keys.add((sub_id, cancel, request_key))
-                    # Stripe holds an end-of-period cancel as cancel_at that end, and clears
-                    # any cancellation date when told not to cancel at the period's end.
-                    after = (cancel, end if cancel else None)
-                    if after != (sub["cancel_at_period_end"], sub.get("cancel_at")):
-                        # Stripe's customer.subscription.updated event, naming the request's key.
-                        self.cancel_changes.setdefault(sub_id, []).append((request_key, *after))
-                    sub["cancel_at_period_end"], sub["cancel_at"] = after
+            cancel, request_key = bool(body["cancel"]), body["request_key"]
+            if (sub_id, cancel, request_key) not in self.cancel_keys:
+                self.cancel_keys.add((sub_id, cancel, request_key))
+                # Stripe holds an end-of-period cancel as cancel_at that end, and clears
+                # any cancellation date when told not to cancel at the period's end.
+                after = (cancel, end if cancel else None)
+                if after != (sub["cancel_at_period_end"], sub.get("cancel_at")):
+                    # Stripe's customer.subscription.updated event, naming the request's key.
+                    self.cancel_changes.setdefault(sub_id, []).append((request_key, *after))
+                sub["cancel_at_period_end"], sub["cancel_at"] = after
             if sub["cancel_at_period_end"] != bool(body["cancel"]):
                 return httpx.Response(502, json={"detail": {
                     "code": "change_not_applied",
