@@ -243,24 +243,22 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     return invoice
 
 
-def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str, received: bool) -> list[Decimal]:
-    """Each line's share of the header discount, the one spread both what the export states for
-    each VAT group and what the import's check expects of the document it books: the line's
+def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str) -> list[Decimal]:
+    """Each line's share of the header discount, the spread the export states for each VAT group
+    (a received document holds its allowances as lines in the groups its file states, to_document): the line's
     amount less the base its taxes take (discounted_line_amounts, rounded as a tax rounds it, so a
     line that takes money off takes a share below 0), then what those roundings leave of the
     discount over the VAT groups by what their lines add up to, and each group's part over its
     lines that add money, so the shares add up to the discount and a group whose lines carry it
-    takes its part however the bases round. On a received document the payable rounding amount
-    (its one line with no tax) is in no VAT group and takes none."""
+    takes its part however the bases round; a line with no tax is in the zero-rated group."""
     from celerp_docs.doc_money import discounted_line_amounts
     from celerp.tax_regimes import tax_entries
 
     groups: dict[tuple[str, Decimal], list[int]] = {}
     for n, li in enumerate(items):
-        if taxes := tax_entries(li.get("taxes")):
-            groups.setdefault((_category(taxes[0], received), to_decimal(taxes[0].get("rate") or 0)), []).append(n)
-        elif not received:
-            groups.setdefault(("Z", ZERO), []).append(n)
+        taxes = tax_entries(li.get("taxes"))
+        key = (_category(taxes[0]), to_decimal(taxes[0].get("rate") or 0)) if taxes else ("Z", ZERO)
+        groups.setdefault(key, []).append(n)
     weights = [max(money_total(gross[n] for n in lines), ZERO) for lines in groups.values()]
     shares = [ZERO] * len(items)
     if discount <= 0 or not any(weights):
@@ -307,7 +305,7 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     self_assessed = [tx for tx in tax_entries(doc.get("doc_taxes")) if not charged(tx)]
     gross = [money(document_line_amount(li, currency) or 0) for li in items]
     discount = money(doc.get("discount_amount"))
-    shares = _discount_shares(discount, items, gross, currency, received)
+    shares = _discount_shares(discount, items, gross, currency)
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)

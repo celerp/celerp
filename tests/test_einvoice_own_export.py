@@ -113,16 +113,12 @@ def test_every_generated_discounted_document_round_trips_through_our_own_import(
 
 def test_a_file_our_import_would_refuse_is_never_exported(monkeypatch):
     """exported holds the file it builds to our import's own check: an export whose discount lands in another VAT
-    group than the import expects (the whole 0.01 on the exempt line here) is refused, not sent."""
-    spread = en._discount_shares
-
-    def other_group(discount, items, gross, currency, received):
-        if received:
-            return spread(discount, items, gross, currency, received)
-        return [Decimal(0)] * (len(items) - 1) + [discount]
-
-    monkeypatch.setattr(en, "_discount_shares", other_group)
-    lines, fields = CASES["0.01 off a 21% and an exempt line"]
+    group than the document's tax took it from (the whole 50.00 on the exempt line here, so the 21% group states
+    100.00 taxed 15.75) is a file our import refuses, so it is refused, not sent."""
+    monkeypatch.setattr(en, "_discount_shares", lambda discount, items, gross, currency:
+                        [Decimal(0)] * (len(items) - 1) + [discount])
+    lines = [_line(1, 100, "standard", 21.0), _line(1, 100, "exempt", 0.0)]
     with pytest.raises(en.Unexportable) as refused:
-        en.exported(_priced(lines, **fields), "doc:INV-1")
+        en.exported(_priced(lines, discount_type="flat", discount=50), "doc:INV-1")
     assert refused.value.key == "err_unexportable"
+    assert refused.value.params["reason"]["params"]["term"] == "BT-117"
