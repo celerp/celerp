@@ -1614,3 +1614,69 @@ async def test_a_released_build_refund_entry_is_found_under_the_key_variant_it_w
         await s.commit()
 
     assert await _refund_entries(co, "re_x") == keyed
+
+
+class _Paused(Exception):
+    pass
+
+
+async def test_release_reaches_a_holding_made_after_its_commit(stripe_company, monkeypatch):
+    """Stripe's release of a split payment is durably kept on the receipt, then its propagation
+    stops before the per-company transactions. Another company records the kept share: the share
+    is released in its own recording transaction, before any propagation resumes."""
+    from sqlalchemy import text
+    from migration_support import maker
+    from celerp.services import payments
+    from celerp.services.payments import receive_payment, receive_release
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000, shares=(("in_a", 60000), ("in_c", 30000)))
+    assert await receive_payment(delivery) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+
+    real_lock = payments._lock_receipt
+
+    async def paused(*a, **k):
+        raise _Paused()
+    monkeypatch.setattr(payments, "_lock_receipt", paused)
+    try:
+        await receive_release({**delivery, "released_at": "2026-03-07T10:00:00+00:00"})
+    except Exception:  # the propagation stopped after the durable receipt commit
+        pass
+    monkeypatch.setattr(payments, "_lock_receipt", real_lock)
+
+    async with maker(co.engine)() as s:
+        kept = await s.scalar(text("SELECT released_at FROM receipt_allocations WHERE reference = 'pi_split'"))
+    assert kept is not None, "precondition: the release is durably kept on the receipt"
+
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split:in_c", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    marks = {p.get("allocation"): p.get("stripe_released_at") for p in (await _other_doc(co, other))["payments"]}
+    assert marks.get("pi_split:in_c"), (
+        "a holding was created without consuming the receipt's committed release "
+        "(record_unmatched_payment decided from the unmatched row alone)")
+
+
+@pytest.mark.parametrize("order", ["older_first", "newer_first"])
+async def test_refund_routing_follows_the_newer_allocation(stripe_company, order):
+    """A refund of a split payment is kept against in_a, then Stripe's routing moves it to in_b (a
+    newer allocation) before in_b is imported. In either arrival order the refund is booked once,
+    on in_b, never on in_a."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await turned_on(co)
+    pay = {**_split(co), "allocation_seq": 1}
+    assert await receive_payment(pay) is True
+    old = {**_refund(co, "re_route", "in_a"), "allocation_seq": 1}
+    new = {**_refund(co, "re_route", "in_b"), "allocation_seq": 2}
+    for d in ((old, new) if order == "older_first" else (new, old)):
+        assert await receive_refund(d) is True
+    co.relay.add(invoice("in_a", number="EX-A", status="open", amount=60000))
+    co.relay.add(invoice("in_b", number="EX-B", status="open", amount=30000))
+    assert (await sync(co)).ok
+    assert await receive_payment({**_split(co), "allocation_seq": 2}) is True
+    a, b = _refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))
+    assert sum(b.values()) == 100.0 and sum(a.values()) == 0, (
+        f"the refund was booked against obsolete routing: in_a {a}, in_b {b}")

@@ -954,3 +954,31 @@ async def test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_a
     assert co.relay.writes()[sent:] == [] and sub["cancel_at_period_end"] is True
     assert _owner_of(ag) == "moving" and (ag.get("billing_owner") or {}).get("refused", {}).get(
         "key") == "subscriptions.err_stripe_change_unattributed"
+
+
+async def test_takeover_never_compensates_automatically(stripe_company, subscriptions_running, monkeypatch):
+    """A takeover's own write landed and attribution passed; settlement then needs a compensation
+    (the approved change cannot be made), and between that observation and the compensation the
+    customer edits the cancellation in Stripe. Nothing is written to Stripe from the earlier
+    observation: the move stays moving for a person to decide, and the customer's edit stands."""
+    from fastapi import HTTPException
+    from celerp_subscriptions import takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
+    sub = co.relay.objects["sub_1"]
+    edited = 1_900_000_000
+
+    async def differs_then_customer_edits(*a, **k):
+        sub.update(cancel_at_period_end=False, cancel_at=edited)  # the customer's own edit, after the read
+        return HTTPException(status_code=409, detail="approved change cannot be made")
+    monkeypatch.setattr(takeover, "_differs", differs_then_customer_edits)
+    sent = len(co.relay.writes())
+    try:
+        await takeover.settle_moving(uuid.UUID(co.cid))
+    except Exception:
+        pass
+    undos = [w for w in co.relay.writes()[sent:] if w.get("undo")]
+    assert not undos, "an automatic compensation was written to Stripe from an earlier observation"
+    assert sub.get("cancel_at") == edited, "the customer's edit in Stripe was overwritten"
