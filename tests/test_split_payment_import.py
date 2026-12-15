@@ -1816,3 +1816,34 @@ async def test_refund_routing_follows_the_newer_allocation(stripe_company, order
     a, b = _refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))
     assert sum(b.values()) == 100.0 and sum(a.values()) == 0, (
         f"the refund was booked against obsolete routing: in_a {a}, in_b {b}")
+
+
+@pytest.mark.parametrize("cell", ["future_routing_waits", "unversioned_never_overwrites", "applied_keeps_its_invoice"])
+async def test_refund_routing_converges_on_the_current_allocation(stripe_company, cell):
+    """A kept refund's routing follows the allocation it was read from: routing read from an
+    allocation the payment has not reached yet waits for it; a delivery naming no allocation never
+    replaces routing that names one; a refund a person applied stays where they applied it."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await turned_on(co)
+    assert await receive_payment({**_split(co), "allocation_seq": 1}) is True
+    if cell == "applied_keeps_its_invoice":
+        assert await receive_refund({**_refund(co, "re_route", None), "allocation_seq": 1}) is True
+    else:
+        assert await receive_refund({**_refund(co, "re_route", "in_b"), "allocation_seq": 2}) is True
+    if cell == "unversioned_never_overwrites":
+        assert await receive_refund(_refund(co, "re_route", "in_a")) is True
+    co.relay.add(invoice("in_a", number="EX-A", status="open", amount=60000))
+    co.relay.add(invoice("in_b", number="EX-B", status="open", amount=30000))
+    assert (await sync(co)).ok
+    assert await receive_payment({**_split(co), "allocation_seq": 1}) is True
+    if cell == "future_routing_waits":
+        b = _refunded(await doc_of(co, "in_b"))
+        assert sum(b.values()) == 0, f"routing read from an allocation not reached yet was booked: {b}"
+    if cell == "applied_keeps_its_invoice":
+        assert (await _apply(co, "re_route", "doc:stripe:invoice:in_a")).status_code == 200
+        assert await receive_refund({**_refund(co, "re_route", "in_b"), "allocation_seq": 2}) is True
+    assert await receive_payment({**_split(co), "allocation_seq": 2}) is True
+    a, b = _refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))
+    expected = (100.0, 0.0) if cell == "applied_keeps_its_invoice" else (0.0, 100.0)
+    assert (sum(a.values()), sum(b.values())) == expected, f"in_a {a}, in_b {b}"
