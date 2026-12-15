@@ -428,27 +428,25 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
 
 def _changed_outside(held: dict, move: dict, *, read: bool) -> str | None:
     """The message key naming why what Stripe holds (*held*) may be someone else's change, not
-    the *move*'s, or None when it is not. Stripe
-    holding a cancellation on a day of its own (custom_cancel) always is: a move writes only the
-    end-of-period cancel or its absence, and a takeover is never confirmed over a custom date
-    (_stripe_terms). When *held* was read afresh (not the answer to the move's own write) and the
-    move changes when Stripe ends the subscription, it is when Stripe's events name the move's
-    own keyed write (made_by_key) and another request changed when it ends after it
-    (changed_by_other, unknown counting as changed), or name no such write while Stripe holds
-    what the write would make: a state that matches the write proves nothing about who made it.
-    Stripe still holding what it held before the move is no one's change (an undo keeps it)."""
+    the *move*'s, or None when it is not. Stripe holding a cancellation on a day of its own
+    (custom_cancel) always is: a move writes only the end-of-period cancel or its absence, and a
+    takeover is never confirmed over a custom date (_stripe_terms). When *held* was read afresh
+    (not the answer to the move's own write) and the move changes when Stripe ends the
+    subscription, Stripe holding what the write would make is the move's only when Stripe's
+    events name the move's own keyed write (made_by_key) and no other request changed when it
+    ends after it (changed_by_other False; unknown counts as changed): a state that matches the
+    write proves nothing about who made it. Stripe holding what it held before the move is no
+    one's change to keep apart: settling back leaves it as it is."""
     from celerp_subscriptions.stripe_link import custom_cancel
 
     items = held.get("items") if isinstance(held.get("items"), list) else []
     if custom_cancel({**held, "items": {"data": items}}):
         return "subscriptions.err_stripe_changed_outside"
-    if not read or move["held_cancel"] == move["cancel"]:
+    if not read or move["held_cancel"] == move["cancel"] or bool(held.get("cancel_at_period_end")) != move["cancel"]:
         return None
-    if held.get("made_by_key") is True:
-        unattributed = held.get("changed_by_other") is not False
-    else:
-        unattributed = bool(held.get("cancel_at_period_end")) == move["cancel"]
-    return "subscriptions.err_stripe_change_unattributed" if unattributed else None
+    if held.get("made_by_key") is True and held.get("changed_by_other") is False:
+        return None
+    return "subscriptions.err_stripe_change_unattributed"
 
 
 async def _write_made(session, company_id, entity_id: str, move: dict, actor_id, metadata: dict | None = None) -> dict:
