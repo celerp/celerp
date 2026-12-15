@@ -347,10 +347,8 @@ class StripeRelay:
                                                         "message": "Stripe has no such object."}})
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
-            # Stripe applies a request key once; the relay reads the outcome afresh. An undo
-            # settles the write it takes back under that write's key first.
-            writes = [(not body["cancel"], body["request_key"])] if body["undo"] else []
-            writes.append((bool(body["cancel"]), body["request_key"] + (":undo" if body["undo"] else "")))
+            # Stripe applies a request key once; the relay reads the outcome afresh.
+            writes = [(bool(body["cancel"]), body["request_key"])]
             for cancel, request_key in writes:
                 if (sub_id, cancel, request_key) not in self.cancel_keys:
                     self.cancel_keys.add((sub_id, cancel, request_key))
@@ -378,9 +376,8 @@ class StripeRelay:
             made = next((i for i, (k, c, _) in enumerate(changes)
                          if k == body["request_key"] and c == bool(body["cancel"])), None)
             later = changes[made + 1:] if made is not None else []
-            own = {body["request_key"], body["request_key"] + ":undo"}
             attribution = {"made_by_key": made is not None, "changed_by_other": made is not None and (
-                any(k not in own for k, _, _ in later)
+                any(k != body["request_key"] for k, _, _ in later)
                 or (sub["cancel_at_period_end"], sub.get("cancel_at")) != changes[-1][1:])}
         return httpx.Response(200, json={"current_period_start": start, "current_period_end": end,
                                          "status": sub["status"], "cancel_at": sub.get("cancel_at"), **modifiers,

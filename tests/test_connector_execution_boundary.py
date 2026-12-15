@@ -150,7 +150,7 @@ async def test_every_connector_store_client_requires_an_execution():
         "stripe.py:set_cancel_at_period_end": (
             "the one Stripe write, who bills one agreement: a person's confirm, or the sync settling "
             "a change left moving, each in that agreement's turn; Stripe applies its request key "
-            "once, and a change Stripe does not hold is undone in Stripe (celerp_subscriptions.takeover)"),
+            "once, and settling a change never writes to Stripe again (celerp_subscriptions.takeover)"),
     }
     root = Path(__file__).resolve().parents[1] / "celerp" / "connectors"
     missing = []
