@@ -108,7 +108,8 @@ async def test_invoice_delivery_is_acked_only_once_recorded(monkeypatch, recorde
 
     recorded.assert_awaited_once_with(_DELIVERY)
     assert client._ws.sent == ([{"type": "event.ack", "id": client._ws.sent[0]["id"],
-                                 "payload": {"delivery_id": "delivery-1"}}] if acked else [])
+                                 "payload": {"delivery_id": "delivery-1", "delivery_revision": 0}}]
+                                if acked else [])
 
 
 @pytest.mark.asyncio
@@ -122,6 +123,19 @@ async def test_invoice_delivery_ack_names_the_revision_it_recorded(monkeypatch):
     await client._handle_invoice_refund({**_DELIVERY, "delivery_revision": 2})
 
     assert client._ws.sent[0]["payload"] == {"delivery_id": "delivery-1", "delivery_revision": 2}
+
+
+@pytest.mark.asyncio
+async def test_invoice_delivery_ack_names_revision_0_for_a_delivery_never_rewritten(monkeypatch):
+    """A delivery carrying no revision is the one first queued: its acknowledgement names
+    revision 0, so the relay never reads it as the acknowledgement of a later rewrite."""
+    client = GatewayClient("key", "instance", "ws://example.test")
+    monkeypatch.setattr("celerp.services.payments.receive_refund", AsyncMock(return_value=True))
+    client._ws = _WS()
+
+    await client._handle_invoice_refund(dict(_DELIVERY))
+
+    assert client._ws.sent[0]["payload"] == {"delivery_id": "delivery-1", "delivery_revision": 0}
 
 
 def test_install_owner_backfill_uses_existing_data_reconcile_path():

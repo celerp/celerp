@@ -907,11 +907,12 @@ class GatewayClient:
     async def _receive_delivery(self, kind: str, receive, payload: dict) -> None:
         """Hand a Celerp Connect delivery to *receive*; acknowledge it once *receive*
         reports it recorded, so an unrecorded delivery is delivered again. The
-        acknowledgement names the delivery's revision when it carries one, so a delivery
-        rewritten after this one was sent (a payment's newer allocation) is still sent."""
+        acknowledgement names the revision recorded, 0 for a delivery that carries none (as
+        first queued), so a delivery rewritten after this one was sent (a payment's newer
+        allocation) is still sent."""
         delivery_id = payload.get("delivery_id")
         entity_id = payload.get("entity_id")
-        ack = {k: payload[k] for k in ("delivery_id", "delivery_revision") if k in payload}
+        ack = {"delivery_id": delivery_id, "delivery_revision": payload.get("delivery_revision", 0)}
         try:
             if await receive(payload) and delivery_id and self._ws is not None:
                 await self._send(self._ws, {
