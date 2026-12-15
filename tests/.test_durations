@@ -39163,5 +39163,15 @@
     "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[0.01 off 9.99 and 33.33]": 0.01605528313666582,
     "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[0.01 off a 21% and an exempt line]": 0.016621913760900497,
     "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[10% off two groups]": 0.015820853877812624,
-    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[5.00 off three groups]": 0.01902636233717203
+    "tests/test_einvoice_own_export.py::test_an_exported_discounted_invoice_is_accepted_by_our_import[5.00 off three groups]": 0.01902636233717203,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance and a charge in one group-cii]": 0.03493850398808718,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance and a charge in one group-ubl]": 0.005891240201890469,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance in one of two groups-cii]": 0.005332229193300009,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance in one of two groups-ubl]": 0.004908378701657057,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance in the other group-cii]": 0.004931890405714512,
+    "tests/test_einvoice_allowance_as_stated.py::test_a_received_allowance_books_in_the_group_the_file_states[an allowance in the other group-ubl]": 0.004886220674961805,
+    "tests/test_einvoice_allowance_as_stated.py::test_an_issued_inclusive_invoice_with_a_flat_discount_is_exported_and_booked_at_the_issued_money[exempt]": 0.00834440067410469,
+    "tests/test_einvoice_allowance_as_stated.py::test_an_issued_inclusive_invoice_with_a_flat_discount_is_exported_and_booked_at_the_issued_money[reduced]": 0.008130611386150122,
+    "tests/test_einvoice_category_conservation.py::test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid[cii]": 1.5405356111004949,
+    "tests/test_einvoice_category_conservation.py::test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid[ubl]": 0.6108048032037914
 }
