@@ -553,6 +553,13 @@ def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
         for p in doc_state.get("payments", []))
 
 
+def _allocation_seq(payload: dict) -> int | None:
+    """The order of the allocation a delivery was read from (allocation_seq), None when it
+    names none (a relay before it) or an invalid one."""
+    seq = payload.get("allocation_seq")
+    return seq if _counted(seq) or (type(seq) is int and seq == 0) else None
+
+
 async def _admit_allocation(session, receipt: str, payload: dict) -> bool:
     """Whether the delivery *payload* of the provider payment *receipt* carries an
     allocation no older than the newest one applied, by the order the relay read them from
@@ -565,9 +572,9 @@ async def _admit_allocation(session, receipt: str, payload: dict) -> bool:
     A delivery with no order (a relay version before it) is True and records none. Either
     way it takes the payment's row (_receipt_lifecycle), so every allocating transaction
     locks it first."""
-    seq = payload.get("allocation_seq")
+    seq = _allocation_seq(payload)
     row = await _receipt_lifecycle(session, receipt, lock=True)
-    if not (_counted(seq) or (type(seq) is int and seq == 0)):
+    if seq is None:
         return True
     if row.seq is not None and row.seq > seq:
         return False
@@ -832,13 +839,21 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
                 posting=[(_share_key(reference, i), a, docs[i]) for i, a in todo], kept=kept,
                 rest=(_share_key(reference, "balance"), None), leaving=frozenset(leaving))
+            # A share already posted on its invoice is found, not written: what a newer allocation
+            # routes to it (the refunds kept for it) follows it all the same.
+            found = [i for i, _ in todo if _share_key(reference, i) not in allowed]
             todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
             for key, amount, document in written:
                 await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
-            off = await _take_off_leaving(session, cid, reference, leaving, {docs[i] for i, _ in todo})
+            off = await _take_off_leaving(session, cid, reference, leaving,
+                                          {docs[i] for i, _ in todo} | {docs[i] for i in found})
             if off is None:
                 return False
+            for invoice_id in found:
+                key = _share_key(reference, invoice_id)
+                if holds_allocation(off.docrows[docs[invoice_id]].state, key):
+                    await _follow_holding(session, cid, docs[invoice_id], key, released)
             for invoice_id, share in todo:
                 doc_id = docs[invoice_id]
                 try:
@@ -1891,10 +1906,16 @@ async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
     if key != receipt_of(key) and not document:
         return
     recorded = origin is not None
+    # Kept from another allocation than the payment's current one (the order both were read
+    # in), a refund waits: one read from a newer allocation for the payment to reach it, one
+    # from an older allocation for the relay to send it again as the current one routes it.
+    current = await session.scalar(select(ReceiptAllocation.seq).where(ReceiptAllocation.reference == receipt_of(key)))
     query = select(UnmatchedRefund).where(UnmatchedRefund.reference == receipt_of(key),
                                           UnmatchedRefund.former_company == former_company,
                                           UnmatchedRefund.document == document,
                                           UnmatchedRefund.applied_document.is_(None), REFUND_OPEN)
+    if current is not None:
+        query = query.where(UnmatchedRefund.allocation_seq.is_(None) | (UnmatchedRefund.allocation_seq == current))
     parked = (await session.scalars(query.order_by(
         UnmatchedRefund.occurred_at.asc().nulls_last(), UnmatchedRefund.refund_id, UnmatchedRefund.cycle,
         UnmatchedRefund.transition))).all()
@@ -2110,15 +2131,33 @@ async def receive_refund(payload: dict) -> bool:
                 await session.commit()
                 return True
         # Kept under the same locks, so a payment recorded meanwhile cannot miss it.
-        from sqlalchemy.dialects.postgresql import insert
-        await session.execute(insert(UnmatchedRefund).values(
-            **refund, former_company=company_id, document=entity_id).on_conflict_do_nothing())
+        await _keep_refund(session, refund, company_id, entity_id, _allocation_seq(payload))
         if home is None and held and unnamed and transition == "applied":
             await _notify_unmatched_refund(session, cid, refund)
         await session.commit()
     # A reversal the invoice refuses for now (a period lock) is kept and delivered again, as no
     # person can follow it; a kept refund a person can apply, so its delivery is acknowledged.
     return not (taken is None and transition == "reversed")
+
+
+async def _keep_refund(session, refund: dict, company_id: str, entity_id: str, seq: int | None) -> None:
+    """Keep the *refund* until it can be applied, delivered for *entity_id* of *company_id* as
+    read from the payment's allocation *seq* (the relay's allocation_seq; None from a relay
+    before it). The refund's identity and amounts are kept as first delivered; where it goes
+    follows the newest allocation: a delivery read from a newer one replaces the company and
+    document while the refund waits, an older or equal one, or one naming no allocation over
+    one that does, changes nothing, and a refund a person applied, or a closed cycle, stays
+    as it is."""
+    from sqlalchemy import or_
+    from sqlalchemy.dialects.postgresql import insert
+    kept = insert(UnmatchedRefund).values(**refund, former_company=company_id, document=entity_id,
+                                          allocation_seq=seq)
+    await session.execute(kept.on_conflict_do_update(
+        index_elements=[UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition],
+        set_={"former_company": kept.excluded.former_company, "document": kept.excluded.document,
+              "allocation_seq": kept.excluded.allocation_seq},
+        where=UnmatchedRefund.applied_document.is_(None) & REFUND_OPEN & kept.excluded.allocation_seq.is_not(None)
+        & or_(UnmatchedRefund.allocation_seq.is_(None), UnmatchedRefund.allocation_seq < kept.excluded.allocation_seq)))
 
 
 async def _lock_refund_destination(session, refund: dict, company_id) -> str | None:

@@ -138,6 +138,10 @@ class UnmatchedRefund(Base):
     currency: Mapped[str] = mapped_column(sa.String(8), nullable=False)
     former_company: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     document: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    # The order of the payment's allocation the delivery read its company and document from
+    # (the relay's allocation_seq), None from a relay before it: a delivery read from a newer
+    # allocation replaces them while the refund waits (``payments.receive_refund``).
+    allocation_seq: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     # When Stripe reported the change; None when not reported.
     occurred_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     context: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)

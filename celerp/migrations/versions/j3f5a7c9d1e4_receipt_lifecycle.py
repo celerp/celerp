@@ -38,6 +38,7 @@ def upgrade() -> None:
     op.alter_column("receipt_allocations", "seq", existing_type=sa.BigInteger, nullable=True)
     op.add_column("receipt_allocations", sa.Column("released_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("receipt_allocations", sa.Column("disputes", sa.JSON, nullable=True))
+    op.add_column("unmatched_refunds", sa.Column("allocation_seq", sa.BigInteger, nullable=True))
     kept: dict[str, dict] = {}
     for reference, disputes in bind.execute(sa.text(
             "SELECT reference, disputes FROM unmatched_payments WHERE disputes IS NOT NULL ORDER BY reference")):
@@ -69,6 +70,7 @@ def downgrade() -> None:
     if refusal:
         raise RuntimeError(refusal)
     op.add_column("unmatched_payments", sa.Column("disputes", sa.JSON, nullable=True))
+    op.drop_column("unmatched_refunds", "allocation_seq")
     op.drop_column("receipt_allocations", "disputes")
     op.drop_column("receipt_allocations", "released_at")
     op.alter_column("receipt_allocations", "seq", existing_type=sa.BigInteger, nullable=False)
