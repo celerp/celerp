@@ -354,7 +354,9 @@ async def test_a_hand_back_moving_on_celerps_billing_day_bills_nothing_until_it_
         stripe_company, subscriptions_running, monkeypatch):
     """A hand-back asked the day before Celerp's first billing day is cut off before it reaches
     Stripe: on the billing day the agreement bills nothing (no periods billed, no billing allowed)
-    while it is moving. The sync settles it back to Celerp, which then bills its first period."""
+    while it is moving. Stripe still holding the takeover is no proof the cut-off write cannot land,
+    so the sync leaves it moving for a person; once they say Celerp bills it, Celerp bills its first
+    period."""
     from celerp_subscriptions import billing
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
@@ -370,7 +372,9 @@ async def test_a_hand_back_moving_on_celerps_billing_day_bills_nothing_until_it_
     assert (await agreement_of(co, "sub_1")).get("periods") == moving.get("periods")
 
     assert (await sync(co, "subscriptions")).ok
-    settled = await agreement_of(co, "sub_1")
+    await _run_due(co, "2026-04-01")
+    assert (await agreement_of(co, "sub_1")).get("periods") == moving.get("periods")
+    settled = await _left_for_a_person(co, eid, "celerp")
     assert _owner_of(settled) == "celerp" and _until(settled) == "2026-04-01"
     await _run_due(co, "2026-04-01")
     assert (await agreement_of(co, "sub_1")).get("periods") != moving.get("periods")

@@ -1446,6 +1446,12 @@ async def test_line_amount_is_what_stripe_invoiced(stripe_company, subscriptions
     answer = shown["total"] if r.status_code == 200 else _answer(r)
     assert answer in at_takeover, f"{shape}/{path}: answered {answer}, Stripe charges {charge / 100}"
     ag = await agreement_of(co, "sub_1")
+    if answer == REFUSE and path == "recovery":
+        # Stripe holds the takeover whose terms it no longer matches: nothing is written back to
+        # Stripe; it stays moving until a person, having set Stripe back, says Stripe bills it.
+        assert co.relay.objects["sub_1"]["cancel_at_period_end"], (shape, path)
+        co.relay.objects["sub_1"]["cancel_at_period_end"] = False
+        ag = await _left_for_a_person(co, eid, "stripe")
     if answer == REFUSE:
         assert _owner_of(ag) == "stripe" and not co.relay.objects["sub_1"]["cancel_at_period_end"], (shape, path)
     else:
