@@ -376,7 +376,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/doc_email.py": "9b205c56006fb3e8",
     "default_modules/celerp-docs/celerp_docs/doc_money.py": "3594a173e26a0bd3",
     "default_modules/celerp-docs/celerp_docs/doc_projections.py": "333d514523b4043f",
-    "default_modules/celerp-docs/celerp_docs/doc_service.py": "077aa17e86dfdbfe",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py": "2e3826f733b97daf",
     "default_modules/celerp-docs/celerp_docs/historical_lots.py": "a552fb968fe58d32",
     "default_modules/celerp-docs/celerp_docs/import_service.py": "7880c9011d77fda1",
     "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py": "8657cf882c3b2d32",
@@ -411,8 +411,8 @@ PINNED = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/migration.py": "cdecd8565008b080",
     "default_modules/celerp-subscriptions/celerp_subscriptions/periods.py": "07fae25f5b7e972e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/search.py": "6f07c516f8d1c0ca",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "a3179e233c3f36d3",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "99d97b369fb126a1",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "89eddde254e299c7",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "c8f0c15ff037727e",
 }
 
 
