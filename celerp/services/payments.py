@@ -2867,13 +2867,16 @@ async def return_unmatched(session, company_id, entity_id: str, reference: str |
             UnmatchedPayment.recorded_document == entity_id).values(recorded_company=None, recorded_document=None))
 
 
-async def unrecord_company(session, company_id) -> None:
+async def unrecord_company(session, company_id) -> dict[str, datetime]:
     """The company is being reset: every payment a person recorded on one of its invoices,
     and every kept refund a person applied to one, follows the posting to the live
     invoice of another company whose books hold it (a copy restored from a backup,
     _relink_held), else goes back on the unmatched list, waiting, in the reset's
     transaction, which locked them first (``lock_recorded_unmatched``); the card disputes
-    on its invoices' online payments stay with each payment (keep_company_disputes)."""
+    on its invoices' online payments stay with each payment (keep_company_disputes).
+    Returns when Stripe released each payment a part of which followed to another
+    company, for ``release_relinked`` once the reset has committed: that company's
+    invoice is written only under its own lock, never beside the reset company's."""
     await keep_company_disputes(session, company_id)
     recorded = (await session.scalars(select(UnmatchedPayment).where(
         UnmatchedPayment.recorded_company == str(company_id)).order_by(UnmatchedPayment.reference)
@@ -2890,6 +2893,25 @@ async def unrecord_company(session, company_id) -> None:
                        await _recorded_holders(session, {p.reference for p in recorded}, others),
                        await _applied_holders(session, {k.refund_id for k in applied}, others),
                        gone=company_id)
+    relinked = {}
+    for payment in recorded:
+        if payment.recorded_company is not None and (released := await _receipt_released(
+                session, None, receipt_of(payment.reference), {payment.reference: payment})):
+            relinked[receipt_of(payment.reference)] = min(released, relinked.get(receipt_of(payment.reference), released))
+    return relinked
+
+
+async def release_relinked(relinked: dict[str, datetime]) -> None:
+    """Once a company reset has committed: each payment Stripe released (*relinked*, from
+    unrecord_company) is released on the part a person recorded that followed to another
+    company, as every release is (_release_split). A refusal there (Documents turned off)
+    is logged; the release stays kept on the payment for the next writer of that part."""
+    for receipt, released_at in sorted(relinked.items()):
+        try:
+            await _release_split(None, receipt, released_at)
+        except Exception:
+            log.warning("Releasing online payment %s where its recorded part was relinked failed", receipt,
+                        exc_info=True)
 
 
 async def relink_restored(session, company_id) -> None:

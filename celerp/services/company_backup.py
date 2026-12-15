@@ -1892,6 +1892,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
     new_id = uuid.uuid4()
     stored = False
     closure = task_id = None
+    relinked: dict = {}
     await reconcile_landings()
     async with AsyncSession(bind=celerp.db.engine, expire_on_commit=False) as session:
         try:
@@ -2050,8 +2051,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             team = await _add_team(session, new_id, team_to_add) if team_to_add else 0
             if replacing is not None:
                 # Last, once its team has the new company, so no one is signed out by it.
-                closure, task_id = await _reset_replaced(session, target, replacing.typed_name, user.id,
-                                                         target_role)
+                done = await _reset_replaced(session, target, replacing.typed_name, user.id, target_role)
+                closure, task_id, relinked = done.closure, done.task_id, done.relinked
             await session.commit()
             if replacing is not None:
                 replacing.committed = True
@@ -2067,6 +2068,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             raise
         try:
             await _settle_replaced(session, closure, task_id)
+            await payments.release_relinked(relinked)
             # Its own transaction, which takes the payment rows in every writer's order.
             await payments.relink_restored(session, new_id)
             # The restore has committed: rewriting the load set's mirror never undoes it.
@@ -2301,8 +2303,8 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
 
 async def _reset_replaced(session: AsyncSession, company: Company, typed_name: str, user_id, role: str):
     """Delete the replaced company in the restore's transaction, acting for it again as
-    the caller whose *role* _check_replacing judged; its payment closure and cleanup task,
-    for after the transaction ends."""
+    the caller whose *role* _check_replacing judged; its payment closure, cleanup task and
+    released payments relinked elsewhere (company_reset.Reset), for after the transaction ends."""
     from celerp.services import company_reset
     act_for(session, company.id, user_id, role, LIFECYCLE)
     try:
@@ -2311,7 +2313,7 @@ async def _reset_replaced(session: AsyncSession, company: Company, typed_name: s
         refused = BackupError(exc.status, exc.detail, "not_replaced")
         refused.closure = exc.closure
         raise refused from exc
-    return done.closure, done.task_id
+    return done
 
 
 async def _settle_replaced(session: AsyncSession, closure, task_id) -> None:
