@@ -332,11 +332,6 @@ async def test_governed_issue_freezes_legal_facts(client, session, zz_modules, d
     frozen = {k: v for k, v in issued["legal_facts"].items() if k != "authority"}
     assert frozen == {k: v for k, v in facts.items() if k != "issuing"}
 
-    assert (await patch_contact(client, auth, buyer, {"name": {"new": "Buyer Renamed"}})).status_code == 200
-    monkeypatch.setitem(manifest, "version", "0.1.1")
-    later = await get(client, auth, doc_id)
-    assert {k: v for k, v in later["legal_facts"].items() if k != "authority"} == frozen
-
     per = "2026-Q3"
     prepared = ok(await post(client, auth, f"/tax-returns/2550Q/{per}/prepare"))
     ok(await post(client, auth, f"/tax-returns/2550Q/{per}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))
@@ -344,6 +339,11 @@ async def test_governed_issue_freezes_legal_facts(client, session, zz_modules, d
     filed = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.filed"))).scalars().one()
     assert filed.data["rule_version"] == {"version": "2", "schema_version": "2"}
+
+    assert (await patch_contact(client, auth, buyer, {"name": {"new": "Buyer Renamed"}})).status_code == 200
+    monkeypatch.setitem(manifest, "version", "0.1.1")
+    later = await get(client, auth, doc_id)
+    assert {k: v for k, v in later["legal_facts"].items() if k != "authority"} == frozen
 
 
 # -- An issued document refuses changes -----------------------------------------------------------

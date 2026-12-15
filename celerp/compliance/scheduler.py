@@ -171,7 +171,8 @@ async def _attempt(operation_id: str, now: datetime) -> int:
             await _settle(operation_id, company_id, sent_seq, "outcome_unknown", None, now)
             return 0
         company = await session.get(Company, company_id)
-        if held(module, kind, rows[-1].state, company.settings):
+        if held(module, kind, rows[-1].state, company.settings) or (
+                step in ("send", "cancel") and await operations.submission_refusal(session, company_id, module, kind)):
             await session.rollback()
             return 0
         handle = await credentials.readable_handle(session, company_id, module)

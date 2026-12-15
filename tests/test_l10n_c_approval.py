@@ -23,7 +23,7 @@ from l10n_c_support import (  # noqa: F401 (fixtures)
 )
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import doc, finalized, line, ok
+from tax_money_support import doc, finalized, line, ok, post
 from test_update_service import FakeSteps, _staged, cfg_dir  # noqa: F401 (fixture)
 
 from celerp.services import update
@@ -614,9 +614,10 @@ def _rebuilt(package: bytes) -> bytes:
     return buf.getvalue()
 
 
-def _waits(client, session, monkeypatch, module_dir):
-    """Runs the caller's block once with zzPH 0.1.0 installed and admitted; ``taxpayer()`` in
-    it answers a new company whose approved baseline names that module."""
+def _waits(client, session, monkeypatch, module_dir, handlers=None):
+    """Runs the caller's block once with zzPH 0.1.0 installed and admitted (with ``handlers``
+    swapped as ``admit`` does); ``taxpayer()`` in it answers a new company whose approved
+    baseline names that module."""
     from celerp.modules import importer
 
     shutil.copytree(MODULES / ZZPH, module_dir / ZZPH, ignore=shutil.ignore_patterns("__pycache__"))
@@ -627,7 +628,7 @@ def _waits(client, session, monkeypatch, module_dir):
         await governed(client, auth, "zzPH")
         return auth
 
-    for _ in admit(monkeypatch, ZZPH, root=module_dir):
+    for _ in admit(monkeypatch, ZZPH, handlers=handlers, root=module_dir):
         yield taxpayer
 
 
@@ -746,6 +747,107 @@ async def test_issue_refuses_a_package_other_than_the_approved_content(client, s
         else:
             assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_approved_package", r.text
             assert ready is False
+
+
+def _swapped(monkeypatch, module_dir, swap: str) -> None:
+    """Replace the running zzPH package as ``swap`` names: ``identical`` (the same files
+    imported again), ``other_content`` (another package of the same version), ``changed_in_place``
+    (a file edited where it runs) or ``later_uncleared`` (version 0.2.0 running with no
+    clearance for the taxpayer)."""
+    from celerp.modules import loader
+    from celerp.modules.importer import install_from_zip, remove_module_dir
+
+    root = module_dir / ZZPH
+    if swap == "changed_in_place":
+        with open(root / "__init__.py", "a") as f:
+            f.write("\n# changed in place\n")
+    elif swap == "later_uncleared":
+        init = root / "__init__.py"
+        init.write_text(init.read_text().replace('"version": "0.1.0"', '"version": "0.2.0"', 1))
+        monkeypatch.setattr(loader, "_loaded", [{**m, "version": "0.2.0"} if m.get("name") == ZZPH else m
+                                                for m in loader._loaded])
+    else:
+        package = _zipped(root)
+        remove_module_dir(ZZPH)
+        install_from_zip(_rebuilt(package) if swap == "other_content" else package)
+
+
+@pytest.mark.parametrize("swap", ["other_content", "changed_in_place", "later_uncleared", "identical"])
+@pytest.mark.parametrize("door", ["file", "amend", "void", "cancel", "delivery"])
+async def test_authority_doors_refuse_a_package_issue_refuses(client, session, monkeypatch, module_dir, data_dir,
+                                                              door, swap):
+    """Filing or amending a return, and voiding, cancelling or delivering (through the
+    e-invoice network) an issued document, open an operation for the authority under the running package as issue does: after the approved
+    package is replaced (other contents, files changed in place, a later version not cleared)
+    each is refused with the key and way out issue is refused with, before any operation is
+    opened, and a return's readiness reads the same refusal; the identical package goes
+    through."""
+    from celerp.compliance import operations, records
+    from test_l10n_c_issuance import _run
+    from test_l10n_tax_returns import _path, period
+
+    handlers = {("authority_transport", "invoice"): "test_l10n_c_issuance:NoCancel",
+                ("authority_transport", "void"): "test_l10n_c_issuance:NoCancel"} if door == "void" else None
+    for taxpayer in _waits(client, session, monkeypatch, module_dir, handlers):
+        a = await taxpayer()
+        per = period("zzPH")
+        if door in ("void", "cancel", "delivery"):
+            subject = await doc(client, a, "invoice", [line(100.0)])
+            ok(await post(client, a, f"/docs/{subject}/finalize"))
+            await _run()
+            document = subject
+        else:
+            document = f"tax_return:2550Q:{per}"
+            if door == "amend":
+                prepared = ok(await post(client, a, _path("2550Q", per, "prepare")))
+                ok(await post(client, a, _path("2550Q", per, "file"), {"idempotency_key": "f-" + door,
+                                                                        "digest": prepared["digest"]}))
+        _swapped(monkeypatch, module_dir, swap)
+        await records.refresh_pins(session)
+
+        draft = await doc(client, a, "invoice", [line(100.0)])
+        issue = await post(client, a, f"/docs/{draft}/finalize")
+        session.expire_all()
+        opened = await operations.for_document(session, a["company_id"], document)
+        if door in ("void", "cancel"):
+            r = await post(client, a, f"/docs/{document}/void", {"reason": "Wrong buyer", "idempotency_key": "v-1"})
+        elif door == "delivery":
+            r = await post(client, a, f"/docs/{document}/send", {"sent_via": "einvoice", "idempotency_key": "s-1"})
+        else:
+            prepared = ok(await post(client, a, _path("2550Q", per, "prepare")))
+            r = await post(client, a, _path("2550Q", per, door), {"idempotency_key": "d-" + door, "reason": "Box",
+                                                                  "digest": prepared["digest"]})
+            assert prepared["amendable" if door == "amend" else "fileable"] is (r.status_code == 200), r.text
+        if swap == "identical":
+            assert issue.status_code == 200 and r.status_code == 200, (issue.text, r.text)
+            continue
+        assert issue.status_code == 409, issue.text
+        assert r.status_code == 409, r.text
+        refused, expected = r.json()["detail"], issue.json()["detail"]
+        assert refused["message_key"] == expected["message_key"] and refused.get("fix") == expected.get("fix"), refused
+        session.expire_all()
+        assert await operations.for_document(session, a["company_id"], document) == opened
+
+
+async def test_an_opened_issue_waits_unsent_until_its_package_is_approved_again(client, session, monkeypatch,
+                                                                                module_dir, data_dir):
+    """An issue opened under the approved package is not sent while the running package is
+    another one (its files changed in place): it waits, unsent and not abandoned, and is sent
+    once a new approval and authorization of the running package are recorded."""
+    from celerp.compliance import records
+    from test_l10n_c_issuance import _op_state, _run
+
+    for taxpayer in _waits(client, session, monkeypatch, module_dir):
+        a = await taxpayer()
+        draft = await doc(client, a, "invoice", [line(100.0)])
+        operation = ok(await post(client, a, f"/docs/{draft}/finalize"))["issuing"]
+        _swapped(monkeypatch, module_dir, "changed_in_place")
+        await records.refresh_pins(session)
+        assert await _run() == 0 and await _op_state(session, operation) == "pending"
+
+        ok(await record(client, a, "approval", reference="AUTH-REF-2"))
+        ok(await record(client, a, "authorization", reference="AUTH-REF-2", module_version="0.1.0"))
+        assert await _run() == 1 and await _op_state(session, operation) == "accepted"
 
 
 async def test_a_failed_activation_keeps_the_running_module_and_is_tried_again(client, session, monkeypatch,

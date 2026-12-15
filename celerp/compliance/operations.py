@@ -20,7 +20,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
-from celerp.compliance import credentials, entries
+from celerp.compliance import credentials, entries, records
 from celerp.compliance.contracts import StatutoryOperationState
 from celerp.models.compliance import StatutoryOperationRow as Row
 
@@ -70,10 +70,18 @@ def awaits_transport(module: str, kind: str) -> bool:
 
 async def submission_refusal(session: AsyncSession, company_id, module: str, kind: str | None = None) -> dict | None:
     """The refusal holding what ``module`` would send to the authority (an operation of
-    ``kind``; with None, anything it has a transport for): its transport is not running
-    (``transport_refusal``), or the company has no credential of the module the scheduler can
+    ``kind``; with None, anything it has a transport for): for a company whose approval names
+    the module, its running package is not the one approved, cleared and authorized
+    (``guard.version_refusal``, as for issue); its transport is not running
+    (``transport_refusal``); or the company has no credential of the module the scheduler can
     read, so nothing it opened could ever be sent. The one check opening an operation refuses
-    on and every readiness reads; None otherwise."""
+    on, the scheduler holds a send on and every readiness reads; None otherwise."""
+    from celerp.compliance.guard import version_refusal  # guard reads this module
+
+    approval = await records.approved(session, company_id)
+    if approval is not None and approval["module"] == module and (
+            refused := await version_refusal(session, company_id, module, entries.module_version(module))):
+        return refused
     if refused := transport_refusal(module, kind):
         return refused
     sends = awaits_transport(module, kind) if kind else bool(entries.keys_of(module, "authority_transport"))
