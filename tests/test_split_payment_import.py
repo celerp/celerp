@@ -1659,6 +1659,112 @@ async def test_release_reaches_a_holding_made_after_its_commit(stripe_company, m
         "(record_unmatched_payment decided from the unmatched row alone)")
 
 
+async def _release_kept_on_the_receipt(co, released_at: str) -> None:
+    """Stripe's release durably kept on the receipt pi_split and nowhere else: the state a
+    release leaves when its propagation stops after its receipt commit."""
+    from datetime import datetime
+    from sqlalchemy import text
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        await s.execute(text(
+            "INSERT INTO receipt_allocations (reference, released_at) VALUES ('pi_split', :at) "
+            "ON CONFLICT (reference) DO UPDATE SET released_at = :at"), {"at": datetime.fromisoformat(released_at)})
+        await s.commit()
+
+
+def _released_on(doc: dict) -> dict:
+    from datetime import datetime
+    return {p.get("allocation"): p.get("stripe_released_at") and datetime.fromisoformat(p["stripe_released_at"])
+            for p in doc["payments"]}
+
+
+async def test_a_release_without_shares_reaches_every_share_of_a_split_payment(stripe_company):
+    """A release delivered in the whole-payment form (no shares, as an older relay sends it) of a
+    payment Stripe split: every share is released wherever it is held, not only a holding under
+    the payment's own reference."""
+    from celerp.services.payments import receive_payment, receive_release
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000)
+    assert await receive_payment(delivery) is True
+    legacy = {k: v for k, v in delivery.items() if k != "shares"}
+
+    assert await receive_release({**legacy, "released_at": "2026-03-07T10:00:00+00:00"}) is True
+
+    marks = {**_released_on(await doc_of(co, "in_a")), **_released_on(await doc_of(co, "in_b"))}
+    assert set(marks) == {"pi_split:in_a", "pi_split:in_b"} and all(marks.values()), marks
+
+
+async def test_a_delivery_to_a_recorded_payment_consumes_the_release_kept_on_its_receipt(stripe_company, monkeypatch):
+    """A whole payment a person of another company recorded; Stripe's release is kept on the
+    receipt but its propagation never reached the holding. The payment delivered again finds
+    it recorded and releases it there, from the receipt, in the same transaction."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    whole = {k: v for k, v in _split(co, 60000).items() if k != "shares"}
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    assert await receive_payment(whole) is True
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    await _release_kept_on_the_receipt(co, "2026-03-07T10:00:00+00:00")
+
+    assert await receive_payment(whole) is True
+
+    marks = {p.get("reference"): p.get("stripe_released_at") for p in (await _other_doc(co, other))["payments"]}
+    assert marks.get("pi_split"), "the recorded payment was delivered without its receipt's release"
+
+
+async def test_a_later_dated_release_never_moves_the_kept_release_forward(stripe_company):
+    """The first release (7 March) is kept on the receipt and stops before reaching any invoice;
+    a repeat dated 9 March releases every share at 7 March, the earliest Stripe reported."""
+    from datetime import datetime
+    from celerp.services.payments import receive_payment, receive_release
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000)
+    assert await receive_payment(delivery) is True
+    await _release_kept_on_the_receipt(co, "2026-03-07T10:00:00+00:00")
+
+    assert await receive_release({**delivery, "released_at": "2026-03-09T10:00:00+00:00"}) is True
+
+    marks = {**_released_on(await doc_of(co, "in_a")), **_released_on(await doc_of(co, "in_b"))}
+    first = datetime.fromisoformat("2026-03-07T10:00:00+00:00")
+    assert marks and all(at == first for at in marks.values()), marks
+
+
+async def test_a_recorded_share_restored_after_the_release_is_released_where_it_is_relinked(
+        stripe_company, monkeypatch, tmp_path):
+    """A person recorded a kept share on in_c; the company is backed up and reset, and Stripe's
+    release arrives while the share waits unmatched. The backup restored as a new company names
+    the share recorded on its in_c again, released in that same restore."""
+    from celerp.config import settings
+    from celerp.services.payments import receive_release
+    from company_backup_support import download, restore, token
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    backup = await download(co.api, co.tok)
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    assert await receive_release({**_split(co, 130000, _SHARES), "released_at": "2026-03-07T10:00:00+00:00"}) is True
+
+    r = await restore(co.api, other.headers["Authorization"].split()[1], backup, mode="new_company")
+    assert r.status_code == 201 and r.json()["outcome"] == "created", r.text
+    copy = r.json()["company_id"]
+    headers = {"Authorization": f"Bearer {await token(co.engine, co.user, copy)}"}
+    r = await co.api.get("/docs/doc:stripe:invoice:in_c", headers=headers)
+    assert r.status_code == 200, r.text
+    marks = _released_on(r.json())
+    assert "pi_split:in_a" in marks, marks
+    assert marks["pi_split:in_a"], "the restored share was relinked without the release Stripe made"
+
+
 @pytest.mark.parametrize("order", ["older_first", "newer_first"])
 async def test_refund_routing_follows_the_newer_allocation(stripe_company, order):
     """A refund of a split payment is kept against in_a, then Stripe's routing moves it to in_b (a
