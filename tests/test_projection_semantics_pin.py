@@ -70,7 +70,7 @@ PINNED = {
     "celerp/connectors/relay_token.py": "10fbe10d015f0a61",
     "celerp/connectors/remote_state.py": "d8c22b493674e612",
     "celerp/connectors/shopify.py": "c71627aacdfc89f7",
-    "celerp/connectors/stripe.py": "f0b6ac7cdff28ffc",
+    "celerp/connectors/stripe.py": "f0219c9d8620aae6",
     "celerp/connectors/sync_runner.py": "79a7b2ef1eb86e2f",
     "celerp/connectors/upsert.py": "b89bc4dfd1c1ea07",
     "celerp/connectors/webhook_reconcile.py": "b04d52a332ea2445",
@@ -412,7 +412,7 @@ PINNED = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/periods.py": "07fae25f5b7e972e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/search.py": "6f07c516f8d1c0ca",
     "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "a3179e233c3f36d3",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "f23321883cccea3b",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "99d97b369fb126a1",
 }
 
 
