@@ -1448,3 +1448,51 @@ async def test_line_amount_is_what_stripe_invoiced(stripe_company, subscriptions
         assert _owner_of(ag) == "stripe" and not co.relay.objects["sub_1"]["cancel_at_period_end"], (shape, path)
     else:
         assert _owner_of(ag) == "celerp" and _total(ag) == answer, (shape, path, _total(ag))
+
+
+def _taxed(inv: dict, tax: int) -> dict:
+    inv["lines"]["data"][0]["taxes"] = [{"amount": tax, "tax_behavior": "exclusive"}]
+    inv["total"] = inv["amount_due"] = inv["lines"]["data"][0]["amount"] + tax
+    return inv
+
+
+# case: (Stripe's current period, the business day, the subscription's invoices, the takeover's answer)
+_RECURRING = {
+    "manual_only": (MARCH, "2026-03-15", lambda: [invoice("in_mar", subscription="sub_1", period=MARCH,
+                                                          billing_reason="manual")], REFUSE),
+    "create_only": (MARCH, "2026-03-15", lambda: [invoice("in_mar", subscription="sub_1", period=MARCH,
+                                                          billing_reason="subscription_create")], 100.0),
+    "newest_cycle_differs": (APRIL, "2026-04-15", lambda: [
+        invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"),
+        invoice("in_apr", number="EX-0002", subscription="sub_1", period=APRIL, amount=11000,
+                finalized="2026-04-01T01:00:00")], REFUSE),
+    "newest_cycle_matches": (APRIL, "2026-04-15", lambda: [
+        invoice("in_mar", subscription="sub_1", period=MARCH, amount=11000, finalized="2026-03-01T01:00:00"),
+        invoice("in_apr", number="EX-0002", subscription="sub_1", period=APRIL,
+                finalized="2026-04-01T01:00:00")], 100.0),
+    "proration_after_cycle": (MARCH, "2026-03-15", lambda: [
+        invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"),
+        invoice("in_upd", number="EX-0002", subscription="sub_1", period=MARCH, amount=2500,
+                finalized="2026-03-10T01:00:00", billing_reason="subscription_update")], 100.0),
+    "tax_on_top": (MARCH, "2026-03-15", lambda: [_taxed(invoice("in_mar", subscription="sub_1", period=MARCH), 700)],
+                   100.0),
+}
+
+
+@pytest.mark.parametrize("case", list(_RECURRING))
+async def test_takeover_checks_the_subscriptions_latest_recurring_invoice(stripe_company, subscriptions_running,
+                                                                         monkeypatch, case):
+    """The charge a takeover is checked against is the subscription's latest renewal invoice Celerp
+    imported (its first invoice when it has renewed none), before tax Stripe adds on top; a one-off
+    or proration invoice is not a period's charge, and no renewal or first invoice imported is a
+    refusal by name."""
+    co = stripe_company
+    period, day, invoices, expected = _RECURRING[case]
+    _on_day(monkeypatch, day)
+    await turned_on(co)
+    co.relay.add(subscription(period=period), *invoices())
+    assert (await sync(co, "subscriptions")).ok and (await sync(co, "orders")).ok
+    eid = (await agreement_of(co, "sub_1"))["entity_id"]
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert _answer(r) == expected, f"{case}: answered {_answer(r)} ({r.text[:300]})"
+    assert co.relay.writes() == []
