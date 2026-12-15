@@ -11,9 +11,12 @@ receipt_allocations keeps, by payment reference, when Stripe released the paymen
 card disputes of it no invoice holds, so a reallocation, a deletion or a company that is
 gone never drops them. A release or a dispute step can arrive before any allocation, so
 seq may be NULL. The disputes kept on unmatched payments move to their payment's row,
-merged by dispute, and unmatched_payments.disputes is dropped. A downgrade refuses,
-naming them, while any payment keeps a dispute here or has a row no allocation wrote (the
-old schema has nowhere to keep them).
+each dispute's steps merged by step (_merge_dispute_step), so no part's account of a step
+is lost and two different accounts of one step refuse the upgrade, naming the payment;
+unmatched_payments.disputes is dropped. unmatched_refunds.allocation_seq keeps which
+allocation a refund's routing came from; a refund kept before it has none. A downgrade
+refuses, naming them, while any payment keeps a release or a dispute here or has a row no
+allocation wrote, or a refund keeps its allocation (the old schema has nowhere to keep them).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from alembic import op
 
 from celerp.json_text import dump_json
 from celerp.migrations._locks import lock_tables
+from celerp.services.payments import DISPUTE_STATES, Refused, _merge_dispute_step
 
 revision = "j3f5a7c9d1e4"
 down_revision = "i2e4f6a8b0c3"
@@ -32,18 +36,42 @@ branch_labels = None
 depends_on = None
 
 
+def _merged(receipt: str, dispute_id: str, parts: list[dict]) -> dict:
+    """One dispute of *receipt* as its parts kept it: every pending step merged by step
+    (_merge_dispute_step), in the order a dispute goes through them, and where it stands as the
+    furthest part has it. Two accounts of one step, or two outcomes where it stands, refuse."""
+    pending: list[dict] = []
+    try:
+        for part in parts:
+            for step in part.get("pending") or []:
+                pending = _merge_dispute_step(pending, step, receipt, dispute_id)
+    except Refused:
+        raise RuntimeError(f"Cannot upgrade: payment {receipt} keeps two different accounts of one step "
+                           f"of card dispute {dispute_id}") from None
+    order = DISPUTE_STATES.index
+    furthest = max(order(p["state"]) for p in parts)
+    standing = {(p["state"], p.get("outcome")) for p in parts if order(p["state"]) == furthest}
+    if len(standing) > 1:
+        raise RuntimeError(f"Cannot upgrade: payment {receipt} keeps two outcomes of card dispute {dispute_id}")
+    (state, outcome), = standing
+    return {"pending": sorted(pending, key=lambda s: order(s["state"])), "state": state, "outcome": outcome}
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     lock_tables(bind, "unmatched_payments", "receipt_allocations")
+    parts: dict[str, dict[str, list[dict]]] = {}
+    for reference, disputes in bind.execute(sa.text(
+            "SELECT reference, disputes FROM unmatched_payments WHERE disputes IS NOT NULL ORDER BY reference")):
+        held = json.loads(disputes) if isinstance(disputes, str) else disputes
+        for dispute_id, dispute in (held or {}).items():
+            parts.setdefault(reference.split(":", 1)[0], {}).setdefault(dispute_id, []).append(dispute)
+    kept = {receipt: {d: _merged(receipt, d, p) for d, p in sorted(disputes.items())}
+            for receipt, disputes in parts.items()}
     op.alter_column("receipt_allocations", "seq", existing_type=sa.BigInteger, nullable=True)
     op.add_column("receipt_allocations", sa.Column("released_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("receipt_allocations", sa.Column("disputes", sa.JSON, nullable=True))
     op.add_column("unmatched_refunds", sa.Column("allocation_seq", sa.BigInteger, nullable=True))
-    kept: dict[str, dict] = {}
-    for reference, disputes in bind.execute(sa.text(
-            "SELECT reference, disputes FROM unmatched_payments WHERE disputes IS NOT NULL ORDER BY reference")):
-        held = json.loads(disputes) if isinstance(disputes, str) else disputes
-        kept.setdefault(reference.split(":", 1)[0], {}).update(held or {})
     for receipt, disputes in sorted(kept.items()):
         bind.execute(sa.text(
             "INSERT INTO receipt_allocations (reference, disputes) VALUES (:r, CAST(:d AS JSON)) "
@@ -53,14 +81,18 @@ def upgrade() -> None:
 
 
 def downgrade_refusal(bind) -> str | None:
-    """Any payment keeping a dispute here, or with a row no allocation wrote, stops the downgrade, naming it."""
-    held = bind.execute(sa.text(
+    """Any payment keeping a release or a dispute here, or with a row no allocation wrote, and
+    any refund keeping the allocation its routing came from, stops the downgrade, naming it."""
+    held = [f"payment {r}" for r in bind.execute(sa.text(
         "SELECT reference FROM receipt_allocations WHERE disputes IS NOT NULL OR seq IS NULL "
-        "ORDER BY reference")).scalars().all()
+        "OR released_at IS NOT NULL ORDER BY reference")).scalars()]
+    held += [f"refund {r}" for r in bind.execute(sa.text(
+        "SELECT DISTINCT refund_id FROM unmatched_refunds WHERE allocation_seq IS NOT NULL "
+        "ORDER BY refund_id")).scalars()]
     if not held:
         return None
-    return ("Cannot downgrade online payments keeping a release or card dispute no invoice holds: "
-            + "; ".join(f"payment {r}" for r in held))
+    return ("Cannot downgrade online payments keeping a release, a card dispute no invoice holds or the "
+            "allocation a refund follows: " + "; ".join(held))
 
 
 def downgrade() -> None:
