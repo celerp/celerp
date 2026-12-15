@@ -32538,6 +32538,7 @@
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_period_end_differs_undone": 1.0088053410872817,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_preview_binding_refuses_stale": 1.5589025798253715,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_preview_shows_what_the_first_bill_charges": 0.8636166048236191,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_page_of_a_subscription_stripe_already_ends_says_so_and_the_hand_back_keeps_it": 2.3744175084866583,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_refused_before_stripe_when_its_first_bill_is_refused": 0.695274795172736,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_refused_before_stripe_without_mode_permission": 0.7773643443360925,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_repeated_request_key_writes_once": 1.0755732988473028,

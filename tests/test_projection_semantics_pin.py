@@ -405,14 +405,14 @@ PINNED = {
     "default_modules/celerp-manufacturing/celerp_manufacturing/expansion.py": "9fc534472833d035",
     "default_modules/celerp-manufacturing/celerp_manufacturing/projection_handler.py": "e7ffeb10c661f573",
     "default_modules/celerp-subscriptions/celerp_subscriptions/__init__.py": "5c04595997820c90",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py": "e0c91c99fc935302",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py": "d3cd183c2d6fc511",
     "default_modules/celerp-subscriptions/celerp_subscriptions/collect.py": "24ac524b5287aa1e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/metrics.py": "486a3712fbfaf7fa",
     "default_modules/celerp-subscriptions/celerp_subscriptions/migration.py": "cdecd8565008b080",
     "default_modules/celerp-subscriptions/celerp_subscriptions/periods.py": "07fae25f5b7e972e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/search.py": "6f07c516f8d1c0ca",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "37684f1d0fac3948",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "f4859e903f0bcd0d",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "a3179e233c3f36d3",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "d436ae888960593c",
 }
 
 

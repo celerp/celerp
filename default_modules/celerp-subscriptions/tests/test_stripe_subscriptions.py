@@ -493,6 +493,24 @@ async def test_takeover_preview_shows_what_the_first_bill_charges(stripe_company
     assert re.search(r"Total of that bill: [^<]*50\.00", text), text
 
 
+async def test_takeover_page_of_a_subscription_stripe_already_ends_says_so_and_the_hand_back_keeps_it(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A period-end cancellation held in Stripe: the takeover panel names the day the agreement
+    ends and offers no first bill; once taken over, the hand-back panel says Stripe keeps it."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["cancel_at_period_end"] = True
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    assert panel.status_code == 200, panel.text
+    text = html.unescape(panel.text)
+    assert "Stripe already ends this subscription on 1 Apr 2026" in text, text
+    assert "Total of that bill" not in text
+    assert (await _take_over(co, eid)).status_code == 200
+    back = html.unescape((await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=stripe")).text)
+    assert "keeps the cancellation it held before" in back, back
+
+
 async def test_billing_owner_page_routes_answer_every_case(stripe_company, subscriptions_running, monkeypatch):
     # The panel, its preview and the confirm each show a refusal in place, take a hand back
     # through to the agreement; a signed-out person is sent to sign in.
