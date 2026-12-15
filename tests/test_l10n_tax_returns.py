@@ -1650,3 +1650,116 @@ async def test_a_cash_basis_supplier_credit_note_applied_to_its_bill_lists_what_
     ret = await _prepare(client, auth, "303", period("zzES"))
     assert ret["unclassified"] == []
     assert _box(ret, "28")[1] == ret["reconciliation"]["tax_input"]["ledger"] == 0.0
+
+
+_CASH_FX = {"sales": ("es_303_03", "tax_output"), "purchase": ("es_303_28", "tax_input")}
+
+
+@pytest.mark.parametrize("rate", [0.1004, 0.1002])
+@pytest.mark.parametrize("doc_type", ["invoice", "credit_note", "bill"])
+async def test_foreign_tax_over_several_codes_books_its_converted_whole(client, session, zz_modules, doc_type, rate):
+    """A foreign-currency document whose tax sits on two cash-basis codes books that tax converted
+    once and split over the codes, so at any rate it is issued, no line of its entry is below zero,
+    the pending tax is exactly the converted tax and nothing is due on the side's tax account
+    before payment; paid in full a quarter later, nothing stays pending and that return reconciles."""
+    from celerp.services.money import to_base
+    from tax_money_support import _posted_lines, roles
+
+    side = "purchase" if doc_type == "bill" else "sales"
+    tag, role = _CASH_FX[side]
+    auth = await zz_company(client, session, "zzES", "EUR")
+    c = await codes(client, auth, [code("Caja 10", 10, side, cash_basis=True, report_tags=[tag]),
+                                   code("Caja 21", 21, side, cash_basis=True, report_tags=[tag])], side)
+    doc_id = await doc(client, auth, doc_type, [line(150.0, c["Caja 10"]["id"]), line(300.0, c["Caja 21"]["id"])],
+                       issue_date=day(-2, 5), currency="USD", conversion_rate=rate)
+    d = await finalized(client, auth, doc_id)
+    posted = await _posted_lines(session, auth)
+    assert [e for e in posted if float(e.get("debit") or 0) < 0 or float(e.get("credit") or 0) < 0] == [], posted
+    books = await roles(session, auth)
+    assert abs(books.get(f"{role}_pending", 0)) == to_base(d["tax"], rate, "EUR"), books
+    assert round(books.get(role, 0), 2) == 0.0, books
+    issued = await _prepare(client, auth, "303", period("zzES", -2))
+    assert issued["reconciliation"][role]["ledger"] == 0.0, issued["reconciliation"][role]
+    if doc_type == "credit_note":
+        return
+    ok(await pay(client, auth, doc_id, d["total"], date=day(-1, 5)))
+    paid = await _prepare(client, auth, "303", period("zzES", -1))
+    assert round((await roles(session, auth)).get(f"{role}_pending", 0), 2) == 0.0
+    assert paid["unreconciled"] is False and paid["fileable"] is True, paid["reconciliation"][role]
+
+
+@pytest.mark.parametrize("parts", [(15.0, 63.0), (15.0, 63.0, 7.77)], ids=["two-codes", "three-codes"])
+def test_sale_tax_over_cash_basis_codes_splits_the_converted_whole_at_every_rate(parts):
+    """Every four-decimal rate from 0.0001 to 1.9: a sale's tax on cash-basis codes only is booked
+    on their pending targets in parts that add up to the converted tax, none below zero and none
+    left for the output tax account."""
+    from celerp.accounting_roles import R
+    from celerp.services.auto_je import _sale_tax_lines
+    from celerp.services.money import to_base
+
+    acc = {R.TAX_OUTPUT: "2120", R.TAX_OUTPUT_PENDING: "2125"}
+    wrong = []
+    for n in range(1, 19001):
+        rate = n / 10000
+        doc = {"currency": "USD", "conversion_rate": rate,
+               "line_items": [{"taxes": [{"code_id": f"c{i}", "amount": a, "cash_basis": True}]}
+                              for i, a in enumerate(parts)]}
+        tax = to_base(sum(parts), rate, "EUR")
+        booked = _sale_tax_lines(doc, acc, tax, "EUR")
+        credits = [line["credit"] for line, _ in booked]
+        if (any(c < 0 for c in credits) or any(target is None for _, target in booked)
+                or round(sum(credits), 2) != tax):
+            wrong.append((rate, credits))
+    assert wrong == [], f"{len(wrong)} rates, first {wrong[:5]}"
+
+
+@pytest.mark.parametrize("action", ["file", "amend"])
+@pytest.mark.parametrize("held", ["credential_missing", "transport_absent", "both_present"])
+async def test_return_readiness_reads_submission_preconditions(client, session, zz_modules, data_dir, _authority,
+                                                               monkeypatch, held, action):
+    """A return reads ready to file (or to amend, once filed) exactly when Mark filed (or Amend)
+    goes through. With the module's credential missing or its return transport not running, the
+    return is not shown ready, the action is refused before any operation is opened, and the
+    page names that refusal and its way out instead of a generic next step."""
+    from html import escape
+
+    from celerp.compliance import credentials, operations
+    from celerp.modules import slots
+    from test_l10n_c_issuance import _op_state
+
+    zzes = COUNTRY_MODULE["zzES"]
+    auth, g, _loc = await _setup(client, session, "zzES")
+    path, page_path, document = "/tax-returns/303/2026-3T", "/reports/tax-returns/303/2026-3T", "tax_return:303:2026-3T"
+    if action == "amend":
+        prepared = ok(await post(client, auth, f"{path}/prepare"))
+        filed = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex,
+                                                              "digest": prepared["digest"]}))
+        assert await _run() == 1 and await _op_state(session, filed["operation_id"]) == "accepted"
+    if held == "credential_missing":
+        await credentials.end(session, await credentials.get(session, auth["company_id"], g["handle"]))
+        await session.commit()
+    elif held == "transport_absent":
+        slots.unregister_module(zzes)
+        next(admit(monkeypatch, zzes, handlers={
+            ("authority_transport", "return"): "test_l10n_c_issuance:NoSuchTransport"}))
+
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    ready = prepared.get("fileable" if action == "file" else "amendable")
+    page = (await ui(auth, "GET", page_path)).text
+    session.expire_all()
+    opened = await operations.for_document(session, auth["company_id"], document)
+    body = {"reason": "Corrected"} if action == "amend" else {}
+    r = await post(client, auth, f"{path}/{action}", {"idempotency_key": uuid.uuid4().hex, **body,
+                                                     "digest": prepared["digest"]})
+    assert ready is (r.status_code == 200), (ready, r.status_code, r.text[:300])
+    if held == "both_present":
+        assert r.status_code == 200, r.text
+        return
+    key = "compliance.issue_credential" if held == "credential_missing" else "compliance.issue_transport"
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == key, r.text
+    session.expire_all()
+    assert await operations.for_document(session, auth["company_id"], document) == opened
+    message = r.json()["detail"]["message"]
+    assert any(m in page for m in (message, escape(message), escape(message, quote=False))), message
+    generic = t("tax_return.next_amend") if action == "amend" else t("tax_return.next_wait", end="2026-09-30")
+    assert generic not in page

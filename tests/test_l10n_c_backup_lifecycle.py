@@ -648,6 +648,56 @@ async def test_installation_recovery_sends_nothing_the_backup_held_unsent(
     assert answered["legal_facts"].get("outcome_unknown") is None, answered
 
 
+async def test_system_recovery_holds_governed_numbering_until_confirmed(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """System Recovery from a backup taken before the newest governed invoice was accepted: the
+    recovered installation holds the backup's counters, so like a restored copy it gives no
+    governed number until a person confirms the series against the authority's record; once
+    confirmed it continues from the confirmed number with no gap and no reuse. A series no
+    authority governs numbers on as before."""
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    _set_enabled(["celerp-inventory"])
+    (tmp_path / "installation").mkdir()
+    _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client)
+    first = await _sending(real_client, auth)
+    await _run()
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            lost = await _sending(real_client, auth)
+            await _run()
+            accepted = (await get(real_client, auth, lost))["legal_facts"]["number"]
+            result = await backup_import.run_recovery(source)
+        finally:
+            source.unlink(missing_ok=True)
+    assert result.ok is True, result.error
+    owner = await _as(real_engine, auth, auth["company_id"])
+    assert (await get(real_client, owner, first))["legal_facts"]["number"] != accepted
+
+    calls = len(_authority.CALLS)
+    draft, r = await _issue(real_client, owner)
+    assert _unconfirmed(r), r.text
+    await _run()
+    assert len(_authority.CALLS) == calls, "nothing is sent for a number the series has not confirmed"
+    assert not (await get(real_client, owner, draft)).get("legal_facts")
+    quote = await doc(real_client, owner, "quotation", [line(100.0)])
+    assert (await get(real_client, owner, quote)).get("doc_number"), "a series no authority governs numbers on"
+
+    prefix, _, digits = accepted.rpartition("-")
+    r = await real_client.patch("/docs/sequences/invoice", headers=owner["headers"],
+                                json={"confirm": True, "next": int(digits) + 1})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, owner, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    await _run()
+    issued = (await get(real_client, owner, draft))["legal_facts"]["number"]
+    assert issued == f"{prefix}-{int(digits) + 1:0{len(digits)}d}", (accepted, issued)
+
+
 async def test_nothing_is_sent_while_a_recovery_pauses_writes(real_engine, real_client, zz_modules, data_dir, _authority):
     """While System Recovery pauses writes the scheduler sends nothing: what the recovery
     restores waiting to be sent is held first (``hold_unsent``), never sent from the old

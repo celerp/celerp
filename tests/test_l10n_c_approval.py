@@ -703,6 +703,51 @@ async def test_an_approval_holds_only_for_the_package_it_was_given_to(client, se
         assert all(d in (p, other) for _, d in named), named
 
 
+def _zipped(root) -> bytes:
+    """The installed package at ``root`` as a zip, file for file."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                zf.write(path, f"{ZZPH}/{path.relative_to(root)}")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("swap", ["other_content", "changed_in_place", "identical"])
+async def test_issue_refuses_a_package_other_than_the_approved_content(client, session, monkeypatch, module_dir,
+                                                                       data_dir, swap):
+    """An approval and its authorization cover the package's content, not its version text. After
+    the approved module is deleted and another package of the same version imported, or its files
+    are changed in place, governed issue is refused with the way out (record a new approval) and
+    the checklist reads the approval as not ready; the same contents imported again still issue."""
+    from celerp.compliance import checklist, records
+    from celerp.modules.importer import install_from_zip, remove_module_dir
+    from celerp.modules.loader import module_content_digest, read_manifest
+
+    for taxpayer in _waits(client, session, monkeypatch, module_dir):
+        a = await taxpayer()
+        version = str(read_manifest(module_dir / ZZPH)["version"])
+        approved = module_content_digest(module_dir / ZZPH)
+        if swap == "changed_in_place":
+            with open(module_dir / ZZPH / "__init__.py", "a") as f:
+                f.write("\n# changed in place\n")
+        else:
+            package = _zipped(module_dir / ZZPH)
+            remove_module_dir(ZZPH)
+            install_from_zip(_rebuilt(package) if swap == "other_content" else package)
+        assert (module_content_digest(module_dir / ZZPH) == approved) is (swap == "identical")
+        await records.refresh_pins(session)
+        doc_id = await doc(client, a, "invoice", [line(100.0)])
+        r = await client.post(f"/docs/{doc_id}/finalize", headers=a["headers"], json={})
+        ready = (await checklist._approval(session, a["company_id"], ZZPH, version))["ready"]
+        if swap == "identical":
+            assert r.status_code == 200 and r.json().get("issuing"), r.text
+            assert ready is True
+        else:
+            assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_approved_package", r.text
+            assert ready is False
+
+
 async def test_a_failed_activation_keeps_the_running_module_and_is_tried_again(client, session, monkeypatch,
                                                                                 module_dir, data_dir):
     """The record completing the approval is kept when the package cannot be swapped in: the
