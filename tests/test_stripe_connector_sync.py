@@ -14,10 +14,12 @@ import html
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 import pytest
 
+from celerp.services.money import round_money
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
     ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
@@ -1143,6 +1145,8 @@ async def test_stripe_line_amount_its_quantity_does_not_divide_imports_at_stripe
         (line,) = doc["line_items"]
         assert (doc["doc_type"], line["quantity"], line["line_total"]) == (doc_type, qty, line_total), (iid, line)
         assert (doc["subtotal"], doc["tax"], doc["total"]) == (line_total, tax, total), (iid, doc["total"])
+        # The printed rate times the quantity comes back to the line total on the document.
+        assert round_money(Decimal(str(line["unit_price"])) * qty, "USD") == Decimal(str(line_total)), (iid, line)
 
 
 async def test_stripe_lines_keep_stripes_amounts_whatever_the_quantity_and_currency():
@@ -1151,7 +1155,6 @@ async def test_stripe_lines_keep_stripes_amounts_whatever_the_quantity_and_curre
     to Stripe's total, and the unit price worked out from them is a stored amount, never a
     refusal (seeded draws plus the decisive cases: 1000 yen and 10.000 dinar for 3 units)."""
     import random
-    from decimal import Decimal
     from zoneinfo import ZoneInfo
 
     from celerp_docs.doc_service import _stripe_invoice_lines
@@ -1171,6 +1174,7 @@ async def test_stripe_lines_keep_stripes_amounts_whatever_the_quantity_and_curre
         assert (line["quantity"], Decimal(str(line["line_total"])), subtotal, tax) == (
             qty, net, net, Decimal(included).scaleb(-places[currency])), (currency, amount, qty, included, sign)
         assert isinstance(line["unit_price"], float)
+        assert round_money(Decimal(str(line["unit_price"])) * qty, currency.upper()) == net, (currency, amount, qty)
 
 
 async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):

@@ -1481,7 +1481,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
     not come to the Stripe total."""
     from datetime import timedelta
 
-    from celerp.services.money import round_money, to_stored_float
+    from celerp.services.money import round_money, round_rate, to_stored_float
 
     page = invoice.get("lines") or {}
     if page.get("has_more") or not page.get("data"):
@@ -1499,7 +1499,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tu
         nets.append(net)
         taxed += [a for a, _ in taxes]
         line = {"name": li.get("description") or "", "description": li.get("description") or "",
-                "quantity": qty, "unit_price": to_stored_float(net / qty),
+                "quantity": qty, "unit_price": to_stored_float(round_rate(net / qty, currency)),
                 "line_total": to_stored_float(round_money(net, currency))}
         # Stripe's period ends where the next begins; the line's service ends the day before.
         period = li.get("period")
