@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "明細行の VAT を再計算した値は",
   "exchange.unreadable.what.category_amount": "区分 {category}・税率 {rate}% における文書の課税対象額を再計算した値は",
   "exchange.unreadable.what.category_vat": "区分 {category}・税率 {rate}% における文書の VAT を再計算した値は",
-  "exchange.unreadable.what.spread": "文書が区分 {category}・税率 {rate}% に配分した額は",
+  "exchange.unreadable.what.spread": "文書が区分 {category}・税率 {rate}% に計上した額は",
   "exchange.unreadable.what.document": "文書の再計算額は",
   "exchange.unreadable.what.line_net": "明細行 {line} の計上額は",
   "exchange.unreadable.what.taxable": "文書の課税対象額の合計は",

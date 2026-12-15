@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "ภาษีมูลค่าเพิ่มของรายการบรรทัดที่คำนวณใหม่เท่ากับ",
   "exchange.unreadable.what.category_amount": "จำนวนเงินที่ต้องเสียภาษีของเอกสารในหมวด {category} ที่อัตรา {rate}% เมื่อคำนวณใหม่เท่ากับ",
   "exchange.unreadable.what.category_vat": "ภาษีมูลค่าเพิ่มของเอกสารในหมวด {category} ที่อัตรา {rate}% เมื่อคำนวณใหม่เท่ากับ",
-  "exchange.unreadable.what.spread": "เอกสารกระจายรายการเหล่านี้ไว้ในหมวด {category} ที่อัตรา {rate}% เป็น",
+  "exchange.unreadable.what.spread": "เอกสารบันทึกรายการเหล่านี้ไว้ในหมวด {category} ที่อัตรา {rate}% เป็น",
   "exchange.unreadable.what.document": "ยอดเอกสารเมื่อคำนวณใหม่เท่ากับ",
   "exchange.unreadable.what.line_net": "จำนวนเงินที่บันทึกบัญชีของรายการบรรทัดที่ {line} เท่ากับ",
   "exchange.unreadable.what.taxable": "ผลรวมของจำนวนเงินที่ต้องเสียภาษีในเอกสารเท่ากับ",

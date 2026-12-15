@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "እንደገና የተሰላው የመስመሮቹ የተጨመረ እሴት ታክስ",
   "exchange.unreadable.what.category_amount": "በምድብ {category} በ{rate}% የሰነዱ ታክስ የሚከፈልበት መጠን እንደገና ሲሰላ",
   "exchange.unreadable.what.category_vat": "በምድብ {category} በ{rate}% የሰነዱ ተ.እ.ታ እንደገና ሲሰላ",
-  "exchange.unreadable.what.spread": "ሰነዱ በምድብ {category} በ{rate}% የሚያከፋፍላቸው መጠን",
+  "exchange.unreadable.what.spread": "ሰነዱ በምድብ {category} በ{rate}% የመዘገባቸው መጠን",
   "exchange.unreadable.what.document": "እንደገና የተሰላው የሰነዱ መጠን",
   "exchange.unreadable.what.line_net": "ለመስመር {line} በሂሳብ የተመዘገበው መጠን",
   "exchange.unreadable.what.taxable": "የሰነዱ ታክስ የሚጣልባቸው መጠኖች ድምር",

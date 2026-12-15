@@ -9647,7 +9647,7 @@
   "exchange.unreadable.what.lines_vat": "the lines' VAT recomputes to",
   "exchange.unreadable.what.category_amount": "the document's taxable amount in category {category} at {rate}% recomputes to",
   "exchange.unreadable.what.category_vat": "the document's VAT in category {category} at {rate}% recomputes to",
-  "exchange.unreadable.what.spread": "the document spreads them in category {category} at {rate}% as",
+  "exchange.unreadable.what.spread": "the document books them in category {category} at {rate}% as",
   "exchange.unreadable.what.document": "the document recomputes to",
   "exchange.unreadable.what.line_net": "line {line} is booked at",
   "exchange.unreadable.what.taxable": "the document's taxable amounts add up to",

@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "el IVA recalculado de las líneas es",
   "exchange.unreadable.what.category_amount": "el importe imponible recalculado del documento en la categoría {category} al {rate}% es",
   "exchange.unreadable.what.category_vat": "el IVA recalculado del documento en la categoría {category} al {rate}% es",
-  "exchange.unreadable.what.spread": "el documento los reparte en la categoría {category} al {rate}% como",
+  "exchange.unreadable.what.spread": "el documento los registra en la categoría {category} al {rate}% como",
   "exchange.unreadable.what.document": "el total recalculado del documento es",
   "exchange.unreadable.what.line_net": "el importe contabilizado de la línea {line} es",
   "exchange.unreadable.what.taxable": "la suma de los importes imponibles del documento es",

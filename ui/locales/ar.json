@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "ضريبة القيمة المضافة للبنود بعد إعادة حسابها هي",
   "exchange.unreadable.what.category_amount": "المبلغ الخاضع للضريبة في المستند ضمن الفئة {category} بنسبة {rate}% بعد إعادة الحساب هو",
   "exchange.unreadable.what.category_vat": "ضريبة القيمة المضافة في المستند ضمن الفئة {category} بنسبة {rate}% بعد إعادة الحساب هي",
-  "exchange.unreadable.what.spread": "يوزعها المستند ضمن الفئة {category} بنسبة {rate}% بمبلغ",
+  "exchange.unreadable.what.spread": "يسجلها المستند ضمن الفئة {category} بنسبة {rate}% بمبلغ",
   "exchange.unreadable.what.document": "قيمة المستند بعد إعادة حسابها هي",
   "exchange.unreadable.what.line_net": "المبلغ المقيد للسطر {line} هو",
   "exchange.unreadable.what.taxable": "مجموع المبالغ الخاضعة للضريبة في المستند هو",

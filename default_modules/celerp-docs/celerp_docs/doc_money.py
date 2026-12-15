@@ -218,7 +218,8 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
             except ValueError:
                 raise unreadable_tax_refusal(tax_text(entry)) from None
             # The code gives a line below 0 (an allowance as its own line) a tax below 0 at a rate above it.
-            sign = to_decimal(merged["amount"]) * to_decimal(ref["rate"]) * _line_amount(line, doc.get("currency") or "USD")
+            # Only the line's sign is read, so no currency precision is needed (the default places).
+            sign = to_decimal(merged["amount"]) * to_decimal(ref["rate"]) * _line_amount(line, None)
             if (any(field in sent and merged[field] != ref[field] for field in _FROM_CODE_FIELDS)
                     or ("inclusive" in sent and merged["inclusive"] != bool(doc.get("prices_include_tax")))
                     or sign < 0):

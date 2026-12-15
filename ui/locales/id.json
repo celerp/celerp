@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "PPN baris-baris yang dihitung ulang adalah",
   "exchange.unreadable.what.category_amount": "jumlah kena pajak dokumen dalam kategori {category} pada tarif {rate}% yang dihitung ulang adalah",
   "exchange.unreadable.what.category_vat": "PPN dokumen dalam kategori {category} pada tarif {rate}% yang dihitung ulang adalah",
-  "exchange.unreadable.what.spread": "dokumen membaginya dalam kategori {category} pada tarif {rate}% sebesar",
+  "exchange.unreadable.what.spread": "dokumen mencatatnya dalam kategori {category} pada tarif {rate}% sebesar",
   "exchange.unreadable.what.document": "jumlah dokumen yang dihitung ulang adalah",
   "exchange.unreadable.what.line_net": "nilai yang dibukukan untuk baris {line} adalah",
   "exchange.unreadable.what.taxable": "jumlah seluruh nilai kena pajak pada dokumen adalah",

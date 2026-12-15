@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "die neu berechnete Umsatzsteuer der Positionen beträgt",
   "exchange.unreadable.what.category_amount": "der neu berechnete steuerpflichtige Betrag des Dokuments in Kategorie {category} bei {rate}% beträgt",
   "exchange.unreadable.what.category_vat": "die neu berechnete USt des Dokuments in Kategorie {category} bei {rate}% beträgt",
-  "exchange.unreadable.what.spread": "das Dokument verteilt sie in Kategorie {category} bei {rate}% mit",
+  "exchange.unreadable.what.spread": "das Dokument bucht sie in Kategorie {category} bei {rate}% mit",
   "exchange.unreadable.what.document": "der neu berechnete Dokumentbetrag beträgt",
   "exchange.unreadable.what.line_net": "der Buchungswert von Zeile {line} beträgt",
   "exchange.unreadable.what.taxable": "die Summe der steuerpflichtigen Beträge des Dokuments beträgt",

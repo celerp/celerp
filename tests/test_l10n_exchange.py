@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 
+from celerp.exchange.en16931 import ALLOWANCE_LINE
 from l10n_b_support import pdf_text, ui, zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, contact, doc, finalized, get, line, ok, patch_doc
@@ -630,19 +631,21 @@ async def test_einvoice_terms_validated(client, session):
         _refused_with_keyed_reason(r)
     assert await _received(client, auth) == []
 
-    # Folded terms: a line allowance is the line discount, document allowances and charges become
-    # the flat discount and shipping, the price is per base quantity, and a stated payment is
-    # shown but books nothing.
+    # Folded terms: a line allowance is the line discount, a document allowance is its own line
+    # below 0 in the VAT group the file states it in, a document charge the shipping, the price is
+    # per base quantity, and a stated payment is shown but books nothing.
     rid = await _imported(client, auth, ubl(
         lines=((4, "50.00", "Consulting", 21),), base_quantity=2,
         line_allowance="10.00", allowance="5.00", charge="7.00", paid="20.00"))
     row = ok(await client.get(f"/docs/received/{rid}", headers=auth["headers"]))
     assert row["stated_paid"] == 20.0
     bill = await _book(client, auth, rid)
-    (consulting,) = bill["line_items"]
+    consulting, allowance = bill["line_items"]
     assert consulting["unit_price"] == 25.0 and consulting["quantity"] == 4
     assert consulting["discount_pct"] == 10.0
-    assert bill["discount"] == 5.0 and bill["shipping"] == 7.0
+    assert (allowance["name"], allowance["unit_price"], allowance["quantity"]) == (ALLOWANCE_LINE, -5.0, 1.0)
+    assert [t["rate"] for t in allowance["taxes"]] == [21.0]
+    assert not bill.get("discount") and bill["shipping"] == 7.0
     assert not bill.get("amount_paid")
 
     # A VAT rate with no purchase code books with no code; a matching rate books its code.
@@ -912,14 +915,11 @@ async def test_a_taxed_share_exports_the_base_its_rate_turns_into_the_stored_tax
 @pytest.mark.parametrize("file, term", [
     # Two charges at their own rates: one shipping amount cannot carry both.
     (ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), charges=(("0.20", 21), ("0.10", 10))), "BG-21"),
-    # An allowance on the 21% group only: the discount a document spreads over every line cannot carry it.
-    (ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), allowance="0.30"), "BG-20"),
-], ids=["charges-at-two-rates", "allowance-on-one-rate"])
+], ids=["charges-at-two-rates"])
 async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the_group(client, session, file, term):
     """Each VAT group of the file must come back in its own category and rate: a file whose totals
-    agree within rounding but whose charges or allowances the document would book in other groups
-    is refused, at any amount, naming the charges or allowances (BG-21, BG-20) and a group they
-    would move to, and nothing is filed."""
+    agree within rounding but whose charges the document would book in other groups is refused,
+    at any amount, naming the charges (BG-21) and a group they would move to, and nothing is filed."""
     from celerp.exchange import ubl as ubl_io
     from celerp.exchange.en16931 import check
 
@@ -930,6 +930,19 @@ async def test_a_file_whose_groups_a_document_cannot_carry_is_refused_naming_the
     reason = r.json()["detail"]["params"]["reason"]["params"]
     assert (reason["term"], reason["what"]["message_key"]) == (term, "exchange.unreadable.what.spread"), reason
     assert await _received(client, auth) == []
+
+
+async def test_an_allowance_the_file_states_on_one_rate_is_booked_on_that_rate(client, session):
+    """An allowance the supplier states in the 21% group only is booked in that group: the 10%
+    group keeps its full taxable amount and tax, and the bill states the file's tax and total."""
+    from celerp.exchange import ubl as ubl_io
+
+    file = ubl(lines=((1, "100.00", "A", 21), (1, "100.00", "B", 10)), allowance="0.30")
+    model = ubl_io.read(file)
+    auth = await company(session)
+    booked = await _book(client, auth, await _imported(client, auth, file))
+    assert _tax_by_rate(booked) == {Decimal(21): Decimal("20.94"), Decimal(10): Decimal("10.00")}, booked
+    assert (Decimal(str(booked["tax"])), Decimal(str(booked["total"]))) == (model.tax_total, model.total), booked
 
 
 def _zero_codes() -> list[str]:

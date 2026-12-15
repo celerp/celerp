@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "la TVA recalculée des lignes vaut",
   "exchange.unreadable.what.category_amount": "la base imposable recalculée du document dans la catégorie {category} à {rate}% est de",
   "exchange.unreadable.what.category_vat": "la TVA recalculée du document dans la catégorie {category} à {rate}% est de",
-  "exchange.unreadable.what.spread": "le document les répartit dans la catégorie {category} à {rate}% pour",
+  "exchange.unreadable.what.spread": "le document les comptabilise dans la catégorie {category} à {rate}% pour",
   "exchange.unreadable.what.document": "le montant recalculé du document vaut",
   "exchange.unreadable.what.line_net": "le montant comptabilisé de la ligne {line} vaut",
   "exchange.unreadable.what.taxable": "le total des montants imposables du document vaut",

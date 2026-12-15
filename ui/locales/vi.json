@@ -9921,7 +9921,7 @@
   "exchange.unreadable.what.lines_vat": "thuế GTGT của các dòng sau khi tính lại bằng",
   "exchange.unreadable.what.category_amount": "số tiền chịu thuế của chứng từ thuộc loại {category} ở mức {rate}% sau khi tính lại là",
   "exchange.unreadable.what.category_vat": "thuế GTGT của chứng từ thuộc loại {category} ở mức {rate}% sau khi tính lại là",
-  "exchange.unreadable.what.spread": "chứng từ phân bổ chúng vào loại {category} ở mức {rate}% là",
+  "exchange.unreadable.what.spread": "chứng từ ghi nhận chúng vào loại {category} ở mức {rate}% là",
   "exchange.unreadable.what.document": "giá trị của chứng từ sau khi tính lại bằng",
   "exchange.unreadable.what.line_net": "giá trị hạch toán của dòng {line} bằng",
   "exchange.unreadable.what.taxable": "tổng các giá trị chịu thuế của chứng từ bằng",
