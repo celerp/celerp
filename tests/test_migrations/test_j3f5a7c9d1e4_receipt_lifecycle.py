@@ -35,16 +35,20 @@ def _step(state: str, amount_minor: int = 9000, outcome: str | None = None) -> d
             "occurred_at": f"2026-03-{10 if state == 'created' else 12}T10:00:00+00:00", "limit_minor": 9000}
 
 
-def _keep(sync_url: str, reference: str, *steps: dict) -> None:
-    disputes = {"dp_1": {"state": steps[-1]["state"], "outcome": steps[-1]["outcome"], "pending": list(steps)}}
+def _keep(sync_url: str, reference: str, *steps: dict, state: str | None = None, outcome: str | None = None) -> None:
+    disputes = {"dp_1": {"state": state or steps[-1]["state"], "outcome": outcome if state else steps[-1]["outcome"],
+                         "pending": list(steps)}}
     _run(sync_url, "INSERT INTO unmatched_payments (reference, amount_minor, currency, former_company, disputes) "
                    "VALUES (:r, 100, 'USD', 'c', CAST(:d AS json))", r=reference, d=json.dumps(disputes))
 
 
-def _kept_steps(sync_url: str, receipt: str) -> list[dict]:
+def _kept(sync_url: str, receipt: str) -> dict:
     (raw,), = _run(sync_url, "SELECT disputes FROM receipt_allocations WHERE reference = :r", r=receipt)
-    disputes = json.loads(raw) if isinstance(raw, str) else raw
-    return disputes["dp_1"]["pending"]
+    return (json.loads(raw) if isinstance(raw, str) else raw)["dp_1"]
+
+
+def _kept_steps(sync_url: str, receipt: str) -> list[dict]:
+    return _kept(sync_url, receipt)["pending"]
 
 
 def test_steps_of_one_dispute_kept_on_two_parts_are_merged_not_replaced():
@@ -54,6 +58,16 @@ def test_steps_of_one_dispute_kept_on_two_parts_are_merged_not_replaced():
         _keep(sync_url, "pi_split:in_b", _step("created"))
         upgrade_to(sync_url, _THIS)
         assert _kept_steps(sync_url, "pi_split") == [_step("created"), _step("funds_withdrawn")]
+
+
+def test_where_a_dispute_stands_on_one_part_is_kept_when_another_part_keeps_an_earlier_step():
+    with throwaway_db("lifecycle_standing") as (_, sync_url):
+        upgrade_to(sync_url, _BELOW)
+        _keep(sync_url, "pi_split:in_a", state="closed", outcome="won")
+        _keep(sync_url, "pi_split:in_b", _step("created"))
+        upgrade_to(sync_url, _THIS)
+        kept = _kept(sync_url, "pi_split")
+        assert (kept["state"], kept["outcome"], kept["pending"]) == ("closed", "won", [_step("created")])
 
 
 def test_two_accounts_of_one_step_refuse_the_upgrade_and_leave_the_database_as_it_was():
@@ -93,3 +107,16 @@ def test_a_kept_refund_comes_through_with_no_allocation_and_the_downgrade_takes_
                                                 "WHERE table_name = 'unmatched_refunds'")}
         assert "allocation_seq" not in columns
         assert _run(sync_url, "SELECT refund_id, document FROM unmatched_refunds") == [("re_old", "in_a")]
+
+
+def test_a_refund_kept_with_its_allocation_stops_the_downgrade_by_name():
+    with throwaway_db("lifecycle_refund_down") as (_, sync_url):
+        upgrade_to(sync_url, _THIS)
+        _run(sync_url, "INSERT INTO unmatched_refunds (refund_id, cycle, transition, reference, amount_minor, "
+                       "currency, former_company, document, allocation_seq) VALUES ('re_new', 1, 'refunded', "
+                       "'pi_x', 100, 'USD', 'c', 'in_b', 4)")
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="refund re_new"):
+            alembic_run(sync_url, "downgrade", _BELOW)
+        assert _run(sync_url, "SELECT version_num FROM alembic_version") == [(_THIS,)]
+        assert schema_of(sync_url) == before
