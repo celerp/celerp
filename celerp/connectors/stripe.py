@@ -365,21 +365,19 @@ async def bound_account(company_id) -> str | None:
 
 
 async def set_cancel_at_period_end(sub_id: str, *, account: str, company_id: str, cancel: bool, request_key: str,
-                                   preview: bool, undo: bool, generation: int,
+                                   preview: bool, generation: int,
                                    since: int | None = None) -> httpx.Response:
     """The relay's answer to setting whether a Stripe subscription ends at its current period
     end, the one write Celerp makes in Stripe (a person taking billing over, or handing it
     back, from the agreement page); a preview reads the same and writes nothing. Stripe applies
-    a repeated ``request_key`` once. An ``undo`` takes back the write made under ``request_key``:
-    the relay settles that write under its own key first, so no try of it can land after the
-    undo. A preview with ``since`` (epoch seconds, when the move began) also answers who changed
+    a repeated ``request_key`` once. A preview with ``since`` (epoch seconds, when the move began) also answers who changed
     the subscription since, as Stripe's events name it: ``made_by_key`` when the write of
     ``cancel`` under ``request_key`` changed it, ``changed_by_other`` when any other request
     changed when it ends. It carries the company and the installation's payment ``generation``
     (checkout_generation), admitted as every payment is, and is asked of ``account`` only."""
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
         return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(account),
-                                 json={"cancel": cancel, "request_key": request_key, "preview": preview, "undo": undo,
+                                 json={"cancel": cancel, "request_key": request_key, "preview": preview,
                                        "company_id": company_id, "generation": generation, "since": since})
 
 

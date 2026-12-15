@@ -7209,7 +7209,7 @@
   "subscriptions.stripe_notice_cancel_inside": "Stripe ስምምነት {label}ን በ{ends} ይሰርዛል፤ ይህም በክፍያ ጊዜ መካከል ነው።",
   "subscriptions.stripe_notice_stops": "Stripe ለስምምነት {label} ክፍያ መጠየቅን በ{ends} ያቆማል፤ Celerp ደግሞ ከዚያ ቀን በኋላ ክፍያ አይጠይቅም። ክፍያ መጠየቁን ለመቀጠል «በምትኩ በCelerp ክፍያ ይጠይቁ» የሚለውን ይምረጡ።",
   "subscriptions.err_stripe_change_not_applied": "Stripe ይህን ለውጥ አልተገበረም፣ ስለዚህ ምንም አልተለወጠም። አዲሱን ቅድመ እይታ ይመልከቱ፣ ከዚያ እንደገና ያረጋግጡ።",
-  "subscriptions.err_stripe_undo_expired": "Stripe ይህን ለውጥ አሁንም ይዞታል፤ ለውጡ ከአንድ ቀን በፊት በላይ ስለተጠየቀ Celerp በራሱ በStripe ውስጥ አይቀለብሰውም። በStripe ውስጥ ምዝገባውን ያረጋግጡ፣ ከዚያ ይህን ስምምነት ማን እንደሚያስከፍል ይግለጹ።",
+  "subscriptions.err_stripe_change_unsettled": "Celerp ይህን ለውጥ ማጠናቀቅ አልቻለም፤ በራሱም Stripeን ዳግም አይቀይርም። ምዝገባው በአሁኑ ጊዜ መጨረሻ ላይ እንዲሰረዝ መዘጋጀቱን በStripe ውስጥ ያረጋግጡ (Celerp የሚያስከፍል ከሆነ መዘጋጀት አለበት፣ Stripe የሚያስከፍል ከሆነ ደግሞ መዘጋጀት የለበትም)፣ ካስፈለገ እዚያው ያስተካክሉት፣ ከዚያ ይህን ስምምነት ማን እንደሚያስከፍል ይግለጹ።",
   "subscriptions.err_stripe_changed_outside": "ይህ ምዝገባ አሁን በStripe ውስጥ በራሱ ቀን እንዲያበቃ ተቀናብሯል፤ ይህ ለውጥ ያንን አልጠየቀም፣ ስለዚህ Celerp ለውጡን በራሱ አያጠናቅቅም ወይም አይቀለብስም። ምዝገባውን በStripe ውስጥ ያረጋግጡ፣ ከዚያ ይህን ስምምነት ማን እንደሚያስከፍል ይግለጹ።",
   "subscriptions.err_stripe_change_unattributed": "Stripe ይህን ለውጥ Celerp እንዳደረገው አያሳይም፣ ወይም ከዚያ በኋላ ሌላ ሰው ምዝገባው የሚያበቃበትን ጊዜ ቀይሯል፤ ስለዚህ Celerp ለውጡን በራሱ አያጠናቅቅም ወይም አይቀለብስም። ምዝገባውን በStripe ውስጥ ያረጋግጡ፣ ከዚያ ይህን ስምምነት ማን እንደሚያስከፍል ይግለጹ።",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ለStripe እንደገና ሊያስከፍለው ለሚችል ጊዜ የክፍያ መጠየቂያ ሰነድ አስቀድሞ አውጥቷል። ያንን ሰነድ ውድቅ ያድርጉ፣ የክፍያ ጊዜውን እንደገና ይክፈቱና ከዚያ የክፍያ ጥያቄን ወደ Stripe ይመልሱ።",

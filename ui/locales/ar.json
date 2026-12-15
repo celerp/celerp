@@ -7209,7 +7209,7 @@
   "subscriptions.stripe_notice_cancel_inside": "يلغي Stripe الاتفاق {label} في {ends}، خلال فترة فوترة.",
   "subscriptions.stripe_notice_stops": "يتوقف Stripe عن فوترة الاتفاق {label} في {ends}، ولا يفوتره Celerp بعد ذلك اليوم. للاستمرار في فوترته، اختر «إصدار الفواتير عبر Celerp بدلًا من ذلك».",
   "subscriptions.err_stripe_change_not_applied": "لم يطبّق Stripe هذا التغيير، لذا لم يتغير شيء. راجع المعاينة الجديدة، ثم أكّد مرة أخرى.",
-  "subscriptions.err_stripe_undo_expired": "لا يزال Stripe يحتفظ بهذا التغيير الذي طُلب قبل أكثر من يوم، لذلك لن يتراجع عنه Celerp في Stripe من تلقاء نفسه. تحقق من الاشتراك في Stripe، ثم حدد من يصدر فواتير هذه الاتفاقية.",
+  "subscriptions.err_stripe_change_unsettled": "لم يتمكن Celerp من إتمام هذا التغيير ولن يغيّر Stripe مرة أخرى من تلقاء نفسه. تحقق في Stripe مما إذا كان الاشتراك مضبوطًا على الإلغاء في نهاية الفترة الحالية (يجب أن يكون كذلك إذا كان Celerp يصدر الفواتير، ويجب ألا يكون كذلك إذا كان Stripe يصدرها)، وصحّحه هناك إذا لزم الأمر، ثم حدد من يصدر فواتير هذه الاتفاقية.",
   "subscriptions.err_stripe_changed_outside": "تم ضبط هذا الاشتراك الآن في Stripe لينتهي في تاريخ خاص به، وهو ما لم يطلبه هذا التغيير، لذلك لن يُتم Celerp التغيير أو يتراجع عنه من تلقاء نفسه. تحقق من الاشتراك في Stripe، ثم حدد من يصدر فواتير هذه الاتفاقية.",
   "subscriptions.err_stripe_change_unattributed": "لا يُظهر Stripe هذا التغيير على أنه التغيير الذي أجراه Celerp، أو أن أحدًا غيّر بعده موعد انتهاء الاشتراك، لذلك لن يُتم Celerp التغيير أو يتراجع عنه من تلقاء نفسه. تحقق من الاشتراك في Stripe، ثم حدد من يصدر فواتير هذه الاتفاقية.",
   "subscriptions.err_celerp_billed_stripe_period": "أصدر Celerp بالفعل فاتورة عن فترة سيعيد Stripe إصدار فاتورة عنها. ألغِ تلك الفاتورة وأعد فتح فترتها، ثم أعد مسؤولية الفوترة إلى Stripe.",
