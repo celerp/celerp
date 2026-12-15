@@ -76,6 +76,7 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
     return {
         "id": iid, "object": "invoice", "number": number, "status": status, "currency": currency,
         "billing_reason": billing_reason or ("subscription_cycle" if subscription else "manual"),
+        "subtotal": sum(li["amount"] for li in (lines or [line])),
         "total": amount if total is None else total, "amount_due": amount, "amount_paid": paid,
         "amount_remaining": amount - paid, "created": epoch(created or finalized),
         "due_date": epoch(due) if due else None,
