@@ -221,7 +221,11 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
     the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
     from its rate (BR-CO-17), or any other rule our own import checks (check), as a file our
-    own import refuses is never sent."""
+    own import refuses is never sent: the file read back is held to our import's own check
+    (routes_share.einvoice_document) before it is returned."""
+    from celerp.exchange import ubl
+    from celerp_docs.routes_share import einvoice_document
+
     try:
         invoice = from_document(doc)
     except _Unstated as exc:
@@ -232,6 +236,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
         _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), ZERO,
                _what("breakdown"))
         check(invoice)
+        einvoice_document(ubl.read(ubl.write(invoice)), {})
     except _GroupTaxOverUnit as exc:
         raise Unexportable("err_group_tax_rounding", doc_id=doc_id) from exc
     except Unreadable as exc:
@@ -242,24 +247,35 @@ def exported(doc: dict, doc_id: str) -> Invoice:
 def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str, received: bool) -> list[Decimal]:
     """Each line's share of the header discount, the one spread both what the export states for
     each VAT group and what the import's check expects of the document it books: the line's
-    amount less the base its taxes take (discounted_line_amounts, rounded as a tax rounds it), then
-    what those roundings leave of the discount over the lines by the shares they took (by their
-    amounts when none took any), so the shares add up to the discount. A line that takes money off
-    carries none, nor on a received document the payable rounding amount (its one line with no
-    tax, in no VAT group)."""
+    amount less the base its taxes take (discounted_line_amounts, rounded as a tax rounds it, so a
+    line that takes money off takes a share below 0), then what those roundings leave of the
+    discount over the VAT groups by what their lines add up to, and each group's part over its
+    lines that add money, so the shares add up to the discount and a group whose lines carry it
+    takes its part however the bases round. On a received document the payable rounding amount
+    (its one line with no tax) is in no VAT group and takes none."""
     from celerp_docs.doc_money import discounted_line_amounts
     from celerp.tax_regimes import tax_entries
 
-    carrying = [amount if amount > 0 and (not received or tax_entries(li.get("taxes"))) else ZERO
-                for li, amount in zip(items, gross, strict=True)]
-    if discount <= 0 or not any(carrying):
-        return [ZERO] * len(items)
-    shares = [money_net(amount, round_money(based, currency)) if weight else ZERO
-              for amount, weight, based in zip(gross, carrying, discounted_line_amounts(items, discount, currency),
-                                               strict=True)]
-    weights = [max(share, ZERO) for share in shares] if any(share > 0 for share in shares) else carrying
-    rest = allocate_pro_rata(money_net(discount, money_total(shares)), weights, currency)
-    return [money_total((share, part)) for share, part in zip(shares, rest, strict=True)]
+    groups: dict[tuple[str, Decimal], list[int]] = {}
+    for n, li in enumerate(items):
+        if taxes := tax_entries(li.get("taxes")):
+            groups.setdefault((_category(taxes[0], received), to_decimal(taxes[0].get("rate") or 0)), []).append(n)
+        elif not received:
+            groups.setdefault(("Z", ZERO), []).append(n)
+    weights = [max(money_total(gross[n] for n in lines), ZERO) for lines in groups.values()]
+    shares = [ZERO] * len(items)
+    if discount <= 0 or not any(weights):
+        return shares
+    based = discounted_line_amounts(items, discount, currency)
+    for lines in groups.values():
+        for n in lines:
+            shares[n] = money_net(gross[n], round_money(based[n], currency))
+    rest = money_net(discount, money_total(shares))
+    for lines, weight, part in zip(groups.values(), weights, allocate_pro_rata(rest, weights, currency), strict=True):
+        if weight:
+            for n, extra in zip(lines, allocate_pro_rata(part, [max(gross[n], ZERO) for n in lines], currency), strict=True):
+                shares[n] = money_total((shares[n], extra))
+    return shares
 
 
 def from_document(doc: dict, *, received: bool = False) -> Invoice:

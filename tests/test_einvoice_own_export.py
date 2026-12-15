@@ -102,3 +102,20 @@ def test_every_generated_discounted_document_round_trips_through_our_own_import(
             failures.append((n, state["currency"], state.get("discount_type"), state.get("discount"), wrong[0][:160]))
     assert exported > 250
     assert failures == []
+
+
+def test_a_file_our_import_would_refuse_is_never_exported(monkeypatch):
+    """exported holds the file it builds to our import's own check: an export whose discount lands in another VAT
+    group than the import expects (the whole 0.01 on the exempt line here) is refused, not sent."""
+    spread = en._discount_shares
+
+    def other_group(discount, items, gross, currency, received):
+        if received:
+            return spread(discount, items, gross, currency, received)
+        return [Decimal(0)] * (len(items) - 1) + [discount]
+
+    monkeypatch.setattr(en, "_discount_shares", other_group)
+    lines, fields = CASES["0.01 off a 21% and an exempt line"]
+    with pytest.raises(en.Unexportable) as refused:
+        en.exported(_priced(lines, **fields), "doc:INV-1")
+    assert refused.value.key == "err_unexportable"
