@@ -1338,3 +1338,113 @@ async def test_takeover_refuses_a_schedule_stripe_changed(stripe_company, subscr
     r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
     assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_schedule_differs", r.text
     assert co.relay.writes() == []
+
+
+# -- What a line charges is what Stripe invoiced ------------------------------------------
+# A subscription is billed in its own currency (Subscription.currency): a price whose default
+# currency is another charges its currency_options entry for it, and Stripe states no amount
+# there otherwise. Tiered prices (billing_scheme tiered, no unit_amount) charge by tier. The
+# oracle is Stripe's own charge (the amount of the subscription's latest recurring invoice, or
+# what the price states in the billed currency), written here from Stripe's rules, or a named
+# refusal; never an amount Stripe does not charge.
+
+REFUSE = "refuse"
+_TIERS = {"billing_scheme": "tiered", "tiers_mode": "graduated", "unit_amount": None,
+          "tiers": [{"up_to": 10, "unit_amount": 1000, "flat_amount": None},
+                    {"up_to": None, "unit_amount": 800, "flat_amount": None}]}
+# shape: (price changes, quantity, Stripe's charge in minor units, the import's answer, the takeover's answer)
+_SHAPES = {
+    "same": ({}, 1, 10000, {100.0}, {100.0}),
+    "package": ({"unit_amount": 5000, "transform_quantity": {"divide_by": 10, "round": "up"}}, 15, 10000,
+                {100.0}, {100.0}),
+    "option": ({"currency": "eur", "currency_options": {"usd": {"unit_amount": 11000}}}, 1, 11000,
+               {110.0, REFUSE}, {110.0, REFUSE}),
+    "no_option": ({"currency": "eur"}, 1, 11000, {REFUSE}, {REFUSE}),
+    "tiered": (_TIERS, 15, 14000, {REFUSE}, {REFUSE}),
+    # A charge the price alone does not explain (metering, a credit, an axis Celerp does not model):
+    # the import mirrors the price; taking over must not bill other than Stripe did.
+    "unmodelled": ({}, 1, 11000, {100.0, REFUSE}, {REFUSE}),
+}
+# Shapes the import refuses reach the takeover by a change in Stripe after the same-currency import.
+_EDITED = {"no_option", "tiered"}
+
+
+def _shaped(name: str) -> dict:
+    changes, qty, _, _, _ = _SHAPES[name]
+    sub = subscription()
+    item = sub["items"]["data"][0]
+    item["price"].update(json.loads(json.dumps(changes)))
+    item["quantity"] = qty
+    return sub
+
+
+def _total(ag: dict | None):
+    if ag is None:
+        return REFUSE
+    return round(sum(float(li["quantity"]) * float(li["unit_price"]) for li in ag["line_items"]), 2)
+
+
+def _answer(r):
+    """The takeover's answer: the first period's total offered, or REFUSE for a refusal by name
+    (any other refusal is no answer the grid accepts)."""
+    if r.status_code == 200:
+        return r.json().get("total")
+    code = _code(r) if r.status_code == 409 else ""
+    named = code.startswith("subscriptions.err_takeover_") and code != "subscriptions.err_takeover_preview_differs"
+    return REFUSE if named else f"{r.status_code} {code}"
+
+
+def _edit_to(co, name: str) -> None:
+    item = co.relay.objects["sub_1"]["items"]["data"][0]
+    item["price"].update(json.loads(json.dumps(_SHAPES[name][0])))
+    item["quantity"] = _SHAPES[name][1]
+    co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
+
+
+@pytest.mark.parametrize("path", ["import", "preview", "confirm", "recovery"])
+@pytest.mark.parametrize("shape", list(_SHAPES))
+async def test_line_amount_is_what_stripe_invoiced(stripe_company, subscriptions_running, monkeypatch, shape, path):
+    """Import, preview, confirmation and recovery of an interrupted move answer Stripe's charge
+    for the period in the subscription's currency, or refuse by name with nothing written and
+    Stripe still billing; the same-currency subscription is imported and offered at its amount."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    _, _, charge, at_import, at_takeover = _SHAPES[shape]
+    edited = shape in _EDITED and path != "import"
+    sub = subscription() if edited else _shaped(shape)
+    billed = invoice("in_mar", subscription="sub_1", period=MARCH, amount=10000 if edited else charge,
+                     finalized="2026-03-01T01:00:00")
+    await turned_on(co)
+    co.relay.add(sub, billed)
+    assert (await sync(co, "subscriptions")).ok and (await sync(co, "orders")).ok
+    ag = await agreement_of(co, "sub_1")
+    if path == "import":
+        assert _total(ag) in at_import, f"{shape}: imported at {_total(ag)}, Stripe charges {charge / 100}"
+        return
+    eid = ag["entity_id"]
+    if edited and path == "preview":
+        _edit_to(co, shape)
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    if path == "preview" or _answer(r) == REFUSE:
+        if path != "preview":       # a refused preview leaves nothing a confirm could take
+            r = await _owner(co, eid, owner="celerp", mode="manual_due", binding="0" * 64)
+        assert _answer(r) in at_takeover, f"{shape}/{path}: answered {_answer(r)}, Stripe charges {charge / 100}"
+        assert co.relay.writes() == [] if _answer(r) == REFUSE else True
+        return
+    assert r.status_code == 200, r.text
+    shown, key = r.json(), str(uuid.uuid4())
+    if path == "recovery":
+        real = _cut_off_after_stripe(co, monkeypatch, applied=True)
+        with pytest.raises(asyncio.CancelledError):
+            await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+        monkeypatch.setattr(co.relay, "_cancel", real)
+    if edited:
+        _edit_to(co, shape)
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    answer = shown["total"] if r.status_code == 200 else _answer(r)
+    assert answer in at_takeover, f"{shape}/{path}: answered {answer}, Stripe charges {charge / 100}"
+    ag = await agreement_of(co, "sub_1")
+    if answer == REFUSE:
+        assert _owner_of(ag) == "stripe" and not co.relay.objects["sub_1"]["cancel_at_period_end"], (shape, path)
+    else:
+        assert _owner_of(ag) == "celerp" and _total(ag) == answer, (shape, path, _total(ag))

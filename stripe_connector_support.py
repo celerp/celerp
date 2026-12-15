@@ -55,9 +55,12 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
             finalized: str = "2026-03-01T10:00:00", created: str | None = None,
             due: str | None = None, paid_parts: list[tuple[str, int, str]] | None = None,
             subscription: str | None = None, period: tuple[str, str] | None = None,
-            lines: list[dict] | None = None, total: int | None = None) -> dict:
+            lines: list[dict] | None = None, total: int | None = None,
+            billing_reason: str | None = None) -> dict:
     """A finalized invoice of one line. ``paid_parts`` are (payment id, amount, paid at)
-    InvoicePayments; a paid invoice with none is paid by one payment ``pi_<id>``."""
+    InvoicePayments; a paid invoice with none is paid by one payment ``pi_<id>``. Its
+    billing_reason is Stripe's: a subscription's renewal (subscription_cycle) unless given, else
+    manual."""
     cust = cust or customer()
     if paid_parts is None:
         paid_parts = [(f"pi_{iid[3:]}", amount, finalized)] if status == "paid" else []
@@ -72,6 +75,7 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
     paid = sum(p[1] for p in paid_parts)
     return {
         "id": iid, "object": "invoice", "number": number, "status": status, "currency": currency,
+        "billing_reason": billing_reason or ("subscription_cycle" if subscription else "manual"),
         "total": amount if total is None else total, "amount_due": amount, "amount_paid": paid,
         "amount_remaining": amount - paid, "created": epoch(created or finalized),
         "due_date": epoch(due) if due else None,
