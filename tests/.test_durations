@@ -29731,7 +29731,6 @@
     "tests/test_dispute_oracle.py::test_random_dispute_follow_ups_agree_with_the_reference_model[random-1]": 0.8521280052373186,
     "tests/test_dispute_oracle.py::test_random_dispute_follow_ups_agree_with_the_reference_model[random-2]": 0.9716482049552724,
     "tests/test_dispute_oracle.py::test_random_dispute_follow_ups_agree_with_the_reference_model[random-3]": 0.6560250730253756,
-    "tests/test_payment_disputes.py::test_a_dispute_delivered_before_its_payment_waits_for_it": 0.5105766670312732,
     "tests/test_payment_disputes.py::test_a_dispute_of_the_whole_charge_after_a_partial_refund_is_recorded[lost]": 0.7098041168646887,
     "tests/test_payment_disputes.py::test_a_dispute_of_the_whole_charge_after_a_partial_refund_is_recorded[won]": 0.870633250917308,
     "tests/test_payment_disputes.py::test_a_dispute_past_the_charge_or_in_another_currency_is_told_at_every_step": 0.5762008740566671,
@@ -32199,7 +32198,6 @@
     "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/e6f3a9b4c1d5_ledger_balance_move_lookup.py]": 0.008039565058425069,
     "default_modules/celerp-subscriptions/tests/test_owned_fields.py::test_create_edit_and_import_refuse_an_owned_or_removed_field_by_name[stripe_ended]": 0.6484751650132239,
     "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py]": 0.018160094739869237,
-    "tests/test_unlinked_payment_followons.py::test_before_the_payment_arrives_only_a_refund_is_kept": 0.342,
     "tests/test_unlinked_payment_followons.py::test_each_later_delivery_is_kept_with_the_unmatched_payment": 0.325,
     "tests/test_unlinked_payment_followons.py::test_every_delivery_reads_its_payload_through_the_shared_check": 0.025,
     "tests/test_unlinked_payment_followons.py::test_recorded_on_an_invoice_every_later_delivery_lands_there": 0.673,
@@ -38952,5 +38950,13 @@
     "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment_release-not recorded]": 0.0026893094182014465,
     "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.payment_release-recorded]": 0.0026983818970620632,
     "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.refund-not recorded]": 0.0028892490081489086,
-    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.refund-recorded]": 0.0027250321581959724
+    "tests/test_gateway/test_client.py::test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it[invoice.refund-recorded]": 0.0027250321581959724,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_as_it[False-1]": 2.7444713269360363,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_as_it[False-25]": 1.283233872614801,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_as_it[True-1]": 1.29493321897462,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_does_not_name_as_the_takeovers_is_never_settled_as_it[True-25]": 1.2662546779029071,
+    "tests/test_lock_order_deadlocks.py::test_a_dispute_kept_on_a_payment_and_a_company_reset_wait_for_each_other": 0.4167754533700645,
+    "tests/test_payment_disputes.py::test_a_dispute_delivered_before_its_payment_is_kept_until_it_arrives": 0.5125556038692594,
+    "tests/test_payment_disputes.py::test_a_dispute_on_an_invoice_that_is_gone_is_kept_and_told_as_waiting": 0.45630337251350284,
+    "tests/test_unlinked_payment_followons.py::test_before_the_payment_arrives_a_refund_and_a_dispute_are_kept": 0.25583291659131646
 }
