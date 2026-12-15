@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "A conta {code} nunca foi a conta de {role}.",
   "inventory.booked_account_locks_type": "Este item possui estoque contabilizado na conta de estoque {code}, portanto seu tipo de estoque e sua condição de consignação não podem ser alterados. Venda, baixe ou devolva o estoque para rascunho primeiro.",
   "error.stripe_amount_inexact": "{value} não é um valor Stripe exato em {code}",
+  "error.stripe_dispute_conflict": "A disputa Stripe {dispute} do pagamento {reference} tem dois registos diferentes da etapa {state}, por isso nada foi alterado. Verifique ambos os registos no Stripe antes de tentar novamente.",
   "chart.account_not_found": "O Celerp não encontrou esta conta. Ela pode ter sido excluída. Selecione Tentar novamente.",
   "chart.type_change_blocked_by_role": "A conta {code} é a conta de lançamento para {roles}; uma conta do tipo {type} não pode cumprir essa função.",
   "chart.type_change_blocked_by_history": "A conta {code} possui lançamentos contábeis, portanto seu tipo não pode ser alterado. Crie uma nova conta do tipo correto em vez disso.",

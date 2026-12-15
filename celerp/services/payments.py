@@ -294,7 +294,21 @@ def _again_when_moved(receive):
     return again
 
 
+def _then_place_kept_disputes(receive):
+    """Once a delivery of a payment or a card dispute is recorded and committed, post what
+    its payment keeps of a dispute in the books that own it (place_kept_disputes)."""
+    @functools.wraps(receive)
+    async def placed(payload: dict) -> bool:
+        done = await receive(payload)
+        named = _delivered_for(payload)
+        if done is True and named is not None:
+            await place_kept_disputes(named[2])
+        return done
+    return placed
+
+
 @_on_invoices
+@_then_place_kept_disputes
 @_again_when_moved
 async def receive_payment(payload: dict) -> bool:
     """Record an online payment delivered by Celerp Connect: on its invoice, on the
@@ -974,20 +988,44 @@ async def _put_disputes(session, cid: uuid.UUID, reference: str, prefer: str | N
             await _move_dispute(session, cid, row, payment, dispute_id, dispute, came_from)
         return
     kept = await _receipt_lifecycle(session, reference, lock=False)
-    kept.disputes = {**(kept.disputes or {}), **{i: dict(d) for i, d in moving}}
+    stored = dict(kept.disputes or {})
+    for dispute_id, dispute in moving:
+        pending = (stored.get(dispute_id) or {}).get("pending")  # kept steps stay, after it
+        stored[dispute_id] = {**dispute, **({"pending": pending} if pending else {})}
+    kept.disputes = stored
+
+
+_STEP_FACTS = ("outcome", "amount_minor", CURRENCY, "occurred_at")
+
+
+def _merge_dispute_step(pending: list[dict], step: dict, reference: str, dispute_id: str) -> list[dict]:
+    """The steps *pending* a payment keeps of one card dispute, in order, with *step* merged
+    in by its identity (its state, as dispute_step_key names it): added after them when
+    absent. Present, the facts both were checked on must agree (outcome, amount, currency,
+    when it happened, and the amount it was checked against where both carry one; a missing
+    one is taken from the other), else Refused: neither is overwritten."""
+    pending = [dict(p) for p in pending]
+    same = next((p for p in pending if p["state"] == step["state"]), None)
+    if same is None:
+        return [*pending, dict(step)]
+    limits = {same.get("limit_minor"), step.get("limit_minor")} - {None}
+    if len(limits) > 1 or any(same.get(f) != step.get(f) for f in _STEP_FACTS):
+        raise Refused("error.stripe_dispute_conflict", dispute=dispute_id, reference=reference,
+                      state=step["state"])
+    same["limit_minor"] = next(iter(limits), None)
+    return pending
 
 
 async def _keep_dispute_step(session, reference: str, dispute_id: str, step: dict, *, lock: bool) -> None:
     """Keep the step *step* of the card dispute *dispute_id* on the provider payment
     *reference* while no invoice of a company here holds the payment (it is not here yet,
     unmatched, or off its invoice, or its company is gone or was reset: keep_company_disputes):
-    recorded, once per state, in the order kept, on the invoice that holds it next
-    (_place_receipt_disputes). Where the dispute stands reads as a payment entry's does."""
+    recorded, once per state (_merge_dispute_step), in the order kept, on the invoice that
+    holds it next (_place_receipt_disputes), unless its posting is found there. Where the
+    dispute stands reads as a payment entry's does."""
     row = await _receipt_lifecycle(session, reference, lock=lock)
     dispute = dict((row.disputes or {}).get(dispute_id) or {})
-    pending = list(dispute.get("pending") or [])
-    if step["state"] not in {*dispute.get("steps", ()), *(p["state"] for p in pending)}:
-        pending.append(step)
+    pending = _merge_dispute_step(dispute.get("pending") or [], step, reference, dispute_id)
     decided = dispute.get("state") == "closed"
     dispute.update(pending=pending, state="closed" if decided else step["state"],
                    outcome=dispute.get("outcome") if decided else step["outcome"])
@@ -1000,45 +1038,60 @@ async def keep_company_disputes(session, company_id) -> None:
     checked (the ledger's ``doc.payment.disputed`` entries, in the order they were made: state,
     outcome, amount, currency, when it happened, and the amount it was checked against), so the
     invoice that holds the payment next, in any company, records it again: the books that held
-    its postings go with the company. What the payment keeps of such a dispute as moved (its
-    recorded steps, _put_disputes) is replaced by those steps. A step recorded before the
-    checked amount was kept reads it from its payment entry when that held the whole payment,
-    else keeps none and is checked again where it is recorded. Taken before its unmatched
-    payments (unrecord_company), each payment's row in reference order."""
+    its postings go with the company. Each such dispute is rebuilt from those steps, in ledger
+    order, and the steps the payment already keeps of it, merged by identity
+    (_merge_dispute_step: a conflict refuses the reset, nothing is overwritten); what it kept
+    of the dispute as moved (its recorded steps, _put_disputes) goes with the postings. Other
+    disputes of the payment stay as they are. A step recorded before the checked amount was
+    kept takes the payment's kept one, else reads it from its payment entry when that held
+    the whole payment, else keeps none and is checked again where it is recorded. Taken
+    before its unmatched payments (unrecord_company), each payment's row in reference order."""
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
     entries = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.payment.disputed")
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == _DISPUTED)
         .order_by(LedgerEntry.id))).all()
-    kept: dict[str, list[tuple[str, dict]]] = {}
+    kept: dict[str, dict[str, list[dict]]] = {}
+    derived: dict[tuple[str, str, str], int] = {}
     for doc_id, data in entries:
-        limit = data.get("limit_minor")
         if "limit_minor" not in data:
             row = await session.get(Projection, (company_id, doc_id))
             payment = next((p for p in ((row.state or {}) if row is not None else {}).get("payments") or []
                             if p.get("index") == data["payment_index"]), None)
             if payment is not None and allocation_of(payment) == data["reference"]:
                 with contextlib.suppress(Refused):  # an amount Stripe never charged keeps none
-                    limit = to_stripe_amount(payment.get("amount") or 0, data[CURRENCY])
-        kept.setdefault(data["reference"], []).append((data["dispute_id"], {
+                    derived[data["reference"], data["dispute_id"], data["state"]] = to_stripe_amount(
+                        payment.get("amount") or 0, data[CURRENCY])
+        kept.setdefault(data["reference"], {}).setdefault(data["dispute_id"], []).append({
             "state": data["state"], "outcome": data.get("outcome"), "amount_minor": data["amount_minor"],
-            CURRENCY: data[CURRENCY], "occurred_at": data.get("occurred_at"), "limit_minor": limit}))
-    for reference, steps in sorted(kept.items()):
+            CURRENCY: data[CURRENCY], "occurred_at": data.get("occurred_at"),
+            "limit_minor": data.get("limit_minor")})
+    for reference, disputes in sorted(kept.items()):
         row = await _receipt_lifecycle(session, reference, lock=True)
-        moved = {d for d, _ in steps} & {d for d, v in (row.disputes or {}).items() if v.get("steps")}
-        if moved:
-            row.disputes = {d: v for d, v in row.disputes.items() if d not in moved} or None
-        for dispute_id, step in steps:
-            await _keep_dispute_step(session, reference, dispute_id, step, lock=False)
+        stored = dict(row.disputes or {})
+        for dispute_id, steps in sorted(disputes.items()):
+            pending: list[dict] = []
+            for step in [*steps, *((stored.get(dispute_id) or {}).get("pending") or [])]:
+                pending = _merge_dispute_step(pending, step, reference, dispute_id)
+            for step in pending:
+                if step.get("limit_minor") is None:
+                    step["limit_minor"] = derived.get((reference, dispute_id, step["state"]))
+            standing = next((s for s in pending if s["state"] == "closed"), pending[-1])
+            stored[dispute_id] = {"pending": pending, "state": standing["state"],
+                                  "outcome": standing.get("outcome")}
+        row.disputes = stored
 
 
 async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefer: str | None,
-                                  parts: list[tuple[str, int]]) -> None:
-    """Put the card disputes the provider payment *reference* keeps (ReceiptAllocation.disputes)
-    on the invoice of *cid* that holds it for a dispute now (_dispute_places, *prefer* first):
-    one taken off a share goes on as recorded (_move_dispute), and each step kept while no
-    invoice held the payment is recorded there (_record_dispute_step). Nothing changes while
-    no invoice holds a part. The caller holds the company and the payment's order."""
+                                  parts: list[tuple[str, int]], only: set[str] | None = None) -> None:
+    """Put the card disputes the provider payment *reference* keeps (ReceiptAllocation.disputes;
+    those of *only* when given) on the invoice of *cid* that holds it for a dispute now
+    (_dispute_places, *prefer* first): one taken off a share goes on as recorded
+    (_move_dispute), and each step kept while no invoice held the payment is recorded there
+    (_record_dispute_step), unless its posting survives (_dispute_posting): then it is not
+    posted again, and when the company whose books hold it still holds the payment, the rest
+    of the dispute is posted there, after it (place_kept_disputes). Nothing changes while no
+    invoice holds a part. The caller holds the company and the payment's order."""
     from celerp.services.company_lock import lock_projections
     kept = await session.scalar(select(ReceiptAllocation).where(ReceiptAllocation.reference == reference)
                                 .execution_options(populate_existing=True))
@@ -1051,24 +1104,59 @@ async def _place_receipt_disputes(session, cid: uuid.UUID, reference: str, prefe
     document, row, payment = held
     waiting: dict[str, dict] = {}
     for dispute_id, dispute in sorted(kept.disputes.items()):
+        if only is not None and dispute_id not in only:
+            waiting[dispute_id] = dispute
+            continue
         if dispute.get("steps"):
             await _move_dispute(session, cid, row, payment, dispute_id,
                                 {k: v for k, v in dispute.items() if k != "pending"}, reference)
         pending = list(dispute.get("pending") or [])
         while pending:
             step = pending[0]
-            # A step whose posting another company's books still hold (a copy restored from
-            # a backup) is recorded there: posting it again would count it twice.
-            if await _first_posting(session, [dispute_step_key(dispute_id, step["state"])]) is None:
+            posted = await _dispute_posting(session, reference, dispute_id, [step["state"]])
+            if posted is None:
                 await session.refresh(row)
                 payment = _first_holding([(document, allocation_of(payment))], {document: row})[2]
                 if await _record_dispute_step(session, cid, row, payment, document, reference, dispute_id,
                                               step) is not None:
                     break  # this step and the ones after it stay kept, in order
+            elif posted.company_id != cid and await _holds_receipt(session, posted.company_id, reference):
+                break  # posted, with the rest, in the books that hold it: place_kept_disputes
             pending.pop(0)
         if pending:
             waiting[dispute_id] = {**{k: v for k, v in dispute.items() if k != "steps"}, "pending": pending}
     kept.disputes = waiting or None
+
+
+async def _holds_receipt(session, company: uuid.UUID, receipt: str) -> bool:
+    """Whether an invoice of *company* holds a part of the provider payment *receipt*."""
+    return any(h.company == company and h.document for h in (await receipt_holdings(session, receipt, company)).values())
+
+
+async def place_kept_disputes(receipt: str) -> None:
+    """Post the steps the provider payment *receipt* keeps of each card dispute whose next
+    step's posting survives in a company's books (a copy restored from a backup) where an
+    invoice still holds the payment: there, after it (_place_receipt_disputes), one company
+    per transaction, never two company locks, so no step waits on a further delivery. Run
+    once the delivery or recording that kept them commits; nothing while none is kept."""
+    async with _own_session() as session:
+        kept = await session.scalar(select(ReceiptAllocation.disputes).where(ReceiptAllocation.reference == receipt))
+        owners: dict[uuid.UUID, tuple[str, set[str]]] = {}
+        for dispute_id, dispute in sorted((kept or {}).items()):
+            pending = dispute.get("pending") or []
+            posted = pending and await _dispute_posting(session, receipt, dispute_id, [pending[0]["state"]])
+            if posted and posted.entity_type == "doc":
+                owners.setdefault(posted.company_id, (posted.entity_id, set()))[1].add(dispute_id)
+    for company, (document, disputes) in sorted(owners.items(), key=lambda o: str(o[0])):
+        async with _own_session() as session:
+            try:
+                await _home_uses_documents(session, (company, document))
+            except ModuleRefused:
+                continue  # Documents are off there: the steps stay kept
+            if await _lock_company_of(session, company):
+                await _receipt_lifecycle(session, receipt, lock=True)
+                await _place_receipt_disputes(session, company, receipt, document, [], disputes)
+                await session.commit()
 
 
 async def _notify_share_not_moved(session, cid: uuid.UUID, doc_id: str, document: str, reference: str,
@@ -1320,6 +1408,7 @@ async def tell_stripe_sync_parked(session, company_id) -> None:
 # The steps of a card dispute Celerp Connect delivers, in order, and the decisions a closed
 # one carries.
 DISPUTE_STATES = ("created", "funds_withdrawn", "funds_reinstated", "closed")
+_DISPUTED = "doc.payment.disputed"  # the ledger event recording one step of a card dispute
 DISPUTE_OUTCOMES = ("won", "lost", "warning_closed")
 
 
@@ -1342,6 +1431,7 @@ _NEVER_RECORDED = (CURRENCY, "amount")
 
 
 @_on_invoices
+@_then_place_kept_disputes
 async def receive_dispute(payload: dict) -> bool:
     """Record a step of a customer's card dispute on the online payment it disputes
     (``record_stripe_dispute``), on the invoice holding the payment. Stripe disputes a
@@ -1390,7 +1480,7 @@ async def receive_dispute(payload: dict) -> bool:
             "limit_minor": payload["amount_received"] if parts is not None else None}
     async with _own_session() as session:
         home = await posting_home(session, reference, _company(origin),
-                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES])
+                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES], _DISPUTED)
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home or (_company(origin), doc_id)
@@ -1604,23 +1694,36 @@ def dispute_step_key(dispute_id: str, state: str) -> str:
     return f"stripe-dispute:{dispute_id}:{state}"
 
 
-async def _first_posting(session, keys: list[str], companies: set[uuid.UUID] | None = None):
+async def _first_posting(session, keys: list[str], companies: set[uuid.UUID] | None = None, *,
+                         event_type: str | None = None, receipt: str | None = None):
     """The first ledger entry (company, entity type and id, data) that posted any of *keys*,
     the names a payment-level step writes, in *companies*, or in any company when None; None
-    while none is posted."""
-    from celerp.models.ledger import LedgerEntry
+    while none is posted. With *event_type*, only an entry of that type recording the
+    provider payment *receipt* counts: an unrelated entry sharing a name is not a posting."""
+    from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
     query = select(LedgerEntry.company_id, LedgerEntry.entity_type, LedgerEntry.entity_id, LedgerEntry.data).where(
         LedgerEntry.idempotency_key.in_(keys))
     if companies is not None:
         query = query.where(LedgerEntry.company_id.in_(companies))
+    if event_type is not None:
+        query = query.where(LedgerEntry.event_type == event_type, ledger_field(PAYMENT_REFERENCE) == receipt)
     return (await session.execute(query.order_by(LedgerEntry.id).limit(1))).first()
 
 
-async def posting_home(session, receipt: str, origin: uuid.UUID | None,
-                       keys: list[str]) -> tuple[uuid.UUID, str] | None:
+async def _dispute_posting(session, receipt: str, dispute_id: str, states=DISPUTE_STATES,
+                           companies: set[uuid.UUID] | None = None):
+    """The first surviving posting (_first_posting) of any of the steps *states* of the card
+    dispute *dispute_id* of the provider payment *receipt*, in *companies* or anywhere."""
+    return await _first_posting(session, [dispute_step_key(dispute_id, s) for s in states], companies,
+                                event_type=_DISPUTED, receipt=receipt)
+
+
+async def posting_home(session, receipt: str, origin: uuid.UUID | None, keys: list[str],
+                       event_type: str | None = None) -> tuple[uuid.UUID, str] | None:
     """The company and document a payment-level step of the provider payment *receipt* (a
     fee transaction, a card dispute) posts on, *keys* being the ledger names that step
-    writes. Once any of them is posted, its company and document own every later delivery
+    writes (with *event_type*, only that event recording *receipt*: _first_posting). Once
+    any of them is posted, its company and document own every later delivery
     and step of it, wherever the payment's parts are recorded since: the owner is the
     ledger entry itself, so it changes only when that company is gone (its entries go with
     it). Before that: the company and invoice a person recorded the whole payment on, else
@@ -1629,7 +1732,8 @@ async def posting_home(session, receipt: str, origin: uuid.UUID | None,
     is gone). None when the payment is where Stripe delivered it."""
     holdings = await receipt_holdings(session, receipt, origin)
     companies = {h.company for h in holdings.values() if h.company is not None} | {origin} - {None}
-    owner = await _first_posting(session, keys, companies) if companies else None
+    owner = (await _first_posting(session, keys, companies, event_type=event_type, receipt=receipt)
+             if companies else None)
     if owner is not None:
         return owner.company_id, (owner.entity_id if owner.entity_type == "doc"
                                   else (owner.data or {}).get("record_id") or "")

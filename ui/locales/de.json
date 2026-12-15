@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "Konto {code} war noch nie das {role}-Konto.",
   "inventory.booked_account_locks_type": "Dieser Artikel hält Bestand, der auf das Bestandskonto {code} verbucht ist, daher können sein Bestandstyp und seine Kommissionsart nicht geändert werden. Verkaufen, abschreiben oder den Bestand zuerst auf Entwurf zurücksetzen.",
   "error.stripe_amount_inexact": "{value} ist kein exakter Stripe-Betrag in {code}",
+  "error.stripe_dispute_conflict": "Die Stripe-Anfechtung {dispute} zur Zahlung {reference} hat zwei unterschiedliche Einträge für den Schritt {state}, daher wurde nichts geändert. Prüfen Sie beide Einträge in Stripe, bevor Sie es erneut versuchen.",
   "chart.account_not_found": "Celerp konnte dieses Konto nicht finden. Es wurde möglicherweise gelöscht. Wählen Sie „Erneut versuchen“.",
   "chart.type_change_blocked_by_role": "Konto {code} ist das Buchungskonto für {roles}; ein Konto vom Typ {type} kann diese Funktion nicht erfüllen.",
   "chart.type_change_blocked_by_history": "Konto {code} enthält Buchungssätze, daher kann sein Typ nicht geändert werden. Erstellen Sie stattdessen ein neues Konto des richtigen Typs.",

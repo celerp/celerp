@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "መለያ {code} በፍጹም የ{role} መለያ ሆኖ አያውቅም።",
   "inventory.booked_account_locks_type": "ይህ ንብረት ለክምችት መለያ {code} የተመዘገበ ክምችት ይዟል፣ ስለዚህ የክምችት አይነቱ እና ላኪነቱ መቀየር አይቻልም። መጀመሪያ ክምችቱን ይሽጡ፣ ይሰርዙ ወይም ወደ ረቂቅ ይመልሱ።",
   "error.stripe_amount_inexact": "{value} ትክክለኛ የStripe መጠን በ{code} አይደለም",
+  "error.stripe_dispute_conflict": "የStripe ክርክር {dispute} በክፍያ {reference} ላይ ለ{state} ደረጃው ሁለት የተለያዩ መዝገቦች አሉት፣ ስለዚህ ምንም አልተቀየረም። እንደገና ከመሞከርዎ በፊት ሁለቱንም መዝገቦች በStripe ውስጥ ያረጋግጡ።",
   "chart.account_not_found": "Celerp ይህን መለያ ማግኘት አልቻለም። ተሰርዞ ሊሆን ይችላል። እንደገና ሞክር ይምረጡ።",
   "chart.type_change_blocked_by_role": "መለያ {code} ለ{roles} የማስመዝገቢያ መለያ ነው፤ የ{type} አይነት መለያ ይህን ማገልገል አይችልም።",
   "chart.type_change_blocked_by_history": "መለያ {code} የመዝገብ ግቤቶች አለው፣ ስለዚህ አይነቱ መቀየር አይችልም። በምትኩ ትክክለኛ አይነት ያለው አዲስ መለያ ይፍጠሩ።",

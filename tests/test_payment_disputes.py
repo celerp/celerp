@@ -12,6 +12,7 @@ the payment posts nothing."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -367,6 +368,7 @@ async def test_a_dispute_after_stripe_was_disconnected_is_still_recorded(real_en
 # --- Lifecycle through a company reset (keep_company_disputes, _place_receipt_disputes) ---
 # A split payment pi_split of 1000.00 (stripe_connector_support); its dispute dp_split.
 
+from company_backup_support import _data_dir  # noqa: E402,F401  (fixture)
 from stripe_connector_support import ledger_count, stripe_company, stripe_relay  # noqa: E402,F401  (fixtures)
 from test_split_payment_import import (  # noqa: E402
     _dispute, _journal, _other_doc, _reset, _second_company, _split, _two_open_invoices,
@@ -375,14 +377,14 @@ from test_split_payment_import import (  # noqa: E402
 _HELD_OFF = (("in_c", 90000),)  # Stripe's allocation giving the payment to an invoice not imported here
 
 
-async def _dispute_history(engine, company_id) -> list[tuple]:
-    """The company's ledger of dp_split's steps, in order, with the facts each was checked on."""
+async def _dispute_history(engine, company_id, dispute_id: str = "dp_split") -> list[tuple]:
+    """The company's ledger of a dispute's steps, in order, with the facts each was checked on."""
     async with maker(engine)() as s:
         rows = (await s.execute(text(
             "SELECT data FROM ledger WHERE company_id = :c AND event_type = 'doc.payment.disputed' "
             "ORDER BY id"), {"c": str(company_id)})).scalars().all()
     return [(d["state"], d.get("outcome"), d["amount_minor"], d["currency"], d.get("occurred_at"),
-             d.get("limit_minor")) for d in rows if d.get("dispute_id") == "dp_split"]
+             d.get("limit_minor")) for d in rows if d.get("dispute_id") == dispute_id]
 
 
 async def _moved_off_with_a_later_step_kept(co):
@@ -471,3 +473,103 @@ async def test_a_reset_refuses_a_kept_step_whose_facts_conflict_with_the_posted_
     async with maker(co.engine)() as s:
         with pytest.raises(Refused):
             await keep_company_disputes(s, uuid.UUID(co.cid))
+
+
+async def _kept_steps(engine) -> dict[str, list[tuple]]:
+    """The steps pi_split keeps of each dispute, as _dispute_history reads a posted one."""
+    async with maker(engine)() as s:
+        disputes = (await s.execute(text(
+            "SELECT disputes FROM receipt_allocations WHERE reference = 'pi_split'"))).scalar() or {}
+    return {i: [(p["state"], p.get("outcome"), p["amount_minor"], p["currency"], p.get("occurred_at"),
+                 p.get("limit_minor")) for p in d.get("pending") or []] for i, d in disputes.items()}
+
+
+async def test_repeated_resets_keep_every_step_and_leave_other_disputes(stripe_company, monkeypatch):
+    """Two steps of one dispute (one posted, one kept after the move) and another dispute the
+    payment kept before any invoice held it: a reset keeps all of them, as checked; a person of
+    another company records the share and each is posted there once; delivered again, nothing
+    new; that company reset in turn keeps the same steps on the same facts."""
+    from celerp.services.payments import receive_dispute
+    co = stripe_company
+    lost = await _moved_off_with_a_later_step_kept(co)
+    unrelated = {**_dispute(co, "created", amount_minor=5000, received=90000, shares=_HELD_OFF),
+                 "dispute_id": "dp_other"}
+    assert await receive_dispute(unrelated) is True
+    withdrawn = (await _dispute_history(co.engine, co.cid))[0]
+    closed = ("closed", "lost", 90000, "usd", lost["occurred_at"], 90000)
+    created = ("created", None, 5000, "usd", unrelated["occurred_at"], 90000)
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    assert await _kept_steps(co.engine) == {"dp_split": [withdrawn, closed], "dp_other": [created]}
+
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split:in_c", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    posted = {"dp_split": [withdrawn, closed], "dp_other": [created]}
+    assert {d: await _dispute_history(co.engine, other.cid, d) for d in posted} == posted
+    for delivery in (lost, unrelated):
+        assert await receive_dispute(delivery) is True
+    assert {d: await _dispute_history(co.engine, other.cid, d) for d in posted} == posted
+    journals = await _journal(SimpleNamespace(engine=co.engine, cid=other.cid), other.invoice, "dispute")
+    assert len(journals) == 2, "the withdrawal and the loss are posted once; the inquiry posts nothing"
+
+    r = await co.api.post("/companies/me/reset", json={"company_name": "Second Studio"}, headers=other.headers)
+    assert r.status_code == 200, r.text
+    assert await _kept_steps(co.engine) == posted, "a second reset lost or changed a kept step"
+
+
+async def test_a_kept_step_follows_a_withdrawal_a_restored_copy_still_holds(stripe_company, _data_dir, monkeypatch):
+    """A copy restored from a backup still holds the share and the withdrawal posted on it. The
+    company is reset and a person of another company records the rest of the payment: the loss
+    kept on the payment is posted in the copy, after its withdrawal, with no further delivery,
+    and nothing of the dispute is posted in the other company."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    from company_backup_support import released_backup, restore_as_new
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    shares = (("in_a", 60000), ("in_c", 30000))
+    assert await receive_payment(_split(co, 90000, shares=shares)) is True
+    assert await receive_dispute(_dispute(co, "funds_withdrawn", amount_minor=90000, received=90000,
+                                          shares=shares)) is True
+    copy = await restore_as_new(co, await released_backup(co))
+    withdrawn = (await _dispute_history(co.engine, co.cid))[0]
+    assert await receive_payment(_split(co, 90000, shares=_HELD_OFF)) is True
+    lost = {**_dispute(co, "closed", outcome="lost", amount_minor=90000, received=90000, shares=_HELD_OFF),
+            "occurred_at": "2026-03-20T10:00:00+00:00"}
+    assert await receive_dispute(lost) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split:in_c", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    assert await _dispute_history(co.engine, copy) == [
+        withdrawn, ("closed", "lost", 90000, "usd", lost["occurred_at"], 90000)]
+    assert await _dispute_history(co.engine, other.cid) == []
+    assert await _kept_steps(co.engine) == {}
+
+
+async def test_a_step_posted_before_limits_were_kept_takes_the_limit_its_payment_keeps(stripe_company, monkeypatch):
+    """A posted step written before steps carried the amount they were checked against, and the
+    same step kept on the payment with that amount: the reset keeps the step with the kept
+    amount and refuses nothing (only facts both sides checked are compared)."""
+    co = stripe_company
+    await _moved_off_with_a_later_step_kept(co)
+    async with maker(co.engine)() as s:
+        await s.execute(text(
+            "UPDATE ledger SET data = CAST(CAST(data AS JSONB) - 'limit_minor' AS JSON) "
+            "WHERE company_id = :c AND event_type = 'doc.payment.disputed'"), {"c": co.cid})
+        await s.commit()
+    unlimited = (await _dispute_history(co.engine, co.cid))[0]
+    assert unlimited[5] is None, "precondition: the posted step carries no limit"
+    async with maker(co.engine)() as s:
+        disputes = (await s.execute(text(
+            "SELECT disputes FROM receipt_allocations WHERE reference = 'pi_split'"))).scalar()
+        disputes["dp_split"]["pending"] = [{"state": "funds_withdrawn", "outcome": None, "amount_minor": unlimited[2],
+                                            "currency": unlimited[3], "occurred_at": unlimited[4],
+                                            "limit_minor": 90000}, *disputes["dp_split"]["pending"]]
+        await s.execute(text("UPDATE receipt_allocations SET disputes = CAST(:d AS JSON) WHERE reference = 'pi_split'"),
+                        {"d": json.dumps(disputes)})
+        await s.commit()
+    await _reset(co, monkeypatch)
+    assert (await _kept_steps(co.engine))["dp_split"][0] == (*unlimited[:5], 90000)

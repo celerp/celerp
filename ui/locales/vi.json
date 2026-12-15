@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "Tài khoản {code} chưa từng là tài khoản {role}.",
   "inventory.booked_account_locks_type": "Mặt hàng này đang giữ lượng hàng đã hạch toán vào tài khoản kho {code}, vì vậy loại kho và tình trạng ký gửi của nó không thể thay đổi. Hãy bán, xóa sổ hoặc đưa lượng hàng về bản nháp trước.",
   "error.stripe_amount_inexact": "{value} không phải là số tiền Stripe chính xác theo {code}",
+  "error.stripe_dispute_conflict": "Khiếu nại Stripe {dispute} của khoản thanh toán {reference} có hai bản ghi khác nhau cho bước {state}, nên không có gì được thay đổi. Hãy kiểm tra cả hai bản ghi trong Stripe trước khi thử lại.",
   "chart.account_not_found": "Celerp không tìm thấy tài khoản này. Có thể nó đã bị xóa. Hãy chọn Thử lại.",
   "chart.type_change_blocked_by_role": "Tài khoản {code} là tài khoản hạch toán cho {roles}; tài khoản loại {type} không thể đảm nhận vai trò này.",
   "chart.type_change_blocked_by_history": "Tài khoản {code} đã có các bút toán, nên không thể đổi loại. Hãy tạo một tài khoản mới với loại phù hợp thay thế.",

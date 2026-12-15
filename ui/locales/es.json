@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "La cuenta {code} nunca ha sido la cuenta de {role}.",
   "inventory.booked_account_locks_type": "Este artículo tiene stock contabilizado en la cuenta de inventario {code}, por lo que su tipo de inventario y su condición de consignación no se pueden cambiar. Venda, dé de baja o devuelva el stock a borrador primero.",
   "error.stripe_amount_inexact": "{value} no es un importe exacto de Stripe en {code}",
+  "error.stripe_dispute_conflict": "La disputa de Stripe {dispute} del pago {reference} tiene dos registros distintos de su paso {state}, así que no se cambió nada. Revisa ambos registros en Stripe antes de volver a intentarlo.",
   "chart.account_not_found": "Celerp no encontró esta cuenta. Puede que se haya eliminado. Seleccione Reintentar.",
   "chart.type_change_blocked_by_role": "La cuenta {code} es la cuenta de contabilización para {roles}; una cuenta de tipo {type} no puede cumplir esta función.",
   "chart.type_change_blocked_by_history": "La cuenta {code} tiene asientos contables, por lo que su tipo no se puede cambiar. Cree una nueva cuenta del tipo correcto en su lugar.",

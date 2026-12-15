@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "Il conto {code} non è mai stato il conto {role}.",
   "inventory.booked_account_locks_type": "Questo articolo detiene scorte contabilizzate sul conto di magazzino {code}, quindi il suo tipo di magazzino e il suo stato di conto deposito non possono cambiare. Vendi, elimina o riporta prima la scorta in bozza.",
   "error.stripe_amount_inexact": "{value} non è un importo Stripe esatto in {code}",
+  "error.stripe_dispute_conflict": "La contestazione Stripe {dispute} del pagamento {reference} ha due registrazioni diverse del passaggio {state}, quindi non è stato modificato nulla. Controlla entrambe le registrazioni in Stripe prima di riprovare.",
   "chart.account_not_found": "Celerp non ha trovato questo conto. Potrebbe essere stato eliminato. Seleziona Riprova.",
   "chart.type_change_blocked_by_role": "Il conto {code} è il conto di registrazione per {roles}; un conto di tipo {type} non può svolgere questa funzione.",
   "chart.type_change_blocked_by_history": "Il conto {code} ha registrazioni contabili, quindi il suo tipo non può essere modificato. Crea invece un nuovo conto del tipo corretto.",

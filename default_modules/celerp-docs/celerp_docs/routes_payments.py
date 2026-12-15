@@ -684,6 +684,7 @@ async def payments_unmatched_record(body: UnmatchedRecordBody, company_id=Depend
     except pay.UnmatchedRefused as refused:
         raise _unmatched_refused(refused) from None
     await session.commit()
+    await pay.place_kept_disputes(pay.receipt_of(body.reference))
     return {"reference": body.reference, "entity_id": body.entity_id}
 
 

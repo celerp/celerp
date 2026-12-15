@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "Akun {code} belum pernah menjadi akun {role}.",
   "inventory.booked_account_locks_type": "Barang ini memiliki stok yang dibukukan ke akun persediaan {code}, sehingga jenis persediaan dan status konsinyasinya tidak dapat diubah. Jual, hapusbukukan, atau kembalikan stok ke draf dahulu.",
   "error.stripe_amount_inexact": "{value} bukan jumlah Stripe yang tepat dalam {code}",
+  "error.stripe_dispute_conflict": "Sengketa Stripe {dispute} pada pembayaran {reference} memiliki dua catatan berbeda untuk langkah {state}, jadi tidak ada yang diubah. Periksa kedua catatan di Stripe sebelum mencoba lagi.",
   "chart.account_not_found": "Celerp tidak menemukan akun ini. Akun mungkin sudah dihapus. Pilih Coba lagi.",
   "chart.type_change_blocked_by_role": "Akun {code} adalah akun posting untuk {roles}; akun bertipe {type} tidak dapat melayani peran ini.",
   "chart.type_change_blocked_by_history": "Akun {code} memiliki entri jurnal, sehingga jenisnya tidak dapat diubah. Buat akun baru dengan jenis yang benar sebagai gantinya.",

@@ -6322,6 +6322,7 @@
   "posting.account_never_had_role": "Account {code} has never been the {role} account.",
   "inventory.booked_account_locks_type": "This item holds stock booked to inventory account {code}, so its inventory type and consignment cannot change. Sell, write off or return the stock to draft first.",
   "error.stripe_amount_inexact": "{value} is not an exact Stripe amount of {code}",
+  "error.stripe_dispute_conflict": "Stripe dispute {dispute} on payment {reference} has two different records of its {state} step, so nothing was changed. Check both records in Stripe before trying again.",
   "chart.account_not_found": "Celerp couldn't find this account. It may have been deleted. Select Try again.",
   "chart.type_change_blocked_by_role": "Account {code} is the posting account for {roles}; an account of type {type} cannot serve it.",
   "chart.type_change_blocked_by_history": "Account {code} has journal entries, so its type cannot change. Create a new account of the right type instead.",

@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "لم يكن الحساب {code} أبدًا حساب {role}.",
   "inventory.booked_account_locks_type": "يحتفظ هذا الصنف بمخزون مُسجَّل في حساب المخزون {code}، لذلك لا يمكن تغيير نوع مخزونه أو حالة الاستلام بالعُهدة. قم ببيع المخزون، أو إلغائه، أو إعادته إلى المسودة أولًا.",
   "error.stripe_amount_inexact": "{value} ليس مبلغًا دقيقًا بعملة Stripe {code}",
+  "error.stripe_dispute_conflict": "نزاع Stripe {dispute} على الدفعة {reference} له سجلان مختلفان لخطوة {state}، لذلك لم يتم تغيير أي شيء. تحقق من السجلين في Stripe قبل المحاولة مرة أخرى.",
   "chart.account_not_found": "لم يعثر Celerp على هذا الحساب. ربما تم حذفه. اختر إعادة المحاولة.",
   "chart.type_change_blocked_by_role": "الحساب {code} هو حساب الترحيل لـ{roles}؛ لا يمكن لحساب من نوع {type} أن يخدم هذا الغرض.",
   "chart.type_change_blocked_by_history": "يحتوي الحساب {code} على قيود يومية، لذلك لا يمكن تغيير نوعه. أنشئ حسابًا جديدًا من النوع الصحيح بدلًا من ذلك.",

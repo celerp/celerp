@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp import db_catalog
-from celerp.accounting_roles import refusal
+from celerp.accounting_roles import Refused, refusal
 from celerp.db import sqlstate
 
 from celerp.models.accounting import UserCompany
@@ -410,6 +410,8 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         await session.flush()
     except HTTPException as exc:  # the next session refused: a sign-out came first
         raise ResetRefused(exc.status_code, exc.detail, closure) from exc
+    except Refused as exc:  # a card dispute step its payment keeps conflicts with the books
+        raise ResetRefused(409, exc.detail, closure) from exc
     except SQLAlchemyError as exc:
         if isinstance(exc, DBAPIError) and sqlstate(exc) in BUSY:
             raise ResetRefused(409, _busy().detail, closure) from exc

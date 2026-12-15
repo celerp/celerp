@@ -6232,6 +6232,7 @@
   "posting.account_never_had_role": "アカウント{code}はこれまで{role}勘定であったことがありません。",
   "inventory.booked_account_locks_type": "この品目は在庫勘定{code}に記帳された在庫を保有しているため、在庫タイプと委託区分を変更できません。まず在庫を販売、償却、またはドラフトに戻してください。",
   "error.stripe_amount_inexact": "{value}は{code}の正確なStripe金額ではありません",
+  "error.stripe_dispute_conflict": "支払い{reference}のStripe異議申し立て{dispute}には、{state}の段階について異なる記録が2つあるため、何も変更されていません。再試行する前にStripeで両方の記録を確認してください。",
   "chart.account_not_found": "この勘定が見つかりませんでした。削除された可能性があります。「再試行」を選んでください。",
   "chart.type_change_blocked_by_role": "アカウント{code}は{roles}の記帳用アカウントです。タイプ{type}のアカウントはこの役割を果たせません。",
   "chart.type_change_blocked_by_history": "アカウント{code}には仕訳が存在するため、タイプを変更できません。代わりに正しいタイプの新しいアカウントを作成してください。",
