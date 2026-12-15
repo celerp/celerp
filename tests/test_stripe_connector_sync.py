@@ -1105,6 +1105,74 @@ async def test_stripe_invoice_tax_imported_and_unusable_quantity_listed(stripe_c
     assert [li["line_total"] for li in doc["line_items"]] == [100.0, 50.0]
 
 
+def _uneven(iid: str, amount: int, qty: int, *, currency: str = "usd", tax_included: int = 0) -> dict:
+    """An invoice of one line Stripe charges ``amount`` (minor units) for ``qty`` units, an amount
+    the quantity does not divide, with ``tax_included`` of it tax included in the price."""
+    inv = invoice(iid, number=f"EX-{iid[3:]}", amount=amount, currency=currency,
+                  status="paid" if amount > 0 else "open")
+    inv["lines"]["data"][0].update({"quantity": qty, "taxes": [{"amount": tax_included, "tax_behavior": "inclusive"}]
+                                    if tax_included else []})
+    if amount < 0:
+        inv.update({"status": "paid", "amount_due": 0, "amount_paid": 0, "amount_remaining": 0,
+                    "starting_balance": 0, "ending_balance": amount, "paid_out_of_band": False})
+        inv["status_transitions"]["paid_at"] = inv["status_transitions"]["finalized_at"]
+    return inv
+
+
+async def test_stripe_line_amount_its_quantity_does_not_divide_imports_at_stripes_amount(stripe_company):
+    """Stripe states a line's amount for its whole quantity: 3 units for 90.00 with 5.89 tax
+    included, 15 units on a graduated price for 140.00 and the same 3 units on an invoice below
+    zero (kept as a credit note) each import with Stripe's quantity, each line at Stripe's amount
+    net of included tax, and lines plus tax at Stripe's total; the unit price is worked out from
+    them and never keeps the document out. Lines that do not come to Stripe's total are still
+    listed."""
+    co = stripe_company
+    await turned_on(co)
+    mismatch = _uneven("in_qm", 9000, 3)
+    mismatch["total"] = 9100
+    co.relay.add(_uneven("in_q3", 9000, 3, tax_included=589), _uneven("in_q15", 14000, 15),
+                 _uneven("in_qn", -9000, 3, tax_included=-589), mismatch)
+    result = await sync(co)
+    assert reasons(result) == ["Does not match the Stripe total"], reasons(result)
+    assert await doc_of(co, "in_qm") is None
+    expected = {"in_q3": ("invoice", 3, 84.11, 5.89, 90.0), "in_q15": ("invoice", 15, 140.0, 0.0, 140.0),
+                "in_qn": ("credit_note", 3, 84.11, 5.89, 90.0)}
+    for iid, (doc_type, qty, line_total, tax, total) in expected.items():
+        doc = await doc_of(co, iid)
+        assert doc is not None, (iid, reasons(result))
+        (line,) = doc["line_items"]
+        assert (doc["doc_type"], line["quantity"], line["line_total"]) == (doc_type, qty, line_total), (iid, line)
+        assert (doc["subtotal"], doc["tax"], doc["total"]) == (line_total, tax, total), (iid, doc["total"])
+
+
+async def test_stripe_lines_keep_stripes_amounts_whatever_the_quantity_and_currency():
+    """For any line amount, quantity, included tax and sign, in a currency of 2, 0 or 3 decimals,
+    each line keeps Stripe's quantity and its amount net of included tax, the lines plus tax come
+    to Stripe's total, and the unit price worked out from them is a stored amount, never a
+    refusal (seeded draws plus the decisive cases: 1000 yen and 10.000 dinar for 3 units)."""
+    import random
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from celerp_docs.doc_service import _stripe_invoice_lines
+
+    places = {"usd": 2, "jpy": 0, "kwd": 3}
+    draws = random.Random(55)
+    # Stripe takes a three-decimal amount only in tens (its last digit 0).
+    step = {"usd": 1, "jpy": 1, "kwd": 10}
+    cases = [("jpy", 1000, 3, 0, 1), ("kwd", 10000, 3, 0, 1), ("usd", 9000, 3, 589, -1)] + [
+        (c, a * step[c], draws.randint(1, 999), draws.randint(0, a) * step[c], draws.choice((1, -1)))
+        for c, a in ((draws.choice(list(places)), draws.randint(1, 10 ** 8)) for _ in range(300))]
+    for currency, amount, qty, included, sign in cases:
+        inv = _uneven("in_p", sign * amount, qty, currency=currency, tax_included=sign * included)
+        lines, subtotal, tax = _stripe_invoice_lines(inv, currency.upper(), ZoneInfo("Asia/Bangkok"), sign)
+        net = Decimal(amount - included).scaleb(-places[currency])
+        (line,) = lines
+        assert (line["quantity"], Decimal(str(line["line_total"])), subtotal, tax) == (
+            qty, net, net, Decimal(included).scaleb(-places[currency])), (currency, amount, qty, included, sign)
+        assert isinstance(line["unit_price"], float)
+
+
 async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):
     co = stripe_company
     await turned_on(co)
