@@ -116,11 +116,16 @@ def financial_year(day: date, settings: dict, pack: dict) -> tuple[date, int]:
     holding ``day``. ``fiscal_year_start`` names the month on the calendar ``pack`` names
     (Gregorian when it names none); a calendar Celerp does not know raises CalendarError
     naming the company's country pack."""
-    name = (pack or {}).get("calendar") or "gregorian"
+    name, start = financial_year_basis(settings, pack)
     if name not in _CALENDARS:
         raise CalendarError("localization.err_calendar_unknown", calendar=str(name),
                             country=(settings.get("localization") or {}).get("country") or "")
-    return _CALENDARS[name](fiscal_year_start_month(settings.get("fiscal_year_start")), day)
+    return _CALENDARS[name](start, day)
+
+
+def financial_year_basis(settings: dict, pack: dict) -> tuple[str, int]:
+    """(calendar name, start month) the company's financial years are cut on (financial_year)."""
+    return (pack or {}).get("calendar") or "gregorian", fiscal_year_start_month(settings.get("fiscal_year_start"))
 
 
 def financial_year_start(day: date, settings: dict, pack: dict) -> date:

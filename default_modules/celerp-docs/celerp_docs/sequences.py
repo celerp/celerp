@@ -21,7 +21,7 @@ from celerp.models.projections import (
 from celerp.services.business_time import business_today
 from celerp.services.company_settings import NUMBERING_CONFIRMED as CONFIRMED
 from celerp.services.company_lock import lock_company
-from celerp.services.periods import CalendarError, financial_year
+from celerp.services.periods import CalendarError, financial_year, financial_year_basis
 
 _PREFIX_BY_DOC_TYPE = {
     "invoice": "INV",
@@ -133,21 +133,72 @@ def _expand_pattern(pattern: str, prefix: str, on: _Day, seq_num: int) -> str:
     return result
 
 
-def _period(pattern: str, on: _Day) -> str:
-    """The key of the numbering period ``on`` falls in, as far as the pattern can tell periods
-    apart; each period keeps its own counter (``period_counters``).
+def _period_inputs(pattern: str, fy: bool) -> tuple[str, ...]:
+    """What the period key of ``pattern`` names of a day, in key order: the financial year
+    (``fy``: the day is read in one), the year, the month, the day.
 
     No year token: one period forever. A financial-year token starts a period on the first day
     of each financial year. A month needs a year and a day needs the month, so {DD} without
     {MM} counts through the year and {MM} without a year never resets."""
-    parts = [on.fy[0].isoformat()] if on.fy else []
+    inputs = ["fy"] if fy else []
     if "{YYYY}" in pattern or "{YY}" in pattern:
-        parts.append(str(on.day.year))
-    if parts and "{MM}" in pattern:
-        parts.append(f"{on.day.month:02d}")
+        inputs.append("year")
+    if inputs and "{MM}" in pattern:
+        inputs.append("month")
         if "{DD}" in pattern:
-            parts.append(f"{on.day.day:02d}")
-    return "/".join(parts) or "*"
+            inputs.append("day")
+    return tuple(inputs)
+
+
+def _period(pattern: str, on: _Day) -> str:
+    """The key of the numbering period ``on`` falls in, as far as the pattern can tell periods
+    apart (_period_inputs); each period keeps its own counter (``period_counters``)."""
+    value = {"fy": lambda: on.fy[0].isoformat(), "year": lambda: str(on.day.year),
+             "month": lambda: f"{on.day.month:02d}", "day": lambda: f"{on.day.day:02d}"}
+    return "/".join(value[name]() for name in _period_inputs(pattern, on.fy is not None)) or "*"
+
+
+def _frame(settings: dict, pattern: str) -> dict:
+    """The numbering frame of ``pattern``: everything _period reads to cut days into periods,
+    which is what the pattern names of a day and, for a financial-year pattern, the calendar and
+    start month of the company's financial year. A period key names a period only in its frame."""
+    from celerp.localization import applied_pack
+
+    inputs = _period_inputs(pattern, _fy_pattern(pattern))
+    frame: dict = {"period": "/".join(inputs)}
+    if "fy" in inputs:
+        frame["calendar"], frame["start"] = financial_year_basis(settings, applied_pack(settings))
+    return frame
+
+
+def _first_day(key: str) -> date | None:
+    """The first day of the period ``key`` (_period) names, None for one period forever or a
+    key _period does not write."""
+    parts = key.split("/")
+    try:
+        fy = date.fromisoformat(parts.pop(0)) if len(parts[0]) == 10 else None
+        year = int(parts.pop(0)) if parts and len(parts[0]) == 4 else None
+        month = int(parts.pop(0)) if parts else None
+        day = int(parts.pop(0)) if parts else 1
+        if parts or (fy is None and year is None):
+            return None
+        if month is None:
+            return max(fy, date(year, 1, 1)) if fy and year else fy or date(year, 1, 1)
+        if year is None:
+            year = fy.year if month >= fy.month else fy.year + 1
+        return date(year, month, day)
+    except (ValueError, TypeError):
+        return None
+
+
+def _in_frame(settings: dict, pattern: str, key: str) -> bool:
+    """Whether the period ``key`` is one of ``pattern``'s frame (_frame): the key _period gives in
+    it to the first day ``key`` names is ``key``. A counter keeps no frame, so a key named under
+    another pattern, financial-year start or calendar is not a period of this frame."""
+    if key == "*":
+        return not _period_inputs(pattern, _fy_pattern(pattern))
+    first = _first_day(key)
+    return first is not None and _period(pattern, _numbering_day(settings, pattern, first)) == key
 
 
 def _calendar_period(pattern: str, day: date) -> str:
@@ -591,9 +642,18 @@ def _order(period: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _latest_held(series: _Series) -> str | None:
-    """The latest period ``series`` holds a counter for, or None while it holds none."""
-    return max(series.state.get("period_counters") or {}, key=_order, default=None)
+def _latest_held(settings: dict, series: _Series) -> str | None:
+    """The latest period of the frame in force ``series`` holds a counter for, or None while it
+    holds none."""
+    return max((p for p in series.state.get("period_counters") or {} if _in_frame(settings, series.pattern, p)),
+               key=_order, default=None)
+
+
+def _after_in_force(settings: dict, series: _Series, entry: dict) -> str | None:
+    """The latest period confirmation ``entry`` named, while the frame it was named in (_frame) is
+    ``series``' frame; None otherwise, so after a change of pattern, financial-year start or
+    calendar no period is covered until a latest is named in the new frame."""
+    return entry.get("after") if entry.get("frame") == _frame(settings, series.pattern) else None
 
 
 def _confirmation(settings: dict, series: _Series, period: str, latest: str | None, state: dict) -> dict:
@@ -601,19 +661,21 @@ def _confirmation(settings: dict, series: _Series, period: str, latest: str | No
     earlier confirmations name. ``latest``, the latest period the authority's record has numbers
     in, replaces the one named before (None keeps it): the most recent statement is the one in
     force. It is refused when ``state``, the series once this call is saved, holds a counter in a
-    later period of its kind, other than a confirmed period whose next number is 1."""
+    later period of the frame in force (_in_frame), other than a confirmed period whose next number
+    is 1. The latest is stored with its frame (_frame); one kept keeps the frame it was named in."""
     entry = (settings.get(CONFIRMED) or {}).get(series.key)
     periods = sorted({*(entry["periods"] if entry else ()), period})
+    after, frame = (entry["after"], entry.get("frame")) if entry else (None, None)
     if latest is not None:
         counters = state.get("period_counters") or {}
         held = [p for p, n in counters.items()
-                if len(_order(p)) == len(_order(latest)) and _order(p) > _order(latest)
+                if _in_frame(settings, series.pattern, p) and _order(p) > _order(latest)
                 and not (p in periods and int(n or 1) <= 1)]
         if held:
             raise Refused("documents.err_numbering_latest_held", series=series.key,
                           period=max(held, key=_order), field="latest")
-    return {series.key: {"periods": periods,
-                         "after": latest if latest is not None else entry and entry["after"],
+        after, frame = latest, _frame(settings, series.pattern)
+    return {series.key: {"periods": periods, "after": after, "frame": frame,
                          "range": series.range["from"] if series.range else entry and entry.get("range")}}
 
 
@@ -624,18 +686,17 @@ def _range_unconfirmed(entry: dict, series: _Series) -> bool:
 
 def _unconfirmed(settings: dict, series: _Series, period: str) -> bool:
     """Whether a restored company's ``series`` may not give a governed number in ``period``:
-    no confirmation names it, or names an earlier period of its kind as the latest the
-    authority's record has numbers in; an authority range is unconfirmed until a confirmation
-    made while it is in force."""
+    no confirmation names it, or names an earlier period of the frame in force as the latest the
+    authority's record has numbers in (_after_in_force); an authority range is unconfirmed until a
+    confirmation made while it is in force."""
     confirmed = settings.get(CONFIRMED)
     if confirmed is None:
         return False
     entry = confirmed.get(series.key)
     if entry is None or _range_unconfirmed(entry, series):
         return True
-    after = entry["after"]
-    return not (series.range or period in entry["periods"]
-                or after is not None and len(_order(period)) == len(_order(after)) and _order(period) > _order(after))
+    after = _after_in_force(settings, series, entry)
+    return not (series.range or period in entry["periods"] or after is not None and _order(period) > _order(after))
 
 
 async def claim_number(session: AsyncSession, company: Company, counter: str, day: date | None = None,
@@ -708,8 +769,9 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     confirmation covers every period (an authority range, or a pattern with one period), the
     periods it was confirmed for (None while unconfirmed, as is an authority range set or moved
     since its confirmation), the period after which it vouches for every period (None
-    while no confirmation named the latest period the authority has numbers in), and the
-    latest period the series holds a counter for (None while it holds none). None for any
+    while no confirmation named the latest period the authority has numbers in, in the frame in
+    force: _after_in_force), and the latest period of that frame the series holds a counter for
+    (None while it holds none). None for any
     other row."""
     if settings.get(CONFIRMED) is None or not governed(settings, doc_type):
         return None
@@ -722,7 +784,8 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
             entry = {}
         one = _period(series.pattern, _numbering_day(settings, series.pattern, None)) == "*"
         rows.append({"branch": branch, "pattern": series.pattern, "every_period": bool(series.range) or one,
-                     "periods": entry.get("periods"), "after": entry.get("after"), "latest_held": _latest_held(series)})
+                     "periods": entry.get("periods"), "after": _after_in_force(settings, series, entry),
+                     "latest_held": _latest_held(settings, series)})
     return rows
 
 

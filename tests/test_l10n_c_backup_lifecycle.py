@@ -989,60 +989,163 @@ async def test_a_latest_period_named_while_a_range_is_set_is_checked_against_the
     assert await _claim(monkeypatch, company, later, None) == _REFUSED
 
 
-# A latest period named attests the authority's record in the numbering frame it was named in: the
-# pattern's period tokens and, for a financial-year pattern, the financial year's first month. Each
+# A latest period named attests the authority's record in the numbering frame it was named in:
+# what the period key reads (sequences._frame): the pattern's period tokens and, for a
+# financial-year pattern, the financial year's start month and the country pack's calendar. Each
 # change of frame (pattern kind at the same depth and back, year depth, the financial year's start
-# moved) with a counter held in the period: before, at and after the latest period, every period of
-# the new frame is held until a confirmation in it, whose latest then covers its later periods only.
+# moved, a country whose pack names another calendar) with a counter held in the period: before,
+# at and after the latest period, every period of the new frame is held until a confirmation in it
+# names its own latest, whose later periods it then covers.
 _FRAMES = {
-    "calendar month to financial-year month": ("{PREFIX}-{YY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", None),
-    "financial-year month to calendar month": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{YY}{MM}-{####}", None),
-    "calendar year to financial year": ("{PREFIX}-{YY}-{####}", "{PREFIX}-{FY}-{####}", None),
-    "financial year to calendar year": ("{PREFIX}-{FYYY}-{####}", "{PREFIX}-{YYYY}-{####}", None),
-    "calendar day to financial-year day": ("{PREFIX}-{YY}{MM}{DD}-{####}", "{PREFIX}-{FY}{MM}{DD}-{####}", None),
-    "financial year start moved": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", "07-01"),
+    "calendar month to financial-year month": ("{PREFIX}-{YY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", {}),
+    "financial-year month to calendar month": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{YY}{MM}-{####}", {}),
+    "calendar year to financial year": ("{PREFIX}-{YY}-{####}", "{PREFIX}-{FY}-{####}", {}),
+    "financial year to calendar year": ("{PREFIX}-{FYYY}-{####}", "{PREFIX}-{YYYY}-{####}", {}),
+    "calendar day to financial-year day": ("{PREFIX}-{YY}{MM}{DD}-{####}", "{PREFIX}-{FY}{MM}{DD}-{####}", {}),
+    "financial year start moved": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}",
+                                   {"fiscal_year_start": "07-01"}),
+    "country pack calendar changed": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}",
+                                      {"localization": {"country": "zzET"}}),
 }
 _LATEST = dt.date(2026, 10, 15)
 _AROUND = {"before": dt.date(2026, 8, 10), "at": dt.date(2026, 10, 20), "after": dt.date(2027, 1, 10)}
+_PACKS = {"zzGR": {"calendar": "gregorian"}, "zzET": {"calendar": "ethiopian"}}
 
 
-def test_the_frame_grid_changes_every_input_the_period_key_reads():
-    from celerp_docs.sequences import _FY_TOKENS, _PATTERN_TOKENS
+def _framed(monkeypatch, pattern: str):
+    """A restored copy numbering invoices with ``pattern``, on a Gregorian country pack."""
+    from types import SimpleNamespace
 
-    used = {t for old, new, _ in _FRAMES.values() for p in (old, new) for t in _PATTERN_TOKENS - {"PREFIX"} if f"{{{t}}}" in p}
-    assert used == _PATTERN_TOKENS - {"PREFIX"} and {t.strip("{}") for t in _FY_TOKENS} <= used, used
-    assert any(start for *_, start in _FRAMES.values()), "the financial year's start is a frame input"
+    import celerp.localization as localization
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+
+    monkeypatch.setattr(localization, "packs", lambda: _PACKS)
+    return SimpleNamespace(id=None, settings={
+        "fiscal_year_start": "04-01", "timezone": "UTC", "localization": {"country": "zzGR"},
+        NUMBERING_CONFIRMED: {}, "sequences": {"invoice": {"pattern": pattern}}})
+
+
+def _change_frame(company, change: str) -> None:
+    from celerp_docs.sequences import update_sequence
+
+    old, new, settings = _FRAMES[change]
+    company.settings.update(settings)
+    if new != old:
+        update_sequence(company, "invoice", pattern=new)
+
+
+def _held(company, day: dt.date) -> bool:
+    from celerp_docs import sequences as s
+
+    series, _on, period, _n = s._counter(company.settings, "invoice", day, None)
+    return s._unconfirmed(company.settings, series, period)
+
+
+def test_the_frame_grid_changes_every_input_the_period_key_reads(monkeypatch):
+    """Every input of the frame the primitive reads is changed by a cell of the grid."""
+    from celerp_docs import sequences as s
+
+    used = {t for old, new, _ in _FRAMES.values() for p in (old, new) for t in s._PATTERN_TOKENS - {"PREFIX"} if f"{{{t}}}" in p}
+    assert used == s._PATTERN_TOKENS - {"PREFIX"} and {t.strip("{}") for t in s._FY_TOKENS} <= used, used
+    inputs, changed = set(), set()
+    for change, (old, new, _) in _FRAMES.items():
+        company = _framed(monkeypatch, old)
+        before = s._frame(company.settings, old)
+        _change_frame(company, change)
+        after = s._frame(company.settings, new)
+        inputs |= {*before, *after}
+        changed |= {k for k in before.keys() & after.keys() if before[k] != after[k]}
+    assert changed == inputs, f"frame inputs no cell changes: {inputs - changed}"
 
 
 @pytest.mark.parametrize("when", list(_AROUND))
 @pytest.mark.parametrize("change", list(_FRAMES))
-def test_a_latest_period_covers_only_periods_of_its_own_numbering_frame(change, when):
-    from types import SimpleNamespace
-
+def test_a_latest_period_covers_only_periods_of_its_own_numbering_frame(monkeypatch, change, when):
     from celerp_docs import sequences as s
-    from celerp.services.company_settings import NUMBERING_CONFIRMED
 
-    old, new, start = _FRAMES[change]
-
-    def held(company, day):
-        series, _on, period, _n = s._counter(company.settings, "invoice", day, None)
-        return s._unconfirmed(company.settings, series, period)
-
-    company = SimpleNamespace(settings={"fiscal_year_start": "04-01", "timezone": "UTC", NUMBERING_CONFIRMED: {},
-                                        "sequences": {"invoice": {"pattern": old}}})
+    monkeypatch.setattr(s, "governed", lambda settings, doc_type: True)
+    company = _framed(monkeypatch, _FRAMES[change][0])
     s.update_sequence(company, "invoice", next_num=5, day=_LATEST)  # the copy holds a counter there
     s.update_sequence(company, "invoice", confirm=True, day=_LATEST, latest=_LATEST)
-    assert not held(company, dt.date(2027, 6, 1)), "the same frame covers its later periods"
-    if start:
-        company.settings["fiscal_year_start"] = start
-    else:
-        s.update_sequence(company, "invoice", pattern=new)
+    assert not _held(company, dt.date(2027, 6, 1)), "the same frame covers its later periods"
+    _change_frame(company, change)
     day = _AROUND[when]
     s.update_sequence(company, "invoice", next_num=5, day=day)  # and one in the period, in the new frame
-    assert held(company, day), f"{change}: {day} covered by a latest named in another frame"
-    assert held(company, dt.date(2027, 6, 1)), f"{change}: a later period covered across frames"
+    assert _held(company, day), f"{change}: {day} covered by a latest named in another frame"
+    assert _held(company, dt.date(2027, 6, 1)), f"{change}: a later period covered across frames"
+    row = s._confirmations(company.settings, "invoice", "invoice")[0]
+    assert row["after"] is None, f"{change}: the page shows a latest of another frame in force"
+    assert row["latest_held"] == s._counter(company.settings, "invoice", day, None)[2], row
+    # A confirmation in the new frame that names no latest keeps the earlier latest in its own
+    # frame: the period it confirms is covered, the later ones stay held.
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2027, 6, 1))
+    assert not _held(company, dt.date(2027, 6, 1)) and _held(company, dt.date(2028, 6, 1)), change
     # A confirmation in the new frame names its own latest: its later periods are covered, the
     # period it names and the ones before it stay held.
     s.update_sequence(company, "invoice", confirm=True, day=dt.date(2027, 6, 1), next_num=5,
                       latest=dt.date(2027, 6, 1))
-    assert not held(company, dt.date(2028, 6, 1)) and held(company, day)
+    named = s._counter(company.settings, "invoice", dt.date(2027, 6, 1), None)[2]
+    assert not _held(company, dt.date(2028, 6, 1))
+    assert _held(company, day) == (row["latest_held"] != named), f"{change}: {day} beside the period named"
+
+
+def test_a_latest_period_stored_without_its_frame_covers_nothing(monkeypatch):
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+
+    company = _framed(monkeypatch, "{PREFIX}-{YY}{MM}-{####}")
+    company.settings[NUMBERING_CONFIRMED] = {"invoice": {"periods": ["2026/10"], "after": "2026/10", "range": None}}
+    assert not _held(company, dt.date(2026, 10, 20))
+    assert _held(company, dt.date(2027, 6, 1)), "a latest period with no frame covered a later period"
+
+
+@pytest.mark.parametrize("change", list(_FRAMES))
+def test_a_counter_of_another_frame_does_not_refuse_a_latest_named_in_this_one(monkeypatch, change):
+    """The copy's counter in a later period of the old frame names no period of the new one, so a
+    latest named in the new frame before it is accepted; a number of the new frame that reads as
+    one the copy gave in the old frame is refused where it is claimed
+    (test_a_number_of_the_new_frame_that_reads_as_one_the_copy_holds_is_refused)."""
+    from celerp_docs import sequences as s
+
+    company = _framed(monkeypatch, _FRAMES[change][0])
+    s.update_sequence(company, "invoice", next_num=5, day=dt.date(2027, 3, 10))
+    _change_frame(company, change)
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2026, 12, 1), latest=dt.date(2026, 12, 1))
+    assert not _held(company, dt.date(2028, 6, 1)), change
+
+
+async def test_a_number_of_the_new_frame_that_reads_as_one_the_copy_holds_is_refused(monkeypatch, session):
+    """Calendar 2601 (January 2026) and financial-year 26 month 01 (January 2027 in an April year)
+    read the same: once the copy names a latest period in the new frame, the number it would give in
+    January 2027 is the one its January 2026 invoice holds, and claiming it is refused naming that
+    number, with nothing stored under it twice."""
+    import uuid as _uuid
+
+    from fastapi import HTTPException
+    from sqlalchemy import func, select
+
+    from celerp.models.company import Company
+    from celerp.models.projections import Projection
+    from celerp_docs import sequences as s
+
+    company_id = _uuid.uuid4()
+    session.add(Company(id=company_id, name="FrameCo", slug=f"frame-{company_id.hex[:8]}", settings={}))
+    await session.flush()
+    session.add(Projection(entity_id=f"doc:{_uuid.uuid4()}", company_id=company_id, entity_type="doc", version=1,
+                           state={"doc_type": "invoice", "doc_number": "INV-2601-0001", "ref_id": "INV-2601-0001"},
+                           updated_at=dt.datetime.now(dt.timezone.utc)))
+    await session.commit()
+    company = _framed(monkeypatch, "{PREFIX}-{YY}{MM}-{####}")
+    company.id = company_id
+    monkeypatch.setattr(s, "governed", lambda settings, doc_type: True)
+    s.update_sequence(company, "invoice", next_num=2, day=dt.date(2026, 1, 10))
+    _change_frame(company, "calendar month to financial-year month")
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2026, 12, 1), latest=dt.date(2026, 12, 1))
+    assert not _held(company, dt.date(2027, 1, 10))
+    with pytest.raises(HTTPException) as refused:
+        await s.claim_number(session, company, "invoice", dt.date(2027, 1, 10))
+    assert refused.value.detail["message_key"] == "documents.err_doc_number_taken", refused.value.detail
+    assert refused.value.detail["params"]["number"] == "INV-2601-0001", refused.value.detail
+    await session.rollback()
+    held = (await session.execute(select(func.count()).select_from(Projection).where(
+        Projection.company_id == company_id, Projection.state["doc_number"].as_string() == "INV-2601-0001"))).scalar_one()
+    assert held == 1
