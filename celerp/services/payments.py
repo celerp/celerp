@@ -17,6 +17,7 @@ import contextlib
 import functools
 import itertools
 from dataclasses import dataclass
+from typing import NamedTuple
 import logging
 import uuid
 from datetime import date, datetime, time, timezone
@@ -1848,7 +1849,7 @@ def _instant(value) -> datetime | None:
 
 
 async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
-                        recorded: bool = False) -> bool | None:
+                        recorded: bool = False, seq: int | None = None) -> bool | None:
     """Apply one change to a refund on its document, under the document's lock and in a
     savepoint, its kept refunds locked first (_lock_kept_refunds): True once applied (or applied before), and then no longer kept. False,
     with nothing applied, when the document is gone or refuses it (logged); None when its
@@ -1857,7 +1858,8 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
     (the whole payment, or the share of a split payment it gives money back on). A
     refund of a payment a person *recorded* on the document from the unmatched
     payments gives the money back on the books that payment was recorded on, not the
-    ones its payment page opened with."""
+    ones its payment page opened with. The booking records the payment's allocation *seq*
+    that routed it here (refund_applied_on reads it back)."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
     from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
@@ -1873,7 +1875,7 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
                 session, cid, row, refund_id=refund["refund_id"], cycle=refund["cycle"],
                 transition=refund["transition"], reference=refund["reference"], amount_minor=refund["amount_minor"],
                 currency=refund["currency"], occurred_at=refund["occurred_at"], context=refund["context"],
-                allocation=key)
+                allocation=key, allocation_seq=seq)
     except _NoDocument:
         return False
     except HTTPException as exc:
@@ -1911,24 +1913,35 @@ async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
     if key != receipt_of(key) and not document:
         return
     recorded = origin is not None
-    # Kept from another allocation than the payment's current one (the order both were read
-    # in), a refund waits: one read from a newer allocation for the payment to reach it, one
-    # from an older allocation for the relay to send it again as the current one routes it.
-    current = await session.scalar(select(ReceiptAllocation.seq).where(ReceiptAllocation.reference == receipt_of(key)))
-    query = select(UnmatchedRefund).where(UnmatchedRefund.reference == receipt_of(key),
-                                          UnmatchedRefund.former_company == former_company,
-                                          UnmatchedRefund.document == document,
-                                          UnmatchedRefund.applied_document.is_(None), REFUND_OPEN)
-    if current is not None:
-        query = query.where(UnmatchedRefund.allocation_seq.is_(None) | (UnmatchedRefund.allocation_seq == current))
-    parked = (await session.scalars(query.order_by(
+    current = await _current_allocation(session, key)
+    parked = (await session.scalars(select(UnmatchedRefund).where(
+        UnmatchedRefund.reference == receipt_of(key), UnmatchedRefund.former_company == former_company,
+        UnmatchedRefund.document == document, UnmatchedRefund.applied_document.is_(None), REFUND_OPEN).order_by(
         UnmatchedRefund.occurred_at.asc().nulls_last(), UnmatchedRefund.refund_id, UnmatchedRefund.cycle,
         UnmatchedRefund.transition))).all()
     for p in parked:
+        if not _routed_now(p.allocation_seq, current):
+            continue
         await _apply_refund(session, cid, entity_id, {
             "refund_id": p.refund_id, "cycle": p.cycle, "transition": p.transition, "reference": p.reference,
             "amount_minor": p.amount_minor, "currency": p.currency, "occurred_at": p.occurred_at,
-            "context": p.context}, key, recorded=recorded)
+            "context": p.context}, key, recorded=recorded, seq=p.allocation_seq)
+
+
+async def _current_allocation(session, key: str) -> int | None:
+    """The seq of the newest allocation of the payment the allocation *key* belongs to
+    (_admit_allocation), None while no delivery named one."""
+    return await session.scalar(select(ReceiptAllocation.seq).where(ReceiptAllocation.reference == receipt_of(key)))
+
+
+def _routed_now(seq: int | None, current: int | None) -> bool:
+    """Whether a refund read from the payment's allocation *seq* is routed by its *current*
+    one (_current_allocation), so it is booked where it was read to go. Read from another
+    allocation (the order both were read in), it waits kept: one read from a newer allocation
+    for the payment to reach it, one from an older allocation for the relay to send it again
+    as the current one routes it. With no order on either side (a relay before
+    allocation_seq) it is booked where it names."""
+    return seq is None or current is None or seq == current
 
 
 @dataclass(frozen=True)
@@ -1988,7 +2001,8 @@ async def _refunds_on_share(session, cid: uuid.UUID, row, key: str) -> list[_Tak
                 amount_minor=amount_minor, currency=currency, context=books,
                 occurred_at=datetime.combine(date.fromisoformat(data["refund_date"]), time(12),
                                              tzinfo=business_timezone(books["timezone"])),
-                former_company=str(cid), document=row.entity_id).on_conflict_do_nothing())
+                former_company=str(cid), document=row.entity_id,
+                allocation_seq=data.get("allocation_seq")).on_conflict_do_nothing())
             out.append(_TakenBack(refund_id, posting.cycle, False, amount_minor))
     return out
 
@@ -2076,73 +2090,182 @@ async def receive_refund(payload: dict) -> bool:
               "amount_minor": amount_minor, "currency": str(payload.get("currency") or "USD").upper(),
               "occurred_at": _instant(payload.get("occurred_at")), "context": payload.get("context")}
     cid = _company(company_id)
+    seq = _allocation_seq(payload)
     # A refund naming no invoice is one cycle kept with the unmatched refunds once it arrived:
     # every later delivery of it is followed against that cycle (_follow_kept_refund).
     unnamed = not entity_id and "shares" in payload
-    taken = False
+    named_document = entity_id
+    taken = moved = False
     async with _own_session() as session:
-        # Booked once, by whichever door booked it first, whatever invoice (or none) a later
-        # delivery names (a retry whose answer was lost, a replay after a restore).
+        # Booked once, by whichever door booked it first. A later delivery (a retry whose answer
+        # was lost, a replay after a restore) moves a booking Stripe's delivery made only when it
+        # was read from a newer allocation that routes the refund elsewhere (_moves).
         booked = await refund_applied_on(session, refund_id, cycle, reference, entity_id, transition)
+        booking = booked if isinstance(booked, _Booking) and transition == "applied" else None
         if booked is True:
             # The unmatched refunds hold the cycle: followed there, as a delivery naming no invoice.
             entity_id, key, unnamed = "", reference, True
-        elif booked and transition == "applied":
-            return True
-        elif booked:
+        elif booked and booking is None:
             # A failure takes back the refund where Stripe's delivery applied it.
-            company_id, entity_id, key = str(booked[0]), booked[1], booked[2]
-            cid, unnamed = booked[0], False
-
-        async def booked_meanwhile() -> None:
-            # Read before the locks, which follow from it: a person who applied the kept refund
-            # meanwhile (apply_unmatched_refund locks it) sends the delivery round again.
-            if booked is False and not unnamed and await refund_applied_on(
-                    session, refund_id, cycle, reference, entity_id, transition) is not False:
-                raise _Moved(reference)
+            company_id, entity_id, key = str(booked.company), booked.document, booked.allocation
+            cid, unnamed = booked.company, False
         home = await recorded_on(session, key)
         if home is None and key != reference and (home := await recorded_on(session, reference)) is not None:
             key = reference  # the whole payment, kept once its company was gone, recorded by a person
+        # Where this delivery routes the refund: the invoice a person recorded the payment (or the
+        # share) on, else the one it names.
+        destination_doc = home or (cid, entity_id)
+        if booking is not None and _moves(booking, seq, destination_doc) and booking.company != destination_doc[0]:
+            # Booked in another company: taken back and kept there under that company alone, then
+            # delivered again under this one (no transaction spans two companies).
+            moved_off = await _move_off_company(session, booking, refund, (company_id, entity_id), seq)
+            if moved_off is not True:
+                return moved_off is False
+            return await receive_refund(payload)
+
+        async def decided() -> bool | None:
+            """Under the locks (the payment's row held, _receipt_lifecycle): the answer to the
+            delivery when nothing is booked for it, else None to book or keep it. The booking
+            is read again here, so a person who applied the kept refund, or another delivery
+            that booked or moved it, meanwhile sends this one round again (_Moved). A booking
+            Stripe's delivery made stays unless this delivery moves it (_moves): taken back
+            where it is, in this transaction, then booked or kept as an unbooked delivery; a
+            take-back the invoice refuses for now (a period lock) changes nothing and is not
+            acknowledged, so Cloud delivers it again once the lock is lifted. A refund kept
+            from a newer allocation than this delivery was read from stays as it is."""
+            nonlocal moved, routed
+            if (booked is False and not unnamed) or isinstance(booked, _Booking):
+                if await refund_applied_on(session, refund_id, cycle, reference, named_document, transition) != booked:
+                    raise _Moved(reference)
+            if booking is not None:
+                if not _moves(booking, seq, destination_doc):
+                    return True
+                # Kept first, before any document is locked (every payment writer's order); booked
+                # where it goes next, the kept row is deleted.
+                await _keep_refund(session, refund, company_id, entity_id, seq)
+                moved = await _take_back_booking(session, booking, refund, [booking.document, destination_doc[1]])
+                if moved is not True:
+                    return moved is False
+            if transition == "applied" and not unnamed:
+                known = await session.scalar(select(UnmatchedRefund.allocation_seq).where(
+                    UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
+                    UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_document.is_(None), REFUND_OPEN))
+                if known is not None and (seq is None or seq < known):
+                    return True
+                routed = _routed_now(seq, await _current_allocation(session, key))
+            return None
+        routed = True
         if home is not None:
             # A person recorded the payment (or the share) on another invoice: the refund goes there.
             await _home_uses_documents(session, home)
         destination = await _lock_refund_destination(session, refund, home[0] if home else cid) if unnamed else None
         if home is not None:
             if await _lock_recorded(session, key, home) is not None:
-                await booked_meanwhile()
+                if (answer := await decided()) is not None:
+                    return answer
                 if unnamed and await _cycle_kept(session, refund):
                     if (followed := await _follow_kept_refund(session, refund, destination)) is not False:
                         await session.commit()
                         return followed is True
-                elif taken := await _apply_refund(session, home[0], home[1], refund, key, recorded=True):
+                elif routed and (taken := await _apply_refund(session, home[0], home[1], refund, key, recorded=True,
+                                                              seq=seq)):
                     await _apply_parked_refunds(session, home[0], home[1], key, origin=(company_id, entity_id))
                     await session.commit()
                     return True
         else:
             # A reset waits for this lock; once it has deleted the company, the refund is kept.
             held = bool(cid and await _lock_company_of(session, cid))
+            await _receipt_lifecycle(session, receipt_of(key), lock=True)
             if any(c is not None for c in (await session.scalars(select(UnmatchedPayment.recorded_company).where(
                     UnmatchedPayment.reference.in_(sorted({key, reference}))).order_by(UnmatchedPayment.reference)
                     .with_for_update(key_share=True))).all()):
                 raise _Moved(reference)  # recorded on an invoice meanwhile
             await _lock_kept_refunds(session, reference)
-            await booked_meanwhile()
+            if (answer := await decided()) is not None:
+                return answer
             if unnamed and (followed := await _follow_kept_refund(session, refund, destination)) is not False:
                 await session.commit()
                 return followed is True
-            if held and entity_id and (taken := await _apply_refund(session, cid, entity_id, refund, key)):
+            if held and entity_id and routed and (taken := await _apply_refund(session, cid, entity_id, refund, key,
+                                                                               seq=seq)):
                 # A reversal that arrived before its refund was applied follows it now.
                 await _apply_parked_refunds(session, cid, entity_id, key)
                 await session.commit()
                 return True
-        # Kept under the same locks, so a payment recorded meanwhile cannot miss it.
-        await _keep_refund(session, refund, company_id, entity_id, _allocation_seq(payload))
+        if moved and taken is None:
+            # A move the new invoice refuses for now (a period lock) is never half done: nothing
+            # changes and Cloud delivers it again once the lock is lifted.
+            return False
+        # Kept under the same locks, so a payment recorded meanwhile cannot miss it: one read
+        # from another allocation than the current one waits for its payment or its delivery
+        # (_routed_now), one the invoice refuses for good waits for a person to apply it.
+        await _keep_refund(session, refund, company_id, entity_id, seq)
         if home is None and held and unnamed and transition == "applied":
             await _notify_unmatched_refund(session, cid, refund)
         await session.commit()
     # A reversal the invoice refuses for now (a period lock) is kept and delivered again, as no
     # person can follow it; a kept refund a person can apply, so its delivery is acknowledged.
     return not (taken is None and transition == "reversed")
+
+
+def _moves(booking: _Booking, seq: int | None, destination: tuple) -> bool:
+    """Whether an applied delivery read from the payment's allocation *seq* moves the refund
+    Stripe's delivery booked (*booking*) to the invoice *destination* (company, document; ""
+    for none): only when it was read from a newer allocation than the one that routed the
+    booking (a booking made with none counts as older), the delivery routes it to another
+    invoice, and the booking's cycle is open (once its reversal is posted, nothing of it is
+    given back, so nothing moves). A refund a person applied is theirs: it is never booked
+    here (refund_applied_on), so no delivery moves it."""
+    company, document = destination
+    return (seq is not None and company is not None and not booking.reversed
+            and (booking.seq is None or seq > booking.seq)
+            and (str(booking.company), booking.document) != (str(company), document or ""))
+
+
+async def _take_back_booking(session, booking: _Booking, refund: dict, documents: list[str]) -> bool | None:
+    """Take the refund Stripe's delivery booked (*booking*) back off its invoice
+    (_take_back_refunds, ledger name "moved"), in a savepoint, with the *documents* a move
+    touches locked in one call (lock_projections' order). True once taken back; None when the
+    invoice refuses for now (a period lock over the day: nothing changes, the delivery waits);
+    False when it refuses for good (the payment no longer linked to Stripe: the refund stays
+    booked there, as Celerp records nothing more of that payment from Stripe)."""
+    from fastapi import HTTPException
+    from celerp.services.company_lock import lock_projections
+    try:
+        async with session.begin_nested():
+            rows = await lock_projections(session, booking.company, sorted({booking.document, *documents} - {""}))
+            await _take_back_refunds(session, booking.company, rows[booking.document], booking.allocation, [
+                _TakenBack(refund["refund_id"], refund["cycle"], False, refund["amount_minor"])])
+    except HTTPException as exc:
+        if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+            raise
+        log.error("Invoice %s refused moving refund %s (%s): %s", booking.document, refund["refund_id"],
+                  refund["cycle"], exc.detail)
+        return None if _refusal_waits(exc) else False
+    return True
+
+
+async def _move_off_company(session, booking: _Booking, refund: dict, delivered: tuple[str, str],
+                            seq: int | None) -> bool | None:
+    """Move a refund Stripe's delivery booked in another company than the one a newer
+    allocation routes it to (_moves), in the booking company's transaction alone: under its
+    lock, the payment's row and the kept refunds (every payment writer's order), the refund is
+    kept for the company and document it was *delivered* for, read from allocation *seq*, and
+    taken back off its invoice (_take_back_booking); the delivery taken again under that
+    company books it there or keeps it (receive_refund, _apply_parked_refunds). Answers as
+    _take_back_booking; raises _Moved when the booking changed meanwhile."""
+    reference = refund["reference"]
+    if not await _lock_company_of(session, booking.company):
+        raise _Moved(reference)
+    await _receipt_lifecycle(session, reference, lock=True)
+    await _lock_kept_refunds(session, reference)
+    if await refund_applied_on(session, refund["refund_id"], refund["cycle"], reference, booking.document,
+                               "applied") != booking:
+        raise _Moved(reference)
+    await _keep_refund(session, refund, *delivered, seq)  # before any document is locked
+    if (taken := await _take_back_booking(session, booking, refund, [booking.document])) is True:
+        await session.commit()
+    return taken
 
 
 async def _keep_refund(session, refund: dict, company_id: str, entity_id: str, seq: int | None) -> None:
@@ -2643,14 +2766,27 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     return [p for p in postings if p.transition == "reversed" and (p.cycle, p.application) not in undone]
 
 
+class _Booking(NamedTuple):
+    """Where Stripe's delivery booked a refund cycle (refund_applied_on): the *company*, the
+    *document*, the *allocation* of the payment entry it gave back from, the *seq* of the
+    payment's allocation the delivery was routed by (None from a relay before allocation_seq,
+    or a booking made before it was recorded) and whether its reversal is posted there
+    (*reversed*: the cycle is closed, nothing moves it again)."""
+    company: uuid.UUID
+    document: str
+    allocation: str
+    seq: int | None
+    reversed: bool
+
+
 async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
-                            document: str, transition: str) -> tuple[uuid.UUID, str, str] | bool:
+                            document: str, transition: str) -> _Booking | bool:
     """Where the refund *refund_id* of the payment *reference* in *cycle* is booked, anywhere
     in the installation, by either door, for a delivery of *transition* naming *document* ("" for none).
-    Applied by Stripe's delivery: (company, document, allocation of the payment entry it gave
-    back from), read from the refund event under the ledger name (stripe_refund_key) of the
-    landing no Stripe move took back (_landed_refund_id); its
-    failure is taken back there, whatever a later delivery names. True when the unmatched
+    Applied by Stripe's delivery: its _Booking, read from the refund event under the ledger name
+    (stripe_refund_key) of the landing no Stripe move took back (_landed_refund_id); its
+    failure is taken back there, whatever a later delivery names, and a delivery read from a
+    newer allocation moves it (receive_refund, _moves). True when the unmatched
     refunds hold the cycle, so every delivery of it is followed against them
     (_follow_kept_refund): a person applied it, its cycle is closed, Stripe's reversal of it
     is kept under another document than the one named, or the delivery is that reversal and the
@@ -2675,7 +2811,10 @@ async def refund_applied_on(session, refund_id: str, cycle: int, reference: str,
         index = (entry.data or {}).get("payment_index")
         payment = next((p for p in ((row.state or {}).get("payments") or []) if p.get("index") == index), None) if row else None
         if payment is not None:
-            return entry.company_id, entry.entity_id, allocation_of(payment) or reference
+            reversed_ = await find_event_by_idempotency(
+                session, entry.company_id, stripe_refund_key(landed, cycle, "reversed")) is not None
+            return _Booking(entry.company_id, entry.entity_id, allocation_of(payment) or reference,
+                            (entry.data or {}).get("allocation_seq"), reversed_)
         break
     kept = (await session.scalars(select(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,

@@ -839,6 +839,7 @@ class DocPaymentRefunded(BaseModel):
     refund_date: str | None = None
     refund_number: int | None = None  # which refund of the payment; names its journal entry
     refund_id: str | None = None  # the Stripe refund, for a refund Stripe reported
+    allocation_seq: int | None = None  # the payment's allocation that routed a Stripe refund here
 
 
 class DocPaymentRefundReversed(BaseModel):

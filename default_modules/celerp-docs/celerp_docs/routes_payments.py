@@ -314,10 +314,12 @@ REFUND_TRANSITIONS = ("applied", "reversed")
 
 async def record_stripe_refund(session, company_id, row: Projection, *, refund_id: str, cycle: int,
                                transition: str, reference: str, amount_minor: int, currency: str,
-                               occurred_at: datetime.datetime | None, context, allocation: str | None = None):
+                               occurred_at: datetime.datetime | None, context, allocation: str | None = None,
+                               allocation_seq: int | None = None):
     """Apply a change Stripe reported to a refund of the online payment *reference* on
     the locked document *row*, to the payment entry holding its *allocation* (a share
-    of a split payment; the whole payment when None). Only ``payments.receive_refund``,
+    of a split payment; the whole payment when None), routed by the payment's allocation
+    *allocation_seq* (None when the delivery names none). Only ``payments.receive_refund``,
     the drain of parked refunds and a Stripe move's take-back call it; the caller commits.
 
     "applied" gives the money back from the payment (``apply_payment_refund``) on
@@ -375,7 +377,8 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
     if transition == "applied":
         return await apply_payment_refund(
             session, company_id, entity_id, row, payment, amount=amount, refund_date=day, books=books,
-            data={"method": STRIPE, "reference": reference, "refund_id": refund_id},
+            data={"method": STRIPE, "reference": reference, "refund_id": refund_id,
+                  **({"allocation_seq": allocation_seq} if allocation_seq is not None else {})},
             actor_id=actor, source=STRIPE, idempotency_key=key)
     applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(landed, cycle, "applied"))
     if applied is None:
