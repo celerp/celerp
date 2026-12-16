@@ -407,7 +407,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/routes_payments.py": "5a469ff4feffe6f1",
     "default_modules/celerp-docs/celerp_docs/routes_share.py": "0f9b41905e6d24a4",
     "default_modules/celerp-docs/celerp_docs/search.py": "0f6a88560891e25b",
-    "default_modules/celerp-docs/celerp_docs/sequences.py": "8de3e9120a30b881",
+    "default_modules/celerp-docs/celerp_docs/sequences.py": "12abc38d89012be9",
     "default_modules/celerp-docs/celerp_docs/statutory.py": "3bab1d15bdf888f1",
     "default_modules/celerp-docs/celerp_docs/taxes.py": "c35d4671ecc463ff",
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/projections.py": "9d7b3c65647dcab9",
