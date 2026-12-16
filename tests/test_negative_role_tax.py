@@ -454,3 +454,184 @@ async def test_a_consignment_whose_kept_lines_take_the_tax_below_zero_is_never_b
     bill = await get(client, auth, r.json()["target_doc_id"])
     assert bill["tax"] > 0
     assert abs(round((await roles(session, auth)).get("tax_input", 0), 2) - bill["tax"]) <= 0.01
+
+
+# Every tax role a bill's entry books, by the kind of code that makes it, and where the role's
+# balance goes (role, sign of debit less credit): a charged tax on the input tax, a self-assessed
+# tax both ways (input and output), a tax withheld on the document on the withheld tax payable.
+KINDS = {
+    "charged": [("standard", {}, (("tax_input", 1),))],
+    "self_assessed": [(category, {}, (("tax_input", 1), ("tax_output", -1)))
+                      for category in ("reverse_charge", "self_assessed_import")],
+    "withheld": [("withholding", {"withholding_point": "document"}, (("tax_withheld_payable", -1),))],
+}
+RATE_X = 7.0
+# Where the role's tax comes from, for each net: (lines as (price, taxed), shipping taxed, the whole
+# document taxed). Each net holds a line that takes money off on the role; the untaxed line keeps the
+# bill above zero. Net 7% of: above 70.00, zero 0.00, below -100.00 (line); 70.00, 0, -20.00
+# (shipping); 40.00, 0, -20.00 (document tax on the subtotal plus the line's own).
+ORIGINS = {
+    "line": {"above": ([(100.0, True), (-30.0, True)], 0.0, False),
+             "zero": ([(30.0, True), (-30.0, True), (100.0, False)], 0.0, False),
+             "below": ([(300.0, False), (100.0, True), (-200.0, True)], 0.0, False)},
+    "shipping": {"above": ([(100.0, False), (-30.0, True)], 100.0, False),
+                 "zero": ([(100.0, False), (-30.0, True)], 30.0, False),
+                 "below": ([(100.0, False), (-30.0, True)], 10.0, False)},
+    "document": {"above": ([(100.0, False), (-30.0, True)], 0.0, True),
+                 "zero": ([(100.0, False), (-50.0, True)], 0.0, True),
+                 "below": ([(100.0, False), (-60.0, True)], 0.0, True)},
+}
+
+
+def _role_kinds() -> tuple:
+    """The kinds of tax role the posting books, read off its own primitive."""
+    from celerp.services import auto_je
+    return tuple(getattr(auto_je, "TAX_ROLE_KINDS", ("<auto_je.TAX_ROLE_KINDS missing>",)))
+
+
+def _expected_net(origin: str, net: str) -> float:
+    """The role's tax as the contract computes it: the code's rate on each taxed amount, from the
+    cell's own figures, never from the document or the ledger."""
+    rows, shipping, whole = ORIGINS[origin][net]
+    taxed = sum(p for p, t in rows if t) + shipping + (sum(p for p, _ in rows) if whole else 0.0)
+    return round(taxed * RATE_X / 100, 2)
+
+
+def _role_snapshots(doc: dict, category: str) -> float:
+    holders = [li.get("taxes") for li in doc.get("line_items") or []] + [doc.get("shipping_taxes"),
+                                                                         doc.get("doc_taxes")]
+    return round(sum(float(t.get("amount") or 0) for taxes in holders for t in taxes or []
+                     if t.get("category") == category), 2)
+
+
+def test_the_role_grid_names_every_kind_of_role_the_posting_books():
+    assert set(_role_kinds()) == set(KINDS), (_role_kinds(), list(KINDS))
+
+
+@pytest.mark.parametrize("currency", ["USD", "EUR"])
+@pytest.mark.parametrize("origin", list(ORIGINS))
+@pytest.mark.parametrize("net", ["above", "zero", "below"])
+@pytest.mark.parametrize("kind", _role_kinds())
+async def test_every_role_a_bill_books_posts_its_net_over_every_line_or_is_refused(client, session, kind, net,
+                                                                                  origin, currency):
+    """A role whose lines include one that takes money off posts the role's net over every line,
+    shipping and document tax (the sum of its snapshots, which is the rate on the taxed amounts);
+    a role that nets below zero is refused when written, with nothing stored."""
+    for category, fields, books in KINDS[kind]:
+        auth = await company(session, "USD")
+        listed = ok(await client.get(TAX_LIST_PATHS["purchase"], headers=auth["headers"]))
+        x = (await codes(client, auth, [*listed, code("x", RATE_X, "purchase", category, **fields)], "purchase"))["x"]["id"]
+        rows, shipping, whole = ORIGINS[origin][net]
+        body = _body("bill", [line(p, *([x] if t else [])) for p, t in rows], currency)
+        if shipping:
+            body.update(shipping=shipping, shipping_taxes=[{"code_id": x}])
+        if whole:
+            body["doc_taxes"] = [{"code_id": x, "code": "x", "rate": RATE_X}]
+        expected = _expected_net(origin, net)
+        r = await client.post("/docs", headers=auth["headers"], json=body)
+        if net == "below":
+            assert expected < 0, (origin, expected)
+            _refused(r)
+            assert "x" in r.json()["detail"]["message"], r.text[:300]
+            assert await _docs(session, auth) == []
+            continue
+        assert r.status_code == 200, (category, r.text[:300])
+        doc_id = r.json()["id"]
+        assert _role_snapshots(await get(client, auth, doc_id), category) == expected, category
+        done = await post(client, auth, f"/docs/{doc_id}/finalize")
+        assert done.status_code == 200, (category, done.text[:300])
+        held = await roles(session, auth)
+        rate = RATE if currency != "USD" else 1
+        for role, sign in books:
+            assert abs(round(held.get(role, 0), 2) - sign * round(expected * rate, 2)) <= 0.01, (
+                category, role, held, expected)
+
+
+# The doors that write a bill (or its supplier credit note) for a self-assessed code, each with a
+# line that takes money off: below zero refused naming the code with nothing changed, above zero
+# (control) posts the net both ways.
+SA_ROWS = {"below": [(300.0, False), (100.0, True), (-200.0, True)], "control": [(100.0, True), (-30.0, True)]}
+
+
+async def _sa_code(client, auth, category: str = "reverse_charge") -> str:
+    listed = ok(await client.get(TAX_LIST_PATHS["purchase"], headers=auth["headers"]))
+    return (await codes(client, auth, [*listed, code("x", RATE_X, "purchase", category)], "purchase"))["x"]["id"]
+
+
+async def _sa_posts(client, session, auth, doc_id: str, sign: int = 1) -> None:
+    done = await post(client, auth, f"/docs/{doc_id}/finalize")
+    assert done.status_code == 200, done.text[:300]
+    held = await roles(session, auth)
+    assert (round(held.get("tax_input", 0), 2), round(held.get("tax_output", 0), 2)) == (sign * 4.9, -sign * 4.9), held
+
+
+@pytest.mark.parametrize("net", list(SA_ROWS))
+@pytest.mark.parametrize("door", ["edit", "debit_note", "import", "stored draft"])
+async def test_a_self_assessed_role_below_zero_is_refused_at_every_door(client, session, door, net):
+    from tax_legacy_support import _emit_doc
+
+    auth = await company(session, "USD")
+    x = await _sa_code(client, auth)
+    lines = [line(p, *([x] if t else [])) for p, t in SA_ROWS[net]]
+    if door == "edit":
+        r = await client.post("/docs", headers=auth["headers"], json=_body("bill", [line(100.0, x)], "USD"))
+        assert r.status_code == 200, r.text[:300]
+        doc_id = r.json()["id"]
+        before = await get(client, auth, doc_id)
+        r = await patch_doc(client, auth, doc_id, "line_items", lines)
+        if net == "below":
+            _refused(r)
+            after = await get(client, auth, doc_id)
+            assert after["line_items"] == before["line_items"]
+            return
+    elif door == "debit_note":
+        r = await client.post("/docs", headers=auth["headers"], json={**_body("bill", lines, "USD"),
+                                                                       "doc_type": "debit_note"})
+        if net == "below":
+            _refused(r)
+            assert await _docs(session, auth) == []
+            return
+        doc_id = r.json()["id"]
+        assert r.status_code == 200, r.text[:300]
+        return await _sa_posts(client, session, auth, doc_id, -1)
+    else:
+        made = [{"description": "Service", "quantity": 1, "unit_price": p, "line_total": p,
+                 "taxes": [{"code_id": x, "code": "x", "rate": RATE_X, "category": "reverse_charge",
+                            "amount": round(p * RATE_X / 100, 2)}] if t else []} for p, t in SA_ROWS[net]]
+        subtotal = sum(li["line_total"] for li in made)
+        doc_id = f"doc:BILL-SA-{uuid.uuid4().hex[:6]}"
+        data = {"doc_type": "bill", "status": "draft", "currency": "USD", "issue_date": ISSUE, "line_items": made,
+                "contact_id": SUPPLIER, "subtotal": subtotal, "tax": 0.0, "total": subtotal,
+                "amount_outstanding": subtotal}
+        if door == "import":
+            r = await client.post("/docs/import", headers=auth["headers"], json={
+                "entity_id": doc_id, "event_type": "doc.created", "source": "test",
+                "idempotency_key": uuid.uuid4().hex, "data": data})
+            if net == "below":
+                _refused(r)
+                assert (await client.get(f"/docs/{doc_id}", headers=auth["headers"])).status_code == 404
+                return
+            assert r.status_code == 200, r.text[:300]
+        else:
+            await _emit_doc(session, auth, doc_id, data)
+            await session.commit()
+            if net == "below":
+                _refused(await post(client, auth, f"/docs/{doc_id}/finalize"))
+                assert await roles(session, auth) == {}
+                return
+    if door == "edit":
+        assert r.status_code == 200, r.text[:300]
+    await _sa_posts(client, session, auth, doc_id)
+
+
+async def test_a_return_reports_the_net_of_a_self_assessed_role(client, session, zz_modules):
+    """The return's boxes for a self-assessed tax are its net over the document's lines (the sum of
+    its snapshots: 24.00 less 6.00), on both roles, and agree with the ledger."""
+    from test_l10n_return_reconcile import _issued, _ph, _prepare, day, line as ph_line, period
+
+    auth, c = await _ph(client, session)
+    bill = await _issued(client, auth, "bill", [ph_line(200.0, c["rc"]), ph_line(-50.0, c["rc"])], day())
+    net = round(sum(t["amount"] for li in bill["line_items"] for t in li["taxes"]), 2)
+    assert net == 18.0, bill["line_items"]
+    rec = (await _prepare(client, auth, "2550Q", period("zzPH")))["reconciliation"]
+    assert [rec[role][k] for role in ("tax_output", "tax_input") for k in ("boxes", "ledger")] == [net] * 4, rec

@@ -987,3 +987,62 @@ async def test_a_latest_period_named_while_a_range_is_set_is_checked_against_the
     assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
     update_sequence(company, "invoice", authority_range={})
     assert await _claim(monkeypatch, company, later, None) == _REFUSED
+
+
+# A latest period named attests the authority's record in the numbering frame it was named in: the
+# pattern's period tokens and, for a financial-year pattern, the financial year's first month. Each
+# change of frame (pattern kind at the same depth and back, year depth, the financial year's start
+# moved) with a counter held in the period: before, at and after the latest period, every period of
+# the new frame is held until a confirmation in it, whose latest then covers its later periods only.
+_FRAMES = {
+    "calendar month to financial-year month": ("{PREFIX}-{YY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", None),
+    "financial-year month to calendar month": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{YY}{MM}-{####}", None),
+    "calendar year to financial year": ("{PREFIX}-{YY}-{####}", "{PREFIX}-{FY}-{####}", None),
+    "financial year to calendar year": ("{PREFIX}-{FYYY}-{####}", "{PREFIX}-{YYYY}-{####}", None),
+    "calendar day to financial-year day": ("{PREFIX}-{YY}{MM}{DD}-{####}", "{PREFIX}-{FY}{MM}{DD}-{####}", None),
+    "financial year start moved": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", "07-01"),
+}
+_LATEST = dt.date(2026, 10, 15)
+_AROUND = {"before": dt.date(2026, 8, 10), "at": dt.date(2026, 10, 20), "after": dt.date(2027, 1, 10)}
+
+
+def test_the_frame_grid_changes_every_input_the_period_key_reads():
+    from celerp_docs.sequences import _FY_TOKENS, _PATTERN_TOKENS
+
+    used = {t for old, new, _ in _FRAMES.values() for p in (old, new) for t in _PATTERN_TOKENS - {"PREFIX"} if f"{{{t}}}" in p}
+    assert used == _PATTERN_TOKENS - {"PREFIX"} and {t.strip("{}") for t in _FY_TOKENS} <= used, used
+    assert any(start for *_, start in _FRAMES.values()), "the financial year's start is a frame input"
+
+
+@pytest.mark.parametrize("when", list(_AROUND))
+@pytest.mark.parametrize("change", list(_FRAMES))
+def test_a_latest_period_covers_only_periods_of_its_own_numbering_frame(change, when):
+    from types import SimpleNamespace
+
+    from celerp_docs import sequences as s
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+
+    old, new, start = _FRAMES[change]
+
+    def held(company, day):
+        series, _on, period, _n = s._counter(company.settings, "invoice", day, None)
+        return s._unconfirmed(company.settings, series, period)
+
+    company = SimpleNamespace(settings={"fiscal_year_start": "04-01", "timezone": "UTC", NUMBERING_CONFIRMED: {},
+                                        "sequences": {"invoice": {"pattern": old}}})
+    s.update_sequence(company, "invoice", next_num=5, day=_LATEST)  # the copy holds a counter there
+    s.update_sequence(company, "invoice", confirm=True, day=_LATEST, latest=_LATEST)
+    assert not held(company, dt.date(2027, 6, 1)), "the same frame covers its later periods"
+    if start:
+        company.settings["fiscal_year_start"] = start
+    else:
+        s.update_sequence(company, "invoice", pattern=new)
+    day = _AROUND[when]
+    s.update_sequence(company, "invoice", next_num=5, day=day)  # and one in the period, in the new frame
+    assert held(company, day), f"{change}: {day} covered by a latest named in another frame"
+    assert held(company, dt.date(2027, 6, 1)), f"{change}: a later period covered across frames"
+    # A confirmation in the new frame names its own latest: its later periods are covered, the
+    # period it names and the ones before it stay held.
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2027, 6, 1), next_num=5,
+                      latest=dt.date(2027, 6, 1))
+    assert not held(company, dt.date(2028, 6, 1)) and held(company, day)
