@@ -3,12 +3,13 @@ can take it, otherwise as exactly one unmatched payment, never neither; and the 
 depend on whether the document stopped taking payments before or after the sync asked for them.
 An invoice credit settled or still open with nothing paid needs nothing.
 
-Grid: Celerp document {absent (its number is held), unfinalized (another currency, no rate yet),
-void, final} x Stripe {paid, partly paid, credit settled, open} x order. For a void document the
-order is whether it was voided before the sync asked for the payment or after the ask and before
-the relay delivered it; for the others, whether Stripe's state was there at the first sync or came
-on a later event. An unfinalized document gets its rate entered, as its listing says, and syncs
-again before the oracle is read."""
+Grid: Celerp document {absent (its number is held), absent in another currency (its number is
+held), unfinalized (another currency, no rate yet), void, final} x Stripe {paid, partly paid,
+credit settled, open} x order. For a void document the order is whether it was voided before the
+sync asked for the payment or after the ask and before the relay delivered it; for the others,
+whether Stripe's state was there at the first sync or came on a later event. The oracle is read
+once the relay has delivered, and again after an unfinalized document gets its rate entered, as
+its listing says, and two more syncs: the money stays recorded once, never on both."""
 from __future__ import annotations
 
 import pytest
@@ -21,7 +22,7 @@ from stripe_connector_support import (  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.asyncio
 
-DOCS = ("absent", "unfinalized", "void", "final")
+DOCS = ("absent", "absent_foreign", "unfinalized", "void", "final")
 STRIPE = ("paid", "partly_paid", "credit_settled", "open")
 ORDERS = ("before", "after")
 NUMBER = "EX-1501"
@@ -78,9 +79,9 @@ async def _recorded(co) -> dict[str, list[tuple[str, int]]]:
 async def test_money_stripe_took_is_recorded_once(stripe_company, doc_state, stripe_state, order):
     co = stripe_company
     await turned_on(co)
-    currency = "eur" if doc_state == "unfinalized" else "usd"
+    currency = "eur" if doc_state in ("absent_foreign", "unfinalized") else "usd"
     final = _stripe_invoice(stripe_state, currency)
-    if doc_state == "absent":
+    if doc_state.startswith("absent"):
         r = await co.api.post("/docs", headers=co.headers, json={
             "doc_type": "invoice", "ref_id": NUMBER, "contact_name": "Walk-in",
             "line_items": [{"description": "Item", "quantity": 1, "unit_price": 5.0}], "total": 5.0})
@@ -100,6 +101,7 @@ async def test_money_stripe_took_is_recorded_once(stripe_company, doc_state, str
             await _void(co)
         await co.relay.deliver()
 
+    await _recorded_once(co, final, f"{doc_state}/{stripe_state}/{order}, delivered")
     doc = await doc_of(co, "in_g")
     if doc_state == "unfinalized" and doc is not None and not doc.get("finalized"):
         r = await co.api.patch(f"/docs/{doc['entity_id']}", headers=co.headers,
@@ -108,10 +110,15 @@ async def test_money_stripe_took_is_recorded_once(stripe_company, doc_state, str
     # Later runs change nothing that is already recorded.
     await _cycle(co)
     await _cycle(co)
+    await _recorded_once(co, final, f"{doc_state}/{stripe_state}/{order}, two runs on")
 
+
+async def _recorded_once(co, final: dict, label: str) -> None:
+    """Every payment Stripe took is recorded once, whole, on the document or unmatched; a void
+    document holds none."""
     taken = _taken(final)
     where = await _recorded(co)
-    case = f"{doc_state}/{stripe_state}/{order}: taken {taken}, recorded {where}"
+    case = f"{label}: taken {taken}, recorded {where}"
     assert set(where) == set(taken), case
     for ref, minor in taken.items():
         assert len(where[ref]) == 1 and where[ref][0][1] == minor, case
