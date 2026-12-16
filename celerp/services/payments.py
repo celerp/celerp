@@ -2198,8 +2198,11 @@ async def receive_refund(payload: dict) -> bool:
             return False
         # Kept under the same locks, so a payment recorded meanwhile cannot miss it: one read
         # from another allocation than the current one waits for its payment or its delivery
-        # (_routed_now), one the invoice refuses for good waits for a person to apply it.
+        # (_routed_now), one the invoice refuses for good waits for a person to apply it. Kept
+        # while its reversal waits kept, the two meet and close: nothing of it is given back.
         await _keep_refund(session, refund, company_id, entity_id, seq)
+        if transition == "applied" and not unnamed and await _waiting_reversal(session, refund["refund_id"], refund["cycle"]):
+            await _close_refund_cycle(session, refund["refund_id"], refund["cycle"])
         if home is None and held and unnamed and transition == "applied":
             await _notify_unmatched_refund(session, cid, refund)
         await session.commit()
@@ -2373,11 +2376,12 @@ async def _close_refund_cycle(session, refund_id: str, cycle: int) -> None:
         closed_at=datetime.now(timezone.utc), applied_document=None, applied_company=None).execution_options(synchronize_session="fetch"))
 
 
-async def _waiting_reversal(session, kept: UnmatchedRefund) -> UnmatchedRefund | None:
-    """Stripe's reversal of the kept refund *kept* (locked by the caller) that its invoice
-    could not take back when delivered (_follow_kept_refund), or None."""
+async def _waiting_reversal(session, refund_id: str, cycle: int) -> UnmatchedRefund | None:
+    """Stripe's reversal of the refund *refund_id* in *cycle* (its kept rows locked by the
+    caller) kept unfollowed: delivered before its refund, or one its invoice could not take
+    back when delivered (_follow_kept_refund), or None."""
     return await session.scalar(select(UnmatchedRefund).where(
-        UnmatchedRefund.refund_id == kept.refund_id, UnmatchedRefund.cycle == kept.cycle,
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
         UnmatchedRefund.transition == "reversed", REFUND_OPEN))
 
 
@@ -2955,7 +2959,7 @@ async def _apply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRefu
     from celerp_docs.routes import holds_online_payment
     if kept.applied_document == entity_id:
         return
-    if await _waiting_reversal(session, kept) is not None:
+    if await _waiting_reversal(session, kept.refund_id, kept.cycle) is not None:
         raise UnmatchedRefused("reversed")
     row = (await lock_projections(session, company_id, sorted({entity_id, kept.applied_document} - {None}))).get(entity_id)
     if row is None or row.entity_type != "doc":
@@ -2985,7 +2989,7 @@ async def _unapply_kept_refund(session, company_id: uuid.UUID, kept: UnmatchedRe
     """unapply_unmatched_refund on the kept refund *kept*, already locked by the caller."""
     if kept.applied_document is None:
         return
-    reversal = await _waiting_reversal(session, kept)
+    reversal = await _waiting_reversal(session, kept.refund_id, kept.cycle)
     await _person_refund(session, company_id, kept, "reversed",
                          (reversal and reversal.occurred_at) or datetime.now(timezone.utc))
     if reversal is not None:
