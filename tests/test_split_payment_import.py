@@ -1133,13 +1133,14 @@ async def test_a_refund_a_person_applied_follows_a_restored_copy_once_its_compan
     assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == held
 
 
-async def _second_company(co):
-    """Another company of the same owner, with one finalized invoice of 1070.00."""
+async def _second_company(co, name: str = "Second Studio"):
+    """Another company of the same owner (*name*), with one finalized invoice of 1070.00."""
     from types import SimpleNamespace
     from celerp_accounting.routes import seed_chart_of_accounts_hook
     from company_backup_support import company, token
     from migration_support import maker
-    cid = await company(co.engine, co.user, "Second Studio", "second-marker", settings={"currency": "USD"})
+    cid = await company(co.engine, co.user, name, f"{name.lower().replace(' ', '-')}-marker",
+                        settings={"currency": "USD"})
     async with maker(co.engine)() as s:
         await seed_chart_of_accounts_hook(session=s, company_id=cid)
         await s.commit()

@@ -24,6 +24,9 @@ from test_split_payment_import import _two_open_invoices, _unmatched
 pytestmark = pytest.mark.asyncio
 
 _DELIVERIES = json.loads((Path(__file__).parent / "fixtures" / "stripe_queued_refund.json").read_text())
+# The relay stores the first payment delivery without allocation_seq and sends it with its place
+# in the payment's deliveries (push_delivery), 0 for the first.
+FIRST_SEQ = 0
 
 
 @pytest.mark.parametrize("noted, outstanding, unmatched", [
@@ -56,14 +59,17 @@ async def test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_b
     """The relay sent re_1 naming in_a and it was booked there, but the acknowledgement was lost, so
     the relay still holds it; Stripe then moves pi_split onto in_a and in_b, and the relay's retry
     (or a replay after a restore) sends the same change under the new allocation, naming no invoice
-    or in_b. Booked once, where the first delivery put it: never kept for a person to apply again,
-    never booked a second time on in_b, now or once in_b is imported."""
+    or in_b. Stripe's move takes it back off in_a's leaving share, kept there for the delivery
+    under the new allocation: naming in_b it is booked on in_b, now or once in_b is imported;
+    naming none, nothing attributes it to either invoice, so it is kept for a person to apply,
+    as when it arrived after the move. Never booked twice."""
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company
     await _two_open_invoices(co, second=second)
     (first,), (moved, refund) = _DELIVERIES["None"]
-    assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
-    sent = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"], "stripe_invoice": "in_a"}
+    assert await receive_payment({**first["payload"], "company_id": co.cid, "allocation_seq": FIRST_SEQ}) is True
+    sent = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"], "stripe_invoice": "in_a",
+            "allocation_seq": FIRST_SEQ}
     assert await receive_refund(sent) is True
     assert _refunded(await doc_of(co, "in_a")) == 200.0
     assert await receive_payment({**moved["payload"], "company_id": co.cid}) is True
@@ -73,10 +79,11 @@ async def test_a_refund_booked_then_delivered_again_after_its_payment_moved_is_b
         assert (await sync(co)).ok
         assert await receive_payment({**moved["payload"], "company_id": co.cid,
                                       "entity_id": "doc:stripe:invoice:in_b"}) is True
-    assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == []
-    assert (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))) == (200.0, 0.0)
-    # Each invoice holds the share Stripe now applies to it (300.00 each), the refund still on in_a's.
-    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [500.0, 0.0]
+    assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == ([] if names else ["re_1"])
+    on = (0.0, 200.0) if names else (0.0, 0.0)
+    assert (_refunded(await doc_of(co, "in_a")), _refunded(await doc_of(co, "in_b"))) == on
+    # Each invoice holds the share Stripe now applies to it (300.00 each) less the refund booked on it.
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [300.0 + on[0], on[1]]
     await invariants(co, 600.0)
 
 
@@ -114,8 +121,10 @@ async def test_a_refund_change_is_booked_once_whichever_door_booked_it_first(str
     """re_1 ($200 of pi_split, now $300 on in_a and $300 on in_b) is booked on in_a by Stripe's
     delivery naming in_a, or by a person applying the kept refund to in_a, or is kept and still
     waits. The relay then delivers the same change again, or its reversal, naming no invoice or
-    an invoice. A booked change is a quiet repeat and a reversal takes it back where it was booked,
-    never off or onto in_b; a kept refund nobody booked is booked on the invoice the delivery names.
+    an invoice. A booked change is a quiet repeat, except that Stripe's booking moves to in_b when
+    a delivery read from the payment's current allocation names in_b (naming none, it stays); a
+    reversal takes it back where it was booked; a kept refund nobody booked is booked on the
+    invoice the delivery names.
     A refund a person applied stays listed, applied, so the person can still undo it."""
     from celerp.services.payments import receive_payment, receive_refund
     from test_split_payment_import import _apply
@@ -142,7 +151,8 @@ async def test_a_refund_change_is_booked_once_whichever_door_booked_it_first(str
     elif door == "waiting":
         assert got == (0.0, 0.0), f"{door}/{again}: a reversal of a refund nobody booked booked something: {got}"
     elif transition == "applied":
-        assert (got, kept) == ((200.0, 0.0), ["re_1"] if door == "person" else []), f"{door}/{again}: {got} {kept}"
+        expected = (0.0, 200.0) if (door, names) == ("stripe", "in_b") else (200.0, 0.0)
+        assert (got, kept) == (expected, ["re_1"] if door == "person" else []), f"{door}/{again}: {got} {kept}"
     else:
         assert got == (0.0, 0.0), f"{door}/{again}: the reversal is not taken back where it was booked: {got}"
     await invariants(co, 600.0)
