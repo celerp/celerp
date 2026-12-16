@@ -39405,5 +39405,18 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_later_periods_are_covered_only_after_the_latest_period_named[range-yearly-False]": 0.0032122712582349777,
     "tests/test_l10n_c_backup_lifecycle.py::test_later_periods_are_covered_only_after_the_latest_period_named[range-yearly-True]": 0.003157469443976879,
     "tests/test_l10n_c_backup_lifecycle.py::test_the_latest_period_named_most_recently_is_the_one_in_force[branch]": 0.0034010158851742744,
-    "tests/test_l10n_c_backup_lifecycle.py::test_the_latest_period_named_most_recently_is_the_one_in_force[own]": 0.0034630121663212776
+    "tests/test_l10n_c_backup_lifecycle.py::test_the_latest_period_named_most_recently_is_the_one_in_force[own]": 0.0034630121663212776,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_financial_year_s_months_are_ordered_as_the_calendar_runs[feb]": 0.04460227768868208,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_financial_year_s_months_are_ordered_as_the_calendar_runs[oct]": 0.0034042452462017536,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_latest_period_named_while_a_range_is_set_is_checked_against_the_periods_held": 0.002929139882326126,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_authority_range_set_or_moved_after_a_restore_numbers_only_after_its_own_confirmation[moved]": 0.0028472007252275944,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_authority_range_set_or_moved_after_a_restore_numbers_only_after_its_own_confirmation[set]": 0.002800451125949621,
+    "tests/test_negative_role_tax.py::test_a_consignment_whose_kept_lines_take_the_tax_below_zero_is_never_bought[below]": 0.960253476165235,
+    "tests/test_negative_role_tax.py::test_a_consignment_whose_kept_lines_take_the_tax_below_zero_is_never_bought[control]": 0.4922264162451029,
+    "tests/test_negative_role_tax.py::test_a_contact_whose_prices_take_the_tax_below_zero_is_refused_when_created[below]": 0.17385070212185383,
+    "tests/test_negative_role_tax.py::test_a_contact_whose_prices_take_the_tax_below_zero_is_refused_when_created[control]": 0.2703734370879829,
+    "tests/test_negative_role_tax.py::test_a_quotation_whose_tax_adds_up_below_zero_never_becomes_an_invoice[below]": 0.11157864332199097,
+    "tests/test_negative_role_tax.py::test_a_quotation_whose_tax_adds_up_below_zero_never_becomes_an_invoice[control]": 0.1828141938894987,
+    "tests/test_negative_role_tax.py::test_a_reprice_that_takes_the_tax_below_zero_is_refused[below]": 0.19610488787293434,
+    "tests/test_negative_role_tax.py::test_a_reprice_that_takes_the_tax_below_zero_is_refused[control]": 0.2727483971975744
 }
