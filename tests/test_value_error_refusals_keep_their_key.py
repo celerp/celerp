@@ -20,6 +20,7 @@ _NESTED = {
     "celerp/routers/companies.py": 1,
     "default_modules/celerp-connectors/celerp_connectors/routes.py": 3,
     "default_modules/celerp-docs/celerp_docs/routes.py": 5,
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": 1,
 }
 
 

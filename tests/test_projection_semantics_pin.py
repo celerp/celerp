@@ -295,7 +295,7 @@ PINNED = {
     "celerp/services/outbound_url.py": "9bffdfaef211e372",
     "celerp/services/password_reset.py": "fa81ce9498f9aafe",
     "celerp/services/payment_terms.py": "bdb8f9ec739c33a3",
-    "celerp/services/payments.py": "53360bd12f1888ba",
+    "celerp/services/payments.py": "16b384f219217ae6",
     "celerp/services/peer_access.py": "bdd1c13e49481512",
     "celerp/services/peer_accounts.py": "5628b7946e8f9b80",
     "celerp/services/peer_attachment_sync.py": "e846c3217ed16895",
@@ -412,7 +412,7 @@ PINNED = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/periods.py": "07fae25f5b7e972e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/search.py": "6f07c516f8d1c0ca",
     "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "89eddde254e299c7",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "21d7f430a7bf4219",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "c5c948e73c644674",
 }
 
 
