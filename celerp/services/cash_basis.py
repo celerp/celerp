@@ -45,8 +45,8 @@ _ROLES = {"sales": (R.TAX_OUTPUT_PENDING, R.TAX_OUTPUT), "purchase": (R.TAX_INPU
 _SKIP = (None, "draft", "void")
 
 
-def _roles(state: dict) -> tuple[R, R]:
-    """The pending role and the tax role of a document's side."""
+def side_roles(state: dict) -> tuple[R, R]:
+    """The pending role and the tax role of a document's side: the one place a side names them."""
     return _ROLES[doc_side(state.get("doc_type"))]
 
 
@@ -60,7 +60,7 @@ def _held_on(settings: dict, state: dict, e: dict, due: str) -> Held | None:
     """What a line of a document's pending tax role holds tax for (auto_je.held_for; with no
     ``tax_account``: ``due``, the side's tax account); None for any other line."""
     from celerp.services.auto_je import held_for
-    if _roles(state)[0].value not in line_roles(settings, e):
+    if side_roles(state)[0].value not in line_roles(settings, e):
         return None
     code, account = held_for(e)
     return code, account or due
@@ -68,7 +68,7 @@ def _held_on(settings: dict, state: dict, e: dict, due: str) -> Held | None:
 
 async def _side_due(session, company_id, state: dict) -> str:
     """The account of a document's side's tax role."""
-    due = _roles(state)[1]
+    due = side_roles(state)[1]
     return (await resolve_many(session, company_id, [due]))[due]
 
 
@@ -119,7 +119,7 @@ async def _move_lines(session, company_id, state: dict, amounts: Cells, currency
     and both naming what the tax is held for (due_tags), so the due line reads as that code's tax
     falling due (share_due_in)."""
     from celerp.services.auto_je import _line, due_tags
-    pending, due = _roles(state)
+    pending, due = side_roles(state)
     acc = await resolve_many(session, company_id, [pending, due])
 
     def side(value: Decimal, is_debit: bool) -> dict:
@@ -232,7 +232,7 @@ def _due_on(settings: dict, state: dict, e: dict, due: str) -> Held | None:
     document's pending tax role (_held_on reads those); None for a line naming neither."""
     from celerp.services.auto_je import held_for
     code, account = held_for(e)
-    if (code is None and account is None) or _roles(state)[0].value in line_roles(settings, e):
+    if (code is None and account is None) or side_roles(state)[0].value in line_roles(settings, e):
         return None
     return code, account or due
 
@@ -264,7 +264,7 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
                 if held is not None:
                     moved[held] = money_total((moved.get(held, Decimal(0)), money_net(e.get(gain) or 0, e.get(loss) or 0)))
     charges = {(target.code, target.due): amount
-               for target, amount in tax_in_base(state, _roles(state)[0], await company_currency(session, company_id))
+               for target, amount in tax_in_base(state, side_roles(state)[0], await company_currency(session, company_id))
                if isinstance(target, Pending)}
     return {(code, account): moved.get((code, account or due), Decimal(0)) / charges[code, account]
             for code, account in charges if charges[code, account]}
@@ -292,7 +292,7 @@ async def _due(session, company_id) -> list[dict]:
         cutoff = _cutoff(settings, state.get("issue_date"))
         if cutoff is None or cutoff > today:
             continue
-        pending = _roles(state)[0]
+        pending = side_roles(state)[0]
         now, _, cut = await _pending(session, company_id, row.entity_id, state)
         now = _nonzero(now, currency)
         if cut or not now:

@@ -421,10 +421,10 @@ def negative_tax_role(state: dict) -> str | None:
     the side's tax role, a cash-basis code's pending role, an account a code names), then the tax
     withheld on it (``withheld``). A part below zero is one no entry can post on its side."""
     from celerp.services.auto_je import part_codes, tax_parts
+    from celerp.services.cash_basis import side_roles
 
     currency = state.get("currency")
-    pending = R.TAX_INPUT_PENDING if doc_side(state.get("doc_type")) == "purchase" else R.TAX_OUTPUT_PENDING
-    for target, amount in tax_parts(state, pending, round_money(to_decimal(state.get("tax") or 0), currency)):
+    for target, amount in tax_parts(state, side_roles(state)[0], round_money(to_decimal(state.get("tax") or 0), currency)):
         if amount < 0:
             return ", ".join(part_codes(state, target)) or money_display(amount, currency)
     withheld = round_money(to_decimal(state.get("withheld") or 0), currency)
