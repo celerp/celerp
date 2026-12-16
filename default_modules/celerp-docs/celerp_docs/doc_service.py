@@ -1733,7 +1733,10 @@ async def _land_waiting_payments(cid, entity_id: str) -> None:
     """Record on the Stripe invoice ``entity_id``, now finalized, each payment Stripe took on it
     that waited among the unmatched payments while it could not take one (named for it, not
     yet recorded anywhere), each in its own transaction, as a person records one
-    (record_unmatched_payment): one it cannot take whole stays waiting, for a person."""
+    (record_unmatched_payment): one it cannot take whole stays waiting, for a person. Only a
+    whole payment, which Celerp Connect never delivers again: a share of a split payment is
+    recorded when the payment is delivered again for its invoice (payments._receive_split), so
+    it follows Stripe's newest allocation and the refunds that allocation routes to it."""
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
@@ -1745,6 +1748,8 @@ async def _land_waiting_payments(cid, entity_id: str) -> None:
             UnmatchedPayment.former_company == str(cid), UnmatchedPayment.document == entity_id,
             UnmatchedPayment.recorded_company.is_(None)).order_by(UnmatchedPayment.reference)))
     for reference in waiting:
+        if reference != pay.receipt_of(reference):
+            continue
         async with SessionLocal() as session:
             try:
                 await pay.record_unmatched_payment(session, cid, reference, entity_id)

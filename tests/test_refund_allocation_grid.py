@@ -112,6 +112,24 @@ async def test_a_refund_a_person_applied_stays_where_they_put_it(stripe_company,
         assert all(r["refund_id"] != "re_route" or r.get("closed_at") for r in (await _unmatched(co))["refunds"])
 
 
+@pytest.mark.parametrize("order", ["older_first", "newer_first"])
+async def test_a_refund_kept_before_its_invoices_were_imported_follows_the_newest_routing(stripe_company, order):
+    """The payment and both readings of its refund arrive before either invoice is imported, so
+    all of it waits. Importing the invoices leaves the shares to the payment's next delivery,
+    which reads allocation 2: the refund is given back once, on in_b, whichever reading came first."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await turned_on(co)
+    sent = _deliveries(co)
+    await _handled(sent, ["pay1", *(("refund1", "refund2") if order == "older_first" else ("refund2", "refund1"))])
+    co.relay.add(invoice("in_a", number="EX-A", status="open", amount=60000))
+    co.relay.add(invoice("in_b", number="EX-B", status="open", amount=90000))
+    assert (await sync(co)).ok
+    assert await receive_payment({**_split(co), "allocation_seq": 2}) is True
+    assert await _where(co) == (0.0, 100.0), f"{order}: {await _where(co)}"
+    assert (await _unmatched(co))["refunds"] == []
+
+
 async def test_a_move_a_period_lock_refuses_is_never_half_done(stripe_company):
     """The refund is booked on in_a while allocation 1 is current; its delivery read from
     allocation 2 then routes it to in_b while the books are locked. Nothing moves: in_a still

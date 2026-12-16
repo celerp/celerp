@@ -39415,5 +39415,7 @@
     "tests/test_stripe_foreign_currency_way_out.py::test_the_draft_follows_stripe_until_it_has_a_rate[before the rate]": 2.5938643570000295,
     "tests/test_stripe_foreign_currency_way_out.py::test_the_listed_step_exists_and_the_next_sync_imports[eur]": 1.680622932999995,
     "tests/test_stripe_foreign_currency_way_out.py::test_the_listed_step_exists_and_the_next_sync_imports[usd]": 1.4442076459999953,
-    "tests/test_stripe_foreign_currency_way_out.py::test_the_listing_opens_the_draft_a_person_finishes": 0.006508101000008537
+    "tests/test_stripe_foreign_currency_way_out.py::test_the_listing_opens_the_draft_a_person_finishes": 0.006508101000008537,
+    "tests/test_refund_allocation_grid.py::test_a_refund_kept_before_its_invoices_were_imported_follows_the_newest_routing[newer_first]": 1.4742866189994857,
+    "tests/test_refund_allocation_grid.py::test_a_refund_kept_before_its_invoices_were_imported_follows_the_newest_routing[older_first]": 1.3787436510001498
 }
