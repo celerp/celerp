@@ -39542,5 +39542,6 @@
     "tests/test_negative_role_tax.py::test_every_role_a_document_books_posts_its_net_over_every_line_or_is_refused[zero-debit_note-EUR]": 1.1973109190003015,
     "tests/test_negative_role_tax.py::test_every_role_a_document_books_posts_its_net_over_every_line_or_is_refused[zero-debit_note-USD]": 1.239461533001304,
     "tests/test_negative_role_tax.py::test_every_role_a_document_books_posts_its_net_over_every_line_or_is_refused[zero-invoice-EUR]": 1.2047735539999849,
-    "tests/test_negative_role_tax.py::test_every_role_a_document_books_posts_its_net_over_every_line_or_is_refused[zero-invoice-USD]": 1.2022292809979263
+    "tests/test_negative_role_tax.py::test_every_role_a_document_books_posts_its_net_over_every_line_or_is_refused[zero-invoice-USD]": 1.2022292809979263,
+    "tests/test_negative_role_tax.py::test_a_tax_withheld_at_payment_whose_lines_net_below_zero_changes_nothing_the_document_books": 1.8110185460027424
 }

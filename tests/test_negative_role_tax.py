@@ -36,10 +36,10 @@ WITHHELD = {
 ROLE = {"invoice": ("tax_output", -1), "credit_note": ("tax_output", 1), "bill": ("tax_input", 1)}
 
 
-async def _codes(client, auth, side: str) -> dict:
+async def _codes(client, auth, side: str, *extra: dict) -> dict:
     listed = ok(await client.get(f"/companies/me/{'purchasing' if side == 'purchase' else 'sales'}-taxes",
                                  headers=auth["headers"])) if side == "purchase" else []
-    rows = [code("v", 12, side), code("r", 5, side), code("e", 0, side, "exempt")]
+    rows = [code("v", 12, side), code("r", 5, side), code("e", 0, side, "exempt"), *extra]
     if side == "sales":
         rows.append(code("w", 2, side, "withholding", withholding_point="document"))
     saved = await codes(client, auth, [*listed, *rows], side)
@@ -110,6 +110,26 @@ async def test_a_written_invoice_posts_the_tax_withheld_on_it_or_is_refused(clie
         return
     assert r.status_code == 200, r.text[:300]
     await _posts(client, session, auth, r.json()["id"], "tax_withheld_credit", 1, "withheld")
+
+
+async def test_a_tax_withheld_at_payment_whose_lines_net_below_zero_changes_nothing_the_document_books(client, session):
+    """A withholding code at point payment on a line is no role of the document's entry: the payer
+    records what was withheld with each payment, above zero. So its net over the lines, even below
+    zero, leaves the document's tax, total, amount due and posted entry as they are without it."""
+    figures = []
+    for with_code in (True, False):
+        auth = await company(session, "USD")
+        ids = await _codes(client, auth, "sales", code("p", 2, "sales", "withholding", withholding_point="payment"))
+        rows = [(100.0, "v"), (-30.0, "v", "p")] if with_code else [(100.0, "v"), (-30.0, "v")]
+        r = await client.post("/docs", headers=auth["headers"], json=_body("invoice", _lines(rows, ids), "USD"))
+        assert r.status_code == 200, r.text[:300]
+        cur = await get(client, auth, r.json()["id"])
+        if with_code:
+            assert sum(t["amount"] for li in cur["line_items"] for t in li["taxes"] if t.get("code") == "p") < 0
+        assert (await post(client, auth, f"/docs/{r.json()['id']}/finalize")).status_code == 200
+        figures.append(({k: cur.get(k) for k in ("tax", "total", "withheld", "amount_due")},
+                        {k: round(v, 2) for k, v in (await roles(session, auth)).items()}))
+    assert figures[0] == figures[1], figures
 
 
 @pytest.mark.parametrize("net", ["below", "control"])
