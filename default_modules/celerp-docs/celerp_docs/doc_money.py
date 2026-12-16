@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
@@ -422,16 +422,16 @@ def negative_tax_role(state: dict) -> str | None:
     withheld on it (``withheld``). A part below zero is one no entry can post on its side."""
     from celerp.services.auto_je import part_codes, tax_parts
 
-    currency = state.get("currency") or "USD"
+    currency = state.get("currency")
     pending = R.TAX_INPUT_PENDING if doc_side(state.get("doc_type")) == "purchase" else R.TAX_OUTPUT_PENDING
     for target, amount in tax_parts(state, pending, round_money(to_decimal(state.get("tax") or 0), currency)):
         if amount < 0:
-            return ", ".join(part_codes(state, target)) or f"{to_float(amount):g}"
+            return ", ".join(part_codes(state, target)) or money_display(amount, currency)
     withheld = round_money(to_decimal(state.get("withheld") or 0), currency)
     if withheld < 0:
         return ", ".join(sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(state)
                                  for tax in tax_entries(taxes) if withheld_on_document(tax)
-                                 and (tax.get("code") or tax.get("label"))})) or f"{to_float(withheld):g}"
+                                 and (tax.get("code") or tax.get("label"))})) or money_display(withheld, currency)
     return None
 
 

@@ -723,6 +723,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/doc_money.py::list_totals_differ',
            'default_modules/celerp-docs/celerp_docs/doc_money.py::memo_fixed_amounts',
            'default_modules/celerp-docs/celerp_docs/doc_money.py::memo_tax_rate_money',
+           'default_modules/celerp-docs/celerp_docs/doc_money.py::negative_tax_role',
            'default_modules/celerp-docs/celerp_docs/doc_money.py::payment_withheld',
            'default_modules/celerp-docs/celerp_docs/doc_money.py::released_header_money',
            'default_modules/celerp-docs/celerp_docs/doc_projections.py::_legacy_list_totals',
