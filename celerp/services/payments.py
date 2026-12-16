@@ -55,6 +55,11 @@ async def _home_uses_documents(session, home: tuple[uuid.UUID, str]) -> None:
 # With neither chosen, payments land on the company's default deposit account.
 ONLINE_DEPOSIT_ACCOUNT_KEY = "stripe_deposit_account"
 WOOCOMMERCE_DEPOSIT_ACCOUNT_KEY = "woocommerce_deposit_account"
+# A payment waiting on the unmatched list, recorded on no invoice; a kept refund a person
+# applied that waits, applied to none.
+_WAITING = UnmatchedPayment.recorded_company.is_(None)
+_WAITING_APPLIED = ((UnmatchedRefund.transition == "applied") & UnmatchedRefund.applied_company.is_(None)
+                    & REFUND_OPEN)
 
 
 def payments_enabled() -> bool:
@@ -1616,7 +1621,7 @@ async def _kept_unmatched(session, receipt: str) -> bool:
     for a person to record. Read without a lock: a dispute reads it after locking its
     document."""
     return await session.scalar(select(UnmatchedPayment.reference).where(
-        _parts_of(receipt), UnmatchedPayment.recorded_company.is_(None)).limit(1)) is not None
+        _parts_of(receipt), _WAITING).limit(1)) is not None
 
 
 async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
@@ -2386,7 +2391,7 @@ async def unmatched_payments(session) -> list[UnmatchedPayment]:
     """Every online payment that could not be recorded on its invoice and that no
     person has recorded on another (``record_unmatched_payment``), newest first."""
     return list((await session.scalars(
-        select(UnmatchedPayment).where(UnmatchedPayment.recorded_company.is_(None))
+        select(UnmatchedPayment).where(_WAITING)
         .order_by(UnmatchedPayment.received_at.desc()))).all())
 
 
@@ -2415,7 +2420,7 @@ async def kept_disputes(session, keys: list[str]) -> dict[str, dict]:
 async def unmatched_payment(session, reference: str) -> UnmatchedPayment | None:
     """The unmatched payment *reference* while it is on the unmatched list, or None."""
     return await session.scalar(select(UnmatchedPayment).where(
-        UnmatchedPayment.reference == reference, UnmatchedPayment.recorded_company.is_(None)))
+        UnmatchedPayment.reference == reference, _WAITING))
 
 
 def unmatched_amount(payment: UnmatchedPayment) -> Decimal:
@@ -2887,22 +2892,53 @@ async def unfollowed_payments(session, company_id, entity_id: str, payments: lis
     return {p.get("index") for p in open_ if p.get("reference") not in fees}
 
 
-async def lock_recorded_unmatched(session, company_id, entity_id: str | None = None) -> None:
-    """Lock the company, then the payments a person recorded from the unmatched payments
-    on its documents and the kept refunds a person applied to them (on the document
-    *entity_id* when given), before a caller locks the documents to delete one of their
-    payments (``return_unmatched``) or the company (``unrecord_company``): the order every
-    writer of a payment takes (_lock_company_of)."""
+async def _lock_recorded_receipts(session, recorded) -> None:
+    """Take the row (_receipt_lifecycle) of each provider payment with a part among the
+    unmatched payments *recorded* selects, in reference order: after the company and before
+    those unmatched payments, the order every payment writer takes them in."""
+    for receipt in sorted({receipt_of(r) for r in (await session.scalars(
+            select(UnmatchedPayment.reference).where(recorded))).all()}):
+        await _receipt_lifecycle(session, receipt, lock=True)
+
+
+async def lock_recorded_unmatched(session, company_id, entity_id: str | None = None, *, waiting: bool = False) -> None:
+    """Lock the company, then the row of each payment a person recorded from the unmatched
+    payments on its documents (_lock_recorded_receipts), then those unmatched payments and
+    the kept refunds a person applied to them (on the document *entity_id* when given), before
+    a caller locks the documents to delete one of their payments (``return_unmatched``) or the
+    company (``unrecord_company``): the order every writer of a payment takes
+    (_lock_company_of). With *waiting* (a replace from a backup), every waiting payment and
+    kept refund too, with their payments' rows, which the restored company's invoices may
+    hold (relink_restored)."""
     await _lock_company_of(session, company_id)
     recorded = UnmatchedPayment.recorded_company == str(company_id)
     applied = UnmatchedRefund.applied_company == str(company_id)
     if entity_id is not None:
         recorded &= UnmatchedPayment.recorded_document == entity_id
         applied &= UnmatchedRefund.applied_document == entity_id
-    await session.execute(select(UnmatchedPayment.reference).where(recorded)
-                          .order_by(UnmatchedPayment.reference).with_for_update())
-    await session.execute(select(UnmatchedRefund.refund_id).where(applied).order_by(
-        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
+    await _lock_recorded_receipts(session, recorded | _WAITING if waiting else recorded)
+    for where in (recorded, _WAITING) if waiting else (recorded,):
+        await session.execute(select(UnmatchedPayment.reference).where(where)
+                              .order_by(UnmatchedPayment.reference).with_for_update())
+    for where in (applied, _WAITING_APPLIED) if waiting else (applied,):
+        await session.execute(select(UnmatchedRefund.refund_id).where(where).order_by(
+            UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
+
+
+async def _lock_waiting_payments(session) -> list[UnmatchedPayment]:
+    """Lock every payment waiting on the unmatched list, recorded nowhere, in reference order:
+    what a company restored from a backup may hold (relink_restored); a replace took the same
+    lock first (lock_recorded_unmatched)."""
+    return list((await session.scalars(select(UnmatchedPayment).where(_WAITING)
+                                       .order_by(UnmatchedPayment.reference).with_for_update())).all())
+
+
+async def _lock_waiting_refunds(session) -> list[UnmatchedRefund]:
+    """Lock every open kept refund a person applied that waits, applied nowhere, in key order:
+    what a company restored from a backup may hold (relink_restored); a replace took the same
+    lock first (lock_recorded_unmatched)."""
+    return list((await session.scalars(select(UnmatchedRefund).where(_WAITING_APPLIED).order_by(
+        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())).all())
 
 
 async def return_unmatched(session, company_id, entity_id: str, reference: str | None) -> None:
@@ -2928,9 +2964,7 @@ async def unrecord_company(session, company_id) -> None:
     another company is owed there what follows it (_owe_relinked), recorded by that
     company's own transaction once the reset has committed (release_relinked): its
     invoice is written only under its own lock, never beside the reset company's."""
-    for receipt in sorted({receipt_of(r) for r in (await session.scalars(select(UnmatchedPayment.reference).where(
-            UnmatchedPayment.recorded_company == str(company_id)))).all()}):
-        await _receipt_lifecycle(session, receipt, lock=True)
+    await _lock_recorded_receipts(session, UnmatchedPayment.recorded_company == str(company_id))
     await keep_company_disputes(session, company_id)
     recorded = (await session.scalars(select(UnmatchedPayment).where(
         UnmatchedPayment.recorded_company == str(company_id)).order_by(UnmatchedPayment.reference)
@@ -2957,22 +2991,21 @@ async def relink_restored(session, company_id) -> None:
     (_relink_held), so recording or applying it again never posts it twice and a later
     delivery or reversal follows it; the company is owed what follows each such part
     (_owe_relinked), recorded by its own transaction once the restore has committed
-    (release_relinked). Each payment's row, then unmatched payments, then kept refunds,
-    locked in every payment writer's order; the company is the restore's own, seen by no
-    other transaction before it commits."""
-    waiting = set((await session.scalars(select(UnmatchedRefund.refund_id).where(
-        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN))).all())
+    (release_relinked). Each such payment's row, then every waiting payment, then every
+    waiting kept refund (_lock_waiting_payments, _lock_waiting_refunds), locked in every
+    payment writer's order: a replace took them all before its other rows
+    (lock_recorded_unmatched); the company is the restore's own, seen by no other
+    transaction before it commits."""
+    waiting = set((await session.scalars(select(UnmatchedRefund.refund_id).where(_WAITING_APPLIED))).all())
     recorded = await _recorded_holders(session, None, [company_id])
     applied = await _applied_holders(session, waiting, [company_id])
-    for receipt in sorted({receipt_of(r) for r in recorded}):
+    receipts = sorted({receipt_of(r) for r in (await session.scalars(select(UnmatchedPayment.reference).where(
+        _WAITING, UnmatchedPayment.reference.in_(sorted(recorded))))).all()}) if recorded else []
+    for receipt in receipts:
         await _receipt_lifecycle(session, receipt, lock=True)
-    payments = (await session.scalars(select(UnmatchedPayment).where(
-        UnmatchedPayment.reference.in_(sorted(recorded)), UnmatchedPayment.recorded_company.is_(None))
-        .order_by(UnmatchedPayment.reference).with_for_update())).all() if recorded else []
-    kept = (await session.scalars(select(UnmatchedRefund).where(
-        func.row(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).in_(sorted(applied)),
-        UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN)
-        .order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).with_for_update())).all() if applied else []
+    payments = [p for p in await _lock_waiting_payments(session)
+                if p.reference in recorded and receipt_of(p.reference) in receipts] if receipts else []
+    kept = [k for k in await _lock_waiting_refunds(session) if (k.refund_id, k.cycle) in applied] if applied else []
     await _relink_held(session, payments, kept, recorded, applied)
     await _owe_relinked(session, payments)
 
@@ -3024,8 +3057,9 @@ async def _tell_follow_up_waiting(session, company_id) -> None:
     """Tell the company, once, that what follows an online payment moved to its invoices waits
     until Documents is turned on there."""
     from celerp.notifications.service import notify_once
+    from celerp.services.posting_readiness import NOTICE_CATEGORY
     title, body = "notice.payment_release_waiting.title", "notice.payment_release_waiting.body"
-    await notify_once(session, company_id, "accounting", t(title, "en"), t(body, "en"), action_url="/modules",
+    await notify_once(session, company_id, NOTICE_CATEGORY, t(title, "en"), t(body, "en"), action_url="/modules",
                       i18n={"title": title, "body": body, "params": {}})
 
 

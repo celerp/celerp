@@ -2244,7 +2244,8 @@ async def _check_replacing(session: AsyncSession, replacing: _Replacing, user_id
         raise BackupError(403, t(REPLACE_OWNER_ONLY, company=company.name), "not_owner")
     act_for(session, company.id, user_id, role, LIFECYCLE)
     await lock_company(session, company.id)
-    await payments.lock_recorded_unmatched(session, company.id)  # put back by the replace, before its rows
+    # Put back by the replace, and those waiting the restored company may hold (relink_restored), before its rows.
+    await payments.lock_recorded_unmatched(session, company.id, waiting=True)
     from celerp.services.company_reset import hold_member_sessions
     await hold_member_sessions(session, company.id)  # the replace's reset takes them before its rows
     if replacing.typed_name != company.name:
