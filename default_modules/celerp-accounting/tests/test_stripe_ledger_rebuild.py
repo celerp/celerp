@@ -27,7 +27,7 @@ from agreement_kit import generate_due  # noqa: E402
 from migration_support import real_client, real_engine  # noqa: E402,F401
 from company_backup_support import _data_dir, released_backup, restore_as_new, work_in  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    BOOKS, agreement_of, balance_txn, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
+    adopted_books, agreement_of, balance_txn, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
 )
 from test_stripe_payouts import SET_OPENING, _action, _card, _held_balance, _on_day, accounting_running  # noqa: E402,F401
 from test_stripe_subscriptions import MARCH, _take_over  # noqa: E402
@@ -82,7 +82,7 @@ async def _paid_invoice_with_fees_and_refund(co) -> None:
     assert await receive_refund({
         "company_id": co.cid, "entity_id": doc["entity_id"], "reference": "pi_paid", "refund_id": "re_paid",
         "amount_minor": 4000, "transition": "applied", "cycle": 1, "currency": "USD",
-        "occurred_at": "2026-03-05T10:00:00+00:00", "context": BOOKS})
+        "occurred_at": "2026-03-05T10:00:00+00:00", "context": adopted_books(co, "in_paid")})
 
 
 async def _unmatched_payment_recorded(co) -> None:

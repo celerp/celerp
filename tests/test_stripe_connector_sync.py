@@ -22,7 +22,7 @@ import pytest
 from celerp.services.money import round_money
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
-    ACCOUNT, ACCOUNT_NAME, BOOKS, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
+    ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, adopted_books, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
     invoice,
     ledger_count, reason_text, reasons, runs_earlier, stripe_company, stripe_relay, subscription, sync, turned_on,
 )
@@ -278,9 +278,19 @@ async def test_stripe_invoice_total_mismatch_listed(stripe_company):
     await turned_on(co)
     co.relay.add(invoice("in_bad", amount=10000, total=10500))
     result = await sync(co)
-    assert "Does not match the Stripe total" in reasons(result)
+    assert reasons(result) == ["Does not match the Stripe total"]
     assert await doc_of(co, "in_bad") is None
-    assert co.relay.adopted == []
+    await _waits_unmatched(co, "in_bad")
+
+
+async def _waits_unmatched(co, stripe_id: str) -> None:
+    """Money Stripe took with no document to hold it is asked for once, on books with no rate,
+    and waits as one unmatched payment, naming the invoice it was for when there is one."""
+    adopted = [(a["object_id"], a["entity_id"], a["context"]["rate"]) for a in co.relay.adopted]
+    assert len(adopted) == 1 and adopted[0][0] == stripe_id and adopted[0][2] is None, adopted
+    await co.relay.deliver()
+    rows = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
+    assert [r["document_id"] for r in rows.get("items", rows)] == [adopted[0][1]], rows
 
 
 async def test_stripe_reason_reads_in_the_readers_language(stripe_company, monkeypatch):
@@ -367,7 +377,7 @@ async def test_stripe_invoice_in_locked_period_is_listed_not_posted(stripe_compa
     result = await sync(co)
     assert len(reasons(result)) == 1
     assert await doc_of(co, "in_locked") is None
-    assert co.relay.adopted == []
+    await _waits_unmatched(co, "in_locked")
 
 
 async def test_stripe_attention_record_retried_next_sync(stripe_company):
@@ -426,7 +436,7 @@ async def _card_refund(co, stripe_id: str, refund_id: str, minor: int) -> bool:
         "company_id": co.cid, "entity_id": doc["entity_id"], "reference": f"pi_{stripe_id[3:]}",
         "refund_id": refund_id, "amount_minor": minor, "transition": "applied", "cycle": 1,
         "currency": "USD", "occurred_at": "2026-03-05T10:00:00+00:00",
-        "context": BOOKS})
+        "context": adopted_books(co, stripe_id)})
 
 
 @pytest.mark.parametrize("refund_first", [False, True])
@@ -1566,17 +1576,17 @@ async def test_a_payment_stripe_settles_after_a_sync_is_recorded_once_with_its_s
     assert [a["object_id"] for a in co.relay.adopted] == ["pi_async"]  # never twice
 
 
-async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
-    # A payment with no invoice in a currency Celerp cannot keep is listed with its reason;
-    # the run goes on and nothing is recorded for it.
+async def test_unlinked_payment_in_another_currency_waits_unmatched(stripe_company):
+    # A payment with no invoice in a currency the books have no rate for is asked for on books
+    # with no rate and waits as one unmatched payment; a person records it on an invoice's books.
     co = stripe_company
     await turned_on(co)
-    co.relay.unlinked = [{"id": "pi_zzz", "object": "payment_intent", "amount_received": 2500,
-                          "currency": "zzz", "created": epoch("2026-03-10T10:00:00")}]
+    co.relay.unlinked = [{"id": "pi_eur", "object": "payment_intent", "amount_received": 2500,
+                          "currency": "eur", "created": epoch("2026-03-10T10:00:00")}]
+    co.relay.add(co.relay.unlinked[0])
     result = await sync(co)
-    assert result.ok
-    assert [a["id"] for a in result.attention] == ["pi_zzz"] and reasons(result)[0]
-    assert not co.relay.adopted
+    assert result.ok and not result.attention, reasons(result)
+    await _waits_unmatched(co, "pi_eur")
 
 
 async def test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_it(stripe_company, monkeypatch):

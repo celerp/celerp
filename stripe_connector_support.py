@@ -33,8 +33,6 @@ API = f"{RELAY}/connectors/stripe/api"
 ACCOUNT = "acct_1TestAccount"
 ACCOUNT_NAME = "Example Studio"
 IMPORT_FROM = date(2026, 1, 1)  # the import-from day the first sync review saved
-# The stripe_company fixture's books, as a payment on one of its USD invoices carries them.
-BOOKS = {"deposit_account": "1111", "timezone": "Asia/Bangkok", "base_currency": "USD", "rate": "1"}
 _PREFIX = {"customers": "cus_", "invoices": "in_", "subscriptions": "sub_", "credit_notes": "cn_",
            "payouts": "po_"}
 
@@ -512,6 +510,12 @@ def reason_text(entry: dict) -> str:
 
 def reasons(result) -> list[str]:
     return [reason_text(a) for a in (result.attention or [])]
+
+
+def adopted_books(co, stripe_id: str) -> dict:
+    """The books the relay was asked to record the payments of ``stripe_id`` on, as a refund
+    of one of them carries them."""
+    return next(a["context"] for a in co.relay.adopted if a["object_id"] == stripe_id)
 
 
 async def doc_of(co, stripe_id: str) -> dict | None:
