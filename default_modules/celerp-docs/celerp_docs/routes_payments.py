@@ -111,17 +111,19 @@ async def require_online_deposit_account(session: AsyncSession, company_id, code
 _BOOKS = ("deposit_account", "timezone", "base_currency", "rate")
 
 
-async def payment_books(session: AsyncSession, company_id, state: dict) -> dict:
+async def payment_books(session: AsyncSession, company_id, state: dict | None) -> dict:
     """The books an online payment on *state* is recorded on, fixed when its payment
     page opens: the deposit account, the business timezone that dates it, the company
     currency and the document's rate. Refused when the document cannot be paid in
-    the company's books (no usable timezone or rate)."""
+    the company's books (no usable timezone or rate). With no document (*state* None)
+    the payment can only wait among the unmatched payments, so its books carry no rate:
+    a person records it on an invoice's own books (record_unmatched_payment)."""
     company = await session.get(Company, company_id)
     settings = (company.settings or {}) if company else {}
     base = books_currency(settings)
     return {"deposit_account": await deposit_account(session, company_id),
             "timezone": business_timezone(settings.get("timezone")).key,
-            "base_currency": base, "rate": format(require_doc_rate(state, base), "f")}
+            "base_currency": base, "rate": None if state is None else format(require_doc_rate(state, base), "f")}
 
 
 async def _checked_books(session: AsyncSession, company_id, books) -> tuple[str, str, str, Decimal]:

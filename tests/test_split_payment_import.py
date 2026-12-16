@@ -14,13 +14,13 @@ import pytest
 from company_backup_support import _data_dir  # noqa: F401  (fixture)
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
+    BOOKS,
     doc_of, invoice, ledger_count, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
 
 PAID = "2026-03-05T10:00:00+00:00"
-BOOKS = {"deposit_account": "1111", "timezone": "Asia/Bangkok", "base_currency": "USD", "rate": "1"}
 
 
 async def _two_open_invoices(co, *, second: bool = True) -> None:

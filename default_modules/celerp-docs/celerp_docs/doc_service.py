@@ -1836,14 +1836,18 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
 
 
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
-    """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
-    imported Stripe invoice, or None when there is nothing to record: it is not a live imported
-    invoice, or it holds Stripe's allocation to it as it stands (_stripe_allocation_unheld) and
-    either Stripe has no payment on it (credit settled it, or it is open or uncollectible with
-    nothing paid), or Stripe applies a payment to it, or (paid outside Stripe) it needs nothing
-    more in Celerp (_settled_in_celerp). An invoice that embeds only the first page of its
-    payments is always asked about: the relay reads its whole list. The books are the
-    invoice's own (payment_books); a refusal raises StripeListed."""
+    """(entity id, books) on which to ask the relay to record the payments Stripe holds for a
+    Stripe invoice, or None when there is nothing to record: it is not an issued invoice, or
+    Stripe took no money on it (credit settled it, or it is open or uncollectible with nothing
+    paid) and its document holds Stripe's allocation to it as it stands
+    (_stripe_allocation_unheld), or that document holds what Stripe took: Stripe applies a
+    payment to it, or (paid outside Stripe) it needs nothing more in Celerp
+    (_settled_in_celerp). Money Stripe took on an invoice whose document cannot take a payment
+    (never imported, not finalized, or void) is asked for all the same, named for that document
+    on books with no rate (payment_books with no document): it waits as one unmatched payment
+    whichever came first, the void or the ask. An invoice that embeds only the first page of
+    its payments is always asked about: the relay reads its whole list. The books are
+    otherwise the invoice's own (payment_books); a refusal raises StripeListed."""
     import uuid
 
     from celerp.connectors.stripe import ISSUED_INVOICE_STATES
@@ -1866,7 +1870,7 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
             state = row.state if row is not None else {}
             if not state.get("finalized") or state.get("status") == "void":
-                return None
+                return (entity_id, await payment_books(session, cid, None)) if pays else None
             applied = _stripe_payments_applied(invoice)
             receipts = set(applied or ()) | {p.get("reference") for p in state.get("payments") or []
                                              if p.get("method") == STRIPE}
@@ -1940,9 +1944,10 @@ async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
             return max(need, Decimal(0))
 
 
-async def stripe_payment_books(company_id: str, currency: str) -> dict:
-    """The books a Stripe payment that pays no invoice is kept on, in its own currency
-    (payment_books); a refusal raises StripeListed."""
+async def stripe_payment_books(company_id: str) -> dict:
+    """The books a Stripe payment that pays no invoice is kept on: it waits among the
+    unmatched payments, so they carry no rate (payment_books with no document); a refusal
+    raises StripeListed."""
     import uuid
 
     from celerp.db import SessionLocal
@@ -1950,4 +1955,4 @@ async def stripe_payment_books(company_id: str, currency: str) -> dict:
 
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            return await payment_books(session, uuid.UUID(str(company_id)), {CURRENCY: currency.upper()})
+            return await payment_books(session, uuid.UUID(str(company_id)), None)

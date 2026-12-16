@@ -320,6 +320,13 @@ def _body(resp: httpx.Response) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
+def _needs_attention(obj: dict[str, Any], label: str, exc: Exception, result: SyncResult) -> bool:
+    """List the Stripe object *obj* that *exc* refused, for a person to resolve (True)."""
+    log.warning("stripe.sync_orders %s %s needs attention: %s", obj.get("object"), obj["id"], exc)
+    result.attention.append({"id": str(obj["id"]), "label": label, "reason": refusal_detail(exc)})
+    return True
+
+
 def _detail(resp: httpx.Response) -> dict[str, Any]:
     """The one reader of a relay refusal's detail (its code and message); {} when the answer
     carries none."""
@@ -898,7 +905,7 @@ class StripeConnector(ConnectorBase):
             log.warning("stripe.sync_orders payment %s settled inside the opening figure: not recorded", payment_id)
             return
         try:
-            books = await _upsert.stripe_payment_books(company_id, currency)
+            books = await _upsert.stripe_payment_books(company_id)
         except ValueError as exc:
             result.attention.append({**kept, "id": payment_id, "label": payment_id, "reason": refusal_detail(exc)})
             return
@@ -917,6 +924,7 @@ class StripeConnector(ConnectorBase):
             # Stripe embeds only the first lines; the rest are read page by page.
             obj = {**obj, "lines": {"object": "list", "has_more": False,
                                     "data": await self._list(f"{_RESOURCE_OF[kind]}/{object_id}/lines")}}
+        refused = False
         try:
             if kind == "customer":
                 result.record(await _upsert.update_contact_from_stripe(company_id, obj))
@@ -929,10 +937,16 @@ class StripeConnector(ConnectorBase):
             result.record(await self._invoice(ctx, obj, first_sync))
             if obj.get("status") == "uncollectible":
                 result.attention.append({"id": object_id, "label": label, "reason": catalog_refusal(_UNCOLLECTIBLE)})
+        except Exception as exc:
+            refused = _needs_attention(obj, label, exc, result)
+            if kind != "invoice":
+                return
+        # A refused import is asked about too: money Stripe took on it waits unmatched.
+        try:
             adoption = await _upsert.stripe_invoice_adoption(company_id, obj)
         except Exception as exc:
-            log.warning("stripe.sync_orders %s %s needs attention: %s", kind, object_id, exc)
-            result.attention.append({"id": object_id, "label": label, "reason": refusal_detail(exc)})
+            if not refused:
+                _needs_attention(obj, label, exc, result)
             return
         if adoption is not None:
             entity_id, books = adoption

@@ -201,9 +201,9 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
     return await docs_svc.stripe_invoices_settled(company_id, invoice_ids)
 
 
-async def stripe_payment_books(company_id: str, currency: str) -> dict:
+async def stripe_payment_books(company_id: str) -> dict:
     from celerp_docs import doc_service as docs_svc
-    return await docs_svc.stripe_payment_books(company_id, currency)
+    return await docs_svc.stripe_payment_books(company_id)
 
 
 def woocommerce_reconciliation_signature(order: dict) -> str:

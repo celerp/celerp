@@ -22,7 +22,7 @@ import pytest
 from celerp.services.money import round_money
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
-    ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
+    ACCOUNT, ACCOUNT_NAME, BOOKS, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
     invoice,
     ledger_count, reason_text, reasons, runs_earlier, stripe_company, stripe_relay, subscription, sync, turned_on,
 )
@@ -419,7 +419,6 @@ def _paid_from_balance(iid: str, number: str, total: int, from_balance: int,
 
 async def _card_refund(co, stripe_id: str, refund_id: str, minor: int) -> bool:
     """The relay delivering one Stripe refund of the card payment of ``stripe_id``."""
-    from celerp.connectors.upsert import stripe_payment_books
     from celerp.services.payments import receive_refund
 
     doc = await doc_of(co, stripe_id)
@@ -427,7 +426,7 @@ async def _card_refund(co, stripe_id: str, refund_id: str, minor: int) -> bool:
         "company_id": co.cid, "entity_id": doc["entity_id"], "reference": f"pi_{stripe_id[3:]}",
         "refund_id": refund_id, "amount_minor": minor, "transition": "applied", "cycle": 1,
         "currency": "USD", "occurred_at": "2026-03-05T10:00:00+00:00",
-        "context": await stripe_payment_books(co.cid, "usd")})
+        "context": BOOKS})
 
 
 @pytest.mark.parametrize("refund_first", [False, True])
@@ -1594,8 +1593,8 @@ async def test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_
     co.relay.add(pay)
     books = upsert.stripe_payment_books
 
-    async def refused(company_id, currency):
-        raise Refused("error.rate_required", currency=currency.upper(), base="THB")
+    async def refused(company_id):
+        raise Refused("error.rate_required", currency="EUR", base="THB")
     monkeypatch.setattr(upsert, "stripe_payment_books", refused)
     first = await sync(co)
     assert first.ok and [a["id"] for a in first.attention] == ["pi_books"], first.attention
@@ -1624,8 +1623,8 @@ async def test_a_refused_payment_stripe_lists_again_is_offered_once_per_sync(str
     co.relay.add(pay)
     books = upsert.stripe_payment_books
 
-    async def refused(company_id, currency):
-        raise Refused("error.rate_required", currency=currency.upper(), base="THB")
+    async def refused(company_id):
+        raise Refused("error.rate_required", currency="EUR", base="THB")
     monkeypatch.setattr(upsert, "stripe_payment_books", refused)
     first = await sync(co)
     assert first.ok and [a["id"] for a in first.attention] == ["pi_twice"], first.attention
