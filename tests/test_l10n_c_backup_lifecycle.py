@@ -397,26 +397,42 @@ async def test_company_replaced_from_its_backup_issues_no_governed_number_until_
     assert (await get(real_client, replaced, draft))["legal_facts"]["number"].endswith("-0007")
 
 
-# The confirmation grid: before and after a series is confirmed (on CONFIRM_DAY, 2026-12-15), every
-# period a document can be dated in: one the series carries a counter for, an older one it does not,
-# the confirmation's own and a later one; for the type's series and a branch's own series.
+# The confirmation grid. A restored copy does not know which numbers the source gave after its
+# backup, in any period: a back-dated or a post-dated document included. So a period gives a
+# governed number only once that period has its own confirmation, with the next number the
+# authority's record shows, and a confirmation of one period or of another series never vouches
+# for another (the copy is confirmed on CONFIRM_DAY; the backup's counter is CARRIED, in the
+# period of CARRIED_DAY). Series kinds: the type's own, a branch's own, and an authority range
+# (one counter for every period). Grains: no period, a year, a month.
 CONFIRM_DAY = dt.date(2026, 12, 15)
-_PERIODS = {"carried": dt.date(2026, 10, 3), "older": dt.date(2026, 11, 3), "same": dt.date(2026, 12, 1),
-            "later": dt.date(2027, 1, 2)}
-_REFUSED_AFTER = {"older"}
+CARRIED_DAY, CARRIED = dt.date(2026, 10, 3), 6
+_PERIODS = {"carried": CARRIED_DAY, "older": dt.date(2026, 11, 3), "same": dt.date(2026, 12, 1),
+            "later_1": dt.date(2027, 1, 2), "later_6": dt.date(2027, 6, 2)}
+_GRAINS = {"none": "{PREFIX}-{####}", "yearly": "{PREFIX}-{YYYY}-{####}", "monthly": "{PREFIX}-{YY}{MM}-{####}"}
+_RANGE = {"invoice": {"from": 1, "to": 100, "expires": "2027-12-31", "reference": "ATP-1"}}
 
 
-def _restored_company():
+def _same_period(grain: str, a: dt.date, b: dt.date) -> bool:
+    return {"none": True, "yearly": a.year == b.year, "monthly": (a.year, a.month) == (b.year, b.month)}[grain]
+
+
+def _restored_company(kind: str = "branch", grain: str = "monthly"):
+    """A company whose data was just written from a copy: its series ``kind`` carries the
+    backup's next number CARRIED in the period of CARRIED_DAY, and nothing is confirmed."""
     from celerp.models.company import Company
+    from celerp_docs.sequences import update_sequence
 
-    counters = {"period_counters": {"2026/10": 6}}
-    return Company(id="c1", settings={
-        "sequences": {"invoice": {**counters, "branch_series": {"b1": "{PREFIX}-B1-{YY}{MM}-{####}"}},
-                      "invoice@b1": dict(counters)},
-        "numbering_confirmed": {}})
+    pattern = _GRAINS[grain]
+    company = Company(id="c1", settings={"timezone": "UTC", "sequences": {"invoice": {
+        "prefix": "INV", "pattern": pattern, "branch_series": {"b1": pattern.replace("{PREFIX}-", "{PREFIX}-B1-")}}}})
+    if kind == "range":
+        update_sequence(company, "invoice", authority_range=_RANGE, day=CARRIED_DAY)
+    update_sequence(company, "invoice", next_num=CARRIED, day=CARRIED_DAY, branch="b1" if kind == "branch" else None)
+    company.settings = {**company.settings, "numbering_confirmed": {}}
+    return company
 
 
-async def _claim(monkeypatch, company, day: dt.date, branch: str | None):
+async def _claim(monkeypatch, company, day: dt.date | None, branch: str | None):
     """claim_number of an invoice dated ``day``: the number, or the refusal's message key."""
     from fastapi import HTTPException
 
@@ -434,27 +450,39 @@ async def _claim(monkeypatch, company, day: dt.date, branch: str | None):
         return e.detail["message_key"]
 
 
-@pytest.mark.parametrize("branch", [None, "b1"])
+@pytest.mark.parametrize("source_gave", [False, True])
 @pytest.mark.parametrize("period", sorted(_PERIODS))
-async def test_a_confirmation_covers_the_counters_the_series_carries_and_every_later_period(
-        monkeypatch, branch, period):
+@pytest.mark.parametrize("grain", sorted(_GRAINS))
+@pytest.mark.parametrize("kind", ["own", "branch", "range"])
+async def test_a_restored_series_numbers_a_period_only_after_its_own_confirmation(
+        monkeypatch, kind, grain, period, source_gave):
     from celerp_docs.sequences import update_sequence
 
     refused = "documents.err_numbering_unconfirmed"
-    company, day = _restored_company(), _PERIODS[period]
-    assert await _claim(monkeypatch, company, day, branch) == refused
-    update_sequence(company, "invoice", next_num=9, branch=branch)
-    assert await _claim(monkeypatch, company, day, branch) == refused
-    update_sequence(company, "invoice", confirm=True, branch="b1" if branch is None else None)
-    assert await _claim(monkeypatch, company, day, branch) == refused
-    update_sequence(company, "invoice", confirm=True, branch=branch)
+    branch = "b1" if kind == "branch" else None
+    company, day = _restored_company(kind, grain), _PERIODS[period]
+    # The copy's next number in the period: the backup's counter where the series counts it on there.
+    carried = CARRIED if kind == "range" or _same_period(grain, day, CARRIED_DAY) else 1
+    assert await _claim(monkeypatch, company, day, branch) == refused, "the copy gave a number unconfirmed"
+    carried += 3
+    update_sequence(company, "invoice", next_num=carried, day=day, branch=branch)
+    assert await _claim(monkeypatch, company, day, branch) == refused, "a counter moved is not a confirmation"
+    # After the backup the source may have given that number, dated in this period; the authority holds it.
+    held = carried if source_gave else None
+    # The type's other series, and every other period of this one (today's included), confirmed.
+    update_sequence(company, "invoice", confirm=True, day=day, branch=None if branch else "b1")
+    for other in [None, *_PERIODS.values()]:
+        if not _same_period(grain, other or CONFIRM_DAY, day):
+            update_sequence(company, "invoice", confirm=True, day=other, branch=branch)
     got = await _claim(monkeypatch, company, day, branch)
-    assert (got == refused) == (period in _REFUSED_AFTER), got
-    if period in _REFUSED_AFTER:
-        update_sequence(company, "invoice", confirm=True, next_num=4, day=day, branch=branch)
-        assert (await _claim(monkeypatch, company, day, branch)).endswith("-0004")
+    assert got == refused, f"{period} gave {got} on another period's or series' confirmation"
+    # The period's own confirmation, with the next number the authority's record shows.
+    first = held + 1 if held else carried
+    update_sequence(company, "invoice", confirm=True, next_num=first, day=day, branch=branch)
+    given = [await _claim(monkeypatch, company, day, branch) for _ in range(2)]
+    assert [int(ref.rsplit("-", 1)[1]) for ref in given] == [first, first + 1], given
     # A company whose data was never written from a copy confirms nothing.
-    plain = _restored_company()
+    plain = _restored_company(kind, grain)
     plain.settings = {k: v for k, v in plain.settings.items() if k != "numbering_confirmed"}
     assert await _claim(monkeypatch, plain, day, branch) != refused
 
