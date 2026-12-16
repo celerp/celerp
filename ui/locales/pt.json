@@ -5786,6 +5786,8 @@
   "posting.type_or": " ou ",
   "notice.posting_unmapped.title": "As contas de lançamento precisam de atenção",
   "notice.posting_unmapped.body": "Escolha a conta para: {roles}. Até lá, tudo o que for lançado nelas é recusado.",
+  "notice.payment_release_waiting.title": "Pagamento online aguardando Documentos",
+  "notice.payment_release_waiting.body": "Parte de um pagamento online foi movida para uma fatura desta empresa quando outra empresa foi redefinida ou restaurada. A liberação ou o reembolso do Stripe será registrado aqui assim que Documentos for ativado.",
   "notice.online_fee_recorded.title": "Taxa de pagamento online registrada",
   "notice.online_fee_recorded.body": "Foram registrados {amount} de tarifas de pagamentos online do documento {document} na conta {account}. Você pode escolher outra conta em Configurações > Contabilidade > Contas padrão.",
   "notice.online_fee_returned.title": "Taxa de pagamento online devolvida",

@@ -5786,6 +5786,8 @@
   "posting.type_or": " hoặc ",
   "notice.posting_unmapped.title": "Tài khoản ghi sổ cần được xem xét",
   "notice.posting_unmapped.body": "Hãy chọn tài khoản cho: {roles}. Cho đến lúc đó, mọi bút toán ghi vào chúng đều bị từ chối.",
+  "notice.payment_release_waiting.title": "Thanh toán trực tuyến đang chờ Chứng từ",
+  "notice.payment_release_waiting.body": "Một phần của khoản thanh toán trực tuyến đã được chuyển sang hóa đơn của công ty này khi một công ty khác được đặt lại hoặc khôi phục. Việc giải phóng hoặc hoàn tiền từ Stripe sẽ được ghi nhận tại đây khi Chứng từ được bật.",
   "notice.online_fee_recorded.title": "Đã ghi nhận phí thanh toán trực tuyến",
   "notice.online_fee_recorded.body": "Đã hạch toán {amount} phí thanh toán trực tuyến cho {document} vào {account}. Bạn có thể chọn tài khoản khác trong Cài đặt > Kế toán > Tài khoản mặc định.",
   "notice.online_fee_returned.title": "Phí thanh toán trực tuyến đã được hoàn lại",

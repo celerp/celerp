@@ -5784,6 +5784,8 @@
   "posting.type_or": " ወይም ",
   "notice.posting_unmapped.title": "የመመዝገቢያ ሒሳቦች ትኩረት ያስፈልጋቸዋል",
   "notice.posting_unmapped.body": "ሒሳቡን ይምረጡ ለ፦ {roles}። እስከዚያው ድረስ ወደነሱ የሚመዘገብ ማንኛውም ነገር ውድቅ ይደረጋል።",
+  "notice.payment_release_waiting.title": "የመስመር ላይ ክፍያ ሰነዶችን እየጠበቀ ነው",
+  "notice.payment_release_waiting.body": "ሌላ ኩባንያ ዳግም ሲጀመር ወይም ሲመለስ የመስመር ላይ ክፍያ ከፊሉ ወደዚህ ኩባንያ ደረሰኝ ተዛውሯል። የStripe መለቀቅ ወይም ተመላሽ ገንዘብ ሰነዶች ሲበራ እዚህ ይመዘገባል።",
   "notice.online_fee_recorded.title": "የመስመር ላይ ክፍያ ክፍያ ተመዝግቧል",
   "notice.online_fee_recorded.body": "በ{document} ላይ የመስመር ላይ ክፍያ አገልግሎት ክፍያ {amount} በ{account} ተመዝግቧል። በቅንብሮች > ሂሳብ > ነባሪ መለያዎች ውስጥ ሌላ መለያ መምረጥ ይችላሉ።",
   "notice.online_fee_returned.title": "የመስመር ላይ ክፍያ ክፍያ ተመልሷል",

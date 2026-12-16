@@ -2319,8 +2319,9 @@ async def _release_split(cid: uuid.UUID | None, reference: str, released_at: dat
     date kept, on every part of it where it is now (receipt_holdings): each kept among the
     unmatched payments, the whole payment kept once its company was gone too, and every
     invoice holding a part, the one Stripe delivered it for or the one a person recorded it
-    on, in whichever company they recorded it, one company per transaction. Refused, with
-    nothing kept, while a company holding a part has Documents turned off."""
+    on, in whichever company they recorded it, one company per transaction, each clearing what
+    the payment owed that company (_owe). Refused, with nothing kept, while a company holding a
+    part has Documents turned off."""
     async with _own_session() as session:
         await _keep_release(session, reference, released_at)
         holdings = await receipt_holdings(session, reference, cid)
@@ -2335,17 +2336,26 @@ async def _release_split(cid: uuid.UUID | None, reference: str, released_at: dat
             if company != cid:
                 await _home_uses_documents(session, (company, ""))
             held = bool(company) and await _lock_company_of(session, company)
-            kept = (await _receipt_lifecycle(session, reference, lock=True)).released_at
+            row = await _receipt_lifecycle(session, reference, lock=True)
             rows = await _lock_receipt(session, reference)
             await session.execute(update(UnmatchedPayment).where(UnmatchedPayment.reference.in_(sorted(rows))).values(
-                released_at=func.least(UnmatchedPayment.released_at, kept)))
+                released_at=func.least(UnmatchedPayment.released_at, row.released_at)))
             await _lock_kept_refunds(session, reference)
             if held:
-                for key, h in sorted((await receipt_holdings(session, reference, cid)).items()):
-                    if h.company == company and h.document:
-                        await _apply_release(session, company, h.document, key, kept, origin=h.origin)
+                await _follow_parts(session, company, reference, cid, row.released_at)
+            if company:
+                _owe(row, company, owed=False)
             await session.commit()
     return True
+
+
+async def _follow_parts(session, company, receipt: str, home: uuid.UUID | None, released: datetime | None) -> None:
+    """What follows every part of the provider payment *receipt* the invoices of *company* hold
+    (receipt_holdings, *home* the company that received it), each by _follow_holding, in the
+    company's own transaction, locked by the caller."""
+    for key, h in sorted((await receipt_holdings(session, receipt, home)).items()):
+        if h.company == company and h.document:
+            await _follow_holding(session, company, h.document, key, released, origin=h.origin)
 
 
 @_on_invoices
@@ -2907,16 +2917,20 @@ async def return_unmatched(session, company_id, entity_id: str, reference: str |
             UnmatchedPayment.recorded_document == entity_id).values(recorded_company=None, recorded_document=None))
 
 
-async def unrecord_company(session, company_id) -> dict[str, datetime]:
+async def unrecord_company(session, company_id) -> None:
     """The company is being reset: every payment a person recorded on one of its invoices,
     and every kept refund a person applied to one, follows the posting to the live
     invoice of another company whose books hold it (a copy restored from a backup,
     _relink_held), else goes back on the unmatched list, waiting, in the reset's
-    transaction, which locked them first (``lock_recorded_unmatched``); the card disputes
-    on its invoices' online payments stay with each payment (keep_company_disputes).
-    Returns when Stripe released each payment a part of which followed to another
-    company, for ``release_relinked`` once the reset has committed: that company's
+    transaction, after the company and each payment's row (_receipt_lifecycle), before
+    its unmatched payments and kept refunds; the card disputes on its invoices' online
+    payments stay with each payment (keep_company_disputes). A part that followed to
+    another company is owed there what follows it (_owe_relinked), recorded by that
+    company's own transaction once the reset has committed (release_relinked): its
     invoice is written only under its own lock, never beside the reset company's."""
+    for receipt in sorted({receipt_of(r) for r in (await session.scalars(select(UnmatchedPayment.reference).where(
+            UnmatchedPayment.recorded_company == str(company_id)))).all()}):
+        await _receipt_lifecycle(session, receipt, lock=True)
     await keep_company_disputes(session, company_id)
     recorded = (await session.scalars(select(UnmatchedPayment).where(
         UnmatchedPayment.recorded_company == str(company_id)).order_by(UnmatchedPayment.reference)
@@ -2933,37 +2947,19 @@ async def unrecord_company(session, company_id) -> dict[str, datetime]:
                        await _recorded_holders(session, {p.reference for p in recorded}, others),
                        await _applied_holders(session, {k.refund_id for k in applied}, others),
                        gone=company_id)
-    relinked = {}
-    for payment in recorded:
-        if payment.recorded_company is not None and (released := await _receipt_released(
-                session, None, receipt_of(payment.reference), {payment.reference: payment})):
-            relinked[receipt_of(payment.reference)] = min(released, relinked.get(receipt_of(payment.reference), released))
-    return relinked
-
-
-async def release_relinked(relinked: dict[str, datetime]) -> None:
-    """Once a company reset has committed: each payment Stripe released (*relinked*, from
-    unrecord_company) is released on the part a person recorded that followed to another
-    company, as every release is (_release_split). A refusal there (Documents turned off)
-    is logged; the release stays kept on the payment for the next writer of that part."""
-    for receipt, released_at in sorted(relinked.items()):
-        try:
-            await _release_split(None, receipt, released_at)
-        except Exception:
-            log.warning("Releasing online payment %s where its recorded part was relinked failed", receipt,
-                        exc_info=True)
+    await _owe_relinked(session, recorded)
 
 
 async def relink_restored(session, company_id) -> None:
-    """The company was just restored from a backup: each waiting payment a person
-    recorded, and each waiting kept refund a person applied, that one of its invoices
-    holds is named recorded or applied there (_relink_held), so recording or applying it
-    again never posts it twice and a later delivery or reversal follows it, released there
-    when Stripe released its payment (_recorded_release). Its own transaction, committed
-    here, locked in every payment writer's order (the company, each payment's row,
-    unmatched payments, kept refunds) before anything is read."""
-    if not await _lock_company_of(session, company_id):
-        return
+    """In the transaction restoring the company from a backup, once its documents are
+    written: each waiting payment a person recorded, and each waiting kept refund a person
+    applied, that one of its invoices holds is named recorded or applied there
+    (_relink_held), so recording or applying it again never posts it twice and a later
+    delivery or reversal follows it; the company is owed what follows each such part
+    (_owe_relinked), recorded by its own transaction once the restore has committed
+    (release_relinked). Each payment's row, then unmatched payments, then kept refunds,
+    locked in every payment writer's order; the company is the restore's own, seen by no
+    other transaction before it commits."""
     waiting = set((await session.scalars(select(UnmatchedRefund.refund_id).where(
         UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN))).all())
     recorded = await _recorded_holders(session, None, [company_id])
@@ -2978,11 +2974,85 @@ async def relink_restored(session, company_id) -> None:
         UnmatchedRefund.transition == "applied", UnmatchedRefund.applied_company.is_(None), REFUND_OPEN)
         .order_by(UnmatchedRefund.refund_id, UnmatchedRefund.cycle).with_for_update())).all() if applied else []
     await _relink_held(session, payments, kept, recorded, applied)
+    await _owe_relinked(session, payments)
+
+
+async def _owe_relinked(session, payments) -> None:
+    """Keep on each payment's row (_receipt_lifecycle, locked by the caller) that the company
+    each of the *payments* was just relinked to (_relink_held) is owed what follows that part
+    there (follow_up, _owe), in the transaction that relinked it."""
     for payment in payments:
-        if payment.recorded_company == str(company_id) and (released := await _recorded_release(session, payment)):
-            await _apply_release(session, company_id, payment.recorded_document, payment.reference, released,
-                                 origin=(payment.former_company, payment.document or ""))
-    await session.commit()
+        if payment.recorded_company is not None:
+            _owe(await _receipt_lifecycle(session, receipt_of(payment.reference), lock=False),
+                 payment.recorded_company, owed=True)
+
+
+def _owe(row: ReceiptAllocation, company, *, owed: bool) -> None:
+    """Name *company* on the payment's *row* as owed what follows a part of the payment it
+    holds (*owed*), or no longer (written by that company's own transaction that recorded
+    it); None once no company is owed anything."""
+    left = set(row.follow_up or ()) - {str(company)} | ({str(company)} if owed else set())
+    row.follow_up = sorted(left) or None
+
+
+async def _follow_up(company_id: uuid.UUID, receipt: str) -> None:
+    """What follows each part of the provider payment *receipt* the company holds where a
+    reset or a restore moved it (_follow_holding: Stripe's release, else the refunds kept for
+    it), recorded in the company's own transaction, locked in every payment writer's order,
+    which also clears the company from the payment's follow_up (_owe). A company that is gone
+    is owed nothing. While the company has Documents turned off nothing is recorded, the
+    follow-up stays kept and the company is told, once."""
+    async with _own_session() as session:
+        try:
+            await _home_uses_documents(session, (company_id, ""))
+        except ModuleRefused:
+            if await _lock_company_of(session, company_id):
+                await _tell_follow_up_waiting(session, company_id)
+                await session.commit()
+            return
+        held = await _lock_company_of(session, company_id)
+        row = await _receipt_lifecycle(session, receipt, lock=True)
+        rows = await _lock_receipt(session, receipt)
+        await _lock_kept_refunds(session, receipt)
+        if held:
+            await _follow_parts(session, company_id, receipt, None, await _receipt_released(session, None, receipt, rows))
+        _owe(row, company_id, owed=False)
+        await session.commit()
+
+
+async def _tell_follow_up_waiting(session, company_id) -> None:
+    """Tell the company, once, that what follows an online payment moved to its invoices waits
+    until Documents is turned on there."""
+    from celerp.notifications.service import notify_once
+    title, body = "notice.payment_release_waiting.title", "notice.payment_release_waiting.body"
+    await notify_once(session, company_id, "accounting", t(title, "en"), t(body, "en"), action_url="/modules",
+                      i18n={"title": title, "body": body, "params": {}})
+
+
+async def release_relinked() -> None:
+    """Once a company reset, a deletion or a restore has committed: what follows each part of
+    an online payment it moved to another company is recorded there (_settle_follow_ups)."""
+    await _settle_follow_ups()
+
+
+async def _settle_follow_ups() -> None:
+    """Record, in each company's own transaction, what follows every part of an online payment
+    a reset or a restore moved to it and that is still owed there (follow_up, _follow_up).
+    Whatever fails now stays kept for the next call (reconcile_payments)."""
+    try:
+        async with _own_session() as session:
+            owed = (await session.execute(select(ReceiptAllocation.reference, ReceiptAllocation.follow_up).where(
+                ReceiptAllocation.follow_up.is_not(None)).order_by(ReceiptAllocation.reference))).all()
+    except Exception:
+        log.warning("Reading the online payments owed to another company failed", exc_info=True)
+        return
+    for receipt, companies in owed:
+        for company in companies:
+            try:
+                await _follow_up(uuid.UUID(company), receipt)
+            except Exception:
+                log.warning("Recording what follows online payment %s in company %s failed", receipt, company,
+                            exc_info=True)
 
 
 async def _relink_held(session, payments, kept, recorded: dict, applied: dict, gone=None) -> None:
@@ -3180,8 +3250,10 @@ async def settle_company_closure(operation_id: uuid.UUID | None) -> bool:
 async def reconcile_payments() -> None:
     """Tell Celerp Connect of any System Recovery restore it has not confirmed, then
     settle every closing request left over, e.g. by a restart part way through a
-    reset. Whatever cannot be done now is tried again by the next call; meanwhile
-    the companies concerned keep their payments closed."""
+    reset, then record what still follows a part of a payment a reset or a restore moved
+    to another company (_settle_follow_ups), once each closing is settled. Whatever cannot
+    be done now is tried again by the next call; meanwhile the companies concerned keep
+    their payments closed."""
     try:
         async with _own_session() as session:
             try:
@@ -3194,6 +3266,7 @@ async def reconcile_payments() -> None:
         return
     for operation_id in pending:
         await settle_company_closure(operation_id)
+    await _settle_follow_ups()
 
 
 async def reconcile_payments_loop() -> None:

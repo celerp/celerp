@@ -5784,6 +5784,8 @@
   "posting.type_or": " または ",
   "notice.posting_unmapped.title": "転記勘定の確認が必要です",
   "notice.posting_unmapped.body": "次の勘定を選択してください: {roles}。選択するまで、これらへの転記はすべて拒否されます。",
+  "notice.payment_release_waiting.title": "オンライン支払いがドキュメントを待っています",
+  "notice.payment_release_waiting.body": "別の会社のリセットまたは復元により、オンライン支払いの一部がこの会社の請求書に移されました。Stripe による解放または返金は、ドキュメントを有効にするとここに記録されます。",
   "notice.online_fee_recorded.title": "オンライン決済手数料を記録しました",
   "notice.online_fee_recorded.body": "{document} のオンライン決済手数料 {amount} を {account} に記録しました。「設定 > 会計 > 既定の勘定科目」で別の勘定科目を選択できます。",
   "notice.online_fee_returned.title": "オンライン決済手数料が返金されました",

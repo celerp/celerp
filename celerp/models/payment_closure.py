@@ -97,7 +97,8 @@ class ReceiptAllocation(Base):
     holds while the payment is posted, unmatched, moved or its company is gone.
 
     It also keeps what follows on the payment as a whole, so no allocation change drops it:
-    when Stripe released it, and the card disputes of it no invoice holds."""
+    when Stripe released it, the card disputes of it no invoice holds, and the companies a
+    part of it was moved to whose books have not yet recorded what follows it."""
 
     __tablename__ = "receipt_allocations"
 
@@ -113,6 +114,10 @@ class ReceiptAllocation(Base):
     # its company gone, or the steps of a company that was reset). They go on the invoice
     # that holds the payment next (``payments._place_receipt_disputes``). None when none.
     disputes: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The companies (ids, sorted) a company reset or a restore moved a part of the payment to,
+    # in its own transaction, whose own transaction has not yet recorded what follows that part
+    # there (``payments._follow_up``); each is cleared only by that transaction. None when none.
+    follow_up: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
 
 class UnmatchedRefund(Base):

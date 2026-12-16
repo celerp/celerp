@@ -5786,6 +5786,8 @@
   "posting.type_or": " ou ",
   "notice.posting_unmapped.title": "Les comptes d'imputation demandent votre attention",
   "notice.posting_unmapped.body": "Choisissez le compte pour : {roles}. D'ici là, toute écriture vers ces comptes est refusée.",
+  "notice.payment_release_waiting.title": "Paiement en ligne en attente de Documents",
+  "notice.payment_release_waiting.body": "Une partie d'un paiement en ligne a été déplacée vers une facture de cette entreprise lors de la réinitialisation ou de la restauration d'une autre entreprise. La libération ou le remboursement Stripe correspondant sera enregistré ici dès que Documents sera activé.",
   "notice.online_fee_recorded.title": "Frais de paiement en ligne enregistrés",
   "notice.online_fee_recorded.body": "Des frais de paiement en ligne de {amount} sur {document} ont été comptabilisés dans {account}. Vous pouvez choisir un autre compte dans Paramètres > Comptabilité > Comptes par défaut.",
   "notice.online_fee_returned.title": "Frais de paiement en ligne remboursés",

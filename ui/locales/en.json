@@ -5873,6 +5873,8 @@
   "posting.type_or": " or ",
   "notice.posting_unmapped.title": "Posting accounts need attention",
   "notice.posting_unmapped.body": "Choose the account for: {roles}. Until then, anything that posts to them is refused.",
+  "notice.payment_release_waiting.title": "Online payment waiting for Documents",
+  "notice.payment_release_waiting.body": "Part of an online payment moved to an invoice in this company when another company was reset or restored. Stripe's release or refund of it is recorded here once Documents is turned on.",
   "notice.online_fee_recorded.title": "Online payment fee recorded",
   "notice.online_fee_recorded.body": "{amount} in online payment fees on {document} was recorded in {account}. You can choose another account in Settings > Accounting > Default Accounts.",
   "notice.online_fee_returned.title": "Online payment fee returned",

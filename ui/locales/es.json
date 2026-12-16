@@ -5786,6 +5786,8 @@
   "posting.type_or": " o ",
   "notice.posting_unmapped.title": "Las cuentas de contabilización requieren atención",
   "notice.posting_unmapped.body": "Elija la cuenta para: {roles}. Hasta entonces, se rechaza todo lo que se contabilice en ellas.",
+  "notice.payment_release_waiting.title": "Pago en línea a la espera de Documentos",
+  "notice.payment_release_waiting.body": "Parte de un pago en línea pasó a una factura de esta empresa al restablecer o restaurar otra empresa. La liberación o el reembolso de Stripe se registra aquí en cuanto se active Documentos.",
   "notice.online_fee_recorded.title": "Comisión de pago en línea registrada",
   "notice.online_fee_recorded.body": "Se registraron {amount} de comisiones de pagos en línea del documento {document} en la cuenta {account}. Puede elegir otra cuenta en Configuración > Contabilidad > Cuentas predeterminadas.",
   "notice.online_fee_returned.title": "Comisión de pago en línea devuelta",

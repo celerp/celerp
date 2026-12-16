@@ -2876,7 +2876,7 @@ async def reset_company(
             await run_cleanup_task(session, task_id)
         raise
     await payments.settle_company_closure(closure)
-    await payments.release_relinked(done.relinked)
+    await payments.release_relinked()
     session.expunge_all()
     await run_cleanup_task(session, task_id)
     return result

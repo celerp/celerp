@@ -1952,8 +1952,7 @@ async def test_a_restore_stopped_before_its_follow_up_releases_the_copy_on_the_n
     other = await _second_company(co)
     await _reset(co, monkeypatch)
     assert await payments.receive_release({**_split(co, 130000, _SHARES), "released_at": RELEASED}) is True
-    for step in ("release_relinked", "relink_restored"):  # every step after the restore's commit
-        monkeypatch.setattr(payments, step, _stopped, raising=False)
+    monkeypatch.setattr(payments, "release_relinked", _stopped)  # the step after the restore's commit
     r = await restore(co.api, other.headers["Authorization"].split()[1], backup, mode="new_company")
     assert r.status_code == 201, r.text
     copy = r.json()["company_id"]
@@ -2025,6 +2024,91 @@ async def test_a_copy_reset_before_the_replay_leaves_the_share_waiting_released_
     await _reset_copy(co, copy)
     await payments.reconcile_payments()
     assert await _unmatched_row(co, "pi_split:in_a") == (None, None, datetime.fromisoformat(RELEASED))
+    assert not await _owed(co)
+
+
+class _Stop(Exception):
+    """The process stops here."""
+
+
+@pytest.mark.parametrize("order", ["release_stopped_then_reset", "reset_stopped_then_release"])
+async def test_a_release_and_a_reset_crossing_reach_the_copy_once(stripe_company, monkeypatch, tmp_path, order):
+    """Stripe's release and the first company's reset cross. release_stopped_then_reset: the release
+    is kept on the payment, then the process stops before any company's own transaction records it;
+    the reset relinks the share to the copy and the process stops again after it commits; the next
+    reconcile releases it in the copy. reset_stopped_then_release: the reset commits first and the
+    process stops, then the release is delivered whole. Either way the copy's books hold the
+    release once, at Stripe's date, and nothing is owed."""
+    from celerp.config import settings
+    from celerp.services import payments
+    from company_backup_support import download, restore
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    backup = await download(co.api, co.tok)
+    other = await _second_company(co)
+    r = await restore(co.api, other.headers["Authorization"].split()[1], backup, mode="new_company")
+    assert r.status_code == 201, r.text
+    copy = r.json()["company_id"]
+    journal = await _journal(co, "doc:stripe:invoice:in_c", "pay:", uuid.UUID(copy))
+    release = {**_split(co, 130000, _SHARES), "released_at": RELEASED}
+    monkeypatch.setattr(payments, "release_relinked", _stopped)
+    if order == "release_stopped_then_reset":
+        async def stop(*_a, **_k):  # the first company's own transaction, after the release was kept
+            raise _Stop
+        real = payments._lock_company_of
+        monkeypatch.setattr(payments, "_lock_company_of", stop)
+        with pytest.raises(_Stop):
+            await payments.receive_release(release)
+        monkeypatch.setattr(payments, "_lock_company_of", real)
+        await _reset(co, monkeypatch)
+    else:
+        await _reset(co, monkeypatch)
+        assert await payments.receive_release(release) is True
+    await payments.reconcile_payments()
+    await _released_once_in_the_copy(co, copy, journal)
+
+
+async def test_a_refund_kept_for_a_share_a_restored_copy_holds_is_given_back_there(
+        stripe_company, monkeypatch, tmp_path):
+    """in_a's share, recorded on in_c, is in the backup; then it is deleted from in_c, waits,
+    Stripe's refund of it is kept and the company is reset. The backup restored as a copy holds the
+    share on its in_c: the restore names it recorded there, and with the process stopped right after the restore commits,
+    the next reconcile gives the kept refund back on the copy's share, once."""
+    from sqlalchemy import text
+    from celerp.config import settings
+    from celerp.services import payments
+    from company_backup_support import download, restore
+    from migration_support import maker
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    backup = await download(co.api, co.tok)
+    recorded = next(p for p in (await doc_of(co, "in_c"))["payments"] if p.get("allocation") == "pi_split:in_a")
+    r = await co.api.delete(f"/docs/doc:stripe:invoice:in_c/payments/{recorded['index']}", headers=co.headers)
+    assert r.status_code == 200, r.text
+    assert await payments.receive_refund(_share_refund(co, "re_a", "in_a", 40000)) is True
+    assert [k["refund_id"] for k in (await _unmatched(co))["refunds"]] == ["re_a"]
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    monkeypatch.setattr(payments, "release_relinked", _stopped)  # the step after the restore's commit
+    r = await restore(co.api, other.headers["Authorization"].split()[1], backup, mode="new_company")
+    assert r.status_code == 201, r.text
+    copy = r.json()["company_id"]
+    assert await _owed(co) == [copy]
+
+    await payments.reconcile_payments()
+    await payments.reconcile_payments()
+    doc = (await co.api.get("/docs/doc:stripe:invoice:in_c", headers=await _copy_headers(co, copy))).json()
+    assert _refunded(doc) == {"pi_split:in_a": 400.0, "pi_split:in_c": 0.0}
+    async with maker(co.engine)() as s:
+        assert (await s.scalar(text("SELECT count(*) FROM unmatched_refunds WHERE refund_id = 're_a'"))) == 0
     assert not await _owed(co)
 
 

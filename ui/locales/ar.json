@@ -5786,6 +5786,8 @@
   "posting.type_or": " أو ",
   "notice.posting_unmapped.title": "حسابات الترحيل تحتاج إلى مراجعة",
   "notice.posting_unmapped.body": "اختر الحساب لـ: {roles}. حتى ذلك الحين، يُرفض كل ما يُرحَّل إليها.",
+  "notice.payment_release_waiting.title": "دفعة إلكترونية بانتظار المستندات",
+  "notice.payment_release_waiting.body": "نُقل جزء من دفعة إلكترونية إلى فاتورة في هذه الشركة عند إعادة تعيين شركة أخرى أو استعادتها. يُسجَّل إطلاق Stripe أو استرداده لها هنا بمجرد تفعيل المستندات.",
   "notice.online_fee_recorded.title": "تم تسجيل رسوم دفع إلكتروني",
   "notice.online_fee_recorded.body": "سُجّلت رسوم دفع عبر الإنترنت بقيمة {amount} للمستند {document} في الحساب {account}. يمكنك اختيار حساب آخر من الإعدادات > المحاسبة > الحسابات الافتراضية.",
   "notice.online_fee_returned.title": "تم رد رسوم دفع إلكتروني",

@@ -5786,6 +5786,8 @@
   "posting.type_or": " atau ",
   "notice.posting_unmapped.title": "Akun posting perlu diperhatikan",
   "notice.posting_unmapped.body": "Pilih akun untuk: {roles}. Sampai saat itu, semua yang diposting ke sana ditolak.",
+  "notice.payment_release_waiting.title": "Pembayaran online menunggu Dokumen",
+  "notice.payment_release_waiting.body": "Sebagian pembayaran online dipindahkan ke faktur di perusahaan ini saat perusahaan lain diatur ulang atau dipulihkan. Pelepasan atau pengembalian dana dari Stripe akan dicatat di sini setelah Dokumen diaktifkan.",
   "notice.online_fee_recorded.title": "Biaya pembayaran online dicatat",
   "notice.online_fee_recorded.body": "Biaya pembayaran online sebesar {amount} untuk {document} telah dicatat di {account}. Anda dapat memilih akun lain di Pengaturan > Akuntansi > Akun Default.",
   "notice.online_fee_returned.title": "Biaya pembayaran online dikembalikan",

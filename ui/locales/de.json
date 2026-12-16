@@ -5786,6 +5786,8 @@
   "posting.type_or": " oder ",
   "notice.posting_unmapped.title": "Buchungskonten erfordern Aufmerksamkeit",
   "notice.posting_unmapped.body": "Wählen Sie das Konto für: {roles}. Bis dahin wird alles abgelehnt, was darauf bucht.",
+  "notice.payment_release_waiting.title": "Online-Zahlung wartet auf Dokumente",
+  "notice.payment_release_waiting.body": "Ein Teil einer Online-Zahlung wurde auf eine Rechnung dieses Unternehmens übertragen, als ein anderes Unternehmen zurückgesetzt oder wiederhergestellt wurde. Die Freigabe oder Erstattung durch Stripe wird hier erfasst, sobald Dokumente aktiviert ist.",
   "notice.online_fee_recorded.title": "Gebühr für Online-Zahlung gebucht",
   "notice.online_fee_recorded.body": "Online-Zahlungsgebühren von {amount} für {document} wurden auf {account} erfasst. Sie können unter Einstellungen > Buchhaltung > Standardkonten ein anderes Konto wählen.",
   "notice.online_fee_returned.title": "Gebühr für Online-Zahlung erstattet",

@@ -5786,6 +5786,8 @@
   "posting.type_or": " o ",
   "notice.posting_unmapped.title": "I conti di registrazione richiedono attenzione",
   "notice.posting_unmapped.body": "Scegliere il conto per: {roles}. Fino ad allora, ogni registrazione su di essi viene rifiutata.",
+  "notice.payment_release_waiting.title": "Pagamento online in attesa di Documenti",
+  "notice.payment_release_waiting.body": "Parte di un pagamento online è stata spostata su una fattura di questa azienda quando un'altra azienda è stata reimpostata o ripristinata. Il rilascio o il rimborso di Stripe viene registrato qui appena Documenti viene attivato.",
   "notice.online_fee_recorded.title": "Commissione di pagamento online registrata",
   "notice.online_fee_recorded.body": "Sono stati registrati {amount} di commissioni per pagamenti online su {document} nel conto {account}. Puoi scegliere un altro conto in Impostazioni > Contabilità > Conti predefiniti.",
   "notice.online_fee_returned.title": "Commissione di pagamento online restituita",

@@ -135,3 +135,21 @@ def test_a_payment_still_owing_its_release_to_a_company_stops_the_downgrade_by_n
             alembic_run(sync_url, "downgrade", _BELOW)
         assert _run(sync_url, "SELECT version_num FROM alembic_version") == [(_THIS,)]
         assert schema_of(sync_url) == before
+
+
+def test_a_payment_whose_follow_up_was_recorded_downgrades_and_drops_the_column():
+    """Once the company owed it has recorded what follows (the column is NULL again, never an empty
+    list), the payment's row keeps nothing the older schema lacks: the downgrade goes ahead."""
+    from celerp.models.payment_closure import ReceiptAllocation
+    from celerp.services.payments import _owe
+    row = ReceiptAllocation(reference="pi_done", seq=3, follow_up=["c1"])
+    _owe(row, "c1", owed=False)
+    assert row.follow_up is None
+    with throwaway_db("lifecycle_follow_up_done") as (_, sync_url):
+        upgrade_to(sync_url, _THIS)
+        _run(sync_url, "INSERT INTO receipt_allocations (reference, seq, follow_up) VALUES ('pi_done', 3, NULL)")
+        alembic_run(sync_url, "downgrade", _BELOW)
+        columns = {c for (c,) in _run(sync_url, "SELECT column_name FROM information_schema.columns "
+                                                "WHERE table_name = 'receipt_allocations'")}
+        assert "follow_up" not in columns
+        assert _run(sync_url, "SELECT reference, seq FROM receipt_allocations") == [("pi_done", 3)]

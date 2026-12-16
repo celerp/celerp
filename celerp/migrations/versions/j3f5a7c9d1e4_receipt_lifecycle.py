@@ -14,9 +14,11 @@ seq may be NULL. The disputes kept on unmatched payments move to their payment's
 each dispute's steps merged by step (_merge_dispute_step), so no part's account of a step
 is lost and two different accounts of one step refuse the upgrade, naming the payment;
 unmatched_payments.disputes is dropped. unmatched_refunds.allocation_seq keeps which
-allocation a refund's routing came from; a refund kept before it has none. A downgrade
-refuses, naming them, while any payment keeps a release or a dispute here or has a row no
-allocation wrote, or a refund keeps its allocation (the old schema has nowhere to keep them).
+allocation a refund's routing came from; a refund kept before it has none. follow_up names
+the companies a reset or a restore moved a part of the payment to whose own transaction has
+not yet recorded what follows it there. A downgrade refuses, naming them, while any payment
+keeps a release, a dispute or a follow-up here or has a row no allocation wrote, or a refund
+keeps its allocation (the old schema has nowhere to keep them).
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ def upgrade() -> None:
     op.alter_column("receipt_allocations", "seq", existing_type=sa.BigInteger, nullable=True)
     op.add_column("receipt_allocations", sa.Column("released_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("receipt_allocations", sa.Column("disputes", sa.JSON, nullable=True))
+    op.add_column("receipt_allocations", sa.Column("follow_up", sa.JSON, nullable=True))
     op.add_column("unmatched_refunds", sa.Column("allocation_seq", sa.BigInteger, nullable=True))
     for receipt, disputes in sorted(kept.items()):
         bind.execute(sa.text(
@@ -81,18 +84,18 @@ def upgrade() -> None:
 
 
 def downgrade_refusal(bind) -> str | None:
-    """Any payment keeping a release or a dispute here, or with a row no allocation wrote, and
+    """Any payment keeping a release, a dispute or a follow-up here, or with a row no allocation wrote, and
     any refund keeping the allocation its routing came from, stops the downgrade, naming it."""
     held = [f"payment {r}" for r in bind.execute(sa.text(
         "SELECT reference FROM receipt_allocations WHERE disputes IS NOT NULL OR seq IS NULL "
-        "OR released_at IS NOT NULL ORDER BY reference")).scalars()]
+        "OR released_at IS NOT NULL OR follow_up IS NOT NULL ORDER BY reference")).scalars()]
     held += [f"refund {r}" for r in bind.execute(sa.text(
         "SELECT DISTINCT refund_id FROM unmatched_refunds WHERE allocation_seq IS NOT NULL "
         "ORDER BY refund_id")).scalars()]
     if not held:
         return None
-    return ("Cannot downgrade online payments keeping a release, a card dispute no invoice holds or the "
-            "allocation a refund follows: " + "; ".join(held))
+    return ("Cannot downgrade online payments keeping a release, a card dispute no invoice holds, a "
+            "follow-up owed to a company or the allocation a refund follows: " + "; ".join(held))
 
 
 def downgrade() -> None:
@@ -103,6 +106,7 @@ def downgrade() -> None:
         raise RuntimeError(refusal)
     op.add_column("unmatched_payments", sa.Column("disputes", sa.JSON, nullable=True))
     op.drop_column("unmatched_refunds", "allocation_seq")
+    op.drop_column("receipt_allocations", "follow_up")
     op.drop_column("receipt_allocations", "disputes")
     op.drop_column("receipt_allocations", "released_at")
     op.alter_column("receipt_allocations", "seq", existing_type=sa.BigInteger, nullable=False)

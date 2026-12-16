@@ -17,7 +17,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, text
@@ -93,13 +93,10 @@ class ResetRefused(Exception):
 @dataclass(frozen=True)
 class Reset:
     """What a reset leaves for its caller once the transaction ends: the cleanup task
-    to run, the payment closure to settle (``payments.settle_company_closure``), and the
-    released payments whose recorded parts followed to another company
-    (``payments.release_relinked``)."""
+    to run and the payment closure to settle (``payments.settle_company_closure``)."""
     task_id: uuid.UUID
     closure: uuid.UUID | None
     issued: dict | None = None
-    relinked: dict = field(default_factory=dict)
 
 
 def _busy() -> ResetRefused:
@@ -396,7 +393,7 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
     try:
         # Payments recorded on the company's invoices first: every writer of a payment takes
         # the company, then the unmatched payment, then the company's documents.
-        relinked = await payments.unrecord_company(session, company.id)
+        await payments.unrecord_company(session, company.id)
         # The caller's next session is issued under the members' generations, before the
         # deletes take their sessions.
         members = await hold_member_sessions(session, company.id)
@@ -419,4 +416,4 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         if isinstance(exc, DBAPIError) and sqlstate(exc) in BUSY:
             raise ResetRefused(409, _busy().detail, closure) from exc
         raise ResetRefused(500, t("settings.reset_not_done"), closure) from exc
-    return Reset(task.id, closure, issued, relinked)
+    return Reset(task.id, closure, issued)
