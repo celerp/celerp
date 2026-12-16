@@ -332,3 +332,88 @@ async def test_the_way_out_a_refusal_names_posts(client, session, doc_type, note
         figures.append(float((await get(client, auth, r.json()["id"]))["tax"]))
     assert abs((await roles(session, auth)).get(role, 0) - sign * (figures[0] - figures[1])) <= 0.01, (
         await roles(session, auth), figures)
+
+
+async def _item(client, auth, retail: float) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"NRT-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 0, "sell_by": "piece",
+        "category": "Beads", "status": "available", "retail_price": retail})
+    assert r.status_code == 200, r.text[:300]
+    return r.json()["id"]
+
+
+async def _priced_lines(client, auth, ids: dict, net: str) -> list[dict]:
+    """A catalog line typed at 30.00 beside a discount of 20.00 on the same code and an exempt line:
+    above zero as typed; the item's price list takes it to 5.00 (below) or 25.00 (control)."""
+    item = await _item(client, auth, 5.0 if net == "below" else 25.0)
+    return [{**line(30.0, ids["v"]), "item_id": item}, *_lines([(-20.0, "v"), (100.0, "e")], ids)]
+
+
+@pytest.mark.parametrize("net", ["below", "control"])
+async def test_a_contact_whose_prices_take_the_tax_below_zero_is_refused_when_created(client, session, net):
+    """Choosing a customer prices the catalog lines from the customer's price list; the tax is
+    checked on the money as priced, so the document is refused when that takes a role below zero."""
+    from tax_money_support import contact
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "sales")
+    buyer = await contact(client, auth, "Buyer", "customer")
+    body = {**_body("invoice", await _priced_lines(client, auth, ids, net), "USD"), "contact_id": buyer}
+    r = await client.post("/docs", headers=auth["headers"], json=body)
+    if net == "below":
+        _refused(r)
+        assert await _docs(session, auth) == []
+        return
+    assert r.status_code == 200, r.text[:300]
+    await _posts(client, session, auth, r.json()["id"], *ROLE["invoice"])
+
+
+@pytest.mark.parametrize("net", ["below", "control"])
+async def test_a_reprice_that_takes_the_tax_below_zero_is_refused(client, session, net):
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "sales")
+    r = await client.post("/docs", headers=auth["headers"],
+                          json=_body("invoice", await _priced_lines(client, auth, ids, net), "USD"))
+    assert r.status_code == 200, r.text[:300]
+    doc_id = r.json()["id"]
+    from celerp.models.projections import Projection
+    before = await get(client, auth, doc_id)
+    session.expire_all()
+    version = (await session.execute(select(Projection.version).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == doc_id))).scalar_one()
+    r = await post(client, auth, f"/docs/{doc_id}/reprice", {"price_list": "Retail", "expected_version": version})
+    if net == "below":
+        _refused(r)
+        after = await get(client, auth, doc_id)
+        assert (after["tax"], after["line_items"]) == (before["tax"], before["line_items"])
+        return
+    assert r.status_code == 200, r.text[:300]
+    await _posts(client, session, auth, doc_id, *ROLE["invoice"])
+
+
+@pytest.mark.parametrize("net", ["below", "control"])
+async def test_a_quotation_whose_tax_adds_up_below_zero_never_becomes_an_invoice(client, session, net):
+    """A quotation stored before the refusal converts only when its tax can post; refused, no
+    invoice is kept."""
+    from tax_legacy_support import _emit_doc
+
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "sales")
+    quote = f"doc:Q-{uuid.uuid4().hex[:6]}"
+    lines = _lines(NETS[net], ids)
+    for li, (price, *names) in zip(lines, NETS[net]):
+        li["taxes"] = [{"code": n, "code_id": ids[n], "rate": {"v": 12.0, "r": 5.0, "e": 0.0}[n],
+                        "amount": round(price * {"v": 12.0, "r": 5.0, "e": 0.0}[n] / 100, 2)} for n in names]
+        li["line_total"] = price
+    tax = sum(t["amount"] for li in lines for t in li["taxes"])
+    sub = sum(li["line_total"] for li in lines)
+    await _emit_doc(session, auth, quote, {"doc_type": "quotation", "status": "draft", "currency": "USD",
+                                           "issue_date": ISSUE, "line_items": lines, "subtotal": sub,
+                                           "tax": round(tax, 2), "total": round(sub + tax, 2)})
+    await session.commit()
+    r = await post(client, auth, f"/docs/{quote}/convert")
+    if net == "below":
+        _refused(r)
+        assert [d["doc_type"] for d in await _docs(session, auth)] == ["quotation"]
+        return
+    assert r.status_code == 200, r.text[:300]
+    await _posts(client, session, auth, r.json()["target_doc_id"], *ROLE["invoice"])

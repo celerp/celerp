@@ -2373,7 +2373,6 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     # (header discount before tax, shipping in the total), never from a total sent beside them;
     # a document with no lines keeps the figures given (money_from_lines).
     data.update(money_from_lines(data, created_currency))
-    refuse_negative_taxes(data)
     if inv is not None and to_decimal(data.get("total", 0) or 0) > to_decimal(inv.state.get("total", 0) or 0):
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_credit_over_invoice"))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
@@ -2386,6 +2385,8 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
         if (contact_currency := data.get("currency")) != created_currency:
             # The contact's currency holds the figures typed into the document, so they must fit it.
             refuse_finer_document_money(data, contact_currency, data.get("discount_type"))
+    # Checked on the money as stored: the contact's price list may have repriced the lines.
+    refuse_negative_taxes(data)
 
     # What it owes is computed when the doc.created event is applied (apply_documents_event).
     data["amount_paid"] = 0.0
@@ -8993,6 +8994,7 @@ async def convert_doc(entity_id: str, payload: DocConvertBody | None = None, com
         # from its lines and the quoted money inputs as for any document created.
         new_data = money_from_lines(conversion_of(state, company.settings), state.get("currency"))
         new_data.update({"doc_type": "invoice", "ref_id": ref, "source_quotation_id": entity_id})
+        refuse_negative_taxes(new_data)
         await require_moving_fits_units(session, company_id, new_doc_id, "doc", new_data)
         await emit_event(
             session, fund_grant=granted_from_stored(new_data["line_items"], new_data),
@@ -10579,6 +10581,7 @@ async def reprice_doc(
         **(document_money(row.state, updated_lines, currency, keep_unrated_tax=True, stored=row.state)
            if figures_from_lines(updated_lines) else {}),
     }
+    refuse_negative_taxes({**row.state, **new_values})
     fields_changed = {
         field: {"old": row.state.get(field), "new": value}
         for field, value in new_values.items()
