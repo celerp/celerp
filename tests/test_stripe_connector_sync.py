@@ -764,8 +764,13 @@ async def test_stripe_payment_asked_for_only_while_one_is_waiting(stripe_company
     assert [a["object_id"] for a in co.relay.adopted] == ["in_paid"]
 
 
-async def test_stripe_payment_not_asked_for_on_an_invoice_voided_in_celerp(stripe_company):
-    # An imported invoice a person voided in Celerp takes no payment Stripe later collects on it.
+async def test_stripe_payment_on_an_invoice_voided_in_celerp_waits_unmatched(stripe_company):
+    # An imported invoice a person voided in Celerp takes no payment Stripe later collects on it:
+    # the payment is still asked for and waits among the unmatched payments, as it does when the
+    # void comes after the ask.
+    from celerp.services.payments import unmatched_payments
+    from migration_support import maker
+
     co = stripe_company
     await turned_on(co)
     doc = await _imported(co, invoice("in_vd", number="EX-1401", status="open"))
@@ -773,8 +778,14 @@ async def test_stripe_payment_not_asked_for_on_an_invoice_voided_in_celerp(strip
     assert r.status_code == 200, r.text
     co.relay.change("invoice.paid", invoice("in_vd", number="EX-1401", status="paid"))
     assert (await sync(co)).ok
-    assert [a["object_id"] for a in co.relay.adopted] == []
-    assert (await doc_of(co, "in_vd"))["status"] == "void"
+    await co.relay.deliver()
+    assert [a["object_id"] for a in co.relay.adopted] == ["in_vd"]
+    doc = await doc_of(co, "in_vd")
+    assert doc["status"] == "void" and not doc.get("payments")
+    async with maker(co.engine)() as session:
+        waiting = [(p.reference, p.amount_minor) for p in await unmatched_payments(session)
+                   if p.former_company == co.cid]
+    assert waiting == [("pi_vd", 10000)]
 
 
 async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
