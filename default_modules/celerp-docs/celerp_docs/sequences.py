@@ -577,7 +577,10 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # named most recently is the one in force; it is refused when the series holds a counter in a
 # period after it, a period confirmed with next number 1 aside. Every other period
 # stays held until its own confirmation. An authority range counts one counter in every period
-# (_counter), so one confirmation of it covers them all.
+# (_counter), so one confirmation made while it is in force covers them all; the entry records
+# the range's first number ("range"), and a range set or moved to start elsewhere afterwards is
+# unconfirmed until its own confirmation. A latest period named while a range is in force is
+# checked as without one, so it holds nothing back once the range is removed.
 def _order(period: str) -> tuple[str, ...]:
     """A period key (_period) as the calendar orders it. A financial year's month with no year
     token ("<first day>/<MM>") counts from the year's first month, so in an April year January
@@ -601,7 +604,7 @@ def _confirmation(settings: dict, series: _Series, period: str, latest: str | No
     later period of its kind, other than a confirmed period whose next number is 1."""
     entry = (settings.get(CONFIRMED) or {}).get(series.key)
     periods = sorted({*(entry["periods"] if entry else ()), period})
-    if latest is not None and not series.range:
+    if latest is not None:
         counters = state.get("period_counters") or {}
         held = [p for p, n in counters.items()
                 if len(_order(p)) == len(_order(latest)) and _order(p) > _order(latest)
@@ -610,18 +613,25 @@ def _confirmation(settings: dict, series: _Series, period: str, latest: str | No
             raise Refused("documents.err_numbering_latest_held", series=series.key,
                           period=max(held, key=_order), field="latest")
     return {series.key: {"periods": periods,
-                         "after": latest if latest is not None else entry and entry["after"]}}
+                         "after": latest if latest is not None else entry and entry["after"],
+                         "range": series.range["from"] if series.range else entry and entry.get("range")}}
+
+
+def _range_unconfirmed(entry: dict, series: _Series) -> bool:
+    """Whether ``series`` holds an authority range its confirmation ``entry`` was not made under."""
+    return bool(series.range) and entry.get("range") != series.range["from"]
 
 
 def _unconfirmed(settings: dict, series: _Series, period: str) -> bool:
     """Whether a restored company's ``series`` may not give a governed number in ``period``:
     no confirmation names it, or names an earlier period of its kind as the latest the
-    authority's record has numbers in."""
+    authority's record has numbers in; an authority range is unconfirmed until a confirmation
+    made while it is in force."""
     confirmed = settings.get(CONFIRMED)
     if confirmed is None:
         return False
     entry = confirmed.get(series.key)
-    if entry is None:
+    if entry is None or _range_unconfirmed(entry, series):
         return True
     after = entry["after"]
     return not (series.range or period in entry["periods"]
@@ -696,7 +706,8 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     """The series a restored company confirms on the governed Numbering row of ``doc_type``:
     the type's own (branch None) and each branch's own, with its pattern, whether one
     confirmation covers every period (an authority range, or a pattern with one period), the
-    periods it was confirmed for, the period after which it vouches for every period (None
+    periods it was confirmed for (None while unconfirmed, as is an authority range set or moved
+    since its confirmation), the period after which it vouches for every period (None
     while no confirmation named the latest period the authority has numbers in), and the
     latest period the series holds a counter for (None while it holds none). None for any
     other row."""
@@ -707,6 +718,8 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     for branch in (None, *branches):
         series = _series(settings, counter, branch)
         entry = (settings.get(CONFIRMED) or {}).get(series.key) or {}
+        if _range_unconfirmed(entry, series):
+            entry = {}
         one = _period(series.pattern, _numbering_day(settings, series.pattern, None)) == "*"
         rows.append({"branch": branch, "pattern": series.pattern, "every_period": bool(series.range) or one,
                      "periods": entry.get("periods"), "after": entry.get("after"), "latest_held": _latest_held(series)})

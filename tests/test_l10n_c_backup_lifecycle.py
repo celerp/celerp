@@ -948,3 +948,42 @@ async def test_a_financial_year_s_months_are_ordered_as_the_calendar_runs(monkey
     update_sequence(company, "invoice", confirm=True, latest=feb)
     assert await _claim(monkeypatch, company, mar, None) != _REFUSED
     assert await _claim(monkeypatch, company, dec, None) == _REFUSED
+
+
+@pytest.mark.parametrize("change", ["set", "moved"])
+async def test_an_authority_range_set_or_moved_after_a_restore_numbers_only_after_its_own_confirmation(
+        monkeypatch, change):
+    """An authority range counts one counter in every period, so the confirmation that covers
+    it is one made with that range in force, naming the next number the authority's record
+    shows in it. A range set on a series confirmed period by period, or one moved to start
+    elsewhere after its confirmation, gives no number until it is confirmed; the Numbering page
+    shows it unconfirmed until then."""
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    company = _restored_company("range" if change == "moved" else "own")
+    update_sequence(company, "invoice", confirm=True)
+    if change == "moved":
+        assert await _claim(monkeypatch, company, CONFIRM_DAY, None) != _REFUSED, "the confirmed range"
+    moved = {"invoice": {**_RANGE["invoice"], "from": 50, "to": 90}}
+    update_sequence(company, "invoice", authority_range=moved)
+    assert await _claim(monkeypatch, company, CONFIRM_DAY, None) == _REFUSED, "the new range gave a number unconfirmed"
+    assert _confirmations(company.settings, "invoice", "invoice")[0]["periods"] is None
+    update_sequence(company, "invoice", confirm=True, next_num=53)
+    assert await _numbers(monkeypatch, company, CONFIRM_DAY, None) == [53, 54]
+
+
+async def test_a_latest_period_named_while_a_range_is_set_is_checked_against_the_periods_held(monkeypatch):
+    """Naming the latest period the authority's record has numbers in, while the series holds an
+    authority range, is refused when the series holds a counter in a later period, as without a
+    range, so removing the range later leaves that period held until its own confirmation."""
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import update_sequence
+
+    later = _PERIODS["later_1"]
+    company = _restored_company("own", carried_day=later)
+    update_sequence(company, "invoice", authority_range=_RANGE)
+    with pytest.raises(Refused) as refused:
+        update_sequence(company, "invoice", confirm=True, latest=_PERIODS["older"])
+    assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    update_sequence(company, "invoice", authority_range={})
+    assert await _claim(monkeypatch, company, later, None) == _REFUSED
