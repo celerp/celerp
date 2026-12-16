@@ -4542,6 +4542,7 @@
   "documents.tax_route_new": "Dokumen dengan status ini tidak dapat kembali ke draf, jadi buat dokumen baru dengan pajak yang dipilih.",
   "documents.err_tax_purchase_only": "{tax} adalah pajak pembelian, seperti pajak yang dipotong dari pemasok, jadi tidak bisa dipakai di dokumen penjualan. Hapus dari dokumen ini.",
   "documents.err_tax_negative": "{tax} di bawah nol. Pajak tidak boleh negatif: untuk mencatat pajak yang dipotong, gunakan kode pajak potongan dari Pengaturan > Pajak, lalu simpan lagi.",
+  "documents.err_tax_role_negative": "Pajak {tax} pada dokumen ini berjumlah di bawah nol, sehingga tidak dapat diposting. Catat potongan tersebut sebagai nota kredit (nota kredit pemasok untuk pembelian), atau ubah baris agar pajak ini berjumlah nol atau lebih, lalu coba lagi.",
   "documents.err_tax_sales_only": "{tax} adalah pajak penjualan, jadi tidak bisa dipakai di dokumen pembelian. Hapus dari dokumen ini.",
   "documents.err_contact_not_contact": "Kontak yang Anda pilih bukan data kontak. Pilih lagi kontak dari daftar.",
   "documents.err_contact_deleted": "Kontak ini sudah dihapus, jadi tidak bisa dipakai di dokumen. Pilih kontak lain.",

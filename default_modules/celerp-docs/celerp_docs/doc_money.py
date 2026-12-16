@@ -16,13 +16,13 @@ from fastapi import HTTPException
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
 from celerp.services.money import discount_from_inputs, document_line_amount, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
-from celerp.tax_regimes import (charged, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
+from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
 from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp_docs.taxes import compute_tax_amounts
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import AccountRole as R, catalog_refusal
 
 # The header fields a document's money comes from besides its lines: the inputs
 # document_money reads, the currency, and the rate that values it in the base currency.
@@ -176,7 +176,7 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
     with no ``code_id`` setting a field only a code decides (CODE_ONLY_FIELDS) other than as the
     same line already stored it for that name. A field left empty (no report tags, no cash basis)
     sets nothing, so a company tax without a code id, as a page sends it (line_tax), is kept."""
-    from celerp.tax_regimes import doc_side, tax_day
+    from celerp.tax_regimes import tax_day
 
     doc_type = doc.get("doc_type")
     side = doc_side(doc_type)
@@ -244,7 +244,6 @@ def payment_withheld(doc_state: dict, entries: list[dict], day, settings: dict) 
     document already, an amount not above zero, a certificate that is not one of the
     document's files, and any amount under a code at 0% that day (it withholds nothing). Whether
     cash and withheld together fit what is owed is the caller's."""
-    from celerp.tax_regimes import doc_side
     doc_type = doc_state.get("doc_type")
     if doc_type not in WITHHOLDING_PAYMENT_DOC_TYPES:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_withheld_doc_type"))
@@ -387,11 +386,12 @@ def refuse_malformed_taxes(values: dict, state: dict | None = None) -> None:
         raise unreadable_tax_refusal(named, state)
 
 
-def refuse_negative_taxes(state: dict) -> None:
+def refuse_negative_rates(state: dict) -> None:
     """Refuse (422, naming it) a document written with a tax below zero: a rate of a line,
     document or shipping tax, a line or header ``tax_rate``, or a ``tax`` amount no rate gives.
     A negative tax cannot say who pays it or when; tax withheld is a withholding code, kept
-    positive. Every write of a document's taxes checks it."""
+    positive. Checked before a document's money is worked out from its rates (a tax-inclusive
+    line at -100% has no price), and again with the money (refuse_negative_taxes)."""
     rated = [tax for taxes in doc_tax_lists(state) for tax in tax_entries(taxes)]
     named = next((tax.get("code") or tax.get("label") or f"{float(tax['rate']):g}%" for tax in rated
                   if isinstance(tax.get("rate"), (int, float)) and tax["rate"] < 0), None)
@@ -404,12 +404,44 @@ def refuse_negative_taxes(state: dict) -> None:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_negative", tax=named))
 
 
+def refuse_negative_taxes(state: dict) -> None:
+    """Refuse (422, naming it) a document whose money is worked out with a tax below zero
+    (refuse_negative_rates), or whose taxes on a posting role add up below zero
+    (negative_tax_role), which a positive rate on a line that takes money off gives: no entry can
+    post it. Every write of a document's money checks it once the money is worked out, and
+    Finalize checks the document as stored, so a document accepted can post."""
+    refuse_negative_rates(state)
+    if (named := negative_tax_role(state)) is not None:
+        raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_role_negative", tax=named))
+
+
+def negative_tax_role(state: dict) -> str | None:
+    """The taxes of a posting role of the document *state* that add up below zero, by name (else
+    the figure), or None: each part its ``tax`` posts to as the entry splits it (auto_je.tax_parts:
+    the side's tax role, a cash-basis code's pending role, an account a code names), then the tax
+    withheld on it (``withheld``). A part below zero is one no entry can post on its side."""
+    from celerp.services.auto_je import part_codes, tax_parts
+
+    currency = state.get("currency") or "USD"
+    pending = R.TAX_INPUT_PENDING if doc_side(state.get("doc_type")) == "purchase" else R.TAX_OUTPUT_PENDING
+    for target, amount in tax_parts(state, pending, round_money(to_decimal(state.get("tax") or 0), currency)):
+        if amount < 0:
+            return ", ".join(part_codes(state, target)) or f"{to_float(amount):g}"
+    withheld = round_money(to_decimal(state.get("withheld") or 0), currency)
+    if withheld < 0:
+        return ", ".join(sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(state)
+                                 for tax in tax_entries(taxes) if withheld_on_document(tax)
+                                 and (tax.get("code") or tax.get("label"))})) or f"{to_float(withheld):g}"
+    return None
+
+
 def build_written_taxes(doc: dict, settings: dict) -> None:
-    """Check and build in place the taxes of a new document as written: no tax below zero
-    (refuse_negative_taxes), then every line, shipping and document tax by the one rule
-    (build_line_taxes). Creating a document and importing one both pass through here, so an
-    import stores no tax that creating the document refuses."""
-    refuse_negative_taxes(doc)
+    """Check and build in place the taxes of a new document as written: no rate below zero
+    (refuse_negative_rates), then every line, shipping and document tax by the one rule
+    (build_line_taxes). Creating a document and importing one both pass through here, then
+    check the money they store (refuse_negative_taxes), so an import stores no tax that creating
+    the document refuses."""
+    refuse_negative_rates(doc)
     build_line_taxes(doc, doc.get("line_items") or [], [], settings)
     build_shipping_taxes(doc, None, settings)
     build_doc_taxes(doc, None, settings)

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_money_support import ISSUE, SUPPLIER, code, codes, company, get, line, ok, patch_doc, post, roles
+from test_helpers import TAX_LIST_PATHS
 
 REFUSED = "documents.err_tax_role_negative"
 RATE = 1.1  # a foreign document's conversion rate to the books' currency (USD)
@@ -249,3 +250,85 @@ def test_a_migrated_document_whose_tax_adds_up_below_zero_is_refused():
     assert isinstance(migrated([taxed("100.00", "12.00"), taxed("-20.00", "-2.40")]), DocImportRecord)
     refused = migrated([taxed("10.00", "1.20"), taxed("-20.00", "-2.40"), taxed("100.00", None)])
     assert isinstance(refused, dict) and refused["message_key"] == REFUSED, refused
+
+
+# One posting target below zero while the document's tax is above zero: an accrual code beside a
+# cash-basis code (its own pending role) or a code naming its own account, below zero on its own.
+TARGETS = {
+    "cash basis": {"cash_basis": True},
+    "own account": {"output_account": "4100", "input_account": "5100"},
+}
+
+
+@pytest.mark.parametrize("net", ["below", "control"])
+@pytest.mark.parametrize("target", list(TARGETS))
+@pytest.mark.parametrize("doc_type", ["invoice", "bill"])
+async def test_a_target_below_zero_beside_a_larger_tax_elsewhere_is_refused(client, session, zz_modules, doc_type,
+                                                                            target, net):
+    side = "purchase" if doc_type == "bill" else "sales"
+    auth = await zz_company(client, session, "zzES", "EUR")
+    listed = ok(await client.get(TAX_LIST_PATHS[side], headers=auth["headers"]))
+    saved = await codes(client, auth, [*listed, code("v", 21, side), code("t", 10, side, **TARGETS[target])], side)
+    ids = {name: saved[name]["id"] for name in ("v", "t")}
+    rows = [(100.0, "v"), (10.0, "t"), (-30.0, "t")] if net == "below" else [(100.0, "v"), (30.0, "t"), (-10.0, "t")]
+    r = await client.post("/docs", headers=auth["headers"], json={**_body(doc_type, _lines(rows, ids), "USD"),
+                                                                     "conversion_rate": RATE})
+    if net == "below":
+        _refused(r)
+        assert "t" in r.json()["detail"]["message"], r.text[:300]
+        assert await _docs(session, auth) == []
+        return
+    assert r.status_code == 200, r.text[:300]
+    done = await post(client, auth, f"/docs/{r.json()['id']}/finalize")
+    assert done.status_code == 200, done.text[:300]
+
+
+@pytest.mark.parametrize("net", list(WITHHELD))
+async def test_a_credit_note_whose_tax_withheld_adds_up_below_zero_is_refused(client, session, net):
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "sales")
+    r = await client.post("/docs", headers=auth["headers"], json=_body("credit_note", _lines(WITHHELD[net], ids), "USD"))
+    if net == "below":
+        _refused(r)
+        assert await _docs(session, auth) == []
+        return
+    assert r.status_code == 200, r.text[:300]
+    await _posts(client, session, auth, r.json()["id"], "tax_withheld_credit", -1, "withheld")
+
+
+@pytest.mark.parametrize("doc_type", ["invoice", "bill"])
+async def test_finalize_of_a_stored_draft_whose_tax_adds_up_below_zero_names_the_tax(client, session, doc_type):
+    """A draft stored before the refusal (or by a door that keeps the money as given) is refused
+    at Finalize by the same refusal, naming the tax, and posts nothing."""
+    from tax_legacy_support import _emit_doc
+
+    auth = await company(session, "USD")
+    lines = [_imported_line(10.0, 1.2), _imported_line(-20.0, -2.4), _imported_line(100.0, None)]
+    doc_id = f"doc:OLD-{uuid.uuid4().hex[:6]}"
+    data = {"doc_type": doc_type, "status": "draft", "currency": "USD", "issue_date": ISSUE, "line_items": lines,
+            "subtotal": 90.0, "tax": -1.2, "total": 88.8, "amount_outstanding": 88.8}
+    if doc_type == "bill":
+        data["contact_id"] = SUPPLIER
+    await _emit_doc(session, auth, doc_id, data)
+    await session.commit()
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    _refused(r)
+    assert "VAT" in r.json()["detail"]["message"], r.text[:300]
+    assert await roles(session, auth) == {}
+
+
+@pytest.mark.parametrize("doc_type, note", [("invoice", "credit_note"), ("bill", "debit_note")])
+async def test_the_way_out_a_refusal_names_posts(client, session, doc_type, note):
+    """The way out: the document without the part taken off, and that part as a credit note (a
+    supplier credit note on a purchase). Both post, and the role holds the tax of one less the other."""
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "purchase" if doc_type == "bill" else "sales")
+    role, sign = ROLE["bill" if doc_type == "bill" else "invoice"]
+    figures = []
+    for kind, rows in ((doc_type, [(10.0, "v"), (100.0, "e")]), (note, [(20.0, "v")])):
+        r = await client.post("/docs", headers=auth["headers"], json=_body(kind, _lines(rows, ids), "USD"))
+        assert r.status_code == 200, r.text[:300]
+        assert (await post(client, auth, f"/docs/{r.json()['id']}/finalize")).status_code == 200, kind
+        figures.append(float((await get(client, auth, r.json()["id"]))["tax"]))
+    assert abs((await roles(session, auth)).get(role, 0) - sign * (figures[0] - figures[1])) <= 0.01, (
+        await roles(session, auth), figures)

@@ -4542,6 +4542,7 @@
   "documents.tax_route_new": "Un document dans cet état ne peut pas revenir au brouillon : créez-en un nouveau avec la taxe choisie.",
   "documents.err_tax_purchase_only": "{tax} est une taxe d'achat, comme une retenue à la source sur un fournisseur, elle ne peut donc pas figurer sur un document de vente. Retirez-la de ce document.",
   "documents.err_tax_negative": "{tax} est inférieur à zéro. Une taxe ne peut pas être négative : pour enregistrer une retenue à la source, utilisez un code de retenue dans Paramètres > Taxes, puis enregistrez à nouveau.",
+  "documents.err_tax_role_negative": "Les taxes {tax} de ce document totalisent moins de zéro, il ne peut donc pas être comptabilisé. Enregistrez la déduction comme un avoir (un avoir fournisseur pour un achat) ou modifiez les lignes pour que ces taxes totalisent zéro ou plus, puis réessayez.",
   "documents.err_tax_sales_only": "{tax} est une taxe de vente, elle ne peut donc pas figurer sur un document d'achat. Retirez-la de ce document.",
   "documents.err_contact_not_contact": "Le contact choisi n'est pas une fiche contact. Choisissez à nouveau le contact dans la liste.",
   "documents.err_contact_deleted": "Ce contact a été supprimé, il ne peut donc pas être utilisé sur des documents. Choisissez un autre contact.",

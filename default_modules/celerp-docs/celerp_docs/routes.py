@@ -38,7 +38,7 @@ from celerp.models.projections import (
 )
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
-from celerp_docs.doc_money import DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL_FIELDS, document_money, document_terms, refuse_finer_document_money, drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money, figures_from_lines, money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money, unrated_tax, build_written_taxes, refuse_negative_taxes, payment_withheld, build_doc_taxes, build_line_taxes, build_shipping_taxes, STATED_TAXES_FIELD
+from celerp_docs.doc_money import DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL_FIELDS, document_money, document_terms, refuse_finer_document_money, drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money, figures_from_lines, money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money, unrated_tax, build_written_taxes, refuse_negative_rates, refuse_negative_taxes, payment_withheld, build_doc_taxes, build_line_taxes, build_shipping_taxes, STATED_TAXES_FIELD
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
@@ -2372,6 +2372,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     # (header discount before tax, shipping in the total), never from a total sent beside them;
     # a document with no lines keeps the figures given (money_from_lines).
     data.update(money_from_lines(data, created_currency))
+    refuse_negative_taxes(data)
     if inv is not None and to_decimal(data.get("total", 0) or 0) > to_decimal(inv.state.get("total", 0) or 0):
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_credit_over_invoice"))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
@@ -2692,7 +2693,7 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
     if is_draft and {"doc_type", "doc_taxes", "shipping_taxes", "line_items", "tax_rate", "tax"} & fields_changed.keys():
         _taxed = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
         auto_je.refuse_misplaced_tax(settings, _taxed.get("doc_type"), _taxed, _taxed.get("line_items") or [])
-        refuse_negative_taxes(_taxed)
+        refuse_negative_rates(_taxed)
     await free_patched_numbers(session, company_id, entity_id, fields_changed)
     # Validate issue/due date ordering against the merged resulting state
     patch_flat = {k: v.get("new") for k, v in fields_changed.items() if v.get("new") is not None}
@@ -2737,6 +2738,9 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
                 fields_changed["line_items"] = {"new": money_lines}
             for field, value in money.items():
                 fields_changed[field] = {"new": value}
+    # A draft's taxes and money are checked as they will be stored, once the money is worked out.
+    if is_draft and {"doc_type", "doc_taxes", "shipping_taxes", "line_items", "tax_rate", "tax", "withheld"} & fields_changed.keys():
+        refuse_negative_taxes({**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}})
     def _round_field(field: str, value, *, incoming: bool = False):
         if field in DOC_TOTAL_FIELDS and value is not None and not incoming:
             return to_stored_float(round_money(value, _old_currency))
@@ -3237,6 +3241,7 @@ async def finalize_document(
     if not lines:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_finalize_no_lines"))
     refuse_unset_line_tax(lines)
+    refuse_negative_taxes(row.state)
     if row.state.get("doc_type") in _BILL_POSTED or row.state.get("doc_type") == "consignment_in":
         refuse_unpriced_lines(row.state)
     auto_je.refuse_unissuable_taxes(settings, row.state.get("doc_type"), row.state)
@@ -11090,10 +11095,11 @@ async def convert_list(
     # the quoted money inputs by the document rule (money_from_lines), as for any document created.
     # A tax below zero is refused as on any document written, before a number is taken.
     converted = conversion_of(state, company.settings, tax_rate_key="tax")
-    refuse_negative_taxes(converted)
+    refuse_negative_rates(converted)
+    new_data = money_from_lines(converted, state.get("currency"))
+    refuse_negative_taxes({**new_data, "doc_type": payload.target_type})
     ref = await claim_number(session, company, draft_counter(payload.target_type, company.settings or {}))
     new_doc_id = f"doc:{ref}"
-    new_data = money_from_lines(converted, state.get("currency"))
     new_data.update({"doc_type": payload.target_type, "ref_id": ref, "source_list_id": entity_id})
     await require_moving_fits_units(session, company_id, new_doc_id, "doc", new_data)
     for li_eid, held in to_transfer.items():

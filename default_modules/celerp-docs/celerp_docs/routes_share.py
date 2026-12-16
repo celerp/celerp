@@ -57,7 +57,7 @@ from celerp.tax_regimes import doc_tax_lists, line_tax_unset, tax_text, unreadab
 from celerp_docs import received
 from celerp_docs.doc_constants import SHAREABLE_DOC_TYPES, is_shareable, share_doc_type
 from celerp_docs.doc_money import (STATED_TAXES_FIELD, UnratedTaxError, code_claims, computable_tax, document_money,
-                                   stated_tax_groups)
+                                   refuse_negative_taxes, stated_tax_groups)
 from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp.services.currencies import CURRENCY_CODES
 from ui.i18n import t
@@ -950,6 +950,9 @@ async def import_einvoice(
         document = einvoice_document(invoice, company_settings)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
+    # Checked as the document it books as (a bill, or a supplier credit note): refused here, with
+    # nothing kept, when that could not post.
+    refuse_negative_taxes({**document, "doc_type": received.BOOK_TARGETS[document["doc_type"]].type})
     seller = invoice.seller
     bundle = {"source": {"installation": received.EINVOICE_INSTALLATION, "company": seller.tax_id or seller.name,
                          "document": invoice.number}}

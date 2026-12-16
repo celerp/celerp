@@ -1034,7 +1034,7 @@ def has_cash_basis_tax(doc: dict) -> bool:
     return any(cash_basis_charged(tax) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes))
 
 
-def _tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending | str | None, _Dec]]:
+def tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending | str | None, _Dec]]:
     """A document's charged tax ``tax`` (in its own currency) by where it posts: each target of
     _tax_by_target its codes' tax, and the side's tax role (target None) the rest."""
     own = _tax_by_target(doc, pending)
@@ -1042,11 +1042,18 @@ def _tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending
     return [*([(None, rest)] if rest else []), *own.items()]
 
 
+def part_codes(doc: dict, target) -> list[str]:
+    """The codes whose charged tax on a document posts to ``target`` (a part of tax_parts), by
+    the name the document shows them, each once."""
+    return sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)
+                   if charged(tax) and _posts_to(tax, target) and (tax.get("code") or tax.get("label"))})
+
+
 def tax_in_base(doc: dict, pending: AccountRole, base_currency: str) -> list[tuple[Pending | str | None, _Dec]]:
-    """A document's tax by where it posts (_tax_parts) in the books' currency: the document's tax
+    """A document's tax by where it posts (tax_parts) in the books' currency: the document's tax
     converted once and split over its parts (split_to_base), so the parts add up to the converted
     tax at any rate, and a cash-basis code is released by exactly the figure its issue booked."""
-    parts = _tax_parts(doc, pending, round_money(to_decimal(doc.get("tax", 0) or 0), doc.get("currency", "USD")))
+    parts = tax_parts(doc, pending, round_money(to_decimal(doc.get("tax", 0) or 0), doc.get("currency", "USD")))
     return list(zip([target for target, _ in parts],
                     split_to_base([a for _, a in parts], require_doc_rate(doc, base_currency), base_currency)))
 
@@ -3205,7 +3212,7 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     # account (a perception paid) is debited there (_tax_by_target).
     tax_d = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if doc.get("line_items") else _Dec(0)
     if tax_d > 0:
-        parts += [(target or R.TAX_INPUT, a) for target, a in _tax_parts(doc, R.TAX_INPUT_PENDING, tax_d)]
+        parts += [(target or R.TAX_INPUT, a) for target, a in tax_parts(doc, R.TAX_INPUT_PENDING, tax_d)]
     # Doc-level shipping on a bill is inbound freight: debit the freight clearing account.
     shipping_d = round_money(doc.get("shipping", 0) or 0, currency)
     if shipping_d > 0:

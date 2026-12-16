@@ -27,7 +27,7 @@ from celerp.services.journal_accounts import hold_fund_ledger, require_line_dest
 from celerp.services.locations import require_ship_from
 from celerp.services.money import to_decimal
 from celerp.services.peer_lines import LINE_KEYS, ImportFundChoices, check_import_fund_choices
-from celerp_docs.doc_money import build_written_taxes, money_from_lines, refuse_unset_line_tax
+from celerp_docs.doc_money import build_written_taxes, money_from_lines, refuse_negative_taxes, refuse_unset_line_tax
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 from celerp_docs.routes import (
     IMPORTED,
@@ -219,6 +219,7 @@ async def create_imported_doc(
     elif rec.data.get("total") in (None, ""):
         # A draft the file gives no totals for is worth what its lines are, as in the app.
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
+    refuse_negative_taxes(priced)
     # Decided from the document as the file gives it, so the choice outlasts a hold.
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)
 
