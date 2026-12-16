@@ -836,18 +836,40 @@ async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_typ
                     r = await client.post("/docs/import", headers=auth["headers"], json={
                         "entity_id": doc_id, "event_type": "doc.created", "source": "csv",
                         "idempotency_key": uuid.uuid4().hex, "data": data})
+                refusals = _write_refusals(doc_type, door, kind, net, total) | ({REFUSED} if net == "below" and books else set())
                 red.extend(f"{cell}: {why}" for why in await _cell(client, session, auth, r, doc_id, door, net, total,
-                                                                  books, kind, stored, before, note, rate))
+                                                                  books, kind, stored, before, note, rate, refusals))
     assert not red, "\n".join(red)
 
 
-async def _cell(client, session, auth, r, doc_id, door, net, total, books, kind, stored, before, note, rate) -> list:
-    """What one grid cell breaks of the contract (empty: none)."""
-    if net == "below" and books:
-        if r.status_code != 422 or r.json()["detail"].get("message_key") != REFUSED:
-            return [f"accepted or refused otherwise: {r.status_code} {r.text[:200]}"]
+def _write_refusals(doc_type: str, door: str, kind: str, net: str, total: str) -> set[str]:
+    """The refusals a cell's write may answer with, each naming its way out (empty: it is accepted). A
+    withheld tax above the total leaves an amount due below zero; a file's invoice or credit note with a
+    total below zero says more was paid (refunded) than it totals; a file's document with a tax
+    role to book whose total is below its tax takes off more than its lines charge; an issued vendor credit memo can only be held by the opening balances."""
+    out = set()
+    if kind == "withheld" and net == "above" and total != "above":
+        out.add("documents.err_amount_due_negative")
+    if door != "create" and total == "below":
+        out |= {"invoice": {"doc_import.paid_over_total"}, "credit_note": {"doc_import.refunded_over_total"}}.get(doc_type, set())
+    if door != "create" and net == "above" and (total == "below" or kind == "charged" and total == "zero"):
+        out.add("documents.err_total_below_tax")
+    if door == "record_now" and doc_type == "debit_note":
+        out.add("doc_import.debit_note_issued")
+    return out
+
+
+async def _cell(client, session, auth, r, doc_id, door, net, total, books, kind, stored, before, note, rate,
+                refusals) -> list:
+    """What one grid cell breaks of the contract (empty: none): a cell with ``refusals`` is refused when
+    written with one of them and keeps nothing (a tax role below zero naming its tax); any other is
+    booked as tax_roles reads it."""
+    if refusals:
+        key = r.json().get("detail", {}).get("message_key") if r.status_code == 422 else None
+        if key not in refusals:
+            return [f"accepted or refused otherwise (want {sorted(refusals)}): {r.status_code} {r.text[:200]}"]
         kept = len(await _docs(session, auth)) != stored or await roles(session, auth) != before
-        return ["refused but kept something"] * kept + ["refusal names no tax"] * (kind not in r.json()["detail"]["message"])
+        return ["refused but kept something"] * kept + ["refusal names no tax"] * (key == REFUSED and kind not in r.json()["detail"]["message"])
     if r.status_code != 200:
         return [f"write refused: {r.text[:200]}"]
     if door == "create":

@@ -189,9 +189,8 @@ def imported_issue_kind(data: dict) -> str | None:
     the import screen (which asks for the treatment) and the Doctor (which only repairs
     an entry the document's own history says should exist)."""
     status = str(data.get("status") or "draft")
-    total = to_float(data.get("total", 0) or 0)
     doc_type = str(data.get("doc_type") or "")
-    if total > 0 and status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()):
+    if status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()) and books_entry(data):
         return doc_type
     return None
 
@@ -1079,6 +1078,13 @@ def tax_roles(doc: dict) -> list[TaxRole]:
     return roles
 
 
+def books_entry(doc: dict) -> bool:
+    """Whether an issued document's entry books anything: a total above zero, or any tax role
+    (tax_roles), which books at its net whatever the total is (a self-assessed or withheld tax
+    never enters it). The one place an entry decides this; a document with neither posts nothing."""
+    return round_money(to_decimal(doc.get("total") or 0), doc.get("currency")) > 0 or bool(tax_roles(doc))
+
+
 def role_amount(doc: dict, kind: str) -> _Dec:
     """What a document's entry books on the tax roles of ``kind`` (tax_roles), in its currency."""
     return money_total(role.amount for role in tax_roles(doc) if role.kind == kind)
@@ -1436,9 +1442,9 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     account and its gifts exactly what the invoice posted. The fourth value is what its entry
     records: its whole credit per account (_REVENUE_SPREAD) and its linked part per account
     (_REVENUE_LINKED). A release spreads afresh."""
-    total, tax, revenue = _sale_totals(doc, base_currency)
-    if not total:
+    if not books_entry(doc):
         return None
+    total, tax, revenue = _sale_totals(doc, base_currency)
     allocations, clearing, revenue = await _asset_split(session, company_id, doc, base_currency, revenue,
                                                         debit=not releasing)
     settings = await current_settings(session, company_id)
@@ -3998,7 +4004,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
     lines: list[tuple[str | AccountRole | tuple[str, AccountRole], _Dec]] = [
         (await _bill_line_target(session, company_id, line_items[part]) if isinstance(part, int) else part, amount)
         for part, amount in parts]
-    if total_d <= 0:
+    if not books_entry(doc):
         return None
     # A bill total below its lines, tax and shipping is a discount on those lines: each line's
     # cost is reduced by its share (bill_line_charges), so the debits sum to what the bill says

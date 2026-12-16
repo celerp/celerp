@@ -9278,7 +9278,8 @@ def import_treatment(entity_id: str, data: dict, *, post_ledger: bool) -> str | 
     the app does not know is refused (422); an invoice or credit note is booked now unless
     it says otherwise, and a purchase order with nothing received posts nothing either
     way. A staged migration (no ``post_ledger``) posts what its reconciliation contract
-    says, so it needs no choice. None when the document posts nothing."""
+    says, so it needs no choice. An issued vendor credit memo is refused unless the opening
+    balances hold it: no entry books one from its snapshot. None when the document posts nothing."""
     from celerp.services import auto_je
 
     given = data.get("import_treatment")
@@ -9288,6 +9289,11 @@ def import_treatment(entity_id: str, data: dict, *, post_ledger: bool) -> str | 
             "doc_import.treatment_unknown",
             f"Document {number} gives import_treatment {given!r}. Use opening_balances (Already in my opening "
             "balances) or record_now (Record it now), or leave it out.", number=number, given=str(given)))
+    if (post_ledger and given in (None, RECORD_NOW) and data.get("doc_type") == "debit_note"
+            and str(data.get("status") or "draft") not in UNISSUED_STATUSES):
+        # No entry books an issued vendor credit memo from its import snapshot, so recording one now would
+        # store it as issued with nothing in the books.
+        raise HTTPException(status_code=422, detail=catalog_refusal("doc_import.debit_note_issued", number=number))
     kind = auto_je.imported_issue_kind(data)
     if not post_ledger or kind is None:
         return None

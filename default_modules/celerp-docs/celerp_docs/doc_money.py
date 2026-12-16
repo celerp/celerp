@@ -407,12 +407,26 @@ def refuse_negative_rates(state: dict) -> None:
 def refuse_negative_taxes(state: dict) -> None:
     """Refuse (422, naming it) a document whose money is worked out with a tax below zero
     (refuse_negative_rates), or whose taxes on a posting role add up below zero
-    (negative_tax_role), which a positive rate on a line that takes money off gives: no entry can
-    post it. Every write of a document's money checks it once the money is worked out, and
-    Finalize checks the document as stored, so a document accepted can post."""
+    (negative_tax_role), which a positive rate on a line that takes money off gives, or that books a
+    tax role (auto_je.tax_roles) on a total below its tax, whose lines take off more than they charge,
+    or whose tax withheld is more than its total, which leaves an amount due below zero
+    (doc_balance.amount_due): no entry can post it. Every write of a document's money checks it once
+    the money is worked out, and Finalize checks the document as stored, so a document accepted can post."""
+    from celerp.services.auto_je import role_amount, tax_roles
+    from celerp.services.doc_balance import amount_due
+
     refuse_negative_rates(state)
     if (named := negative_tax_role(state)) is not None:
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_tax_role_negative", tax=named))
+    currency = state.get("currency")
+    tax, total = (round_money(to_decimal(state.get(f) or 0), currency) for f in ("tax", "total"))
+    if total < tax and tax_roles(state):
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "documents.err_total_below_tax", total=money_display(total, currency), tax=money_display(tax, currency)))
+    if (withheld := role_amount(state, "withheld")) and amount_due(state) < 0:
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "documents.err_amount_due_negative", withheld=money_display(withheld, currency),
+            total=money_display(state.get("total") or 0, currency)))
 
 
 def negative_tax_role(state: dict) -> str | None:
