@@ -120,3 +120,18 @@ def test_a_refund_kept_with_its_allocation_stops_the_downgrade_by_name():
             alembic_run(sync_url, "downgrade", _BELOW)
         assert _run(sync_url, "SELECT version_num FROM alembic_version") == [(_THIS,)]
         assert schema_of(sync_url) == before
+
+
+def test_a_payment_still_owing_its_release_to_a_company_stops_the_downgrade_by_name():
+    """A payment whose release a company reset left owed to the company now holding a part of it
+    (kept until that company's own transaction records it) has nowhere to keep that in the older
+    schema: the downgrade refuses, naming it, even before Stripe's release is kept on the row."""
+    with throwaway_db("lifecycle_follow_up_down") as (_, sync_url):
+        upgrade_to(sync_url, _THIS)
+        _run(sync_url, "INSERT INTO receipt_allocations (reference, seq, follow_up) "
+                       "VALUES ('pi_owed', 3, CAST('[\"c1\"]' AS json))")
+        before = schema_of(sync_url)
+        with pytest.raises(RuntimeError, match="payment pi_owed"):
+            alembic_run(sync_url, "downgrade", _BELOW)
+        assert _run(sync_url, "SELECT version_num FROM alembic_version") == [(_THIS,)]
+        assert schema_of(sync_url) == before
