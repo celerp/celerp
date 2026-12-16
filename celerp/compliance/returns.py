@@ -40,7 +40,6 @@ from celerp.events.engine import emit_event, keyed_event, request_fingerprint, w
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
-from celerp.services.auto_je import opening_held_ids, self_assessed_books
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
@@ -293,6 +292,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     from the bank, moved to a payable, offset with the other tax account), which settles it. So
     boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
     what they fall short by (_unboxed)."""
+    from celerp.services.auto_je import opening_held_ids
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -499,6 +499,7 @@ def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
     self_assessed_books gives its side (both on a purchase, none on a sale), a charged tax its side's (a code naming its own account only when that account
     serves the role, _tax_line), a withholding tax neither."""
     if self_assessed(tax):
+        from celerp.services.auto_je import self_assessed_books
         books = {role.value for role in self_assessed_books(side == "purchase")}
         return tuple(role for role in (_OUT, _IN) if role in books)
     if not charged(tax):
