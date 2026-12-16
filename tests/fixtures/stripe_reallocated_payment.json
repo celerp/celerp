@@ -26,7 +26,8 @@
           "invoice": "in_b",
           "amount_minor": 30000
         }
-      ]
+      ],
+      "allocation_seq": 0
     }
   },
   {
@@ -52,7 +53,8 @@
           "invoice": "in_b",
           "amount_minor": 30000
         }
-      ]
+      ],
+      "allocation_seq": 3
     }
   },
   {
@@ -73,7 +75,8 @@
         "rate": "1"
       },
       "managed": true,
-      "shares": []
+      "shares": [],
+      "allocation_seq": 4
     }
   },
   {
@@ -103,7 +106,8 @@
           "invoice": "in_b",
           "amount_minor": 30000
         }
-      ]
+      ],
+      "allocation_seq": 5
     }
   },
   {
@@ -129,7 +133,8 @@
           "invoice": "in_a",
           "amount_minor": 60000
         }
-      ]
+      ],
+      "allocation_seq": 0
     }
   },
   {
@@ -150,7 +155,8 @@
         "rate": "1"
       },
       "managed": true,
-      "shares": []
+      "shares": [],
+      "allocation_seq": 2
     }
   },
   {
@@ -176,7 +182,8 @@
           "invoice": "in_a",
           "amount_minor": 60000
         }
-      ]
+      ],
+      "allocation_seq": 3
     }
   },
   {
@@ -206,7 +213,8 @@
           "invoice": "in_b",
           "amount_minor": 30000
         }
-      ]
+      ],
+      "allocation_seq": 0
     }
   },
   {
@@ -232,7 +240,8 @@
           "invoice": "in_a",
           "amount_minor": 60000
         }
-      ]
+      ],
+      "allocation_seq": 2
     }
   },
   {
@@ -252,7 +261,8 @@
         "base_currency": "USD",
         "rate": "1"
       },
-      "managed": true
+      "managed": true,
+      "allocation_seq": 0
     }
   },
   {
@@ -278,7 +288,8 @@
           "invoice": "in_a",
           "amount_minor": 60000
         }
-      ]
+      ],
+      "allocation_seq": 2
     }
   },
   {
@@ -308,7 +319,8 @@
           "invoice": "in_b",
           "amount_minor": 30000
         }
-      ]
+      ],
+      "allocation_seq": 3
     }
   },
   {
@@ -329,7 +341,8 @@
         "rate": "1"
       },
       "managed": true,
-      "shares": []
+      "shares": [],
+      "allocation_seq": 4
     }
   }
 ]

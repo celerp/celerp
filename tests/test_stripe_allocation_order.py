@@ -68,7 +68,8 @@ async def test_a_refunded_share_follows_stripe_when_the_refund_arrived_first(str
     await _two_open_invoices(co)
     (first,), (moved, refund) = _DELIVERIES["None"]
     shares, stays_on = MOVES[move]
-    base = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"]}
+    base = {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"],
+            "allocation_seq": first["payload"]["allocation_seq"]}   # read from the allocation it is booked under
     assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
     assert await receive_refund({**base, "stripe_invoice": "in_a" if door == "stripe" else None}) is True
     if door == "person":
@@ -78,6 +79,9 @@ async def test_a_refunded_share_follows_stripe_when_the_refund_arrived_first(str
 
     new = [{"invoice": i, "amount_minor": a} for i, a in shares]
     assert await receive_payment({**moved["payload"], "company_id": co.cid, "shares": new}) is True
+    # The relay sends the refund again with the new allocation (deliver_share rewrites it).
+    assert await receive_refund({**base, "shares": new, "allocation_seq": moved["payload"]["allocation_seq"],
+                                 "stripe_invoice": "in_a" if door == "stripe" else None}) is True
 
     out, ref = await _books(co)
     held = {k: a / 100 for k, a in shares}
@@ -292,13 +296,19 @@ async def test_the_books_are_the_same_whichever_order_the_refund_and_the_move_ar
     shares, stays_on = MOVES[move]
     new = [{"invoice": i, "amount_minor": a} for i, a in shares]
     move_it = [(receive_payment, {**moved["payload"], "company_id": co.cid, "shares": new})] * 2
-    if back:
-        move_it.append((receive_payment, {**first["payload"], "company_id": co.cid}))
+    if back:  # a later allocation of Stripe's, so a newer version than the move's
+        move_it.append((receive_payment, {**first["payload"], "company_id": co.cid,
+                                          "allocation_seq": moved["payload"]["allocation_seq"] + 1}))
         shares, stays_on = [("in_a", 60000)], "in_a"
-    book = (receive_refund, {**refund["payload"], "company_id": co.cid, "shares": first["payload"]["shares"],
-                             "stripe_invoice": "in_a"})
     assert await receive_payment({**first["payload"], "company_id": co.cid}) is True
-    for receive, payload in [book, *move_it] if order == "refund-first" else [*move_it, book]:
+
+    def book(payment: dict) -> tuple:
+        """The refund as the relay sends it while *payment* carries the newest allocation."""
+        return (receive_refund, {**refund["payload"], "company_id": co.cid, "stripe_invoice": "in_a",
+                                 "shares": payment["shares"], "allocation_seq": payment["allocation_seq"]})
+    # Sent first, the refund is sent again with each newer allocation (deliver_share rewrites it).
+    last = book(move_it[-1][1])
+    for receive, payload in [book(first["payload"]), *move_it, last] if order == "refund-first" else [*move_it, last]:
         assert await receive(payload) is True
     held = {k: a / 100 for k, a in shares}
     refunded = {"in_a": 200.0 if stays_on else 0.0, "in_b": 0.0}

@@ -241,7 +241,8 @@ async def test_a_payment_imported_on_its_own_is_refunded_disputed_and_released_w
         await _deliver(co, stage)
         await _reconciled(co, stage)
     on_its_own = {"entity_id": None}                # the relay names no invoice for this payment
-    assert await receive_refund({**_refund(co, "re_a", "in_a"), **on_its_own}) is True
+    read_from = {"allocation_seq": _delivery(co, "then on both")["allocation_seq"]}
+    assert await receive_refund({**_refund(co, "re_a", "in_a"), **on_its_own, **read_from}) is True
     assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
     assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 0
     assert await receive_dispute({**_dispute(co, "funds_withdrawn"), **on_its_own}) is True
@@ -355,13 +356,13 @@ async def test_a_payment_stripe_applies_again_is_asked_about_past_its_deleted_en
     from celerp_docs.doc_service import stripe_invoice_adoption
     co = stripe_company
     await _two_open_invoices(co)
-    first = SCENARIOS[scenario][0]
+    first, again = SCENARIOS[scenario][0], SCENARIOS[scenario][-1]
     await _deliver(co, first)
     await _deliver(co, off)
     assert await _held(co) == {"in_a": 0.0, "in_b": 0.0}
     asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000))
     assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked
-    await _deliver(co, first)
+    await _deliver(co, again)
     assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
 
 

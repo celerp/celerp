@@ -23,7 +23,8 @@
               "invoice": "in_a",
               "amount_minor": 60000
             }
-          ]
+          ],
+          "allocation_seq": 0
         }
       }
     ],
@@ -117,7 +118,8 @@
               "invoice": "in_a",
               "amount_minor": 60000
             }
-          ]
+          ],
+          "allocation_seq": 0
         }
       }
     ],
