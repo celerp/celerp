@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "期間 {period} は {end} に終了します。その日より後に申告書を提出してください。",
   "tax_return.err_overlap": "期間 {period} の {type} 申告書はすでに提出されており、これらの日付を対象としています。その数値を変えるには、その申告を開いて修正申告してください。",
   "tax_return.err_unclassified": "未分類の明細を先に分類または除外してください：{refs}",
+  "tax_return.err_unposted": "{refs} の税額は帳簿に計上されていないため、この申告に含めることができません。各書類を取り消して入力し直し、税額を計上してから申告してください。",
   "tax_return.err_stale": "申告書の作成後に金額が変わりました。内容を確認し、もう一度作成してください。",
   "tax_return.err_reason": "理由を1～{limit}文字で入力してください。",
   "tax_return.err_nothing_filed": "この期間の申告はまだ提出されていないため、修正申告の対象がありません。提出するには「提出済みとして記録」を使ってください。",

@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "O período {period} termina em {end}. Apresente a declaração após essa data.",
   "tax_return.err_overlap": "A declaração {type} do período {period} já foi apresentada e abrange essas datas. Para alterar esses valores, abra essa declaração e retifique-a.",
   "tax_return.err_unclassified": "Classifique ou exclua primeiro as linhas não classificadas: {refs}",
+  "tax_return.err_unposted": "O imposto de {refs} nunca chegou à contabilidade, por isso esta declaração não pode incluí-lo. Anule cada documento e lance-o novamente para que o imposto seja contabilizado e, depois, entregue a declaração.",
   "tax_return.err_stale": "Os valores mudaram após a preparação desta declaração. Revise-os e prepare-a novamente.",
   "tax_return.err_reason": "Informe um motivo de 1 a {limit} caracteres.",
   "tax_return.err_nothing_filed": "Nada foi apresentado para este período, portanto não há o que retificar. Use Marcar como apresentada para apresentá-la.",

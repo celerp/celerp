@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "Periode {period} berakhir pada {end}. Laporkan setelah tanggal tersebut.",
   "tax_return.err_overlap": "Laporan pajak {type} untuk {period} sudah dilaporkan dan mencakup tanggal-tanggal tersebut. Untuk mengubah angka tersebut, buka SPT itu lalu buat pembetulan.",
   "tax_return.err_unclassified": "Klasifikasikan atau kecualikan terlebih dahulu baris yang belum diklasifikasikan: {refs}",
+  "tax_return.err_unposted": "Pajak atas {refs} tidak pernah masuk ke pembukuan, sehingga SPT ini tidak dapat memuatnya. Batalkan setiap dokumen dan masukkan kembali agar pajaknya terposting, lalu laporkan SPT.",
   "tax_return.err_stale": "Angka-angka berubah setelah laporan ini disiapkan. Tinjau kembali dan siapkan ulang.",
   "tax_return.err_reason": "Masukkan alasan dengan panjang 1 sampai {limit} karakter.",
   "tax_return.err_nothing_filed": "Belum ada laporan yang disampaikan untuk periode ini, jadi tidak ada yang dapat diperbaiki melalui pembetulan. Gunakan Tandai sudah dilaporkan untuk melaporkannya.",

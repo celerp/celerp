@@ -1069,13 +1069,18 @@ def tax_roles(doc: dict) -> list[TaxRole]:
     roles = [TaxRole("charged", target, amount, lambda t, target=target: charged(t) and _posts_to(t, target),
                      (target.role if isinstance(target, Pending) else target or side,))
              for target, amount in tax_parts(doc, pending, round_money(to_decimal(doc.get("tax") or 0), currency))]
-    if purchase and (assessed := _tax_by_line(doc, self_assessed)[1]):
-        roles.append(TaxRole("self_assessed", None, assessed, self_assessed,
-                             (R.TAX_INPUT, R.TAX_OUTPUT)))
+    if (books := self_assessed_books(purchase)) and (assessed := _tax_by_line(doc, self_assessed)[1]):
+        roles.append(TaxRole("self_assessed", None, assessed, self_assessed, books))
     if withheld := round_money(to_decimal(doc.get("withheld") or 0), currency):
         roles.append(TaxRole("withheld", None, withheld, withheld_on_document,
                              (R.TAX_WITHHELD_PAYABLE if purchase else R.TAX_WITHHELD_CREDIT,)))
     return roles
+
+
+def self_assessed_books(purchase: bool) -> tuple[AccountRole, ...]:
+    """The roles a self-assessed tax books on a document of a side: both ways (input and output)
+    on a supplier document, none on a sale. The one place this is decided (tax_roles, the return)."""
+    return (R.TAX_INPUT, R.TAX_OUTPUT) if purchase else ()
 
 
 def books_entry(doc: dict) -> bool:
@@ -4345,22 +4350,35 @@ class OpeningHeld:
     goods_by_account: dict[str, _Dec]
 
 
-async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
-    """Every document imported with the treatment "opening_balances", from its import
-    snapshot. Later payments and voids do not change it: at cutover the opening held it."""
+async def _opening_held(session, company_id) -> list:
+    """The creation rows of the documents imported issued with the treatment "opening_balances"
+    (the import keeps a treatment only for an issued document), whether or not their entry books anything."""
     from celerp.models.ledger import LedgerEntry
 
-    base = await company_currency(session, company_id)
     created = (await session.execute(_select(LedgerEntry).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.created",
         LedgerEntry.metadata_[IMPORT_TREATMENT].as_string() == "opening_balances",
     ).order_by(LedgerEntry.id))).scalars().all()
+    return [row for row in created if (row.metadata_ or {}).get(IMPORTED_SNAPSHOT)]
+
+
+async def opening_held_ids(session, company_id) -> set[str]:
+    """The ids of the documents the opening balances hold (_opening_held): issued before these
+    books, so their tax is never booked or reported here."""
+    return {row.entity_id for row in await _opening_held(session, company_id)}
+
+
+async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
+    """Every document imported with the treatment "opening_balances", from its import
+    snapshot (_opening_held) whose entry books something. Later payments and voids do not change it:
+    at cutover the opening held it."""
+    base = await company_currency(session, company_id)
     out: list[OpeningHeld] = []
-    for row in created:
+    for row in await _opening_held(session, company_id):
         snapshot = row.data or {}
         # One held as a draft for the tax authority (issued_in) was issued before its import.
         kind = imported_issue_kind(snapshot) or (snapshot.get("issued_in") and str(snapshot.get("doc_type")))
-        if not (row.metadata_ or {}).get(IMPORTED_SNAPSHOT) or not kind:
+        if not kind:
             continue
         currency = str(snapshot.get("currency") or base).upper()
         rate = require_doc_rate(snapshot, base)

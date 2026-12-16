@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "Kỳ {period} kết thúc vào {end}. Hãy nộp sau ngày đó.",
   "tax_return.err_overlap": "Tờ khai {type} cho kỳ {period} đã được nộp và bao gồm những ngày này. Để thay đổi các số liệu đó, hãy mở tờ khai đó và khai bổ sung.",
   "tax_return.err_unclassified": "Hãy phân loại hoặc loại trừ các dòng chưa phân loại trước: {refs}",
+  "tax_return.err_unposted": "Thuế trên {refs} chưa từng được ghi sổ, nên tờ khai này không thể bao gồm khoản thuế đó. Hãy hủy từng chứng từ và nhập lại để thuế được ghi sổ, sau đó nộp tờ khai.",
   "tax_return.err_stale": "Các số liệu đã thay đổi sau khi lập tờ khai. Hãy kiểm tra và lập lại.",
   "tax_return.err_reason": "Nhập lý do dài từ 1 đến {limit} ký tự.",
   "tax_return.err_nothing_filed": "Chưa nộp tờ khai nào cho kỳ này nên không có gì để khai bổ sung. Dùng Đánh dấu đã nộp để nộp tờ khai.",

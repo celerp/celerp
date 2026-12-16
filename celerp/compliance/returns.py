@@ -40,6 +40,7 @@ from celerp.events.engine import emit_event, keyed_event, request_fingerprint, w
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
+from celerp.services.auto_je import opening_held_ids, self_assessed_books
 from celerp.services.business_time import business_today
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
@@ -296,12 +297,14 @@ async def _compute(session, company_id, ret: Return) -> dict:
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
     placed, unclassified, excluded = out
-    certificates, in_flight = [], []
+    certificates, in_flight, unposted = [], [], []
     settled = {_OUT: Decimal(0), _IN: Decimal(0)}
     ledger, records = await _movement(session, company_id, ret)
     docs = await _docs(session, company_id)
+    held = await opening_held_ids(session, company_id)
     for doc_id, doc in docs.items():
-        record, issued = records.pop(doc_id, None), _issued(doc)
+        # A document the opening balances hold was issued before these books: none of its tax is here.
+        record, issued = records.pop(doc_id, None), _issued(doc) and doc_id not in held
         if _in_flight(doc, ret):
             in_flight.append(str(doc["legal_facts"].get("number") or doc.get("ref_id") or doc_id))
         if not issued and record is None:
@@ -317,9 +320,14 @@ async def _compute(session, company_id, ret: Return) -> dict:
         rows = _rows(doc_id, doc, ret, marks, accrual, share if issued else {})
         moved = record["moved"] if record else {}
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
-        for group, mine in zip(out, rows):
-            group.extend(mine)
-        if any(left.values()):
+        if record is None and any(left.values()):
+            # Tax on a role in the period with no entry behind it: its rows would not reconcile, so
+            # none is placed and the filing names the document (_unfileable).
+            unposted.append(str(doc.get("ref_id") or doc_id))
+        else:
+            for group, mine in zip(out, rows):
+                group.extend(mine)
+        if record is not None and any(left.values()):
             # Leftover movement on the side's tax role belongs to the lines whose tax goes there
             # untagged: never a cash-basis code's, whose every line on the account it is due on
             # names it and is placed by its share (share_due_in).
@@ -362,7 +370,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for key in _INTERNAL:
             row.pop(key, None)
     return {"boxes": boxes, "unclassified": unclassified, "excluded": excluded, "unboxed": unboxed,
-            "certificates_missing": certificates, "in_flight": in_flight, "reconciliation": reconciliation,
+            "certificates_missing": certificates, "in_flight": in_flight, "unposted": unposted,
+            "reconciliation": reconciliation,
             "digest": digest, "overlap": await _overlap(session, company_id, ret)}
 
 
@@ -486,11 +495,12 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
 
 
 def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
-    """The tax roles a tax's entries move, as auto_je books it: a self-assessed tax both (output
-    and input), a charged tax its side's (a code naming its own account only when that account
+    """The tax roles a tax's entries move, as auto_je books it: a self-assessed tax those
+    self_assessed_books gives its side (both on a purchase, none on a sale), a charged tax its side's (a code naming its own account only when that account
     serves the role, _tax_line), a withholding tax neither."""
     if self_assessed(tax):
-        return (_OUT, _IN)
+        books = {role.value for role in self_assessed_books(side == "purchase")}
+        return tuple(role for role in (_OUT, _IN) if role in books)
     if not charged(tax):
         return ()
     role = _OUT if side == "sales" else _IN
@@ -688,7 +698,8 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 def _unfileable(ret: Return, figures: dict) -> dict | None:
     """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
     evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the tax authority and not in the books (the figures leave it
-    out and the filing would lock its day), a line left unclassified, boxes that do not add up to
+    out and the filing would lock its day), a line left unclassified, an issued document whose tax
+    never reached the books (``unposted``: its rows are not placed), boxes that do not add up to
     the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
     whose tax reaches no box and its way out."""
     if figures["in_flight"]:
@@ -696,6 +707,8 @@ def _unfileable(ret: Return, figures: dict) -> dict | None:
     if figures["unclassified"]:
         return catalog_refusal("tax_return.err_unclassified", refs=", ".join(dict.fromkeys(
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
+    if figures["unposted"]:
+        return catalog_refusal("tax_return.err_unposted", refs=", ".join(figures["unposted"]))
     gap = _unreconciled(figures)
     steps: dict[str, list[str]] = {}
     for row in figures["unboxed"]:
@@ -764,7 +777,7 @@ async def _view(session, company_id, ret: Return, figures: dict | None, today) -
         refused = _module_off(ret.type, stored)
         shown = {"digest": stored.get("digest"), "boxes": (_submission(stored) or stored).get("boxes") or [],
                  "unclassified": [], "excluded": [], "unboxed": [], "certificates_missing": [], "in_flight": [],
-                 "reconciliation": None, "unreconciled": None, "overlap": None}
+                 "unposted": [], "reconciliation": None, "unreconciled": None, "overlap": None}
     else:
         refused = await _filing_refused(session, company_id, ret, figures, today, "amend" if ret.submitted else "file")
         shown = {**figures, "unreconciled": _unreconciled(figures), "boxes": _figures(figures)}

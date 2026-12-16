@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "La période {period} se termine le {end}. Déposez la déclaration après cette date.",
   "tax_return.err_overlap": "La déclaration {type} pour {period} est déjà déposée et couvre ces dates. Pour modifier ces montants, ouvrez cette déclaration et rectifiez-la.",
   "tax_return.err_unclassified": "Classez ou excluez d'abord les lignes non classées : {refs}",
+  "tax_return.err_unposted": "La taxe sur {refs} n'a jamais été comptabilisée, cette déclaration ne peut donc pas l'inclure. Annulez chaque document et saisissez-le à nouveau pour que sa taxe soit comptabilisée, puis déposez la déclaration.",
   "tax_return.err_stale": "Les montants ont changé depuis la préparation de cette déclaration. Vérifiez-les et préparez-la à nouveau.",
   "tax_return.err_reason": "Saisissez un motif de 1 à {limit} caractères.",
   "tax_return.err_nothing_filed": "Aucune déclaration n'a été déposée pour cette période ; il n'y a donc rien à rectifier. Utilisez Marquer comme déposée pour la déposer.",

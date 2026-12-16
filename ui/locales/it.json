@@ -9631,6 +9631,7 @@
   "tax_return.err_not_ended": "Il periodo {period} termina il {end}. Presenta la dichiarazione dopo tale data.",
   "tax_return.err_overlap": "La dichiarazione {type} per {period} è già stata presentata e comprende queste date. Per cambiare quegli importi, apri quella dichiarazione e rettificala.",
   "tax_return.err_unclassified": "Prima classifica o escludi le righe non classificate: {refs}",
+  "tax_return.err_unposted": "L'imposta su {refs} non è mai stata registrata in contabilità, quindi questa dichiarazione non può includerla. Annulla ogni documento e inseriscilo di nuovo perché la sua imposta venga registrata, poi presenta la dichiarazione.",
   "tax_return.err_stale": "Gli importi sono cambiati dopo la preparazione della dichiarazione. Verificali e prepara nuovamente la dichiarazione.",
   "tax_return.err_reason": "Inserisci una motivazione da 1 a {limit} caratteri.",
   "tax_return.err_nothing_filed": "Non è stata presentata alcuna dichiarazione per questo periodo, quindi non c'è nulla da rettificare. Usa Segna come presentata per presentarla.",

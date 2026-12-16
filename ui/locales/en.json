@@ -9667,6 +9667,7 @@
   "tax_return.err_not_ended": "The period {period} ends on {end}. File it after that day.",
   "tax_return.err_overlap": "The {type} return for {period} is already filed and covers these dates. To change those figures, open that return and amend it.",
   "tax_return.err_unclassified": "Classify or exclude the unclassified lines first: {refs}",
+  "tax_return.err_unposted": "Tax on {refs} never reached the books, so this return can't include it. Void each document and enter it again so its tax posts, then file the return.",
   "tax_return.err_stale": "The figures changed after this return was prepared. Review them and prepare again.",
   "tax_return.err_reason": "Give a reason of 1 to {limit} characters.",
   "tax_return.err_nothing_filed": "Nothing is filed for this period, so there is nothing to amend. Use Mark filed to file it.",

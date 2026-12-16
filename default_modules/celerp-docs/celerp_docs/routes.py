@@ -9279,7 +9279,9 @@ def import_treatment(entity_id: str, data: dict, *, post_ledger: bool) -> str | 
     it says otherwise, and a purchase order with nothing received posts nothing either
     way. A staged migration (no ``post_ledger``) posts what its reconciliation contract
     says, so it needs no choice. An issued vendor credit memo is refused unless the opening
-    balances hold it: no entry books one from its snapshot. None when the document posts nothing."""
+    balances hold it: no entry books one from its snapshot. Kept for every issued document, also one
+    whose entry books nothing, since the tax return reads from it whether these books issued it
+    (auto_je.opening_held_ids). None for a document not issued, or in a staged migration."""
     from celerp.services import auto_je
 
     given = data.get("import_treatment")
@@ -9294,9 +9296,9 @@ def import_treatment(entity_id: str, data: dict, *, post_ledger: bool) -> str | 
         # No entry books an issued vendor credit memo from its import snapshot, so recording one now would
         # store it as issued with nothing in the books.
         raise HTTPException(status_code=422, detail=catalog_refusal("doc_import.debit_note_issued", number=number))
-    kind = auto_je.imported_issue_kind(data)
-    if not post_ledger or kind is None:
+    if not post_ledger or str(data.get("status") or "draft") in UNISSUED_STATUSES:
         return None
+    kind = auto_je.imported_issue_kind(data)
     received = any(_received_quantity(x) > 0 for x in data.get("received_items") or [])
     if given is None and (kind == "bill" or (kind == "purchase_order" and received)):
         raise HTTPException(status_code=422, detail=refusal(
