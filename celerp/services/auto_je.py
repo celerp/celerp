@@ -758,8 +758,8 @@ def _sale_totals(doc: dict, base_currency: str) -> tuple[float, float, float]:
 
 def _ledger_withheld(doc: dict, base_currency: str) -> _Dec:
     """The tax withheld on a document (its ``withheld``, tax the payer keeps back for the
-    authority), in the books' currency: 0 when none was."""
-    withheld = round_money(to_decimal(doc.get("withheld") or 0), doc.get("currency", "USD"))
+    authority; its withheld role, tax_roles), in the books' currency: 0 when none was."""
+    withheld = role_amount(doc, "withheld")
     if not withheld:
         return _Dec(0)
     return to_decimal(to_base(to_stored_float(withheld), require_doc_rate(doc, base_currency), base_currency))
@@ -1042,11 +1042,53 @@ def tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending 
     return [*([(None, rest)] if rest else []), *own.items()]
 
 
-def part_codes(doc: dict, target) -> list[str]:
-    """The codes whose charged tax on a document posts to ``target`` (a part of tax_parts), by
-    the name the document shows them, each once."""
+@dataclass(frozen=True)
+class TaxRole:
+    """One tax role a document's entry books (tax_roles): its ``kind`` (charged, self_assessed,
+    withheld), where a charged part posts (``target``, as tax_parts; None for the others), its
+    ``amount`` in the document's currency, the snapshots behind it (``picks``) and the roles or
+    accounts it moves (``books``)."""
+    kind: str
+    target: Pending | str | None
+    amount: _Dec
+    picks: Callable[[dict], bool]
+    books: tuple[AccountRole | str, ...]
+
+
+def tax_roles(doc: dict) -> list[TaxRole]:
+    """Every tax role a document's entry books, each at its net over every line, the shipping and
+    the document taxes, and only those that are not zero: each charged part (tax_parts: the side's
+    tax role, a cash-basis code's pending role, an account a code names), on a supplier document
+    the self-assessed tax (booked both ways, input and output), and the tax withheld on it
+    (``withheld``). Posting books these and nothing else, and a document is admitted only when
+    none is below zero (doc_money.negative_tax_role), so the two cannot disagree on which exist."""
+    from celerp.services.cash_basis import side_roles
+
+    currency = doc.get("currency")  # its places: a document with none is in two (currency_dp)
+    pending, side = side_roles(doc)
+    purchase = side == R.TAX_INPUT
+    roles = [TaxRole("charged", target, amount, lambda t, target=target: charged(t) and _posts_to(t, target),
+                     (target.role if isinstance(target, Pending) else target or side,))
+             for target, amount in tax_parts(doc, pending, round_money(to_decimal(doc.get("tax") or 0), currency))]
+    if purchase and (assessed := _tax_by_line(doc, self_assessed)[1]):
+        roles.append(TaxRole("self_assessed", None, assessed, self_assessed,
+                             (R.TAX_INPUT, R.TAX_OUTPUT)))
+    if withheld := round_money(to_decimal(doc.get("withheld") or 0), currency):
+        roles.append(TaxRole("withheld", None, withheld, withheld_on_document,
+                             (R.TAX_WITHHELD_PAYABLE if purchase else R.TAX_WITHHELD_CREDIT,)))
+    return roles
+
+
+def role_amount(doc: dict, kind: str) -> _Dec:
+    """What a document's entry books on the tax roles of ``kind`` (tax_roles), in its currency."""
+    return money_total(role.amount for role in tax_roles(doc) if role.kind == kind)
+
+
+def role_codes(doc: dict, role: TaxRole) -> list[str]:
+    """The codes behind a tax role of a document (tax_roles), by the name the document shows
+    them, each once."""
     return sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)
-                   if charged(tax) and _posts_to(tax, target) and (tax.get("code") or tax.get("label"))})
+                   if role.picks(tax) and (tax.get("code") or tax.get("label"))})
 
 
 def tax_in_base(doc: dict, pending: AccountRole, base_currency: str) -> list[tuple[Pending | str | None, _Dec]]:
@@ -3921,17 +3963,17 @@ async def void_po_receipts(session, *, company_id, user_id, doc_id: str, undo_ke
 
 def _tax_by_line(doc: dict, keep) -> tuple[dict[int, _Dec], _Dec]:
     """The tax a document computed on the snapshots ``keep`` picks (self_assessed,
-    withheld_on_document), in the document's currency: by line number the tax on each line,
-    and the whole of it with the shipping and document taxes."""
+    withheld_on_document), in the document's currency: by line number the tax on each line above
+    zero (the weights a fund split takes), and the net of it over every line, the shipping and the
+    document taxes, a line that takes money off included."""
     currency = doc.get("currency", "USD")
 
     def due(taxes) -> _Dec:
         return money_total((t.get("amount") or 0 for t in tax_entries(taxes) if keep(t)), currency)
 
-    by_line = {n: d for n, li in enumerate(doc.get("line_items") or [], 1)
-               if isinstance(li, dict) and (d := due(li.get("taxes"))) > 0}
-    whole = money_total(by_line.values()) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
-    return by_line, whole
+    lines = [due(li.get("taxes")) if isinstance(li, dict) else _Dec(0) for li in doc.get("line_items") or []]
+    whole = money_total(lines) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
+    return {n: d for n, d in enumerate(lines, 1) if d > 0}, whole
 
 
 async def _bill_entries(session, company_id, doc_id: str, doc: dict,
@@ -3982,7 +4024,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         return min(held, key=lambda c: (-held[c], c)), target
 
     lines = [(drawn_home(target), a) for target, a in lines]
-    _, assessed = _tax_by_line(doc, self_assessed)
+    assessed = role_amount(doc, "self_assessed")
     kept = _ledger_withheld(doc, base_currency)
     pending = {t.role for t, _ in lines if isinstance(t, Pending)}
     acc = await resolve_many(session, company_id, [*(t for t, _ in lines if isinstance(t, AccountRole)),
@@ -4012,9 +4054,9 @@ def _bill_bases(doc: dict, built) -> list:
     tax the lines that computed them, and the payable each fund's balance."""
     entries, sources, debits = built
     goods = {index + 1: d for index, d in zip(sources, debits) if index is not None}
-    assessed_lines, assessed = _tax_by_line(doc, self_assessed)
-    withheld_lines, _ = _tax_by_line(doc, withheld_on_document)
-    pair = 2 if assessed else 0
+    behind = {role.kind: _tax_by_line(doc, role.picks)[0] or HEADER for role in tax_roles(doc)}
+    assessed_lines, withheld_lines = behind.get("self_assessed", HEADER), behind.get("withheld", HEADER)
+    pair = 2 if "self_assessed" in behind else 0
     kept = 1 if any(R.TAX_WITHHELD_PAYABLE.value in (e.get("account_roles") or []) for e in entries) else 0
     charged_lines = len(debits) - pair - kept
     # The part each charged line books (_bill_debit_parts; a bill with no lines books one expense).
@@ -4024,7 +4066,7 @@ def _bill_bases(doc: dict, built) -> list:
               if part == R.TAX_INPUT or not isinstance(part, AccountRole)
               else goods or HEADER
               for part, d in zip(parts, debits[:charged_lines], strict=True)),
-            *[assessed_lines or HEADER] * pair, *[withheld_lines or HEADER] * kept, CONTROL]
+            *[assessed_lines] * pair, *[withheld_lines] * kept, CONTROL]
 
 
 async def create_for_bill_conversion(

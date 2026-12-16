@@ -416,22 +416,15 @@ def refuse_negative_taxes(state: dict) -> None:
 
 
 def negative_tax_role(state: dict) -> str | None:
-    """The taxes of a posting role of the document *state* that add up below zero, by name (else
-    the figure), or None: each part its ``tax`` posts to as the entry splits it (auto_je.tax_parts:
-    the side's tax role, a cash-basis code's pending role, an account a code names), then the tax
-    withheld on it (``withheld``). A part below zero is one no entry can post on its side."""
-    from celerp.services.auto_je import part_codes, tax_parts
-    from celerp.services.cash_basis import side_roles
+    """The first tax role the entry of the document *state* books (auto_je.tax_roles: each charged
+    part, the self-assessed tax of a supplier document, the tax withheld on it) whose net over every
+    line is below zero, by the names of its codes (else the figure), or None. No entry can post a
+    role below zero on its side."""
+    from celerp.services.auto_je import role_codes, tax_roles
 
-    currency = state.get("currency")
-    for target, amount in tax_parts(state, side_roles(state)[0], round_money(to_decimal(state.get("tax") or 0), currency)):
-        if amount < 0:
-            return ", ".join(part_codes(state, target)) or money_display(amount, currency)
-    withheld = round_money(to_decimal(state.get("withheld") or 0), currency)
-    if withheld < 0:
-        return ", ".join(sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(state)
-                                 for tax in tax_entries(taxes) if withheld_on_document(tax)
-                                 and (tax.get("code") or tax.get("label"))})) or money_display(withheld, currency)
+    for role in tax_roles(state):
+        if role.amount < 0:
+            return ", ".join(role_codes(state, role)) or money_display(role.amount, state.get("currency"))
     return None
 
 
