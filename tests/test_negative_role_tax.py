@@ -729,3 +729,143 @@ async def test_a_return_reports_the_net_of_a_self_assessed_role(client, session,
     assert net == 18.0, bill["line_items"]
     rec = (await _prepare(client, auth, "2550Q", period("zzPH")))["reconciliation"]
     assert [rec[role][k] for role in ("tax_output", "tax_input") for k in ("boxes", "ledger")] == [net] * 4, rec
+
+
+# Conservation grid. Every document the grid writes and finalizes (or imports as issued) moves, on
+# each tax role, what the role primitive yields for the document as stored (auto_je.tax_roles, sign
+# by side: a charged tax on the side's role, a self-assessed one both ways, a withheld one on the
+# withheld role of the side; a note the other way round), and the figures the code's rate gives
+# on the cell's own lines (MOVES); a document refused when written leaves nothing. The total is an
+# axis of its own: a self-assessed or withheld role never enters the total, so it books at any.
+GRID_RATE = 10.0
+GRID_KINDS = {"charged": "standard", "reverse_charge": "reverse_charge", "import": "self_assessed_import",
+              "withheld": "withholding:document"}
+# The taxed lines of each role net: 10.00, 0.00 and -5.00 at 10%.
+GRID_NETS = {"above": [100.0], "zero": [50.0, -50.0], "below": [50.0, -100.0]}
+# The document total each cell aims at, with one untaxed line. A subtotal below zero has its
+# discount clamped when the money is worked out, so no written total is below zero; an import
+# stores the file's own figures.
+GRID_TOTALS = {"above": 100.0, "zero": 0.0, "below": -50.0}
+GRID_DOORS = ["create", "record_now", "opening_balances"]
+ISSUED_AS = {"invoice": "final", "credit_note": "final", "bill": "awaiting_payment", "debit_note": "final"}
+
+
+def _grid_lines(kind: str, net: str, total: str) -> list[tuple[float, bool]]:
+    taxed = GRID_NETS[net]
+    charged = GRID_RATE / 100 * sum(taxed) if kind == "charged" else 0.0
+    rest = round(GRID_TOTALS[total] - sum(taxed) - charged, 2)
+    return [(p, True) for p in taxed] + ([(rest, False)] if rest else [])
+
+
+def _conserved(doc: dict, note: int, rate: float) -> dict:
+    """What the entry of ``doc`` (as stored) moves on each tax role, debit less credit in the books'
+    currency, read off the role primitive."""
+    from celerp.services.auto_je import tax_roles
+
+    purchase = doc["doc_type"] in ("bill", "debit_note")
+    signs = {"charged": (1 if purchase else -1,), "self_assessed": (1, -1), "withheld": (-1 if purchase else 1,)}
+    out: dict = {}
+    for role in tax_roles(doc):
+        for book, s in zip(role.books, signs[role.kind], strict=True):
+            key = str(getattr(book, "value", book))
+            out[key] = round(out.get(key, 0) + note * s * float(role.amount) * rate, 2)
+    return {k: v for k, v in out.items() if v}
+
+
+def _close(moved: dict, want: dict) -> bool:
+    return moved.keys() == want.keys() and all(abs(moved[k] - want[k]) <= 0.01 for k in want)
+
+
+def _import_data(doc_type: str, rows: list[tuple[float, bool]], snap: dict, currency: str, rate: float) -> dict:
+    """The file's snapshot of an issued document: each taxed line with its code's snapshot and
+    amount, and the totals those lines give."""
+    lines = [{"description": "Service", "quantity": 1, "unit_price": p, "line_total": p,
+              "taxes": [{**snap, "amount": round(p * GRID_RATE / 100, 2)}] if t else []} for p, t in rows]
+    taxed = [round(p * GRID_RATE / 100, 2) for p, t in rows if t]
+    subtotal = round(sum(p for p, _ in rows), 2)
+    tax = round(sum(taxed), 2) if snap["category"] not in ("withholding", "reverse_charge", "self_assessed_import") else 0.0
+    withheld = round(sum(taxed), 2) if snap["category"] == "withholding" else 0.0
+    total = round(subtotal + tax, 2)
+    data = {"doc_type": doc_type, "status": ISSUED_AS[doc_type], "currency": currency, "issue_date": ISSUE,
+            "line_items": lines, "subtotal": subtotal, "tax": tax, "total": total, "amount_paid": 0.0,
+            "amount_outstanding": round(total - withheld, 2)}
+    if withheld:
+        data["withheld"] = withheld
+    if rate != 1:
+        data["conversion_rate"] = rate
+    if doc_type in ("bill", "debit_note"):
+        data["contact_id"] = SUPPLIER
+    return data
+
+
+@pytest.mark.parametrize("door", GRID_DOORS)
+@pytest.mark.parametrize("currency", ["USD", "EUR"])
+@pytest.mark.parametrize("doc_type", list(SIDE_OF))
+async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_type, currency, door):
+    """doc type x role kind x role net x document total x currency x door: the ledger moves on each
+    tax role what auto_je.tax_roles yields for the stored document and what the code's rate gives
+    on the cell's lines, or the write is refused naming the tax and nothing is kept. A document
+    the opening balances hold moves nothing."""
+    side, note = SIDE_OF[doc_type]
+    auth = await company(session, "USD")
+    listed = ok(await client.get(TAX_LIST_PATHS[side], headers=auth["headers"])) if side == "purchase" else []
+    rows = [code(kind, GRID_RATE, side, variant.split(":")[0], **({"withholding_point": "document"} if ":" in variant else {}))
+            for kind, variant in GRID_KINDS.items()]
+    saved = await codes(client, auth, [*listed, *rows], side)
+    rate = RATE if currency != "USD" else 1
+    red: list = []
+    for kind, variant in GRID_KINDS.items():
+        x = saved[kind]
+        books = MOVES[variant][side]
+        snap = {"code_id": x["id"], "code": kind, "rate": GRID_RATE, "category": variant.split(":")[0],
+                **({"withholding_point": "document"} if ":" in variant else {})}
+        for net in GRID_NETS:
+            for total in GRID_TOTALS:
+                cell = (kind, net, total)
+                spec = _grid_lines(kind, net, total)
+                stored = len(await _docs(session, auth))
+                before = await roles(session, auth)
+                doc_id = None
+                if door == "create":
+                    body = {**_body("bill" if side == "purchase" else "invoice",
+                                    [line(p, *([x["id"]] if t else [])) for p, t in spec], currency), "doc_type": doc_type}
+                    r = await client.post("/docs", headers=auth["headers"], json=body)
+                else:
+                    data = {**_import_data(doc_type, spec, snap, currency, rate), "import_treatment": door}
+                    doc_id = f"doc:GRID-{uuid.uuid4().hex[:8]}"
+                    r = await client.post("/docs/import", headers=auth["headers"], json={
+                        "entity_id": doc_id, "event_type": "doc.created", "source": "csv",
+                        "idempotency_key": uuid.uuid4().hex, "data": data})
+                red.extend(f"{cell}: {why}" for why in await _cell(client, session, auth, r, doc_id, door, net, total,
+                                                                  books, kind, stored, before, note, rate))
+    assert not red, "\n".join(red)
+
+
+async def _cell(client, session, auth, r, doc_id, door, net, total, books, kind, stored, before, note, rate) -> list:
+    """What one grid cell breaks of the contract (empty: none)."""
+    if net == "below" and books:
+        if r.status_code != 422 or r.json()["detail"].get("message_key") != REFUSED:
+            return [f"accepted or refused otherwise: {r.status_code} {r.text[:200]}"]
+        kept = len(await _docs(session, auth)) != stored or await roles(session, auth) != before
+        return ["refused but kept something"] * kept + ["refusal names no tax"] * (kind not in r.json()["detail"]["message"])
+    if r.status_code != 200:
+        return [f"write refused: {r.text[:200]}"]
+    if door == "create":
+        doc_id = r.json()["id"]
+        done = await post(client, auth, f"/docs/{doc_id}/finalize")
+        if done.status_code != 200:
+            return [f"accepted when written, finalize answers {done.status_code} {done.text[:200]}"]
+    doc = await get(client, auth, doc_id)
+    out = []
+    if door == "create" and total == "below" and float(doc.get("total") or 0) < 0:
+        out.append(f"a written total below zero: {doc.get('total')}")
+    moved = _tax_moves(before, await roles(session, auth))
+    held = door == "opening_balances"
+    want = {} if held else _conserved(doc, note, rate)
+    if not _close(moved, want):
+        out.append(f"ledger {moved} != tax_roles {want}")
+    expected = GRID_RATE / 100 * sum(GRID_NETS[net])
+    figures = {} if held or not expected else {role: round(note * s * expected * rate, 2) for role, s in books}
+    if not _close(moved, figures):
+        out.append(f"ledger {moved} != the rate on the lines {figures}")
+    return out
