@@ -90,13 +90,12 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     ends there. Any other answer, or none, raises the HTTPException naming its cause (409 while
     payments wait for a System Recovery restore). A relay that cannot ask Stripe for this
     installation (signed out of Celerp Connect, no Stripe account connected or access to it
-    lost) refuses as Stripe does (StripeRefused). It asks only the account the company's
-    connection is bound to: none bound, or another account connected now, is refused before
-    Stripe is asked."""
-    from celerp.connectors.stripe import (
-        RELAY_REFUSED, _body, _detail, _object_missing, bound_account, set_cancel_at_period_end,
-    )
-    from celerp.services.payments import CHECKOUT_PAUSED_CODES
+    lost) refuses as Stripe does (_failure). A write's failure is StripeRefused (Stripe holds
+    nothing of it) only when the relay says it failed before asking Stripe; any other, or a lost
+    or unreadable answer, Stripe may hold the change. It asks only the account the
+    company's connection is bound to: none bound, or another account connected now, is refused
+    before Stripe is asked."""
+    from celerp.connectors.stripe import _detail, bound_account, set_cancel_at_period_end
 
     account = await bound_account(company_id)
     if account is None:
@@ -109,31 +108,53 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
                                                       detail=type(exc).__name__)) from exc
     if resp.status_code == 200:
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:  # an answer that cannot be read is one not had
+            raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
+                                                          detail=type(exc).__name__)) from exc
     detail = _detail(resp)
+    raise _failure(resp, detail, preview=preview)
+
+
+def _failure(resp, detail: dict, *, preview: bool) -> HTTPException:
+    """The failure the relay's answer *resp* (its *detail*, _detail) to a *preview* or a write
+    names. A write the relay failed before asking Stripe (mutation_outcome not_attempted) is
+    StripeRefused: Stripe holds nothing of it. So is a preview's refusal; any other failure of a
+    preview is the HTTPException a retry may pass. A write's failure once Stripe was asked, or
+    not said to be before, is the HTTPException with the same text, as Stripe may hold the
+    change, and a change Stripe did not hold after being asked is one a person settles
+    (err_stripe_change_unsettled). An ended subscription is SubscriptionEnded either way."""
+    from celerp.connectors.stripe import RELAY_REFUSED, _body, _object_missing
+    from celerp.services.payments import CHECKOUT_PAUSED_CODES
+
+    not_attempted = not preview and detail.get("mutation_outcome") == "not_attempted"
+    refused = StripeRefused if preview or not_attempted else HTTPException
+    code = detail.get("code")
     if resp.status_code == 401:
-        raise StripeRefused(status_code=409, detail=t("error.relay_signed_out"))
+        return refused(status_code=409, detail=t("error.relay_signed_out"))
     if resp.status_code == 404:
         # Stripe has no such subscription in the connected account (reconnected as another
         # account, or access to it lost): lasting until the account that holds it is connected.
-        raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_subscription_missing")
-                            if _object_missing(resp) else t("connectors.fail_not_connected", service="Stripe"))
+        return refused(status_code=409, detail=t("subscriptions.err_stripe_subscription_missing")
+                       if _object_missing(resp) else t("connectors.fail_not_connected", service="Stripe"))
     if resp.status_code == 402:
-        raise StripeRefused(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
-    if resp.status_code == 409 and detail.get("code") == "account_changed":
-        raise StripeRefused(status_code=409, detail=t("connectors.fail_store_changed", service="Stripe"))
-    if resp.status_code == 409 and detail.get("code") in CHECKOUT_PAUSED_CODES:
-        raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_paused"))
-    if resp.status_code == 409 and detail.get("code") == "subscription_ended":
-        raise SubscriptionEnded(detail.get("ended_at"), status_code=409,
-                                detail=t("subscriptions.err_stripe_subscription_ended"))
-    if resp.status_code == 409 and detail.get("code") == "period_ends_differ":
-        raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
-    if resp.status_code == 409 and detail.get("code") in RELAY_REFUSED:
-        raise StripeRefused(status_code=409, detail=t(RELAY_REFUSED[detail["code"]]))
-    if detail.get("code") == "change_not_applied":
-        raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
-    raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
+        return refused(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
+    if resp.status_code == 409 and code == "account_changed":
+        return refused(status_code=409, detail=t("connectors.fail_store_changed", service="Stripe"))
+    if resp.status_code == 409 and code in CHECKOUT_PAUSED_CODES:
+        return refused(status_code=409, detail=t("subscriptions.err_stripe_paused"))
+    if resp.status_code == 409 and code == "subscription_ended":
+        return SubscriptionEnded(detail.get("ended_at"), status_code=409,
+                                 detail=t("subscriptions.err_stripe_subscription_ended"))
+    if resp.status_code == 409 and code == "period_ends_differ":
+        return refused(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
+    if resp.status_code == 409 and code in RELAY_REFUSED:
+        return refused(status_code=409, detail=t(RELAY_REFUSED[code]))
+    if code == "change_not_applied":
+        return refused(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied") if not_attempted
+                       else t("subscriptions.err_stripe_change_unsettled"))
+    return (StripeRefused if not_attempted else HTTPException)(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
         detail.get("message") or str(_body(resp).get("detail") or f"Stripe answered {resp.status_code}"))))
 
 
@@ -368,8 +389,7 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
     agreement as committed, past the refusals made before Stripe is asked. A retry of a change
     still moving under its key is settled from Stripe first (_settle_move); one Stripe was left
     without is refused naming why Stripe does not hold it (409): Stripe applies a request key
-    once. One that asked Stripe for what it held already is made again, as its write under the
-    key changes nothing in Stripe. The key is bound to the change it first asked for
+    once. One that found Stripe holding its change already is made again, as it only read Stripe. The key is bound to the change it first asked for
     (_request): sent with another, it is refused (409 request.key_reused)."""
     company = await locked_company(session, company_id)
     if replay:
@@ -550,8 +570,9 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     the boundary day when Stripe's billing stopped by then (_ended_by; otherwise it goes back to
     Stripe, whose end the sync shows with its own day) and a hand-back stays with Celerp. It
     settles back to who billed before, its reason raised, only where Stripe is known not to hold
-    the change: the move asked Stripe for no change, the subscription ended, or the relay
-    answered the keyed write itself with a refusal (StripeRefused), so no try of it is in flight.
+    the change: the move asked Stripe for no change, the subscription ended, or the keyed write
+    was refused before Stripe was asked (StripeRefused, _stripe), so no try of it is in flight;
+    any failure once Stripe was asked leaves the outcome unknown.
     Anything else (Stripe answered the write with what the approved change cannot be made from,
     or a read shows Stripe as it was before while a try of the write may still land) keeps it
     moving with its reason recorded on the move (_record_refusal) and raised. So does what Stripe
@@ -711,9 +732,10 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     leaves billing by hand. Taking over reads Stripe's terms afresh (_stripe_terms: 409 naming
     the way out unless they are the agreement's). The confirm needs the preview's ``binding``
     (422 without one, 409 when the agreement, Stripe's period end or Stripe's terms moved since),
-    records the agreement as moving with the preview it approved, and asks Stripe once; its
-    answer, or Stripe read again when the answer is lost, settles it (_settle_move). A relay refusal
-    (Stripe not written) settles it as Stripe left it. The same ``request_key`` repeats the first
+    records the agreement as moving with the preview it approved, and asks Stripe once (a read
+    when Stripe already holds the change); its answer, or Stripe read again when the answer is
+    lost, settles it (_settle_move). A refusal before Stripe was asked settles it as Stripe left
+    it; any other failure leaves the outcome unknown and the agreement moving. The same ``request_key`` repeats the first
     answer, settling a change still moving under it first. The company lock is never held while
     the relay is asked: changes of who bills one agreement take turns (_owner_turn)."""
     key, generation = f"billing-owner:{entity_id}:{request_key}", _Generation()
@@ -746,8 +768,9 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         await session.commit()
         await _unlocked(session, company_id, actor)
         try:
+            # Stripe already ending it (or not) as the move needs is read, never written again.
             answer = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key,
-                                   preview=False)
+                                   preview=move["held_cancel"] == cancel)
         except SubscriptionEnded as exc:
             answer = exc
         except Exception as exc:

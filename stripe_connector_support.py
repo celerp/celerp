@@ -338,15 +338,18 @@ class StripeRelay:
     def _cancel(self, request, sub_id: str):
         self.requests.append(request)
         body = json.loads(request.content)
+        # A write refused before Stripe is asked names it (mutation_outcome not_attempted), as
+        # the relay does; once Stripe was asked, unknown.
+        before = {} if body.get("preview") else {"mutation_outcome": "not_attempted"}
         if refused := self._admitted(request):
-            return refused
+            return httpx.Response(refused.status_code, json={"detail": {**refused.json()["detail"], **before}})
         self.cancels.append({"sub_id": sub_id, **body})
         if self.cancel_answer is not None:
             return self.cancel_answer
         sub = self.objects.get(sub_id)
         if sub is None:
             return httpx.Response(404, json={"detail": {"code": "object_missing",
-                                                        "message": "Stripe has no such object."}})
+                                                        "message": "Stripe has no such object.", **before}})
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
             # Stripe applies a request key once; the relay reads the outcome afresh.
@@ -362,7 +365,7 @@ class StripeRelay:
                 sub["cancel_at_period_end"], sub["cancel_at"] = after
             if sub["cancel_at_period_end"] != bool(body["cancel"]):
                 return httpx.Response(502, json={"detail": {
-                    "code": "change_not_applied",
+                    "code": "change_not_applied", "mutation_outcome": "unknown",
                     "message": "Stripe does not hold the change. Try again with a new request."}})
         start = sub["items"]["data"][0]["current_period_start"]
         cust = sub["customer"] if isinstance(sub.get("customer"), dict) else {"id": sub.get("customer")}
