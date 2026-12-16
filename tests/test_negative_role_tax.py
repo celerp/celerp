@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from l10n_b_support import zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
+from test_l10n_tax_returns import day, period
 from tax_money_support import ISSUE, SUPPLIER, code, codes, company, get, line, ok, patch_doc, post, roles
 from test_helpers import TAX_LIST_PATHS
 
@@ -776,7 +777,8 @@ def _close(moved: dict, want: dict) -> bool:
     return moved.keys() == want.keys() and all(abs(moved[k] - want[k]) <= 0.01 for k in want)
 
 
-def _import_data(doc_type: str, rows: list[tuple[float, bool]], snap: dict, currency: str, rate: float) -> dict:
+def _import_data(doc_type: str, rows: list[tuple[float, bool]], snap: dict, currency: str, rate: float,
+                 on: str = ISSUE) -> dict:
     """The file's snapshot of an issued document: each taxed line with its code's snapshot and
     amount, and the totals those lines give."""
     lines = [{"description": "Service", "quantity": 1, "unit_price": p, "line_total": p,
@@ -786,7 +788,7 @@ def _import_data(doc_type: str, rows: list[tuple[float, bool]], snap: dict, curr
     tax = round(sum(taxed), 2) if snap["category"] not in ("withholding", "reverse_charge", "self_assessed_import") else 0.0
     withheld = round(sum(taxed), 2) if snap["category"] == "withholding" else 0.0
     total = round(subtotal + tax, 2)
-    data = {"doc_type": doc_type, "status": ISSUED_AS[doc_type], "currency": currency, "issue_date": ISSUE,
+    data = {"doc_type": doc_type, "status": ISSUED_AS[doc_type], "currency": currency, "issue_date": on,
             "line_items": lines, "subtotal": subtotal, "tax": tax, "total": total, "amount_paid": 0.0,
             "amount_outstanding": round(total - withheld, 2)}
     if withheld:
@@ -798,18 +800,28 @@ def _import_data(doc_type: str, rows: list[tuple[float, bool]], snap: dict, curr
     return data
 
 
+# The return the grid is read through (the zzES fixture's modelo 303) and the boxes its codes reach:
+# a charged tax its side's box, a self-assessed one both; a withheld tax has no box.
+GRID_RETURN = "303"
+GRID_TAGS = {"sales": ["es_303_03"], "purchase": ["es_303_28"], "both": ["es_303_03", "es_303_28"]}
+
+
 @pytest.mark.parametrize("door", GRID_DOORS)
 @pytest.mark.parametrize("currency", ["USD", "EUR"])
 @pytest.mark.parametrize("doc_type", list(SIDE_OF))
-async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_type, currency, door):
+async def test_ledger_conserves_tax_roles_on_every_cell(client, session, zz_modules, doc_type, currency, door):
     """doc type x role kind x role net x document total x currency x door: the ledger moves on each
     tax role what auto_je.tax_roles yields for the stored document and what the code's rate gives
     on the cell's lines, or the write is refused naming the tax and nothing is kept. A document
-    the opening balances hold moves nothing."""
+    the opening balances hold moves nothing. After every cell the period's return opens and reads
+    (_return_reads)."""
     side, note = SIDE_OF[doc_type]
-    auth = await company(session, "USD")
+    on = day()
+    auth = await zz_company(client, session, "zzES", "USD")
     listed = ok(await client.get(TAX_LIST_PATHS[side], headers=auth["headers"])) if side == "purchase" else []
-    rows = [code(kind, GRID_RATE, side, variant.split(":")[0], **({"withholding_point": "document"} if ":" in variant else {}))
+    tags = {"charged": GRID_TAGS[side], "reverse_charge": GRID_TAGS["both"], "import": GRID_TAGS["both"], "withheld": []}
+    rows = [code(kind, GRID_RATE, side, variant.split(":")[0], report_tags=tags[kind],
+                 **({"withholding_point": "document"} if ":" in variant else {}))
             for kind, variant in GRID_KINDS.items()]
     saved = await codes(client, auth, [*listed, *rows], side)
     rate = RATE if currency != "USD" else 1
@@ -817,7 +829,7 @@ async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_typ
     for kind, variant in GRID_KINDS.items():
         x = saved[kind]
         books = MOVES[variant][side]
-        snap = {"code_id": x["id"], "code": kind, "rate": GRID_RATE, "category": variant.split(":")[0],
+        snap = {"code_id": x["id"], "code": kind, "rate": GRID_RATE, "category": variant.split(":")[0], "report_tags": tags[kind],
                 **({"withholding_point": "document"} if ":" in variant else {})}
         for net in GRID_NETS:
             for total in GRID_TOTALS:
@@ -828,10 +840,11 @@ async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_typ
                 doc_id = None
                 if door == "create":
                     body = {**_body("bill" if side == "purchase" else "invoice",
-                                    [line(p, *([x["id"]] if t else [])) for p, t in spec], currency), "doc_type": doc_type}
+                                    [line(p, *([x["id"]] if t else [])) for p, t in spec], currency),
+                            "doc_type": doc_type, "issue_date": on}
                     r = await client.post("/docs", headers=auth["headers"], json=body)
                 else:
-                    data = {**_import_data(doc_type, spec, snap, currency, rate), "import_treatment": door}
+                    data = {**_import_data(doc_type, spec, snap, currency, rate, on), "import_treatment": door}
                     doc_id = f"doc:GRID-{uuid.uuid4().hex[:8]}"
                     r = await client.post("/docs/import", headers=auth["headers"], json={
                         "entity_id": doc_id, "event_type": "doc.created", "source": "csv",
@@ -839,7 +852,38 @@ async def test_ledger_conserves_tax_roles_on_every_cell(client, session, doc_typ
                 refusals = _write_refusals(doc_type, door, kind, net, total) | ({REFUSED} if net == "below" and books else set())
                 red.extend(f"{cell}: {why}" for why in await _cell(client, session, auth, r, doc_id, door, net, total,
                                                                   books, kind, stored, before, note, rate, refusals))
+                kept = doc_id or (r.json().get("id") if door == "create" and r.status_code == 200 else None)
+                red.extend(f"{cell}: return: {why}" for why in await _return_reads(
+                    client, auth, kept if r.status_code == 200 else None, door == "opening_balances"))
     assert not red, "\n".join(red)
+
+
+async def _box_lines(client, auth, path: str, view: dict) -> list[dict]:
+    """Every line of every box of the return ``view`` shows (read box by box)."""
+    return [li for b in view["boxes"] for li in ok(await client.get(path, headers=auth["headers"], params={"box": b["box"]}))["lines"]]
+
+
+async def _return_reads(client, auth, doc_id: str | None, held: bool) -> list:
+    """What the period's return breaks after one cell (empty: nothing): it is prepared and read
+    without a server error; a document the opening balances hold is on none of its rows; and its
+    figures reconcile to the tax accounts, or the refusal to file names the document (its way out)."""
+    path = f"/tax-returns/{GRID_RETURN}/{period('zzES')}"
+    try:
+        answers = [await post(client, auth, f"{path}/prepare"), await client.get(path, headers=auth["headers"])]
+    except Exception as exc:  # the test client raises what the server did not handle
+        return [f"{type(exc).__name__}: {exc}"]
+    out = [f"{r.request.method} {r.status_code} {r.text[:200]}" for r in answers if r.status_code != 200]
+    if out or doc_id is None:
+        return out
+    view = answers[1].json()
+    rows = [*await _box_lines(client, auth, path, view), *view["unclassified"], *view["excluded"], *view["unboxed"]]
+    if held and any(row.get("doc_id") == doc_id for row in rows):
+        out.append("a document the opening balances hold is on the return")
+    if view["unreconciled"] and doc_id not in str(view["refusal"]):
+        ref = (await get(client, auth, doc_id)).get("ref_id")
+        if not ref or ref not in str(view["refusal"]):
+            out.append(f"unreconciled {view['unreconciled']} and the refusal names no document: {view['refusal']}")
+    return out
 
 
 def _write_refusals(doc_type: str, door: str, kind: str, net: str, total: str) -> set[str]:
@@ -891,3 +935,34 @@ async def _cell(client, session, auth, r, doc_id, door, net, total, books, kind,
     if not _close(moved, figures):
         out.append(f"ledger {moved} != the rate on the lines {figures}")
     return out
+
+
+async def test_a_return_names_an_issued_document_whose_tax_never_reached_the_books(client, session, zz_modules):
+    """An issued invoice whose tax no entry booked (written issued by an earlier version, with no
+    record of how it entered the books, so nothing posts for it) leaves its period's return open:
+    its tax is on no row, and filing is refused naming the document and its way out, which is to
+    void it and issue it again. Voided, the refusal no longer names it."""
+    from tax_legacy_support import _emit_doc
+
+    auth = await zz_company(client, session, "zzES", "USD")
+    saved = await codes(client, auth, [code("IVA 21", 21, "sales", report_tags=GRID_TAGS["sales"])])
+    doc_id, ref = f"doc:OLD-{uuid.uuid4().hex[:8]}", f"INV-OLD-{uuid.uuid4().hex[:4]}"
+    await _emit_doc(session, auth, doc_id, {
+        "doc_type": "invoice", "status": "final", "ref_id": ref, "issue_date": day(), "currency": "USD",
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100.0, "line_total": 100.0,
+                        "taxes": [{"code_id": saved["IVA 21"]["id"], "code": "IVA 21", "rate": 21.0, "order": 0,
+                                   "amount": 21.0}]}],
+        "subtotal": 100.0, "tax": 21.0, "total": 121.0, "amount_paid": 0.0, "amount_outstanding": 121.0})
+    await session.commit()
+    assert not (await roles(session, auth)).get("tax_output")
+    path = f"/tax-returns/{GRID_RETURN}/{period('zzES')}"
+    view = ok(await post(client, auth, f"{path}/prepare"))
+    rows = [*await _box_lines(client, auth, path, view), *view["unclassified"], *view["unboxed"]]
+    assert not [row for row in rows if row["doc_id"] == doc_id], rows
+    assert view["unposted"] == [ref] and not view["fileable"], view
+    assert view["refusal"]["message_key"] == "tax_return.err_unposted" and ref in view["refusal"]["message"], view["refusal"]
+    filed = await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": view["digest"]})
+    assert filed.status_code == 409 and filed.json()["detail"]["message_key"] == "tax_return.err_unposted", filed.text
+    ok(await post(client, auth, f"/docs/{doc_id}/void"))
+    view = ok(await post(client, auth, f"{path}/prepare"))
+    assert view["unposted"] == [] and ref not in str(view["refusal"]), view
