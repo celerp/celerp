@@ -57,7 +57,7 @@ async def _pay(client, h, doc_id: str, code: str, amount: float, currency: str) 
 
 
 async def _online_fees(session, tok: str, doc_id: str, currency: str) -> None:
-    """Provider fees settled in the payment's currency against its deposit account."""
+    """Provider fees settled in *currency* (the payment's or the books') against its deposit account."""
     from datetime import datetime, timezone
     from celerp.models.projections import Projection
     from celerp.services import auto_je
@@ -73,6 +73,22 @@ async def _online_fees(session, tok: str, doc_id: str, currency: str) -> None:
                                "other_minor": 0},
         occurred_at=datetime(2026, 9, 10, 12, tzinfo=timezone.utc))
     await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_fees_charged_in_the_books_currency_on_a_foreign_bank_post_there_at_the_payments_rate(client, session):
+    tok, h = await admin(client)
+    b = await bank(client, h, currency="EUR", opening=1000, rate=RATES["EUR"])
+    code = b["chart_account_code"]
+    inv = await _invoice(client, h, "EUR", 300.0)
+    await _pay(client, h, inv, code, 100.0, "EUR")
+    await _online_fees(session, tok, inv, "USD")
+
+    cid = uuid.UUID(_claims(tok)["company_id"])
+    fee_lines = [line for je, line in await _bank_lines(session, cid, code) if ":online-fees:" in je]
+    # 2.70 USD of fees leave the EUR bank as 2.70 / 1.08 = 2.50 EUR at the payment's rate.
+    assert fee_lines == [fee_lines[0]] and fee_lines[0]["credit"] == 2.70, fee_lines
+    assert (fee_lines[0]["fx_currency"], fee_lines[0]["fx_credit"], fee_lines[0]["fx_rate"]) == ("EUR", 2.50, 1.08), fee_lines
 
 
 async def _dispute(session, tok: str, doc_id: str, currency: str) -> None:

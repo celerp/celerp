@@ -39040,5 +39040,6 @@
     "tests/test_stripe_connector_sync.py::test_stripe_line_grid_keeps_stripes_line_totals_and_quantities[yen discount and exclusive tax]": 0.003725506830960512,
     "tests/test_stripe_connector_sync.py::test_stripe_lines_off_stripes_total_are_listed[discount left out of the total-stripe_lines0-5000-connectors.stripe_total_mismatch]": 0.003876884002238512,
     "tests/test_stripe_connector_sync.py::test_stripe_lines_off_stripes_total_are_listed[exclusive tax left out of the total-stripe_lines1-3000-connectors.stripe_total_mismatch]": 0.0036904849112033844,
-    "tests/test_stripe_connector_sync.py::test_stripe_lines_off_stripes_total_are_listed[no quantity-stripe_lines2-3000-connectors.stripe_line_quantity]": 0.00425232108682394
+    "tests/test_stripe_connector_sync.py::test_stripe_lines_off_stripes_total_are_listed[no quantity-stripe_lines2-3000-connectors.stripe_line_quantity]": 0.00425232108682394,
+    "tests/test_recon_bank_writer_guard.py::test_fees_charged_in_the_books_currency_on_a_foreign_bank_post_there_at_the_payments_rate": 1.34
 }
