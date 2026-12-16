@@ -579,7 +579,13 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # stays held until its own confirmation. An authority range counts one counter in every period
 # (_counter), so one confirmation of it covers them all.
 def _order(period: str) -> tuple[str, ...]:
-    return tuple(period.split("/"))
+    """A period key (_period) as the calendar orders it. A financial year's month with no year
+    token ("<first day>/<MM>") counts from the year's first month, so in an April year January
+    comes after October; every other key orders part by part as it reads."""
+    parts = period.split("/")
+    if len(parts) > 1 and len(parts[0]) == 10 and len(parts[1]) == 2:
+        parts[1] = f"{(int(parts[1]) - int(parts[0][5:7])) % 12:02d}"
+    return tuple(parts)
 
 
 def _latest_held(series: _Series) -> str | None:

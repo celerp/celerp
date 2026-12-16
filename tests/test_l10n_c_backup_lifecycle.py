@@ -915,3 +915,36 @@ async def test_nothing_is_sent_while_a_recovery_pauses_writes(real_engine, real_
         assert await _run() == 0
     assert len(_authority.CALLS) == calls, "nothing is sent while writes are paused"
     assert await _run() == 1
+
+
+@pytest.mark.parametrize("latest", ["oct", "feb"])
+async def test_a_financial_year_s_months_are_ordered_as_the_calendar_runs(monkeypatch, latest):
+    """A financial-year pattern with a month and no year keys each month inside its financial
+    year: in an April year, January 2027 comes after October 2026. Naming October as the latest
+    period the authority's record has numbers in is refused while the copy holds a counter in
+    January; naming February covers March and holds December until it is confirmed, and the
+    Numbering page shows January as the latest period the copy has numbers in."""
+    from celerp.accounting_roles import Refused
+    from celerp.models.company import Company
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    oct_, nov, dec, jan, feb, mar = (dt.date(2026, 10, 5), dt.date(2026, 11, 5), dt.date(2026, 12, 5),
+                                     dt.date(2027, 1, 5), dt.date(2027, 2, 5), dt.date(2027, 3, 5))
+    company = Company(id="c1", settings={"timezone": "UTC", "fiscal_year_start": "04-01", "sequences": {
+        "invoice": {"prefix": "INV", "pattern": "{PREFIX}-{FY}{MM}-{####}"}}})
+    update_sequence(company, "invoice", next_num=20, day=oct_)
+    update_sequence(company, "invoice", next_num=5, day=jan)
+    company.settings = {**company.settings, "numbering_confirmed": {}}
+    monkeypatch.setattr("celerp_docs.sequences.business_today", lambda tz=None: oct_)
+    monkeypatch.setattr("celerp_docs.sequences.governed", lambda settings, doc_type: True)
+    shown = _confirmations(company.settings, "invoice", "invoice")[0]
+    assert shown["latest_held"].endswith("/01"), shown["latest_held"]
+    if latest == "oct":
+        with pytest.raises(Refused) as refused:
+            update_sequence(company, "invoice", confirm=True, latest=oct_)
+        assert refused.value.detail["params"]["period"].endswith("/01")
+        assert await _claim(monkeypatch, company, nov, None) == _REFUSED
+        return
+    update_sequence(company, "invoice", confirm=True, latest=feb)
+    assert await _claim(monkeypatch, company, mar, None) != _REFUSED
+    assert await _claim(monkeypatch, company, dec, None) == _REFUSED
