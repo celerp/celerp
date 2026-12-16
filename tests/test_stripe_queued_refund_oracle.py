@@ -24,8 +24,7 @@ from test_split_payment_import import _two_open_invoices, _unmatched
 pytestmark = pytest.mark.asyncio
 
 _DELIVERIES = json.loads((Path(__file__).parent / "fixtures" / "stripe_queued_refund.json").read_text())
-# The relay stores the first payment delivery without allocation_seq and sends it with its place
-# in the payment's deliveries (push_delivery), 0 for the first.
+# The first payment delivery is sent with allocation_seq 0, the place of its allocation.
 FIRST_SEQ = 0
 
 
