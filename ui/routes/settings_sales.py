@@ -573,14 +573,20 @@ def _numbering_row(dt: str, seq: dict, *, editing: tuple[str, str] | None = None
 
 def _numbering_confirm(dt: str, series: list[dict]) -> FT:
     """A restored company's confirmation of the governed series of ``dt`` (the API row's
-    ``confirmation``): each series with the day it was confirmed, and the form that confirms
-    one, with the date and next number of an earlier period when they are for one."""
+    ``confirmation``): each series with the periods it was confirmed for and the periods a
+    confirmation made now also covers, and the form that confirms one period of one, with
+    the date and next number of that period when they are given."""
     def label(s: dict) -> str:
         return doc_type_label(dt) if s["branch"] is None else t("settings_sales.numbering_branch_series", pattern=s["pattern"])
 
     def status(s: dict) -> str:
-        return (t("settings_sales.numbering_confirmed_on", date=s["confirmed_on"]) if s["confirmed_on"]
-                else t("settings_sales.numbering_unconfirmed"))
+        if s["periods"] is None:
+            done = t("settings_sales.numbering_unconfirmed")
+        elif s["every_period"]:
+            return t("settings_sales.numbering_confirmed_all")
+        else:
+            done = t("settings_sales.numbering_confirmed_periods", periods=", ".join(s["periods"]), after=s["after"])
+        return done if s["every_period"] else f"{done}. {t('settings_sales.numbering_confirm_covers', period=s['covers_after'])}"
 
     choose = (searchable_select("branch", [("", label(s)) if s["branch"] is None else (s["branch"], label(s))
                                            for s in series], aria_label=t("field.branch_id"))

@@ -565,37 +565,50 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 
 # A company restored from a backup (a company restore or System Recovery) holds the backup's
 # counters, while the tax authority may since have accepted later numbers from the same
-# taxpayer. Every such restore lists nothing as confirmed (company_backup.series_from_copy, in
-# a setting no backup carries): {series key: {"on": day, "periods": [period keys]}}. A person confirms a series once,
-# against the authority's record (update_sequence ``confirm``). The confirmation covers every
-# period the series holds a counter for at that moment and the period of the day it is made in,
-# and every period that starts after that day, in which no backup holds a number. Each period
-# keeps its own counter, so an older period the series holds no counter for is confirmed on its
-# own, with its next number: confirming one period never vouches for another.
+# taxpayer, dated in any period: a back-dated or a post-dated one included. Every such restore
+# lists nothing as confirmed (company_backup.series_from_copy, in a setting no backup carries):
+# {series key: {"periods": [period keys], "after": period key}}. A person confirms a series
+# against the authority's record (update_sequence ``confirm``), one period at a time, with that
+# period's next number. A confirmation vouches for the period it names and for every period
+# after the latest of that period, today's and the latest one the series holds a counter for,
+# as the Numbering page states before it is made (_confirmations); every other period stays
+# held until its own confirmation. An authority range counts one counter in every period
+# (_counter), so one confirmation of it covers them all.
+def _order(period: str) -> tuple[str, ...]:
+    return tuple(period.split("/"))
+
+
+def _covers_after(settings: dict, series: _Series) -> str:
+    """The period after which a confirmation of ``series`` made today also vouches for every
+    period, unless the period it names is later: the latest of today's period and each period
+    the series holds a counter for."""
+    today = _period(series.pattern, _numbering_day(settings, series.pattern, None))
+    return max((today, *(series.state.get("period_counters") or {})), key=_order)
+
+
 def _confirmation(settings: dict, series: _Series, period: str) -> dict:
-    """The confirmation of ``series`` (saved by _store), adding ``period`` and every period
-    its state holds a counter for to an earlier confirmation of it, which keeps its day."""
-    today = _numbering_day(settings, series.pattern, None)
-    entry = ((settings.get(CONFIRMED) or {}).get(series.key)
-             or {"on": today.day.isoformat(), "periods": []})
-    periods = {*entry["periods"], *(series.state.get("period_counters") or {}), _period(series.pattern, today), period}
-    return {series.key: {"on": entry["on"], "periods": sorted(periods)}}
+    """The confirmation of ``series`` for ``period`` (saved by _store), added to its earlier
+    confirmations: the periods they name, and the earliest period after which one of them
+    vouches for every period."""
+    entry = (settings.get(CONFIRMED) or {}).get(series.key)
+    after = max(period, _covers_after(settings, series), key=_order)
+    if entry:
+        after = min(after, entry["after"], key=_order)
+    return {series.key: {"periods": sorted({*(entry["periods"] if entry else ()), period}), "after": after}}
 
 
-def _confirmed_on(settings: dict, key: str) -> str | None:
-    """The day series ``key`` of a restored company was confirmed, None while it is not."""
-    entry = (settings.get(CONFIRMED) or {}).get(key)
-    return entry["on"] if entry else None
-
-
-def _unconfirmed(settings: dict, key: str, on: date, period: str) -> bool:
-    """Whether a restored company's series ``key`` may not give a governed number dated ``on``,
-    in ``period``."""
+def _unconfirmed(settings: dict, series: _Series, period: str) -> bool:
+    """Whether a restored company's ``series`` may not give a governed number in ``period``:
+    no confirmation names it, or vouches for every period after an earlier one of its kind."""
     confirmed = settings.get(CONFIRMED)
     if confirmed is None:
         return False
-    entry = confirmed.get(key)
-    return entry is None or period not in entry["periods"] and on <= date.fromisoformat(entry["on"])
+    entry = confirmed.get(series.key)
+    if entry is None:
+        return True
+    after = _order(entry["after"])
+    return not (series.range or period in entry["periods"]
+                or len(_order(period)) == len(after) and _order(period) > after)
 
 
 async def claim_number(session: AsyncSession, company: Company, counter: str, day: date | None = None,
@@ -604,15 +617,15 @@ async def claim_number(session: AsyncSession, company: Company, counter: str, da
     a user, an import or another counter already gave is skipped, never reused, and nothing is
     renumbered; a governed type (governed) skips nothing: a held number is refused naming it,
     and the refusal rolls the counter back with the transaction, so its series has no gap. A
-    governed series a restored company has not confirmed for ``day`` (_unconfirmed) is
-    refused (409).
+    governed series a restored company has not confirmed for the period of ``day``
+    (_unconfirmed) is refused (409), naming the day.
     ``company`` comes from locked_company(), as for next_doc_ref()."""
     settings = dict(company.settings or {})
     if governed(settings, counter):
         series, on, period, _number = _counter(settings, counter, day, branch)
-        if _unconfirmed(settings, series.key, on.day, period):
+        if _unconfirmed(settings, series, period):
             raise HTTPException(status_code=409, detail=catalog_refusal(
-                "documents.err_numbering_unconfirmed", series=series.key, field="next"))
+                "documents.err_numbering_unconfirmed", series=series.key, date=on.day.isoformat(), field="next"))
         return await require_number_free(session, company.id, next_doc_ref(company, counter, (), day, branch))
     held = await held_numbers(session, company.id, settings, [counter], day, branch)
     return next_doc_ref(company, counter, held, day, branch)
@@ -664,13 +677,21 @@ def get_all_sequences(company: Company, held: Collection[str]) -> list[dict]:
 
 def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | None:
     """The series a restored company confirms on the governed Numbering row of ``doc_type``:
-    the type's own (branch None) and each branch's own, with its pattern and the day it was
-    confirmed (None while it is not). None for any other row."""
+    the type's own (branch None) and each branch's own, with its pattern, whether one
+    confirmation covers every period (an authority range, or a pattern with one period), the
+    periods it was confirmed for and after which it vouches for every period (None while it
+    is not), and the period after which a confirmation made now would. None for any other row."""
     if settings.get(CONFIRMED) is None or not governed(settings, doc_type):
         return None
     branches = ((settings.get("sequences") or {}).get(counter) or {}).get("branch_series") or {}
-    return [{"branch": branch, "pattern": (series := _series(settings, counter, branch)).pattern,
-             "confirmed_on": _confirmed_on(settings, series.key)} for branch in (None, *branches)]
+    rows = []
+    for branch in (None, *branches):
+        series = _series(settings, counter, branch)
+        entry = (settings.get(CONFIRMED) or {}).get(series.key) or {}
+        covers_after = _covers_after(settings, series)
+        rows.append({"branch": branch, "pattern": series.pattern, "every_period": bool(series.range) or covers_after == "*",
+                     "periods": entry.get("periods"), "after": entry.get("after"), "covers_after": covers_after})
+    return rows
 
 
 async def numbering_rows(session: AsyncSession, company: Company) -> list[dict]:
@@ -758,7 +779,7 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
     replace the type's whole map; ``next_num`` sets the counter of the period ``day`` (default
     today) falls in, of the type's series or of ``branch``'s own series; a governed type
     (governed) never goes back to or below a number it already gave. ``confirm`` confirms
-    that series in a restored company, with the period ``day`` falls in (_confirmation).
+    the period ``day`` falls in, of that series in a restored company (_confirmation).
 
     ``company`` must come from locked_company(), as for next_doc_ref()."""
     require_doc_type(doc_type)
