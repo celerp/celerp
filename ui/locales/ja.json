@@ -6699,6 +6699,7 @@
   "connectors.stripe_no_number": "Stripeの{doc_type}に番号が設定されていません",
   "connectors.stripe_number_held": "番号{number}はすでに{holder}によって使用されています",
   "connectors.stripe_changed": "インポート後にStripeで変更されました",
+  "connectors.stripe_draft_edited": "Celerpで明細または合計が変更されたため、Stripeの請求書と一致しなくなりました。Stripeと一致するように戻してから、もう一度同期してください。",
   "connectors.stripe_contact_deleted": "Stripe の顧客 {customer} の連絡先 {name} は削除されたため、このレコードはインポートされませんでした。顧客のメールアドレスまたは名前で連絡先を追加してから、もう一度同期してください。同期ではその連絡先が使われます。",
   "connectors.stripe_invoice_missing": "該当する請求書がCelerpにありません",
   "connectors.stripe_payout_banks": "Stripeからの入金先銀行口座を選択してください",

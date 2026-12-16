@@ -667,7 +667,9 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     (it carries a signature) offers Mark reconciled, and Undo once marked or while an earlier
     mark on it still counts (marked: a Stripe balance move listed again); an order whose
     number another record holds links to that record and also offers Import as the next
-    free number; one the lock date holds links to Period lock. ``error`` explains why the
+    free number; one the import kept as a draft (its ``entity_id``, such as an invoice waiting
+    for an exchange rate) links to that draft; one the lock date holds links to Period lock.
+    ``error`` explains why the
     last action did not apply."""
     record_id = str(entry.get("id", ""))
     item_id = f"connector-attention-{platform}-{record_id}"
@@ -719,8 +721,12 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     from ui.components.shell import flash
     locked = Span(" ", t("connectors.attention_locked", lang), " ",
                   A(t("page.period_lock", lang), href=PERIOD_LOCK_PATH)) if entry.get("locked") else Span()
-    holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=held["holder"]),
-                         href=safe_url(doc_href(held["holder_id"])))) if held else Span()
+    # The document that holds the number, or the draft the import kept for a person to finish.
+    opens = (held["holder"], held["holder_id"]) if held else (
+        (entry.get("label", record_id), entry["entity_id"])
+        if entry.get("kind") != "conflict" and str(entry.get("entity_id") or "").startswith("doc:") else None)
+    holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=opens[0]),
+                         href=safe_url(doc_href(opens[1])))) if opens else Span()
     return Li(
         Strong(str(entry.get("label", record_id))), ": ", refusal_text(entry.get("reason", "")),
         holder, locked, action, flash(error) if error else Span(), id=item_id,

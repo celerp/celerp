@@ -321,9 +321,13 @@ def _body(resp: httpx.Response) -> dict[str, Any]:
 
 
 def _needs_attention(obj: dict[str, Any], label: str, exc: Exception, result: SyncResult) -> bool:
-    """List the Stripe object *obj* that *exc* refused, for a person to resolve (True)."""
+    """List the Stripe object *obj* that *exc* refused, for a person to resolve (True), with the
+    document the person resolves it on when the import kept one (StripeListed.entity_id)."""
     log.warning("stripe.sync_orders %s %s needs attention: %s", obj.get("object"), obj["id"], exc)
-    result.attention.append({"id": str(obj["id"]), "label": label, "reason": refusal_detail(exc)})
+    entry = {"id": str(obj["id"]), "label": label, "reason": refusal_detail(exc)}
+    if entity_id := getattr(exc, "entity_id", None):
+        entry["entity_id"] = entity_id
+    result.attention.append(entry)
     return True
 
 

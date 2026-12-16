@@ -1382,7 +1382,10 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
 class StripeListed(Refused):
     """A Stripe invoice, credit note or subscription the import leaves for a person, with the
-    reason the sync lists as a keyed refusal; nothing of it was written."""
+    reason the sync lists as a keyed refusal. Nothing of it was written, except a document
+    named by ``entity_id``: the draft the person finishes it on."""
+
+    entity_id: str | None = None
 
 
 STRIPE_VOIDED = "Voided in Stripe"
@@ -1598,11 +1601,17 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                                      place=None) -> str:
     """Import one finalized Stripe invoice as a finalized Celerp invoice under Stripe's own
     number, dates (in the company's timezone), lines and customer, or keep an imported one in
-    step: voided in Stripe voids it, anything else that changed is listed, never rewritten.
-    A draft, or a void never imported, is skipped. Anything a person must resolve raises
-    StripeListed with its reason and writes nothing of the invoice. ``place(session, cid,
-    entity_id)`` places a new invoice on its subscription's agreement before it is finalized,
-    so the books defer it by the period it bills.
+    step: voided in Stripe voids it, anything else that changed on a finalized one is listed,
+    never rewritten. A draft, or a void never imported, is skipped. Anything a person must
+    resolve raises StripeListed with its reason and writes nothing of the invoice, except an
+    invoice in a currency the books have no rate for: it is kept as a draft with Stripe's
+    lines, listed with that draft (StripeListed.entity_id) for a person to enter the rate on.
+    Until it is finalized the draft follows Stripe: a change there rewrites it; one a person
+    made to what Stripe billed lists it the same way, never finalized with totals Stripe did
+    not bill. The sync that finds its rate finalizes it, and the money Stripe took that waited for it (unmatched, named for
+    this document) lands on it. ``place(session, cid, entity_id)`` places a new invoice on
+    its subscription's agreement before it is finalized, so the books defer it by the
+    period it bills.
     Returns "created", "updated", "noop" or "skipped". Idempotency: stripe:invoice:{id}."""
     import uuid
 
@@ -1611,8 +1620,9 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
     from celerp.models.projections import Projection
+    from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
-    from celerp.services.money import round_money, to_stored_float
+    from celerp.services.money import books_currency, require_doc_rate, round_money, to_stored_float
     from celerp_docs.routes import finalize_document
 
     invoice_id = str(invoice["id"])
@@ -1632,9 +1642,9 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
             existing = await _lock_stripe_doc(session, cid, entity_id)
+            if existing is not None and status == "void":
+                return await _void_from_stripe(session, cid, existing, idem_key)
             if existing is not None and existing.state.get("finalized"):
-                if status == "void":
-                    return await _void_from_stripe(session, cid, existing, idem_key)
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
                     raise StripeListed("connectors.stripe_changed")
                 return "noop"
@@ -1675,17 +1685,73 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 "stripe_invoice_id": invoice_id, "stripe_subscription_id": subscription,
                 "stripe_fingerprint": stripe_invoice_fingerprint(invoice), **balance,
             }
+            # A draft kept for a rate follows Stripe: a change there rewrites it, as a new import writes.
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc", event_type=EventType.DOC_CREATED, idem_key=idem_key,
                 data=data, external_identity=("stripe_invoice_id", invoice_id),
                 metadata_=first_sync_metadata(operation), origin=None)
-            if place is not None and subscription and doc_type == "invoice":
+            if existing is None and place is not None and subscription and doc_type == "invoice":
                 await session.flush()
                 await place(session, cid, entity_id)
-            actor = await _owner_actor(session, cid, "the Stripe invoice")
-            await finalize_document(entity_id, cid, actor, session, commit=False, keep_number=True)
+            await session.flush()
+            state = (await session.get(Projection, {"company_id": cid, "entity_id": entity_id},
+                                       populate_existing=True)).state
+            try:
+                if _edited_from_stripe(state, data):
+                    raise StripeListed("connectors.stripe_draft_edited")
+                require_doc_rate(state, books_currency((await session.get(Company, cid)).settings or {}))
+            except Refused as exc:
+                await session.commit()  # the draft a person finishes it on
+                unrated = exc
+            else:
+                actor = await _owner_actor(session, cid, "the Stripe invoice")
+                await finalize_document(entity_id, cid, actor, session, commit=False, keep_number=True)
+                await session.commit()
+                unrated = None
+    if unrated is not None:
+        listed = StripeListed.of(unrated.detail)
+        listed.entity_id = entity_id
+        raise listed from unrated
+    await _land_waiting_payments(cid, entity_id)
+    return outcome
+
+
+def _edited_from_stripe(state: dict, data: dict) -> bool:
+    """Whether a person changed anything of what a Stripe import wrote (``data``) on its draft,
+    which is then never finalized as it stands: it would book totals Stripe did not bill."""
+    import json
+
+    def held(key: str, value) -> str:
+        if key == "line_items":  # each stored line carries the id the store gave it
+            value = [{k: v for k, v in line.items() if k != "line_id"} for line in value or ()]
+        return json.dumps(value, sort_keys=True, default=str)
+
+    return any(held(k, state.get(k)) != held(k, v) for k, v in data.items())
+
+
+async def _land_waiting_payments(cid, entity_id: str) -> None:
+    """Record on the Stripe invoice ``entity_id``, now finalized, each payment Stripe took on it
+    that waited among the unmatched payments while it could not take one (named for it, not
+    yet recorded anywhere), each in its own transaction, as a person records one
+    (record_unmatched_payment): one it cannot take whole stays waiting, for a person."""
+    from sqlalchemy import select
+
+    from celerp.db import SessionLocal
+    from celerp.models.payment_closure import UnmatchedPayment
+    from celerp.services import payments as pay
+
+    async with SessionLocal() as session:
+        waiting = list(await session.scalars(select(UnmatchedPayment.reference).where(
+            UnmatchedPayment.former_company == str(cid), UnmatchedPayment.document == entity_id,
+            UnmatchedPayment.recorded_company.is_(None)).order_by(UnmatchedPayment.reference)))
+    for reference in waiting:
+        async with SessionLocal() as session:
+            try:
+                await pay.record_unmatched_payment(session, cid, reference, entity_id)
+            except pay.UnmatchedRefused:
+                continue
             await session.commit()
-            return outcome
+        await pay.place_kept_disputes(pay.receipt_of(reference))
 
 
 async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation: str | None = None) -> str:
