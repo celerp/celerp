@@ -417,3 +417,40 @@ async def test_a_quotation_whose_tax_adds_up_below_zero_never_becomes_an_invoice
         return
     assert r.status_code == 200, r.text[:300]
     await _posts(client, session, auth, r.json()["target_doc_id"], *ROLE["invoice"])
+
+
+@pytest.mark.parametrize("net", ["below", "control"])
+async def test_a_consignment_whose_kept_lines_take_the_tax_below_zero_is_never_bought(client, session, net):
+    """Buying a consignment bills only what was kept: when the goods sent back leave the bill's tax
+    below zero, the purchase is refused with nothing bought; otherwise the bill posts its tax."""
+    auth = await company(session, "USD")
+    ids = await _codes(client, auth, "purchase")
+    h = auth["headers"]
+    sku = f"CS-{uuid.uuid4().hex[:6]}"
+    item = ok(await client.post("/items", headers=h, json={
+        "sku": sku, "name": "Lot", "quantity": 0, "sell_by": "piece", "status": "available"}))["id"]
+    credit = {"below": -150.0, "control": -50.0}[net]
+    lines = [{**line(100.0, ids["v"], quantity=2), "item_id": item, "sku": sku, "name": "Lot"},
+             line(credit, ids["v"], description="Allowance"), line(100.0, ids["e"], description="Freight")]
+    con = ok(await client.post("/docs", headers=h, json={**_body("consignment_in", lines, "USD"),
+                                                          "contact_id": SUPPLIER}))["id"]
+    ok(await post(client, auth, f"/docs/{con}/finalize"))
+    ok(await post(client, auth, f"/docs/{con}/receive", {"location_id": "", "received_items": [
+        {"item_id": item, "sku": sku, "name": "Lot", "quantity_received": 2, "po_line_index": 0,
+         "receive_as": "stock"}]}))
+    lot = (await get(client, auth, con))["received_item_ids"][0]
+    ok(await post(client, auth, f"/docs/{con}/return-items",
+                  {"items": [{"item_id": lot, "quantity_returned": 1}]}))
+    r = await post(client, auth, f"/docs/{con}/convert")
+    if net == "below":
+        _refused(r)
+        assert [d["doc_type"] for d in await _docs(session, auth)] == ["consignment_in"]
+        from celerp.models.ledger import LedgerEntry
+        assert not (await session.execute(select(LedgerEntry.id).where(
+            LedgerEntry.company_id == auth["company_id"],
+            LedgerEntry.event_type == "item.consignment.bought"))).first()
+        return
+    assert r.status_code == 200, r.text[:300]
+    bill = await get(client, auth, r.json()["target_doc_id"])
+    assert bill["tax"] > 0
+    assert abs(round((await roles(session, auth)).get("tax_input", 0), 2) - bill["tax"]) <= 0.01
