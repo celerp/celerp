@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "ይህ ኩባንያ ከመጠባበቂያ ተመልሷል፣ ስለዚህ የግብር ባለሥልጣኑ ይህ ቅጂ የማያውቃቸውን፣ በማንኛውም ጊዜ የተቀኑ ቁጥሮች ሊይዝ ይችላል። ለእያንዳንዱ ተከታታይ የባለሥልጣኑን መዝገብ ያረጋግጡ፣ ከዚያ ቁጥር የሚሰጡበትን እያንዳንዱን ጊዜ በውስጡ ባለ ቀን እና በቀጣዩ ቁጥሩ ያረጋግጡ። ለዛሬው ጊዜ ቀኑን ባዶ ይተዉት፣ የሚታየው ቁጥር ትክክል ከሆነ ቀጣዩን ቁጥር ባዶ ይተዉት።",
   "settings_sales.numbering_confirmed_periods": "ለ {periods} እና ከ {after} በኋላ ላለው ለእያንዳንዱ ጊዜ ተረጋግጧል",
   "settings_sales.numbering_confirmed_all": "ለሁሉም ጊዜያት ተረጋግጧል",
-  "settings_sales.numbering_confirm_covers": "ማረጋገጫው ከ {period} በኋላ ያለውን እያንዳንዱን ጊዜ ይሸፍናል፤ ያስገቡት ቀን ጊዜ ዘግይቶ ከሆነ ደግሞ ከዚያ ጊዜ በኋላ። ቁጥር የሚሰጡበትን ሌላ እያንዳንዱን ጊዜ እና ባለሥልጣኑ አስቀድሞ ቁጥሮች የያዘበትን ማንኛውንም ቀጣይ ጊዜ ለየብቻ ያረጋግጡ።",
+  "settings_sales.numbering_confirm_covers": "ማረጋገጫ የሚሸፍነው የቀኑን ጊዜ ብቻ ነው። የባለሥልጣኑ መዝገብ ከአንድ ጊዜ በኋላ ቁጥሮች ከሌሉት፣ በዚያ ጊዜ ውስጥ ያለ ቀን ቁጥሮች ያሉበት የመጨረሻ ጊዜ ብለው ያስገቡ፤ ከዚያ በኋላ ያሉ ሁሉም ጊዜያትም ይረጋገጣሉ። እርግጠኛ ካልሆኑ ባዶ ይተዉት።",
   "settings_sales.numbering_unconfirmed": "አልተረጋገጠም",
   "settings_sales.numbering_branch_series": "የቅርንጫፍ ተከታታይ {pattern}",
   "tax_return.err_unreconciled": "ሳጥኖቹ፣ የተገለሉት መስመሮች እና ክፍያዎቹ በአንድ ላይ {boxes} ይሆናሉ፣ ነገር ግን የግብር ሂሳቦቹ በዚህ ጊዜ {ledger} ተንቀሳቅሰዋል።",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp ሌላ ኩባንያ ያጋራዎትን {count} ሰነድ ከሰነዶች ወደ የተጋሩ ሰነዶች አዛውሯል፣ የተጋሩ ሰነዶች አሁን የሚቀመጡበት ቦታ ነው። በይዘቱ ላይ ምንም ለውጥ የለም። ለማየት የተጋሩ ሰነዶችን ይክፈቱ።",
   "notice.received_legacy.body_many": "Celerp ሌሎች ኩባንያዎች ያጋሩዎትን {count} ሰነዶች ከሰነዶች ወደ የተጋሩ ሰነዶች አዛውሯል፣ የተጋሩ ሰነዶች አሁን የሚቀመጡበት ቦታ ነው። በይዘታቸው ላይ ምንም ለውጥ የለም። ለማየት የተጋሩ ሰነዶችን ይክፈቱ።",
   "compliance.restored_unanswered": "ይህ ኩባንያው ከምትኬ ከመመለሱ በፊት ወደ ግብር ባለሥልጣኑ ተልኳል፣ ምትኬውም ምንም መልስ የለውም። በመጀመሪያው ኩባንያ ውስጥ ክዋኔ {operation}ን ይፈልጉ ወይም የግብር ባለሥልጣኑን መግቢያ ይመልከቱ፣ ከዚያ መልሱን በግብር ተገዢነት > ክዋኔዎች ውስጥ ይመዝግቡ። እስከዚያ ድረስ ምንም ነገር እንደገና አይላክም።",
-  "event.tax_return.carried": "መልስ ያላገኘ የግብር ማስታወቂያ ማቅረቢያ በመመለስ ጊዜ ተጠብቋል"
+  "event.tax_return.carried": "መልስ ያላገኘ የግብር ማስታወቂያ ማቅረቢያ በመመለስ ጊዜ ተጠብቋል",
+  "settings_sales.numbering_confirmed_only": "ለ{periods} ብቻ ተረጋግጧል",
+  "settings_sales.numbering_latest_held": "ይህ ቅጂ እስከ {period} ቁጥሮች አሉት",
+  "settings_sales.numbering_confirm_latest": "በባለሥልጣኑ ዘንድ ቁጥሮች ያሉበት የመጨረሻ ጊዜ",
+  "documents.err_numbering_latest_held": "ይህ ቅጂ ለ{period} የ{series} ተከታታይ ቁጥሮችን አስቀድሞ ይዟል፤ ስለዚህ በግብር ባለሥልጣኑ ዘንድ ቁጥሮች ያሉበት የመጨረሻ ጊዜ ከዚያ ቀደም ሊሆን አይችልም። በ{period} ወይም ከዚያ በኋላ ያለ ቀን ያስገቡ፣ ወይም የመጨረሻውን ጊዜ ባዶ ይተዉት።"
 }

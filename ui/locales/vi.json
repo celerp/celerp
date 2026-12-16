@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Công ty này được khôi phục từ bản sao lưu, nên cơ quan thuế có thể giữ những số mà bản sao này không biết, ghi ngày ở bất kỳ kỳ nào. Hãy kiểm tra hồ sơ của cơ quan thuế cho từng dãy số, rồi xác nhận từng kỳ bạn đánh số với một ngày trong kỳ đó và số tiếp theo của kỳ. Để trống ngày cho kỳ hôm nay, và để trống số tiếp theo nếu số hiển thị đã đúng.",
   "settings_sales.numbering_confirmed_periods": "Đã xác nhận cho {periods} và cho mọi kỳ sau {after}",
   "settings_sales.numbering_confirmed_all": "Đã xác nhận cho mọi kỳ",
-  "settings_sales.numbering_confirm_covers": "Việc xác nhận cũng áp dụng cho mọi kỳ sau {period}, hoặc sau kỳ của ngày bạn nhập nếu ngày đó muộn hơn. Hãy xác nhận riêng từng kỳ khác mà bạn đánh số, và mọi kỳ sau đó mà cơ quan thuế đã giữ số.",
+  "settings_sales.numbering_confirm_covers": "Một xác nhận chỉ áp dụng cho kỳ chứa ngày của nó. Nếu hồ sơ của cơ quan thuế không có số nào sau một kỳ nhất định, hãy nhập thêm một ngày trong kỳ đó làm kỳ cuối cùng có số, khi đó mọi kỳ sau đó cũng được xác nhận. Để trống nếu bạn không chắc chắn.",
   "settings_sales.numbering_unconfirmed": "Chưa xác nhận",
   "settings_sales.numbering_branch_series": "Dãy số của chi nhánh {pattern}",
   "tax_return.err_unreconciled": "Các chỉ tiêu, các dòng bị loại trừ và các khoản quyết toán cộng lại là {boxes}, nhưng tài khoản thuế biến động {ledger} trong kỳ này.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp đã chuyển {count} chứng từ mà một công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
   "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
   "compliance.restored_unanswered": "Mục này đã được gửi đến cơ quan thuế trước khi công ty được khôi phục từ bản sao lưu, và bản sao lưu không có câu trả lời. Tra cứu nghiệp vụ {operation} trong công ty gốc hoặc kiểm tra cổng thông tin của cơ quan thuế, sau đó ghi nhận câu trả lời tại Tuân thủ thuế > Nghiệp vụ. Trước đó sẽ không có gì được gửi lại.",
-  "event.tax_return.carried": "Giữ lại lần nộp tờ khai thuế chưa có phản hồi khi khôi phục"
+  "event.tax_return.carried": "Giữ lại lần nộp tờ khai thuế chưa có phản hồi khi khôi phục",
+  "settings_sales.numbering_confirmed_only": "Chỉ xác nhận cho {periods}",
+  "settings_sales.numbering_latest_held": "Bản sao này có số đến {period}",
+  "settings_sales.numbering_confirm_latest": "Kỳ cuối cùng có số tại cơ quan thuế",
+  "documents.err_numbering_latest_held": "Bản sao này đã có số của dãy {series} cho {period}, nên kỳ cuối cùng có số tại cơ quan thuế không thể sớm hơn. Hãy nhập một ngày trong {period} hoặc muộn hơn, hoặc để trống kỳ cuối cùng."
 }

@@ -569,46 +569,53 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # lists nothing as confirmed (company_backup.series_from_copy, in a setting no backup carries):
 # {series key: {"periods": [period keys], "after": period key}}. A person confirms a series
 # against the authority's record (update_sequence ``confirm``), one period at a time, with that
-# period's next number. A confirmation vouches for the period it names and for every period
-# after the latest of that period, today's and the latest one the series holds a counter for,
-# as the Numbering page states before it is made (_confirmations); every other period stays
-# held until its own confirmation. An authority range counts one counter in every period
+# period's next number. A confirmation vouches for the period it names and nothing after it,
+# unless the person also names the latest period the authority's record has numbers in: every
+# period after that one is then covered, since the authority holds no number there. A copy
+# cannot know a post-dated number the authority accepted after the backup, so coverage of a
+# later period is never inferred from today's date or the copy's counters; the latest period
+# named is refused when the copy itself holds a counter in a period after it. Every other period
+# stays held until its own confirmation. An authority range counts one counter in every period
 # (_counter), so one confirmation of it covers them all.
 def _order(period: str) -> tuple[str, ...]:
     return tuple(period.split("/"))
 
 
-def _covers_after(settings: dict, series: _Series) -> str:
-    """The period after which a confirmation of ``series`` made today also vouches for every
-    period, unless the period it names is later: the latest of today's period and each period
-    the series holds a counter for."""
-    today = _period(series.pattern, _numbering_day(settings, series.pattern, None))
-    return max((today, *(series.state.get("period_counters") or {})), key=_order)
+def _latest_held(series: _Series) -> str | None:
+    """The latest period ``series`` holds a counter for, or None while it holds none."""
+    return max(series.state.get("period_counters") or {}, key=_order, default=None)
 
 
-def _confirmation(settings: dict, series: _Series, period: str) -> dict:
+def _confirmation(settings: dict, series: _Series, period: str, latest: str | None) -> dict:
     """The confirmation of ``series`` for ``period`` (saved by _store), added to its earlier
-    confirmations: the periods they name, and the earliest period after which one of them
-    vouches for every period."""
+    confirmations: the periods they name, and the earliest period ``latest`` one of them named
+    as the latest the authority's record has numbers in (None while none did). ``latest`` is
+    refused when the series holds a counter in a later period of its kind."""
+    if latest is not None and not series.range:
+        held = [p for p in series.state.get("period_counters") or {}
+                if len(_order(p)) == len(_order(latest)) and _order(p) > _order(latest)]
+        if held:
+            raise Refused("documents.err_numbering_latest_held", series=series.key,
+                          period=max(held, key=_order), field="latest")
     entry = (settings.get(CONFIRMED) or {}).get(series.key)
-    after = max(period, _covers_after(settings, series), key=_order)
-    if entry:
-        after = min(after, entry["after"], key=_order)
-    return {series.key: {"periods": sorted({*(entry["periods"] if entry else ()), period}), "after": after}}
+    afters = [a for a in (latest, entry and entry["after"]) if a is not None]
+    return {series.key: {"periods": sorted({*(entry["periods"] if entry else ()), period}),
+                         "after": min(afters, key=_order) if afters else None}}
 
 
 def _unconfirmed(settings: dict, series: _Series, period: str) -> bool:
     """Whether a restored company's ``series`` may not give a governed number in ``period``:
-    no confirmation names it, or vouches for every period after an earlier one of its kind."""
+    no confirmation names it, or names an earlier period of its kind as the latest the
+    authority's record has numbers in."""
     confirmed = settings.get(CONFIRMED)
     if confirmed is None:
         return False
     entry = confirmed.get(series.key)
     if entry is None:
         return True
-    after = _order(entry["after"])
+    after = entry["after"]
     return not (series.range or period in entry["periods"]
-                or len(_order(period)) == len(after) and _order(period) > after)
+                or after is not None and len(_order(period)) == len(_order(after)) and _order(period) > _order(after))
 
 
 async def claim_number(session: AsyncSession, company: Company, counter: str, day: date | None = None,
@@ -679,8 +686,10 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     """The series a restored company confirms on the governed Numbering row of ``doc_type``:
     the type's own (branch None) and each branch's own, with its pattern, whether one
     confirmation covers every period (an authority range, or a pattern with one period), the
-    periods it was confirmed for and after which it vouches for every period (None while it
-    is not), and the period after which a confirmation made now would. None for any other row."""
+    periods it was confirmed for, the period after which it vouches for every period (None
+    while no confirmation named the latest period the authority has numbers in), and the
+    latest period the series holds a counter for (None while it holds none). None for any
+    other row."""
     if settings.get(CONFIRMED) is None or not governed(settings, doc_type):
         return None
     branches = ((settings.get("sequences") or {}).get(counter) or {}).get("branch_series") or {}
@@ -688,9 +697,9 @@ def _confirmations(settings: dict, doc_type: str, counter: str) -> list[dict] | 
     for branch in (None, *branches):
         series = _series(settings, counter, branch)
         entry = (settings.get(CONFIRMED) or {}).get(series.key) or {}
-        covers_after = _covers_after(settings, series)
-        rows.append({"branch": branch, "pattern": series.pattern, "every_period": bool(series.range) or covers_after == "*",
-                     "periods": entry.get("periods"), "after": entry.get("after"), "covers_after": covers_after})
+        one = _period(series.pattern, _numbering_day(settings, series.pattern, None)) == "*"
+        rows.append({"branch": branch, "pattern": series.pattern, "every_period": bool(series.range) or one,
+                     "periods": entry.get("periods"), "after": entry.get("after"), "latest_held": _latest_held(series)})
     return rows
 
 
@@ -774,12 +783,14 @@ def _authority_ranges(doc_type: str, seq: dict, raw) -> dict[str, dict]:
 def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
                     pattern: str | None = None, next_num: int | None = None,
                     branch_series: dict | None = None, authority_range: dict | None = None,
-                    branch: str | None = None, day: date | None = None, confirm: bool = False) -> None:
+                    branch: str | None = None, day: date | None = None, confirm: bool = False,
+                    latest: date | None = None) -> None:
     """Update numbering config for a single doc type. ``branch_series`` and ``authority_range``
     replace the type's whole map; ``next_num`` sets the counter of the period ``day`` (default
     today) falls in, of the type's series or of ``branch``'s own series; a governed type
     (governed) never goes back to or below a number it already gave. ``confirm`` confirms
-    the period ``day`` falls in, of that series in a restored company (_confirmation).
+    the period ``day`` falls in, of that series in a restored company, and with ``latest`` every
+    period after the one ``latest`` falls in (_confirmation).
 
     ``company`` must come from locked_company(), as for next_doc_ref()."""
     require_doc_type(doc_type)
@@ -837,7 +848,8 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
                 raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
             writes[series.key] = _moved(series, period, next_num)
         if confirm:
-            confirmation = _confirmation(settings, series, period)
+            confirmation = _confirmation(settings, series, period, None if latest is None else _period(
+                series.pattern, _numbering_day(settings, series.pattern, latest)))
 
     # The counter's next number must be one a record can be stored under. A calendar the
     # country pack names that Celerp cannot use is refused where a number is given, not here,

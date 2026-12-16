@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Questa azienda è stata ripristinata da un backup, quindi l'autorità fiscale può avere numeri che questa copia non conosce, datati in qualsiasi periodo. Controlla il registro dell'autorità per ogni serie, poi conferma ogni periodo in cui numeri con una data al suo interno e il suo numero successivo. Lascia vuota la data per il periodo di oggi, e vuoto il numero successivo se quello mostrato è corretto.",
   "settings_sales.numbering_confirmed_periods": "Confermato per {periods} e per ogni periodo dopo {after}",
   "settings_sales.numbering_confirmed_all": "Confermato per ogni periodo",
-  "settings_sales.numbering_confirm_covers": "La conferma copre anche ogni periodo dopo {period}, oppure dopo il periodo della data inserita se è successivo. Conferma a parte ogni altro periodo in cui numeri, e ogni periodo successivo in cui l'autorità ha già dei numeri.",
+  "settings_sales.numbering_confirm_covers": "Una conferma copre solo il periodo della sua data. Se il registro dell'autorità non ha numeri dopo un certo periodo, inserisci anche una data di quel periodo come ultimo periodo con numeri, e ogni periodo successivo risulta confermato. Lascia vuoto se non sei sicuro.",
   "settings_sales.numbering_unconfirmed": "Non confermata",
   "settings_sales.numbering_branch_series": "Serie della filiale {pattern}",
   "tax_return.err_unreconciled": "Le caselle, le righe escluse e le liquidazioni sommano {boxes}, ma i conti d'imposta si sono mossi di {ledger} in questo periodo.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp ha spostato {count} documento che un'altra azienda ha condiviso con te da Documenti a Documenti condivisi, dove ora si trovano i documenti condivisi. Il contenuto non è cambiato. Apri Documenti condivisi per vederlo.",
   "notice.received_legacy.body_many": "Celerp ha spostato {count} documenti che altre aziende hanno condiviso con te da Documenti a Documenti condivisi, dove ora si trovano i documenti condivisi. Il contenuto non è cambiato. Apri Documenti condivisi per vederli.",
   "compliance.restored_unanswered": "Questo è stato inviato all'autorità fiscale prima che l'azienda fosse ripristinata da un backup, e il backup non contiene alcuna risposta. Cerca l'operazione {operation} nell'azienda originale o controlla il portale dell'autorità fiscale, quindi registra la risposta in Conformità fiscale > Operazioni. Fino ad allora non viene inviato nulla di nuovo.",
-  "event.tax_return.carried": "Invio della dichiarazione senza risposta mantenuto al ripristino"
+  "event.tax_return.carried": "Invio della dichiarazione senza risposta mantenuto al ripristino",
+  "settings_sales.numbering_confirmed_only": "Confermato solo per {periods}",
+  "settings_sales.numbering_latest_held": "Questa copia ha numeri fino a {period}",
+  "settings_sales.numbering_confirm_latest": "Ultimo periodo con numeri presso l'autorità",
+  "documents.err_numbering_latest_held": "Questa copia ha già numeri della serie {series} per {period}, quindi l'ultimo periodo con numeri presso l'autorità fiscale non può essere precedente. Inserisci una data in {period} o successiva, oppure lascia vuoto l'ultimo periodo."
 }

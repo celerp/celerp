@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Perusahaan ini dipulihkan dari cadangan, sehingga otoritas pajak mungkin memegang nomor yang tidak diketahui salinan ini, bertanggal di periode mana pun. Periksa catatan otoritas untuk setiap seri, lalu konfirmasi setiap periode tempat Anda memberi nomor dengan tanggal di dalamnya dan nomor berikutnya. Kosongkan tanggal untuk periode hari ini, dan kosongkan nomor berikutnya jika yang ditampilkan sudah benar.",
   "settings_sales.numbering_confirmed_periods": "Dikonfirmasi untuk {periods} dan untuk setiap periode setelah {after}",
   "settings_sales.numbering_confirmed_all": "Dikonfirmasi untuk setiap periode",
-  "settings_sales.numbering_confirm_covers": "Konfirmasi juga mencakup setiap periode setelah {period}, atau setelah periode tanggal yang Anda masukkan jika lebih akhir. Konfirmasi tersendiri setiap periode lain tempat Anda memberi nomor, dan setiap periode berikutnya yang nomornya sudah dipegang otoritas.",
+  "settings_sales.numbering_confirm_covers": "Konfirmasi hanya mencakup periode tanggalnya. Jika catatan otoritas tidak memiliki nomor setelah periode tertentu, masukkan juga tanggal pada periode itu sebagai periode terakhir yang memiliki nomor, maka setiap periode sesudahnya juga terkonfirmasi. Biarkan kosong jika Anda tidak yakin.",
   "settings_sales.numbering_unconfirmed": "Belum dikonfirmasi",
   "settings_sales.numbering_branch_series": "Seri cabang {pattern}",
   "tax_return.err_unreconciled": "Kolom, baris yang dikecualikan, dan penyelesaian berjumlah {boxes}, tetapi akun pajak bergerak {ledger} pada periode ini.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya.",
   "notice.received_legacy.body_many": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya.",
   "compliance.restored_unanswered": "Ini dikirim ke otoritas pajak sebelum perusahaan dipulihkan dari cadangan, dan cadangan tidak memuat jawaban. Cari operasi {operation} di perusahaan asal, atau periksa portal otoritas pajak, lalu catat jawabannya di Kepatuhan pajak > Operasi. Sampai saat itu tidak ada yang dikirim ulang.",
-  "event.tax_return.carried": "Penyampaian SPT tanpa jawaban dipertahankan saat pemulihan"
+  "event.tax_return.carried": "Penyampaian SPT tanpa jawaban dipertahankan saat pemulihan",
+  "settings_sales.numbering_confirmed_only": "Dikonfirmasi hanya untuk {periods}",
+  "settings_sales.numbering_latest_held": "Salinan ini memiliki nomor hingga {period}",
+  "settings_sales.numbering_confirm_latest": "Periode terakhir yang memiliki nomor di otoritas",
+  "documents.err_numbering_latest_held": "Salinan ini sudah memiliki nomor seri {series} untuk {period}, jadi periode terakhir yang memiliki nomor di otoritas pajak tidak boleh lebih awal. Masukkan tanggal pada {period} atau sesudahnya, atau kosongkan periode terakhir."
 }

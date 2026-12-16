@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Esta empresa foi restaurada a partir de uma cópia de segurança, por isso a autoridade tributária pode ter números que esta cópia não conhece, datados em qualquer período. Verifique o registo da autoridade para cada série e confirme cada período em que numerar com uma data nele e o seu próximo número. Deixe a data vazia para o período de hoje, e o próximo número vazio se o mostrado estiver certo.",
   "settings_sales.numbering_confirmed_periods": "Confirmado para {periods} e para cada período depois de {after}",
   "settings_sales.numbering_confirmed_all": "Confirmado para todos os períodos",
-  "settings_sales.numbering_confirm_covers": "Confirmar também cobre cada período depois de {period}, ou depois do período da data que introduzir se for posterior. Confirme separadamente cada outro período em que numerar, e qualquer período posterior em que a autoridade já tenha números.",
+  "settings_sales.numbering_confirm_covers": "Uma confirmação cobre apenas o período da sua data. Se o registo da autoridade não tiver números após um certo período, indique também uma data nesse período como o último período com números, e cada período seguinte fica também confirmado. Deixe vazio se não tiver a certeza.",
   "settings_sales.numbering_unconfirmed": "Não confirmada",
   "settings_sales.numbering_branch_series": "Série da filial {pattern}",
   "tax_return.err_unreconciled": "Os campos, as linhas excluídas e as liquidações somam {boxes}, mas as contas de tributos movimentaram {ledger} neste período.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "O Celerp moveu {count} documento que outra empresa compartilhou com você de Documentos para Documentos compartilhados, onde ficam agora os documentos compartilhados. O conteúdo não mudou. Abra Documentos compartilhados para vê-lo.",
   "notice.received_legacy.body_many": "O Celerp moveu {count} documentos que outras empresas compartilharam com você de Documentos para Documentos compartilhados, onde ficam agora os documentos compartilhados. O conteúdo não mudou. Abra Documentos compartilhados para vê-los.",
   "compliance.restored_unanswered": "Isto foi enviado à autoridade fiscal antes de a empresa ser restaurada a partir de um backup, e o backup não contém nenhuma resposta. Procure a operação {operation} na empresa original ou consulte o portal da autoridade fiscal e, em seguida, registre a resposta em Conformidade tributária > Operações. Até lá, nada é enviado novamente.",
-  "event.tax_return.carried": "Envio de declaração sem resposta mantido na restauração"
+  "event.tax_return.carried": "Envio de declaração sem resposta mantido na restauração",
+  "settings_sales.numbering_confirmed_only": "Confirmado apenas para {periods}",
+  "settings_sales.numbering_latest_held": "Esta cópia tem números até {period}",
+  "settings_sales.numbering_confirm_latest": "Último período com números na autoridade",
+  "documents.err_numbering_latest_held": "Esta cópia já tem números da série {series} para {period}, por isso o último período com números na autoridade tributária não pode ser anterior. Indique uma data em {period} ou posterior, ou deixe o último período vazio."
 }

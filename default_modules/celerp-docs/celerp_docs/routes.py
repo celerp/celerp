@@ -1695,7 +1695,8 @@ class SequencePatch(BaseModel):
     authority_range: dict | None = Field(default=None, description="The number range a tax authority granted each series, {series: {from, to, expires, reference}}, the series being the document type or <type>@<branch_id>; replaces the whole map.")
     branch: str | None = Field(default=None, description="The branch whose own series `next` sets, instead of the type's series.")
     day: _date | None = Field(default=None, description="A day in the numbering period whose counter `next` sets, or `confirm` confirms, for documents dated in that period; today when absent.")
-    confirm: bool = Field(default=False, description="In a company restored from a backup, confirm the series (the type's, or `branch`'s own) against the tax authority's record, so it can give governed numbers: covers every period it holds a counter for, the period of `day` and every period that starts later.")
+    confirm: bool = Field(default=False, description="In a company restored from a backup, confirm the series (the type's, or `branch`'s own) against the tax authority's record for the period of `day`, so it can give governed numbers in that period.")
+    latest: _date | None = Field(default=None, description="With `confirm`: a day in the latest period in which the tax authority's record has numbers of the series; every period after it is confirmed too. Refused when the series holds a counter in a later period.")
 
 
 @router.get("/sequences", dependencies=[require_permission("manage_module_settings")], openapi_extra={"x-celerp-agent": True}, summary="List the numbering sequence of each document type, such as the next invoice number.")
@@ -1726,7 +1727,7 @@ async def patch_sequence(doc_type: str, payload: SequencePatch, company_id: str 
     try:
         update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next,
                         branch_series=payload.branch_series, authority_range=payload.authority_range,
-                        branch=payload.branch, day=payload.day, confirm=payload.confirm)
+                        branch=payload.branch, day=payload.day, confirm=payload.confirm, latest=payload.latest)
     except Refused as e:
         raise HTTPException(status_code=422, detail=e.detail) from e
     row = next(r for r in await numbering_rows(session, company) if r["doc_type"] == doc_type)

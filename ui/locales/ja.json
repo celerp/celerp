@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "この会社はバックアップから復元されたため、税務当局はこのコピーが把握していない番号を、どの期間の日付でも保有している可能性があります。各系列について当局の記録を確認し、採番する各期間を、その期間内の日付と次の番号とともに確認してください。今日の期間なら日付は空欄、表示された番号が正しければ次の番号は空欄のままで構いません。",
   "settings_sales.numbering_confirmed_periods": "{periods} と {after} より後のすべての期間について確認済み",
   "settings_sales.numbering_confirmed_all": "すべての期間について確認済み",
-  "settings_sales.numbering_confirm_covers": "確認は {period} より後のすべての期間にも適用されます。入力した日付の期間の方が後であれば、その期間より後に適用されます。採番するその他の期間と、当局がすでに番号を保有している後の期間は、それぞれ個別に確認してください。",
+  "settings_sales.numbering_confirm_covers": "確認は、その日付の期間だけに適用されます。当局の記録にある期間より後の番号がない場合は、その期間内の日付を「番号のある最後の期間」として入力してください。その後のすべての期間も確認済みになります。不明な場合は空欄のままにしてください。",
   "settings_sales.numbering_unconfirmed": "未確認",
   "settings_sales.numbering_branch_series": "支店の系列 {pattern}",
   "tax_return.err_unreconciled": "ボックス、除外した明細、精算の合計は {boxes} ですが、この期間に税勘定は {ledger} 動いています。",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。",
   "notice.received_legacy.body_many": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。",
   "compliance.restored_unanswered": "これは会社をバックアップから復元する前に税務当局へ送信されたもので、バックアップには回答が含まれていません。元の会社で処理 {operation} を確認するか、税務当局のポータルを確認してから、「税務コンプライアンス > 処理」で回答を記録してください。それまでは再送信されません。",
-  "event.tax_return.carried": "回答のない申告の提出を復元時に保持"
+  "event.tax_return.carried": "回答のない申告の提出を復元時に保持",
+  "settings_sales.numbering_confirmed_only": "{periods} のみ確認済み",
+  "settings_sales.numbering_latest_held": "このコピーには {period} までの番号があります",
+  "settings_sales.numbering_confirm_latest": "当局で番号のある最後の期間",
+  "documents.err_numbering_latest_held": "このコピーには {period} の {series} 系列の番号がすでにあるため、税務当局で番号のある最後の期間をそれより前にすることはできません。{period} 以降の日付を入力するか、最後の期間を空欄にしてください。"
 }

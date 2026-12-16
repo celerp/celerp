@@ -317,10 +317,10 @@ async def test_restored_copy_issues_no_governed_number_until_its_series_is_confi
         real_engine, real_client, zz_modules, data_dir):
     """A backup taken before an invoice the authority accepted, restored as a new company: the
     copy holds the backup's counters, so its governed numbers are refused until a person confirms
-    the series. Setting a next number is not the confirmation. The confirmation covers the
-    counters the copy carries and today's period, never an older period it holds no counter for,
-    which is confirmed with its own next number; a period that starts after the confirmation is
-    not refused. A copy of that copy has to confirm again."""
+    the series. Setting a next number is not the confirmation. A confirmation covers the period
+    it names, never an older or a later one, which is confirmed with its own next number; a
+    period after the latest one the person names as holding numbers at the authority is not
+    refused. A copy of that copy has to confirm again."""
     auth = await _governed_company(real_engine, real_client)
     before = await download(real_client, auth["tok"])
     doc_id, r = await _issue(real_client, auth)
@@ -348,6 +348,10 @@ async def test_restored_copy_issues_no_governed_number_until_its_series_is_confi
     r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True})
     assert r.status_code == 200, r.text
     assert _unconfirmed(await post(real_client, copy, f"/docs/{draft}/finalize"))
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{await _dated(real_client, copy, later)}/finalize"))
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"],
+                                json={"confirm": True, "latest": today.isoformat()})
+    assert r.status_code == 200, r.text
     r = await post(real_client, copy, f"/docs/{await _dated(real_client, copy, later)}/finalize")
     assert not _unconfirmed(r), r.text
     r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"],
@@ -480,14 +484,14 @@ async def test_a_restored_series_numbers_a_period_only_after_its_own_confirmatio
     assert await _claim(monkeypatch, company, day, branch) == _REFUSED, "another series' confirmation vouched"
     if source_gave:
         # After the backup the source gave the period's next number; the authority's record shows it,
-        # and the page states that today's confirmation covers later periods, so the period is named.
+        # so the period is confirmed with that next number.
         held = carried
         update_sequence(company, "invoice", confirm=True, next_num=held + 1, day=day, branch=branch)
         update_sequence(company, "invoice", confirm=True, branch=branch)
         assert await _numbers(monkeypatch, company, day, branch) == [held + 1, held + 2]
         return
-    # Today's period confirmed. The moved counter is the latest the series holds, so a later period
-    # here is not covered: only today's period, an authority range and a one-period series are.
+    # Today's period confirmed, with no latest period named: only today's period, an authority
+    # range and a one-period series are covered.
     update_sequence(company, "invoice", confirm=True, branch=branch)
     covered = kind == "range" or _same_period(grain, day, CONFIRM_DAY)
     got = await _numbers(monkeypatch, company, day, branch)
@@ -507,11 +511,14 @@ async def test_a_restored_series_numbers_a_period_only_after_its_own_confirmatio
 @pytest.mark.parametrize("carried_later", [False, True])
 @pytest.mark.parametrize("grain", sorted(_GRAINS))
 @pytest.mark.parametrize("kind", ["own", "branch", "range"])
-async def test_a_confirmation_covers_the_later_periods_the_page_states(monkeypatch, kind, grain, carried_later):
-    """Today's confirmation also covers every period after the latest of today's period and the
-    periods the series holds a counter for, as the page states (a post-dated number the backup
-    carries moves that period later); every period up to it stays held until it is confirmed.
-    An authority range is one counter: one confirmation covers every period."""
+async def test_later_periods_are_covered_only_after_the_latest_period_named(monkeypatch, kind, grain, carried_later):
+    """A bare confirmation of today's period vouches for no later period: the copy cannot know a
+    post-dated number the authority accepted after the backup. Naming the latest period the
+    authority's record has numbers in covers every period after it, from 1 with no gap; that
+    period and every one up to it stay held until each is confirmed. A latest period earlier than
+    one the copy holds a counter for is refused. An authority range is one counter: one
+    confirmation covers every period."""
+    from celerp.accounting_roles import Refused
     from celerp_docs.sequences import _confirmations, update_sequence
 
     branch = "b1" if kind == "branch" else None
@@ -520,28 +527,42 @@ async def test_a_confirmation_covers_the_later_periods_the_page_states(monkeypat
     monkeypatch.setattr("celerp_docs.sequences.business_today", lambda tz=None: CONFIRM_DAY)
     monkeypatch.setattr("celerp_docs.sequences.governed", lambda settings, doc_type: True)
     shown = {row["branch"]: row for row in _confirmations(company.settings, "invoice", "invoice")}[branch]
+    every = kind == "range" or grain == "none"
+    assert shown["every_period"] == every
+    if kind != "range":
+        assert shown["latest_held"] == ("*" if grain == "none" else str(carried_day.year) if grain == "yearly"
+                                        else f"{carried_day.year}/{carried_day.month:02d}")
     update_sequence(company, "invoice", confirm=True, branch=branch)
+    later = ("later_1", "later_6", "later_13")
+    for name in later:
+        got = await _claim(monkeypatch, company, _PERIODS[name], branch)
+        same = _same_period(grain, _PERIODS[name], CONFIRM_DAY)
+        assert (got != _REFUSED) == (every or same), f"bare Confirm x {name} gave {got}"
+    if every:
+        return
+    if carried_later and grain != "none":
+        with pytest.raises(Refused) as refused:
+            update_sequence(company, "invoice", confirm=True, branch=branch, latest=CONFIRM_DAY)
+        assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    latest = max(carried_day, CONFIRM_DAY)
+    update_sequence(company, "invoice", confirm=True, branch=branch, latest=latest)
     named = []
-    for name in ("later_1", "later_6", "later_13"):
+    for name in later:
         day = _PERIODS[name]
         got = await _claim(monkeypatch, company, day, branch)
-        latest = carried_day if carried_later else CONFIRM_DAY
         after = day.year > latest.year if grain == "yearly" else (day.year, day.month) > (latest.year, latest.month)
-        if kind == "range" or grain == "none":
-            assert got != _REFUSED, f"{name}: {got}"
-            assert shown["every_period"]
-        elif after:
+        if after:
             # A period no counter names starts at 1, and the next document of it continues.
-            earlier = [_PERIODS[n] for n in ("later_1", "later_6") if _PERIODS[n] < day and _same_period(grain, _PERIODS[n], day)]
-            assert int(got.rsplit("-", 1)[1]) == 1 + len(earlier), f"{name} after the stated period gave {got}"
-        elif not any(_same_period(grain, d, day) for d in named):
-            assert got == _REFUSED, f"{name}, up to the carried later counter, gave {got}"
+            earlier = [_PERIODS[n] for n in later if _PERIODS[n] < day and _same_period(grain, _PERIODS[n], day)]
+            assert int(got.rsplit("-", 1)[1]) == 1 + len(earlier), f"{name} after the latest period named gave {got}"
+        elif _same_period(grain, day, CONFIRM_DAY) or any(_same_period(grain, d, day) for d in named):
+            assert got != _REFUSED
+        else:
+            assert got == _REFUSED, f"{name}, up to the latest period named, gave {got}"
             named.append(day)
             update_sequence(company, "invoice", confirm=True, next_num=CARRIED if _same_period(grain, day, carried_day) else 1,
                             day=day, branch=branch)
             assert await _claim(monkeypatch, company, day, branch) != _REFUSED
-        if kind != "range" and grain != "none":
-            assert shown["covers_after"] == (str(latest.year) if grain == "yearly" else f"{latest.year}/{latest.month:02d}")
 
 
 def test_a_branch_the_type_numbers_no_series_for_is_refused():

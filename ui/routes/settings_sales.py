@@ -412,7 +412,7 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
-        data = {"confirm": True, **{field: value for field in ("branch", "day")
+        data = {"confirm": True, **{field: value for field in ("branch", "day", "latest")
                                     if (value := str(form.get(field) or "").strip())}}
         try:
             sequences = await api.get_doc_sequences(token)
@@ -573,31 +573,39 @@ def _numbering_row(dt: str, seq: dict, *, editing: tuple[str, str] | None = None
 
 def _numbering_confirm(dt: str, series: list[dict]) -> FT:
     """A restored company's confirmation of the governed series of ``dt`` (the API row's
-    ``confirmation``): each series with the periods it was confirmed for and the periods a
-    confirmation made now also covers, and the form that confirms one period of one, with
-    the date and next number of that period when they are given."""
+    ``confirmation``): each series with the periods it was confirmed for, and the form that
+    confirms one period of one, with the date and next number of that period when they are
+    given, and a date in the latest period the authority's record has numbers in, which also
+    confirms every period after it."""
     def label(s: dict) -> str:
         return doc_type_label(dt) if s["branch"] is None else t("settings_sales.numbering_branch_series", pattern=s["pattern"])
 
     def status(s: dict) -> str:
+        if s["every_period"] and s["periods"] is not None:
+            return t("settings_sales.numbering_confirmed_all")
         if s["periods"] is None:
             done = t("settings_sales.numbering_unconfirmed")
-        elif s["every_period"]:
-            return t("settings_sales.numbering_confirmed_all")
+        elif s["after"] is None:
+            done = t("settings_sales.numbering_confirmed_only", periods=", ".join(s["periods"]))
         else:
             done = t("settings_sales.numbering_confirmed_periods", periods=", ".join(s["periods"]), after=s["after"])
-        return done if s["every_period"] else f"{done}. {t('settings_sales.numbering_confirm_covers', period=s['covers_after'])}"
+        if s["every_period"] or s["latest_held"] is None:
+            return done
+        return f"{done}. {t('settings_sales.numbering_latest_held', period=s['latest_held'])}"
 
     choose = (searchable_select("branch", [("", label(s)) if s["branch"] is None else (s["branch"], label(s))
                                            for s in series], aria_label=t("field.branch_id"))
               if len(series) > 1 else Input(type="hidden", name="branch", value=""))
     return Form(
         P(t("settings_sales.numbering_confirm_hint"), cls="settings-hint"),
+        P(t("settings_sales.numbering_confirm_covers"), cls="settings-hint"),
         *[P(f"{label(s)}: {status(s)}", cls="text-muted") for s in series],
         choose,
         Input(type="date", name="day", aria_label=t("th.date"), cls="form-input form-input--sm"),
         Input(type="number", name="next", min="1", placeholder=t("th.next"), aria_label=t("th.next"),
               cls="form-input form-input--sm"),
+        Label(t("settings_sales.numbering_confirm_latest"),
+              Input(type="date", name="latest", cls="form-input form-input--sm")),
         Button(t("settings_sales.numbering_confirm"), type="submit", cls="btn btn--xs btn--primary"),
         hx_post=f"/settings/numbering/{dt}/confirm", hx_target="closest tr", hx_swap="outerHTML",
         cls="numbering-confirm",

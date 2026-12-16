@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Dieses Unternehmen wurde aus einer Sicherung wiederhergestellt, daher kann die Steuerbehörde Nummern haben, die diese Kopie nicht kennt, datiert in jedem Zeitraum. Prüfen Sie die Aufzeichnungen der Behörde für jede Serie und bestätigen Sie dann jeden Zeitraum, in dem Sie nummerieren, mit einem Datum darin und seiner nächsten Nummer. Lassen Sie das Datum für den heutigen Zeitraum leer und die nächste Nummer leer, wenn die angezeigte stimmt.",
   "settings_sales.numbering_confirmed_periods": "Bestätigt für {periods} und für jeden Zeitraum nach {after}",
   "settings_sales.numbering_confirmed_all": "Bestätigt für jeden Zeitraum",
-  "settings_sales.numbering_confirm_covers": "Die Bestätigung gilt auch für jeden Zeitraum nach {period} oder, falls später, nach dem Zeitraum des eingegebenen Datums. Bestätigen Sie jeden anderen Zeitraum, in dem Sie nummerieren, einzeln, ebenso jeden späteren Zeitraum, in dem die Behörde bereits Nummern hat.",
+  "settings_sales.numbering_confirm_covers": "Eine Bestätigung gilt nur für den Zeitraum ihres Datums. Wenn das Register der Behörde nach einem bestimmten Zeitraum keine Nummern enthält, geben Sie zusätzlich ein Datum in diesem Zeitraum als letzten Zeitraum mit Nummern ein; dann ist auch jeder spätere Zeitraum bestätigt. Lassen Sie das Feld leer, wenn Sie unsicher sind.",
   "settings_sales.numbering_unconfirmed": "Nicht bestätigt",
   "settings_sales.numbering_branch_series": "Filialserie {pattern}",
   "tax_return.err_unreconciled": "Die Felder, die ausgeschlossenen Zeilen und die Ausgleiche ergeben zusammen {boxes}, die Steuerkonten haben sich in diesem Zeitraum aber um {ledger} bewegt.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp hat {count} Dokument, das ein anderes Unternehmen mit Ihnen geteilt hat, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um es anzusehen.",
   "notice.received_legacy.body_many": "Celerp hat {count} Dokumente, die andere Unternehmen mit Ihnen geteilt haben, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um sie anzusehen.",
   "compliance.restored_unanswered": "Dies wurde an die Steuerbehörde gesendet, bevor das Unternehmen aus einer Sicherung wiederhergestellt wurde, und die Sicherung enthält keine Antwort. Suchen Sie den Vorgang {operation} im ursprünglichen Unternehmen oder prüfen Sie das Portal der Steuerbehörde und erfassen Sie die Antwort dann unter „Steuerrechtliche Compliance > Vorgänge“. Bis dahin wird nichts erneut gesendet.",
-  "event.tax_return.carried": "Unbeantwortete Steuererklärung bei der Wiederherstellung beibehalten"
+  "event.tax_return.carried": "Unbeantwortete Steuererklärung bei der Wiederherstellung beibehalten",
+  "settings_sales.numbering_confirmed_only": "Nur für {periods} bestätigt",
+  "settings_sales.numbering_latest_held": "Diese Kopie hat Nummern bis {period}",
+  "settings_sales.numbering_confirm_latest": "Letzter Zeitraum mit Nummern bei der Behörde",
+  "documents.err_numbering_latest_held": "Diese Kopie enthält bereits Nummern der Serie {series} für {period}, daher kann der letzte Zeitraum mit Nummern bei der Steuerbehörde nicht früher liegen. Geben Sie ein Datum in {period} oder später ein, oder lassen Sie den letzten Zeitraum leer."
 }

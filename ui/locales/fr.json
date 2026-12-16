@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Cette entreprise a été restaurée depuis une sauvegarde : l'administration fiscale peut donc détenir des numéros que cette copie ne connaît pas, datés de n'importe quelle période. Vérifiez le registre de l'administration pour chaque série, puis confirmez chaque période dans laquelle vous numérotez avec une date de cette période et son prochain numéro. Laissez la date vide pour la période du jour, et le prochain numéro vide si celui affiché est correct.",
   "settings_sales.numbering_confirmed_periods": "Confirmé pour {periods} et pour chaque période après {after}",
   "settings_sales.numbering_confirmed_all": "Confirmé pour toutes les périodes",
-  "settings_sales.numbering_confirm_covers": "La confirmation couvre aussi chaque période après {period}, ou après la période de la date saisie si elle est plus tardive. Confirmez séparément chaque autre période dans laquelle vous numérotez, ainsi que toute période ultérieure où l'administration détient déjà des numéros.",
+  "settings_sales.numbering_confirm_covers": "Une confirmation ne couvre que la période de sa date. Si le registre de l'administration ne contient aucun numéro après une période donnée, saisissez aussi une date de cette période comme dernière période avec des numéros : chaque période suivante est alors confirmée aussi. Laissez ce champ vide en cas de doute.",
   "settings_sales.numbering_unconfirmed": "Non confirmée",
   "settings_sales.numbering_branch_series": "Série de l'établissement {pattern}",
   "tax_return.err_unreconciled": "Les cases, les lignes exclues et les règlements totalisent {boxes}, mais les comptes de taxe ont bougé de {ledger} sur cette période.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp a déplacé {count} document qu'une autre entreprise a partagé avec vous de Documents vers Documents partagés, où se trouvent désormais les documents partagés. Son contenu n'a pas changé. Ouvrez Documents partagés pour le voir.",
   "notice.received_legacy.body_many": "Celerp a déplacé {count} documents que d'autres entreprises ont partagés avec vous de Documents vers Documents partagés, où se trouvent désormais les documents partagés. Leur contenu n'a pas changé. Ouvrez Documents partagés pour les voir.",
   "compliance.restored_unanswered": "Ceci a été envoyé à l'administration fiscale avant la restauration de l'entreprise depuis une sauvegarde, et la sauvegarde ne contient aucune réponse. Recherchez l'opération {operation} dans l'entreprise d'origine ou consultez le portail de l'administration fiscale, puis enregistrez la réponse dans Conformité fiscale > Opérations. D'ici là, rien n'est renvoyé.",
-  "event.tax_return.carried": "Déclaration fiscale sans réponse conservée à la restauration"
+  "event.tax_return.carried": "Déclaration fiscale sans réponse conservée à la restauration",
+  "settings_sales.numbering_confirmed_only": "Confirmé pour {periods} uniquement",
+  "settings_sales.numbering_latest_held": "Cette copie a des numéros jusqu'à {period}",
+  "settings_sales.numbering_confirm_latest": "Dernière période avec des numéros auprès de l'administration",
+  "documents.err_numbering_latest_held": "Cette copie contient déjà des numéros de la série {series} pour {period} : la dernière période avec des numéros auprès de l'administration fiscale ne peut donc pas être antérieure. Saisissez une date de {period} ou postérieure, ou laissez la dernière période vide."
 }

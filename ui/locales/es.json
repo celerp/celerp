@@ -9943,7 +9943,7 @@
   "settings_sales.numbering_confirm_hint": "Esta empresa se restauró desde una copia de seguridad, así que la autoridad tributaria puede tener números que esta copia no conoce, fechados en cualquier período. Compruebe el registro de la autoridad para cada serie y confirme cada período en el que numere con una fecha dentro de él y su siguiente número. Deje la fecha vacía para el período de hoy, y el siguiente número vacío si el mostrado es correcto.",
   "settings_sales.numbering_confirmed_periods": "Confirmado para {periods} y para cada período posterior a {after}",
   "settings_sales.numbering_confirmed_all": "Confirmado para todos los períodos",
-  "settings_sales.numbering_confirm_covers": "Confirmar también cubre cada período posterior a {period}, o posterior al período de la fecha que introduzca si es más tarde. Confirme por separado cada otro período en el que numere, y cualquier período posterior en el que la autoridad ya tenga números.",
+  "settings_sales.numbering_confirm_covers": "Una confirmación cubre solo el período de su fecha. Si el registro de la autoridad no tiene números después de cierto período, indique también una fecha de ese período como último período con números, y cada período posterior queda confirmado también. Déjelo vacío si no está seguro.",
   "settings_sales.numbering_unconfirmed": "Sin confirmar",
   "settings_sales.numbering_branch_series": "Serie de la sucursal {pattern}",
   "tax_return.err_unreconciled": "Las casillas, las líneas excluidas y las liquidaciones suman {boxes}, pero las cuentas tributarias se movieron {ledger} en este periodo.",
@@ -10053,5 +10053,9 @@
   "notice.received_legacy.body_one": "Celerp movió {count} documento que otra empresa compartió con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlo.",
   "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos.",
   "compliance.restored_unanswered": "Esto se envió a la autoridad tributaria antes de que la empresa se restaurara desde una copia de seguridad, y la copia no contiene ninguna respuesta. Busque la operación {operation} en la empresa original o consulte el portal de la autoridad tributaria y, después, registre la respuesta en Cumplimiento tributario > Operaciones. Hasta entonces no se vuelve a enviar nada.",
-  "event.tax_return.carried": "Presentación de declaración sin respuesta conservada al restaurar"
+  "event.tax_return.carried": "Presentación de declaración sin respuesta conservada al restaurar",
+  "settings_sales.numbering_confirmed_only": "Confirmado solo para {periods}",
+  "settings_sales.numbering_latest_held": "Esta copia tiene números hasta {period}",
+  "settings_sales.numbering_confirm_latest": "Último período con números en la autoridad",
+  "documents.err_numbering_latest_held": "Esta copia ya tiene números de la serie {series} para {period}, así que el último período con números en la autoridad tributaria no puede ser anterior. Indique una fecha de {period} o posterior, o deje vacío el último período."
 }
