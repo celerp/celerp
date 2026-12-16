@@ -573,8 +573,9 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # unless the person also names the latest period the authority's record has numbers in: every
 # period after that one is then covered, since the authority holds no number there. A copy
 # cannot know a post-dated number the authority accepted after the backup, so coverage of a
-# later period is never inferred from today's date or the copy's counters; the latest period
-# named is refused when the copy itself holds a counter in a period after it. Every other period
+# later period is never inferred from today's date or the copy's counters. The latest period
+# named most recently is the one in force; it is refused when the series holds a counter in a
+# period after it, a period confirmed with next number 1 aside. Every other period
 # stays held until its own confirmation. An authority range counts one counter in every period
 # (_counter), so one confirmation of it covers them all.
 def _order(period: str) -> tuple[str, ...]:
@@ -586,21 +587,24 @@ def _latest_held(series: _Series) -> str | None:
     return max(series.state.get("period_counters") or {}, key=_order, default=None)
 
 
-def _confirmation(settings: dict, series: _Series, period: str, latest: str | None) -> dict:
-    """The confirmation of ``series`` for ``period`` (saved by _store), added to its earlier
-    confirmations: the periods they name, and the earliest period ``latest`` one of them named
-    as the latest the authority's record has numbers in (None while none did). ``latest`` is
-    refused when the series holds a counter in a later period of its kind."""
+def _confirmation(settings: dict, series: _Series, period: str, latest: str | None, state: dict) -> dict:
+    """The confirmation of ``series`` for ``period`` (saved by _store), added to the periods its
+    earlier confirmations name. ``latest``, the latest period the authority's record has numbers
+    in, replaces the one named before (None keeps it): the most recent statement is the one in
+    force. It is refused when ``state``, the series once this call is saved, holds a counter in a
+    later period of its kind, other than a confirmed period whose next number is 1."""
+    entry = (settings.get(CONFIRMED) or {}).get(series.key)
+    periods = sorted({*(entry["periods"] if entry else ()), period})
     if latest is not None and not series.range:
-        held = [p for p in series.state.get("period_counters") or {}
-                if len(_order(p)) == len(_order(latest)) and _order(p) > _order(latest)]
+        counters = state.get("period_counters") or {}
+        held = [p for p, n in counters.items()
+                if len(_order(p)) == len(_order(latest)) and _order(p) > _order(latest)
+                and not (p in periods and int(n or 1) <= 1)]
         if held:
             raise Refused("documents.err_numbering_latest_held", series=series.key,
                           period=max(held, key=_order), field="latest")
-    entry = (settings.get(CONFIRMED) or {}).get(series.key)
-    afters = [a for a in (latest, entry and entry["after"]) if a is not None]
-    return {series.key: {"periods": sorted({*(entry["periods"] if entry else ()), period}),
-                         "after": min(afters, key=_order) if afters else None}}
+    return {series.key: {"periods": periods,
+                         "after": latest if latest is not None else entry and entry["after"]}}
 
 
 def _unconfirmed(settings: dict, series: _Series, period: str) -> bool:
@@ -849,7 +853,7 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
             writes[series.key] = _moved(series, period, next_num)
         if confirm:
             confirmation = _confirmation(settings, series, period, None if latest is None else _period(
-                series.pattern, _numbering_day(settings, series.pattern, latest)))
+                series.pattern, _numbering_day(settings, series.pattern, latest)), writes.get(series.key, series.state))
 
     # The counter's next number must be one a record can be stored under. A calendar the
     # country pack names that Celerp cannot use is refused where a number is given, not here,

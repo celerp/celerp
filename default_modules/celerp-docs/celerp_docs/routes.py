@@ -1696,7 +1696,7 @@ class SequencePatch(BaseModel):
     branch: str | None = Field(default=None, description="The branch whose own series `next` sets, instead of the type's series.")
     day: _date | None = Field(default=None, description="A day in the numbering period whose counter `next` sets, or `confirm` confirms, for documents dated in that period; today when absent.")
     confirm: bool = Field(default=False, description="In a company restored from a backup, confirm the series (the type's, or `branch`'s own) against the tax authority's record for the period of `day`, so it can give governed numbers in that period.")
-    latest: _date | None = Field(default=None, description="With `confirm`: a day in the latest period in which the tax authority's record has numbers of the series; every period after it is confirmed too. Refused when the series holds a counter in a later period.")
+    latest: _date | None = Field(default=None, description="With `confirm`: a day in the latest period in which the tax authority's record has numbers of the series; every period after it is confirmed too, in place of the one named before. Refused when the series, once this request is saved, holds a counter in a later period (a confirmed period whose next number is 1 aside).")
 
 
 @router.get("/sequences", dependencies=[require_permission("manage_module_settings")], openapi_extra={"x-celerp-agent": True}, summary="List the numbering sequence of each document type, such as the next invoice number.")

@@ -565,6 +565,53 @@ async def test_later_periods_are_covered_only_after_the_latest_period_named(monk
             assert await _claim(monkeypatch, company, day, branch) != _REFUSED
 
 
+@pytest.mark.parametrize("kind", ["own", "branch"])
+async def test_the_latest_period_named_most_recently_is_the_one_in_force(monkeypatch, kind):
+    """A later statement of the latest period the authority's record has numbers in replaces an
+    earlier one, so a narrower statement holds the periods it no longer covers. A latest period is
+    checked against the series once the call is saved: a period the same call confirms with a
+    next number above 1 refuses an earlier one; with next number 1 it does not."""
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import update_sequence
+
+    branch = "b1" if kind == "branch" else None
+    company = _restored_company(kind, "monthly")
+    jan, feb, mar = dt.date(2027, 1, 2), dt.date(2027, 2, 3), dt.date(2027, 3, 4)
+    # One call names 2026/12 as the latest period and confirms 2027/02 with next number 5.
+    with pytest.raises(Refused) as refused:
+        update_sequence(company, "invoice", confirm=True, next_num=5, day=feb, branch=branch, latest=CONFIRM_DAY)
+    assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    assert refused.value.detail["params"]["period"] == "2027/02"
+    assert await _claim(monkeypatch, company, jan, branch) == _REFUSED, "a refused confirmation was saved"
+    # Next number 1 in 2027/02 says the authority holds none there: 2026/12 stands as the latest.
+    update_sequence(company, "invoice", confirm=True, next_num=1, day=feb, branch=branch, latest=CONFIRM_DAY)
+    assert await _numbers(monkeypatch, company, jan, branch) == [1, 2]
+    # The authority's record then shows a number in 2027/02: the narrower statement replaces 2026/12.
+    company = _restored_company(kind, "monthly")
+    update_sequence(company, "invoice", confirm=True, branch=branch, latest=CONFIRM_DAY)
+    update_sequence(company, "invoice", confirm=True, next_num=3, day=feb, branch=branch, latest=feb)
+    assert await _claim(monkeypatch, company, jan, branch) == _REFUSED, "2027/01 is no longer covered"
+    assert await _numbers(monkeypatch, company, feb, branch) == [3, 4]
+    assert await _numbers(monkeypatch, company, mar, branch) == [1, 2]
+    update_sequence(company, "invoice", confirm=True, next_num=1, day=jan, branch=branch)
+    assert await _numbers(monkeypatch, company, jan, branch) == [1, 2]
+
+
+@pytest.mark.parametrize("grains", [("yearly", "monthly"), ("monthly", "yearly")])
+async def test_a_latest_period_named_after_a_pattern_change_covers_the_periods_after_it(monkeypatch, grains):
+    """The latest period named under the new pattern replaces the one named under the old, so
+    the periods after it keep numbering."""
+    from celerp_docs.sequences import update_sequence
+
+    before, after = grains
+    company = _restored_company("own", before)
+    update_sequence(company, "invoice", confirm=True, latest=CONFIRM_DAY)
+    update_sequence(company, "invoice", pattern=_GRAINS[after])
+    update_sequence(company, "invoice", confirm=True, latest=CONFIRM_DAY)
+    nxt = _PERIODS["later_1"] if after == "monthly" else _PERIODS["later_13"]
+    assert await _numbers(monkeypatch, company, nxt, None) == [1, 2]
+
+
 def test_a_branch_the_type_numbers_no_series_for_is_refused():
     from celerp.accounting_roles import Refused
     from celerp_docs.sequences import update_sequence
