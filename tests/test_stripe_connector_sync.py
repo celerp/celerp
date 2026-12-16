@@ -1177,6 +1177,108 @@ async def test_stripe_lines_keep_stripes_amounts_whatever_the_quantity_and_curre
         assert round_money(Decimal(str(line["unit_price"])) * qty, currency.upper()) == net, (currency, amount, qty)
 
 
+def _stripe_line(amount: int, qty: int = 1, *, discounts: tuple[int, ...] = (),
+                 inclusive: tuple[int, ...] = (), exclusive: tuple[int, ...] = ()) -> dict:
+    """A Stripe line item as Stripe sends it: ``amount`` for the whole quantity before
+    discounts (minor units), its discount amounts and its taxes by behaviour."""
+    return {"object": "line_item", "description": "Item", "quantity": qty, "amount": amount,
+            "discount_amounts": [{"amount": d, "discount": "di_1"} for d in discounts],
+            "taxes": [{"amount": t, "tax_behavior": "inclusive"} for t in inclusive]
+            + [{"amount": t, "tax_behavior": "exclusive"} for t in exclusive]}
+
+
+# (case, currency, sign, Stripe lines, Stripe total, expected (quantity, line_total) per line, tax).
+# Every expected amount is read off the Stripe fixture by hand, never worked out by the code under test.
+_STRIPE_LINE_GRID = [
+    ("discount", "usd", 1, [_stripe_line(5000, 2, discounts=(1000,))], 4000, [(2, "40.00")], "0.00"),
+    ("exclusive tax", "usd", 1, [_stripe_line(3000, 3, exclusive=(210,))], 3210, [(3, "30.00")], "2.10"),
+    ("discount with inclusive tax", "usd", 1, [_stripe_line(10000, 4, discounts=(2000,), inclusive=(727,))],
+     8000, [(4, "72.73")], "7.27"),
+    # Package price: 25 units bought in packages of 10 at 5.00, three packages.
+    ("package price", "usd", 1, [_stripe_line(1500, 25)], 1500, [(25, "15.00")], "0.00"),
+    # Graduated: first 10 units at 10.00, the next 5 at 8.00.
+    ("graduated price", "usd", 1, [_stripe_line(14000, 15)], 14000, [(15, "140.00")], "0.00"),
+    ("mixed lines and taxes", "usd", 1,
+     [_stripe_line(2000, 2, exclusive=(140,)), _stripe_line(3300, 1, inclusive=(300,)),
+      _stripe_line(999, 7, discounts=(99,))], 6340, [(2, "20.00"), (1, "30.00"), (7, "9.00")], "4.40"),
+    ("yen discount and exclusive tax", "jpy", 1, [_stripe_line(1000, 7, discounts=(100,), exclusive=(90,))],
+     990, [(7, "900")], "90"),
+    ("dinar discount and exclusive tax", "kwd", 1, [_stripe_line(10000, 3, discounts=(1000,), exclusive=(450,))],
+     9450, [(3, "9.000")], "0.450"),
+    ("dinar inclusive tax", "kwd", 1, [_stripe_line(10000, 3, inclusive=(480,))], 10000, [(3, "9.520")], "0.480"),
+    # An invoice below zero, kept as a credit note: every Stripe amount comes in negative.
+    ("below zero with discount and exclusive tax", "usd", -1,
+     [_stripe_line(-5000, 2, discounts=(-1000,), exclusive=(-200,))], -4200, [(2, "40.00")], "2.00"),
+    ("below zero yen inclusive tax", "jpy", -1, [_stripe_line(-1100, 3, inclusive=(-100,))], -1100,
+     [(3, "1000")], "100"),
+]
+
+
+@pytest.mark.parametrize("case,currency,sign,stripe_lines,total,expected,tax",
+                         _STRIPE_LINE_GRID, ids=[c[0] for c in _STRIPE_LINE_GRID])
+async def test_stripe_line_grid_keeps_stripes_line_totals_and_quantities(case, currency, sign, stripe_lines,
+                                                                          total, expected, tax):
+    """Each Stripe line imports with Stripe's quantity and its amount less its discounts and any
+    tax included in it, the lines plus every tax come to Stripe's total, and the unit price is a
+    stored amount worked out from them: discounts, inclusive and exclusive tax, package and
+    graduated prices, several lines, currencies of 0, 2 and 3 decimals and an invoice below zero."""
+    from zoneinfo import ZoneInfo
+
+    from celerp_docs.doc_service import _stripe_invoice_lines
+
+    inv = {"total": total, "lines": {"object": "list", "data": stripe_lines, "has_more": False}}
+    lines, subtotal, got_tax = _stripe_invoice_lines(inv, currency.upper(), ZoneInfo("Asia/Bangkok"), sign)
+    assert [(li["quantity"], Decimal(str(li["line_total"]))) for li in lines] == [
+        (q, Decimal(t)) for q, t in expected], case
+    assert (subtotal, got_tax) == (sum(Decimal(t) for _, t in expected), Decimal(tax)), case
+    for li in lines:
+        assert isinstance(li["unit_price"], float), (case, li)
+        assert round_money(Decimal(str(li["unit_price"])) * li["quantity"], currency.upper()) == Decimal(
+            str(li["line_total"])), (case, li)
+
+
+@pytest.mark.parametrize("case,stripe_lines,total,key", [
+    ("discount left out of the total", [_stripe_line(5000, 2, discounts=(1000,))], 5000,
+     "connectors.stripe_total_mismatch"),
+    ("exclusive tax left out of the total", [_stripe_line(3000, 3, exclusive=(210,))], 3000,
+     "connectors.stripe_total_mismatch"),
+    ("no quantity", [_stripe_line(3000, 0)], 3000, "connectors.stripe_line_quantity"),
+])
+async def test_stripe_lines_off_stripes_total_are_listed(case, stripe_lines, total, key):
+    """Lines that do not come to Stripe's total, or a line with no usable quantity, are still
+    listed for a person, never imported."""
+    from zoneinfo import ZoneInfo
+
+    from celerp_docs.doc_service import StripeListed, _stripe_invoice_lines
+
+    inv = {"total": total, "lines": {"object": "list", "data": stripe_lines, "has_more": False}}
+    with pytest.raises(StripeListed) as listed:
+        _stripe_invoice_lines(inv, "USD", ZoneInfo("Asia/Bangkok"))
+    assert listed.value.detail["message_key"] == key, case
+
+
+async def test_stripe_discounted_taxed_invoice_and_credit_note_import_at_stripes_amounts(stripe_company):
+    """Through the sync: an invoice of 2 units for 50.00 less a 10.00 discount with 2.80 tax on
+    top, and a credit note of 35.00 less 5.00 with 3.00 tax on top, each import with Stripe's
+    quantity, line total, tax and total."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_dx", amount=4280, lines=[_stripe_line(5000, 2, discounts=(1000,), exclusive=(280,))]))
+    assert reasons(await sync(co)) == []
+    note = _balance_note("in_dx", "cn_dx", 3300)
+    note["lines"]["data"] = [_stripe_line(3500, 1, discounts=(500,), exclusive=(300,))]
+    co.relay.change("credit_note.created", note)
+    assert reasons(await sync(co)) == []
+    doc = await doc_of(co, "in_dx")
+    (line,) = doc["line_items"]
+    assert (line["quantity"], line["line_total"], doc["subtotal"], doc["tax"], doc["total"]) == (
+        2, 40.0, 40.0, 2.8, 42.8), doc
+    (cn,) = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    (cline,) = cn["line_items"]
+    assert (cline["quantity"], cline["line_total"], cn["subtotal"], cn["tax"], cn["total"]) == (
+        1, 30.0, 30.0, 3.0, 33.0), cn
+
+
 async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):
     co = stripe_company
     await turned_on(co)
