@@ -67,6 +67,27 @@ def _run(api_server: str, step):
     return out[0]
 
 
+async def _answered(session, company_id, tries: int = 100) -> bool:
+    """Whether every statutory operation of the company has its answer, sending what is due until
+    it does. The API server's own statutory loop runs in this process, so it may send an operation
+    first or be mid-run when this call comes (``send_due`` then returns 0): the outcome is what
+    counts, not which run made the call."""
+    from sqlalchemy import func, select
+
+    from celerp.compliance import operations
+    from celerp.compliance.scheduler import _DUE, send_due
+    from celerp.models.compliance import StatutoryOperationRow as Row
+
+    for _ in range(tries):
+        await send_due(dt.datetime.now(dt.timezone.utc))
+        await session.rollback()
+        due = operations.newest_rows().where(Row.company_id == company_id, Row.state.in_(_DUE)).subquery()
+        if not await session.scalar(select(func.count()).select_from(due)):
+            return True
+        await asyncio.sleep(0.1)
+    return False
+
+
 def _tab(page, ui_server: str, token: str, path: str):
     ctx = page.context.browser.new_context(base_url=ui_server)
     set_session_cookies(ctx, token)
@@ -243,8 +264,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
         lock_after = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         edit = await post(client, auth, f"/docs/{d['draft']}/finalize")
         # The authority answers the filing before it is amended.
-        from celerp.compliance.scheduler import send_due
-        assert await send_due(dt.datetime.now(dt.timezone.utc)) == 1
+        assert await _answered(session, auth["company_id"])
         again = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
         amended = ok(await post(client, auth, _path(RTYPE, prev, "amend"),
                                 {"idempotency_key": uuid.uuid4().hex, "reason": "Corrected credit note", "digest": again["digest"]}))
