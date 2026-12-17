@@ -9636,6 +9636,7 @@
   "tax_return.err_reason": "Informe um motivo de 1 a {limit} caracteres.",
   "tax_return.err_nothing_filed": "Nada foi apresentado para este período, portanto não há o que retificar. Use Marcar como apresentada para apresentá-la.",
   "tax_return.err_unanswered": "A autoridade tributária ainda não respondeu ao último envio desta declaração. Aguarde a resposta e depois retifique. Se nenhuma resposta chegar em 24 horas, um administrador poderá registrá-la em Conformidade tributária > Operações.",
+  "tax_return.err_restored": "Esta empresa foi restaurada a partir de uma cópia em {day}. A autoridade tributária pode já ter uma declaração ou retificação de {period} que esta cópia não tem, por isso o Celerp não enviará nenhuma. Declare ou retifique este período diretamente com a autoridade tributária. Os períodos que terminam em {day} ou depois são declarados aqui normalmente.",
   "tax_return.err_in_flight": "Estas faturas do período foram enviadas à autoridade tributária e ainda não estão contabilizadas: {refs}. Abra cada uma para ver a situação: aguarde a resposta da autoridade ou, se já foi aceita, selecione «Finalizar» para contabilizá-la. Depois tente novamente.",
   "tax_return.err_marked": "A linha {line} de {ref} já está classificada ou excluída. Para alterá-la, desmarque-a primeiro e depois classifique-a ou exclua-a novamente.",
   "tax_return.err_doc": "O Celerp não encontrou este documento nesta empresa.",

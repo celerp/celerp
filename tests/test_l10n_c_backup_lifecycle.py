@@ -728,6 +728,8 @@ async def test_the_numbering_page_confirms_every_series_and_period_the_refusal_n
 
 
 RETURN = "/tax-returns/303/2026-3T"
+# A restored company's refusal to file or amend a period that ended before its restore.
+HELD = "tax_return.err_restored"
 
 
 async def _return_copy(real_engine, real_client, auth, backup: bytes | None = None) -> dict:
@@ -756,14 +758,13 @@ async def _prepared(real_client, auth) -> str:
 @pytest.mark.parametrize("answer", ["rejected", "none", "accepted", "amendment unanswered"])
 async def test_restored_return_stands_only_as_the_authority_accepted_it(real_engine, real_client, zz_modules,
                                                                         data_dir, _authority, answer):
-    """A tax return in a backup restored as a new company. A filing the authority rejected comes
-    back as never filed: it is filed again from the copy as an original and cannot be amended.
-    A filing the authority accepted stays filed with the authority's ids, cannot be filed twice
-    and is amended. A filing or an amendment the authority never answered may be held by it all
-    the same: the copy carries it as its own submission awaiting the answer, so it is neither
-    filed nor amended again, and nothing is sent, until an admin records the answer, which then
-    stands as any answer (rejected: filed again as an original; accepted: amended), cited by the
-    next submission."""
+    """A tax return in a backup restored as a new company stands as the authority answered it. A
+    filing the authority rejected comes back as never filed, with nothing to amend. A filing the
+    authority accepted stays filed with the authority's ids. A filing or an amendment the authority
+    never answered may be held by it all the same: the copy carries it as its own submission
+    awaiting the answer, and nothing sends it, until an admin records the answer. The period ended
+    before the restore, so the authority may also hold a submission made after the backup: the copy
+    files and amends none of it, before or after the answer, and the return says why."""
     import celerp_l10n_zzes.compliance as zzes
 
     auth = await _governed_company(real_engine, real_client, "zzES")
@@ -784,6 +785,7 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
     copy = await _return_copy(real_engine, real_client, auth)
 
     restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    assert restored["refusal"]["message_key"] == HELD and not (restored["fileable"] or restored["amendable"]), restored
     request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
     file_again = {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]}
     carried = []
@@ -792,17 +794,14 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
         r = await post(real_client, copy, f"{RETURN}/amend", request)
         assert _refused(r, "tax_return.err_nothing_filed"), r.text
         r = await post(real_client, copy, f"{RETURN}/file", file_again)
-        expected = (False, None, None)
     elif answer == "accepted":
         ids = source["filed"]["authority"]["ids"]
         assert ids and source["filed"]["authority"]["state"] == "accepted", source
         assert (restored["status"], restored["submitted"], restored["amendments"]) == ("filed", True, []), restored
         assert restored["authority"]["state"] == "accepted" and restored["authority"]["ids"] == ids, restored
-        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), "tax_return.err_overlap")
+        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), HELD)
         assert await _sent_by(real_engine, copy["company_id"]) == 0
         r = await post(real_client, copy, f"{RETURN}/amend", request)
-        cited = {"operation_id": source["filed"]["operation_id"], "state": "accepted", "authority_ids": ids}
-        expected = (True, cited, cited)
     else:
         status = "filed" if answer == "none" else "amended"
         newest = restored["filed"] if answer == "none" else restored["amendments"][-1]
@@ -811,8 +810,8 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
         assert op != unanswered and "authority" not in newest, restored
         rows = await _ops(real_engine, copy["company_id"])
         assert [(o.operation_id, o.state, o.record_hash) for o in rows] == [(op, "outcome_unknown", None)], rows
-        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), "tax_return.err_overlap")
-        assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), "tax_return.err_unanswered")
+        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), HELD)
+        assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), HELD)
         await _run(24 * 60 + 1)
         # The source's own submission is sent under its own id; the copy's is neither sent nor queried.
         assert [c for c in zzes.CALLS if c[1] == op] == [] and any(c[1] == unanswered for c in zzes.CALLS)
@@ -820,19 +819,14 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
         state = "rejected" if answer == "none" else "accepted"
         r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": state, "reference": "AUTH-1"})
         assert r.status_code == 200, r.text
-        carried, cited = [op], {"operation_id": op, "state": state, "authority_ids": {"reference": "AUTH-1"}}
-        if answer == "none":  # filed again as an original citing the rejected submission, as any rejection
-            r = await post(real_client, copy, f"{RETURN}/file", file_again)
-            expected = (False, cited, None)
-        else:
-            r = await post(real_client, copy, f"{RETURN}/amend", request)
-            expected = (True, cited, cited)
-    assert r.status_code == 200 and r.json()["operation_id"], r.text
+        carried = [op]
+        # The answer settles the carried submission, not what the authority received after the backup.
+        r = await post(real_client, copy, f"{RETURN}/{'file' if answer == 'none' else 'amend'}",
+                       file_again if answer == "none" else request)
+    assert _refused(r, HELD), r.text
     async with maker(real_engine)() as s:
         sent = await operations.for_document(s, uuid.UUID(copy["company_id"]), "tax_return:303:2026-3T")
-    assert [o.operation_id for o in sent] == [*carried, r.json()["operation_id"]], "the copy sends the one submission made from it"
-    submission = operations.submission_of(sent[-1])
-    assert (submission["amendment"], submission["previous"], submission["accepted"]) == expected, submission
+    assert [o.operation_id for o in sent] == carried, "the copy sends nothing for a period that ended before its restore"
 
 
 @pytest.mark.parametrize("answer", ["none", "amendment unanswered"])
@@ -866,8 +860,8 @@ async def test_a_return_copied_twice_carries_the_unanswered_submission_once(real
         (op, "outcome_unknown", None)]
     request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
     assert _refused(await post(real_client, copy, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]}),
-                    "tax_return.err_overlap")
-    assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), "tax_return.err_unanswered")
+                    HELD)
+    assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), HELD)
     zzes.CALLS.clear()
     await _run(24 * 60 + 1)
     assert [c for c in zzes.CALLS if c[1] == op] == []
@@ -936,13 +930,52 @@ async def test_a_submission_accepted_after_the_backup_is_not_contradicted_from_t
 
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
     body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
-    r = await post(real_client, company, f"{RETURN}/{action}", {**body, **({"reason": "Again"} if action == "amend" else {})})
+    body = {**body, **({"reason": "Again"} if action == "amend" else {})}
+    r = await post(real_client, company, f"{RETURN}/{action}", body)
+    again = await post(real_client, company, f"{RETURN}/{action}", body)
     await _run(24 * 60 + 1)
     sent = [c for c in zzes.CALLS if c[0] == "send"]
-    assert r.status_code == 409, (r.status_code, r.text[:300], view.get("authority"), late, len(sent))
+    assert _refused(r, HELD), (r.status_code, r.text[:300], view.get("authority"), late, len(sent))
+    assert (again.status_code, again.json()) == (409, r.json())
     assert view["fileable" if action == "file" else "amendable"] is False, view
+    assert view["refusal"] == r.json()["detail"], view["refusal"]
     assert await _ops(real_engine, company["company_id"]) == before and sent == [], sent
     assert await _lock(real_engine, company["company_id"]) == lock
+
+
+@pytest.mark.parametrize("case", ["restored again", "later period", "another taxpayer"])
+async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A company restored from a backup files no return period that ended before the restore
+    while it prints the tax identity it printed then, and a restore of a backup of that copy
+    holds it again. A period ending on the restore day or later, or the copy once it prints
+    another taxpayer's identity, files as any company does: one original goes to the authority."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    if case == "restored again":
+        company = await _return_copy(real_engine, real_client, company)
+    elif case == "later period":
+        async with maker(real_engine)() as s:
+            await s.execute(text(
+                "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{returns_held,before}', "
+                "'\"2026-09-30\"')::json WHERE id=:c"), {"c": company["company_id"]})
+            await s.commit()
+    else:
+        rows = [{"scheme": "es-nif", "number": "B76543210", "label": "", "valid_from": None}]
+        assert (await company_tax_ids(real_client, company, rows)).status_code == 200
+    zzes.CALLS.clear()
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    r = await post(real_client, company, f"{RETURN}/file", body)
+    await _run(24 * 60 + 1)
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    held = case == "restored again"
+    assert r.status_code == (409 if held else 200), r.text[:300]
+    assert view["fileable"] is not held, view["refusal"]
+    assert len(sent) == (0 if held else 1), sent
 
 
 @pytest.mark.parametrize("kind", ["invoice", "void"])

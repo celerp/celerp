@@ -61,6 +61,7 @@ import celerp.db
 from celerp import db_catalog
 from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
+from celerp.localization.identity import printed_identity
 from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
@@ -74,7 +75,8 @@ from celerp.modules.loader import module_label, modules_holding_events, unidenti
 from celerp.modules.registry import commit_with_load_set, company_modules, hold_module_state, set_enabled
 from celerp.services import attachments, bootstrap, company_lifecycle, location_default_notice, payments
 from celerp.services.auth import HAS_COMPANY, hold_companyless_login, password_attempts
-from celerp.services.company_settings import NUMBERING_CONFIRMED, SET_BY_KEYS
+from celerp.services.business_time import business_today
+from celerp.services.company_settings import NUMBERING_CONFIRMED, RETURNS_HELD, SET_BY_KEYS
 from celerp.services import company_backup_files as files
 from celerp.services.company_backup_files import private_file
 from celerp.services.company_lock import hold_company, lock_company, lock_company_for_deletion, locked_company
@@ -136,17 +138,21 @@ EXCLUDED_TABLES = {
 }
 
 
-def series_from_copy(settings: dict) -> dict:
+def written_from_copy(settings: dict) -> dict:
     """``settings`` of a company whose data was just written from a copy: its governed numbering
-    series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed)."""
-    return {**settings, NUMBERING_CONFIRMED: {}}
+    series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed), and
+    its return periods ending before today held under the identity it prints today (``RETURNS_HELD``)."""
+    today = business_today(settings.get("timezone"))
+    return {**settings, NUMBERING_CONFIRMED: {},
+            RETURNS_HELD: {"before": today.isoformat(),
+                           "taxpayer": printed_identity(settings.get("tax_ids"), settings, today)}}
 
 
 # Settings that describe this installation or its people, not the business.
 DROPPED_SETTINGS = frozenset({
     "ai_memory", "reorder_alert_email", "column_prefs",
     "pay_tip_shown", "reorder_last_scan_at", "restored_backup", "lineage_id", "firm_locks",
-    "subscription_summary_ack", NUMBERING_CONFIRMED,
+    "subscription_summary_ack", NUMBERING_CONFIRMED, RETURNS_HELD,
 }) | SET_BY_KEYS
 
 # The company a restored company descends from, carried in the manifest, never remapped.
@@ -2019,7 +2025,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
                 }
-                settings = series_from_copy(settings)
+                settings = written_from_copy(settings)
                 # The carried team keeps what its roles may do in the current company.
                 if grants:
                     settings["role_grants"] = grants

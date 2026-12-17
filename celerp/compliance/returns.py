@@ -37,10 +37,12 @@ from celerp.compliance import operations
 from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, module_version, rule_version, serving
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
+from celerp.localization.identity import printed_identity
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
+from celerp.services.company_settings import RETURNS_HELD
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
@@ -733,7 +735,13 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
     its dates (``overlap``: it is amended there, never filed again). An amendment: the authority
     has not answered the newest submission. Both: the figures cannot be submitted
     (``_unfileable``), or what the return's module would send could not be sent
-    (``operations.submission_refusal``: its return transport not running, no readable credential)."""
+    (``operations.submission_refusal``: its return transport not running, no readable credential).
+    Both, too: the company's data was written from a copy (``RETURNS_HELD``) after the period ended,
+    while it prints the tax identity it printed then. The authority may hold a filing or amendment
+    of the period the copy does not have, and nothing here can show it, so it is handled with the
+    authority directly; a period ending later, or a company printing another identity, is not held."""
+    if (held := _held(ret, today)) is not None:
+        return held
     if action == "file" and ret.end >= today.isoformat():
         return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
     if action == "file" and figures["overlap"]:
@@ -744,6 +752,15 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
         return catalog_refusal("tax_return.err_unanswered")
     module = _module(ret)["module"]
     return await operations.submission_refusal(session, company_id, module, "return") if module else None
+
+
+def _held(ret: Return, today) -> dict | None:
+    """The refusal of a return period a write from a copy holds (``_filing_refused``), else None."""
+    held = ret.settings.get(RETURNS_HELD)
+    if not held or ret.end >= held["before"] or printed_identity(
+            ret.settings.get("tax_ids"), ret.settings, today) != held["taxpayer"]:
+        return None
+    return catalog_refusal("tax_return.err_restored", period=ret.period, day=held["before"])
 
 
 def _refuse_unfileable(detail: dict | None) -> None:

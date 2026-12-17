@@ -9672,6 +9672,7 @@
   "tax_return.err_reason": "Give a reason of 1 to {limit} characters.",
   "tax_return.err_nothing_filed": "Nothing is filed for this period, so there is nothing to amend. Use Mark filed to file it.",
   "tax_return.err_unanswered": "The tax authority has not answered the latest submission of this return yet. Wait for its answer, then amend. If no answer comes within 24 hours, an admin can record it in Tax compliance > Operations.",
+  "tax_return.err_restored": "This company was restored from a copy on {day}. The tax authority may already hold a filing or amendment for {period} that this copy does not have, so Celerp will not send one. File or amend this period with the tax authority directly. Periods that end on {day} or later file here as usual.",
   "tax_return.err_in_flight": "These invoices of the period were sent to the tax authority and are not in the books yet: {refs}. Open each one to see where it stands: wait for the authority's answer, or Finalize an accepted one to post it. Then try again.",
   "tax_return.err_marked": "Line {line} of {ref} is already classified or excluded. To change it, unmark it first, then classify or exclude it again.",
   "tax_return.err_doc": "Celerp couldn't find this document in this company.",

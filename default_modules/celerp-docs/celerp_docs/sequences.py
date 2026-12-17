@@ -617,7 +617,7 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # A company restored from a backup (a company restore or System Recovery) holds the backup's
 # counters, while the tax authority may since have accepted later numbers from the same
 # taxpayer, dated in any period: a back-dated or a post-dated one included. Every such restore
-# lists nothing as confirmed (company_backup.series_from_copy, in a setting no backup carries):
+# lists nothing as confirmed (company_backup.written_from_copy, in a setting no backup carries):
 # {series key: {"periods": [period keys], "after": period key}}. A person confirms a series
 # against the authority's record (update_sequence ``confirm``), one period at a time, with that
 # period's next number. A confirmation vouches for the period it names and nothing after it,

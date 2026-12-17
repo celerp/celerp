@@ -9636,6 +9636,7 @@
   "tax_return.err_reason": "Nhập lý do dài từ 1 đến {limit} ký tự.",
   "tax_return.err_nothing_filed": "Chưa nộp tờ khai nào cho kỳ này nên không có gì để khai bổ sung. Dùng Đánh dấu đã nộp để nộp tờ khai.",
   "tax_return.err_unanswered": "Cơ quan thuế chưa phản hồi lần nộp gần nhất của tờ khai này. Hãy chờ phản hồi rồi khai bổ sung. Nếu không có phản hồi trong 24 giờ, quản trị viên có thể ghi nhận phản hồi trong Tuân thủ thuế > Nghiệp vụ.",
+  "tax_return.err_restored": "Công ty này được khôi phục từ một bản sao vào {day}. Cơ quan thuế có thể đã có tờ khai hoặc tờ khai bổ sung cho {period} mà bản sao này không có, vì vậy Celerp sẽ không gửi. Hãy nộp hoặc khai bổ sung kỳ này trực tiếp với cơ quan thuế. Các kỳ kết thúc vào {day} hoặc sau đó vẫn nộp tại đây như thường lệ.",
   "tax_return.err_in_flight": "Các hóa đơn sau của kỳ này đã được gửi đến cơ quan thuế và chưa được ghi sổ: {refs}. Mở từng hóa đơn để xem tình trạng: chờ phản hồi của cơ quan thuế, hoặc chọn Hoàn tất để ghi sổ hóa đơn đã được chấp nhận. Sau đó thử lại.",
   "tax_return.err_marked": "Dòng {line} của {ref} đã được phân loại hoặc loại trừ. Để thay đổi, hãy bỏ đánh dấu trước, rồi phân loại hoặc loại trừ lại.",
   "tax_return.err_doc": "Celerp không tìm thấy tài liệu này trong công ty.",

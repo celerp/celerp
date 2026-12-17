@@ -9636,6 +9636,7 @@
   "tax_return.err_reason": "Masukkan alasan dengan panjang 1 sampai {limit} karakter.",
   "tax_return.err_nothing_filed": "Belum ada laporan yang disampaikan untuk periode ini, jadi tidak ada yang dapat diperbaiki melalui pembetulan. Gunakan Tandai sudah dilaporkan untuk melaporkannya.",
   "tax_return.err_unanswered": "Otoritas pajak belum menjawab penyampaian terakhir laporan ini. Tunggu jawabannya, lalu lakukan pembetulan. Jika tidak ada jawaban dalam 24 jam, admin dapat mencatatnya di Kepatuhan pajak > Operasi.",
+  "tax_return.err_restored": "Perusahaan ini dipulihkan dari salinan pada {day}. Otoritas pajak mungkin sudah memiliki penyampaian atau pembetulan untuk {period} yang tidak ada di salinan ini, jadi Celerp tidak akan mengirimkannya. Sampaikan atau betulkan periode ini langsung ke otoritas pajak. Periode yang berakhir pada {day} atau sesudahnya disampaikan di sini seperti biasa.",
   "tax_return.err_in_flight": "Faktur-faktur periode ini sudah dikirim ke otoritas pajak dan belum dibukukan: {refs}. Buka setiap faktur untuk melihat statusnya: tunggu jawaban otoritas, atau pilih Finalisasi pada faktur yang sudah diterima untuk membukukannya. Setelah itu coba lagi.",
   "tax_return.err_marked": "Baris {line} dari {ref} sudah diklasifikasikan atau dikecualikan. Untuk mengubahnya, hapus tandanya terlebih dahulu, lalu klasifikasikan atau kecualikan lagi.",
   "tax_return.err_doc": "Celerp tidak menemukan dokumen ini di perusahaan tersebut.",

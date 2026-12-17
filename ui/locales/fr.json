@@ -9636,6 +9636,7 @@
   "tax_return.err_reason": "Saisissez un motif de 1 à {limit} caractères.",
   "tax_return.err_nothing_filed": "Aucune déclaration n'a été déposée pour cette période ; il n'y a donc rien à rectifier. Utilisez Marquer comme déposée pour la déposer.",
   "tax_return.err_unanswered": "L'administration fiscale n'a pas encore répondu au dernier envoi de cette déclaration. Attendez sa réponse, puis rectifiez. Sans réponse dans les 24 heures, un administrateur peut l'enregistrer dans Conformité fiscale > Opérations.",
+  "tax_return.err_restored": "Cette entreprise a été restaurée à partir d'une copie le {day}. L'administration fiscale détient peut-être déjà une déclaration ou une rectification pour {period} que cette copie n'a pas, donc Celerp n'en enverra pas. Déclarez ou rectifiez cette période directement auprès de l'administration fiscale. Les périodes qui se terminent le {day} ou plus tard se déclarent ici comme d'habitude.",
   "tax_return.err_in_flight": "Ces factures de la période ont été envoyées à l'administration fiscale et ne sont pas encore comptabilisées : {refs}. Ouvrez chacune pour voir où elle en est : attendez la réponse de l'administration, ou cliquez sur « Finaliser » pour comptabiliser une facture acceptée. Réessayez ensuite.",
   "tax_return.err_marked": "La ligne {line} de {ref} est déjà classée ou exclue. Pour la modifier, retirez d'abord le marquage, puis classez-la ou excluez-la de nouveau.",
   "tax_return.err_doc": "Celerp n'a pas trouvé ce document dans cette entreprise.",
