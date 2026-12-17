@@ -1951,10 +1951,11 @@ def _routed_now(seq: int | None, current: int | None, split: bool) -> bool:
     as the current one routes it. With no order on either side (a relay before
     allocation_seq) it is booked where it names; read from none while the payment has one, it
     is booked only when its routing does not depend on the allocation (a refund of a payment
-    Stripe did not split, *split* False), else it waits kept."""
+    Stripe did not split, *split* False), else it waits kept. Read from an allocation while the
+    payment has none it waits kept too, for the payment to reach it."""
     if seq is None:
         return current is None or not split
-    return current is None or seq == current
+    return seq == current
 
 
 async def _kept_route(session, refund: dict) -> int | None:
