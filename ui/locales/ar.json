@@ -7197,6 +7197,7 @@
   "subscriptions.err_takeover_pause_collection": "تحصيل هذا الاشتراك متوقف مؤقتًا في Stripe، لذا لا يفرض Stripe رسوم فتراته كالمعتاد. استأنف التحصيل في Stripe ثم افتح المعاينة مرة أخرى، أو واصل الفوترة في Stripe.",
   "subscriptions.err_takeover_billing_thresholds": "لهذا الاشتراك حد فوترة في Stripe يصدر فاتورته مبكرًا عندما يبلغ الاستخدام مبلغًا محددًا. أزل الحد في Stripe ثم افتح المعاينة مرة أخرى، أو واصل الفوترة في Stripe.",
   "subscriptions.err_takeover_status": "هذا الاشتراك غير نشط في Stripe (موقوف مؤقتًا أو غير مدفوع أو لم يبدأ بعد)، لذلك لا يحصّل Stripe رسوم فتراته كالمعتاد. فعّله في Stripe ثم افتح المعاينة مرة أخرى، أو استمر في فوترته في Stripe.",
+  "subscriptions.err_hand_back_cancel_schedule": "لهذا الاشتراك تاريخ إلغاء محدد في Stripe، ولا يمكن لإعادة الفوترة إزالته. أزل تاريخ الإلغاء في Stripe ثم افتح المعاينة مرة أخرى، أو واصل فوترته في Celerp.",
   "subscriptions.err_takeover_cancel_schedule": "هذا الاشتراك مضبوط في Stripe لينتهي في تاريخ خاص به، لا في نهاية فترة فوترة. احذف تاريخ الإلغاء في Stripe ثم افتح المعاينة مرة أخرى، أو استمر في فوترته في Stripe.",
   "subscriptions.err_takeover_pending_invoice_items": "يصدر Stripe فواتير البنود المعلقة لهذا الاشتراك وفق جدول خاص بها بين فتراته. أوقف ذلك في Stripe ثم افتح المعاينة مرة أخرى، أو واصل الفوترة في Stripe.",
   "subscriptions.err_stripe_subscription_ended": "انتهى اشتراك Stripe هذا بالفعل، فلا توجد فوترة لتوليها.",

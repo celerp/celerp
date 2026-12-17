@@ -7197,6 +7197,7 @@
   "subscriptions.err_takeover_pause_collection": "このサブスクリプションは Stripe で請求の回収が一時停止されているため、Stripe は通常どおりに各期間を請求しません。Stripe で回収を再開してからプレビューを開き直すか、Stripe での請求を続けてください。",
   "subscriptions.err_takeover_billing_thresholds": "このサブスクリプションには Stripe の請求しきい値があり、利用額が設定額に達すると前倒しで請求されます。Stripe でしきい値を削除してからプレビューを開き直すか、Stripe での請求を続けてください。",
   "subscriptions.err_takeover_status": "このサブスクリプションは Stripe で有効ではありません（一時停止中、未払い、または未開始）。そのため Stripe は通常どおり期間ごとに請求しません。Stripe で有効にしてからプレビューを開き直すか、引き続き Stripe で請求してください。",
+  "subscriptions.err_hand_back_cancel_schedule": "このサブスクリプションには Stripe でキャンセル日が設定されており、請求を戻してもその日付は削除できません。Stripe でキャンセル日を削除してからプレビューを開き直すか、引き続き Celerp で請求してください。",
   "subscriptions.err_takeover_cancel_schedule": "このサブスクリプションは Stripe で、請求期間の終わりではなく独自の日付に終了するよう設定されています。Stripe でキャンセル日を削除してからプレビューを開き直すか、引き続き Stripe で請求してください。",
   "subscriptions.err_takeover_pending_invoice_items": "Stripe はこのサブスクリプションの保留中の項目を、期間とは別の独自のスケジュールで請求します。Stripe でこの設定をオフにしてからプレビューを開き直すか、Stripe での請求を続けてください。",
   "subscriptions.err_stripe_subscription_ended": "このStripeサブスクリプションはすでに終了しているため、引き継ぐ請求はありません。",
