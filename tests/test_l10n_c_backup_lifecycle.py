@@ -243,11 +243,15 @@ async def test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for(
     """A copy restored from a backup of another copy, taken while the operation the first copy
     carried still had no answer. The second copy carries it as its own, once, naming the source
     company's operation where the answer can be looked up; it sends nothing, only the answer an
-    admin records settles it, and neither earlier company changes. Whether the source's operation
-    was pending or sent does not matter here: the copy reads only the document, and every carried
-    operation is one with no answer."""
+    admin records settles it, once however often it is recorded, and neither earlier company
+    changes. An invoice the authority had accepted stays as it was, with nothing carried for it.
+    Whether the source's operation was pending or sent does not matter here: the copy reads only
+    the document, and every carried operation is one with no answer."""
     auth = await _governed_company(real_engine, real_client)
+    accepted = await _sending(real_client, auth)
+    await _run()
     doc_id, source_op = await _in_flight(real_client, auth, kind)
+    kept = await get(real_client, auth, accepted)
     number = (await get(real_client, auth, doc_id))["legal_facts"]["number"]
     backup = await download(real_client, auth["tok"])
     await _run()
@@ -272,10 +276,21 @@ async def test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for(
     other = await post(real_client, first, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
     assert other.status_code == 404, other.text
     assert [(o.operation_id, o.state) for o in await _ops(real_engine, copy["company_id"])] == [(op, "outcome_unknown")]
-    r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
-    assert r.status_code == 200, r.text
-    assert _ANSWERED[(kind, "accepted")](await get(real_client, copy, doc_id), number)
+    outcome = {"state": "accepted", "reference": "AUTH-1"}
+    assert (await post(real_client, copy, f"/compliance/operations/{op}/outcome", outcome)).status_code == 200
+    answered = await get(real_client, copy, doc_id)
+    assert _ANSWERED[(kind, "accepted")](answered, number), answered
+    entries = await _entries(real_engine, copy["company_id"])
+    await post(real_client, copy, f"/compliance/operations/{op}/outcome", outcome)
+    assert (await get(real_client, copy, doc_id), await _entries(real_engine, copy["company_id"])) == (answered, entries)
+    restored = await get(real_client, copy, accepted)
+    assert (restored["legal_facts"]["number"], restored["status"]) == (kept["legal_facts"]["number"], kept["status"])
     assert {c: await _ops(real_engine, c) for c in before} == before, "neither earlier company changes"
+
+
+async def _entries(real_engine, company_id) -> int:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT count(*) FROM ledger WHERE company_id=:c"), {"c": company_id})).scalar_one()
 
 
 async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
