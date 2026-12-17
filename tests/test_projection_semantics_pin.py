@@ -70,7 +70,7 @@ PINNED = {
     "celerp/connectors/relay_token.py": "10fbe10d015f0a61",
     "celerp/connectors/remote_state.py": "d8c22b493674e612",
     "celerp/connectors/shopify.py": "c71627aacdfc89f7",
-    "celerp/connectors/stripe.py": "a2f441d25171fbc7",
+    "celerp/connectors/stripe.py": "419162601bb01471",
     "celerp/connectors/sync_runner.py": "79a7b2ef1eb86e2f",
     "celerp/connectors/upsert.py": "8946a09f9c601eac",
     "celerp/connectors/webhook_reconcile.py": "b04d52a332ea2445",
@@ -295,7 +295,7 @@ PINNED = {
     "celerp/services/outbound_url.py": "9bffdfaef211e372",
     "celerp/services/password_reset.py": "fa81ce9498f9aafe",
     "celerp/services/payment_terms.py": "bdb8f9ec739c33a3",
-    "celerp/services/payments.py": "16b384f219217ae6",
+    "celerp/services/payments.py": "67b0eabf14060290",
     "celerp/services/peer_access.py": "bdd1c13e49481512",
     "celerp/services/peer_accounts.py": "5628b7946e8f9b80",
     "celerp/services/peer_attachment_sync.py": "e846c3217ed16895",
@@ -411,8 +411,8 @@ PINNED = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/migration.py": "cdecd8565008b080",
     "default_modules/celerp-subscriptions/celerp_subscriptions/periods.py": "07fae25f5b7e972e",
     "default_modules/celerp-subscriptions/celerp_subscriptions/search.py": "6f07c516f8d1c0ca",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "89eddde254e299c7",
-    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "c5c948e73c644674",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py": "71e3877f9509e7fc",
+    "default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py": "e204224c70553570",
 }
 
 
