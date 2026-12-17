@@ -237,6 +237,47 @@ async def test_restored_operation_the_backup_left_unanswered_is_not_sent_again(
     assert (await get(real_client, auth, doc_id))["legal_facts"]["number"] == number
 
 
+@pytest.mark.parametrize("kind", ["invoice", "void", "delivery"])
+async def test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for(
+        real_engine, real_client, zz_modules, data_dir, _authority, kind):
+    """A copy restored from a backup of another copy, taken while the operation the first copy
+    carried still had no answer. The second copy carries it as its own, once, naming the source
+    company's operation where the answer can be looked up; it sends nothing, only the answer an
+    admin records settles it, and neither earlier company changes. Whether the source's operation
+    was pending or sent does not matter here: the copy reads only the document, and every carried
+    operation is one with no answer."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, source_op = await _in_flight(real_client, auth, kind)
+    number = (await get(real_client, auth, doc_id))["legal_facts"]["number"]
+    backup = await download(real_client, auth["tok"])
+    await _run()
+    first = await _copy(real_engine, real_client, auth, backup)
+    first_op, _ = _carried(await get(real_client, first, doc_id), kind)
+    copy = await _copy(real_engine, real_client, first, await download(real_client, first["tok"]))
+    before = {c: await _ops(real_engine, c) for c in (auth["company_id"], first["company_id"])}
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    calls = len(_authority.CALLS)
+
+    restored = await get(real_client, copy, doc_id)
+    op, restored_from = _carried(restored, kind)
+    assert (restored_from, restored["legal_facts"]["number"]) == (source_op, number), restored
+    assert op not in (source_op, first_op), restored
+    rows = await _ops(real_engine, copy["company_id"])
+    assert [(o.operation_id, o.state, o.record_hash) for o in rows] == [(op, "outcome_unknown", None)], rows
+    assert (await _again(real_client, copy, doc_id, kind)).status_code == (200 if kind == "invoice" else 409)
+    await _run(24 * 60 + 1)
+    assert len(_authority.CALLS) == calls, "the copy sends and queries nothing"
+
+    other = await post(real_client, first, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert other.status_code == 404, other.text
+    assert [(o.operation_id, o.state) for o in await _ops(real_engine, copy["company_id"])] == [(op, "outcome_unknown")]
+    r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    assert _ANSWERED[(kind, "accepted")](await get(real_client, copy, doc_id), number)
+    assert {c: await _ops(real_engine, c) for c in before} == before, "neither earlier company changes"
+
+
 async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
                                                                          data_dir):
     """An invoice the authority accepted, in a backup restored as a new company: the copy holds
@@ -775,6 +816,49 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
     assert [o.operation_id for o in sent] == [*carried, r.json()["operation_id"]], "the copy sends the one submission made from it"
     submission = operations.submission_of(sent[-1])
     assert (submission["amendment"], submission["previous"], submission["accepted"]) == expected, submission
+
+
+@pytest.mark.parametrize("answer", ["none", "amendment unanswered"])
+async def test_a_return_copied_twice_carries_the_unanswered_submission_once(real_engine, real_client, zz_modules,
+                                                                           data_dir, _authority, answer):
+    """A filing or an amendment the authority never answered, in a backup of a copy restored as
+    a new company: the second copy carries it once, naming the source company's submission where
+    the answer can be looked up, files and amends nothing again and sends nothing until an admin
+    records the answer, and the companies before it keep their own records."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
+    assert r.status_code == 200, r.text
+    amendment = {"reason": "A late invoice"}
+    if answer == "amendment unanswered":
+        assert await _run() == 1
+        r = await post(real_client, auth, f"{RETURN}/amend", {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200, r.text
+    unanswered = r.json()["operation_id"]
+    first = await _return_copy(real_engine, real_client, auth)
+    copy = await _return_copy(real_engine, real_client, first)
+    before = {c: await _ops(real_engine, c) for c in (auth["company_id"], first["company_id"])}
+
+    restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    newest = restored["filed"] if answer == "none" else restored["amendments"][-1]
+    op = newest["operation_id"]
+    assert (restored["submitted"], restored["restored_from"]) == (True, unanswered), restored
+    assert op not in {o.operation_id for rows in before.values() for o in rows}, restored
+    assert [(o.operation_id, o.state, o.record_hash) for o in await _ops(real_engine, copy["company_id"])] == [
+        (op, "outcome_unknown", None)]
+    request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
+    assert _refused(await post(real_client, copy, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]}),
+                    "tax_return.err_overlap")
+    assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), "tax_return.err_unanswered")
+    zzes.CALLS.clear()
+    await _run(24 * 60 + 1)
+    assert [c for c in zzes.CALLS if c[1] == op] == []
+    r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] is True
+    assert {c: [o for o in await _ops(real_engine, c) if o.operation_id != unanswered] for c in before} == {
+        c: [o for o in rows if o.operation_id != unanswered] for c, rows in before.items()}, "the copies before it keep their records"
 
 
 @pytest.mark.parametrize("kind", ["invoice", "void"])
