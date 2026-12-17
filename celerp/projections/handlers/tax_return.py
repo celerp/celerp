@@ -35,11 +35,13 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
             if submission.get("operation_id") == data["operation"]:
                 submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
     elif kind == "carried":
-        # A restored company's own operation for a submission its backup left with no answer.
+        # A restored company's own operation for a submission its backup left with no answer, naming
+        # the operation the authority knows: the one a copy's backup was itself carried from, if any.
         for submission in (current.get("filed") or {}, *current.get("amendments", [])):
             if submission.get("operation_id") == data["source"]:
                 submission.pop("authority", None)
-                submission.update({"operation_id": data["operation"], "restored_from": data["source"]})
+                submission.update({"operation_id": data["operation"],
+                                   "restored_from": submission.get("restored_from") or data["source"]})
     elif kind == "restored":
         # A restored company: a submission the authority rejected was never filed.
         current["amendments"] = [a for a in current.get("amendments", []) if not _rejected(a)]

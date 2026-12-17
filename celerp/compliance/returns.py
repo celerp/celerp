@@ -173,8 +173,8 @@ async def end_unsent(session, company) -> None:
     held by the authority all the same: it is carried as the copy's own operation with no answer
     (``operations.carry_operation``, frozen with the figures the backup holds), which the
     submission names from then on (``tax_return.carried``, with the source company's operation
-    where the answer can be looked up), so nothing files or amends it again until the answer
-    is recorded."""
+    where the answer can be looked up, the same one however many copies of copies it passed
+    through), so nothing files or amends it again until the answer is recorded."""
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company.id, Projection.entity_type == ENTITY)
         .order_by(Projection.entity_id))).all()

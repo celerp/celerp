@@ -12,7 +12,7 @@ import uuid
 from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -298,8 +298,10 @@ async def end_unsent(*, session: AsyncSession, company_id) -> None:
     carried as the copy's own operation with no answer (``operations.carry_operation``):
     the document keeps its number and frozen issue, names the carried operation, so nothing
     sends, numbers or cancels it again, and names the source company's operation
-    (``restored_from``) where the answer can be looked up; the answer recorded for it is
-    applied as any other (``apply_outcome``). An invoice the authority accepted keeps its
+    (``restored_from``) where the answer can be looked up, the same one however many copies
+    of copies it passed through; the answer recorded for it is applied as any other
+    (``apply_outcome``). A copy holds such an operation only as its own carried one, with no
+    top-level ``operation``, so every holder is selected. An invoice the authority accepted keeps its
     number, facts and frozen issue without its issue's operation, and Finalize posts one not
     yet posted from its frozen issue, sending nothing."""
     from celerp.compliance.obligation import doc_branch  # noqa: PLC0415
@@ -308,7 +310,9 @@ async def end_unsent(*, session: AsyncSession, company_id) -> None:
     settings = (await session.get(Company, uuid.UUID(str(company_id)))).settings or {}
     rows = (await session.scalars(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
-        sql("(projections.state::jsonb -> 'legal_facts') ? 'operation'"))
+        sql("((projections.state::jsonb -> 'legal_facts') ?| array['operation', 'issuing', 'cancelling'] "
+            "OR projections.state::jsonb -> 'legal_facts' -> 'delivery' ->> 'state' IN :open)")
+        .bindparams(bindparam("open", list(_DELIVERY_OPEN), expanding=True)))
         .order_by(Projection.entity_id))).all()
     for row in rows:
         facts = row.state["legal_facts"]
@@ -324,14 +328,14 @@ async def end_unsent(*, session: AsyncSession, company_id) -> None:
         if facts.get("issuing"):
             operation = await carry("invoice", series)
             kept |= {"issuing": operation, "operation": operation, "outcome_unknown": True,
-                     "restored_from": facts["issuing"]}
+                     "restored_from": facts.get("restored_from") or facts["issuing"]}
         elif facts.get("cancelling"):
             kept |= {"cancelling": await carry("void", series), "outcome_unknown": True,
-                     "restored_from": facts["cancelling"]}
+                     "restored_from": facts.get("restored_from") or facts["cancelling"]}
         delivery = facts.get("delivery") or {}
         if delivery.get("state") in _DELIVERY_OPEN:
             kept["delivery"] = {"operation": await carry("delivery", f"delivery:{facts['module']}"),
-                                "state": "outcome_unknown", "restored_from": delivery["operation"]}
+                                "state": "outcome_unknown", "restored_from": delivery.get("restored_from") or delivery["operation"]}
         await _record(session, company_id, row.entity_id, kept, None)
 
 
