@@ -473,16 +473,22 @@ async def test_a_change_moving_past_stripes_key_window_is_never_written_to_strip
 
 
 @pytest.mark.parametrize("hours", [1, 25])
+@pytest.mark.parametrize("direction", ["takeover", "hand_back"])
 async def test_a_cancellation_date_set_in_stripe_during_a_takeover_is_never_overwritten(
-        stripe_company, subscriptions_running, monkeypatch, hours):
-    """After a takeover's write landed someone set the subscription in Stripe to end on a date of
-    its own. Stripe cannot say who, and a write would clear the date: an hour or a day later
-    nothing is written, the change stays moving with why, and a person says who bills it."""
+        stripe_company, subscriptions_running, monkeypatch, direction, hours):
+    """After a takeover's or a hand-back's write landed someone set the subscription in Stripe to
+    end on a date of its own. Stripe cannot say who, and a write would clear the date: an hour or
+    a day later nothing is written, the change stays moving with why, and a person says who
+    bills it."""
     from celerp_subscriptions import billing, takeover
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
-    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
+    if direction == "hand_back":
+        assert (await _take_over(co, eid)).status_code == 200
+        await _left_moving(co, monkeypatch, eid, applied=True, owner="stripe")
+    else:
+        await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
     custom = {"cancel_at": epoch("2026-03-25T00:00:00"), "cancel_at_period_end": False}
     co.relay.objects["sub_1"].update(custom)
     wall = billing.now
@@ -1121,8 +1127,10 @@ async def test_a_change_of_who_bills_never_replaces_a_cancellation_decided_since
     if when == "before_preview":
         _decide_in_stripe(co, sub, change)
     shown = await _owner(co, eid, owner=to, dry_run=True, **body)
+    schedule = ("subscriptions.err_takeover_cancel_schedule" if direction == "takeover"
+                else "subscriptions.err_hand_back_cancel_schedule")
     if change == "custom" and when == "before_preview":
-        assert shown.status_code == 409, shown.text
+        assert shown.status_code == 409 and _code(shown) == schedule, shown.text
         assert relay.writes()[written:] == [] and _cancellation(sub) == (False, CUSTOM_END)
         assert _owner_of(await agreement_of(co, "sub_1")) == before
         return
@@ -1138,6 +1146,9 @@ async def test_a_change_of_who_bills_never_replaces_a_cancellation_decided_since
         assert r.status_code == 200 and owner == to, r.text
         if change == "none":
             assert sub["cancel_at_period_end"] is (True if direction == "takeover" else held)
+            # Stripe already holding what the change asks (the held end-of-period cancel, which a
+            # hand-back keeps) is read, never written again.
+            assert (relay.writes()[written:] == []) is held, relay.writes()[written:]
         return
     if when == "before_the_write":
         assert len(outside) == 1, "the confirm made no further call to Stripe"
@@ -1146,6 +1157,16 @@ async def test_a_change_of_who_bills_never_replaces_a_cancellation_decided_since
         assert relay.writes()[written:] == [], f"the confirm wrote to Stripe over the decision: {relay.writes()[written:]}"
     assert _cancellation(sub) == decided, f"Stripe's cancellation was replaced: {_cancellation(sub)} != {decided}"
     assert r.status_code == 409 and owner == before, (r.status_code, owner, r.text)
+    # The existing refusal: a day of its own names its way out; another cancellation the write
+    # was not approved against differs from the preview; a change Stripe was not asked to make
+    # (it already held what the change asks) is not applied.
+    if change == "custom" and (when == "between_preview_and_confirm" or held):
+        refusal = schedule
+    elif held and when == "before_the_write":
+        refusal = "subscriptions.err_stripe_change_not_applied"
+    else:
+        refusal = "subscriptions.err_takeover_preview_differs"
+    assert _code(r) == refusal, r.text
 
 
 @pytest.mark.parametrize("direction", ["takeover", "hand_back"])
