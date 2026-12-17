@@ -39580,5 +39580,12 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[amendment-new company]": 2.076787476995378,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[amendment-system recovery]": 2.0143562730081612,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[original-new company]": 1.9618178379896563,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[original-system recovery]": 1.9548154700023588
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[original-system recovery]": 1.9548154700023588,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[another taxpayer for the period]": 2.461466091001057,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[another taxpayer from inside the period]": 2.229629933994147,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[change before the backup]": 1.8947946990083437,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[first number entered after the restore]": 2.0719753820158076,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[label corrected]": 1.8596959720016457,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[number dated past the period]": 2.0838303240016103,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[second number from the restore day]": 1.8750333420030074
 }
