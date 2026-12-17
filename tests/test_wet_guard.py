@@ -985,6 +985,21 @@ def test_the_cache_is_shared_by_content_and_rebuilt_when_corrupt(tmp_path, monke
     assert [f.place for f in wet_guard.read_sources(roots[0])[0]] == places
 
 
+def test_a_run_saving_the_cache_keeps_what_another_run_saved_after_it_loaded(tmp_path, monkeypatch):
+    # Every checkout and test worker shares one cache file: a run that loaded it before another run saved must not
+    # write the other run's analyses away when it saves its own.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "wet_guard.toml").write_text(TOML)
+    cfg = load_config(tmp_path)
+    earlier, later = wet_guard.Cache(cfg), wet_guard.Cache(cfg)
+    sources = {"a.py": b"def a():\n    return 1\n", "b.py": b"def b():\n    return 2\n"}
+    later.analysis("b.py", sources["b.py"])
+    later.save()
+    earlier.analysis("a.py", sources["a.py"])
+    earlier.save()
+    assert {wet_guard.Cache.key(rel, data) for rel, data in sources.items()} <= set(wet_guard.Cache(cfg).entries)
+
+
 def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "wet_guard.toml").write_text(TOML)

@@ -39587,5 +39587,6 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[first number entered after the restore]": 2.0719753820158076,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[label corrected]": 1.8596959720016457,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[number dated past the period]": 2.0838303240016103,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[second number from the restore day]": 1.8750333420030074
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[second number from the restore day]": 1.8750333420030074,
+    "tests/test_wet_guard.py::test_a_run_saving_the_cache_keeps_what_another_run_saved_after_it_loaded": 0.02552140600164421
 }

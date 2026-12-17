@@ -1136,8 +1136,12 @@ class Cache:
             return {}
 
     def save(self) -> None:
+        """Writes this run's analyses over what the file holds now, not what it held when this run
+        loaded it, so runs saving one after another keep each other's analyses."""
         if not self.dirty:
             return
+        handle = self._lock(".save.lock")
+        self.reload()
         try:
             kept = {k: v for k, v in self.entries.items() if k not in self.used and self.now - v[0] < CACHE_DAYS * 86400}
         except Exception:
@@ -1155,18 +1159,33 @@ class Cache:
                     old.unlink(missing_ok=True)
         except OSError:
             pass  # an unwritable cache only costs time
+        finally:
+            if handle is not None:
+                handle.close()
 
-    def cold(self):
-        """A lock held while many modules are analysed at once, so parallel cold runs take turns
-        (the later ones then find the analyses cached) instead of each holding them all."""
+    def _lock(self, suffix: str):
+        """The open lock file beside the cache, held until closed; None where it cannot be taken
+        (no flock, an unwritable cache directory), which only costs time."""
         try:
             import fcntl
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path.with_suffix(".lock"), "w")
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle = open(self.path.with_suffix(suffix), "w")
         except (ImportError, OSError):
             return None
-        self.reload()
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except OSError:
+            handle.close()
+            return None
+        return handle
+
+    def cold(self):
+        """A lock held while many modules are analysed at once, so parallel cold runs take turns
+        (the later ones then find the analyses cached) instead of each holding them all. Saving
+        takes its own lock, since a cold run saves while it holds this one."""
+        handle = self._lock(".lock")
+        if handle is not None:
+            self.reload()
         return handle
 
 
