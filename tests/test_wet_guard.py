@@ -1002,10 +1002,21 @@ def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
 
 
 def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path, monkeypatch):
-    wet_guard.file_problems(CFG, "celerp/services/money.py")[0].cache.save()  # warm as a CLI run does (it saves the cache on exit)
-    started = time.monotonic()
-    wet_guard.file_problems(CFG, "celerp/services/money.py")
-    assert time.monotonic() - started < 3
+    # Quick on the repository: a warm run reads every module from the cache and parses the named
+    # file only when its content is new to it, counted at the parse itself.
+    rel = "celerp/services/money.py"
+    wet_guard.file_problems(CFG, rel)[0].cache.save()  # warm as a CLI run does (it saves the cache on exit)
+    parsed, analysed = [], []
+    parse, analyse, reload = wet_guard.ast.parse, wet_guard.analyse, wet_guard.Cache.reload
+    with monkeypatch.context() as m:
+        m.setattr(wet_guard.ast, "parse", lambda *a, **k: parsed.append(1) or parse(*a, **k))
+        m.setattr(wet_guard, "analyse", lambda r, *a, **k: analysed.append(r) or analyse(r, *a, **k))
+        wet_guard.file_problems(CFG, rel)
+        assert (parsed, analysed) == ([], [])
+        new = wet_guard.Cache.key(rel, (REPO / rel).read_bytes())
+        m.setattr(wet_guard.Cache, "reload", lambda self: (reload(self), self.entries.pop(new, None)))
+        wet_guard.file_problems(CFG, rel)
+        assert (parsed, analysed) == ([1], [rel])
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "wet_guard.toml").write_text(TOML)
     (tmp_path / "many.py").write_text("".join(_ROUTE.format(name=f"r{i}", field="note", call="add_note", kind=str(i))
