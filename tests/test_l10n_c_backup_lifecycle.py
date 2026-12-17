@@ -956,6 +956,9 @@ _NIF_CASES = {
     "label corrected": ([(NIF, None)], [(NIF, None, "Head office")], True),
     "another taxpayer": ([(NIF, None)], [(OTHER_NIF, None)], False),
     "another taxpayer for the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, PERIOD_START)], False),
+    "first number entered after the restore": ([], [(NIF, None)], True),
+    "another taxpayer from inside the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, "2026-08-15")], True),
+    "number dated past the period": ([(NIF, None)], [(NIF, AFTER_PERIOD)], True),
 }
 
 
@@ -968,11 +971,13 @@ def _nif_rows(rows, restore_day: str | None = None) -> list[dict]:
 async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back(
         real_engine, real_client, zz_modules, data_dir, _authority, case):
     """A company restored from a backup files no return period that ended before the restore
-    while its tax numbers give that period the taxpayer the backup gave it, whatever they say for
-    any other day: a number changed before the backup, a second number from the restore day or a
-    corrected label leaves the period held, and a restore of a backup of that copy holds it again.
-    A period ending on the restore day or later, or a period the copy's numbers now give another
-    taxpayer, files as any company does: one original goes to the authority."""
+    unless, on every day of that period, both the backup's tax numbers and the copy's name a
+    number and the two differ. A number changed before the backup, a second number from the
+    restore day, a corrected label, a first number entered only after the restore, another
+    taxpayer from inside the period or a number dated past it leaves the period held, and a
+    restore of a backup of that copy holds it again. A period ending on the restore day or later,
+    or a period the copy's numbers give another taxpayer throughout, files as any company does:
+    one original goes to the authority."""
     import celerp_l10n_zzes.compliance as zzes
     from l10n_b_support import company_tax_ids, settings
 

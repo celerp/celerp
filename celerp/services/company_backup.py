@@ -61,7 +61,6 @@ import celerp.db
 from celerp import db_catalog
 from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
-from celerp.localization.identity import printed_identity
 from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
@@ -141,11 +140,11 @@ EXCLUDED_TABLES = {
 def written_from_copy(settings: dict) -> dict:
     """``settings`` of a company whose data was just written from a copy: its governed numbering
     series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed), and
-    its return periods ending before today held under the identity it prints today (``RETURNS_HELD``)."""
-    today = business_today(settings.get("timezone"))
+    its return periods ending before today held under the tax numbers the copy brought
+    (``RETURNS_HELD``, read by celerp.compliance.returns._held)."""
     return {**settings, NUMBERING_CONFIRMED: {},
-            RETURNS_HELD: {"before": today.isoformat(),
-                           "taxpayer": printed_identity(settings.get("tax_ids"), settings, today)}}
+            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat(),
+                           "tax_ids": list(settings.get("tax_ids") or [])}}
 
 
 # Settings that describe this installation or its people, not the business.

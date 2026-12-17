@@ -122,6 +122,16 @@ def printed_identity(rows: list[dict] | None, settings: dict, day: dt.date) -> s
     return held.number if held else ""
 
 
+def identity_days(lists: list[list[dict] | None], settings: dict, start: dt.date, end: dt.date) -> list[dt.date]:
+    """The days from ``start`` to ``end`` on which ``printed_identity`` of any of ``lists`` can
+    change: ``start`` and every ``valid_from`` of their rows under the default scheme after it,
+    up to ``end``. Between two of these days each list prints one number."""
+    scheme = default_scheme(settings)
+    rows = [TaxIdentity.model_validate(r) for rows in lists for r in rows or []]
+    return sorted({start} | {r.valid_from for r in rows if r.scheme == scheme and r.valid_from
+                             and start < r.valid_from <= end})
+
+
 def legacy_identity_row(number: str, country: str | None, settings: dict) -> tuple[dict, bool]:
     """A single free-text tax id as an identity row, and whether it had to be kept whole under
     ``other`` (over 64 characters or holding a line break). The row takes the applied pack's
