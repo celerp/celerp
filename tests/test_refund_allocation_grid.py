@@ -400,3 +400,26 @@ async def test_a_move_between_companies_is_admitted_after_the_source_company_is_
     assert await _cross_state(co, others) == (100.0, 0.0, [])
     assert await _handle(sent, "refund3") is True
     assert await _cross_state(co, others) == (100.0, 0.0, [])
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_versioned_refund_on_an_unversioned_split_is_booked_by_its_own_allocation(stripe_company, legacy):
+    """A split payment the relay delivered before it numbered allocations has none; a refund
+    read from its allocation 3 arrives, then allocation 2 and a refund read from it, then
+    allocation 3. A refund is booked only while the allocation it was read from is the payment's
+    current one: the version-3 refund waits kept (acknowledged, so never sent again) until
+    allocation 3 arrives and is then booked on in_a, as allocation 3 routes it, with nothing left
+    open among the unmatched refunds. The same deliveries starting from allocation 1 end the same."""
+    co = stripe_company
+    await _three_imported(co)
+    sent = _generations(co)
+    waiting = []
+    for step in (["pay0"] if legacy else ["pay1"]) + ["refund3", "pay2", "refund2", "pay3"]:
+        acknowledged = await _handle(sent, step)
+        waiting = [w for w in waiting if not await _handle(sent, w)]  # the relay sends unacknowledged ones again
+        if not acknowledged:
+            waiting.append(step)
+    waiting = [w for w in waiting if not await _handle(sent, w)]
+    assert waiting == [], f"never acknowledged {waiting}"
+    assert await _books(co) == _expected("A", "in_a"), await _kept(co)
+    assert all(r[3] or r[4] for r in await _kept(co)), await _kept(co)

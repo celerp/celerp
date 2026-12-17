@@ -1059,3 +1059,142 @@ async def test_post_mutation_failure_keeps_moving(stripe_company, subscriptions_
     else:
         # Stripe was maybe asked and holds nothing: a person says who bills it.
         assert owner == "moving" and ag["billing_owner"]["refused"]["key"] == "subscriptions.err_stripe_change_unsettled"
+
+
+CUSTOM_END = epoch("2026-03-25T00:00:00")
+
+
+def _cancellation(sub: dict) -> tuple:
+    """Stripe's cancellation fields as it holds them."""
+    return sub["cancel_at_period_end"], sub.get("cancel_at")
+
+
+def _decide_in_stripe(co, sub: dict, change: str) -> None:
+    """A decision made in Stripe outside Celerp: a cancellation day of its own ("custom"), or its
+    end-of-period cancel turned the other way ("flip"), as Stripe holds each."""
+    if change == "custom":
+        sub["cancel_at_period_end"], sub["cancel_at"] = False, CUSTOM_END
+        return
+    end = co.relay.subscription_period_end.get(sub["id"], sub["items"]["data"][0]["current_period_end"])
+    on = not sub["cancel_at_period_end"]
+    sub["cancel_at_period_end"], sub["cancel_at"] = on, end if on else None
+
+
+@pytest.mark.parametrize("change, when", [
+    ("none", None), ("custom", "before_preview"), ("flip", "before_preview"),
+    ("custom", "between_preview_and_confirm"), ("flip", "between_preview_and_confirm"),
+    ("custom", "before_the_write"), ("flip", "before_the_write")])
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("direction", ["takeover", "hand_back"])
+async def test_a_change_of_who_bills_never_replaces_a_cancellation_decided_since_its_preview(
+        stripe_company, subscriptions_running, monkeypatch, direction, held, change, when):
+    """Taking billing over or handing it back submits to Stripe only the cancellation the person
+    confirmed, against the cancellation Stripe held when they confirmed it. Stripe holds an
+    end-of-period cancel from before the takeover (``held``) or none; then, outside Celerp, a
+    cancellation day of its own is set or the end-of-period cancel is turned the other way:
+    before the preview, between the preview and the confirm, or after the confirm read Stripe
+    and before its write reaches Stripe. A day of its own refuses in both directions (409); any
+    change after the preview refuses the confirm. Each refusal leaves Stripe's cancellation as
+    the outside decision made it, writes nothing of the change to Stripe and leaves the
+    agreement with who billed it before, never moving. An end-of-period cancel turned before the
+    preview is what the person sees and confirms: made, as with no outside change."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub0 = subscription(cancel_at_period_end=True, cancel_at="2026-04-01T00:00:00") if held else None
+    eid = (await _imported(co, sub0))["entity_id"]
+    if direction == "hand_back":
+        r = await _take_over(co, eid)
+        assert r.status_code == 200, r.text
+    sub, relay = co.relay.objects["sub_1"], co.relay
+    to, body = ("celerp", {"mode": "manual_due"}) if direction == "takeover" else ("stripe", {})
+    before = _owner_of(await agreement_of(co, "sub_1"))
+    if change != "none" and when == "before_the_write":
+        confirm, outside, real = [], [], relay._cancel
+
+        def cancel(request, sub_id):  # the decision lands after the confirm's read, before its write
+            if confirm and not confirm.pop():
+                _decide_in_stripe(co, sub, change)
+                outside.append(_cancellation(sub))
+            return real(request, sub_id)
+        monkeypatch.setattr(relay, "_cancel", cancel)
+    written = len(relay.writes())
+    if when == "before_preview":
+        _decide_in_stripe(co, sub, change)
+    shown = await _owner(co, eid, owner=to, dry_run=True, **body)
+    if change == "custom" and when == "before_preview":
+        assert shown.status_code == 409, shown.text
+        assert relay.writes()[written:] == [] and _cancellation(sub) == (False, CUSTOM_END)
+        assert _owner_of(await agreement_of(co, "sub_1")) == before
+        return
+    assert shown.status_code == 200, shown.text
+    if when == "between_preview_and_confirm":
+        _decide_in_stripe(co, sub, change)
+    if when == "before_the_write":
+        confirm[:] = [False, True]  # the confirm's read passes, its next call reaches Stripe after the decision
+    decided = _cancellation(sub)
+    r = await _owner(co, eid, owner=to, binding=shown.json()["binding"], **body)
+    owner = _owner_of(await agreement_of(co, "sub_1"))
+    if change == "none" or when == "before_preview":
+        assert r.status_code == 200 and owner == to, r.text
+        if change == "none":
+            assert sub["cancel_at_period_end"] is (True if direction == "takeover" else held)
+        return
+    if when == "before_the_write":
+        assert len(outside) == 1, "the confirm made no further call to Stripe"
+        decided = outside[0]
+    else:
+        assert relay.writes()[written:] == [], f"the confirm wrote to Stripe over the decision: {relay.writes()[written:]}"
+    assert _cancellation(sub) == decided, f"Stripe's cancellation was replaced: {_cancellation(sub)} != {decided}"
+    assert r.status_code == 409 and owner == before, (r.status_code, owner, r.text)
+
+
+@pytest.mark.parametrize("direction", ["takeover", "hand_back"])
+async def test_an_end_of_period_cancel_stripe_holds_as_its_date_is_not_a_day_of_its_own(
+        stripe_company, subscriptions_running, monkeypatch, direction):
+    """Stripe may hold an end-of-period cancellation as a cancellation date at the current
+    period end with cancel_at_period_end false: the same decision, not a day of its own. The
+    takeover is admitted with no write (Stripe already ends it there), and handing back keeps it
+    as Stripe holds it: nothing is written to Stripe either way."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    end = epoch("2026-04-01T00:00:00")
+    eid = (await _imported(co, subscription(cancel_at_period_end=False, cancel_at="2026-04-01T00:00:00")))["entity_id"]
+    sub = co.relay.objects["sub_1"]
+    r = await _take_over(co, eid)
+    assert r.status_code == 200, r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == "celerp"
+    if direction == "hand_back":
+        r = await _hand_back(co, eid)
+        assert r.status_code == 200, r.text
+        assert _owner_of(await agreement_of(co, "sub_1")) == "stripe"
+    assert co.relay.writes() == [] and _cancellation(sub) == (False, end)
+
+
+@pytest.mark.parametrize("other", ["none", "toggled"])
+async def test_immediate_answer_never_settles_another_requests_end(stripe_company, subscriptions_running,
+                                                                  monkeypatch, other):
+    """The takeover's keyed write lands; before the relay reads Stripe again for its answer,
+    another request resumes the subscription and cancels it at the period end again (the
+    customer's own decision, named by Stripe's events after the write). The answer holds what
+    the takeover asked, but the change is not the takeover's alone: it is never settled as
+    made, and nothing more is written to Stripe. With no other request it is made in one call."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co, None))["entity_id"]
+    relay, real = co.relay, co.relay._cancel
+
+    def cancel(request, sub_id):
+        answer = real(request, sub_id)
+        if other == "toggled" and not json.loads(request.content).get("preview") and answer.status_code == 200:
+            end = relay.objects[sub_id]["cancel_at"]
+            relay.cancel_changes.setdefault(sub_id, []).extend([("req_other", False, None), ("req_other", True, end)])
+        return answer
+
+    monkeypatch.setattr(relay, "_cancel", cancel)
+    r = await _take_over(co, eid)
+    owner = _owner_of(await agreement_of(co, "sub_1"))
+    assert len(relay.writes()) == 1, relay.writes()
+    if other == "none":
+        assert r.status_code == 200 and owner == "celerp", r.text
+        return
+    assert owner != "celerp", "settled as made although Stripe's events name another request after the write"
