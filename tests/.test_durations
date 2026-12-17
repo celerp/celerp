@@ -39568,5 +39568,17 @@
     "tests/test_negative_role_tax.py::test_ledger_conserves_tax_roles_on_every_cell[invoice-EUR-record_now]": 5.325778737998917,
     "tests/test_negative_role_tax.py::test_ledger_conserves_tax_roles_on_every_cell[invoice-USD-create]": 8.275182751000102,
     "tests/test_negative_role_tax.py::test_ledger_conserves_tax_roles_on_every_cell[invoice-USD-opening_balances]": 4.543749016993388,
-    "tests/test_negative_role_tax.py::test_ledger_conserves_tax_roles_on_every_cell[invoice-USD-record_now]": 4.693726061996131
+    "tests/test_negative_role_tax.py::test_ledger_conserves_tax_roles_on_every_cell[invoice-USD-record_now]": 4.693726061996131,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for[delivery]": 4.693496209001751,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for[invoice]": 3.6258669380040374,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for[void]": 3.7731205349991797,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[another taxpayer]": 1.8310779819876188,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[later period]": 1.7333715959975962,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[restored again]": 2.810986075011897,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_return_copied_twice_carries_the_unanswered_submission_once[amendment unanswered]": 3.1477352700021584,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_return_copied_twice_carries_the_unanswered_submission_once[none]": 2.962579217986786,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[amendment-new company]": 2.076787476995378,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[amendment-system recovery]": 2.0143562730081612,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[original-new company]": 1.9618178379896563,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company[original-system recovery]": 1.9548154700023588
 }
