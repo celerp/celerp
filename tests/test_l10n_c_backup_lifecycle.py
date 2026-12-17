@@ -730,9 +730,11 @@ async def test_the_numbering_page_confirms_every_series_and_period_the_refusal_n
 RETURN = "/tax-returns/303/2026-3T"
 
 
-async def _return_copy(real_engine, real_client, auth) -> dict:
-    """The company's backup restored as a new company that uses the zzES module again."""
-    r = await restore(real_client, auth["tok"], await download(real_client, auth["tok"]), mode="new_company")
+async def _return_copy(real_engine, real_client, auth, backup: bytes | None = None) -> dict:
+    """The company's backup (``backup``, else one taken now) restored as a new company that uses
+    the zzES module again."""
+    backup = backup if backup is not None else await download(real_client, auth["tok"])
+    r = await restore(real_client, auth["tok"], backup, mode="new_company")
     assert r.status_code == 201, r.text
     copy = await _as(real_engine, auth, r.json()["company_id"])
     assert (await store_credential(real_client, copy, COUNTRY_MODULE["zzES"])).status_code == 200
@@ -874,6 +876,73 @@ async def test_a_return_copied_twice_carries_the_unanswered_submission_once(real
     assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] is True
     assert {c: [o for o in await _ops(real_engine, c) if o.operation_id != unanswered] for c in before} == {
         c: [o for o in rows if o.operation_id != unanswered] for c, rows in before.items()}, "the copies before it keep their records"
+
+
+async def _accepted_submission(real_client, auth, action: str) -> str:
+    """A filing (``action`` "file") or an amendment ("amend") of RETURN the authority accepted."""
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)}
+    r = await post(real_client, auth, f"{RETURN}/{action}", {**body, **({"reason": "A late invoice"} if action == "amend" else {})})
+    assert r.status_code == 200 and r.json()["operation_id"], r.text
+    assert await _run() == 1
+    return r.json()["operation_id"]
+
+
+async def _lock(real_engine, company_id) -> str | None:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT settings::jsonb ->> 'lock_date' FROM companies WHERE id=:c"),
+                                {"c": company_id})).scalar_one()
+
+
+@pytest.mark.parametrize("restored", ["system recovery", "new company"])
+@pytest.mark.parametrize("after_backup", ["original", "amendment"])
+async def test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority,
+        restored, after_backup):
+    """The same taxpayer recovered from a backup taken before the authority accepted the return's
+    original filing (or its amendment): the restored company does not hold that submission, so
+    it may not send an original filing (or an amendment citing the stale accepted submission)
+    for the period on that missing history: nothing is opened, sent or locked, and the return
+    does not show the action as available."""
+    import celerp_l10n_zzes.compliance as zzes
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    system = restored == "system recovery"
+    if system:
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    action = "amend" if after_backup == "amendment" else "file"
+    if action == "amend":
+        await _accepted_submission(real_client, auth, "file")
+    with released_migration_history():
+        source = await backup_export.export_full() if system else None
+        backup = None if system else await download(real_client, auth["tok"])
+        try:
+            late = await _accepted_submission(real_client, auth, action)
+            if system:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+        finally:
+            if system:
+                source.unlink(missing_ok=True)
+    company = (await _as(real_engine, auth, auth["company_id"]) if system
+               else await _return_copy(real_engine, real_client, auth, backup))
+    zzes.CALLS.clear()
+    before = await _ops(real_engine, company["company_id"])
+    lock = await _lock(real_engine, company["company_id"])
+
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    r = await post(real_client, company, f"{RETURN}/{action}", {**body, **({"reason": "Again"} if action == "amend" else {})})
+    await _run(24 * 60 + 1)
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert r.status_code == 409, (r.status_code, r.text[:300], view.get("authority"), late, len(sent))
+    assert view["fileable" if action == "file" else "amendable"] is False, view
+    assert await _ops(real_engine, company["company_id"]) == before and sent == [], sent
+    assert await _lock(real_engine, company["company_id"]) == lock
 
 
 @pytest.mark.parametrize("kind", ["invoice", "void"])
