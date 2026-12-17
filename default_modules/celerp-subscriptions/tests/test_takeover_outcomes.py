@@ -1170,7 +1170,14 @@ async def test_an_end_of_period_cancel_stripe_holds_as_its_date_is_not_a_day_of_
     assert co.relay.writes() == [] and _cancellation(sub) == (False, end)
 
 
-@pytest.mark.parametrize("other", ["none", "toggled"])
+class _EveryKey(set):
+    """Stripe's events listing no change yet, whoever's."""
+
+    def __contains__(self, key) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("other", ["none", "unlisted", "toggled"])
 async def test_immediate_answer_never_settles_another_requests_end(stripe_company, subscriptions_running,
                                                                   monkeypatch, other):
     """The takeover's keyed write lands; before the relay reads Stripe again for its answer,
@@ -1191,10 +1198,34 @@ async def test_immediate_answer_never_settles_another_requests_end(stripe_compan
         return answer
 
     monkeypatch.setattr(relay, "_cancel", cancel)
+    if other == "unlisted":
+        monkeypatch.setattr(relay, "unlisted", _EveryKey())
     r = await _take_over(co, eid)
     owner = _owner_of(await agreement_of(co, "sub_1"))
     assert len(relay.writes()) == 1, relay.writes()
-    if other == "none":
+    if other in ("none", "unlisted"):
         assert r.status_code == 200 and owner == "celerp", r.text
         return
     assert owner != "celerp", "settled as made although Stripe's events name another request after the write"
+
+
+async def test_a_hand_back_never_writes_a_cancellation_it_cannot_clear(stripe_company, subscriptions_running,
+                                                                      monkeypatch):
+    """Celerp's one write to Stripe sets only whether it cancels at the period end. Handing back
+    a subscription Stripe should not end, while Stripe holds a cancellation date at the period
+    end without that flag, could never reach what the hand-back asks: it is refused before
+    Stripe is asked, preview and confirm, naming the way out, and Celerp keeps billing it."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co, None))["entity_id"]
+    r = await _take_over(co, eid)
+    assert r.status_code == 200, r.text
+    sub, relay = co.relay.objects["sub_1"], co.relay
+    sub["cancel_at_period_end"], sub["cancel_at"] = False, epoch("2026-04-01T00:00:00")
+    written = len(relay.writes())
+    shown = await _owner(co, eid, owner="stripe", dry_run=True)
+    assert shown.status_code == 409 and "keep billing it in Celerp" in shown.text, shown.text
+    r = await _owner(co, eid, owner="stripe", binding=shown.json().get("binding", "stale"))
+    assert r.status_code == 409, r.text
+    assert relay.writes()[written:] == [] and _cancellation(sub) == (False, epoch("2026-04-01T00:00:00"))
+    assert _owner_of(await agreement_of(co, "sub_1")) == "celerp"

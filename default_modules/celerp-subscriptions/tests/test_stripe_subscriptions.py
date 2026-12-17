@@ -1028,8 +1028,9 @@ async def test_a_retry_after_a_takeover_stripe_did_not_hold_is_refused_and_a_new
 
 
 async def test_takeover_period_end_differs_waits_for_a_person(stripe_company, subscriptions_running, monkeypatch):
-    """BC3: Stripe answering a period end other than the previewed one refuses (409) and writes
-    nothing more to Stripe; the change stays moving until a person says who bills it."""
+    """BC3: Stripe's period rolling over after the confirm read it and before its write refuses
+    (409) before Stripe is asked: the relay compares the period end the write was approved
+    against with Stripe's, nothing is written and billing stays with Stripe."""
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     sub = subscription()
@@ -1053,10 +1054,9 @@ async def test_takeover_period_end_differs_waits_for_a_person(stripe_company, su
     key = str(uuid.uuid4())
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_preview_differs", r.text
-    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key)]
-    co.relay.subscription_period_end.pop("sub_1", None)
-    co.relay.objects["sub_1"].update(cancel_at_period_end=False, cancel_at=None)  # the person's fix in Stripe
-    _left_as(before, await _left_for_a_person(co, eid, "stripe"), "stripe")
+    held = co.relay.objects["sub_1"]
+    assert co.relay.writes() == [] and (held["cancel_at_period_end"], held.get("cancel_at")) == (False, None)
+    _left_as(before, await agreement_of(co, "sub_1"), "stripe")
 
 
 async def test_takeover_repeated_request_key_writes_once(stripe_company, subscriptions_running, monkeypatch):

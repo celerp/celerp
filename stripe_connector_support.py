@@ -158,6 +158,23 @@ async def _no_wait(_delay: float) -> None:
     return None
 
 
+class _AttributedLater(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """The body of a relay answer whose attribution (who changed when the subscription ends) is
+    read from Stripe's events when the body is read: the relay reads them after its write."""
+
+    def __init__(self, answer: dict, attribution):
+        self._answer, self._attribution = answer, attribution
+
+    def _body(self) -> bytes:
+        return json.dumps({**self._answer, **self._attribution()}).encode()
+
+    def __iter__(self):
+        yield self._body()
+
+    async def __aiter__(self):
+        yield self._body()
+
+
 class StripeRelay:
     """The relay and the connected Stripe account behind it."""
 
@@ -180,6 +197,8 @@ class StripeRelay:
         self.cancel_keys: set[tuple] = set()
         # Each keyed write that changed when a subscription ends: (request key, flag, cancel_at).
         self.cancel_changes: dict[str, list[tuple]] = {}
+        # Request keys whose changes Stripe's events do not list yet.
+        self.unlisted: set[str] = set()
         self.cancel_answer: httpx.Response | None = None
         self.subscription_period_end: dict[str, int] = {}
         # Stripe's preview of a subscription's next invoice (the relay's "renewal"), by id, where a
@@ -343,6 +362,16 @@ class StripeRelay:
         before = {} if body.get("preview") else {"mutation_outcome": "not_attempted"}
         if refused := self._admitted(request):
             return httpx.Response(refused.status_code, json={"detail": {**refused.json()["detail"], **before}})
+        sub = self.objects.get(sub_id)
+        if not body.get("preview") and sub is not None and self.cancel_answer is None and body.get("expected") != {
+                "cancel_at_period_end": sub["cancel_at_period_end"], "cancel_at": sub.get("cancel_at"),
+                "current_period_end": self.subscription_period_end.get(
+                    sub_id, sub["items"]["data"][0]["current_period_end"])}:
+            # The relay compares the cancellation the write was approved against with Stripe's
+            # just before writing: another refuses it before Stripe is asked.
+            return httpx.Response(409, json={"detail": {
+                "code": "cancellation_changed", "mutation_outcome": "not_attempted",
+                "message": "Stripe's cancellation changed since it was approved."}})
         self.cancels.append({"sub_id": sub_id, **body})
         if self.cancel_answer is not None:
             return self.cancel_answer
@@ -372,25 +401,31 @@ class StripeRelay:
         modifiers = {f: sub.get(f) for f in ("discounts", "discount", "default_tax_rates", "automatic_tax",
                                              "trial_end", "pending_update", "schedule", "pause_collection",
                                              "billing_thresholds", "pending_invoice_item_interval")}
-        attribution = {}
-        if body.get("preview") and body.get("since") is not None:
-            # The changes after the move's own write, in order. A change to the subscription
-            # made outside the keyed writes (a test editing it) is another request's.
-            changes = self.cancel_changes.get(sub_id, [])
+        def attribution() -> dict:
+            """Who changed when it ends since the move began, as Stripe's events list it when the
+            answer is read (the relay reads them after its write). The changes listed (a key in
+            ``unlisted`` not yet), in order: a write's own success names it as made; the changes
+            after its own, or every one when its own is not listed, by another key are another
+            request's, as is a change to the subscription made outside the keyed writes (a test
+            editing it)."""
+            if body.get("since") is None:
+                return {}
+            changes = [c for c in self.cancel_changes.get(sub_id, []) if c[0] not in self.unlisted]
             made = next((i for i, (k, c, _) in enumerate(changes)
                          if k == body["request_key"] and c == bool(body["cancel"])), None)
-            later = changes[made + 1:] if made is not None else []
-            attribution = {"made_by_key": made is not None, "changed_by_other": made is not None and (
+            written = made is not None or not body.get("preview")
+            later = changes[made + 1:] if made is not None else changes
+            return {"made_by_key": written, "changed_by_other": written and (
                 any(k != body["request_key"] for k, _, _ in later)
-                or (sub["cancel_at_period_end"], sub.get("cancel_at")) != changes[-1][1:])}
-        return httpx.Response(200, json={"current_period_start": start, "current_period_end": end,
+                or bool(changes) and (sub["cancel_at_period_end"], sub.get("cancel_at")) != changes[-1][1:])}
+        return httpx.Response(200, headers={"content-type": "application/json"}, stream=_AttributedLater({
+                                         "current_period_start": start, "current_period_end": end,
                                          "status": sub["status"], "cancel_at": sub.get("cancel_at"), **modifiers,
                                          "customer": {"id": cust.get("id"), "discount": cust.get("discount")},
                                          "currency": sub["currency"], "items": sub["items"]["data"],
                                          "renewal": self.renewals[sub_id] if sub_id in self.renewals else _renewal_of(sub),
                                          "cancel_at_period_end": bool(body["cancel"])
-                                         if not body.get("preview") else sub["cancel_at_period_end"],
-                                         **attribution})
+                                         if not body.get("preview") else sub["cancel_at_period_end"]}, attribution))
 
     def writes(self) -> list[dict]:
         return [c for c in self.cancels if not c.get("preview")]
