@@ -93,7 +93,7 @@ async def test_a_release_delivered_for_an_item_is_not_recorded(real_engine, real
     cloud = _RefundCloud(monkeypatch, real_engine)
     cloud.release(a, _ITEM, RELEASED_AT)
 
-    assert await _deliver_one(cloud.deliveries[-1]) is False  # delivered again later, never on the item
+    assert await _deliver_one(cloud.deliveries[-1]) is True  # kept on the payment, never on the item
 
     assert await _record(real_engine, _ITEM) == before
 

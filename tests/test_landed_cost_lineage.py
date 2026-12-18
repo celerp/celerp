@@ -187,6 +187,8 @@ _SPREADERS = {
     (_JA, "fund_open_shares"): "a settlement over the weights of an explicit fund allocation",
     (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"):
+        "a shop order line's total over the stock lots it was drawn from, by quantity",
 }
 
 # Every function that reads back a booked split (money.booked_shares): what each part was

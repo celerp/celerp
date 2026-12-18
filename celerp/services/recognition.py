@@ -143,6 +143,8 @@ def amendment(kind: str, effective: str, reason: str | None, user_id, **credit) 
 # ``{entry}:fund:{n}``, and the run stands as that copy.
 
 PREFIX = "je:auto:"
+# A journal entry a person wrote: ``je:manual:{n}``.
+MANUAL_PREFIX = "je:manual:"
 REVERSAL = ":reversal"
 
 

@@ -395,6 +395,7 @@ async def process_outbound_identity(
         connector_execution,
         current,
         execution_resource,
+        stored_line,
     )
 
     identity_rows = (
@@ -427,14 +428,15 @@ async def process_outbound_identity(
                 else:
                     if pacing is not None:
                         await session.execute(sa.update(OutboundQueue).where(
-                            *identity_rows, OutboundQueue.status == "pending").values(error_message=str(exc)[:2000]))
+                            *identity_rows, OutboundQueue.status == "pending").values(
+                            error_message=stored_line(exc, connector_name)))
                     await _pace(session, OutboundQueue.__tablename__, pacing or "busy", *pending)
                 await session.commit()
         if released:
             from celerp.connectors.sync_runner import record_refused_run
 
             await record_refused_run(company_id, connector_name, _QUEUED_SYNC[entity_type], exc)
-        return OutboundOutcome() if pacing is None else OutboundOutcome(error=str(exc))
+        return OutboundOutcome() if pacing is None else OutboundOutcome(error=stored_line(exc, connector_name))
 
 
 async def _deliver(company_id, connector_name, entity_type, identity, identity_rows, *, parked: bool) -> OutboundOutcome:
@@ -443,7 +445,7 @@ async def _deliver(company_id, connector_name, entity_type, identity, identity_r
     queue row inserted meanwhile is not touched by this snapshot and runs
     afterward, so an older write cannot complete after a newer one for the same
     remote record."""
-    from celerp.connectors.execution import _pace, current, identity_lock
+    from celerp.connectors.execution import ExecutionError, _pace, current, identity_lock, stored_line
     from celerp.connectors.registry import get as get_connector
 
     ex = current()
@@ -538,17 +540,15 @@ async def _deliver(company_id, connector_name, entity_type, identity, identity_r
                 raise RuntimeError("; ".join(result.errors))
         except OutboundRejected as exc:
             await clear()
-            return OutboundOutcome(rows=len(ids), error=str(exc))
+            return OutboundOutcome(rows=len(ids), error=stored_line(exc, connector_name))
         except OutboundNeedsReconciliation as exc:
-            await retain("clear", status="blocked", error_message=str(exc)[:2000])
-            return OutboundOutcome(rows=len(ids), error=str(exc))
+            await retain("clear", status="blocked", error_message=stored_line(exc, connector_name))
+            return OutboundOutcome(rows=len(ids), error=stored_line(exc, connector_name))
         except Exception as exc:
-            from celerp.connectors.execution import ExecutionError
-
             if isinstance(exc, ExecutionError):
                 raise
-            await retain("retry", error_message=str(exc)[:2000], status="pending")
-            return OutboundOutcome(rows=len(ids), error=str(exc))
+            await retain("retry", error_message=stored_line(exc, connector_name), status="pending")
+            return OutboundOutcome(rows=len(ids), error=stored_line(exc, connector_name))
         await clear()
         return OutboundOutcome(rows=len(ids), result=result)
 

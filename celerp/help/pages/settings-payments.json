@@ -2,18 +2,38 @@
   "id": "core.settings-payments",
   "title": "Online payments",
   "summary": "Let customers pay your invoices online.",
-  "keywords": ["online payments", "stripe", "pay invoice", "card"],
-  "routes": ["/settings/payments"],
+  "keywords": [
+    "online payments",
+    "stripe",
+    "pay invoice",
+    "card"
+  ],
+  "routes": [
+    "/settings/payments"
+  ],
   "permission": "manage_integrations",
   "order": 11,
-  "checked": "3c9a23d9c501d7f61ee62fb565a97c86bcff772e206515f4066fdaa18f93a480",
+  "checked": "e6a928b279f178b9a06006a421dd858199e3cb8387ace8475dc2fd963e909b9e",
   "steps": [
     {
       "text": "{title} lets customers pay your invoices online. {how}",
-      "labels": {"title": "nav.payments", "how": "pay.upgrade_desc"},
+      "labels": {
+        "title": "nav.payments",
+        "how": "pay.upgrade_desc"
+      },
       "image": "img/settings-payments-1.webp",
-      "capture": {"route": "/settings/payments", "selector": "main", "actions": [], "evidence": ["{how}"]}
+      "capture": {
+        "route": "/settings/payments",
+        "selector": "main",
+        "actions": [],
+        "evidence": [
+          "{how}"
+        ]
+      }
     }
   ],
-  "related": ["docs.payments", "core.web-access"]
+  "related": [
+    "docs.payments",
+    "core.web-access"
+  ]
 }

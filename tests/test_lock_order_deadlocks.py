@@ -192,6 +192,47 @@ async def test_a_payment_recorded_on_an_invoice_and_a_company_reset_wait_for_eac
         assert (kept.recorded_company, kept.recorded_document) == (None, None)
 
 
+async def test_a_dispute_kept_on_a_payment_and_a_company_reset_wait_for_each_other(committed_engine):
+    """A writer holding a payment's receipt row (a dispute kept on it, in another company)
+    against a reset of a company that recorded a step of that dispute (company FOR UPDATE,
+    then the receipt row, keep_company_disputes): the reset waits for the writer and then
+    keeps the step on the payment as the ledger recorded it."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.payment_closure import ReceiptAllocation
+    from celerp.services import payments
+    from celerp.services.company_lock import lock_company_for_deletion
+
+    factory = _factory(committed_engine)
+    company_id, _user_id, _entity_id = await _seed_member_with_item(factory)
+    reference = f"pi_{uuid.uuid4().hex}"
+    step = {"payment_index": 0, "reference": reference, "dispute_id": "dp_reset", "state": "created",
+            "outcome": None, "amount_minor": 900, "currency": "usd", "occurred_at": "2026-03-10T10:00:00+00:00",
+            "limit_minor": 1000, "posted": []}
+    async with factory() as s:
+        s.add(LedgerEntry(company_id=company_id, entity_id="doc:1", entity_type="doc",
+                          event_type="doc.payment.disputed", data=step, source="stripe",
+                          idempotency_key=payments.dispute_step_key("dp_reset", "created")))
+        await s.commit()
+
+    async with factory() as writer, factory() as resetter:
+        await payments._receipt_lifecycle(writer, reference, lock=True)
+
+        async def reset():
+            await lock_company_for_deletion(resetter, company_id)
+            await payments.unrecord_company(resetter, company_id)
+            await resetter.commit()
+
+        second = asyncio.create_task(reset())
+        await _until_blocked_or_done(committed_engine, second)
+        assert not second.done(), "the reset did not wait for the payment's receipt row"
+        await writer.commit()
+        await asyncio.wait_for(second, timeout=5)
+    async with factory() as s:
+        kept = await s.get(ReceiptAllocation, reference)
+        assert kept.disputes["dp_reset"]["pending"] == [{k: step[k] for k in (
+            "state", "outcome", "amount_minor", "currency", "occurred_at", "limit_minor")}]
+
+
 async def test_two_company_creates_by_one_owner_with_the_same_name_wait_for_each_other(committed_engine):
     """A company create (company row, then the owner's membership, whose foreign key shares
     the login) against a start for the same login (the login, then a company with the

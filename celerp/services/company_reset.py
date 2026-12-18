@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp import db_catalog
-from celerp.accounting_roles import refusal
+from celerp.accounting_roles import Refused, refusal
 from celerp.db import sqlstate
 
 from celerp.models.accounting import UserCompany
@@ -51,6 +51,8 @@ INSTALL_WIDE = {
     "payment_recoveries": "the installation's System Recovery restores, as Celerp Connect must learn of them",
     "unmatched_payments": "online payments received for a company or invoice that no longer exists",
     "unmatched_refunds": "refunds of online payments kept until their payment is on its invoice",
+    "receipt_allocations": ("each online payment's newest allocation, its release and the card disputes no "
+                            "invoice holds, which outlive its company"),
 }
 
 AI_BATCH_ACTIVE = ("Wait for the assistant to finish its work before resetting this company. "
@@ -91,7 +93,7 @@ class ResetRefused(Exception):
 @dataclass(frozen=True)
 class Reset:
     """What a reset leaves for its caller once the transaction ends: the cleanup task
-    to run, and the payment closure to settle (``payments.settle_company_closure``)."""
+    to run and the payment closure to settle (``payments.settle_company_closure``)."""
     task_id: uuid.UUID
     closure: uuid.UUID | None
     issued: dict | None = None
@@ -408,6 +410,8 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         await session.flush()
     except HTTPException as exc:  # the next session refused: a sign-out came first
         raise ResetRefused(exc.status_code, exc.detail, closure) from exc
+    except Refused as exc:  # a card dispute step its payment keeps conflicts with the books
+        raise ResetRefused(409, exc.detail, closure) from exc
     except SQLAlchemyError as exc:
         if isinstance(exc, DBAPIError) and sqlstate(exc) in BUSY:
             raise ResetRefused(409, _busy().detail, closure) from exc

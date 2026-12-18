@@ -106,7 +106,8 @@ def _write_pending(sync: Session) -> None:
     Between the two, each named company's notice key (``notices:<id>``), in id order:
     a dedupe is a read-check-write, and two commits that both find no notice yet lock no
     row, so the key makes the second wait for the first to commit and then find its
-    notice."""
+    notice. A transaction holding the notices table (_holds_notices) takes no key: no other
+    transaction can write a notice before it ends."""
     from celerp.models.company import Company
 
     if sync.in_nested_transaction():
@@ -122,7 +123,7 @@ def _write_pending(sync: Session) -> None:
         writes = [w for w in writes if w[1] is None or str(w[1]) in present]
         if not writes:
             return
-        if sync.get_bind().dialect.name == "postgresql":
+        if sync.get_bind().dialect.name == "postgresql" and not _holds_notices(sync):
             for cid in sorted(present):
                 sync.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
                              {"k": f"notices:{cid}"})
@@ -133,6 +134,18 @@ def _write_pending(sync: Session) -> None:
     sync.execute(notices)
     for _, _, write in writes:
         write(sync)
+
+
+def _holds_notices(sync: Session) -> bool:
+    """Whether this transaction holds the notices table EXCLUSIVE, as the whole-company
+    protocols do (celerp/services/company_reset.py _lock_writers). No other transaction can
+    then take a notice row until this one ends, so every notice key is held in effect. Taking
+    one anyway, after the notices the protocol deleted, could wait on a writer that took that
+    key and queued on the table lock: a cycle PostgreSQL breaks by aborting one of the two."""
+    return bool(sync.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() AND granted "
+        "AND locktype = 'relation' AND relation = 'notifications'::regclass "
+        "AND mode IN ('ExclusiveLock', 'AccessExclusiveLock'))")).scalar())
 
 
 def _publish_after_commit(sync: Session, company_id: uuid.UUID,

@@ -50,6 +50,8 @@ OWNERS: dict[str, str] = {
     "fiscal_year_start": BOOKS,
     "import_vat_recoverable_default": BOOKS,
     "stripe_deposit_account": BOOKS,
+    # The bank account Stripe payouts arrive in, from the Stripe balance (stripe_deposit_account).
+    "stripe_payout_bank": BOOKS,
     "woocommerce_deposit_account": BOOKS,
     # The date the opening balances are stated at: documents dated on or before it are
     # offered as already in them when imported.

@@ -57,7 +57,7 @@ async def _pay(client, h, doc_id: str, code: str, amount: float, currency: str) 
 
 
 async def _online_fees(session, tok: str, doc_id: str, currency: str) -> None:
-    """Provider fees settled in the payment's currency against its deposit account."""
+    """Provider fees settled in *currency* (the payment's or the books') against its deposit account."""
     from datetime import datetime, timezone
     from celerp.models.projections import Projection
     from celerp.services import auto_je
@@ -73,6 +73,22 @@ async def _online_fees(session, tok: str, doc_id: str, currency: str) -> None:
                                "other_minor": 0},
         occurred_at=datetime(2026, 9, 10, 12, tzinfo=timezone.utc))
     await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_fees_charged_in_the_books_currency_on_a_foreign_bank_post_there_at_the_payments_rate(client, session):
+    tok, h = await admin(client)
+    b = await bank(client, h, currency="EUR", opening=1000, rate=RATES["EUR"])
+    code = b["chart_account_code"]
+    inv = await _invoice(client, h, "EUR", 300.0)
+    await _pay(client, h, inv, code, 100.0, "EUR")
+    await _online_fees(session, tok, inv, "USD")
+
+    cid = uuid.UUID(_claims(tok)["company_id"])
+    fee_lines = [line for je, line in await _bank_lines(session, cid, code) if ":online-fees:" in je]
+    # 2.70 USD of fees leave the EUR bank as 2.70 / 1.08 = 2.50 EUR at the payment's rate.
+    assert fee_lines == [fee_lines[0]] and fee_lines[0]["credit"] == 2.70, fee_lines
+    assert (fee_lines[0]["fx_currency"], fee_lines[0]["fx_credit"], fee_lines[0]["fx_rate"]) == ("EUR", 2.50, 1.08), fee_lines
 
 
 async def _dispute(session, tok: str, doc_id: str, currency: str) -> None:
@@ -172,10 +188,12 @@ async def test_every_bank_writer_posts_in_the_bank_currency_and_the_account_reco
 # line carries the amount in the account's own currency.
 _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "post_opening"): "_bank_entries",
-    ("default_modules/celerp-accounting/celerp_accounting/routes.py", "create_transfer"): "_bank_entries",
+    ("default_modules/celerp-accounting/celerp_accounting/routes.py", "post_transfer"): "_bank_entries",
     ("default_modules/celerp-accounting/celerp_accounting/projections.py", "apply_accounting_event"):
         "applies stored events to projections; posts nothing",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "write_off_difference"): "_bank_entries",
+    ("default_modules/celerp-accounting/celerp_accounting/stripe_payouts.py", "record_stripe_balance_move"):
+        "_bank_entries",
     ("celerp/services/auto_je.py", "create_for_doc_payment"): "payment_bank_fx",
     ("celerp/services/auto_je.py", "void_for_doc_payment"): "payment_return_entries -> payment_bank_fx",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "reverse_payment_refund"):
@@ -187,7 +205,7 @@ _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("celerp/services/lot_origin.py", "evidence_entries"): "reads entries; posts nothing to a bank",
     ("celerp/events/engine.py", "emit_event"): "the event store itself",
 }
-_POSTS = ("acc.journal_entry.created", "_emit_auto_posted_je", "JOURNAL_CREATED")
+_POSTS = ("acc.journal_entry.created", "ACC_JOURNAL_ENTRY_CREATED", "_emit_auto_posted_je", "JOURNAL_CREATED")
 _BANKISH = ("bank", "chart_account_code", "deposit_account")
 
 

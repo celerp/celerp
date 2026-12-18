@@ -48,7 +48,7 @@ from celerp.modules.outcome import NOT_REPORTED
 from celerp.services.app_paths import is_app_local_path
 from celerp.services.auth import ROLE_LEVELS as _ROLE_LEVELS
 
-from ui.routes.settings import _token
+from ui.routes.settings import _refusal_message, _token
 from ui.security import not_permitted_redirect, owner_refusal
 from ui.components.encode import call, html_response, js_value, raw_html, safe_url
 
@@ -1284,7 +1284,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             # Refused (still enabled/running, or default), or a rolled-back purge:
             # keep the row and its data and tell the user why.
-            flash_text, flash_error = e.detail or t("modules.delete_failed", lang), True
+            flash_text, flash_error = _refusal_message(e) or t("modules.delete_failed", lang), True
             try:
                 modules = await api.get_modules(token)
             except APIError:
@@ -1322,7 +1322,7 @@ def setup_routes(app):
                     info = await api.import_module_zip(token, file_field.filename or "module.zip", data)
                     flash_text = t("modules.import_success", lang, name=info.get("display_name") or info.get("name", ""))
                 except APIError as e:
-                    flash_text, flash_error = e.detail or str(e), True
+                    flash_text, flash_error = _refusal_message(e), True
         try:
             modules = await api.get_modules(token)
         except APIError:
@@ -1345,7 +1345,7 @@ def setup_routes(app):
             flash_text = t("modules.import_success", lang,
                            name=info.get("display_name") or info.get("name", ""))
         except APIError as e:
-            flash_text, flash_error = e.detail or str(e), True
+            flash_text, flash_error = _refusal_message(e), True
         try:
             modules = await api.get_modules(token)
         except APIError:
@@ -1418,7 +1418,7 @@ def setup_routes(app):
         except APIError as e:
             return _toast(
                 _community_row(m, lang, installed, owner, downloaded_token=download_token),
-                e.detail or str(e))
+                _refusal_message(e))
         except (ValueError, OSError):
             return _toast(
                 _community_row(m, lang, installed, owner, downloaded_token=download_token),
@@ -1464,7 +1464,7 @@ def setup_routes(app):
                 modules = await api.get_modules(token)
             except APIError:
                 pass
-            return _local_panel(modules, lang=lang, flash_text=e.detail or str(e), flash_error=True,
+            return _local_panel(modules, lang=lang, flash_text=_refusal_message(e), flash_error=True,
                                 owner=await api.installation_owner(token))
         resp = html_response(_restarting_panel(lang, panel_id="local-modules-panel"))
         if new:
@@ -1533,7 +1533,7 @@ def setup_routes(app):
         try:
             res = await api.buy_module(token, slug, kind, _checkout_consent(m, lang))
         except APIError as e:
-            return _marketplace_error_panel(e.detail or str(e), lang)
+            return _marketplace_error_panel(_refusal_message(e), lang)
         return _buy_waiting_panel(res.get("url", ""), slug, lang)
 
     async def _marketplace_entry(token: str, slug: str):
@@ -1576,7 +1576,7 @@ def setup_routes(app):
             download_ref = (await api.marketplace_download(session_token, slug)).get("ref")
         except APIError as e:
             return _toast(
-                _marketplace_row(m, lang, installed, licensed, owner), e.detail or str(e))
+                _marketplace_row(m, lang, installed, licensed, owner), _refusal_message(e))
         return _marketplace_row(m, lang, installed, licensed, owner,
                                 download_ref=download_ref)
 
@@ -1604,7 +1604,7 @@ def setup_routes(app):
             kept = None if e.status == 410 else download_ref
             return _toast(
                 _marketplace_row(m, lang, installed, licensed, owner, download_ref=kept),
-                e.detail or str(e))
+                _refusal_message(e))
         # Installed: land on the Installed tab where the new module's row sits
         # with its Enable button - the next step in the flow - rather than
         # leaving the user on the catalog row.

@@ -57,8 +57,8 @@ def test_status_view_polls_only_while_in_progress():
 
 
 def test_entity_status_table_rows_and_empty():
-    assert "Never synced" in to_xml(_entity_status_table({}))
-    out = to_xml(_entity_status_table({"products": _r(created_count=1200, updated_count=3)}))
+    assert "Never synced" in to_xml(_entity_status_table("shopify", {}))
+    out = to_xml(_entity_status_table("shopify", {"products": _r(created_count=1200, updated_count=3)}))
     assert "Products" in out and "1,200 added, 3 updated" in out
 
 
@@ -631,7 +631,7 @@ async def test_orders_from_a_different_store_do_not_mix_with_imported_ones(_db_e
         _Store.calls = 0
         with pytest.raises(ExecutionRefused) as other:
             await _sync("https://third.example")
-        assert other.value.reason == "store_changed" and "https://second.example" in other.value.detail
+        assert other.value.reason == "store_changed" and "https://second.example" in other.value.detail["message"]
         assert _Store.calls == 0
         same = await _sync("https://second.example")
         assert not same.errors and _Store.calls == 1
@@ -702,3 +702,39 @@ async def test_connector_no_company_owns_is_reset_without_choosing_an_owner(_db_
             await session.rollback()
     finally:
         await _forget([unassigned, held], a)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claimed", [False, True])
+async def test_accounting_tab_lists_stripe_sync_the_relay_catalog_never_names(claimed):
+    """Stripe sync runs on the account connected for card payments, so the relay's catalog never
+    names it: the Accounting Sync tab lists its card itself, offering Turn on Stripe sync until it
+    is on and the way to its page once it is."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from fasthtml.common import Span, to_xml
+    from ui.routes.settings_connectors import connectors_tab_content
+
+    quickbooks = {"id": "quickbooks", "name": "QuickBooks", "category": "accounting", "auth_type": "oauth",
+                  "connected": False, "entities": []}
+    config = SimpleNamespace(connector="stripe", entity_directions={}, sync_frequency="manual",
+                             first_sync_state="done", links_holding_store_values=0)
+    views = {"stripe_account": (Span("acct_test"), True), "stripe_books": Span(), "stripe_opening": Span()}
+
+    async def config_of(_company_id, platform):
+        return config if claimed and platform == "stripe" else None
+
+    with patch("ui.routes.settings_connectors._fetch_catalog", new=AsyncMock(return_value=([quickbooks], "", False))), \
+         patch("ui.routes.settings_connectors._get_connector_config", new=config_of), \
+         patch("ui.routes.settings_connectors._stripe_views", new=AsyncMock(return_value=views)), \
+         patch("ui.routes.settings_connectors._get_last_runs", new=AsyncMock(return_value={})), \
+         patch("ui.routes.settings_connectors._attention", new=AsyncMock(return_value=[])), \
+         patch("ui.routes.settings_connectors._awaiting_reconnect", new=AsyncMock(return_value=[])), \
+         patch("ui.api_client.get_company", new=AsyncMock(return_value={})):
+        accounting = to_xml(await connectors_tab_content("en", "token", "accounting", "company-1"))
+        website = to_xml(await connectors_tab_content("en", "token", "website", "company-1"))
+
+    assert 'id="connector-card-stripe"' in accounting and "quickbooks" in accounting.lower()
+    assert ('hx-post="/settings/connectors/stripe/connect"' in accounting) is not claimed
+    assert ('href="/settings/connectors/stripe"' in accounting) is claimed
+    assert "connector-card-stripe" not in website

@@ -13,7 +13,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.services.fulfill import returned_from
 from migration_support import real_client, real_engine  # noqa: F401  (fixtures)
 from stock_books import assert_settled
-from test_consignment_in_sale import COGS, PAYABLE, PURCHASED, _books, _consign, _sell, _settled
+from test_consignment_in_sale import COGS, PAYABLE, PURCHASED, _books, _consign, _posted, _sell, _settled
 from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _set_cost, _state
 from test_credit_and_return_bounds import _cn, _no_sale, _refused, _return
@@ -456,3 +456,121 @@ async def test_an_undo_after_upgrade_takes_back_a_receipt_a_release_recorded(cli
     assert u.status_code == 200, u.text
     assert await _ledger(session, auth, codes) == before
     await _settled(client, session, auth)
+
+
+async def _undone_as_released(session, auth, cn: str, part: Decimal) -> None:
+    """Give credit note ``cn``'s undo the shape a release recorded on the corpus: it took back
+    only ``part`` of every line its receipt booked, so the rest of that receipt's reversal
+    stands on the books though its lot is gone."""
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    row = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"],
+        Projection.entity_id.startswith(f"je:auto:{cn}:return:undo:")))).scalars().one()
+    scale = lambda v: float((Decimal(str(v or 0)) * part).quantize(Decimal("0.01")))  # noqa: E731
+    row.state = {**row.state, "entries": [{**e, "debit": scale(e.get("debit")), "credit": scale(e.get("credit"))}
+                                          for e in row.state["entries"]]}
+    await session.commit()
+
+
+async def _half_undone(client, session, auth, inv: str, sku: str, part: Decimal) -> None:
+    """One unit of ``sku`` comes back on a credit note on ``inv`` and a release undid that
+    receipt taking back ``part`` of what it booked."""
+    undone = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, undone, sku, 1)).status_code == 200
+    u = await client.delete(f"/docs/{undone}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await _undone_as_released(session, auth, undone, part)
+
+
+@pytest.mark.parametrize(("part", "undone_first"), [
+    (Decimal("0.5"), False), (Decimal("0.5"), True), (Decimal("1.5"), False), (Decimal("1.5"), True)])
+async def test_a_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
+        client, session, auth, part, undone_first):
+    """Two units sold at 10.00 each; one comes back (10.00), the other comes back and a release
+    undid that receipt taking back ``part`` of it (5.00, or 15.00 when the release took back
+    more than its receipt booked), in either order. The unit that comes back last takes back
+    exactly what the sale still books: cost of sales is where it was before the sale, never
+    past it either way, and the lot is valued at what came off cost of sales."""
+    sku = f"RRU-{uuid.uuid4().hex[:4]}"
+    cogs = await _net(session, auth, "cogs")
+    _lot_id, inv = await _sold(client, auth, sku, 2, 20.0)
+    assert await _net(session, auth, "cogs") == cogs + 20
+    if undone_first:
+        await _half_undone(client, session, auth, inv, sku, part)
+    first = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, first, sku, 1)).json()["total_cogs_reversed"] == "10.00"
+    if not undone_first:
+        await _half_undone(client, session, auth, inv, sku, part)
+    left = (10 * part).quantize(Decimal("0.01"))  # what the sale still books: 20 - 10 - 10 + 10 * part
+    assert await _net(session, auth, "cogs") == cogs + left
+    last = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    r = await _return(client, auth, last, sku, 1)
+    assert r.status_code == 200, r.text
+    assert Decimal(r.json()["total_cogs_reversed"]) == left, r.text
+    assert await _net(session, auth, "cogs") == cogs
+    assert Decimal(str((await _state(session, auth, r.json()["received_items"][0]["item_id"]))["cost_total"])) == left
+
+
+async def test_a_consigned_return_never_takes_back_more_than_the_sale_still_books_after_a_released_undo(
+        client, session, auth):
+    """The same on consigned goods, where a return puts the cost back on the consignor payable:
+    two units sold at 5.00, one back (5.00), one back and undone by a release taking back only
+    2.50; the last unit restores the 2.50 the sale still owes the consignor, never 5.00."""
+    _consignment, lot = await _consign(client, session, auth)
+    doc = await _sell(client, session, auth, lot)
+    sku = (await _state(session, auth, lot))["sku"]
+    first = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, first, sku, 1, lot)).json()["total_cogs_reversed"] == "5.00"
+    undone = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, undone, sku, 1, lot)).status_code == 200
+    u = await client.delete(f"/docs/{undone}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await _undone_as_released(session, auth, undone, Decimal("0.5"))
+    assert (await _books(session, auth, COGS))[COGS] == 2.5
+    last = await _memo(client, auth, doc, [(sku, 1, 40.0)])
+    r = await _return(client, auth, last, sku, 1, lot)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "2.50", r.text
+    assert await _books(session, auth, PAYABLE, COGS) == {PAYABLE: 0.0, COGS: 0.0}
+
+
+async def _receipt_as_released(session, auth, cn: str, scale: Decimal) -> None:
+    """Give credit note ``cn``'s one standing receipt the value an older release recorded for
+    it: every line of its entry times ``scale``, so it took back more than its sale relieved."""
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    row = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.startswith(f"je:auto:{cn}:return:"),
+        Projection.entity_id.notlike("%:undo:%")))).scalars().one()
+    times = lambda v: float((Decimal(str(v or 0)) * scale).quantize(Decimal("0.01")))  # noqa: E731
+    row.state = {**row.state, "entries": [{**e, "debit": times(e.get("debit")), "credit": times(e.get("credit"))}
+                                          for e in row.state["entries"]]}
+    await session.commit()
+
+
+async def test_an_undone_receipt_booked_past_its_sale_names_the_rest_on_its_credit_note(client, session, auth):
+    """One unit sold at 10.00 comes back on a credit note whose receipt a release recorded at
+    15.00 and whose undo took back nothing, so 15.00 stands reversed against a sale that
+    relieved 10.00. The unit comes back again on the same note: the note names what its books
+    hold past the sale's 10.00 as its excess, never only the part the sale could take, and
+    every entry still balances."""
+    sku = f"RUL-{uuid.uuid4().hex[:4]}"
+    _lot_id, inv = await _sold(client, auth, sku, 1, 10.0)
+    cogs = await _net(session, auth, "cogs")
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).json()["total_cogs_reversed"] == "10.00"
+    await _receipt_as_released(session, auth, cn, Decimal("1.5"))
+    u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    await _undone_as_released(session, auth, cn, Decimal(0))
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    held = cogs - await _net(session, auth, "cogs")  # what the note's standing entries took off cost of sales
+    excess = (await client.get(f"/docs/{cn}", headers=auth["headers"])).json().get("return_excess")
+    assert [Decimal(x["value"]) for x in excess or []] == [held - 10], excess
+    for je in await _posted(session, auth):
+        assert sum(Decimal(str(e.get("debit") or 0)) for e in je["entries"]) == \
+            sum(Decimal(str(e.get("credit") or 0)) for e in je["entries"]), je
