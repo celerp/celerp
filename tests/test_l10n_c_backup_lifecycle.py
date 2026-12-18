@@ -980,8 +980,9 @@ async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought
     whatever tax numbers it saves afterwards: the same number in another spelling, a corrected
     digit, a corrected label, another taxpayer (throughout the period, from inside it or from
     the restore day), a first number entered only after the restore or a number dated past the
-    period all leave it held, as do a number changed before the backup and the return's module
-    turned off, and a restore of a backup of that copy holds it again. A period ending on the restore day or later files as any
+    period all leave it held, as does a number changed before the backup, and a restore of a
+    backup of that copy holds it again. With the return's module turned off the period is refused
+    for that first and nothing is sent. A period ending on the restore day or later files as any
     company does: one original goes to the authority."""
     import celerp_l10n_zzes.compliance as zzes
     from l10n_b_support import company_tax_ids, settings
@@ -1017,6 +1018,32 @@ async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought
     assert view["fileable"] is not held, view["refusal"]
     assert (view["refusal"] == r.json()["detail"]) if held else view["refusal"] is None, view["refusal"]
     assert len(sent) == (0 if held else 1), sent
+
+
+@pytest.mark.parametrize("case", ["number in lower case", "another taxpayer"])
+async def test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_number_is_saved(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A period the authority accepted before the backup, in a company restored from it: whatever
+    tax number is saved after the restore, the period is not amended from the copy and nothing is
+    sent; the return shows the same refusal the amendment gets."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids, settings
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    await _accepted_submission(real_client, auth, "file")
+    company = await _return_copy(real_engine, real_client, auth)
+    restore_day = business_today((await settings(real_client, company)).get("timezone")).isoformat()
+    saved = _NIF_CASES[case][1]
+    assert (await company_tax_ids(real_client, company, _nif_rows(saved, restore_day))).status_code == 200
+    zzes.CALLS.clear()
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "reason": "A late invoice", "digest": await _prepared(real_client, company)}
+    r = await post(real_client, company, f"{RETURN}/amend", body)
+    await _run(24 * 60 + 1)
+    assert _refused(r, HELD), r.text[:300]
+    assert view["amendable"] is False and view["refusal"] == r.json()["detail"], view
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
 
 
 @pytest.mark.parametrize("kind", ["invoice", "void"])
