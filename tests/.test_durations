@@ -41155,5 +41155,6 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[number with a space]": 2.8788904749962967,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back[number with the country prefix]": 2.592366717988625,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_number_is_saved[another taxpayer]": 2.70242200998473,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_number_is_saved[number in lower case]": 2.842046236008173
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_number_is_saved[number in lower case]": 2.842046236008173,
+    "tests/test_l10n_c_issue_entry_points.py::test_stripe_invoice_and_its_credit_note_wait_for_a_person_under_an_obligation": 1.6420039090153296
 }

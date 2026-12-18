@@ -596,3 +596,37 @@ async def test_the_assistant_issues_through_the_same_door_as_the_screen(real_cli
     plain = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
     issued = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": plain}}, "call-3")
     assert issued["ok"] and await _operations(real_engine, auth) == 1, issued
+
+
+@pytest.mark.asyncio
+async def test_stripe_invoice_and_its_credit_note_wait_for_a_person_under_an_obligation(real_client, real_engine):
+    """Stripe issued both its invoice and its credit note (``issued_in``): under an obligation
+    each arrives as a draft with Stripe's number and is listed with that draft, for a person to
+    say where it stands with the authority; nothing is issued anew, and once the person has
+    said so the next sync finds nothing to do."""
+    from celerp.accounting_roles import refusal_detail
+    from celerp.connectors import upsert
+    from celerp_docs.doc_service import StripeListed
+    from stripe_connector_support import epoch, invoice
+
+    auth = await _governed_company(real_client, real_engine)
+    cid = str(auth["company_id"])
+    note = {"id": "cn_ob", "object": "credit_note", "invoice": "in_ob", "amount": 4000, "total": 4000,
+            "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"),
+            "number": "EX-OB-CN-1", "type": "post_payment", "pre_payment_amount": 0,
+            "post_payment_amount": 4000, "out_of_band_amount": 0, "refunds": [],
+            "lines": {"object": "list", "data": [{"description": "Credit", "quantity": 1, "amount": 4000}]}}
+    for record, importer, ref in ((invoice("in_ob", number="EX-OB-1", status="open"),
+                                   upsert.upsert_invoice_from_stripe, "EX-OB-1"),
+                                  (note, upsert.upsert_credit_note_from_stripe, "EX-OB-CN-1")):
+        with pytest.raises(StripeListed) as listed:
+            await importer(cid, record)
+        [held] = [d for d in await _docs(real_engine, auth) if d["ref_id"] == ref]
+        assert listed.value.entity_id == held["entity_id"], refusal_detail(listed.value)
+        assert refusal_detail(listed.value)["message_key"] == "compliance.issue_issued_elsewhere"
+        assert (held["status"], held.get("issued_in"), held.get("finalized")) == ("draft", "stripe", None), held
+        assert await _operations(real_engine, auth) == 0
+        r = await post(real_client, auth, f"/docs/{held['entity_id']}/finalize",
+                       {"provenance": "reported", "authority_reference": "AUTH-OB"})
+        assert r.status_code == 200, r.text
+        assert await importer(cid, record) == "noop"

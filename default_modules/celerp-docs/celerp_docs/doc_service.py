@@ -1848,8 +1848,6 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     Returns "created", "updated", "noop" or "skipped". Idempotency: stripe:invoice:{id}."""
     import uuid
 
-    from fastapi import HTTPException
-
     from celerp.connectors.base import first_sync_metadata
     from celerp.connectors.stripe import ISSUED_INVOICE_STATES
     from celerp.db import SessionLocal
@@ -1858,7 +1856,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
     from celerp.services.money import books_currency, require_doc_rate, round_money, to_stored_float
-    from celerp_docs.routes import finalize_document
+    from celerp_docs.routes import held_issued_in
 
     invoice_id = str(invoice["id"])
     idem_key = f"stripe:invoice:{invoice_id}"
@@ -1908,8 +1906,8 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
             subscription = ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
             balance = ({"stripe_balance_credit": total} if doc_type == "credit_note" else
                        {"stripe_balance_applied": to_stored_float(_stripe_balance_applied(invoice, code))})
-            data = {
-                "doc_type": doc_type, "ref_id": ref_id, "status": "draft", "line_items": lines,
+            data = held_issued_in({
+                "doc_type": doc_type, "ref_id": ref_id, "line_items": lines,
                 "subtotal": to_stored_float(round_money(subtotal, code)),
                 "tax": to_stored_float(round_money(tax, code)), "discount": 0.0, "total": total,
                 "amount_paid": 0.0, "amount_outstanding": total, CURRENCY: code,
@@ -1919,8 +1917,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 "contact_email": contact_email,
                 "stripe_invoice_id": invoice_id, "stripe_subscription_id": subscription,
                 "stripe_fingerprint": stripe_invoice_fingerprint(invoice), **balance,
-                "issued_in": STRIPE,
-            }
+            }, STRIPE)
             # A draft kept for a rate follows Stripe: a change there rewrites it, as a new import writes.
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc", event_type=EventType.DOC_CREATED, idem_key=idem_key,
@@ -1940,25 +1937,42 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 await session.commit()  # the draft a person finishes it on
                 unrated = exc
             else:
-                actor = await _owner_actor(session, cid, "Stripe")
-                try:
-                    async with session.begin_nested():
-                        await finalize_document(entity_id, cid, actor, session, commit=False)
-                except HTTPException as refused:
-                    if not (isinstance(refused.detail, dict)
-                            and refused.detail.get("message_key") == "compliance.issue_issued_elsewhere"):
-                        raise
-                    await session.commit()  # the draft a person says where it stands on
-                    unrated = refused
-                else:
-                    await session.commit()
-                    unrated = None
+                unrated = await _issue_from_stripe(session, cid, entity_id)
     if unrated is not None:
-        listed = StripeListed.of(unrated.detail)
-        listed.entity_id = entity_id
-        raise listed from unrated
+        raise _listed_on(entity_id, unrated) from unrated
     await _land_waiting_payments(cid, entity_id)
     return outcome
+
+
+async def _issue_from_stripe(session, cid, entity_id: str):
+    """Issue the draft a Stripe import wrote (finalize_document) and commit; None when issued.
+    Stripe issued the document (``issued_in``), so under a tax authority obligation it is never
+    issued anew: the draft is committed and the refusal returned, for the caller to list with
+    the draft (_listed_on) once outside _stripe_refusals_listed, for a person to say where it
+    stands with the authority. Any other refusal raises and writes nothing."""
+    from fastapi import HTTPException
+
+    from celerp_docs.routes import finalize_document
+
+    actor = await _owner_actor(session, cid, "Stripe")
+    try:
+        async with session.begin_nested():
+            await finalize_document(entity_id, cid, actor, session, commit=False)
+    except HTTPException as refused:
+        if not (isinstance(refused.detail, dict)
+                and refused.detail.get("message_key") == "compliance.issue_issued_elsewhere"):
+            raise
+        await session.commit()  # the draft a person says where it stands on
+        return refused
+    await session.commit()
+    return None
+
+
+def _listed_on(entity_id: str, refused: Exception) -> StripeListed:
+    """The refusal of a Stripe import as StripeListed with the draft it kept (``entity_id``)."""
+    listed = StripeListed.of(refused.detail)
+    listed.entity_id = entity_id
+    return listed
 
 
 def _edited_from_stripe(state: dict, data: dict) -> bool:
@@ -2018,7 +2032,10 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     to record as refunded.
     Voided in Stripe voids an imported note; anything else on an imported note is left as it is.
     A note on an invoice Celerp has not imported is listed, as is anything a person must
-    resolve (StripeListed), and nothing of it is written.
+    resolve (StripeListed), and nothing of it is written. Stripe issued it (``issued_in``), so
+    it keeps Stripe's number; under a tax authority obligation it is kept as a draft and listed
+    with it, for a person to say where it stands with the authority (finalize_document), never
+    issued anew here.
     Returns "created", "updated", "noop" or "skipped". Idempotency: stripe:credit_note:{id}."""
     import uuid
 
@@ -2028,7 +2045,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     from celerp.models.projections import Projection
     from celerp.services.business_time import company_timezone
     from celerp.services.money import round_money, to_stored_float
-    from celerp_docs.routes import finalize_document
+    from celerp_docs.routes import held_issued_in
 
     note_id = str(note["id"])
     idem_key = f"stripe:credit_note:{note_id}"
@@ -2056,8 +2073,8 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit_note")
             total = to_stored_float(round_money(subtotal + tax, code))
             settles, balance, refunds = _stripe_note_parts(note, code)
-            data = {
-                "doc_type": "credit_note", "original_doc_id": invoice_id, "ref_id": ref_id, "status": "draft",
+            data = held_issued_in({
+                "doc_type": "credit_note", "original_doc_id": invoice_id, "ref_id": ref_id,
                 "line_items": lines, "subtotal": to_stored_float(round_money(subtotal, code)),
                 "tax": to_stored_float(round_money(tax, code)), "discount": 0.0, "total": total,
                 "amount_paid": 0.0, "amount_outstanding": total, "refunded": 0.0, CURRENCY: code,
@@ -2067,15 +2084,15 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                 "settles_invoice": None if settles is None else to_stored_float(round_money(settles, code)),
                 "settled_refunds": {k: to_stored_float(round_money(v, code)) for k, v in refunds.items() if k},
                 "stripe_balance_credit": to_stored_float(round_money(balance, code)),
-            }
+            }, STRIPE)
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc", event_type=EventType.DOC_CREATED, idem_key=idem_key,
                 data=data, external_identity=("stripe_credit_note_id", note_id),
                 metadata_=first_sync_metadata(operation), origin=None)
-            actor = await _owner_actor(session, cid, "Stripe")
-            await finalize_document(entity_id, cid, actor, session, commit=False)
-            await session.commit()
-            return outcome
+            held = await _issue_from_stripe(session, cid, entity_id)
+    if held is not None:
+        raise _listed_on(entity_id, held) from held
+    return outcome
 
 
 def _stripe_payments_applied(invoice: dict) -> dict[str, int] | None:

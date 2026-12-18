@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.doc_balance import amount_due
 from celerp.services.money import to_float, CURRENCY
 from celerp_subscriptions.billing import CELERP, MOVING, doc_state, ownership, periods_of, write_agreement
 from celerp_subscriptions.periods import BILLED, Schedule
@@ -245,7 +246,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                 data = {"doc_type": SALES, "ref_id": ref, "contact_id": contact_id,
                         "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
                         "line_items": lines, CURRENCY: code, **money, "amount_paid": 0.0,
-                        "amount_outstanding": to_stored_float(money["total"]), "issue_date": anchor,
+                        "amount_outstanding": to_stored_float(amount_due(money)), "issue_date": anchor,
                         "start_date": anchor, "anchor_date": anchor, **terms["schedule"], "billing_timing": "advance",
                         "generation_mode": "manual_due", "status": _status(sub), "stripe_subscription_id": sub_id}
                 actor = await _owner_actor(session, cid, "the Stripe subscription")
@@ -353,7 +354,7 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
         from celerp.services.money import to_stored_float
 
         money = document_money({}, terms["line_items"], terms[CURRENCY], keep_unrated_tax=True)
-        changes |= {"line_items": terms["line_items"], **money, "amount_outstanding": to_stored_float(money["total"])}
+        changes |= {"line_items": terms["line_items"], **money, "amount_outstanding": to_stored_float(amount_due(money))}
     before = row.version
     await write_agreement(session, cid, row.entity_id, changes, None)
     await session.flush()

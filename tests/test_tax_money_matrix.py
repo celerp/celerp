@@ -361,6 +361,8 @@ READERS = {
         (_DOCS + "migration_sink.py", 'total - tax'), (_DOCS + "routes.py", 'bill_line_charges('),
         (_DOCS + "routes.py", 'get("tax"'), (_DOCS + "routes_share.py", 'get("tax"'),
         ("ui/routes/documents.py", 'get("tax"'), ("ui/routes/documents.py", 'total - discount + tax'),
+        # A subscription takeover's preview of its first period: the tax document_money gives it.
+        ("ui/routes/subscriptions.py", 'get("tax"'),
         # A scanned receipt's tax, read to suggest a bank line's posting: no document's figure.
         (_ACC + "suggest.py", 'get("tax"'),
         # The upgrade's one rewrite of a pre-upgrade document: its withheld amount moves back
