@@ -954,8 +954,14 @@ _NIF_CASES = {
     "change before the backup": ([(NIF, None), (NEXT_NIF, AFTER_PERIOD)], None, True),
     "second number from the restore day": ([(NIF, None)], [(NIF, None), (NEXT_NIF, "restore day")], True),
     "label corrected": ([(NIF, None)], [(NIF, None, "Head office")], True),
-    "another taxpayer": ([(NIF, None)], [(OTHER_NIF, None)], False),
-    "another taxpayer for the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, PERIOD_START)], False),
+    "another taxpayer": ([(NIF, None)], [(OTHER_NIF, None)], True),
+    "another taxpayer for the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, PERIOD_START)], True),
+    "number in lower case": ([(NIF, None)], [(NIF.lower(), None)], True),
+    "number with a separator": ([(NIF, None)], [(NIF[0] + "-" + NIF[1:], None)], True),
+    "number with a space": ([(NIF, None)], [(NIF[0] + " " + NIF[1:], None)], True),
+    "number with the country prefix": ([(NIF, None)], [("ES" + NIF, None)], True),
+    "corrected digit": ([(NIF, None)], [(NIF[:-1] + "1", None)], True),
+    "module off": ([(NIF, None)], None, True),
     "first number entered after the restore": ([], [(NIF, None)], True),
     "another taxpayer from inside the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, "2026-08-15")], True),
     "number dated past the period": ([(NIF, None)], [(NIF, AFTER_PERIOD)], True),
@@ -970,14 +976,13 @@ def _nif_rows(rows, restore_day: str | None = None) -> list[dict]:
 @pytest.mark.parametrize("case", list(_NIF_CASES))
 async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back(
         real_engine, real_client, zz_modules, data_dir, _authority, case):
-    """A company restored from a backup files no return period that ended before the restore
-    unless, on every day of that period, both the backup's tax numbers and the copy's name a
-    number and the two differ. A number changed before the backup, a second number from the
-    restore day, a corrected label, a first number entered only after the restore, another
-    taxpayer from inside the period or a number dated past it leaves the period held, and a
-    restore of a backup of that copy holds it again. A period ending on the restore day or later,
-    or a period the copy's numbers give another taxpayer throughout, files as any company does:
-    one original goes to the authority."""
+    """A company restored from a backup files no return period that ended before the restore,
+    whatever tax numbers it saves afterwards: the same number in another spelling, a corrected
+    digit, a corrected label, another taxpayer (throughout the period, from inside it or from
+    the restore day), a first number entered only after the restore or a number dated past the
+    period all leave it held, as do a number changed before the backup and the return's module
+    turned off, and a restore of a backup of that copy holds it again. A period ending on the restore day or later files as any
+    company does: one original goes to the authority."""
     import celerp_l10n_zzes.compliance as zzes
     from l10n_b_support import company_tax_ids, settings
 
@@ -996,13 +1001,19 @@ async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought
     elif saved is not None:
         restore_day = business_today((await settings(real_client, company)).get("timezone")).isoformat()
         assert (await company_tax_ids(real_client, company, _nif_rows(saved, restore_day))).status_code == 200
+    digest = None
+    if case == "module off":  # prepare, like every action, is refused once the module is off
+        from celerp.modules import slots
+        digest = await _prepared(real_client, company)
+        slots.unregister_module(COUNTRY_MODULE["zzES"])
     zzes.CALLS.clear()
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
-    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": digest or await _prepared(real_client, company)}
     r = await post(real_client, company, f"{RETURN}/file", body)
     await _run(24 * 60 + 1)
     sent = [c for c in zzes.CALLS if c[0] == "send"]
     assert r.status_code == (409 if held else 200), r.text[:300]
+    assert not held or case == "module off" or _refused(r, HELD), r.text[:300]  # module off: refused for that first
     assert view["fileable"] is not held, view["refusal"]
     assert (view["refusal"] == r.json()["detail"]) if held else view["refusal"] is None, view["refusal"]
     assert len(sent) == (0 if held else 1), sent
