@@ -33,10 +33,10 @@ RECOGNITION_SETTING = "PUT /accounting/recognition/setting"
 # write starts it empty (company_backup.written_from_copy), so the copy's counters give no number
 # under a tax authority until a person confirms the series (celerp_docs.sequences._confirmation).
 NUMBERING_CONFIRMED = "numbering_confirmed"
-# The same write records ``{before, taxpayer}``: the business day it happened and the tax
-# identity the company printed then. The tax authority may hold a filing or amendment the copy
-# does not, for any return period ending before that day, so while the company prints that
-# identity it files and amends none of them (celerp.compliance.returns._filing_refused).
+# The same write records ``{before}``: the business day it happened. The tax authority may hold
+# a filing or amendment the copy does not, for any return period ending before that day, so the
+# company files and amends none of them, whatever settings it edits afterwards
+# (celerp.compliance.returns._filing_refused).
 RETURNS_HELD = "returns_held"
 
 OWNERS: dict[str, str] = {

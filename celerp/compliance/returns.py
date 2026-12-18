@@ -37,7 +37,6 @@ from celerp.compliance import operations
 from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, module_version, rule_version, serving
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
-from celerp.localization.identity import identity_days, printed_identity
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
@@ -736,10 +735,10 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
     has not answered the newest submission. Both: the figures cannot be submitted
     (``_unfileable``), or what the return's module would send could not be sent
     (``operations.submission_refusal``: its return transport not running, no readable credential).
-    Both, too: the company's data was written from a copy (``RETURNS_HELD``) after the period ended,
-    and its tax numbers do not give the period another taxpayer than the copy's did (``_held``). The
-    authority may hold a filing or amendment of the period the copy does not have, and nothing here
-    can show it, so it is handled with the authority directly; a period ending later is not held."""
+    Both, too: the company's data was written from a copy (``RETURNS_HELD``) after the period ended
+    (``_held``). The authority may hold a filing or amendment of the period the copy does not have,
+    and nothing here can show it, so it is handled with the authority directly whatever tax numbers
+    the company saves afterwards; a period ending on or after the write is not held."""
     if (held := _held(ret)) is not None:
         return held
     if action == "file" and ret.end >= today.isoformat():
@@ -755,17 +754,11 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
 
 
 def _held(ret: Return) -> dict | None:
-    """The refusal of a return period a write from a copy holds (``_filing_refused``), else None.
-    A period ending before the write is held unless, on every one of its days, the tax numbers the
-    copy brought and the company's current ones both name a number and the two differ: a day
-    either names none, or both name the same, may be the taxpayer whose filing the copy lacks."""
+    """The refusal of a return period a write from a copy holds (``_filing_refused``), else None:
+    every period ending before the business day of the write. Only the system's stamp decides;
+    no setting the company edits afterwards releases it."""
     held = ret.settings.get(RETURNS_HELD)
     if not held or ret.end >= held["before"]:
-        return None
-    lists = [held["tax_ids"], ret.settings.get("tax_ids")]
-    days = identity_days(lists, ret.settings, date.fromisoformat(ret.start), date.fromisoformat(ret.end))
-    if all("" != printed_identity(lists[0], ret.settings, day) != printed_identity(lists[1], ret.settings, day) != ""
-           for day in days):
         return None
     return catalog_refusal("tax_return.err_restored", period=ret.period, day=held["before"])
 

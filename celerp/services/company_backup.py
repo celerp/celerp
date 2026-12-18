@@ -140,11 +140,10 @@ EXCLUDED_TABLES = {
 def written_from_copy(settings: dict) -> dict:
     """``settings`` of a company whose data was just written from a copy: its governed numbering
     series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed), and
-    its return periods ending before today held under the tax numbers the copy brought
-    (``RETURNS_HELD``, read by celerp.compliance.returns._held)."""
+    its return periods ending before today held (``RETURNS_HELD``, read by
+    celerp.compliance.returns._held)."""
     return {**settings, NUMBERING_CONFIRMED: {},
-            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat(),
-                           "tax_ids": list(settings.get("tax_ids") or [])}}
+            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat()}}
 
 
 # Settings that describe this installation or its people, not the business.
