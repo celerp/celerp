@@ -179,7 +179,7 @@ PINNED = {
     "celerp/models/ai.py": "16b628dd51311d0f",
     "celerp/models/auth.py": "3ae467239e43edd4",
     "celerp/models/base.py": "2f1e13c9cff4a92d",
-    "celerp/models/company.py": "91bdd727a117f7ef",
+    "celerp/models/company.py": "a3fb63fdfe28ca5a",
     "celerp/models/company_peer.py": "394a18aac26eaf8c",
     "celerp/models/compliance.py": "6095222fff612007",
     "celerp/models/connector_config.py": "c644fcc947d07e2a",
