@@ -1861,5 +1861,27 @@
   "POST /tax-returns/{rtype}/{period}/prepare": {
     "path:period": "Period of the tax return, as the periods list for its type gives it.",
     "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
+  "DELETE /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
+  },
+  "GET /payments/unmatched/refunds/invoices": {
+    "query:refund_id": "Provider refund id of the unmatched refund to find invoices for.",
+    "query:cycle": "Cycle of the unmatched refund: how many times the payment provider has put this refund through."
+  },
+  "POST /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
+  "POST /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
+  },
+  "POST /subscriptions/{entity_id}/billing-owner": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
+  "POST /subscriptions/{entity_id}/billing-owner/settle": {
+    "path:entity_id": "Identifier of the requested Celerp record."
   }
 }

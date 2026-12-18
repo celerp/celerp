@@ -24,6 +24,7 @@ def test_event_type_values() -> None:
     # Spot-check total count
     assert EventType.DOC_PAYMENT_REFUND_REVERSED == "doc.payment.refund_reversed"
     assert EventType.DOC_PAYMENT_STRIPE_RELEASED == "doc.payment.stripe_released"
+    assert EventType.DOC_PAYMENT_DISPUTE_MOVED == "doc.payment.dispute_moved"
     assert EventType.ACC_RECONCILIATION_REOPENED == "acc.reconciliation.reopened"
     assert EventType.ACC_BANK_STATEMENT_DONE == "acc.bank_statement.done"
     assert EventType.ITEM_SUPPLIER_RETURN_UNDONE == "item.supplier_return_undone"
@@ -33,10 +34,14 @@ def test_event_type_values() -> None:
     assert EventType.SYS_OLDER_STOCK_CORRECTED == "sys.older_stock.corrected"
     assert EventType.SYS_LOCALIZATION_APPLIED == "sys.localization.applied"
     assert EventType.DOC_STATUTORY == "doc.statutory"
+    assert EventType.SYS_ONLINE_FEE_NOTICED == "sys.online_fee.noticed"
+    assert EventType.SYS_ONLINE_FEE_WITHDRAWN == "sys.online_fee.withdrawn"
+    assert EventType.SYS_RECONCILED_MARK_MARKED == "sys.reconciled_mark.marked"
+    assert EventType.SYS_RECONCILED_MARK_UNMARKED == "sys.reconciled_mark.unmarked"
     assert EventType.DOC_LINES_INVOICED == "doc.lines_invoiced"
     assert EventType.DOC_LINES_RETURNED == "doc.lines_returned"
     assert EventType.LIST_FILE_DESCRIPTION_UPDATED == "list.file_description_updated"
-    assert len(EventType) == 145
+    assert len(EventType) == 150
 
 
 def test_log_level_default_is_info() -> None:

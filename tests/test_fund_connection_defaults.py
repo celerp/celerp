@@ -19,7 +19,7 @@ import uuid
 import pytest
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_fund_holds import (
     _LINES, DAY, _actor, _copy_of, _entries_of, _funds_client, _held, _journal, _revise, _sent_with,

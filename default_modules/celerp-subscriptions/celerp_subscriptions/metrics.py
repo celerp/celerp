@@ -34,7 +34,7 @@ from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
 
 MAX_RANGE_MONTHS = 120
 DEFAULT_MONTHS = 12
-_SALES = "subscription_invoice"
+SALES = "subscription_invoice"
 
 
 def default_range(today: date) -> tuple[date, date]:
@@ -131,7 +131,7 @@ async def _histories(session: AsyncSession, company_id) -> dict[str, list]:
     before it, left out or not, so each comes with ``ts`` the latest time among it and them."""
     sales = list((await session.execute(select(Projection.entity_id).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
-        Projection.state["doc_type"].as_string() == _SALES))).scalars())
+        Projection.state["doc_type"].as_string() == SALES))).scalars())
     if not sales:
         return {}
     records_only = and_(LedgerEntry.event_type == "doc.updated", cast(LedgerEntry.data, JSONB)["fields_changed"].op("-")(

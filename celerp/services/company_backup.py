@@ -2071,8 +2071,10 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             team = await _add_team(session, new_id, team_to_add) if team_to_add else 0
             if replacing is not None:
                 # Last, once its team has the new company, so no one is signed out by it.
-                closure, task_id = await _reset_replaced(session, target, replacing.typed_name, user.id,
-                                                         target_role)
+                done = await _reset_replaced(session, target, replacing.typed_name, user.id, target_role)
+                closure, task_id = done.closure, done.task_id
+            # Last, once the replaced company's payments went back to the unmatched list.
+            await payments.relink_restored(session, new_id)
             await session.commit()
             if replacing is not None:
                 replacing.committed = True
@@ -2088,6 +2090,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             raise
         try:
             await _settle_replaced(session, closure, task_id)
+            await payments.release_relinked()
             # The restore has committed: rewriting the load set's mirror never undoes it.
             await commit_with_load_set(session, activated=[])
             if stored:
@@ -2262,7 +2265,8 @@ async def _check_replacing(session: AsyncSession, replacing: _Replacing, user_id
         raise BackupError(403, t(REPLACE_OWNER_ONLY, company=company.name), "not_owner")
     act_for(session, company.id, user_id, role, LIFECYCLE)
     await lock_company(session, company.id)
-    await payments.lock_recorded_unmatched(session, company.id)  # put back by the replace, before its rows
+    # Put back by the replace, and those waiting the restored company may hold (relink_restored), before its rows.
+    await payments.lock_recorded_unmatched(session, company.id, waiting=True)
     from celerp.services.company_reset import hold_member_sessions
     await hold_member_sessions(session, company.id)  # the replace's reset takes them before its rows
     if replacing.typed_name != company.name:
@@ -2320,8 +2324,8 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
 
 async def _reset_replaced(session: AsyncSession, company: Company, typed_name: str, user_id, role: str):
     """Delete the replaced company in the restore's transaction, acting for it again as
-    the caller whose *role* _check_replacing judged; its payment closure and cleanup task,
-    for after the transaction ends."""
+    the caller whose *role* _check_replacing judged; its payment closure and cleanup task
+    (company_reset.Reset), for after the transaction ends."""
     from celerp.services import company_reset
     act_for(session, company.id, user_id, role, LIFECYCLE)
     try:
@@ -2330,7 +2334,7 @@ async def _reset_replaced(session: AsyncSession, company: Company, typed_name: s
         refused = BackupError(exc.status, exc.detail, "not_replaced")
         refused.closure = exc.closure
         raise refused from exc
-    return done.closure, done.task_id
+    return done
 
 
 async def _settle_replaced(session: AsyncSession, closure, task_id) -> None:

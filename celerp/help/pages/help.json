@@ -6,7 +6,7 @@
   "routes": ["/help", "/help/{page_id}"],
   "permission": null,
   "order": 5,
-  "checked": "c06248144a530800c8f7783fe61351ec755abd1b0a27a29ccc725ff44373c1e4",
+  "checked": "c4ad59ee72756f9ec8dd331b87ae53769bf58b520a2a6a69cd8f8e0740903418",
   "steps": [
     {
       "text": "On any screen, click {help} in the top bar. {here} lists the help pages written for that screen.",

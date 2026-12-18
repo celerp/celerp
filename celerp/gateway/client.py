@@ -623,6 +623,11 @@ class GatewayClient:
         "collection.attempt": "_handle_collection_attempt",
         "collection.binding": "_handle_collection_binding",
     }
+    # Payload forms this install reads, declared beside the delivery types: Cloud holds
+    # a delivery of a payment Stripe split over invoices (its "shares") from a version
+    # that does not declare it, since that version would read the whole payment as one
+    # invoice's.
+    _READS = ("payment.shares",)
 
     def _build_hello_payload(self, tos_version: str, app_version: str) -> dict:
         """Build the hello frame payload.
@@ -638,7 +643,7 @@ class GatewayClient:
             "instance_id": self._instance_id,
             "tos_version": tos_version,
             "version": app_version,
-            "delivery_types": sorted(self._DELIVERIES),
+            "delivery_types": sorted([*self._DELIVERIES, *self._READS]),
             "tunnel": {"chunked": 1},
         }
 
@@ -901,15 +906,19 @@ class GatewayClient:
 
     async def _receive_delivery(self, kind: str, receive, payload: dict) -> None:
         """Hand a Celerp Connect delivery to *receive*; acknowledge it once *receive*
-        reports it recorded, so an unrecorded delivery is delivered again."""
+        reports it recorded, so an unrecorded delivery is delivered again. The
+        acknowledgement names the revision recorded, 0 for a delivery that carries none (as
+        first queued), so a delivery rewritten after this one was sent (a payment's newer
+        allocation) is still sent."""
         delivery_id = payload.get("delivery_id")
         entity_id = payload.get("entity_id")
+        ack = {"delivery_id": delivery_id, "delivery_revision": payload.get("delivery_revision", 0)}
         try:
             if await receive(payload) and delivery_id and self._ws is not None:
                 await self._send(self._ws, {
                     "type": "event.ack",
                     "id": str(uuid.uuid4()),
-                    "payload": {"delivery_id": delivery_id},
+                    "payload": ack,
                 })
         except Exception as exc:
             log.warning("%s handling failed (entity=%s): %s", kind, entity_id, exc)

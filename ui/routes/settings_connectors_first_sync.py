@@ -85,8 +85,7 @@ def _stock(row: dict) -> str:
 
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     service = get_connector(platform).display_name
-    directions = preview.get("directions") or {}
-    products_in = directions.get("products") in ("inbound", "both")
+    products_in = preview.get("new_created")
     if show == "matches":
         hint = t("connectors.preview_matches_hint", lang, service=service)
         table = _table(
@@ -120,7 +119,7 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
         table = _table(
             [(t("connectors.preview_sku", lang), False), (t("connectors.preview_store_name", lang, service=service), False),
              (t("connectors.preview_reason", lang), False)],
-            [[_cell(r.get("sku")), _cell(r.get("name")), _cell(r.get("reason"))]
+            [[_cell(r.get("sku")), _cell(r.get("name")), _cell(refusal_text(r.get("reason")))]
              for r in preview["problems"]], lang)
     elif show == "publish":
         hint = t("connectors.preview_publish_hint", lang, service=service)
@@ -143,25 +142,28 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     return Div(P(hint, cls="settings-hint") if hint else Span(), table, cls="first-sync-section")
 
 
-def _available(preview: dict) -> list[str]:
-    directions = preview.get("directions") or {}
-    shown = []
-    if directions.get("products", "off") != "off":
-        shown += ["matches", "new", "no-sku", "problems"]
-        if directions.get("products") in ("outbound", "both"):
-            shown.append("publish")
-    if directions.get("orders", "off") != "off":
-        shown.append("orders")
-    return [s for s in _SHOW if s in shown]
+def _tab_label(platform: str, show: str, n: int, lang: str) -> str:
+    from celerp.connectors.base import entity_flow_label, flow_of
+
+    if show == "orders":
+        kind = entity_flow_label(flow_of(get_connector(platform), "orders"), lang)
+        return t("connectors.preview_tab_orders", lang, kind=kind, n=n)
+    return t(f"connectors.preview_tab_{show.replace('-', '_')}", lang, n=n)
 
 
 def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lang: str) -> FT:
-    """The preview's counts as tabs, the table the URL names, and the order date."""
-    tabs = _available(preview)
+    """The import-from day with any notice on it, the preview's counts as tabs, the table
+    the URL names, and each record on that is counted only when it runs. Every part is
+    the preview's (build_preview); the page decides nothing from the directions."""
+    from celerp.connectors.base import entity_flow_label
+
+    tabs = [s for s in _SHOW if _SHOW_KEY[s] in preview.get("tables", ())]
+    uncounted = preview.get("uncounted", ())
+    sent = preview.get("sent", ())
     if show not in tabs:
         show = next((s for s in tabs if preview[_SHOW_KEY[s]]), tabs[0] if tabs else "")
     nav = Div(*[
-        A(t(f"connectors.preview_tab_{s.replace('-', '_')}", lang, n=len(preview[_SHOW_KEY[s]])),
+        A(_tab_label(platform, s, len(preview[_SHOW_KEY[s]]), lang),
           href=_preview_url(platform, s, orders_from),
           cls=f"tab {'tab--active' if s == show else ''}")
         for s in tabs
@@ -173,16 +175,23 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         Button(t("connectors.preview_apply", lang), type="submit", cls="btn btn--sm btn--outline"),
         P(t("connectors.preview_orders_from_hint", lang), cls="settings-hint"),
         method="get", action=f"/settings/connectors/{platform}/first-sync", cls="first-sync-date",
-    ) if "orders" in tabs else Span()
+    )
     return Div(
         # The receipt Start hands back: refreshed with the preview, so Start always names
         # the version on the page.
         Input(type="hidden", name="preview_version", value=preview.get("version") or "",
               id=f"first-sync-preview-version-{platform}"),
         dated,
-        P(preview.get("order_effect") or "", cls="flash flash--info") if "orders" in tabs else Span(),
+        P(preview["start_notice"], cls="flash flash--info") if preview.get("start_notice") else Span(),
+        P(preview["order_effect"], cls="flash flash--info") if preview.get("order_effect") else Span(),
+        *[P(t("connectors.preview_uncounted", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
+          for key in uncounted],
+        *[P(t("connectors.preview_sends_only", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
+          for key in sent],
         nav,
-        _section(platform, preview, show, lang) if show else P(t("connectors.preview_nothing", lang)),
+        _section(platform, preview, show, lang) if show else Span() if uncounted or sent
+        else P(t("connectors.preview_nothing", lang)),
+        _match_choice(platform, preview, lang),
         id=f"first-sync-preview-{platform}",
         hx_get=_preview_url(platform, show, orders_from) + "&fragment=1",
         hx_trigger="connectorDirectionsChanged from:body",
@@ -190,14 +199,25 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
     )
 
 
-def _start_form(platform: str, orders_from: str, lang: str) -> FT:
+def _match_choice(platform: str, preview: dict, lang: str) -> FT:
+    """How products found on both sides link; only when the first sync links products.
+    It sits in the preview, so a direction change refreshes it with the tables."""
+    if "matches" not in preview.get("tables", ()):
+        return Span()
     service = get_connector(platform).display_name
-    return Form(
+    return Div(
         P(t("connectors.preview_match_title", lang), cls="settings-section-title"),
         Label(Input(type="radio", name="match", value="keep", checked=True), " ",
               t("connectors.preview_match_keep", lang, service=service)),
         Label(Input(type="radio", name="match", value="take"), " ",
               t("connectors.preview_match_take", lang, service=service)),
+        cls="first-sync-match",
+    )
+
+
+def _start_form(platform: str, orders_from: str, lang: str) -> FT:
+    service = get_connector(platform).display_name
+    return Form(
         Input(type="hidden", name="orders_from", value=orders_from),
         P(t("connectors.preview_start_hint", lang, service=service), cls="settings-hint"),
         Div(
@@ -209,7 +229,7 @@ def _start_form(platform: str, orders_from: str, lang: str) -> FT:
         Div(id=f"first-sync-start-result-{platform}"),
         hx_post=f"/settings/connectors/{platform}/first-sync",
         hx_target=f"#first-sync-start-result-{platform}",
-        hx_include=f"#first-sync-preview-version-{platform}",
+        hx_include=f"#first-sync-preview-version-{platform}, #first-sync-preview-{platform} [name=match]",
         cls="settings-card first-sync-start",
     )
 
@@ -356,7 +376,7 @@ def setup_first_sync_routes(app) -> None:
     @app.get("/settings/connectors/{platform}/first-sync")
     async def first_sync_preview(request: Request, platform: str):
         """The first sync's preview: counts and tables for the chosen directions,
-        the order date, how matching products link, and Start."""
+        the import-from day, how matching products link, and Start."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
@@ -382,7 +402,7 @@ def setup_first_sync_routes(app) -> None:
             body = Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"),
                        id=f"first-sync-preview-{platform}")
         else:
-            start_date = orders_from or str(preview["orders_from"])[:10]
+            start_date = str(preview["orders_from"])[:10]
             body = _preview_body(platform, preview, show, start_date, lang)
         if request.query_params.get("fragment"):
             return body

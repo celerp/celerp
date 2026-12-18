@@ -12,6 +12,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from celerp.models.base import Base
 
 
+# The reference a payment event names and the source key a journal entry is posted under, as
+# the lookup indexes below hold them: a query compares ledger_field(...) so the index serves it.
+PAYMENT_REFERENCE = "(data ->> 'reference')"
+SOURCE_KEY = "(metadata ->> 'source_key')"
+
+
+def ledger_field(expression: str):
+    """*expression* (PAYMENT_REFERENCE or SOURCE_KEY) as a text column of a ledger select."""
+    return sa.literal_column(expression, sa.Text)
+
+
 class LedgerEntry(Base):
     __tablename__ = "ledger"
     __table_args__ = (
@@ -30,6 +41,14 @@ class LedgerEntry(Base):
         # Declared here so a schema without it is never stamped past t3u4v5w6x7y8.
         Index("ix_ledger_je_cost_scope", "company_id", "entity_id",
               postgresql_ops={"entity_id": "text_pattern_ops"},
+              postgresql_where=sa.text("event_type = 'acc.journal_entry.created'")),
+        # The payment events that recorded an online payment, by its reference, and the journal
+        # entries keyed under a source key, by prefix (the Stripe balance move lookups of the
+        # import that posted a move). text_pattern_ops serves the prefix match under any
+        # collation. Declared here so a schema without them is never stamped past e6f3a9b4c1d5.
+        Index("ix_ledger_payment_reference", "company_id", sa.text(PAYMENT_REFERENCE),
+              postgresql_where=sa.text("event_type = 'doc.payment.received'")),
+        Index("ix_ledger_je_source_key", "company_id", sa.text(f"{SOURCE_KEY} text_pattern_ops"),
               postgresql_where=sa.text("event_type = 'acc.journal_entry.created'")),
         # Idempotency is per-company: different companies legitimately reuse the
         # same key (e.g. doc numbers reset per company), so this must NOT be a

@@ -1160,12 +1160,15 @@ async def test_hello_ack_clears_auth_failure_strikes(client):
 # ── delivery types declared in hello ─────────────────────────────────────────
 
 def test_hello_declares_exactly_the_delivery_types_dispatch_routes(client):
-    """The delivery types the hello declares are the dispatch table's keys, so Celerp
-    Connect never sends this install a delivery it would not route to a handler."""
+    """The delivery types the hello declares are the dispatch table's keys plus the
+    payload forms it reads, so Celerp Connect never sends this install a delivery it
+    would not route to a handler, and sends a split payment's deliveries (Cloud's
+    instance_events.SPLIT) only to a version whose receivers read its shares."""
     payload = client._build_hello_payload(tos_version="v1", app_version="1.0.0")
-    assert payload["delivery_types"] == sorted(client._DELIVERIES)
+    assert payload["delivery_types"] == sorted([*client._DELIVERIES, *client._READS])
     assert set(payload["delivery_types"]) == {"invoice.payment", "invoice.payment_release", "invoice.refund", "invoice.fees",
-                                              "invoice.dispute", "collection.attempt", "collection.binding"}
+                                              "invoice.dispute", "collection.attempt", "collection.binding",
+                                              "payment.shares"}
 
 
 @pytest.mark.asyncio
@@ -1177,7 +1180,47 @@ async def test_every_declared_delivery_type_reaches_its_handler(client, monkeypa
         async def _handler(payload, kind=kind):
             seen.append((kind, payload["reference"]))
         monkeypatch.setattr(client, handler, _handler)
-    for kind in client._build_hello_payload(tos_version="v1", app_version="1.0.0")["delivery_types"]:
+    for kind in client._DELIVERIES:
         await client._dispatch({"type": kind, "payload": {"reference": kind}})
     await asyncio.sleep(0)
     assert sorted(seen) == [(k, k) for k in sorted(client._DELIVERIES)]
+
+
+_RECEIVERS = {
+    "invoice.payment": "celerp.services.payments.receive_payment",
+    "invoice.payment_release": "celerp.services.payments.receive_release",
+    "invoice.refund": "celerp.services.payments.receive_refund",
+    "invoice.fees": "celerp.services.payments.receive_fees",
+    "invoice.dispute": "celerp.services.payments.receive_dispute",
+    "collection.attempt": "celerp.services.collection.receive_attempt",
+    "collection.binding": "celerp.services.collection.receive_binding",
+}
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "not recorded"])
+@pytest.mark.parametrize("kind", sorted(_RECEIVERS))
+async def test_a_delivery_is_acknowledged_by_its_revision_only_once_its_intake_records_it(client, monkeypatch, kind, recorded):
+    """Every delivery type goes through its own intake; the relay is told only when the intake reports it
+    recorded, and the acknowledgement names the revision that was handed in, so a newer revision of the
+    same delivery is still sent."""
+    assert set(_RECEIVERS) == set(client._DELIVERIES)
+    received, sent = [], []
+
+    async def receive(payload):
+        received.append(payload)
+        return recorded
+
+    async def send(ws, message):
+        sent.append(message)
+    monkeypatch.setattr(_RECEIVERS[kind], receive)
+    monkeypatch.setattr(client, "_send", send)
+    client._ws = object()
+    payload = {"delivery_id": "d1", "delivery_revision": 2, "reference": "pi_1", "entity_id": "e1"}
+
+    await client._dispatch({"type": kind, "payload": payload})
+    for task in list(client._bg_tasks):
+        await task
+
+    assert received == [payload]
+    assert [m["payload"] for m in sent if m["type"] == "event.ack"] == (
+        [{"delivery_id": "d1", "delivery_revision": 2}] if recorded else [])

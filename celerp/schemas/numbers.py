@@ -93,3 +93,12 @@ def within_money_limit(value: Decimal) -> bool:
 
 # A tax figure sent in a request: finite and within MONEY_LIMIT (within_money_limit).
 MoneyFloat = Annotated[float, Field(allow_inf_nan=False, ge=-MONEY_LIMIT, le=MONEY_LIMIT)]
+# The largest whole numbers a 4-byte (Integer) and an 8-byte (BigInteger) column store.
+# A larger number can name nothing stored, so it is refused as invalid input rather than
+# reaching the database.
+INTEGER_MAX = 2**31 - 1
+BIGINTEGER_MAX = 2**63 - 1
+
+# A count of at least one stored in an Integer column, such as the times Stripe put a
+# refund through.
+Count = Annotated[int, Field(ge=1, le=INTEGER_MAX)]
