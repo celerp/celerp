@@ -1836,6 +1836,9 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     resolve raises StripeListed with its reason and writes nothing of the invoice, except an
     invoice in a currency the books have no rate for: it is kept as a draft with Stripe's
     lines, listed with that draft (StripeListed.entity_id) for a person to enter the rate on.
+    Stripe issued it (``issued_in``), so it keeps Stripe's number; under a tax authority
+    obligation it is kept and listed the same way, for a person to say where it stands with
+    the authority (finalize_document), never issued anew here.
     Until it is finalized the draft follows Stripe: a change there rewrites it; one a person
     made to what Stripe billed lists it the same way, never finalized with totals Stripe did
     not bill. The sync that finds its rate finalizes it, and the money Stripe took that waited for it (unmatched, named for
@@ -1844,6 +1847,8 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     period it bills.
     Returns "created", "updated", "noop" or "skipped". Idempotency: stripe:invoice:{id}."""
     import uuid
+
+    from fastapi import HTTPException
 
     from celerp.connectors.base import first_sync_metadata
     from celerp.connectors.stripe import ISSUED_INVOICE_STATES
@@ -1914,6 +1919,7 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 "contact_email": contact_email,
                 "stripe_invoice_id": invoice_id, "stripe_subscription_id": subscription,
                 "stripe_fingerprint": stripe_invoice_fingerprint(invoice), **balance,
+                "issued_in": STRIPE,
             }
             # A draft kept for a rate follows Stripe: a change there rewrites it, as a new import writes.
             outcome = await connector_upsert(
@@ -1935,9 +1941,18 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 unrated = exc
             else:
                 actor = await _owner_actor(session, cid, "Stripe")
-                await finalize_document(entity_id, cid, actor, session, commit=False, keep_number=True)
-                await session.commit()
-                unrated = None
+                try:
+                    async with session.begin_nested():
+                        await finalize_document(entity_id, cid, actor, session, commit=False)
+                except HTTPException as refused:
+                    if not (isinstance(refused.detail, dict)
+                            and refused.detail.get("message_key") == "compliance.issue_issued_elsewhere"):
+                        raise
+                    await session.commit()  # the draft a person says where it stands on
+                    unrated = refused
+                else:
+                    await session.commit()
+                    unrated = None
     if unrated is not None:
         listed = StripeListed.of(unrated.detail)
         listed.entity_id = entity_id

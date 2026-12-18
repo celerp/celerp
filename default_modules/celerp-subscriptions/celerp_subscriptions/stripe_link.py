@@ -240,7 +240,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                 code, lines = terms[CURRENCY], terms["line_items"]
                 anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing_date").isoformat()
                 money = document_money({}, lines, code, keep_unrated_tax=True)
-                ref = await claim_number(session, company, draft_counter(SALES))
+                ref = await claim_number(session, company, draft_counter(SALES, company.settings or {}))
                 contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None
                 data = {"doc_type": SALES, "ref_id": ref, "contact_id": contact_id,
                         "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
