@@ -267,6 +267,7 @@ def test_a_key_with_a_quote_and_a_backslash_hides_shows_and_reorders(page, ui_se
     for shown in (False, True):
         with page.expect_response(saved):
             page.locator(box).click()
+            assert not errors, errors  # an unescaped key throws here, before any save is sent
         expect(page.locator(th)).to_be_visible() if shown else expect(page.locator(th)).to_be_hidden()
     page.locator("#col-mgr-btn").click()
 
