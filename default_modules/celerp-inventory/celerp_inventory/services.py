@@ -4300,7 +4300,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
         return _refused("cost_below_landed" if isinstance(exc, CostTotalBelowLanded) else "cost_not_number", exc), None
     if cost_change is None:
         return None, None
-    patched = SimpleNamespace(entity_type=stored.entity_type,
+    patched = SimpleNamespace(entity_type=stored.entity_type, consignment_flag=stored.consignment_flag,
                               state=apply_item_event(stored.state or {}, "item.patched", data))
     try:
         await _restatement(session, company_id, entity_id, "item.updated",
