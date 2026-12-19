@@ -1228,6 +1228,56 @@ async def test_reversal_after_split_correction_keeps_corrected_value(client, ses
     await assert_settled(client, session, auth)
 
 
+def undo_writeoff():
+    """Undo the company's write-off: the part it disposed of comes back as its own lot."""
+    async def step(client, session, auth, ctx):
+        session.expire_all()
+        [wo] = (await session.execute(select(Projection.entity_id).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "list",
+            Projection.state["result"].as_string() == "written_off"))).scalars().all()
+        r = await client.post(f"/lists/{wo}/undo-write-off", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+    return step
+
+
+@pytest.mark.asyncio
+async def test_writeoff_undo_after_partial_writeoff_correction_keeps_corrected_value(client, session):
+    """Four of ten units at 10 written off, the lot corrected to 12 a unit, then the
+    write-off undone: the four come back at 12, as if the cost had been right before."""
+    steps = [make("a", 100.0, qty=10), writeoff("a", 4), undo_writeoff()]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 72.0, before=1, late=2, early_cost=120.0,
+                                 raw=("6950",))
+    session.expire_all()
+    [part] = (await session.execute(select(Projection.entity_id).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "item",
+        Projection.entity_id != ctx["a"]))).scalars().all()
+    restored = await _state(session, auth, part)
+    assert (restored["status"], restored["quantity"], restored["cost_total"]) == ("available", 4, 48.0)
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_merge_undo_refused_after_correction_on_merged_successor(client, session):
+    """A part split off the lot and merged with other stock: the correction carried into the
+    merge result is something that happened to it after the merge, so the merge can no
+    longer be undone and the refusal writes nothing."""
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), split("a", ("p", 4)),
+                                              like("b", "a", 50.0, qty=5), merge("m", "p", "b")])
+    r = await _correct(client, auth, ctx["a"], 72.0)
+    assert r.status_code == 200, r.text
+    assert await _costs(session, auth, ctx, "a", "m") == [72.0, 98.0]
+    session.expire_all()
+    events = (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"]))).scalar()
+    r = await client.post(f"/items/{ctx['m']}/undo-merge", headers=auth["headers"])
+    assert r.status_code == 409, r.text
+    session.expire_all()
+    assert (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"]))).scalar() == events
+    assert await _costs(session, auth, ctx, "a", "m") == [72.0, 98.0]
+    await assert_settled(client, session, auth)
+
+
 # -- history that cannot be attributed exactly --------------------------------
 
 _BLOCKED = {
