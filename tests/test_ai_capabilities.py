@@ -1004,7 +1004,8 @@ def _binary(prop) -> bool:
 
 def test_user_facing_fields_stay_visible_to_the_model():
     """The model fills every value the user would fill on the screen. Compile removes only
-    the closed set: the key field, upload parts and the generated secret; it adds only
+    the closed set: the key field, upload parts, the generated secret and the fields only the
+    person gives (``x-celerp-agent-person``); it adds only
     `after_previous` on a change and `file_ids` on an upload."""
     app = real_agent_app()
     openapi = app.openapi()
@@ -1020,7 +1021,8 @@ def test_user_facing_fields_stay_visible_to_the_model():
         props = body.get("properties") or {}
         uploads = {field for field, prop in props.items() if _binary(prop)}
         key = extra.get("x-celerp-agent-key") or ""
-        removed = uploads | {extra.get("x-celerp-agent-generated-secret")} | ({key} if "[]" not in key else set())
+        removed = (uploads | {extra.get("x-celerp-agent-generated-secret")} | ({key} if "[]" not in key else set())
+                   | set(extra.get("x-celerp-agent-person") or ()))
         params = cap["tool"]["function"]["parameters"]
         top = params["properties"]
         expected_top = {"path", "query", "headers", "body"} | ({"after_previous"} if cap["requires_confirmation"] else set())

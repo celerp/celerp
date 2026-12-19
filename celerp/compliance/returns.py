@@ -915,19 +915,27 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
     return None
 
 
-async def _submit(session, company, user_id, ret: Return, event: str, data: dict, figures: dict,
-                  digest: str, *, key: str, request: dict, confirmed: dict | None) -> str | None:
-    """Record a submission (the filing or an amendment) with its figures and the marks they
-    used. When the return's module has a ``return`` transport the submission opens the ``return``
+async def _submit(session, company, user_id, ret: Return, event: str, data: dict, boxes: list[dict],
+                  digest: str | None, *, key: str, request: dict, confirmed: dict | None = None,
+                  external: dict | None = None) -> str | None:
+    """Record a submission (the filing or an amendment) with its boxes and the marks in force.
+    When the return's module has a ``return`` transport the submission opens the ``return``
     operation, which freezes these figures and is what the scheduler sends; its id is recorded on the event and
     answered (None without a transport). The operation says whether it amends (``amendment``:
     a filing, also one filed again after a rejection, does not) and cites the return's earlier
     submissions (``_cited``; None where there is none): ``previous``, the newest, and
     ``accepted``, the newest the authority accepted, which is what an amendment amends. The
-    person's confirmation of a recovered period (``_confirmed``) is kept on the event, never sent."""
+    person's confirmation of a recovered period (``_confirmed``) is kept on the event, never sent.
+    One made with the authority elsewhere (``external``, ``record``) sends nothing: its operation
+    opens at the answer the person states (``operations.record_operation``)."""
     module, operation_id = _module(ret)["module"], None
-    submitted = {**data, "boxes": _figures(figures), "digest": digest, "marks": _marks(ret), "date": _today(ret)}
-    if module and operations.awaits_transport(module, "return"):
+    submitted = {**data, "boxes": boxes, "digest": digest, "marks": _marks(ret), "date": _today(ret)}
+    if module and operations.awaits_transport(module, "return") and external:
+        operation_id = await operations.record_operation(
+            session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
+            number=ret.period, module=module, module_version=module_version(module),
+            actor=str(user_id) if user_id else None, state=external["outcome"], reference=external["reference"])
+    elif module and operations.awaits_transport(module, "return"):
         earlier = await _sent(session, company.id, ret.entity_id, ret.stored)
         operation_id = await operations.open_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
@@ -937,8 +945,8 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
                         "previous": _cited(next(reversed(earlier), None)),
                         "accepted": _cited(next((s for s in reversed(earlier) if s["state"] == "accepted"), None))})
     await _record(session, company, user_id, ret, event, {
-        **submitted, "operation_id": operation_id, **({"reconciled": confirmed} if confirmed else {})},
-        key=key, request=request)
+        **submitted, "operation_id": operation_id, **({"reconciled": confirmed} if confirmed else {}),
+        **({"external": external} if external else {})}, key=key, request=request)
     return operation_id
 
 
@@ -1013,7 +1021,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
     figures = await _compute(session, company.id, ret)
     _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "file"))
     _current(ret, figures, digest)
-    operation_id = await _submit(session, company, user_id, ret, "filed", _filing(ret), figures, digest,
+    operation_id = await _submit(session, company, user_id, ret, "filed", _filing(ret), _figures(figures), digest,
                                  **identity, confirmed=confirmed)
     _lock_through(company, ret, user_id)
     await session.commit()
@@ -1050,7 +1058,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     today = business_today(ret.settings.get("timezone"))
     _current(ret, figures, digest)
     _refuse_unfileable(await _filing_refused(session, company.id, ret, figures, today, "amend"))
-    operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, figures, digest,
+    operation_id = await _submit(session, company, user_id, ret, "amended", {"reason": text}, _figures(figures), digest,
                                  **identity, confirmed=confirmed)
     await session.commit()
     return {**await _view(session, company.id, await resolve(session, company, rtype, period), figures, today),
@@ -1117,19 +1125,12 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     else:
         refuse(422, "err_record_figures")
     same = boxes == calculated
-    module = _module(ret)["module"]
-    operation_id = None
-    if module and operations.awaits_transport(module, "return"):
-        operation_id = await operations.record_operation(
-            session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
-            number=ret.period, module=module, module_version=module_version(module),
-            actor=str(user_id) if user_id else None, state=entry["outcome"], reference=entry["reference"])
     external = {"submitted_on": entry["submitted_on"], "reference": entry["reference"], "outcome": entry["outcome"],
                 "recorded_on": today, **({"amends": entry.get("amends")} if kind == "amended" else {})}
-    await _record(session, company, user_id, ret, kind, {
-        **(_filing(ret) if kind == "filed" else {}), "boxes": boxes, "digest": figures["digest"] if same else None,
-        **({} if same else {"calculated": calculated}), "marks": _marks(ret), "external": external,
-        "operation_id": operation_id}, **identity)
+    operation_id = await _submit(
+        session, company, user_id, ret, kind,
+        {**(_filing(ret) if kind == "filed" else {}), **({} if same else {"calculated": calculated})},
+        boxes, figures["digest"] if same else None, **identity, external=external)
     if operation_id:
         await answered(session, company, operation_id, user_id)
     if kind == "filed" and entry["outcome"] == "accepted":

@@ -2039,7 +2039,7 @@ async def test_a_record_is_refused_for_the_wrong_person_company_period_or_submis
     await _recovery(real_client, company)
 
     r = await post(real_client, auth, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
-    assert r.status_code == 409, r.text[:300]
+    assert _refused(r, "tax_return.err_record_unaffected"), r.text[:300]
     r = await post(real_client, company, "/tax-returns/303/2026-9T/record", _record_body("filed", "AEAT-X"))
     assert r.status_code in (404, 422), r.text[:300]
     r = await post(real_client, company, f"{RETURN}/record",
@@ -2060,6 +2060,40 @@ async def test_a_record_is_refused_for_the_wrong_person_company_period_or_submis
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
     assert view["filed"] is None and view["amendments"] == [], view
     assert await _ops(real_engine, company["company_id"]) == []
+
+
+async def test_a_record_is_refused_without_its_figures_day_or_the_newest_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A record of a submission made elsewhere names what to give: the box figures or the
+    confirmation that they were the ones shown, a day from the newest submission to today, and,
+    for an amendment, the newest submission it amends. A refused record writes nothing."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+    await _prepared(real_client, company)
+
+    def refused(r, status: int, key: str) -> bool:
+        return r.status_code == status and r.json()["detail"]["message_key"] == key
+
+    body = _record_body("filed", "AEAT-X")
+    body.pop("figures_confirmed")
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert refused(r, 422, "tax_return.err_record_figures"), r.text[:300]
+    tomorrow = (business_today(None) + dt.timedelta(days=1)).isoformat()
+    r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-X", submitted_on=tomorrow))
+    assert refused(r, 422, "tax_return.err_record_day"), r.text[:300]
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] is None and view["amendments"] == [], view
+    assert await _ops(real_engine, company["company_id"]) == []
+
+    r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-1"))
+    assert r.status_code == 200, r.text[:300]
+    filed = r.json()["filed"]
+    r = await post(real_client, company, f"{RETURN}/record",
+                   _record_body("amended", "AEAT-2", amends=uuid.uuid4().hex))
+    assert refused(r, 409, "tax_return.err_record_amends"), r.text[:300]
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] == filed and view["amendments"] == [], view
 
 
 async def test_a_restored_company_prepares_classifies_and_exports_before_any_confirmation(
