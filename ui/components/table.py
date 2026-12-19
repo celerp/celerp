@@ -1825,7 +1825,7 @@ def data_table(
     });
   }
 
-  // Drag-to-resize column headers — widths are part of the saved layout
+  // Drag-to-resize column headers: widths are part of the saved layout
   function loadWidths() {
     var w = window.CelerpColumns.get(VIEW).widths;
     return Object.keys(w).length ? w : null;
