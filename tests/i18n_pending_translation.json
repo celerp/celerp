@@ -36,10 +36,6 @@
         "period"
       ]
     },
-    "tax_return.err_record_amends": {
-      "en": "This amendment does not name the newest filing or amendment of this return. Reload the page and record it again.",
-      "params": []
-    },
     "tax_return.err_record_day": {
       "en": "Enter the day the tax authority received it, from {earliest} to {today}.",
       "params": [

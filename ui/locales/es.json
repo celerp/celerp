@@ -9637,7 +9637,7 @@
   "tax_return.err_reconcile": "This company was restored from a backup of {day}, so the tax authority may hold a filing or amendment for {period} that this company does not have. Check the authority's records for {period}, tick the box to confirm they match, then try again.",
   "tax_return.err_reconcile_stale": "The records for {period} changed after you confirmed them. Check them against the tax authority's records again, confirm, then try again.",
   "tax_return.err_record_unaffected": "{period} ended after this company was restored, so it files here as usual and there is nothing to record.",
-  "tax_return.err_record_amends": "This amendment does not name the newest filing or amendment of this return. Reload the page and record it again.",
+  "tax_return.err_record_amends": "Esta rectificación no indica la presentación o rectificación más reciente de esta declaración. Seleccione Reintentar y regístrela de nuevo.",
   "tax_return.err_record_day": "Enter the day the tax authority received it, from {earliest} to {today}.",
   "tax_return.err_record_figures": "Enter the box figures you submitted, or confirm they were the ones shown here.",
   "tax_return.recovery_made": "This company was restored from a backup made on {day}. The tax authority may hold a filing or amendment of this period made after that day that this company does not have. Check the authority's records before you file or amend here, and record below any submission made elsewhere. Stop filing returns from the old installation.",
