@@ -2207,3 +2207,59 @@ async def test_an_amendment_sent_after_a_filing_recorded_by_hand_cites_that_fili
             "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
             "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company["company_id"]})).scalar_one())
     assert (sent["amendment"], sent["accepted"], sent["previous"]) == (True, cited, cited), sent
+
+
+# Two writers of where a submission stands on one return, in each order: a record while the
+# module sends returns (an operation at the stated answer) and a record while it files by hand
+# (the answer kept only on the submission). Each case: the two records (kind, outcome, writer),
+# then the view's answer, and what a later transport amendment cites as accepted and as previous
+# (the record's index). The newest submission in statutory order is the one that counts.
+_WRITER_SEQUENCE = {
+    "transport rejected filing, hand accepted filing": (
+        [("filed", "rejected", "transport"), ("filed", "accepted", "hand")], "accepted", 1, 1),
+    "transport accepted filing, hand rejected amendment": (
+        [("filed", "accepted", "transport"), ("amended", "rejected", "hand")], "rejected", 0, 1),
+    "hand accepted filing, transport rejected amendment": (
+        [("filed", "accepted", "hand"), ("amended", "rejected", "transport")], "rejected", 0, 1),
+    "hand rejected filing, transport accepted filing": (
+        [("filed", "rejected", "hand"), ("filed", "accepted", "transport")], "accepted", 1, 1),
+}
+
+
+@pytest.mark.parametrize("case", list(_WRITER_SEQUENCE))
+async def test_the_newest_recorded_submission_counts_whichever_writer_recorded_each(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, case):
+    """The view, File, Record and a later amendment read both records in their order, so a filing
+    accepted after a rejected one stands, and a rejected amendment leaves the accepted filing."""
+    records, state, accepted, previous = _WRITER_SEQUENCE[case]
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    cites = []
+    for i, (kind, outcome, writer) in enumerate(records):
+        body = {**_record_body(kind, f"REF-{i}", **({"amends": f"REF-{i - 1}"} if kind == "amended" else {})),
+                "outcome": outcome}
+        with monkeypatch.context() as m:
+            if writer == "hand":
+                m.setattr(operations, "awaits_transport", lambda module, kind: False)
+            r = await post(real_client, company, f"{RETURN}/record", body)
+        assert r.status_code == 200, r.text[:300]
+        submission = r.json()["amendments"][-1] if kind == "amended" else r.json()["filed"]
+        assert (submission["operation_id"] is None) is (writer == "hand"), submission
+        cites.append({"operation_id": submission["operation_id"], "state": outcome,
+                      "authority_ids": {"reference": f"REF-{i}"}})
+
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert ((view["authority"] or {}).get("state"), view["submitted"], view["amendable"], view["fileable"]) == (
+        state, True, True, False), (view["status"], view["authority"], view["refusal"])
+    fingerprint = (await _recovery(real_client, company))["fingerprint"]
+    _, r = await _submission(real_client, company, "file", reconciled=fingerprint)
+    assert _refused(r, "tax_return.err_overlap"), r.text[:300]
+    r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "REF-X"))
+    assert _refused(r, "tax_return.err_overlap"), r.text[:300]
+    _, r = await _submission(real_client, company, "amend", reconciled=fingerprint)
+    assert r.status_code == 200, r.text[:300]
+    async with real_engine.connect() as c:
+        sent = json.loads((await c.execute(text(
+            "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+            "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company["company_id"]})).scalar_one())
+    assert (sent["amendment"], sent["accepted"], sent["previous"]) == (True, cites[accepted], cites[previous]), sent

@@ -139,14 +139,25 @@ def _answer(row) -> dict:
 
 async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
     """Every submission of the return the authority was sent, oldest first, where each stands:
-    the company's ``return`` operations at their newest state, after the answers the return
-    keeps for operations the company does not hold (a restored company: ``end_unsent``)."""
-    live = [_answer(await operations.newest(session, company_id, o.operation_id))
-            for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
-    held = {s["operation"] for s in live}
-    kept = [s["authority"] for s in (stored.get("filed") or {}, *(stored.get("amendments") or []))
-            if s.get("authority") and s["authority"]["operation"] not in held]
-    return kept + live
+    first each ``return`` operation of the company no stored submission names (a rejected filing
+    another filing replaced), then each stored submission in its order (filed, then amendments),
+    each read once: its operation at its newest state where the company holds it, else the answer
+    the return keeps for it (a restored company: ``end_unsent``), else, for one made elsewhere and
+    recorded with no operation, the answer the person stated."""
+    live = {o.operation_id: _answer(await operations.newest(session, company_id, o.operation_id))
+            for o in await operations.for_document(session, company_id, entity) if o.kind == "return"}
+    submissions = [s for s in (stored.get("filed") or {}, *(stored.get("amendments") or [])) if s]
+    named = {s.get("operation_id") for s in submissions}
+    sent = [answer for operation, answer in live.items() if operation not in named]
+    for s in submissions:
+        if s.get("operation_id") in live:
+            sent.append(live[s["operation_id"]])
+        elif s.get("operation_id") and s.get("authority"):
+            sent.append(s["authority"])
+        elif not s.get("operation_id") and s.get("external"):
+            sent.append({"operation": None, "state": s["external"]["outcome"], "message": "",
+                         "ids": {"reference": s["external"]["reference"]}})
+    return sent
 
 
 async def _authority(session, company_id, entity: str, stored: dict) -> dict | None:
