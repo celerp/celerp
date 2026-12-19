@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
@@ -310,6 +311,35 @@ async def test_migration_moves_a_withholding_held_as_a_line_tax_rate(client, ses
     state = await get(client, auth, draft)
     assert _negative_rates(state) == []
     assert (state["tax"], state["total"], state["withheld"]) == (0.0, 1000.0, 30.0)
+
+
+@pytest.mark.parametrize("discount, due, held", [(0.0, 970.0, 30.0), (100.0, 873.0, 27.0)])
+async def test_migration_moves_a_withholding_held_as_a_header_tax_rate(client, session, discount, due, held):
+    """A bill whose earlier version held the withholding as a negative header ``tax_rate``, with no
+    line or document taxes: the 3% moves into a withholding on the taxable amount (1000, or 900
+    after a flat discount of 100), so it still owes what the release computed and no negative rate
+    is left."""
+    from celerp.services.doc_balance import amount_due
+    from tax_legacy_support import _emit_doc
+    from tax_money_support import ISSUE, SUPPLIER
+
+    auth = await old_shape_company(session)
+    bill = "doc:OLD-BILL-HDR"
+    await _emit_doc(session, auth, bill, {
+        "doc_type": "bill", "status": "draft", "ref_id": "OLD-BILL-HDR", "contact_id": SUPPLIER, "issue_date": ISSUE,
+        "currency": "USD", "subtotal": 1000.0, "tax_rate": -3.0, "discount": discount, "discount_type": "flat",
+        "discount_amount": discount, "tax": -held, "total": due, "amount_paid": 0.0, "amount_outstanding": 0.0,
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0}]})
+    await session.commit()
+
+    await upgrade(session, auth)
+
+    state = await get(client, auth, bill)
+    assert _negative_rates(state) == []
+    withholding = [(t["rate"], t["amount"]) for t in state.get("doc_taxes") or () if t.get("category") == "withholding"]
+    assert withholding == [(3.0, held)], state.get("doc_taxes")
+    assert (state["total"] - state["withheld"], state["withheld"]) == (due, held)
+    assert amount_due({**state, "status": "final"}) == due
 
 
 async def test_projection_rebuild_matches_stored(client, session, zz_modules):
