@@ -242,8 +242,18 @@
       });
       return {visible: Object.assign({}, layout.visible), order: (layout.order || []).slice(), widths: widths};
     }
+    // A layout holds printable keys of up to 255 characters (companies.py); a schema key may be
+    // longer or hold a non-breaking space. Such a column shows as the reader set it on this page
+    // and is left out of the save, which would otherwise lose every other column's setup too.
+    function keepable(key) { return Array.from(key).length <= 255 && /^(?:[^\p{C}\p{Z}]| )+$/u.test(key); }
+    function only(map) {
+      var out = {};
+      Object.keys(map).filter(keepable).forEach(function (k) { out[k] = map[k]; });
+      return out;
+    }
     // The server keeps the layout and answers the copy it keeps; only then is it cached.
     function send(view, body) {
+      body = Object.assign({}, body, {visible: only(body.visible), order: body.order.filter(keepable), widths: only(body.widths)});
       return fetch('/list-columns/' + encodeURIComponent(view), {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
       }).then(function (r) {

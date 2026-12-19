@@ -296,3 +296,38 @@ def test_a_key_with_a_quote_and_a_backslash_hides_shows_and_reorders(page, ui_se
     keys = page.eval_on_selector_all("#data-table thead th[data-key]", "ths => ths.map(t => t.dataset.key)")
     assert keys.index(_ODD) < keys.index("name"), keys
     assert not errors, errors
+
+
+# A schema key has no length limit and may hold a non-breaking space from a pasted header; a layout
+# takes neither over 255 characters nor unprintable ones. Such a column is left out of what is saved,
+# so every other column of its list still saves.
+_UNKEPT = {"over-255-chars": "k" * 256, "non-breaking-space": "Stone\u00a0size"}
+
+
+@pytest.mark.parametrize("key", _UNKEPT.values(), ids=_UNKEPT.keys())
+def test_a_key_no_layout_can_hold_does_not_block_the_other_columns(page, ui_server, fresh_company,
+                                                                  real_column_layouts, key):
+    r = fresh_company.patch("/companies/me/category-schema/Pasted", json={"fields": [
+        {"key": key, "label": "Pasted header", "type": "text"},
+        {"key": "\u0e02\u0e19\u0e32\u0e14", "label": "Size", "type": "text"}]})
+    assert r.status_code == 200, r.text
+    r = fresh_company.post("/items", json={"sku": "PASTE-1", "name": "Pasted item", "quantity": 1,
+                                           "sell_by": "piece", "category": "Pasted"})
+    assert r.status_code in (200, 201), r.text
+    thai = "\u0e02\u0e19\u0e32\u0e14"
+    _open(page, f"{ui_server}/inventory?category=Pasted", thai)
+    page.locator("#col-mgr-btn").click()
+    # Both hidden: the page honours both at once, and the save is taken.
+    for k in (key, thai):
+        with page.expect_response(lambda r: "/list-columns/" in r.url and r.request.method == "POST") as answer:
+            page.locator(f"#col-mgr-menu input[value='{k}']").click()
+        assert answer.value.status == 200
+        expect(page.locator(f"#data-table thead th[data-key='{k}']")).to_be_hidden()
+    expect(page.locator(".toast--error")).to_have_count(0)
+    visible = fresh_company.get("/companies/me/column-layouts/inventory").json()["layout"]["visible"]
+    assert visible[thai] is False and key not in visible
+
+    page.evaluate("localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(f"#data-table thead th[data-key='{thai}']", state="attached", timeout=15000)
+    expect(page.locator(f"#data-table thead th[data-key='{thai}']")).to_be_hidden()
