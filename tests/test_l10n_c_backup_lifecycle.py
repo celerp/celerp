@@ -977,6 +977,79 @@ async def _lock(real_engine, company_id) -> str | None:
                                 {"c": company_id})).scalar_one()
 
 
+@pytest.mark.parametrize("case", ["filing unanswered", "amendment unanswered", "copied twice", "accepted",
+                                  "rejected", "system recovery"])
+async def test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing(
+        tmp_path, monkeypatch, real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """The request of a filing or an amendment made before the backup, sent again unchanged to the
+    restored company: it is that submission, answered with the restored company's own operation
+    carrying it (none where the copy holds no operation for it: the authority answered it, or
+    rejected it and the copy has nothing filed), and nothing is opened, recorded,
+    locked or sent. The same key with another request is refused as a reused key, and a new
+    request is refused because the restore holds the period."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    system = case == "system recovery"
+    if system:
+        from test_system_recovery_exact import _Recovery, _set_enabled
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    action = "amend" if case == "amendment unanswered" else "file"
+    if action == "amend":
+        await _accepted_submission(real_client, auth, "file")
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth),
+            **({"reason": "A late invoice"} if action == "amend" else {})}
+    r = await post(real_client, auth, f"{RETURN}/{action}", body)
+    assert r.status_code == 200 and r.json()["operation_id"], r.text
+    if case in ("accepted", "rejected"):
+        zzes.SCRIPT.update({"send": "rejected"} if case == "rejected" else {})
+        try:
+            assert await _run() == 1
+        finally:
+            zzes.SCRIPT.clear()
+    if system:
+        from test_system_recovery_exact import released_migration_history
+
+        from celerp.services import backup_export, backup_import
+        with released_migration_history():
+            source = await backup_export.export_full()
+            try:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+            finally:
+                source.unlink(missing_ok=True)
+        company = await _as(real_engine, auth, auth["company_id"])
+    else:
+        company = await _return_copy(real_engine, real_client, auth)
+        if case == "copied twice":
+            company = await _return_copy(real_engine, real_client, company)
+    cid = company["company_id"]
+    # The source company's own submission is still sent under its own id.
+    theirs = set() if system else {o.operation_id for o in await _ops(real_engine, auth["company_id"])}
+    zzes.CALLS.clear()
+    before = (await _ops(real_engine, cid), await _entries(real_engine, cid), await _lock(real_engine, cid))
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    shown = ((view.get("filed") or {}) if action == "file" else view["amendments"][-1]).get("operation_id")
+    carried = shown if shown in {o.operation_id for o in before[0]} else None
+    assert (carried is None) == (case in ("accepted", "rejected")), (view, before[0])
+
+    replies = [await post(real_client, company, f"{RETURN}/{action}", body) for _ in range(2)]
+    assert [x.status_code for x in replies] == [200, 200], [x.text[:300] for x in replies]
+    assert replies[0].json() == replies[1].json() and replies[0].json()["operation_id"] == carried, (
+        replies[0].json()["operation_id"], carried, [o.operation_id for o in before[0]])
+    other = {**body, **({"reason": "Another reason"} if action == "amend" else {"digest": "0" * 64})}
+    assert _refused(await post(real_client, company, f"{RETURN}/{action}", other), "request.key_reused")
+    fresh = {**body, "idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    assert _refused(await post(real_client, company, f"{RETURN}/{action}", fresh), HELD)
+    await _run(24 * 60 + 1)
+    after = (await _ops(real_engine, cid), await _entries(real_engine, cid), await _lock(real_engine, cid))
+    sent = [c for c in zzes.CALLS if c[0] == "send" and c[1] not in theirs]
+    assert after[1:] == before[1:] and not sent, (before, after, zzes.CALLS)
+    assert [o.operation_id for o in after[0]] == [o.operation_id for o in before[0]]
+
+
 @pytest.mark.parametrize("restored", ["system recovery", "new company"])
 @pytest.mark.parametrize("after_backup", ["original", "amendment"])
 async def test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company(
