@@ -41177,5 +41177,17 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[copied twice]": 2.91967330002808,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[filing unanswered]": 1.982535488990834,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[rejected]": 2.0674461989838164,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[system recovery]": 2.9526584769773763
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[system recovery]": 2.9526584769773763,
+    "tests/test_l10n_tax_returns.py::test_a_filing_sent_again_after_a_later_filing_answers_its_own_operation": 1.8817628040269483,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[another-company-carried]": 0.4934672390227206,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[another-company]": 0.4829689349862747,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[carried-as-gone]": 0.47347126697422937,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[carried-as-invoice]": 0.47948908200487494,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[carried-by-amendment]": 0.48384714499115944,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[carried]": 0.47027694902499206,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[held-not-shown]": 0.4737703390128445,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[invoice-held]": 0.4847732040216215,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[no-operation]": 0.480589863989735,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[not-carried]": 0.4718893659883179,
+    "tests/test_l10n_tax_returns.py::test_a_submission_sent_again_answers_only_an_operation_of_its_own_return[other-return-held]": 0.47345425898674875
 }
