@@ -755,6 +755,27 @@ async def _prepared(real_client, auth) -> str:
     return r.json()["digest"]
 
 
+async def test_two_filings_of_one_period_at_once_send_one_original(real_engine, real_client, zz_modules, data_dir,
+                                                                   _authority):
+    """Two filings of one return period sent at the same moment under different request keys: the
+    company row lock lets one through, the other is refused because the period is already filed,
+    and the authority receives one original."""
+    import asyncio
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    digest = await _prepared(real_client, auth)
+    zzes.CALLS.clear()
+    responses = await asyncio.gather(*(post(real_client, auth, f"{RETURN}/file",
+                                            {"idempotency_key": uuid.uuid4().hex, "digest": digest}) for _ in range(2)))
+    await _run(24 * 60 + 1)
+    filed = [r for r in responses if r.status_code == 200]
+    refused = [r for r in responses if _refused(r, "tax_return.err_overlap")]
+    assert (len(filed), len(refused)) == (1, 1), [(r.status_code, r.text[:200]) for r in responses]
+    assert len([c for c in zzes.CALLS if c[0] == "send"]) == 1, zzes.CALLS
+
+
 @pytest.mark.parametrize("answer", ["rejected", "none", "accepted", "amendment unanswered"])
 async def test_restored_return_stands_only_as_the_authority_accepted_it(real_engine, real_client, zz_modules,
                                                                         data_dir, _authority, answer):
