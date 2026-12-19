@@ -432,7 +432,7 @@ async def test_partly_consumed_result_refuses_correction(client, session, auth):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("broken", ["missing", "cycle"])
+@pytest.mark.parametrize("broken", ["missing", "cycle", "unrecorded"])
 async def test_broken_lineage_refuses_correction_atomically(client, session, auth, broken):
     a, b = await _item(client, auth, 100.0), await _item(client, auth, 50.0)
     c = await _merge(client, auth, [a, b])
@@ -442,6 +442,9 @@ async def test_broken_lineage_refuses_correction_atomically(client, session, aut
     state = dict(row.state)
     if broken == "missing":
         state["merged_into"], state["status"] = "item:gone", "merged"
+    elif broken == "unrecorded":
+        state.pop("merged_into", None)
+        state["status"] = "merged"
     else:
         state["merged_into"], state["status"] = c, "merged"
     row.state = state
