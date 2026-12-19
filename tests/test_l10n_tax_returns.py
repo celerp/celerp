@@ -1796,3 +1796,65 @@ async def test_return_readiness_reads_submission_preconditions(client, session, 
     assert any(m in page for m in (message, escape(message), escape(message, quote=False))), message
     generic = t("tax_return.next_amend") if action == "amend" else t("tax_return.next_wait", end="2026-09-30")
     assert generic not in page
+
+
+async def test_a_filing_sent_again_after_a_later_filing_answers_its_own_operation(client, session, zz_modules,
+                                                                                    data_dir, _authority):
+    """The request of a filing the authority rejected, sent again after the return was filed
+    again under another key (that filing unanswered, then accepted, then amended): each request
+    is the submission it made and answers its own operation, while the return stays on the
+    newer filing. Nothing is opened, recorded, locked or sent, and either key with another
+    request is refused as a reused key."""
+    import celerp_l10n_zzes.compliance as zzes
+    from sqlalchemy import func, select
+
+    from celerp.compliance import operations
+    from celerp.models.ledger import LedgerEntry
+
+    auth, _g, _loc = await _setup(client, session, "zzES")
+    path, document = "/tax-returns/303/2026-3T", "tax_return:303:2026-3T"
+
+    async def submit(action: str, key: str, **body) -> dict:
+        digest = ok(await post(client, auth, f"{path}/prepare"))["digest"]
+        return ok(await post(client, auth, f"{path}/{action}", {"idempotency_key": key, "digest": digest, **body}))
+
+    async def books() -> tuple:
+        session.expire_all()
+        ops = [[(r.seq, r.state) for r in await operations.history(session, auth["company_id"], o.operation_id)]
+               for o in await operations.for_document(session, auth["company_id"], document)]
+        events = await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"]))
+        return ops, events, await _lock(client, auth), len(zzes.CALLS)
+
+    zzes.SCRIPT["send"] = "rejected"
+    try:
+        first = await submit("file", "a" * 32)
+        assert await _run() == 1
+    finally:
+        zzes.SCRIPT.clear()
+    second = await submit("file", "b" * 32)
+    a, b = first["operation_id"], second["operation_id"]
+    assert a and b and a != b
+    sent = {"a": {"idempotency_key": "a" * 32, "digest": first["digest"]},
+            "b": {"idempotency_key": "b" * 32, "digest": second["digest"]}}
+
+    async def replay(stage: str):
+        before = await books()
+        for _ in range(2):
+            for key, op in (("a", a), ("b", b)):
+                got = ok(await post(client, auth, f"{path}/file", sent[key]))
+                assert got["operation_id"] == op, (stage, key, got["operation_id"], op)
+                assert got["filed"]["operation_id"] == b, (stage, got["filed"])
+            for key in ("a", "b"):
+                r = await post(client, auth, f"{path}/file", {**sent[key], "digest": "0" * 64})
+                assert r.status_code == 409 and r.json()["detail"]["message_key"] == "request.key_reused", r.text
+        assert await _run() == 0
+        assert await books() == before, (stage, before, await books())
+        assert before[0][0][-1][1] == "rejected", before[0]
+
+    await replay("later filing unanswered")
+    assert await _run() == 1
+    await replay("later filing accepted")
+    amended = await submit("amend", "c" * 32, reason="A late invoice")
+    assert amended["operation_id"] not in (a, b) and await _run() == 1
+    await replay("after an amendment")
